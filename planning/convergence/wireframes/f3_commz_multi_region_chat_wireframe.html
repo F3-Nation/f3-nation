@@ -1,0 +1,1889 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>F3 Mobile App — Commz (Multi-Region Chat) Wireframe</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --wf-bg: #f1f5f9;
+      --wf-paper: #ffffff;
+      --wf-ink: #1e293b;
+      --wf-muted: #64748b;
+      --wf-line: #94a3b8;
+      --wf-border: #334155;
+      --wf-accent: #0f172a;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--wf-bg);
+      color: var(--wf-ink);
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Classic Wireframe Box Styles */
+    .wf-box {
+      background: #ffffff;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #94a3b8;
+    }
+
+    .wf-box-dashed {
+      background: #f8fafc;
+      border: 2px dashed #64748b;
+      border-radius: 6px;
+    }
+
+    .wf-btn-primary {
+      background: #1e293b;
+      color: #ffffff;
+      border: 2px solid #0f172a;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #64748b;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-primary:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px #475569;
+    }
+    .wf-btn-primary:active {
+      transform: translate(1px, 1px);
+      box-shadow: 1px 1px 0px #475569;
+    }
+
+    .wf-btn-secondary {
+      background: #ffffff;
+      color: #1e293b;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #cbd5e1;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-secondary:hover {
+      background: #f1f5f9;
+    }
+
+    /* Mobile Device Frame (strictly low-fi) */
+    .wf-phone {
+      width: 360px;
+      min-width: 360px;
+      height: 740px;
+      background: #ffffff;
+      border: 3px solid #1e293b;
+      border-radius: 28px;
+      box-shadow: 6px 6px 0px #94a3b8;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .wf-input {
+      background: #f8fafc;
+      border: 1.5px solid #475569;
+      border-radius: 4px;
+      padding: 6px 9px;
+      font-size: 11px;
+      color: #334155;
+      width: 100%;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOP WORKBENCH HEADER -->
+  <header class="bg-white border-b-2 border-slate-800 sticky top-0 z-30 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      
+      <!-- Left: Title & Wireframe Status Badge -->
+      <div class="flex items-center gap-3">
+        <div class="px-2.5 py-1 bg-slate-900 text-white mono text-xs font-bold tracking-wider rounded">
+          PART 3: COMMZ (CHAT)
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+            F3 Nation Mobile — Multi-Region Commz (Slack-Parity Chat)
+          </h1>
+          <p class="text-xs text-slate-500 mono">
+            Low-Fi Wireframe • Multi-Region Switcher, Core/AO/Custom Channels, Threads, @Mentions, Emoji &amp; DMs
+          </p>
+        </div>
+      </div>
+
+      <!-- Center: Quick Section Jump -->
+      <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-lg border border-slate-300">
+        <span class="text-xs mono font-semibold text-slate-600 px-2">JUMP TO:</span>
+        <button id="jumpDirectoryBtn" onclick="goToStep(0)" class="px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white">
+          Regions &amp; Channels (1–2)
+        </button>
+        <button id="jumpThreadsBtn" onclick="goToStep(2)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Chat, @Mentions &amp; Threads (3–4)
+        </button>
+        <button id="jumpDmsAdminBtn" onclick="goToStep(4)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          DMs &amp; Admin Setup (5–6)
+        </button>
+      </div>
+
+      <!-- Right: View Mode Switcher -->
+      <div class="flex items-center gap-2">
+        <div class="inline-flex rounded-lg border-2 border-slate-800 bg-white overflow-hidden">
+          <button id="modeInteractiveBtn" onclick="setViewMode('interactive')" class="px-3 py-1.5 text-xs font-bold bg-slate-900 text-white">
+            Interactive Step-by-Step
+          </button>
+          <button id="modeBoardBtn" onclick="setViewMode('board')" class="px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100">
+            Process Board (All 6 Screens)
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- FLOW STEPPER BAR & ANNOTATION TOGGLES -->
+  <section class="bg-slate-200/80 border-b border-slate-300 px-4 py-2.5">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div id="flowStepperContainer" class="flex items-center gap-1.5 overflow-x-auto py-1">
+        <!-- Dynamically populated flow step pills -->
+      </div>
+      <div class="flex items-center gap-3 text-xs mono shrink-0">
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleSltNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>SLT Notes</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleDevNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>Dev / API Specs</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKBENCH CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+
+    <!-- VIEW 1: INTERACTIVE STEP-BY-STEP WORKBENCH -->
+    <div id="interactiveView" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      
+      <!-- Left/Center Column: Mobile Wireframe Device + Controls -->
+      <div class="lg:col-span-5 flex flex-col items-center">
+        
+        <!-- Screen Step Navigation Bar above phone -->
+        <div class="w-[360px] flex items-center justify-between mb-3">
+          <button id="prevScreenBtn" onclick="navigateStep(-1)" class="wf-btn-secondary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            ← Prev Screen
+          </button>
+          <span id="screenCounterBadge" class="mono text-xs font-bold text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-400">
+            Screen 1 of 6
+          </span>
+          <button id="nextScreenBtn" onclick="navigateStep(1)" class="wf-btn-primary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            Next Screen →
+          </button>
+        </div>
+
+        <!-- Low-Fi Mobile Phone Container -->
+        <div class="wf-phone">
+          <!-- Phone Status Bar -->
+          <div class="bg-slate-100 border-b-2 border-slate-800 px-4 py-2 flex items-center justify-between text-[11px] mono text-slate-600 shrink-0">
+            <span id="phoneStatusRegionLabel">05:25 AM • F3 Commz</span>
+            <div class="w-14 h-2.5 bg-slate-300 rounded-full border border-slate-500"></div>
+            <span>5G [100%]</span>
+          </div>
+
+          <!-- Dynamic Screen Content Area -->
+          <div id="phoneScreenViewport" class="flex-1 overflow-y-auto p-3.5 flex flex-col justify-between bg-white">
+            <!-- Injected via JS -->
+          </div>
+
+          <!-- Reusable In-Phone Wireframe Modal Overlay -->
+          <div id="phoneModalOverlay" class="hidden absolute inset-0 bg-slate-900/50 z-20 flex items-center justify-center p-4">
+            <div id="phoneModalContent" class="wf-box p-4 bg-white w-full space-y-3">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+          <!-- Bottom Persistent 5-Tab Bar -->
+          <div id="phoneBottomNav" class="bg-slate-100 border-t-2 border-slate-800 px-2 py-2 grid grid-cols-5 gap-1 text-center shrink-0">
+            <!-- Injected via JS -->
+          </div>
+        </div>
+
+        <p class="text-[11px] mono text-slate-500 mt-2.5 text-center max-w-[360px]">
+          Tip: Switch regions at the top of Commz, tap channels, test the <b>[@]</b> mention and <b>[😊]</b> emoji pickers, or toggle AO channels on Screen 6!
+        </p>
+      </div>
+
+      <!-- Right Column: Stakeholder & Technical Alignment Panel -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+        
+        <!-- Screen Header Card -->
+        <div class="wf-box p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-3">
+            <div>
+              <span id="inspectorScreenId" class="mono text-xs font-bold uppercase px-2 py-0.5 bg-slate-200 text-slate-800 rounded">
+                STEP 01
+              </span>
+              <h2 id="inspectorTitle" class="text-xl font-bold text-slate-900 mt-1">
+                Screen Title
+              </h2>
+            </div>
+            <span id="inspectorPersonaBadge" class="mono text-xs px-2.5 py-1 rounded border border-slate-400 bg-slate-50 font-semibold">
+              Persona: All PAX
+            </span>
+          </div>
+          <p id="inspectorSummary" class="text-sm text-slate-700 leading-relaxed">
+            Screen description goes here.
+          </p>
+        </div>
+
+        <!-- SLT / Product Purpose Card -->
+        <div id="sltNotesCard" class="wf-box p-5 bg-amber-50/60">
+          <div class="flex items-center gap-2 mb-2.5">
+            <span class="px-2 py-0.5 bg-slate-800 text-white mono text-[11px] font-bold rounded">
+              FOR SLT / STAKEHOLDERS
+            </span>
+            <h3 class="text-sm font-bold text-slate-900">
+              User Value &amp; Operational Purpose
+            </h3>
+          </div>
+          <ul id="inspectorSltList" class="space-y-2 text-sm text-slate-800 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Technical / Developer Spec Card -->
+        <div id="devNotesCard" class="wf-box p-5 bg-slate-50">
+          <div class="flex items-center justify-between mb-2.5">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 bg-slate-700 text-white mono text-[11px] font-bold rounded">
+                FOR DEV TEAM / AGENCY RFP
+              </span>
+              <h3 class="text-sm font-bold text-slate-900">
+                F3 Ecosystem Touchpoints &amp; Chat Architecture
+              </h3>
+            </div>
+          </div>
+          <ul id="inspectorDevList" class="space-y-2 text-xs mono text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Discussion / Decision Questions for this Screen -->
+        <div class="wf-box-dashed p-4 bg-white">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold mono uppercase text-slate-700">
+              Interactive Elements &amp; Open Design Questions
+            </h3>
+            <span class="text-[11px] mono text-slate-500">To align on with SLT</span>
+          </div>
+          <ul id="inspectorQuestionsList" class="space-y-1.5 text-xs text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- VIEW 2: FULL PROCESS BOARD (ALL 6 SCREENS SIDE-BY-SIDE) -->
+    <div id="boardView" class="hidden">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-4 wf-box">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">
+            Commz (Multi-Region Chat) — Complete 6-Screen Storyboard
+          </h2>
+          <p class="text-xs text-slate-600">
+            Scroll horizontally to review the Multi-Region Channel Directory, `#event_mumblechatter` (Preblast/Backblast threads), Channel Chat with `@mentions` &amp; Emoji, Thread View, DMs, and Region Admin Channel Management.
+          </p>
+        </div>
+        <div class="text-xs mono text-slate-500">
+          [Horizontal Wireframe Storyboard]
+        </div>
+      </div>
+
+      <div id="boardColumnsContainer" class="flex items-start gap-6 overflow-x-auto pb-6 pt-1">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    // ============================================================================
+    // INTERACTIVE STATE FOR PART 3: MULTI-REGION COMMZ
+    // ============================================================================
+    let currentStepIndex = 0;
+    let currentViewMode = 'interactive'; // 'interactive' | 'board'
+
+    // 1. Multi-Region Subscriptions State
+    let activeRegionId = 'metro';
+
+    const SUBSCRIBED_REGIONS = {
+      metro: {
+        id: 'metro',
+        shortName: 'F3 Metro',
+        fullName: 'F3 Metro Charlotte',
+        isHome: true,
+        unreadCount: 2,
+        aoChannelsEnabled: true,
+        atChannelPolicy: 'slt_only', // 'slt_only' (Default) | 'all_pax'
+        coreChannels: [
+          { id: 'announcements', name: 'announcements', desc: 'SLT headlines & region broadcasts', unread: true, badge: '1 NEW' },
+          { id: 'special_events', name: 'special_events', desc: 'Convergences, CSAUPs & 2nd/3rd F events', unread: false, badge: '2 Threads' },
+          { id: 'event_mumblechatter', name: 'event_mumblechatter', desc: 'All Preblast & Backblast workout threads', unread: false, badge: '' }
+        ],
+        topicChannels: [
+          { id: '1st-f', name: '1st-f', desc: 'Fitness, Q-swaps & IronPAX', subscribed: true, unread: false },
+          { id: 'mumblechatter', name: 'mumblechatter', desc: 'General region banter & fellowship', subscribed: true, unread: true },
+          { id: 'rucking', name: 'rucking', desc: 'CSAUP rucks & gear', subscribed: true, unread: false },
+          { id: '3rd-f', name: '3rd-f', desc: 'Faith, Q-Source & community service', subscribed: false, unread: false }
+        ],
+        aoChannels: [
+          { id: 'ao-the-foundry', name: 'ao-the-foundry', aoTitle: 'The Foundry', subscribed: true, unread: true },
+          { id: 'ao-rebel-base', name: 'ao-rebel-base', aoTitle: 'Rebel Base', subscribed: true, unread: false },
+          { id: 'ao-ironclad', name: 'ao-ironclad', aoTitle: 'The Ironclad', subscribed: false, unread: false }
+        ]
+      },
+      waxhaw: {
+        id: 'waxhaw',
+        shortName: 'F3 Waxhaw',
+        fullName: 'F3 Waxhaw (Nearby)',
+        isHome: false,
+        unreadCount: 0,
+        aoChannelsEnabled: false, // Demonstrates optional AO channels per region!
+        atChannelPolicy: 'slt_only',
+        coreChannels: [
+          { id: 'announcements', name: 'announcements', desc: 'Waxhaw SLT broadcasts', unread: false, badge: '' },
+          { id: 'special_events', name: 'special_events', desc: 'Waxhaw Convergences & 2nd F', unread: false, badge: '1 Thread' },
+          { id: 'event_mumblechatter', name: 'event_mumblechatter', desc: 'Waxhaw Preblast & Backblast threads', unread: false, badge: '' }
+        ],
+        topicChannels: [
+          { id: '1st-f', name: '1st-f', desc: 'Waxhaw workouts & Qs', subscribed: true, unread: false },
+          { id: 'mumblechatter', name: 'mumblechatter', desc: 'Waxhaw general banter', subscribed: true, unread: false }
+        ],
+        aoChannels: [
+          { id: 'ao-jaars', name: 'ao-jaars', aoTitle: 'JAARS', subscribed: true, unread: false },
+          { id: 'ao-cane-creek', name: 'ao-cane-creek', aoTitle: 'Cane Creek', subscribed: false, unread: false }
+        ]
+      },
+      southcary: {
+        id: 'southcary',
+        shortName: 'F3 So. Cary',
+        fullName: 'F3 South Cary (Downrange)',
+        isHome: false,
+        unreadCount: 0,
+        aoChannelsEnabled: true,
+        atChannelPolicy: 'all_pax',
+        coreChannels: [
+          { id: 'announcements', name: 'announcements', desc: 'South Cary SLT broadcasts', unread: false, badge: '' },
+          { id: 'special_events', name: 'special_events', desc: 'South Cary special events', unread: false, badge: '' },
+          { id: 'event_mumblechatter', name: 'event_mumblechatter', desc: 'Preblast & Backblast threads', unread: false, badge: '' }
+        ],
+        topicChannels: [
+          { id: 'mumblechatter', name: 'mumblechatter', desc: 'South Cary banter', subscribed: true, unread: false }
+        ],
+        aoChannels: [
+          { id: 'ao-bond-park', name: 'ao-bond-park', aoTitle: 'Bond Park', subscribed: true, unread: false }
+        ]
+      }
+    };
+
+    // 1b. Higher-Level Org Channels State (Area -> Territory -> Sector -> Nation)
+    const HIGHER_LEVEL_CHANNELS = [
+      {
+        id: 'area-mumblechatter',
+        name: 'area-clt-mumblechatter',
+        level: 'AREA (DEFAULT)',
+        orgName: 'Charlotte Metro Area (Metro, Waxhaw, Rock Hill)',
+        enabled: true,
+        unread: false
+      },
+      {
+        id: 'territory-mumblechatter',
+        name: 'territory-carolinas-chatter',
+        level: 'TERRITORY',
+        orgName: 'Carolinas Territory',
+        enabled: false,
+        unread: false
+      },
+      {
+        id: 'sector-mumblechatter',
+        name: 'sector-southeast-chatter',
+        level: 'SECTOR',
+        orgName: 'Southeast Sector',
+        enabled: false,
+        unread: false
+      },
+      {
+        id: 'nation-mumblechatter',
+        name: 'nation-mumblechatter',
+        level: 'NATION',
+        orgName: 'F3 Nation (All Regions)',
+        enabled: false,
+        unread: false
+      }
+    ];
+
+    // 2. #event_mumblechatter Preblast & Backblast Root Threads State (Screen 2)
+    let eventMumbleFilter = 'all'; // 'all' | 'my_events' | 'preblast' | 'backblast'
+    const EVENT_MUMBLE_POSTS = [
+      {
+        id: 'ev-thread-rebel',
+        type: 'PREBLAST',
+        ao: 'AO: Rebel Base',
+        workoutType: 'Running / Track',
+        date: 'Tomorrow @ 05:30 AM',
+        qName: 'Crash (You)',
+        isMyEvent: true,
+        myRoleBadge: 'YOU ARE Q',
+        hcCount: 8,
+        snippet: 'Meet at the North High School track bleachers at 05:30 sharp. Bring a headlamp and running shoes—we are hitting interval work on the track and stairs!',
+        gear: ['Running Shoes', 'Headlamp / Reflective'],
+        replyCount: 5,
+        lastReply: 'Tater: Excited for track intervals! See y\'all at 05:30.',
+        reactions: [
+          { emoji: '🔥', count: 6, active: true },
+          { emoji: '👟', count: 4, active: false }
+        ]
+      },
+      {
+        id: 'ev-thread-foundry-bb',
+        type: 'BACKBLAST',
+        ao: 'AO: The Foundry',
+        workoutType: 'Bootcamp',
+        date: 'Today • 05:30–06:15 AM',
+        qName: 'Ironhorse',
+        isMyEvent: true,
+        myRoleBadge: 'POSTED (HC)',
+        paxCount: 14,
+        fngCount: 1,
+        snippet: '14 PAX posted in the gloom for Coupon Dora & Tire Flips. Welcome FNG John Miller -> officially named "Kickstand" during COT!',
+        gear: [],
+        replyCount: 9,
+        lastReply: 'Stagecoach: Great beatdown @Ironhorse! Welcome @Kickstand!',
+        reactions: [
+          { emoji: '👊', count: 12, active: true },
+          { emoji: '💪', count: 8, active: true },
+          { emoji: '🎉', count: 5, active: false }
+        ]
+      },
+      {
+        id: 'ev-thread-ironclad-pb',
+        type: 'PREBLAST',
+        ao: 'AO: The Ironclad',
+        workoutType: 'Ruck / Gear',
+        date: 'Thu, Oct 29 @ 05:15 AM',
+        qName: 'Bambi',
+        isMyEvent: false,
+        myRoleBadge: '',
+        hcCount: 6,
+        snippet: 'Heavy coupon ruck leaving from the main lot at 05:15 sharp. 30# or 45# plate recommended.',
+        gear: ['Ruck / Vest', 'Headlamp'],
+        replyCount: 2,
+        lastReply: 'Bambi: Route is 3.2 miles with two coupon carries.',
+        reactions: [
+          { emoji: '🎒', count: 5, active: false },
+          { emoji: '👊', count: 3, active: false }
+        ]
+      }
+    ];
+
+    // 3. Active Channel View & Composer State (Screen 3)
+    let activeChannelTab = 'mumblechatter'; // 'mumblechatter' | 'announcements' | 'area-mumblechatter'
+    let showMentionPopup = false;
+    let showEmojiPopup = false;
+    let composerDraft = '';
+
+    const CHANNEL_MESSAGES = {
+      mumblechatter: [
+        {
+          id: 'msg-1',
+          author: 'Ironhorse',
+          role: '1st F Q',
+          time: '06:42 AM',
+          text: 'Reminder for <span class="bg-amber-200 font-bold px-1 rounded mono text-[10px]">@channel</span> — we still have 2 open Q slots for Saturday! Tap <b>Map/Cal</b> and claim a Q if you haven\'t led this month.',
+          replyCount: 4,
+          lastReplyBy: 'Tater, Sparky',
+          reactions: [
+            { emoji: '👊', count: 9, active: true },
+            { emoji: '🔥', count: 4, active: false }
+          ]
+        },
+        {
+          id: 'msg-2',
+          author: 'Stagecoach',
+          role: 'Nantan',
+          time: '07:10 AM',
+          text: 'Solid coffeeeteria at Panera this morning with <span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Crash</span> and <span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Kickstand</span>. Who is in for a 05:00 ruck tomorrow before Rebel Base?',
+          replyCount: 6,
+          lastReplyBy: 'Crash, Bambi',
+          reactions: [
+            { emoji: '☕', count: 7, active: true },
+            { emoji: '🎒', count: 5, active: false }
+          ]
+        }
+      ],
+      announcements: [
+        {
+          id: 'msg-ann-1',
+          author: 'Stagecoach',
+          role: 'SLT • NANTAN',
+          time: '2h ago',
+          isSystemPost: true,
+          badge: '📢 SYNCED WITH HOME TAB ANNOUNCEMENT',
+          title: 'IronPAX Challenge 2026 Kickoff & Registration',
+          text: 'Men of F3 Metro — IronPAX Challenge begins next Monday across all 18 AOs. Check with your Site Q and get registered before Sunday night!',
+          replyCount: 14,
+          lastReplyBy: 'Ironhorse, Tater +12',
+          reactions: [
+            { emoji: '👊', count: 34, active: true },
+            { emoji: '🔥', count: 19, active: false },
+            { emoji: '💪', count: 27, active: false }
+          ]
+        }
+      ],
+      'area-mumblechatter': [
+        {
+          id: 'msg-area-1',
+          author: 'Rev (Waxhaw)',
+          role: 'AREA • F3 WAXHAW',
+          time: '06:50 AM',
+          text: 'Any <span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Crash (Metro)</span> or Rock Hill brothers interested in a Saturday morning CSAUP trail run at Cane Creek Park next month?',
+          replyCount: 7,
+          lastReplyBy: 'Gumbo (Rock Hill), Crash (Metro)',
+          reactions: [
+            { emoji: '🏃‍♂️', count: 11, active: true },
+            { emoji: '🔥', count: 8, active: true }
+          ]
+        },
+        {
+          id: 'msg-area-2',
+          author: 'Gumbo (Rock Hill)',
+          role: 'AREA • F3 ROCK HILL',
+          time: '07:15 AM',
+          text: 'Count F3 Rock Hill in! Let\'s get an Area-wide convergence on the calendar.',
+          replyCount: 3,
+          lastReplyBy: 'Stagecoach (Metro)',
+          reactions: [
+            { emoji: '👊', count: 14, active: true }
+          ]
+        }
+      ]
+    };
+
+    // 4. Thread Drawer State (Screen 4)
+    let alsoSendToChannel = false;
+    let threadReplies = [
+      { author: 'Stagecoach', time: '06:15 AM', text: 'In for 05:00 EC warmup lap before the main beatdown! 🏃‍♂️', reactions: [{ emoji: '🔥', count: 3, active: true }] },
+      { author: 'Tater', time: '06:32 AM', text: '<span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Crash</span> Should we bring coupons for the track bleachers or bodyweight only?', reactions: [] },
+      { author: 'Crash (You - Q)', time: '06:40 AM', text: '<span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Tater</span> Bodyweight only tomorrow! Just bring running shoes and a headlamp.', reactions: [{ emoji: '👊', count: 4, active: true }] }
+    ];
+
+    // 5. Global Direct & Group Messages State (Screen 5 — Shows Home Region Suffix)
+    let activeDmConvoId = 'dm-group-q';
+    const DM_CONVERSATIONS = [
+      {
+        id: 'dm-group-q',
+        type: 'GLOBAL GROUP DM (3 PAX)',
+        title: 'Crash (Metro), Ironhorse (Metro), Rev (Waxhaw)',
+        subtitle: 'Cross-Region Co-Q & Convergence Planning',
+        unread: false,
+        messages: [
+          { author: 'Rev (Waxhaw)', time: 'Yesterday', text: 'Hey brothers, want to do a joint Metro + Waxhaw border convergence workout next Friday?' },
+          { author: 'Ironhorse (Metro)', time: '05:10 AM', text: 'I\'m in! Let\'s split the Thang: 20 mins track work with <span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Crash (Metro)</span>, 20 mins kettlebells with <span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Rev (Waxhaw)</span>.' },
+          { author: 'Crash (Metro) • You', time: '05:18 AM', text: 'Love that plan. I\'ll update the Preblast notes!' }
+        ]
+      },
+      {
+        id: 'dm-1on1-kickstand',
+        type: 'GLOBAL 1:1 DIRECT MESSAGE',
+        title: 'Kickstand (Metro)',
+        subtitle: 'John Miller (FNG) • Named Today @ The Foundry',
+        unread: true,
+        messages: [
+          { author: 'Crash (Metro) • You', time: '06:30 AM', text: 'Welcome to F3 <span class="bg-slate-200 font-bold px-1 rounded mono text-[10px]">@Kickstand (Metro)</span>! Great push on those tire flips today.' },
+          { author: 'Kickstand (Metro)', time: '06:45 AM', text: 'Thanks Crash! Pumped to be approved in Commz. I just HC\'d for your Rebel Base track workout tomorrow!' }
+        ]
+      }
+    ];
+
+    // 6. Region Admin Commz Configuration State (Screen 6)
+    let newCustomChannelName = '';
+    let newCustomChannelDesc = '';
+
+    // 5 Core Bottom Navigation Tabs
+    const CORE_TABS = [
+      { id: 'home', label: 'Home' },
+      { id: 'map_cal', label: 'Map/Cal' },
+      { id: 'commz', label: 'Commz' },
+      { id: 'resources', label: 'Resources' },
+      { id: 'profile', label: 'Profile' }
+    ];
+
+    // Helper: Calculate Unread Badge for Commz Bottom Nav (Announcements + @Mentions + DMs only)
+    function getCommzNavUnreadTotal() {
+      const unreadAnnouncements = Object.values(SUBSCRIBED_REGIONS).reduce((acc, reg) => {
+        const ann = reg.coreChannels.find(c => c.id === 'announcements' && c.unread);
+        return acc + (ann ? 1 : 0);
+      }, 0);
+      const unreadMentions = 1; // 1 unread @mention in #mumblechatter / #area-clt-mumblechatter
+      const unreadDms = DM_CONVERSATIONS.filter(d => d.unread).length;
+      return unreadAnnouncements + unreadMentions + unreadDms;
+    }
+
+    // ============================================================================
+    // INTERACTION HANDLERS
+    // ============================================================================
+    function selectRegion(regionId) {
+      activeRegionId = regionId;
+      if (SUBSCRIBED_REGIONS[regionId]) {
+        SUBSCRIBED_REGIONS[regionId].unreadCount = 0;
+      }
+      renderAll();
+    }
+
+    function toggleHigherLevelChannel(channelId) {
+      const ch = HIGHER_LEVEL_CHANNELS.find(c => c.id === channelId);
+      if (ch) {
+        ch.enabled = !ch.enabled;
+        renderAll();
+        openHigherLevelChannelsModal();
+      }
+    }
+
+    function openHigherLevelChannelsModal() {
+      showPhoneModal(`
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+            <span class="mono text-[9px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">ORG HIERARCHY CHANNELS</span>
+            <button onclick="closePhoneModal()" class="text-xs mono font-bold text-slate-500">✕</button>
+          </div>
+          <p class="text-[10px] text-slate-600 leading-snug">
+            Enable channels across the F3 Org Chart (<b>AO → Region → Area → Territory → Sector → Nation</b>). <i>Note: <code>@channel</code> is disabled in higher-level channels.</i>
+          </p>
+          <div class="space-y-1.5 text-[10px] mono max-h-60 overflow-y-auto">
+            ${HIGHER_LEVEL_CHANNELS.map(ch => `
+              <div class="wf-box p-2 flex items-center justify-between ${ch.enabled ? 'bg-slate-50 border-slate-800' : 'bg-white opacity-80'}">
+                <div class="pr-2">
+                  <span class="text-[8px] px-1 py-0.2 bg-slate-200 text-slate-800 rounded font-bold">${ch.level}</span>
+                  <div class="font-bold text-slate-900 mt-0.5"># ${ch.name}</div>
+                  <div class="text-[9px] text-slate-500">${ch.orgName}</div>
+                </div>
+                <button onclick="toggleHigherLevelChannel('${ch.id}')" class="px-2 py-1 rounded text-[9px] font-bold border ${
+                  ch.enabled ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-800 border-slate-400'
+                }">
+                  ${ch.enabled ? '✓ Enabled' : '+ Enable'}
+                </button>
+              </div>
+            `).join('')}
+          </div>
+          <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-1.5 text-xs font-bold mono">
+            Done
+          </button>
+        </div>
+      `);
+    }
+
+    function openJoinRegionModal() {
+      showPhoneModal(`
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+            <span class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">SUBSCRIBE TO ANOTHER REGION</span>
+            <button onclick="closePhoneModal()" class="text-xs mono font-bold text-slate-500">✕</button>
+          </div>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Subscribe to nearby or downrange regions to access their <b>Commz</b> channels, Announcements, and Event Mumblechatter:
+          </p>
+          <input type="text" class="wf-input bg-white" value="🔍 Search 350+ F3 Regions (e.g., F3 Churham)..." readonly />
+          <div class="space-y-1.5 text-[10px] mono">
+            <div class="wf-box p-2 flex items-center justify-between bg-slate-50">
+              <div>
+                <div class="font-bold text-slate-900">F3 Metro Charlotte</div>
+                <div class="text-[9px] text-slate-500">Home Region • Subscribed</div>
+              </div>
+              <span class="px-1.5 py-0.5 bg-slate-900 text-white rounded text-[9px]">Home</span>
+            </div>
+            <div class="wf-box p-2 flex items-center justify-between bg-slate-50">
+              <div>
+                <div class="font-bold text-slate-900">F3 Waxhaw</div>
+                <div class="text-[9px] text-slate-500">Nearby (12 mi) • Subscribed</div>
+              </div>
+              <span class="px-1.5 py-0.5 bg-slate-200 text-slate-800 rounded text-[9px]">✓ Joined</span>
+            </div>
+            <div class="wf-box p-2 flex items-center justify-between">
+              <div>
+                <div class="font-bold text-slate-900">F3 Rock Hill</div>
+                <div class="text-[9px] text-slate-500">Nearby (18 mi) • 14 AOs</div>
+              </div>
+              <button onclick="closePhoneModal()" class="wf-btn-primary px-2 py-1 text-[9px]">+ Subscribe</button>
+            </div>
+          </div>
+        </div>
+      `);
+    }
+
+    function openChannelFromDirectory(channelId) {
+      if (channelId === 'event_mumblechatter') {
+        goToStep(1); // Screen 2: #event_mumblechatter
+      } else if (channelId === 'announcements') {
+        activeChannelTab = 'announcements';
+        goToStep(2); // Screen 3: Channel Chat View
+      } else if (channelId === 'area-mumblechatter' || channelId.startsWith('territory-') || channelId.startsWith('sector-') || channelId.startsWith('nation-')) {
+        activeChannelTab = 'area-mumblechatter';
+        goToStep(2); // Screen 3: Higher-level Channel View
+      } else {
+        activeChannelTab = 'mumblechatter';
+        goToStep(2);
+      }
+    }
+
+    function toggleEventReaction(postId, rIdx, event) {
+      if (event) event.stopPropagation();
+      const post = EVENT_MUMBLE_POSTS.find(p => p.id === postId);
+      if (!post) return;
+      const r = post.reactions[rIdx];
+      r.active = !r.active;
+      r.count += r.active ? 1 : -1;
+      renderAll();
+    }
+
+    function toggleChannelMsgReaction(channelKey, msgId, rIdx) {
+      const list = CHANNEL_MESSAGES[channelKey];
+      if (!list) return;
+      const msg = list.find(m => m.id === msgId);
+      if (!msg) return;
+      const r = msg.reactions[rIdx];
+      r.active = !r.active;
+      r.count += r.active ? 1 : -1;
+      renderAll();
+    }
+
+    function insertMentionIntoComposer(handle) {
+      composerDraft = (composerDraft ? composerDraft + ' ' : '') + handle + ' ';
+      showMentionPopup = false;
+      renderAll();
+    }
+
+    function insertEmojiIntoComposer(emoji) {
+      composerDraft = (composerDraft || '') + emoji + ' ';
+      showEmojiPopup = false;
+      renderAll();
+    }
+
+    function sendChannelMessage() {
+      const isHigherLevel = activeChannelTab === 'area-mumblechatter';
+      const defaultText = isHigherLevel
+        ? 'Aye! Count F3 Metro in for the trail run @Rev (Waxhaw) 👊'
+        : 'Aye! Count me in for tomorrow @Ironhorse 👊';
+      const textToPost = composerDraft.trim() || defaultText;
+      CHANNEL_MESSAGES[activeChannelTab].push({
+        id: 'msg-' + Date.now(),
+        author: isHigherLevel ? 'Crash (Metro) • You' : 'Crash (You)',
+        role: isHigherLevel ? 'AREA • F3 METRO' : 'PAX',
+        time: 'Just now',
+        text: textToPost.replace(/(@[\w\s()]+)/g, '<span class="bg-amber-200 font-bold px-1 rounded mono text-[10px]">$1</span>'),
+        replyCount: 0,
+        lastReplyBy: '',
+        reactions: [{ emoji: '👊', count: 1, active: true }]
+      });
+      composerDraft = '';
+      showMentionPopup = false;
+      showEmojiPopup = false;
+      renderAll();
+    }
+
+    function openThreadView() {
+      goToStep(3); // Navigate to Screen 4 (Thread View)
+    }
+
+    function sendThreadReply() {
+      threadReplies.push({
+        author: 'Crash (You - Q)',
+        time: 'Just now',
+        text: 'Locked in! SYITG brothers 👊🔥' + (alsoSendToChannel ? ' <span class="text-[9px] mono text-slate-500">(+ Posted to channel)</span>' : ''),
+        reactions: [{ emoji: '👊', count: 1, active: true }]
+      });
+      renderAll();
+    }
+
+    function toggleRegionAoChannels() {
+      const reg = SUBSCRIBED_REGIONS[activeRegionId];
+      reg.aoChannelsEnabled = !reg.aoChannelsEnabled;
+      renderAll();
+    }
+
+    function setRegionAtChannelPolicy(policy) {
+      const reg = SUBSCRIBED_REGIONS[activeRegionId];
+      reg.atChannelPolicy = policy;
+      renderAll();
+    }
+
+    function addCustomRegionChannel() {
+      const reg = SUBSCRIBED_REGIONS[activeRegionId];
+      const cleanName = (newCustomChannelName || 'ironpax-2026').toLowerCase().replace(/[^a-z0-9-_]/g, '-');
+      const cleanDesc = newCustomChannelDesc || 'Region challenge tracking & trash talk';
+      reg.topicChannels.push({
+        id: cleanName,
+        name: cleanName,
+        desc: cleanDesc,
+        subscribed: true,
+        unread: false
+      });
+      newCustomChannelName = '';
+      newCustomChannelDesc = '';
+      showPhoneModal(`
+        <div class="text-center space-y-2.5">
+          <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+            ✓ CHANNEL CREATED IN ${reg.shortName.toUpperCase()}
+          </div>
+          <h4 class="text-xs font-bold text-slate-900">#${cleanName}</h4>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Added to <b>${reg.fullName}</b> Topic Channels. PAX in this region can now subscribe and post in <b>#${cleanName}</b>.
+          </p>
+          <button onclick="closePhoneModal(); goToStep(0);" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+            View in Channel Directory →
+          </button>
+        </div>
+      `);
+      renderAll();
+    }
+
+    function showPhoneModal(htmlContent) {
+      const overlay = document.getElementById('phoneModalOverlay');
+      const content = document.getElementById('phoneModalContent');
+      if (overlay && content) {
+        content.innerHTML = htmlContent;
+        overlay.classList.remove('hidden');
+      }
+    }
+
+    function closePhoneModal() {
+      const overlay = document.getElementById('phoneModalOverlay');
+      if (overlay) {
+        overlay.classList.add('hidden');
+      }
+    }
+
+    function handleBottomTabClick(tabId) {
+      if (tabId === 'commz') {
+        goToStep(0);
+      } else {
+        const tabDescriptions = {
+          home: {
+            title: '★ HOME TAB (COVERED IN PART 2)',
+            desc: 'Displays SLT Announcements (linked to #announcements in Commz), Upcoming Special Events (linked to #special_events), and Region Leadership info.'
+          },
+          map_cal: {
+            title: '📅 MAP / CALENDAR TAB (COVERED IN PART 2)',
+            desc: 'Discover AOs on the Map or browse the weekly Calendar to HC, claim an Open Q, edit your Preblast/Plan, and log Backblasts (which sync automatically to #event_mumblechatter).'
+          },
+          resources: {
+            title: '📚 RESOURCES & STATS TAB (NEXT MODULE)',
+            desc: 'Houses Q-Tips, the Beatdown Generator ("Prepare"), Q-Source, The Codex (Exicon/Lexicon), and PAX Vault personal stats & leaderboards.'
+          },
+          profile: {
+            title: '👤 PROFILE TAB (F3 ME)',
+            desc: 'Manage your F3 Name, Home Region, Subscribed Regions, emergency contact info, and Commz notification preferences.'
+          }
+        };
+        const info = tabDescriptions[tabId];
+        showPhoneModal(`
+          <div class="text-center space-y-2.5">
+            <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+              ${info.title}
+            </div>
+            <p class="text-xs text-slate-700 leading-relaxed">
+              ${info.desc}
+            </p>
+            <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+              Return to Commz Wireframe
+            </button>
+          </div>
+        `);
+      }
+    }
+
+    // Helper: Render Reusable Multi-Region Switcher Bar at top of Commz screens
+    function renderRegionSwitcherBarHTML() {
+      return `
+        <div class="flex items-center gap-1 overflow-x-auto pb-1.5 border-b-2 border-slate-800">
+          ${Object.values(SUBSCRIBED_REGIONS).map(reg => {
+            const isSelected = reg.id === activeRegionId;
+            return `
+              <button onclick="selectRegion('${reg.id}')" class="px-2 py-1 rounded text-[9px] mono whitespace-nowrap flex items-center gap-1 border transition ${
+                isSelected
+                  ? 'bg-slate-900 text-white border-slate-900 font-bold shadow-sm'
+                  : 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200'
+              }">
+                <span>${reg.shortName}${reg.isHome ? ' (Home)' : ''}</span>
+                ${reg.unreadCount > 0 && !isSelected ? `<span class="bg-amber-300 text-slate-900 px-1 rounded font-bold">${reg.unreadCount}</span>` : ''}
+              </button>
+            `;
+          }).join('')}
+          <button onclick="openJoinRegionModal()" class="px-2 py-1 rounded text-[9px] mono whitespace-nowrap bg-white border border-dashed border-slate-500 text-slate-700 hover:bg-slate-100 font-bold">
+            + Region
+          </button>
+        </div>
+      `;
+    }
+
+    // ============================================================================
+    // 6-SCREEN FLOW DATA FOR PART 3: MULTI-REGION COMMZ
+    // ============================================================================
+    const SCREENS = [
+      // SCREEN 1: COMMZ HOME — MULTI-REGION SWITCHER, CHANNEL TAXONOMY, HIGHER-LEVEL CHANNELS & GLOBAL DMS
+      {
+        id: 'COMMZ-01',
+        shortLabel: '1. Regions & Channels',
+        title: 'Commz Home — Regions, Core/Topic/AO Channels, Higher-Level Org Channels & Global DMs',
+        persona: 'All Verified PAX',
+        activeTab: 'commz',
+        summary: 'The primary navigation hub for Commz. Includes the Multi-Region Switcher at the top, Core Region Channels (#announcements, #special_events, #event_mumblechatter without noisy unread badges), Topic & Optional AO Channels, Higher-Level Channels (Area #mumblechatter enabled by default, expandable up to Territory, Sector, and Nation), and a Global DM Inbox.',
+        sltNotes: [
+          'Updated per your feedback: Removed the `"Auto-Synced"` label and removed the `"Active"` / unread badge on `#event_mumblechatter` so workout threads don\'t inflate a user\'s unread count.',
+          'Added **Higher-Level Channels** following the F3 Org Chart (`AO → Region → Area → Territory → Sector → Nation`): **Area `#mumblechatter`** (`#area-clt-mumblechatter`) is enabled by default, and users can tap **`+ Levels / Browse`** to enable Territory, Sector, or Nation channels.',
+          'Added a **Bottom Navigation Unread Badge** on the `Commz` icon (`3`) that strictly counts unread Announcements, `@mentions`, and Direct Messages.'
+        ],
+        devNotes: [
+          'Org Hierarchy Mapping: Pulls parent `area_id`, `territory_id`, `sector_id`, and `nation_id` from the F3 Org Chart service (`org.f3nation.com`) to provision shared Matrix Spaces.',
+          'Global DM Inbox: Direct and Group DM rooms are scoped globally to the user\'s F3 SSO `pax_id`, displaying each participant\'s home region suffix (`Crash (Metro)`).'
+        ],
+        questions: [
+          'Click **`# area-clt-mumblechatter`** or **`+ Levels / Browse`** under Section 4 inside the phone to test the new Area/Territory/Sector/Nation channels!'
+        ],
+        renderHTML: () => {
+          const reg = SUBSCRIBED_REGIONS[activeRegionId];
+          const enabledHigherChannels = HIGHER_LEVEL_CHANNELS.filter(c => c.enabled);
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-1.5">
+                <!-- Multi-Region Switcher Strip -->
+                ${renderRegionSwitcherBarHTML()}
+
+                <!-- Active Region Header + Admin Gear Icon -->
+                <div class="flex items-center justify-between bg-slate-50 px-2 py-1 rounded border border-slate-300">
+                  <div>
+                    <div class="text-xs font-bold text-slate-900">${reg.fullName}</div>
+                    <div class="text-[9px] mono text-slate-500">
+                      ${reg.isHome ? 'Home Region • SLT/Admin Access' : 'Subscribed Nearby Region'}
+                    </div>
+                  </div>
+                  <button onclick="goToStep(5)" class="wf-btn-secondary px-2 py-0.5 text-[9px] mono font-bold" title="Region Admin Channel Settings">
+                    ⚙️ Admin Setup
+                  </button>
+                </div>
+
+                <!-- 1. CORE REGION CHANNELS (NO AUTO-SYNCED LABEL, NO ACTIVE BADGE ON EVENT_MUMBLECHATTER) -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-700">1. Core Region Channels</span>
+                  </div>
+                  ${reg.coreChannels.map(ch => `
+                    <div onclick="openChannelFromDirectory('${ch.id}')" class="flex items-center justify-between p-1 rounded cursor-pointer hover:bg-slate-100 transition">
+                      <div class="truncate pr-2">
+                        <span class="text-[10px] mono ${ch.unread ? 'font-bold text-slate-900' : 'font-medium text-slate-700'}"># ${ch.name}</span>
+                        <span class="text-[8px] text-slate-500 block truncate">${ch.desc}</span>
+                      </div>
+                      ${ch.badge ? `<span class="mono text-[8px] px-1.5 py-0.5 rounded font-bold shrink-0 ${ch.unread ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-700'}">${ch.badge}</span>` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+
+                <!-- 2. TOPIC CHANNELS & 3. OPTIONAL AO CHANNELS (COMPACT) -->
+                <div class="wf-box p-2 space-y-1.5">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-700">2. Region Topic &amp; AO Channels</span>
+                    <button onclick="goToStep(5)" class="text-[8px] mono font-bold underline text-slate-700">+ Add / Setup</button>
+                  </div>
+                  <div class="flex flex-wrap gap-1">
+                    ${reg.topicChannels.map(ch => `
+                      <button onclick="openChannelFromDirectory('${ch.id}')" class="px-2 py-0.5 rounded border text-[9px] mono transition ${
+                        ch.unread ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+                      }">
+                        # ${ch.name} ${ch.unread ? '●' : ''}
+                      </button>
+                    `).join('')}
+                    ${reg.aoChannelsEnabled ? reg.aoChannels.map(ao => `
+                      <button onclick="openChannelFromDirectory('${ao.id}')" class="px-2 py-0.5 rounded border text-[9px] mono ${
+                        ao.unread ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-white text-slate-700 border-slate-300'
+                      }">
+                        # ${ao.name}
+                      </button>
+                    `).join('') : `
+                      <span class="text-[8px] text-slate-400 italic block w-full">AO channels off in ${reg.shortName} (uses #event_mumblechatter)</span>
+                    `}
+                  </div>
+                </div>
+
+                <!-- 3. HIGHER-LEVEL ORG CHANNELS (AREA DEFAULT -> TERRITORY -> SECTOR -> NATION) -->
+                <div class="wf-box p-2 space-y-1 bg-slate-50">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-800">3. Higher-Level Channels (Area → Nation)</span>
+                    <button onclick="openHigherLevelChannelsModal()" class="text-[8px] mono font-bold underline text-slate-800">+ Levels / Browse</button>
+                  </div>
+                  <div class="space-y-1 pt-0.5">
+                    ${enabledHigherChannels.map(ch => `
+                      <div onclick="openChannelFromDirectory('${ch.id}')" class="flex items-center justify-between p-1 rounded bg-white border border-slate-300 cursor-pointer hover:bg-slate-100">
+                        <div class="truncate pr-1">
+                          <span class="text-[10px] mono font-bold text-slate-900"># ${ch.name}</span>
+                          <span class="text-[8px] text-slate-500 block truncate">${ch.orgName}</span>
+                        </div>
+                        <span class="mono text-[8px] bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded font-bold shrink-0">${ch.level.split(' ')[0]}</span>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <!-- 4. GLOBAL DIRECT & GROUP MESSAGES (SHOWING HOME REGION AFTER NAME) -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-700">4. Global Direct &amp; Group Messages</span>
+                    <button onclick="goToStep(4)" class="text-[8px] mono font-bold underline text-slate-700">Open Inbox →</button>
+                  </div>
+                  ${DM_CONVERSATIONS.map(dm => `
+                    <div onclick="activeDmConvoId='${dm.id}'; goToStep(4);" class="flex items-center justify-between p-1 rounded cursor-pointer hover:bg-slate-100 text-[9px]">
+                      <div class="truncate pr-2">
+                        <span class="${dm.unread ? 'font-bold text-slate-900' : 'text-slate-700'}">💬 ${dm.title}</span>
+                      </div>
+                      <span class="mono text-[8px] shrink-0 ${dm.unread ? 'bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold' : 'text-slate-400'}">
+                        ${dm.unread ? '● 1 NEW' : 'View →'}
+                      </span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 2: #EVENT_MUMBLECHATTER (PREBLAST & BACKBLAST WORKOUT THREADS WITH "MY EVENTS" FILTER)
+      {
+        id: 'COMMZ-02',
+        shortLabel: '2. #event_mumblechatter',
+        title: '#event_mumblechatter — Preblast & Backblast Threads (With "My Events" Filter)',
+        persona: 'All Verified PAX',
+        activeTab: 'commz',
+        summary: 'Houses separate root threads for each workout\'s Preblast and Backblast without contributing to the user\'s global unread count. Includes top filter buttons for All Events, My Events (workouts the user has HC\'d or Q\'d for), Preblasts, and Backblasts.',
+        sltNotes: [
+          'Updated per your feedback: Removed the item counts from the top filter buttons and added a **"My Events"** filter button so a PAX can immediately filter down to the workouts he has HC\'d or Q\'d for.',
+          'Maintains separate root threads for Preblasts and Backblasts, and never inflates the user\'s unread Commz badge.'
+        ],
+        devNotes: [
+          '`My Events` filter queries `#event_mumblechatter` root posts where `event_id` is in the user\'s `hc_events` or `q_events` list.',
+          'Separate root messages (`type: "PREBLAST"` and `type: "BACKBLAST"`) are posted to `#event_mumblechatter` as each lifecycle stage occurs.'
+        ],
+        questions: [
+          'Try clicking the **`[My Events]`** filter button at the top of the phone screen to see it filter out the un-HC\'d Ironclad workout and show only Crash\'s Q and HC events!'
+        ],
+        renderHTML: () => {
+          const filteredPosts = EVENT_MUMBLE_POSTS.filter(p => {
+            if (eventMumbleFilter === 'my_events') return p.isMyEvent;
+            if (eventMumbleFilter === 'preblast') return p.type === 'PREBLAST';
+            if (eventMumbleFilter === 'backblast') return p.type === 'BACKBLAST';
+            return true;
+          });
+
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Channel Header -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline block">
+                      ← F3 Metro Channels
+                    </button>
+                    <h3 class="text-sm font-bold text-slate-900 mono"># event_mumblechatter</h3>
+                  </div>
+                  <span class="text-[8px] mono bg-slate-100 border border-slate-300 px-1.5 py-0.5 rounded text-slate-600">
+                    Muted from Unreads
+                  </span>
+                </div>
+
+                <!-- Filter Bar: All Events / My Events / Preblasts / Backblasts (No Counts) -->
+                <div class="grid grid-cols-4 gap-1 bg-slate-100 p-1 rounded border border-slate-300 text-[9px] mono">
+                  <button onclick="eventMumbleFilter='all'; renderAll();" class="py-1 rounded font-bold ${eventMumbleFilter === 'all' ? 'bg-slate-900 text-white' : 'text-slate-700'}">
+                    All Events
+                  </button>
+                  <button onclick="eventMumbleFilter='my_events'; renderAll();" class="py-1 rounded font-bold ${eventMumbleFilter === 'my_events' ? 'bg-slate-900 text-white' : 'text-slate-700'}">
+                    My Events
+                  </button>
+                  <button onclick="eventMumbleFilter='preblast'; renderAll();" class="py-1 rounded font-bold ${eventMumbleFilter === 'preblast' ? 'bg-slate-900 text-white' : 'text-slate-700'}">
+                    Preblasts
+                  </button>
+                  <button onclick="eventMumbleFilter='backblast'; renderAll();" class="py-1 rounded font-bold ${eventMumbleFilter === 'backblast' ? 'bg-slate-900 text-white' : 'text-slate-700'}">
+                    Backblasts
+                  </button>
+                </div>
+
+                <!-- Event Thread Cards Stream -->
+                <div class="space-y-2">
+                  ${filteredPosts.map(post => `
+                    <div class="wf-box p-2.5 space-y-1.5 bg-white">
+                      <!-- Event Type & AO Header -->
+                      <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-1.5">
+                          <span class="mono text-[9px] font-bold px-1.5 py-0.5 rounded ${
+                            post.type === 'BACKBLAST' ? 'bg-slate-900 text-white' : 'bg-amber-100 border border-slate-800 text-slate-900'
+                          }">
+                            ${post.type}
+                          </span>
+                          <span class="text-xs font-bold text-slate-900">${post.ao}</span>
+                        </div>
+                        ${post.myRoleBadge ? `
+                          <span class="text-[8px] mono font-bold bg-slate-200 text-slate-900 px-1.5 py-0.5 rounded">${post.myRoleBadge}</span>
+                        ` : `
+                          <span class="text-[9px] mono text-slate-500">${post.date}</span>
+                        `}
+                      </div>
+
+                      <!-- Q & Attendance / HC Meta -->
+                      <div class="flex items-center justify-between text-[10px] mono text-slate-700 bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                        <span><b>Q:</b> ${post.qName}</span>
+                        <span>
+                          ${post.type === 'BACKBLAST'
+                            ? `<b>Posted:</b> ${post.paxCount} PAX (${post.fngCount} FNG)`
+                            : `<b>HC Roster:</b> ${post.hcCount} PAX`}
+                        </span>
+                      </div>
+
+                      <!-- Snippet -->
+                      <p class="text-[10px] text-slate-700 leading-snug">
+                        ${post.snippet}
+                      </p>
+
+                      <!-- Emoji Reactions + Open Thread Row -->
+                      <div class="flex items-center justify-between pt-1 border-t border-slate-200">
+                        <div class="flex items-center gap-1">
+                          ${post.reactions.map((r, rIdx) => `
+                            <button onclick="toggleEventReaction('${post.id}', ${rIdx}, event)" class="px-1.5 py-0.5 rounded text-[9px] mono border transition ${
+                              r.active ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-50 text-slate-700 border-slate-300'
+                            }">
+                              ${r.emoji} ${r.count}
+                            </button>
+                          `).join('')}
+                        </div>
+
+                        <button onclick="openThreadView()" class="wf-btn-secondary px-2 py-1 text-[9px] mono font-bold">
+                          💬 ${post.replyCount} Replies →
+                        </button>
+                      </div>
+
+                      <!-- Latest Thread Preview Line -->
+                      <div onclick="openThreadView()" class="text-[9px] text-slate-500 truncate cursor-pointer hover:underline">
+                        ↳ Latest: ${post.lastReply}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 3: CHANNEL CHAT VIEW (REGION CHANNELS VS. HIGHER-LEVEL AREA CHANNEL)
+      {
+        id: 'COMMZ-03',
+        shortLabel: '3. Channel & @Mentions',
+        title: 'Channel Stream — Region Channels vs. Higher-Level Area Channel',
+        persona: 'All Verified PAX',
+        activeTab: 'commz',
+        summary: 'Shows inside a channel (#mumblechatter, #announcements, or the higher-level #area-clt-mumblechatter). In Higher-Level channels, user names automatically include their Home Region ("Rev (Waxhaw)") and @channel is disabled. In Region channels, @channel follows the region\'s Admin setting (SLT-only default vs. All PAX).',
+        sltNotes: [
+          'Updated per your feedback: Added `#area-clt-mumblechatter` to the top switcher pills on this screen so you can compare a **Region channel** with an **Area-level channel**.',
+          'When viewing `#area-clt-mumblechatter`, every author and `@mention` shows their Home Region suffix (`Rev (Waxhaw)`, `Gumbo (Rock Hill)`, `Crash (Metro)`), and `@channel` is **disabled** in the `[@ Mention]` popup.',
+          'When viewing a Region channel (`#mumblechatter`), `@channel` respects the Region Admin setting configured on Screen 6 (`SLT & Site Qs Only (Default)` vs. `All PAX`).'
+        ],
+        devNotes: [
+          'Display Name Resolver: When `room.scope !== "REGION"`, client appends `(${user.home_region_short_name})` to the rendered sender display name.',
+          'Permission Guard: `@channel` broadcast token is disabled entirely when `room.scope in ["AREA", "TERRITORY", "SECTOR", "NATION"]`, and gated by `region.at_channel_policy` in Region rooms.'
+        ],
+        questions: [
+          'Switch to the **`[#area-clt-mumble...]`** pill at the top of the phone screen, then click **`[@ Mention]`** above the composer to see how `Name (Region)` and the `@channel` restriction work!'
+        ],
+        renderHTML: () => {
+          const messages = CHANNEL_MESSAGES[activeChannelTab] || [];
+          const isHigherLevel = activeChannelTab === 'area-mumblechatter';
+          const reg = SUBSCRIBED_REGIONS[activeRegionId];
+          const sltOnlyAtChannel = reg.atChannelPolicy === 'slt_only';
+
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Top Channel Header + Quick Switcher between Region & Area Channels -->
+                <div class="border-b-2 border-slate-800 pb-1.5 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline">
+                      ← Back to Directory
+                    </button>
+                    <span class="text-[8px] mono px-1.5 py-0.5 rounded font-bold ${isHigherLevel ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-600'}">
+                      ${isHigherLevel ? 'ORG LEVEL: AREA (3 REGIONS)' : `REGION: ${reg.shortName.toUpperCase()}`}
+                    </span>
+                  </div>
+                  <!-- Interactive Channel Switcher Pills -->
+                  <div class="grid grid-cols-3 gap-1 pt-0.5">
+                    <button onclick="activeChannelTab='mumblechatter'; renderAll();" class="py-1 px-1 rounded text-[9px] mono truncate border ${
+                      activeChannelTab === 'mumblechatter' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      #mumblechatter
+                    </button>
+                    <button onclick="activeChannelTab='announcements'; renderAll();" class="py-1 px-1 rounded text-[9px] mono truncate border ${
+                      activeChannelTab === 'announcements' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      #announcements
+                    </button>
+                    <button onclick="activeChannelTab='area-mumblechatter'; renderAll();" class="py-1 px-1 rounded text-[9px] mono truncate border ${
+                      activeChannelTab === 'area-mumblechatter' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      #area-clt-mumble...
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Message Stream -->
+                <div class="space-y-2 max-h-[380px] overflow-y-auto pr-0.5">
+                  ${messages.map(msg => `
+                    <div class="wf-box p-2.5 space-y-1.5 ${msg.isSystemPost ? 'bg-amber-50/40 border-slate-900' : 'bg-white'}">
+                      ${msg.badge ? `
+                        <div class="text-[8px] mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded inline-block">
+                          ${msg.badge}
+                        </div>
+                      ` : ''}
+
+                      <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-1.5">
+                          <div class="w-5 h-5 rounded-full bg-slate-800 text-white mono text-[9px] font-bold flex items-center justify-center">
+                            ${msg.author.charAt(0)}
+                          </div>
+                          <span class="text-xs font-bold text-slate-900">${msg.author}</span>
+                          <span class="text-[8px] mono bg-slate-200 px-1 rounded text-slate-700">${msg.role}</span>
+                        </div>
+                        <span class="text-[9px] mono text-slate-400">${msg.time}</span>
+                      </div>
+
+                      ${msg.title ? `<div class="text-xs font-bold text-slate-900">${msg.title}</div>` : ''}
+
+                      <div class="text-[11px] text-slate-800 leading-snug">
+                        ${msg.text}
+                      </div>
+
+                      <!-- Emoji Reactions & Thread Button Row -->
+                      <div class="flex items-center justify-between pt-1 border-t border-slate-100">
+                        <div class="flex items-center gap-1 flex-wrap">
+                          ${msg.reactions.map((r, rIdx) => `
+                            <button onclick="toggleChannelMsgReaction('${activeChannelTab}', '${msg.id}', ${rIdx})" class="px-1.5 py-0.5 rounded text-[9px] mono border transition ${
+                              r.active ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-50 text-slate-700 border-slate-300'
+                            }">
+                              ${r.emoji} ${r.count}
+                            </button>
+                          `).join('')}
+                          <button onclick="showEmojiPopup = !showEmojiPopup; showMentionPopup = false; renderAll();" class="px-1.5 py-0.5 rounded text-[9px] mono border border-dashed border-slate-400 text-slate-600 hover:bg-slate-100" title="Add Emoji Reaction">
+                            +😊
+                          </button>
+                        </div>
+
+                        <button onclick="openThreadView()" class="text-[9px] mono font-bold text-slate-800 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded hover:bg-slate-200">
+                          💬 ${msg.replyCount} Replies →
+                        </button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Interactive @Mention / Emoji Popups + Text-Only Composer -->
+              <div class="space-y-1.5 pt-1 border-t-2 border-slate-800">
+                ${showMentionPopup ? `
+                  <div class="wf-box p-2 bg-slate-900 text-white space-y-1 text-[10px] mono">
+                    <div class="flex items-center justify-between text-[9px] text-slate-400 border-b border-slate-700 pb-0.5">
+                      <span>INSERT @MENTION</span>
+                      <button onclick="showMentionPopup=false; renderAll();">✕</button>
+                    </div>
+                    ${isHigherLevel ? `
+                      <div class="p-1 rounded bg-slate-800 text-slate-400 text-[9px] border border-slate-700">
+                        🔒 <b>@channel</b> is disabled in Higher-Level (Area/Territory/Sector/Nation) channels
+                      </div>
+                      <div class="grid grid-cols-2 gap-1">
+                        <button onclick="insertMentionIntoComposer('@Rev (Waxhaw)')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700">@Rev (Waxhaw)</button>
+                        <button onclick="insertMentionIntoComposer('@Gumbo (Rock Hill)')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700">@Gumbo (Rock Hill)</button>
+                        <button onclick="insertMentionIntoComposer('@Ironhorse (Metro)')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700">@Ironhorse (Metro)</button>
+                        <button onclick="insertMentionIntoComposer('@Stagecoach (Metro)')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700">@Stagecoach (Metro)</button>
+                      </div>
+                    ` : `
+                      <div class="grid grid-cols-2 gap-1">
+                        <button onclick="insertMentionIntoComposer('@channel')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 font-bold">
+                          @channel ${sltOnlyAtChannel ? '(SLT/Q Only)' : '(All PAX)'}
+                        </button>
+                        <button onclick="insertMentionIntoComposer('@Ironhorse')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700">@Ironhorse (1st F Q)</button>
+                        <button onclick="insertMentionIntoComposer('@Stagecoach')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700">@Stagecoach (Nantan)</button>
+                        <button onclick="insertMentionIntoComposer('@Kickstand')" class="text-left p-1 rounded bg-slate-800 hover:bg-slate-700">@Kickstand (FNG)</button>
+                      </div>
+                    `}
+                  </div>
+                ` : ''}
+
+                ${showEmojiPopup ? `
+                  <div class="wf-box p-2 bg-slate-900 text-white space-y-1 text-[10px] mono">
+                    <div class="flex items-center justify-between text-[9px] text-slate-400 border-b border-slate-700 pb-0.5">
+                      <span>F3 EMOJI PICKER</span>
+                      <button onclick="showEmojiPopup=false; renderAll();">✕</button>
+                    </div>
+                    <div class="flex items-center justify-around text-sm pt-0.5">
+                      ${['👊', '🔥', '💪', '🏃‍♂️', '🧱', '☕', '🎒', '⚡'].map(em => `
+                        <button onclick="insertEmojiIntoComposer('${em}')" class="hover:scale-125 transition p-1">${em}</button>
+                      `).join('')}
+                    </div>
+                  </div>
+                ` : ''}
+
+                <!-- Composer Formatting & Mention Toolbar -->
+                <div class="flex items-center justify-between gap-1">
+                  <div class="flex items-center gap-1">
+                    <button onclick="showMentionPopup = !showMentionPopup; showEmojiPopup = false; renderAll();" class="px-2 py-0.5 rounded border text-[10px] mono font-bold ${
+                      showMentionPopup ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-800 border-slate-400'
+                    }">
+                      @ Mention
+                    </button>
+                    <button onclick="showEmojiPopup = !showEmojiPopup; showMentionPopup = false; renderAll();" class="px-2 py-0.5 rounded border text-[10px] mono font-bold ${
+                      showEmojiPopup ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-800 border-slate-400'
+                    }">
+                      😊 Emoji
+                    </button>
+                    <button class="px-1.5 py-0.5 rounded border border-slate-300 bg-slate-50 text-[10px] mono text-slate-600" title="Attach Photo">
+                      📷
+                    </button>
+                  </div>
+                  <span class="text-[8px] mono text-slate-400">
+                    ${isHigherLevel ? '@channel Disabled (Area)' : sltOnlyAtChannel ? '@channel: SLT/Q Only' : '@channel: All PAX'}
+                  </span>
+                </div>
+
+                <div class="flex gap-1">
+                  <input type="text" class="wf-input bg-white" placeholder="Message #${activeChannelTab}..." value="${composerDraft}" oninput="composerDraft = this.value" />
+                  <button onclick="sendChannelMessage()" class="wf-btn-primary px-3 text-[10px] mono font-bold shrink-0">
+                    Send
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 4: SLACK-STYLE THREAD DRAWER VIEW (CLEAN HEADER WITHOUT TOGGLE BUTTONS)
+      {
+        id: 'COMMZ-04',
+        shortLabel: '4. Thread View',
+        title: 'Threaded Conversation View (#event_mumblechatter Thread)',
+        persona: 'All Verified PAX',
+        activeTab: 'commz',
+        summary: 'Opened when tapping "Replies" on an event post or channel message. Displays the root post at the top followed by nested replies, emoji reactions, and a thread composer with "Also send to #channel".',
+        sltNotes: [
+          'Updated per your feedback: Removed the extra `"Preblast"` and `"SLT Post"` toggle buttons from the top right of the thread header to keep the wireframe clean.',
+          'Includes the Slack-style **"Also send to #event_mumblechatter"** checkbox when replying inside a thread.'
+        ],
+        devNotes: [
+          'Uses Matrix `m.thread` relation (`rel_type: "m.thread"`, `event_id: root_message_id`).',
+          'Synced bidirectionally with Slack threads via `SyncBot` for hybrid regions.'
+        ],
+        questions: [
+          'Try clicking **`[Reply]`** at the bottom of the thread to test posting a nested reply!'
+        ],
+        renderHTML: () => {
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Clean Thread Top Bar (No Preblast / SLT Post Toggle Buttons) -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <button onclick="goToStep(1)" class="mono text-[9px] font-bold text-slate-600 hover:underline block">
+                      ← Back to #event_mumblechatter
+                    </button>
+                    <h3 class="text-xs font-bold text-slate-900 mono">
+                      Thread • AO: Rebel Base Preblast
+                    </h3>
+                  </div>
+                </div>
+
+                <!-- Root Parent Message Card -->
+                <div class="wf-box p-2 bg-amber-50/50 border-slate-900 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="mono text-[8px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">PREBLAST</span>
+                    <span class="mono text-[9px] font-bold text-slate-700">8 HC'd</span>
+                  </div>
+                  <div class="text-xs font-bold text-slate-900">AO: Rebel Base • Tomorrow @ 05:30 AM</div>
+                  <div class="text-[10px] text-slate-700"><b>Q:</b> Crash (You) • Running Shoes + Headlamp</div>
+                  <p class="text-[10px] text-slate-600 leading-snug">
+                    "Meet at the North High School track bleachers at 05:30 sharp. Interval work on the track and stairs!"
+                  </p>
+                </div>
+
+                <!-- Divider -->
+                <div class="flex items-center gap-2 text-[9px] mono text-slate-500">
+                  <span>${threadReplies.length} REPLIES</span>
+                  <div class="flex-1 border-t border-slate-300"></div>
+                </div>
+
+                <!-- Thread Replies List -->
+                <div class="space-y-1.5 max-h-[260px] overflow-y-auto pr-0.5">
+                  ${threadReplies.map(rep => `
+                    <div class="wf-box p-2 bg-white space-y-1">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-bold text-slate-900">${rep.author}</span>
+                        <span class="text-[8px] mono text-slate-400">${rep.time}</span>
+                      </div>
+                      <p class="text-[10px] text-slate-700 leading-snug">${rep.text}</p>
+                      ${rep.reactions && rep.reactions.length > 0 ? `
+                        <div class="flex gap-1 pt-0.5">
+                          ${rep.reactions.map(r => `
+                            <span class="px-1.5 py-0.2 rounded text-[8px] mono bg-slate-100 border border-slate-300 font-bold">${r.emoji} ${r.count}</span>
+                          `).join('')}
+                        </div>
+                      ` : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Thread Composer with "Also send to channel" -->
+              <div class="space-y-1.5 pt-1.5 border-t-2 border-slate-800">
+                <label class="flex items-center gap-1.5 text-[9px] mono text-slate-600 cursor-pointer">
+                  <input type="checkbox" ${alsoSendToChannel ? 'checked' : ''} onchange="alsoSendToChannel = this.checked" class="accent-slate-900" />
+                  <span>Also send to <b>#event_mumblechatter</b></span>
+                </label>
+                <div class="flex gap-1">
+                  <input type="text" class="wf-input bg-white" placeholder="Reply to thread (@PAX, 😊)..." readonly />
+                  <button onclick="sendThreadReply()" class="wf-btn-primary px-2.5 text-[10px] mono font-bold shrink-0">
+                    Reply
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 5: GLOBAL DIRECT & GROUP MESSAGES (WITH HOME REGION SUFFIXES)
+      {
+        id: 'COMMZ-05',
+        shortLabel: '5. Global DMs',
+        title: 'Global Direct & Group Messages (With Home Region Suffixes)',
+        persona: 'All Verified PAX',
+        activeTab: 'commz',
+        summary: 'Direct Messages (1:1) and Group DMs are global across all regions so PAX have one unified inbox. Every participant\'s name displays their Home Region in parentheses—e.g., "Crash (Metro)", "Ironhorse (Metro)", "Rev (Waxhaw)".',
+        sltNotes: [
+          'Updated per your feedback: Direct and Group DMs are now explicitly **Global across space**, and every participant\'s name is followed by their Home Region (`Crash (Metro)`, `Rev (Waxhaw)`).',
+          'Unread DMs increment the unread indicator badge on the bottom `Commz` navigation button.'
+        ],
+        devNotes: [
+          'Global DM rooms use Matrix `is_direct: true` and format member names as `${f3_name} (${home_region_short})` across both 1:1 and multi-PAX group conversations.'
+        ],
+        questions: [
+          'Toggle between the **Cross-Region Group DM** (`Crash (Metro), Ironhorse (Metro), Rev (Waxhaw)`) and the **1:1 DM** (`Kickstand (Metro)`) at the top of the phone!'
+        ],
+        renderHTML: () => {
+          const activeDm = DM_CONVERSATIONS.find(d => d.id === activeDmConvoId) || DM_CONVERSATIONS[0];
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header + New DM Button -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline block">
+                      ← Back to Commz Directory
+                    </button>
+                    <h3 class="text-xs font-bold text-slate-900">Global Direct &amp; Group DMs</h3>
+                  </div>
+                  <button onclick="showPhoneModal('<div class=\\'space-y-2 text-center\\'><div class=\\'mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded inline-block\\'>NEW GLOBAL 1:1 OR GROUP DM</div><input type=\\'text\\' class=\\'wf-input bg-white\\' value=\\'🔍 Search PAX (e.g., Rev (Waxhaw))...\\' readonly /><p class=\\'text-[10px] text-slate-600\\'>Search across all regions. Names display with their Home Region suffix.</p><button onclick=\\'closePhoneModal()\\' class=\\'w-full wf-btn-primary py-1.5 text-xs font-bold mono\\'>Close</button></div>')" class="wf-btn-primary px-2 py-1 text-[9px] mono font-bold">
+                    + New DM
+                  </button>
+                </div>
+
+                <!-- Switcher between Group DM and 1:1 DM -->
+                <div class="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded border border-slate-300">
+                  <button onclick="activeDmConvoId='dm-group-q'; renderAll();" class="py-1 px-1.5 rounded text-[9px] mono font-bold truncate ${
+                    activeDmConvoId === 'dm-group-q' ? 'bg-slate-900 text-white' : 'text-slate-700'
+                  }">
+                    👥 Group: Metro + Waxhaw
+                  </button>
+                  <button onclick="activeDmConvoId='dm-1on1-kickstand'; DM_CONVERSATIONS[1].unread=false; renderAll();" class="py-1 px-1.5 rounded text-[9px] mono font-bold truncate ${
+                    activeDmConvoId === 'dm-1on1-kickstand' ? 'bg-slate-900 text-white' : 'text-slate-700'
+                  }">
+                    👤 1:1: Kickstand (Metro)
+                  </button>
+                </div>
+
+                <!-- Active DM Header Card -->
+                <div class="wf-box p-2 bg-slate-50">
+                  <div class="text-[8px] mono font-bold uppercase text-slate-500">${activeDm.type}</div>
+                  <div class="text-[11px] font-bold text-slate-900 leading-snug">${activeDm.title}</div>
+                  <div class="text-[9px] text-slate-600">${activeDm.subtitle}</div>
+                </div>
+
+                <!-- DM Messages Stream -->
+                <div class="space-y-2">
+                  ${activeDm.messages.map(m => `
+                    <div class="wf-box p-2 space-y-1 ${m.author.includes('You') ? 'bg-slate-100 border-slate-900' : 'bg-white'}">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-bold text-slate-900">${m.author}</span>
+                        <span class="text-[8px] mono text-slate-400">${m.time}</span>
+                      </div>
+                      <p class="text-[10px] text-slate-800 leading-snug">${m.text}</p>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- DM Composer -->
+              <div class="space-y-1 pt-1.5 border-t-2 border-slate-800">
+                <div class="flex gap-1">
+                  <input type="text" class="wf-input bg-white" placeholder="Message ${activeDm.title}..." readonly />
+                  <button class="wf-btn-primary px-2.5 text-[10px] mono font-bold">Send</button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 6: REGION ADMIN COMMZ SETUP (AO CHANNEL TOGGLE, @CHANNEL PERMISSIONS & CUSTOM CHANNELS)
+      {
+        id: 'COMMZ-06',
+        shortLabel: '6. Admin Channel Setup',
+        title: 'Region Admin — AO Channels, @channel Permissions, Custom Channels & Approvals',
+        persona: 'Region Admins / SLT (Nantan, Weasel Shaker, ITQ)',
+        activeTab: 'commz',
+        summary: 'Allows Region Admins to configure their region\'s Commz settings: toggling per-AO channels, configuring @channel permissions (locked to Region & AO SLT by default, or enabled for all users), creating custom topic channels, and approving self-registered PAX.',
+        sltNotes: [
+          'Updated per your feedback: Added **Section 3 (`@channel` Permissions)** so Region Admins can choose between **Region & AO SLT Only (Default)** or **Enabled for All Users**.',
+          'Note that Higher-Level Channels (`Area → Territory → Sector → Nation`) always have `@channel` disabled globally to prevent mass-notification spam across regions.'
+        ],
+        devNotes: [
+          'PATCH `/v1/regions/{region_id}/commz-config` updates `ao_channels_enabled` (`boolean`) and `at_channel_policy` (`"slt_only"` | `"all_pax"`), syncing Matrix room power levels (`power_levels.notifications.room`).'
+        ],
+        questions: [
+          'Try toggling **`@channel Permissions`** between **`SLT & Site Qs Only (Default)`** and **`All Region PAX`**, then jump back to **Screen 3** (`#mumblechatter`) to see the live permission label update!'
+        ],
+        renderHTML: () => {
+          const reg = SUBSCRIBED_REGIONS[activeRegionId];
+          const isSltOnly = reg.atChannelPolicy === 'slt_only';
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-1.5">
+                <!-- Header -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1">
+                  <div>
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline block">
+                      ← Back to ${reg.shortName}
+                    </button>
+                    <h3 class="text-xs font-bold text-slate-900">⚙️ Region Admin: Commz Setup</h3>
+                  </div>
+                  <span class="mono text-[8px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">
+                    SLT / ADMIN
+                  </span>
+                </div>
+
+                <!-- 1. Optional Per-AO Channels Toggle -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <div class="text-[10px] font-bold text-slate-900">1. Enable Channel for Each AO</div>
+                      <div class="text-[8px] text-slate-500">Auto-creates #ao-* channels for active AOs</div>
+                    </div>
+                    <button onclick="toggleRegionAoChannels()" class="px-2 py-0.5 rounded text-[9px] mono font-bold border-2 transition ${
+                      reg.aoChannelsEnabled ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-400'
+                    }">
+                      ${reg.aoChannelsEnabled ? '✓ ENABLED' : 'OFF'}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 2. @channel Permissions Setting (SLT Default vs All Users) -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] font-bold text-slate-900">2. @channel Mention Permissions</span>
+                    <span class="text-[8px] mono text-slate-500">Region Channels</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1 pt-0.5">
+                    <button onclick="setRegionAtChannelPolicy('slt_only')" class="p-1.5 rounded border text-[9px] mono text-center transition ${
+                      isSltOnly ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-50 text-slate-700 border-slate-300'
+                    }">
+                      🔒 Region &amp; AO SLT (Default)
+                    </button>
+                    <button onclick="setRegionAtChannelPolicy('all_pax')" class="p-1.5 rounded border text-[9px] mono text-center transition ${
+                      !isSltOnly ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-50 text-slate-700 border-slate-300'
+                    }">
+                      🌐 Enabled for All Users
+                    </button>
+                  </div>
+                  <div class="text-[8px] text-slate-500 italic">
+                    Note: @channel is always disabled in Area/Territory/Sector/Nation channels.
+                  </div>
+                </div>
+
+                <!-- 3. Add Custom Topic Channel Form -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="text-[10px] font-bold text-slate-900">3. Add Custom Region Topic Channel</div>
+                  <div class="grid grid-cols-2 gap-1">
+                    <input type="text" class="wf-input bg-white" placeholder="Name (e.g. ironpax)" value="${newCustomChannelName}" oninput="newCustomChannelName = this.value" />
+                    <input type="text" class="wf-input bg-white" placeholder="Topic / desc..." value="${newCustomChannelDesc}" oninput="newCustomChannelDesc = this.value" />
+                  </div>
+                  <button onclick="addCustomRegionChannel()" class="w-full wf-btn-primary py-1 text-[9px] mono font-bold">
+                    + Create Custom Channel in ${reg.shortName}
+                  </button>
+                </div>
+
+                <!-- 4. Self-Signup Commz Approval Queue -->
+                <div class="wf-box-dashed p-2 bg-white space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-800">4. Pending Commz Approvals (1)</span>
+                    <span class="text-[8px] mono text-slate-500">Self-Signup Gate</span>
+                  </div>
+                  <div class="flex items-center justify-between text-[9px] bg-slate-50 p-1 rounded border border-slate-200">
+                    <div>
+                      <b>Dave Ross (FNG)</b> • Requested F3 Metro
+                    </div>
+                    <button onclick="this.textContent='✓ Approved'; this.className='px-2 py-0.5 rounded bg-slate-900 text-white text-[8px] mono font-bold';" class="wf-btn-secondary px-2 py-0.5 text-[8px] mono font-bold">
+                      Approve
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      }
+    ];
+
+    // ============================================================================
+    // RENDER & NAVIGATION FUNCTIONS
+    // ============================================================================
+    function setViewMode(mode) {
+      currentViewMode = mode;
+      const interactiveView = document.getElementById('interactiveView');
+      const boardView = document.getElementById('boardView');
+      const btnInteractive = document.getElementById('modeInteractiveBtn');
+      const btnBoard = document.getElementById('modeBoardBtn');
+
+      if (mode === 'interactive') {
+        interactiveView.classList.remove('hidden');
+        boardView.classList.add('hidden');
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      } else {
+        interactiveView.classList.add('hidden');
+        boardView.classList.remove('hidden');
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      }
+
+      renderAll();
+    }
+
+    function navigateStep(delta) {
+      const nextIdx = currentStepIndex + delta;
+      if (nextIdx >= 0 && nextIdx < SCREENS.length) {
+        currentStepIndex = nextIdx;
+        closePhoneModal();
+        renderAll();
+      }
+    }
+
+    function goToStep(index) {
+      if (index >= 0 && index < SCREENS.length) {
+        currentStepIndex = index;
+        closePhoneModal();
+        if (currentViewMode === 'board') {
+          setViewMode('interactive');
+        } else {
+          renderAll();
+        }
+      }
+    }
+
+    function updateJumpButtons() {
+      const dirBtn = document.getElementById('jumpDirectoryBtn');
+      const thdBtn = document.getElementById('jumpThreadsBtn');
+      const admBtn = document.getElementById('jumpDmsAdminBtn');
+
+      const activeClass = 'px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white';
+      const inactiveClass = 'px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200';
+
+      dirBtn.className = currentStepIndex <= 1 ? activeClass : inactiveClass;
+      thdBtn.className = (currentStepIndex === 2 || currentStepIndex === 3) ? activeClass : inactiveClass;
+      admBtn.className = currentStepIndex >= 4 ? activeClass : inactiveClass;
+    }
+
+    function renderBottomNavHTML(activeTabId) {
+      const unreadTotal = getCommzNavUnreadTotal();
+      return CORE_TABS.map(tab => {
+        const isActive = activeTabId === tab.id;
+        const showCommzBadge = tab.id === 'commz' && unreadTotal > 0;
+        return `
+          <button onclick="handleBottomTabClick('${tab.id}')" class="relative p-1 rounded transition ${
+            isActive ? 'bg-slate-900 text-white font-bold' : 'text-slate-600 hover:bg-slate-200'
+          }">
+            ${showCommzBadge ? `
+              <span title="Unread Announcements, @Mentions & DMs" class="absolute top-0.5 right-1.5 bg-amber-300 text-slate-900 border border-slate-900 rounded-full px-1 text-[8px] mono font-bold leading-tight">
+                ${unreadTotal}
+              </span>
+            ` : ''}
+            <div class="w-3.5 h-3.5 mx-auto mb-0.5 border ${isActive ? 'border-white bg-slate-700' : 'border-slate-500'} rounded-sm flex items-center justify-center text-[7px]">
+              ${tab.id === 'home' ? '★' : tab.id === 'map_cal' ? '📅' : tab.id === 'commz' ? '💬' : ''}
+            </div>
+            <div class="text-[9px] mono leading-none">${tab.label}</div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderFlowStepper() {
+      const container = document.getElementById('flowStepperContainer');
+      container.innerHTML = SCREENS.map((scr, idx) => {
+        const isCurrent = idx === currentStepIndex && currentViewMode === 'interactive';
+        return `
+          <button onclick="goToStep(${idx})" class="px-2.5 py-1 rounded text-xs mono whitespace-nowrap transition border ${
+            isCurrent
+              ? 'bg-slate-900 text-white border-slate-900 font-bold shadow-sm'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+          }">
+            ${scr.shortLabel}
+          </button>
+          ${idx < SCREENS.length - 1 ? '<span class="text-slate-400 mono text-xs">→</span>' : ''}
+        `;
+      }).join('');
+    }
+
+    function renderInteractiveView() {
+      const screen = SCREENS[currentStepIndex];
+      const reg = SUBSCRIBED_REGIONS[activeRegionId];
+
+      // Phone Status Bar & Viewport
+      document.getElementById('phoneStatusRegionLabel').textContent = `05:25 AM • ${reg.shortName}`;
+      document.getElementById('phoneScreenViewport').innerHTML = screen.renderHTML();
+      document.getElementById('phoneBottomNav').innerHTML = renderBottomNavHTML(screen.activeTab);
+
+      // Prev / Next controls
+      document.getElementById('screenCounterBadge').textContent = `Screen ${currentStepIndex + 1} of ${SCREENS.length}`;
+      document.getElementById('prevScreenBtn').disabled = currentStepIndex === 0;
+      document.getElementById('nextScreenBtn').disabled = currentStepIndex === SCREENS.length - 1;
+
+      // Right-hand Inspector
+      document.getElementById('inspectorScreenId').textContent = `${screen.id} • STEP ${currentStepIndex + 1} OF ${SCREENS.length}`;
+      document.getElementById('inspectorTitle').textContent = screen.title;
+      document.getElementById('inspectorPersonaBadge').textContent = `Persona: ${screen.persona}`;
+      document.getElementById('inspectorSummary').textContent = screen.summary;
+
+      // SLT & Dev Visibility Toggles
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      document.getElementById('sltNotesCard').classList.toggle('hidden', !showSlt);
+      document.getElementById('devNotesCard').classList.toggle('hidden', !showDev);
+
+      document.getElementById('inspectorSltList').innerHTML = screen.sltNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorDevList').innerHTML = screen.devNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorQuestionsList').innerHTML = screen.questions
+        .map(item => `<li>${item}</li>`)
+        .join('');
+    }
+
+    function renderBoardView() {
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+      const reg = SUBSCRIBED_REGIONS[activeRegionId];
+
+      const container = document.getElementById('boardColumnsContainer');
+      container.innerHTML = SCREENS.map((screen, idx) => `
+        <div class="w-[350px] shrink-0 flex flex-col gap-3">
+          <!-- Step Header Banner -->
+          <div onclick="goToStep(${idx})" class="wf-box p-3 cursor-pointer hover:bg-slate-50 transition">
+            <div class="flex items-center justify-between">
+              <span class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">${screen.id}</span>
+              <span class="mono text-[10px] text-slate-500 underline">Inspect Screen →</span>
+            </div>
+            <h3 class="text-sm font-bold text-slate-900 mt-1">${screen.title}</h3>
+            <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">${screen.summary}</p>
+          </div>
+
+          <!-- Mini Wireframe Phone Card -->
+          <div class="wf-phone !w-[350px] !min-w-[350px] !h-[680px]">
+            <div class="bg-slate-100 border-b-2 border-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px] mono text-slate-600">
+              <span>05:25 AM • ${reg.shortName}</span>
+              <span>${screen.id}</span>
+              <span>5G</span>
+            </div>
+            <div class="flex-1 overflow-y-auto p-3 flex flex-col justify-between bg-white">
+              ${screen.renderHTML()}
+            </div>
+            <div class="bg-slate-100 border-t-2 border-slate-800 px-2 py-1.5 grid grid-cols-5 gap-1 text-center">
+              ${renderBottomNavHTML(screen.activeTab)}
+            </div>
+          </div>
+
+          <!-- Optional Annotations Below Each Screen on Board -->
+          ${showSlt ? `
+            <div class="wf-box p-3 bg-amber-50/70 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">SLT PURPOSE:</div>
+              <ul class="list-disc list-inside space-y-1 text-[11px] text-slate-700">
+                ${screen.sltNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+
+          ${showDev ? `
+            <div class="wf-box p-3 bg-slate-50 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">DEV / API TOUCHPOINTS:</div>
+              <ul class="list-disc list-inside space-y-1 text-[10px] mono text-slate-600">
+                ${screen.devNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderAll() {
+      updateJumpButtons();
+      renderFlowStepper();
+      renderInteractiveView();
+      if (currentViewMode === 'board') {
+        renderBoardView();
+      }
+    }
+
+    window.onload = function () {
+      renderAll();
+    };
+  </script>
+</body>
+</html>

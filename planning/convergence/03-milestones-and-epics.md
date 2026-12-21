@@ -1,6 +1,8 @@
 # Convergence — Milestones (`M0`–`M5`) & Epics Catalog
 
 > **Purpose:** Execution-ready hierarchy of **6 Milestones (`M0`–`M5`)** and **36 Epics** (`24` in V1 `M0`–`M4` + `12` in Post-GA `M5` Ideal Future State) mapped to the **4 development stages**, structured for 1:1 translation into GitHub Milestones, Parent `Epic` Issues, and Bite-Sized Sub-Issues.
+>
+> **Wireframe Prototypes (`wireframes/`):** [Onboarding](wireframes/f3_onboarding_wireframe_workbench.html) · [Home & Map/Cal](wireframes/f3_core_app_wireframe_home_map_cal_loop.html) · [Commz](wireframes/f3_commz_multi_region_chat_wireframe.html) · [Resources (`M5` except `RES-06`)](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html) · [Profile & PAX Vault](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html) _(unmodified 5-tab reference mockups; V1 ships 4 tabs and defers Q Planner, 5th tab, & charts/leaderboards to `M5`)_.
 
 ---
 
@@ -135,7 +137,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M1-2`: Onboarding, Unauthenticated Discovery & FNG Lifecycle
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence / Auth / API` | `Owner Seam: Volunteer Dev / Code Q`
-- **Wireframes:** `FNG-01` – `FNG-06`, `PAX-01` – `PAX-04`
+- **Wireframes:** [`FNG-01` – `FNG-06`, `PAX-01` – `PAX-04`](wireframes/f3_onboarding_wireframe_workbench.html)
 - **Blocked By:** `EPIC-M0-4`, `EPIC-M0-5`, `EPIC-M1-1`
 - **Starter Sub-Issues:**
   - Build `FNG-01` / `PAX-01` Welcome Fork with `"Skip for now: Just show workouts near me"` unauthenticated Map/Cal access and locked `Commz` tap modal (`FNG-01`).
@@ -147,7 +149,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M1-3`: Home Hub — SLT Announcements, Special Events & Region Card
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: Medium` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly UI Slice`
-- **Wireframes:** `HOME-01`, `HOME-02`
+- **Wireframes:** [`HOME-01`, `HOME-02`](wireframes/f3_core_app_wireframe_home_map_cal_loop.html)
 - **Blocked By:** `EPIC-M0-4`, `EPIC-M1-1`
 - **Starter Sub-Issues:**
   - Implement `announcement.*` oRPC endpoints (`listByRegion`, `markRead`, `toggleReaction`, `create`/`update` gated by `Permission.MessagesSend`).
@@ -159,7 +161,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M1-4`: Merged Map & Calendar Discovery, Filters, HC & Q Claiming
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly UI Slice`
-- **Wireframes:** `MAP-01`, `CAL-01`
+- **Wireframes:** [`MAP-01`, `CAL-01`](wireframes/f3_core_app_wireframe_home_map_cal_loop.html)
 - **Blocked By:** `EPIC-M0-4`, `EPIC-M0-5`, `EPIC-M1-1`
 - **Starter Sub-Issues:**
   - Build persistent segmented `Map | Calendar` switcher (defaulting `map` for FNGs, `calendar` for verified PAX, persisted to user preferences).
@@ -171,7 +173,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M1-5`: Workout Preblast & 30-Second Backblast Flow
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Core Feature Dev`
-- **Wireframes:** `EVT-01`, `EVT-02`, `BB-01`
+- **Wireframes:** [`EVT-01`, `EVT-02`, `BB-01`](wireframes/f3_core_app_wireframe_home_map_cal_loop.html)
 - **Blocked By:** `EPIC-M1-1`, `EPIC-M1-4`
 - **Starter Sub-Issues:**
   - Build `EVT-01` Member Preblast View (recommended gear chips, public Preblast notes, HC roster — strictly omitting Edit and Log Backblast).
@@ -182,7 +184,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M1-6`: Core PAX Profile (`F3 Me` Parity), Preferences & Audited Safety Lookup
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: Medium` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly UI Slice`
-- **Wireframes:** `PROF-01` (header/safety), `PROF-05`, `PROF-06`
+- **Wireframes:** [`PROF-01` (header/safety), `PROF-05`, `PROF-06`](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html)
 - **Blocked By:** `EPIC-M0-5`, `EPIC-M1-1`
 - **Starter Sub-Issues:**
   - Build `PROF-01` Identity Card & `PROF-05` Edit Profile (`F3 Name`, `Hospital Name`, `Home Region`, `Home AO`, GCS Avatar upload, Emergency Contact/Phone/Medical notes synced via `/v1/me/profile`).
@@ -209,7 +211,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M2-2`: Core Region Commz UI, `#event_mumblechatter` & Admin Setup
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence` | `Owner Seam: Core Feature Dev`
-- **Wireframes:** `COMMZ-01` (Single Region), `COMMZ-02`, `COMMZ-03`, `COMMZ-04`, `COMMZ-06`, plus Commz links in `HOME-02` & `EVT-01/02`
+- **Wireframes:** [`COMMZ-01` (Single Region), `COMMZ-02`, `COMMZ-03`, `COMMZ-04`, `COMMZ-06`](wireframes/f3_commz_multi_region_chat_wireframe.html), plus Commz links in [`HOME-02` & `EVT-01/02`](wireframes/f3_core_app_wireframe_home_map_cal_loop.html)
 - **Blocked By:** `EPIC-M1-3`, `EPIC-M1-5`, `EPIC-M2-1`
 - **Starter Sub-Issues:**
   - Build `COMMZ-01` Single Home Region directory (`#announcements`, `#special_events`, `#event_mumblechatter` unbadged, topic pills, `#ao-*` rooms) + bottom nav strict unread badge.
@@ -222,7 +224,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M2-3`: Global 1:1 & Group Direct Messages with Region Suffixes
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Core Feature Dev`
-- **Wireframes:** `COMMZ-01` (DM section), `COMMZ-05`
+- **Wireframes:** [`COMMZ-01` (DM section), `COMMZ-05`](wireframes/f3_commz_multi_region_chat_wireframe.html)
 - **Blocked By:** `EPIC-M2-1`
 - **Starter Sub-Issues:**
   - Build `COMMZ-05` Global DM & Group DM inbox and composer with `F3 Name (HomeRegion)` participant labels.
@@ -282,7 +284,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M3-3`: FNG Intro Video/Lingo, App Help (`Profile`) & Outbound F3 Resource Links
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: Low` | `App: Convergence` | `Owner Seam: Volunteer-Friendly Slice (GFI Candidates)`
-- **Wireframes:** `FNG-03` (video/lingo), `RES-06` (housed in `Profile` / `Home` within V1's 4-tab shell)
+- **Wireframes:** [`FNG-03` (video/lingo)](wireframes/f3_onboarding_wireframe_workbench.html), [`RES-06` (housed in `Profile` / `Home` within V1's 4-tab shell)](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html)
 - **Blocked By:** `EPIC-M0-4`, `EPIC-M1-2`, `EPIC-M1-6`
 - **Starter Sub-Issues:**
   - `[GFI]` Implement `FNG-03` captioned 90-second F3 Intro Video player + Starter Lingo & Packing Checklist cards.
@@ -293,7 +295,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M3-4`: Personal PAX Vault Snapshot & Recent Backblast History
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: Medium` | `App: API / Convergence` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `PROF-01` (PAX Vault card), `PROF-02` (Backblast log + modal)
+- **Wireframes:** [`PROF-01` (PAX Vault card), `PROF-02` (Backblast log + modal)](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html)
 - **Blocked By:** `EPIC-M1-1`, `EPIC-M1-6`
 - **Starter Sub-Issues:**
   - Implement `user_id`-scoped `paxStats.personalSummary` (`MTD`, `YTD`, `ALL-TIME`: posts, Qs, Q ratio, weekly streak, top AO, unique AOs) and `paxStats.recentBackblasts` in [`packages/api`](../../packages/api/) querying `attendance` + `event_instances`.
@@ -331,7 +333,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M4-2`: Multi-Region Downrange Subscriptions & Higher-Level Org Channels
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Core Feature Dev`
-- **Wireframes:** `COMMZ-01` (Region switcher, `+ Region`, `+ Levels / Browse`), `COMMZ-03` (`#area-*` stream & suffixes), `PROF-05` (`+ Add Region`)
+- **Wireframes:** [`COMMZ-01` (Region switcher, `+ Region`, `+ Levels / Browse`), `COMMZ-03` (`#area-*` stream & suffixes)](wireframes/f3_commz_multi_region_chat_wireframe.html), [`PROF-05` (`+ Add Region`)](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html)
 - **Blocked By:** `EPIC-M2-2`, `EPIC-M3-5`
 - **Starter Sub-Issues:**
   - Implement Multi-Region Subscriptions API + `COMMZ-01` Region Switcher pills and `+ Region` nearby discovery modal (also wired in `PROF-05`).
@@ -369,7 +371,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M5-2`: 5th `Resources` Tab — Searchable Codex (Exicon/Lexicon) & QSource / LDP Reader
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `RES-01` (5th bottom tab), `RES-02` (`QSource` mode), `RES-05`
+- **Wireframes:** [`RES-01` (5th bottom tab), `RES-02` (`QSource` mode), `RES-05`](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html)
 - **Blocked By:** `EPIC-M3-3`, `EPIC-M4-3`, plus `M5` **Ecosystem Data Consolidation ADR**
 - **Starter Sub-Issues:**
   - Author the **`M5` Ecosystem Data Consolidation ADR** auditing `codex_*` SQLAlchemy models in [`packages/db-python`](../../packages/db-python/f3_data_models/models.py) vs. federating `codex.f3nation.com`, then promote/integrate **The Exicon** (`1,240+` exercises, category chips, media badges) and **The Lexicon** (`380+` lingo terms).
@@ -380,7 +382,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M5-3`: Q Planner Suite — Private `q_plan`, Q Builder, Live Gloom Runner & Print Weinke
 
 - **Metadata:** `Type: Epic` | `Priority: High` | `Effort: High` | `App: Convergence / API / Database` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `EVT-03` (Private Plan, `📖 Open`, `⚡ Prepare`, `🖨️ Print`), `RES-03`, `RES-04`
+- **Wireframes:** [`EVT-03` (Private Plan, `📖 Open`, `⚡ Prepare`, `🖨️ Print`)](wireframes/f3_core_app_wireframe_home_map_cal_loop.html), [`RES-03`, `RES-04`](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html)
 - **Blocked By:** `EPIC-M1-5`, `EPIC-M5-2` (for Exicon exercise picker)
 - **Starter Sub-Issues:**
   - Migration + RBAC: Add `q_plan` text + structured `q_plan_blocks` JSONB columns to `event_instances` with strict field-level redaction in `packages/api` (returned **only** to the event's Q, Co-Q, AO Site Q, or Region Editor/Admin), plus reusable Q Plan templates.
@@ -392,7 +394,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M5-4`: Full PAX Vault Trend Charts, Activity Badges Progress UI & Region Leaderboards
 
 - **Metadata:** `Type: Epic` | `Priority: Medium` | `Effort: High` | `App: Convergence / API` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `PROF-02` (charts & AO breakdown), `PROF-03`, `PROF-04`
+- **Wireframes:** [`PROF-02` (charts & AO breakdown), `PROF-03`, `PROF-04`](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html)
 - **Blocked By:** `EPIC-M3-4`, `EPIC-M4-3`, plus `M5` **Ecosystem Data Consolidation ADR**
 - **Starter Sub-Issues:**
   - Implement `packages/api` queries/materialized views or [`apps/analytics`](../../apps/analytics/) federation (per the `M5` Ecosystem Data Consolidation ADR) for multi-year cadence buckets (`MTD`/`YTD`/`ALL`), AO % breakdown, earned/in-progress badge threshold percentages, and Region/AO leaderboards (`Most Posts`, `Most Qs`, `Top AOs`, `Active PAX`, `Unique Q Load %`).
@@ -404,7 +406,7 @@ Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and a
 ### `EPIC-M5-5`: `Freed to Lead` E-Book & `43Feet` Podcast Audio Player
 
 - **Metadata:** `Type: Epic` | `Priority: Low` | `Effort: Medium` | `App: Convergence` | `Owner Seam: Volunteer-Friendly Slice`
-- **Wireframes:** `RES-02` (`Freed to Lead` + Audio player)
+- **Wireframes:** [`RES-02` (`Freed to Lead` + Audio player)](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html)
 - **Blocked By:** `EPIC-M5-2`
 - **Starter Sub-Issues:**
   - Add `Freed to Lead` E-Book chapter pagination, Dark Reader parity & bookmarks to `RES-02`.

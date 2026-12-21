@@ -1,0 +1,2033 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>F3 Mobile App — Core Operations Wireframe (Home & Map/Cal)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --wf-bg: #f1f5f9;
+      --wf-paper: #ffffff;
+      --wf-ink: #1e293b;
+      --wf-muted: #64748b;
+      --wf-line: #94a3b8;
+      --wf-border: #334155;
+      --wf-accent: #0f172a;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--wf-bg);
+      color: var(--wf-ink);
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Classic Wireframe Box Styles */
+    .wf-box {
+      background: #ffffff;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #94a3b8;
+    }
+
+    .wf-box-dashed {
+      background: #f8fafc;
+      border: 2px dashed #64748b;
+      border-radius: 6px;
+    }
+
+    .wf-btn-primary {
+      background: #1e293b;
+      color: #ffffff;
+      border: 2px solid #0f172a;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #64748b;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-primary:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px #475569;
+    }
+    .wf-btn-primary:active {
+      transform: translate(1px, 1px);
+      box-shadow: 1px 1px 0px #475569;
+    }
+
+    .wf-btn-secondary {
+      background: #ffffff;
+      color: #1e293b;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #cbd5e1;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-secondary:hover {
+      background: #f1f5f9;
+    }
+
+    /* Cross-hatched wireframe media placeholder (classic X box) */
+    .wf-placeholder-x {
+      position: relative;
+      background-color: #e2e8f0;
+      border: 2px solid #475569;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .wf-placeholder-x::before,
+    .wf-placeholder-x::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      pointer-events: none;
+    }
+    .wf-placeholder-x::before {
+      background: linear-gradient(to top left, transparent calc(50% - 1px), #94a3b8, transparent calc(50% + 1px));
+    }
+    .wf-placeholder-x::after {
+      background: linear-gradient(to top right, transparent calc(50% - 1px), #94a3b8, transparent calc(50% + 1px));
+    }
+
+    /* Mobile Device Frame (strictly low-fi) */
+    .wf-phone {
+      width: 360px;
+      min-width: 360px;
+      height: 740px;
+      background: #ffffff;
+      border: 3px solid #1e293b;
+      border-radius: 28px;
+      box-shadow: 6px 6px 0px #94a3b8;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .wf-input {
+      background: #f8fafc;
+      border: 1.5px solid #475569;
+      border-radius: 4px;
+      padding: 6px 9px;
+      font-size: 11px;
+      color: #334155;
+      width: 100%;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOP WORKBENCH HEADER -->
+  <header class="bg-white border-b-2 border-slate-800 sticky top-0 z-30 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      
+      <!-- Left: Title & Wireframe Status Badge -->
+      <div class="flex items-center gap-3">
+        <div class="px-2.5 py-1 bg-slate-900 text-white mono text-xs font-bold tracking-wider rounded">
+          PART 2: CORE LOOP
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+            F3 Nation Mobile — Daily Operational Loop (Home &amp; Map/Cal)
+          </h1>
+          <p class="text-xs text-slate-500 mono">
+            Low-Fi Wireframe • SLT Headlines (Read/React), Special Events, Region Info, HC, Q &amp; Backblasts
+          </p>
+        </div>
+      </div>
+
+      <!-- Center: Quick Section Jump -->
+      <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-lg border border-slate-300">
+        <span class="text-xs mono font-semibold text-slate-600 px-2">JUMP TO:</span>
+        <button id="jumpHomeBtn" onclick="goToStep(0)" class="px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white">
+          Home Hub (1–2)
+        </button>
+        <button id="jumpMapCalBtn" onclick="goToStep(2)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Map/Cal (3–4)
+        </button>
+        <button id="jumpQFlowBtn" onclick="goToStep(4)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Preblasts, Q Plan &amp; Backblast (5–8)
+        </button>
+      </div>
+
+      <!-- Right: View Mode Switcher -->
+      <div class="flex items-center gap-2">
+        <div class="inline-flex rounded-lg border-2 border-slate-800 bg-white overflow-hidden">
+          <button id="modeInteractiveBtn" onclick="setViewMode('interactive')" class="px-3 py-1.5 text-xs font-bold bg-slate-900 text-white">
+            Interactive Step-by-Step
+          </button>
+          <button id="modeBoardBtn" onclick="setViewMode('board')" class="px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100">
+            Process Board (All 8 Screens)
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- FLOW STEPPER BAR & ANNOTATION TOGGLES -->
+  <section class="bg-slate-200/80 border-b border-slate-300 px-4 py-2.5">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div id="flowStepperContainer" class="flex items-center gap-1.5 overflow-x-auto py-1">
+        <!-- Dynamically populated flow step pills -->
+      </div>
+      <div class="flex items-center gap-3 text-xs mono shrink-0">
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleSltNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>SLT Notes</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleDevNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>Dev / API Specs</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKBENCH CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+
+    <!-- VIEW 1: INTERACTIVE STEP-BY-STEP WORKBENCH -->
+    <div id="interactiveView" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      
+      <!-- Left/Center Column: Mobile Wireframe Device + Controls -->
+      <div class="lg:col-span-5 flex flex-col items-center">
+        
+        <!-- Screen Step Navigation Bar above phone -->
+        <div class="w-[360px] flex items-center justify-between mb-3">
+          <button id="prevScreenBtn" onclick="navigateStep(-1)" class="wf-btn-secondary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            ← Prev Screen
+          </button>
+          <span id="screenCounterBadge" class="mono text-xs font-bold text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-400">
+            Screen 1 of 8
+          </span>
+          <button id="nextScreenBtn" onclick="navigateStep(1)" class="wf-btn-primary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            Next Screen →
+          </button>
+        </div>
+
+        <!-- Low-Fi Mobile Phone Container -->
+        <div class="wf-phone">
+          <!-- Phone Status Bar -->
+          <div class="bg-slate-100 border-b-2 border-slate-800 px-4 py-2 flex items-center justify-between text-[11px] mono text-slate-600 shrink-0">
+            <span>05:25 AM • F3 Metro</span>
+            <div class="w-14 h-2.5 bg-slate-300 rounded-full border border-slate-500"></div>
+            <span>5G [100%]</span>
+          </div>
+
+          <!-- Dynamic Screen Content Area -->
+          <div id="phoneScreenViewport" class="flex-1 overflow-y-auto p-3.5 flex flex-col justify-between bg-white">
+            <!-- Injected via JS -->
+          </div>
+
+          <!-- Reusable In-Phone Wireframe Modal Overlay -->
+          <div id="phoneModalOverlay" class="hidden absolute inset-0 bg-slate-900/50 z-20 flex items-center justify-center p-4">
+            <div id="phoneModalContent" class="wf-box p-4 bg-white w-full space-y-3">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+          <!-- Bottom Persistent 5-Tab Bar -->
+          <div id="phoneBottomNav" class="bg-slate-100 border-t-2 border-slate-800 px-2 py-2 grid grid-cols-5 gap-1 text-center shrink-0">
+            <!-- Injected via JS -->
+          </div>
+        </div>
+
+        <p class="text-[11px] mono text-slate-500 mt-2.5 text-center max-w-[360px]">
+          Tip: Click headlines, reaction buttons, week arrows, Filter, HC/Q buttons, or the ✏️ edit icon inside the phone screen!
+        </p>
+      </div>
+
+      <!-- Right Column: Stakeholder & Technical Alignment Panel -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+        
+        <!-- Screen Header Card -->
+        <div class="wf-box p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-3">
+            <div>
+              <span id="inspectorScreenId" class="mono text-xs font-bold uppercase px-2 py-0.5 bg-slate-200 text-slate-800 rounded">
+                STEP 01
+              </span>
+              <h2 id="inspectorTitle" class="text-xl font-bold text-slate-900 mt-1">
+                Screen Title
+              </h2>
+            </div>
+            <span id="inspectorPersonaBadge" class="mono text-xs px-2.5 py-1 rounded border border-slate-400 bg-slate-50 font-semibold">
+              Persona: All PAX
+            </span>
+          </div>
+          <p id="inspectorSummary" class="text-sm text-slate-700 leading-relaxed">
+            Screen description goes here.
+          </p>
+        </div>
+
+        <!-- SLT / Product Purpose Card -->
+        <div id="sltNotesCard" class="wf-box p-5 bg-amber-50/60">
+          <div class="flex items-center gap-2 mb-2.5">
+            <span class="px-2 py-0.5 bg-slate-800 text-white mono text-[11px] font-bold rounded">
+              FOR SLT / STAKEHOLDERS
+            </span>
+            <h3 class="text-sm font-bold text-slate-900">
+              User Value &amp; Operational Purpose
+            </h3>
+          </div>
+          <ul id="inspectorSltList" class="space-y-2 text-sm text-slate-800 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Technical / Developer Spec Card -->
+        <div id="devNotesCard" class="wf-box p-5 bg-slate-50">
+          <div class="flex items-center gap-2 mb-2.5">
+            <span class="px-2 py-0.5 bg-slate-700 text-white mono text-[11px] font-bold rounded">
+              FOR DEV TEAM / AGENCY RFP
+            </span>
+            <h3 class="text-sm font-bold text-slate-900">
+              F3 Ecosystem Touchpoints &amp; API Contracts
+            </h3>
+          </div>
+          <ul id="inspectorDevList" class="space-y-2 text-xs mono text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Discussion / Decision Questions for this Screen -->
+        <div class="wf-box-dashed p-4 bg-white">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold mono uppercase text-slate-700">
+              Interactive Elements &amp; Open Design Questions
+            </h3>
+            <span class="text-[11px] mono text-slate-500">To align on with SLT</span>
+          </div>
+          <ul id="inspectorQuestionsList" class="space-y-1.5 text-xs text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- VIEW 2: FULL PROCESS BOARD (ALL 8 SCREENS SIDE-BY-SIDE) -->
+    <div id="boardView" class="hidden">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-4 wf-box">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">
+            Daily Operational Loop — Complete 8-Screen Storyboard
+          </h2>
+          <p class="text-xs text-slate-600">
+            Scroll horizontally to review Home (SLT Announcements, Events, Region Info) and Map/Cal (Discovery, Calendar, Member Preblast, Q Preblast, Q Plan Editor, and Backblast). Click any screen header to inspect interactively.
+          </p>
+        </div>
+        <div class="text-xs mono text-slate-500">
+          [Horizontal Wireframe Storyboard]
+        </div>
+      </div>
+
+      <div id="boardColumnsContainer" class="flex items-start gap-6 overflow-x-auto pb-6 pt-1">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    // ============================================================================
+    // INTERACTIVE STATE FOR CORE OPERATIONAL LOOP
+    // ============================================================================
+    let currentStepIndex = 0;
+    let currentViewMode = 'interactive'; // 'interactive' | 'board'
+
+    // 1. Home Tab State: SLT Announcements with Read/Unread, Reactions & Linked Commz Thread
+    let selectedAnnouncementId = 'ann-1';
+    let homeDetailViewType = 'announcement'; // 'announcement' | 'event'
+    let selectedSpecialEventId = 'evt-conv';
+
+    const SLT_ANNOUNCEMENTS = [
+      {
+        id: 'ann-1',
+        title: 'IronPAX Challenge 2026 Kickoff & Registration',
+        author: 'Stagecoach (Region Nantan)',
+        roleBadge: 'SLT • NANTAN',
+        date: '2h ago',
+        unread: true,
+        commzChannel: '#1st-f',
+        commzReplyCount: 14,
+        body: [
+          'Men of F3 Metro — IronPAX Challenge begins next Monday across all 18 AOs. Our goal this year is 85% region participation and zero men left on the sidelines.',
+          'Site Qs will be running the Week 1 IPC beatdown at all Tuesday/Thursday Bootcamps. Check with your Site Q and get registered on the sheet before Sunday night.',
+          'Remember: It is not about the clock; it is about sharpening your brothers in the gloom. SYITG!'
+        ],
+        reactions: {
+          fist: { icon: '👊', label: 'Aye', count: 34, userReacted: true },
+          fire: { icon: '🔥', label: 'Hype', count: 19, userReacted: false },
+          muscle: { icon: '💪', label: 'HC', count: 27, userReacted: false }
+        }
+      },
+      {
+        id: 'ann-2',
+        title: 'Word from the 1st F Q: Stepping Up to Lead',
+        author: 'Ironhorse (1st F Q)',
+        roleBadge: 'SLT • 1ST F Q',
+        date: 'Yesterday',
+        unread: true,
+        commzChannel: '#1st-f',
+        commzReplyCount: 9,
+        body: [
+          'We have 6 open Q slots on the calendar for next week. If you have been posting for 3+ months and haven\'t Q\'d yet, tap an Open Q slot on the Calendar and grab a co-Q.',
+          'Check out the Q-Tips guide in the Resources tab if you need a template for your first beatdown.'
+        ],
+        reactions: {
+          fist: { icon: '👊', label: 'Aye', count: 41, userReacted: false },
+          fire: { icon: '🔥', label: 'Hype', count: 12, userReacted: false },
+          muscle: { icon: '💪', label: 'HC', count: 15, userReacted: true }
+        }
+      },
+      {
+        id: 'ann-3',
+        title: 'Q3 Region Leadership Huddle Recap & New AO Launch',
+        author: 'Tater (Weasel Shaker)',
+        roleBadge: 'SLT • WEASEL SHAKER',
+        date: 'Oct 20',
+        unread: false,
+        commzChannel: '#mumblechatter',
+        commzReplyCount: 23,
+        body: [
+          'Thank you to all Site Qs who attended Sunday\'s SLT huddle. Starting Nov 1, we are launching a new Friday Ruck AO ("The Citadel") at Freedom Park at 05:15 AM.'
+        ],
+        reactions: {
+          fist: { icon: '👊', label: 'Aye', count: 52, userReacted: true },
+          fire: { icon: '🔥', label: 'Hype', count: 28, userReacted: true },
+          muscle: { icon: '💪', label: 'HC', count: 14, userReacted: false }
+        }
+      }
+    ];
+
+    const SPECIAL_EVENTS = [
+      {
+        id: 'evt-conv',
+        tag: 'CONVERGENCE',
+        title: 'Fall Region Megaconvergence @ The Foundry',
+        date: 'Sat, Nov 7 • 06:30 AM',
+        location: 'The Foundry (Main Field) • All Other AOs Closed',
+        organizer: 'SLT / 1st F Team',
+        hcCount: 84,
+        userHc: true,
+        description: 'All 18 AOs converge at The Foundry for our quarterly Region Convergence beatdown followed by coffee, 2nd F fellowship, and Q-Source discussion on the field. Bring an FNG!',
+        threadMessages: [
+          { author: 'Stagecoach', text: 'Coffee &amp; biscuits will be hot at 07:30 right after COT!' },
+          { author: 'Tater', text: 'Bringing 2 FNGs from my neighborhood — let\'s pack the field.' }
+        ]
+      },
+      {
+        id: 'evt-2ndf',
+        tag: '2ND F FELLOWSHIP',
+        title: 'Thirsty Thursday Region Pint Night & Toy Drive',
+        date: 'Thu, Nov 12 • 06:00 PM',
+        location: 'Olde Mecklenburg Brewery',
+        organizer: '2nd F & 3rd F Qs',
+        hcCount: 39,
+        userHc: false,
+        description: 'Monthly region-wide 2nd F fellowship night. Bring an unwrapped toy for our holiday 3rd F drive.',
+        threadMessages: [
+          { author: 'Sparky', text: 'We have the back patio tables reserved under F3 Metro.' }
+        ]
+      }
+    ];
+
+    // 2. Map & Calendar State
+    let selectedMapAoId = 'ao-foundry';
+    let selectedMapFilter = 'All';
+    let currentCalendarWeekIndex = 0;
+    let activeCalendarFilterLabel = 'All Region Events';
+
+    const CALENDAR_WEEKS = [
+      {
+        label: 'THIS WEEK: OCT 26 – OCT 31',
+        selectedDayHeader: 'Tue, Oct 27',
+        days: [
+          { d: 'MON', n: '26', active: false },
+          { d: 'TUE', n: '27', active: true },
+          { d: 'WED', n: '28', active: false },
+          { d: 'THU', n: '29', active: false },
+          { d: 'FRI', n: '30', active: false },
+          { d: 'SAT', n: '31', active: false }
+        ]
+      },
+      {
+        label: 'NEXT WEEK: NOV 2 – NOV 7',
+        selectedDayHeader: 'Tue, Nov 3',
+        days: [
+          { d: 'MON', n: '02', active: false },
+          { d: 'TUE', n: '03', active: true },
+          { d: 'WED', n: '04', active: false },
+          { d: 'THU', n: '05', active: false },
+          { d: 'FRI', n: '06', active: false },
+          { d: 'SAT', n: '07', active: false }
+        ]
+      },
+      {
+        label: '2 WEEKS OUT: NOV 9 – NOV 14',
+        selectedDayHeader: 'Tue, Nov 10',
+        days: [
+          { d: 'MON', n: '09', active: false },
+          { d: 'TUE', n: '10', active: true },
+          { d: 'WED', n: '11', active: false },
+          { d: 'THU', n: '12', active: false },
+          { d: 'FRI', n: '13', active: false },
+          { d: 'SAT', n: '14', active: false }
+        ]
+      }
+    ];
+
+    let calendarWorkouts = [
+      {
+        id: 'wo-1',
+        time: '05:30 AM',
+        ao: 'The Foundry',
+        type: 'Bootcamp',
+        distance: '0.8 mi',
+        qName: 'Ironhorse',
+        isUserQ: false,
+        isOpenQ: false,
+        hcCount: 11,
+        userHc: true,
+        targetStepIndex: 4 // Opens EVT-01 (Normal HC Preblast View)
+      },
+      {
+        id: 'wo-2',
+        time: '05:30 AM',
+        ao: 'Rebel Base',
+        type: 'Running / Track',
+        distance: '1.4 mi',
+        qName: 'Crash (You)',
+        isUserQ: true,
+        isOpenQ: false,
+        hcCount: 8,
+        userHc: true,
+        targetStepIndex: 5 // Opens EVT-02 (Q Preblast View)
+      },
+      {
+        id: 'wo-3',
+        time: '05:15 AM',
+        ao: 'The Ironclad',
+        type: 'Ruck / Gear',
+        distance: '2.1 mi',
+        qName: null,
+        isUserQ: false,
+        isOpenQ: true,
+        hcCount: 6,
+        userHc: false,
+        targetStepIndex: 5
+      }
+    ];
+
+    // 3. Rebel Base Q Preblast & Private Plan State (For Screen 6 & Screen 7)
+    let rebelBaseGearOptions = [
+      { id: 'gear-shoes', label: 'Running Shoes', selected: true },
+      { id: 'gear-gloves', label: 'Work Gloves', selected: false },
+      { id: 'gear-headlamp', label: 'Headlamp / Reflective', selected: true },
+      { id: 'gear-coupon', label: 'Coupon (Cinderblock)', selected: false },
+      { id: 'gear-ruck', label: 'Ruck / Vest', selected: false },
+      { id: 'gear-watch', label: 'Timing Watch', selected: true }
+    ];
+    let rebelBasePreblastNotes = 'Meet at the North High School track bleachers at 05:30 sharp. Bring a headlamp and running shoes—we are hitting interval work on the track and stairs. All paces welcome (we loop back for the six)!';
+    let rebelBasePrivatePlan = `WARMORAMA (05:30 - 05:38):
+• 400m easy warmup lap around track
+• 20 SSH (IC), 15 Imperial Walkers (IC), 10 Hillbillies (IC), 10 Merkins
+
+THE THANG — "TRACK & BLEACHER LADDERS" (05:38 - 06:08):
+• 4 Rounds:
+  - 400m Run at 5K pace
+  - Bleacher Snake (up/down 4 sections)
+  - 20 Burpees / 30 LBCs / 40 Air Squats at bottom
+• Recovery: 100m walk between sets
+
+MARY & COT (06:08 - 06:15):
+• Flutter Kicks x25 (IC), American Hammers x20 (IC)
+• Count-off, Name-o-rama, Announcements, BOM`;
+
+    // 4. Backblast Attendance State for Rebel Base (Q: Crash)
+    let backblastPaxList = [
+      { name: 'Crash (You - Q)', checked: true, role: 'Q' },
+      { name: 'Sparky', checked: true, role: 'HC' },
+      { name: 'Stagecoach', checked: true, role: 'HC' },
+      { name: 'Tater', checked: true, role: 'HC' },
+      { name: 'Ironhorse', checked: true, role: 'HC' },
+      { name: 'Bambi', checked: false, role: 'HC (No-Show)' },
+      { name: 'Chisel (Walk-up)', checked: true, role: 'Added' }
+    ];
+    let backblastFngCount = 1;
+    let backblastPublished = false;
+
+    // 5 Core Bottom Navigation Tabs
+    const CORE_TABS = [
+      { id: 'home', label: 'Home' },
+      { id: 'map_cal', label: 'Map/Cal' },
+      { id: 'commz', label: 'Commz' },
+      { id: 'resources', label: 'Resources' },
+      { id: 'profile', label: 'Profile' }
+    ];
+
+    // ============================================================================
+    // INTERACTION HANDLERS
+    // ============================================================================
+    function openAnnouncementDetail(annId) {
+      const item = SLT_ANNOUNCEMENTS.find(a => a.id === annId);
+      if (item) {
+        item.unread = false; // Clicking marks as read
+      }
+      selectedAnnouncementId = annId;
+      homeDetailViewType = 'announcement';
+      currentStepIndex = 1; // Navigate to HOME-02 Detail Screen
+      renderAll();
+    }
+
+    function openSpecialEventDetail(evtId) {
+      selectedSpecialEventId = evtId;
+      homeDetailViewType = 'event';
+      currentStepIndex = 1; // Navigate to HOME-02 Detail Screen
+      renderAll();
+    }
+
+    function toggleUnreadState(annId, event) {
+      if (event) event.stopPropagation();
+      const item = SLT_ANNOUNCEMENTS.find(a => a.id === annId);
+      if (item) {
+        item.unread = !item.unread;
+        renderAll();
+      }
+    }
+
+    function toggleReaction(annId, reactionKey) {
+      const item = SLT_ANNOUNCEMENTS.find(a => a.id === annId);
+      if (!item) return;
+      const r = item.reactions[reactionKey];
+      if (r.userReacted) {
+        r.userReacted = false;
+        r.count -= 1;
+      } else {
+        r.userReacted = true;
+        r.count += 1;
+      }
+      renderAll();
+    }
+
+    function toggleSpecialEventHc(evtId) {
+      const evt = SPECIAL_EVENTS.find(e => e.id === evtId);
+      if (!evt) return;
+      evt.userHc = !evt.userHc;
+      evt.hcCount += evt.userHc ? 1 : -1;
+      renderAll();
+    }
+
+    function shiftCalendarWeek(delta) {
+      const nextIdx = currentCalendarWeekIndex + delta;
+      if (nextIdx >= 0 && nextIdx < CALENDAR_WEEKS.length) {
+        currentCalendarWeekIndex = nextIdx;
+        renderAll();
+      }
+    }
+
+    function openCalendarFilterModal() {
+      const options = [
+        'All Region Events',
+        'My Events Only (HC\'d or Q\'ing)',
+        'My Subscribed AOs Only',
+        'Event Type: Bootcamp / Run / Ruck',
+        'Open Q Slots Only'
+      ];
+      showPhoneModal(`
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+            <span class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">CALENDAR FILTER</span>
+            <button onclick="closePhoneModal()" class="text-xs mono font-bold text-slate-500">✕</button>
+          </div>
+          <p class="text-[11px] text-slate-600">Filter calendar events by AO, Workout Type, or your personal schedule:</p>
+          <div class="space-y-1.5">
+            ${options.map(opt => `
+              <button onclick="activeCalendarFilterLabel='${opt.replace(/'/g, "\\'")}'; closePhoneModal(); renderAll();" class="w-full text-left p-2 rounded border text-[11px] mono flex items-center justify-between ${
+                activeCalendarFilterLabel === opt ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-50 text-slate-800 border-slate-300 hover:bg-slate-100'
+              }">
+                <span>${opt}</span>
+                <span>${activeCalendarFilterLabel === opt ? '✓' : ''}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      `);
+    }
+
+    function toggleWorkoutHc(woId, event) {
+      if (event) event.stopPropagation();
+      const wo = calendarWorkouts.find(w => w.id === woId);
+      if (!wo) return;
+      wo.userHc = !wo.userHc;
+      wo.hcCount += wo.userHc ? 1 : -1;
+      renderAll();
+    }
+
+    function claimOpenQ(woId, event) {
+      if (event) event.stopPropagation();
+      const wo = calendarWorkouts.find(w => w.id === woId);
+      if (!wo) return;
+      wo.isOpenQ = false;
+      wo.isUserQ = true;
+      wo.qName = 'Crash (You)';
+      wo.userHc = true;
+
+      // Show Q-Reminder + Q-Tips Modal from User Story
+      showPhoneModal(`
+        <div class="text-center space-y-2.5">
+          <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+            ✓ YOU ARE ON THE Q!
+          </div>
+          <h4 class="text-xs font-bold text-slate-900">${wo.ao} • Tomorrow @ ${wo.time}</h4>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Your Q signup has been synced to the regional calendar and Slack.
+          </p>
+          <div class="wf-box-dashed p-2.5 text-left text-[10px] space-y-1 bg-slate-50">
+            <div class="font-bold mono text-slate-800">🔔 AUTOMATED Q-REMINDER SCHEDULED:</div>
+            <p class="text-slate-600">
+              • You'll receive a reminder 48h beforehand.<br/>
+              • Need beatdown ideas? Check out <b>"Q-Tips"</b> &amp; <b>The Exicon</b> in the <b>Resources</b> tab.
+            </p>
+          </div>
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button onclick="closePhoneModal()" class="wf-btn-secondary py-1.5 text-[11px] font-bold mono">
+              Done
+            </button>
+            <button onclick="closePhoneModal(); goToStep(6);" class="wf-btn-primary py-1.5 text-[11px] font-bold mono">
+              Edit Preblast &amp; Plan →
+            </button>
+          </div>
+        </div>
+      `);
+      renderAll();
+    }
+
+    function toggleGearChip(gearId) {
+      const item = rebelBaseGearOptions.find(g => g.id === gearId);
+      if (item) {
+        item.selected = !item.selected;
+        renderAll();
+      }
+    }
+
+    function triggerPlanAction(actionType) {
+      const modalConfigs = {
+        open: {
+          badge: '📖 FULL-SCREEN FIELD VIEW',
+          title: 'Q Plan: Rebel Base (05:30 AM)',
+          body: `
+            <div class="wf-box p-2.5 bg-slate-900 text-white text-left font-mono text-[10px] space-y-1.5 leading-relaxed">
+              <div class="text-amber-300 font-bold border-b border-slate-700 pb-1">HIGH-CONTRAST GLOOM MODE</div>
+              <div><b>1. WARMORAMA:</b> 400m lap, 20 SSH, 15 IW, 10 Merkins</div>
+              <div><b>2. THE THANG:</b> 4x (400m Run + Bleacher Snake + 20 Burpees / 30 LBCs / 40 Squats)</div>
+              <div><b>3. MARY &amp; COT:</b> 25 Flutters, 20 Hammers, Name-o-rama</div>
+            </div>
+          `
+        },
+        print: {
+          badge: '🖨️ PRINT / EXPORT WEINKE',
+          title: 'Print-Ready Beatdown Sheet ("Weinke")',
+          body: `
+            <p class="text-[11px] text-slate-600 leading-relaxed">
+              Generates a compact, printer-friendly PDF/sheet formatted for a 3x5 index card or clipboard to take into the gloom.
+            </p>
+          `
+        },
+        prepare: {
+          badge: '⚡ PREPARE: BEATDOWN GENERATOR',
+          title: 'Q-Prep & Beatdown Builder (Future Step)',
+          body: `
+            <p class="text-[11px] text-slate-600 leading-relaxed">
+              Launches the interactive <b>Beatdown Generator</b> (pulling exercises from <b>The Codex / Exicon</b> and templates from <b>Q-Tips</b>) to auto-build your plan.
+            </p>
+            <div class="wf-box-dashed p-2 text-[10px] mono text-slate-500">
+              [Placeholder hook for the Beatdown Generator wireframe module]
+            </div>
+          `
+        }
+      };
+      const cfg = modalConfigs[actionType];
+      showPhoneModal(`
+        <div class="text-center space-y-2.5">
+          <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+            ${cfg.badge}
+          </div>
+          <h4 class="text-xs font-bold text-slate-900">${cfg.title}</h4>
+          ${cfg.body}
+          <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+            Close Preview
+          </button>
+        </div>
+      `);
+    }
+
+    function openCommzThreadModal(threadTitle, channelName) {
+      showPhoneModal(`
+        <div class="text-center space-y-2.5">
+          <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+            💬 DEEP LINK TO COMMZ THREAD
+          </div>
+          <h4 class="text-xs font-bold text-slate-900">${threadTitle}</h4>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Opens the linked discussion thread inside <b>Commz (${channelName})</b> so PAX can discuss and ask questions without cluttering the Home broadcast view.
+          </p>
+          <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+            Got It (Return to Screen)
+          </button>
+        </div>
+      `);
+    }
+
+    function toggleBackblastPax(idx) {
+      backblastPaxList[idx].checked = !backblastPaxList[idx].checked;
+      renderAll();
+    }
+
+    function adjustFngCount(delta) {
+      backblastFngCount = Math.max(0, backblastFngCount + delta);
+      renderAll();
+    }
+
+    function publishBackblast() {
+      backblastPublished = true;
+      showPhoneModal(`
+        <div class="text-center space-y-2.5">
+          <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+            ✓ REBEL BASE BACKBLAST PUBLISHED
+          </div>
+          <h4 class="text-xs font-bold text-slate-900">Synced Across F3 Ecosystem</h4>
+          <div class="wf-box p-2.5 text-left text-[10px] space-y-1 bg-slate-50 mono text-slate-700">
+            <div>✓ <b>F3 API:</b> Rebel Base attendance &amp; Q logged</div>
+            <div>✓ <b>PAX Vault:</b> Crash's Q count &amp; PAX streaks updated</div>
+            <div>✓ <b>Commz:</b> Backblast thread posted in #ao-rebel-base</div>
+            <div>✓ <b>Slack Bot:</b> Mirrored to regional Slack</div>
+          </div>
+          <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+            Awesome (Close)
+          </button>
+        </div>
+      `);
+      renderAll();
+    }
+
+    function showPhoneModal(htmlContent) {
+      const overlay = document.getElementById('phoneModalOverlay');
+      const content = document.getElementById('phoneModalContent');
+      if (overlay && content) {
+        content.innerHTML = htmlContent;
+        overlay.classList.remove('hidden');
+      }
+    }
+
+    function closePhoneModal() {
+      const overlay = document.getElementById('phoneModalOverlay');
+      if (overlay) {
+        overlay.classList.add('hidden');
+      }
+    }
+
+    function handleBottomTabClick(tabId) {
+      if (tabId === 'home') {
+        goToStep(0);
+      } else if (tabId === 'map_cal') {
+        goToStep(3); // Default seasoned PAX to Calendar view
+      } else {
+        const tabDescriptions = {
+          commz: {
+            title: '💬 COMMZ (CHAT) TAB',
+            desc: 'Houses Subscribed Channels (#1st-f, #mumblechatter, #ao-*), Announcement & Special Event Threads, Preblast/Backblast Event Threads, and 1:1 or Group DMs.'
+          },
+          resources: {
+            title: '📚 RESOURCES & STATS TAB',
+            desc: 'Houses Q-Tips, the Beatdown Generator ("Prepare"), Q-Source leadership material, The Codex (Exicon/Lexicon), and PAX Vault personal stats & leaderboards.'
+          },
+          profile: {
+            title: '👤 PROFILE TAB (F3 ME)',
+            desc: 'Synced with F3 Me. Manage your F3 Name, Home Region/AO, emergency contact info, and Commz notification preferences.'
+          }
+        };
+        const info = tabDescriptions[tabId];
+        showPhoneModal(`
+          <div class="text-center space-y-2.5">
+            <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+              ${info.title}
+            </div>
+            <p class="text-xs text-slate-700 leading-relaxed">
+              ${info.desc}
+            </p>
+            <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+              Return to Current Screen
+            </button>
+          </div>
+        `);
+      }
+    }
+
+    // ============================================================================
+    // 8-SCREEN FLOW DATA: HOME HUB & MAP/CAL DAILY OPERATIONAL LOOP
+    // ============================================================================
+    const SCREENS = [
+      // SCREEN 1: HOME TAB (REGION HUB)
+      {
+        id: 'HOME-01',
+        shortLabel: '1. Home: Region Hub',
+        title: 'Home Tab — SLT Announcements, Special Events & Region Info',
+        persona: 'All Members (Default Launch Screen)',
+        activeTab: 'home',
+        summary: 'The default landing screen when a member opens the app. Highlights recent SLT Announcements (with minimal unread/read indicators), Upcoming Special Events (Convergences, 2nd/3rd F), and Region Info & SLT Leadership directory.',
+        sltNotes: [
+          'Gives the regional SLT (Nantan, Weasel Shaker, 1st/2nd/3rd F Qs) a dedicated top-down broadcast board that won\'t get buried in noisy chat mumblechatter.',
+          'Each headline displays a minimal unread indicator (`● NEW` with bold text vs. `✓ Read` with muted styling) plus a quick summary of member reactions.',
+          'Separates region-wide Special Events ("Convergences", 2nd F nights, CSAUPs) and Region Info (SLT roster, website, social links) into scannable cards below.'
+        ],
+        devNotes: [
+          'GET `/v1/regions/{region_id}/home` aggregates pinned SLT announcements, upcoming special events, and `Region Pages` / `Org Chart` metadata.',
+          'Read state (`announcement_reads`) is tracked per user ID so the `● NEW` dot clears automatically once opened.'
+        ],
+        questions: [
+          'Try clicking any of the SLT Announcement headlines or Special Events inside the wireframe phone to open its full detail view!',
+          'Who in a region has permission to post to the SLT Announcements section? (Region Admins / SLT roles in `admin.f3nation.com`?)'
+        ],
+        renderHTML: () => {
+          const unreadCount = SLT_ANNOUNCEMENTS.filter(a => a.unread).length;
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2.5">
+              <div class="space-y-2.5">
+                <!-- Region Header Bar -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <span class="text-[9px] mono uppercase text-slate-500 font-bold block">HOME REGION HUB</span>
+                    <h3 class="text-sm font-bold text-slate-900">F3 Metro Charlotte ▾</h3>
+                  </div>
+                  <span class="mono text-[10px] bg-slate-200 px-2 py-0.5 rounded font-bold text-slate-800">
+                    ${unreadCount > 0 ? `● ${unreadCount} Unread` : '✓ All Read'}
+                  </span>
+                </div>
+
+                <!-- SECTION 1: SLT ANNOUNCEMENTS & LEADER MESSAGES -->
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold uppercase text-slate-800">
+                      📢 1. SLT Announcements &amp; Messages
+                    </span>
+                    <span class="text-[9px] mono text-slate-500">Tap headline to read</span>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    ${SLT_ANNOUNCEMENTS.map(ann => `
+                      <div onclick="openAnnouncementDetail('${ann.id}')" class="wf-box p-2 cursor-pointer transition hover:bg-slate-50 ${ann.unread ? 'border-slate-900 bg-white' : 'border-slate-300 bg-slate-50/70 opacity-80'}">
+                        <div class="flex items-start justify-between gap-1.5">
+                          <div class="flex items-center gap-1.5">
+                            <!-- Minimal Unread / Read Indicator -->
+                            <button onclick="toggleUnreadState('${ann.id}', event)" title="Toggle Read/Unread state" class="mono text-[9px] px-1.5 py-0.2 rounded font-bold ${ann.unread ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-600'}">
+                              ${ann.unread ? '● NEW' : '✓ Read'}
+                            </button>
+                            <span class="text-[9px] mono text-slate-500 font-semibold">${ann.author}</span>
+                          </div>
+                          <span class="text-[9px] mono text-slate-400 shrink-0">${ann.date}</span>
+                        </div>
+
+                        <div class="text-[11px] ${ann.unread ? 'font-bold text-slate-900' : 'font-medium text-slate-700'} mt-1 leading-snug">
+                          ${ann.title}
+                        </div>
+
+                        <div class="flex items-center justify-between mt-1.5 pt-1 border-t border-slate-100 text-[9px] mono text-slate-500">
+                          <div class="flex items-center gap-2">
+                            <span>👊 ${ann.reactions.fist.count}</span>
+                            <span>🔥 ${ann.reactions.fire.count}</span>
+                            <span>💪 ${ann.reactions.muscle.count}</span>
+                          </div>
+                          <span class="underline text-slate-700">Read Full Message →</span>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <!-- SECTION 2: UPCOMING SPECIAL EVENTS (CONVERGENCES / 2ND F) -->
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold uppercase text-slate-800">
+                      🗓️ 2. Upcoming Special Events
+                    </span>
+                    <span class="text-[9px] mono text-slate-500">Region-Wide</span>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    ${SPECIAL_EVENTS.map(evt => `
+                      <div onclick="openSpecialEventDetail('${evt.id}')" class="wf-box p-2 bg-slate-50 cursor-pointer hover:bg-slate-100 transition">
+                        <div class="flex items-center justify-between">
+                          <span class="text-[9px] mono font-bold bg-slate-800 text-white px-1.5 py-0.5 rounded">${evt.tag}</span>
+                          <span class="text-[9px] mono font-bold text-slate-700">[HC: ${evt.hcCount}]</span>
+                        </div>
+                        <div class="text-[11px] font-bold text-slate-900 mt-1">${evt.title}</div>
+                        <div class="text-[10px] text-slate-600 flex items-center justify-between mt-0.5">
+                          <span>${evt.date}</span>
+                          <span class="mono text-[9px] underline">Event &amp; Thread →</span>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <!-- SECTION 3: REGION INFO & SLT LEADERSHIP DIRECTORY -->
+                <div class="wf-box-dashed p-2.5 bg-white space-y-1.5">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                    <span class="text-[10px] mono font-bold uppercase text-slate-800">
+                      🧭 3. About F3 Metro &amp; Leadership (SLT)
+                    </span>
+                    <span class="text-[9px] mono text-slate-500">regions.f3nation.com</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1 text-[10px] text-slate-700">
+                    <div><span class="font-bold">Nantan:</span> Stagecoach</div>
+                    <div><span class="font-bold">Weasel Shaker:</span> Tater</div>
+                    <div><span class="font-bold">1st F Q:</span> Ironhorse</div>
+                    <div><span class="font-bold">2nd/3rd F Q:</span> Sparky</div>
+                  </div>
+                  <div class="flex items-center justify-between pt-1 border-t border-slate-100 text-[9px] mono text-slate-600">
+                    <span>🌐 f3metro.com</span>
+                    <span>✉️ info@f3metro.com</span>
+                    <span>18 Active AOs</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 2: HOME DETAIL VIEW (SLT MESSAGE WITH COMMZ THREAD LINK OR SPECIAL EVENT WITH THREAD)
+      {
+        id: 'HOME-02',
+        shortLabel: '2. Home: Post & Event',
+        title: 'SLT Message (with Commz Thread Link) & Special Event Thread',
+        persona: 'All Members',
+        activeTab: 'home',
+        summary: 'Opened when tapping an SLT Announcement or Special Event on the Home tab. SLT Announcements allow one-tap reactions plus a direct button linking to the corresponding Commz thread. Special Events include both an HC button and their own dedicated event thread.',
+        sltNotes: [
+          'Updated per your feedback: SLT Announcements keep the Home view clean (react-only on the post itself) while providing a direct `[💬 Open Discussion Thread in Commz →]` button if a member wants to discuss it.',
+          'Updated per your feedback: Special Events (like Convergences or 2nd F nights) now have their own dedicated Event Thread right on the event detail screen.'
+        ],
+        devNotes: [
+          'Each `announcement` and `special_event` entity stores a `commz_thread_id` so the mobile app can deep-link or render the associated Matrix/Commz thread.',
+          'POST `/v1/announcements/{id}/reactions` toggles user reaction (`fist`, `fire`, `muscle`).'
+        ],
+        questions: [
+          'Use the `[SLT Message]` and `[Special Event]` switcher at the top right of the phone screen to compare the announcement Commz link and the Special Event thread!'
+        ],
+        renderHTML: () => {
+          const ann = SLT_ANNOUNCEMENTS.find(a => a.id === selectedAnnouncementId) || SLT_ANNOUNCEMENTS[0];
+          const evt = SPECIAL_EVENTS.find(e => e.id === selectedSpecialEventId) || SPECIAL_EVENTS[0];
+
+          return `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-2.5">
+                <!-- Back Bar + Sub-view Switcher -->
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <button onclick="goToStep(0)" class="mono text-[10px] font-bold text-slate-800 hover:underline">
+                    ← Back to Home
+                  </button>
+                  <div class="flex gap-1">
+                    <button onclick="homeDetailViewType='announcement'; renderAll();" class="text-[9px] mono px-1.5 py-0.5 rounded border ${homeDetailViewType === 'announcement' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-white text-slate-600 border-slate-300'}">
+                      SLT Message
+                    </button>
+                    <button onclick="homeDetailViewType='event'; renderAll();" class="text-[9px] mono px-1.5 py-0.5 rounded border ${homeDetailViewType === 'event' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-white text-slate-600 border-slate-300'}">
+                      Special Event
+                    </button>
+                  </div>
+                </div>
+
+                ${homeDetailViewType === 'announcement' ? `
+                  <!-- SLT ANNOUNCEMENT FULL DETAIL -->
+                  <div class="space-y-2.5">
+                    <div class="flex items-center justify-between">
+                      <span class="mono text-[9px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">
+                        ${ann.roleBadge}
+                      </span>
+                      <span class="mono text-[9px] bg-slate-100 border border-slate-300 px-1.5 py-0.5 rounded text-slate-600">
+                        ✓ Marked as Read
+                      </span>
+                    </div>
+
+                    <div>
+                      <h3 class="text-sm font-bold text-slate-900 leading-snug">${ann.title}</h3>
+                      <div class="text-[10px] mono text-slate-500 mt-0.5">
+                        Posted by <b>${ann.author}</b> • ${ann.date}
+                      </div>
+                    </div>
+
+                    <div class="wf-box p-2.5 bg-slate-50 space-y-1.5 text-xs text-slate-800 leading-relaxed">
+                      ${ann.body.map(p => `<p>${p}</p>`).join('')}
+                    </div>
+
+                    <!-- Interactive Reaction Bar -->
+                    <div class="wf-box p-2.5 space-y-2">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[10px] mono font-bold uppercase text-slate-800">Member Reactions</span>
+                        <span class="text-[9px] mono text-slate-500">Tap to React</span>
+                      </div>
+
+                      <div class="grid grid-cols-3 gap-1.5">
+                        ${Object.entries(ann.reactions).map(([key, r]) => `
+                          <button onclick="toggleReaction('${ann.id}', '${key}')" class="py-1.5 px-2 rounded border-2 text-xs mono font-bold flex items-center justify-center gap-1 transition ${
+                            r.userReacted
+                              ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                              : 'bg-white text-slate-800 border-slate-300 hover:bg-slate-100'
+                          }">
+                            <span>${r.icon}</span>
+                            <span>${r.label}</span>
+                            <span class="text-[10px]">(${r.count})</span>
+                          </button>
+                        `).join('')}
+                      </div>
+
+                      <!-- Direct Link to the Commz Thread -->
+                      <div class="pt-1 border-t border-slate-200">
+                        <button onclick="openCommzThreadModal('${ann.title.replace(/'/g, "\\'")}', '${ann.commzChannel}')" class="w-full wf-btn-secondary py-2 px-2.5 text-[10px] mono font-bold flex items-center justify-between">
+                          <span>💬 Discuss in Commz (${ann.commzChannel})</span>
+                          <span class="underline">${ann.commzReplyCount} Replies →</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ` : `
+                  <!-- SPECIAL EVENT DETAIL + DEDICATED SPECIAL EVENT THREAD -->
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between">
+                      <span class="mono text-[9px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">
+                        SPECIAL EVENT • ${evt.tag}
+                      </span>
+                      <span class="mono text-[10px] font-bold text-slate-700">${evt.hcCount} PAX HC'd</span>
+                    </div>
+
+                    <h3 class="text-xs font-bold text-slate-900">${evt.title}</h3>
+
+                    <div class="wf-box p-2 bg-slate-50 space-y-0.5 text-[10px] text-slate-700">
+                      <div><b>When:</b> ${evt.date}</div>
+                      <div><b>Where:</b> ${evt.location}</div>
+                      <div><b>Q / Organizer:</b> ${evt.organizer}</div>
+                    </div>
+
+                    <div class="wf-box p-2 text-[11px] text-slate-700 leading-snug">
+                      ${evt.description}
+                    </div>
+
+                    <button onclick="toggleSpecialEventHc('${evt.id}')" class="w-full py-2 text-[11px] font-bold mono rounded border-2 ${
+                      evt.userHc
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-900 border-slate-800'
+                    }">
+                      ${evt.userHc ? '✓ YOU ARE HC\'D (TAP TO UNDO)' : '+ HARD COMMIT (HC) TO EVENT'}
+                    </button>
+
+                    <!-- Dedicated Special Event Thread -->
+                    <div class="wf-box p-2 bg-slate-50 space-y-1.5">
+                      <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                        <span class="text-[10px] mono font-bold text-slate-900">💬 Special Event Thread (Commz)</span>
+                        <button onclick="openCommzThreadModal('${evt.title.replace(/'/g, "\\'")}', '#convergences')" class="text-[9px] mono underline text-slate-700">
+                          Open in Commz →
+                        </button>
+                      </div>
+                      <div class="space-y-1 text-[10px] text-slate-700">
+                        ${evt.threadMessages.map(m => `<div><b>${m.author}:</b> ${m.text}</div>`).join('')}
+                      </div>
+                      <div class="flex gap-1 pt-0.5">
+                        <input type="text" class="wf-input bg-white" placeholder="Message event thread..." readonly />
+                        <button class="wf-btn-primary px-2 text-[10px] mono font-bold">Send</button>
+                      </div>
+                    </div>
+                  </div>
+                `}
+              </div>
+
+              <div class="pt-2 border-t border-slate-200 flex justify-between items-center">
+                <button onclick="goToStep(0)" class="wf-btn-secondary px-3 py-1.5 text-[10px] font-bold mono">
+                  ← All Headlines
+                </button>
+                <button onclick="goToStep(2)" class="wf-btn-primary px-3 py-1.5 text-[10px] font-bold mono">
+                  Go to Map/Cal Tab →
+                </button>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 3: MAP/CAL TAB — MAP VIEW
+      {
+        id: 'MAP-01',
+        shortLabel: '3. Map/Cal: Map View',
+        title: 'Map / Calendar Tab — Map View (AO Discovery)',
+        persona: 'FNGs, Travelers ("Downrange") & Region Admins',
+        activeTab: 'map_cal',
+        summary: 'The Map half of the merged "Map/Cal" tab. Lets members filter by workout style or day of week, tap interactive AO pins on the map, inspect the selected AO card, and switch to Calendar View with 1 tap.',
+        sltNotes: [
+          'Demonstrates how the merged `Map/Cal` tab works in daily use: a persistent top toggle switches cleanly between geographic Map View and schedule-focused Calendar View.',
+          'Also includes a "+ AO" action for Region Admins (`admin.f3nation.com`) as mentioned in the Veteran & Leader user story.'
+        ],
+        devNotes: [
+          'Backed by unified F3 API (`api.f3nation.com`) powering `F3 Map` and `F3 Near Me`.',
+          'Supports filtering by `workout_type` (Bootcamp, Running, Ruck, Gear) and `day_of_week`.'
+        ],
+        questions: [
+          'Click `[ 📅 CALENDAR VIEW ]` at the top of the phone screen to see how users toggle between Map and Calendar inside the same bottom tab!'
+        ],
+        renderHTML: () => `
+          <div class="flex flex-col h-full justify-between space-y-2">
+            <div class="space-y-2">
+              <!-- Merged Map / Calendar Segmented Toggle -->
+              <div class="bg-slate-200 p-1 rounded-md grid grid-cols-2 gap-1 border border-slate-400">
+                <button class="py-1.5 text-[10px] mono font-bold rounded bg-slate-900 text-white shadow-sm">
+                  🗺️ MAP VIEW
+                </button>
+                <button onclick="goToStep(3)" class="py-1.5 text-[10px] mono font-bold rounded text-slate-700 hover:bg-slate-100">
+                  📅 CALENDAR VIEW
+                </button>
+              </div>
+
+              <!-- Search & Workout Type Filter Chips -->
+              <div class="space-y-1.5">
+                <div class="flex gap-1.5">
+                  <input type="text" class="wf-input" value="🔍 Search AOs, Zip, or City (Charlotte)..." readonly />
+                  <button onclick="showPhoneModal('<div class=\\'text-center space-y-2\\'><div class=\\'mono text-xs font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block\\'>ADMIN: ADD / EDIT AO</div><p class=\\'text-xs text-slate-600\\'>Region Admins can add or update AO pins, meeting times, and Site Qs here (synced with admin.f3nation.com).</p><button onclick=\\'closePhoneModal()\\' class=\\'w-full wf-btn-primary py-1.5 text-xs font-bold mono\\'>Close</button></div>')" class="wf-btn-secondary px-2 text-[10px] mono font-bold shrink-0" title="Region Admin: Add AO">
+                    + AO
+                  </button>
+                </div>
+                <div class="flex gap-1 overflow-x-auto pb-0.5 text-[9px] mono">
+                  ${['All (18)', 'Bootcamp', 'Running', 'Rucking', 'Tomorrow'].map(chip => `
+                    <button onclick="selectedMapFilter='${chip}'; renderAll();" class="px-2 py-0.5 rounded border whitespace-nowrap ${
+                      selectedMapFilter === chip || (selectedMapFilter === 'All' && chip === 'All (18)')
+                        ? 'bg-slate-900 text-white border-slate-900 font-bold'
+                        : 'bg-white text-slate-700 border-slate-300'
+                    }">${chip}</button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- Wireframe Interactive Map Canvas -->
+              <div class="wf-placeholder-x h-48 relative flex flex-col justify-between p-2">
+                <div class="flex justify-between items-start z-10">
+                  <span class="bg-white/95 border border-slate-700 px-1.5 py-0.5 rounded text-[9px] mono font-bold">
+                    F3 MAP • 18 AOs NEARBY
+                  </span>
+                  <span class="bg-white/95 border border-slate-700 px-1.5 py-0.5 rounded text-[9px] mono">
+                    [📍 Recenter]
+                  </span>
+                </div>
+
+                <!-- Clickable Map Pins -->
+                <div class="z-10 my-auto flex flex-col items-center gap-2">
+                  <button onclick="selectedMapAoId='ao-foundry'; renderAll();" class="px-2.5 py-1 rounded text-[10px] mono font-bold shadow transition ${
+                    selectedMapAoId === 'ao-foundry' ? 'bg-slate-900 text-white border-2 border-white scale-105' : 'bg-white text-slate-900 border-2 border-slate-800'
+                  }">
+                    📍 The Foundry (0.8m) • Q: Ironhorse
+                  </button>
+                  <div class="flex gap-2">
+                    <button onclick="selectedMapAoId='ao-rebel'; renderAll();" class="px-2 py-1 rounded text-[10px] mono font-bold shadow transition ${
+                      selectedMapAoId === 'ao-rebel' ? 'bg-slate-900 text-white border-2 border-white scale-105' : 'bg-white text-slate-900 border-2 border-slate-800'
+                    }">
+                      📍 Rebel Base (Q: You)
+                    </button>
+                    <button onclick="selectedMapAoId='ao-ironclad'; renderAll();" class="px-2 py-1 rounded text-[10px] mono font-bold shadow transition ${
+                      selectedMapAoId === 'ao-ironclad' ? 'bg-slate-900 text-white border-2 border-white scale-105' : 'bg-white text-slate-900 border-2 border-slate-800'
+                    }">
+                      📍 Ironclad (Open Q)
+                    </button>
+                  </div>
+                </div>
+
+                <div class="z-10 text-right">
+                  <span class="bg-white/90 px-1.5 py-0.5 rounded text-[8px] mono text-slate-600 border border-slate-400">
+                    Tap pin to inspect AO
+                  </span>
+                </div>
+              </div>
+
+              <!-- Selected AO Bottom Drawer Card -->
+              ${selectedMapAoId === 'ao-foundry' ? `
+                <div class="wf-box p-2.5 bg-white space-y-1.5">
+                  <div class="flex items-start justify-between">
+                    <div>
+                      <span class="text-[9px] mono font-bold bg-slate-200 px-1.5 py-0.5 rounded">BOOTCAMP • Q: IRONHORSE</span>
+                      <h4 class="text-xs font-bold text-slate-900 mt-0.5">AO: The Foundry (Freedom Park)</h4>
+                      <p class="text-[10px] text-slate-600">Tue / Thu 05:30–06:15 AM • Site Q: Ironhorse</p>
+                    </div>
+                    <span class="mono text-[10px] font-bold text-slate-700">0.8 mi</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 pt-1">
+                    <button onclick="goToStep(3)" class="wf-btn-secondary py-1.5 text-[10px] font-bold mono">
+                      📅 View Schedule
+                    </button>
+                    <button onclick="goToStep(4)" class="wf-btn-primary py-1.5 text-[10px] font-bold mono">
+                      Open Preblast (HC) →
+                    </button>
+                  </div>
+                </div>
+              ` : `
+                <div class="wf-box p-2.5 bg-white space-y-1.5">
+                  <div class="flex items-start justify-between">
+                    <div>
+                      <span class="text-[9px] mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">YOU ARE Q TOMORROW</span>
+                      <h4 class="text-xs font-bold text-slate-900 mt-0.5">AO: Rebel Base (Running / Track)</h4>
+                      <p class="text-[10px] text-slate-600">Tue / Thu 05:30 AM • Q: Crash (You)</p>
+                    </div>
+                    <span class="mono text-[10px] font-bold text-slate-700">1.4 mi</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5 pt-1">
+                    <button onclick="goToStep(3)" class="wf-btn-secondary py-1.5 text-[10px] font-bold mono">
+                      📅 View on Calendar
+                    </button>
+                    <button onclick="goToStep(5)" class="wf-btn-primary py-1.5 text-[10px] font-bold mono">
+                      Manage My Q →
+                    </button>
+                  </div>
+                </div>
+              `}
+            </div>
+          </div>
+        `
+      },
+
+      // SCREEN 4: MAP/CAL TAB — CALENDAR VIEW (WEEK ARROWS, FILTER & Q/HC)
+      {
+        id: 'CAL-01',
+        shortLabel: '4. Map/Cal: Calendar',
+        title: 'Map / Calendar Tab — Calendar View (Week Navigation, Filter, HC & Q)',
+        persona: 'Seasoned PAX & Site Qs',
+        activeTab: 'map_cal',
+        summary: 'The Calendar half of the merged "Map/Cal" tab. Includes previous/next week arrow buttons (`◀` / `▶`) to look ahead to future weeks, a multi-purpose `Filter ▾` button (AOs, event types, "My Events"), and workout cards showing `Q:` status.',
+        sltNotes: [
+          'Updated per your feedback: Added `◀` and `▶` week navigation buttons so PAX and Site Qs can look past the current week to claim future Q slots.',
+          'Updated per your feedback: Changed the filter control to `Filter ▾` (supporting AOs, event types, and "My Events") and updated all leader labels from `QIC:` to `Q:`.',
+          'Tapping **The Foundry** opens the normal Member Preblast view (Screen 5); tapping **Rebel Base** opens the Q Preblast view (Screen 6) since Crash is the Q there.'
+        ],
+        devNotes: [
+          'GET `/v1/events?start_date=...&end_date=...` supports pagination by week and filtering by `ao_id`, `workout_type`, `my_events_only`, or `unassigned_q`.',
+          'POST `/v1/events/{event_id}/q` assigns the user as `Q`, schedules the 48h push reminder, and unlocks the Q Preblast & Plan editor.'
+        ],
+        questions: [
+          'Try clicking the `◀` and `▶` week arrows or the `Filter ▾` button on the phone screen to test looking ahead at future weeks!',
+          'Tap **The Foundry** card to see the normal HC Preblast (Screen 5), or tap **Rebel Base** to see the Q Preblast & Plan (Screen 6).'
+        ],
+        renderHTML: () => {
+          const weekObj = CALENDAR_WEEKS[currentCalendarWeekIndex];
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Merged Map / Calendar Segmented Toggle -->
+                <div class="bg-slate-200 p-1 rounded-md grid grid-cols-2 gap-1 border border-slate-400">
+                  <button onclick="goToStep(2)" class="py-1.5 text-[10px] mono font-bold rounded text-slate-700 hover:bg-slate-100">
+                    🗺️ MAP VIEW
+                  </button>
+                  <button class="py-1.5 text-[10px] mono font-bold rounded bg-slate-900 text-white shadow-sm">
+                    📅 CALENDAR VIEW
+                  </button>
+                </div>
+
+                <!-- Week Switcher Bar with Prev/Next Arrows -->
+                <div class="flex items-center justify-between bg-slate-100 px-2 py-1 rounded border border-slate-400">
+                  <button onclick="shiftCalendarWeek(-1)" ${currentCalendarWeekIndex === 0 ? 'disabled' : ''} class="wf-btn-secondary px-2 py-0.5 text-[10px] mono font-bold disabled:opacity-40" title="Previous Week">
+                    ◀ Prev
+                  </button>
+                  <span class="mono text-[9px] font-bold text-slate-900">${weekObj.label}</span>
+                  <button onclick="shiftCalendarWeek(1)" ${currentCalendarWeekIndex === CALENDAR_WEEKS.length - 1 ? 'disabled' : ''} class="wf-btn-secondary px-2 py-0.5 text-[10px] mono font-bold disabled:opacity-40" title="Next Week">
+                    Next ▶
+                  </button>
+                </div>
+
+                <!-- Week Date Picker Strip -->
+                <div class="grid grid-cols-6 gap-1 text-center mono text-[9px]">
+                  ${weekObj.days.map(day => `
+                    <div class="p-1 rounded ${day.active ? 'border-2 border-slate-900 bg-slate-900 text-white font-bold' : 'border border-slate-300 bg-white text-slate-700'}">
+                      ${day.d}<br/><b>${day.n}</b>
+                    </div>
+                  `).join('')}
+                </div>
+
+                <!-- Filter Bar: General "Filter" Dropdown -->
+                <div class="flex items-center justify-between text-[10px] mono bg-slate-100 px-2.5 py-1 rounded border border-slate-300">
+                  <span class="text-slate-700 truncate"><b>Showing:</b> ${activeCalendarFilterLabel}</span>
+                  <button onclick="openCalendarFilterModal()" class="wf-btn-secondary px-2 py-0.5 text-[9px] font-bold shrink-0">
+                    Filter ▾
+                  </button>
+                </div>
+
+                <!-- Daily Workout Cards List -->
+                <div class="space-y-2">
+                  ${calendarWorkouts.map(wo => `
+                    <div onclick="goToStep(${wo.targetStepIndex})" class="wf-box p-2.5 cursor-pointer hover:bg-slate-50 transition space-y-1.5 ${wo.isUserQ ? 'border-slate-900 bg-slate-50/70' : ''}">
+                      <div class="flex items-start justify-between">
+                        <div>
+                          <div class="flex items-center gap-1.5">
+                            <span class="mono text-[10px] font-bold bg-slate-200 px-1.5 py-0.5 rounded">${wo.time}</span>
+                            <span class="text-xs font-bold text-slate-900">${wo.ao}</span>
+                          </div>
+                          <div class="text-[10px] text-slate-600 mt-0.5">
+                            ${wo.type} • ${wo.distance} away
+                          </div>
+                        </div>
+                        <span class="text-[9px] mono text-slate-700 font-semibold underline">
+                          ${wo.isUserQ ? 'Manage Q →' : 'Preblast →'}
+                        </span>
+                      </div>
+
+                      <!-- Q Status & Action Buttons Row -->
+                      <div class="flex items-center justify-between pt-1.5 border-t border-slate-200">
+                        ${wo.isOpenQ ? `
+                          <button onclick="claimOpenQ('${wo.id}', event)" class="px-2 py-1 rounded bg-amber-100 border-2 border-slate-900 text-slate-900 text-[10px] mono font-bold hover:bg-amber-200">
+                            ⚠️ OPEN Q — Tap to Take Q
+                          </button>
+                        ` : `
+                          <div class="text-[10px] mono text-slate-800">
+                            <b>Q:</b> <span class="${wo.isUserQ ? 'bg-slate-900 text-white font-bold' : 'bg-slate-100 border border-slate-300'} px-1.5 py-0.5 rounded">${wo.qName}</span>
+                          </div>
+                        `}
+
+                        <button onclick="toggleWorkoutHc('${wo.id}', event)" class="px-2.5 py-1 rounded text-[10px] mono font-bold border-2 transition ${
+                          wo.userHc
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-900 border-slate-800 hover:bg-slate-100'
+                        }">
+                          ${wo.userHc ? `✓ HC'd (${wo.hcCount})` : `+ HC (${wo.hcCount})`}
+                        </button>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 5: WORKOUT PREBLAST — NORMAL MEMBER / HC VIEW (THE FOUNDRY)
+      {
+        id: 'EVT-01',
+        shortLabel: '5. Preblast (HC View)',
+        title: 'Workout Preblast — Normal Member / HC View (AO: The Foundry)',
+        persona: 'Regular PAX (Not the Q)',
+        activeTab: 'map_cal',
+        summary: 'What a regular member sees when opening a workout where someone else is the Q (The Foundry, Q: Ironhorse). Notice there is NO "Log Backblast" button, NO pencil edit icon on the Preblast notes, and NO visibility into the Q\'s private workout plan.',
+        sltNotes: [
+          'Updated per your feedback: Because the current user (`Crash`) is just an attendee (HC) at The Foundry and `Ironhorse` is the Q, the `Log Backblast` button and Preblast edit controls are hidden.',
+          'Displays the public Preblast notes, recommended gear badges, the HC roster, and the workout\'s Commz thread.'
+        ],
+        devNotes: [
+          'Client checks `event.q_user_id === current_user.id || current_user.is_region_admin` before rendering edit controls, private `q_plan`, or the `Log Backblast` CTA.'
+        ],
+        questions: [
+          'Compare this screen (**Screen 5: The Foundry — Normal HC View**) with the next screen (**Screen 6: Rebel Base — Q View**) to see the role-based difference!'
+        ],
+        renderHTML: () => {
+          const wo = calendarWorkouts[0]; // The Foundry
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Top Nav Back to Calendar + Quick Role Comparison Switch -->
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <button onclick="goToStep(3)" class="mono text-[10px] font-bold text-slate-800 hover:underline">
+                    ← Calendar
+                  </button>
+                  <button onclick="goToStep(5)" class="mono text-[9px] bg-slate-100 border border-slate-400 px-1.5 py-0.5 rounded font-bold hover:bg-slate-200">
+                    Compare w/ Q View (Rebel Base) →
+                  </button>
+                </div>
+
+                <!-- Workout Header & Single HC Action (No Backblast Button for Regular PAX) -->
+                <div class="wf-box p-2.5 bg-slate-50 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-500">TUE, OCT 27 • 05:30–06:15 AM</span>
+                    <span class="text-[9px] mono bg-slate-200 px-1.5 py-0.5 rounded font-bold">MEMBER VIEW</span>
+                  </div>
+                  <h3 class="text-sm font-bold text-slate-900">AO: The Foundry (Bootcamp)</h3>
+                  <p class="text-[10px] text-slate-600">📍 Freedom Park (Lot B) • <b>Q:</b> Ironhorse</p>
+
+                  <div class="pt-1">
+                    <button onclick="toggleWorkoutHc('${wo.id}', event)" class="w-full py-1.5 text-[10px] mono font-bold rounded border-2 ${
+                      wo.userHc ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-900 border-slate-800'
+                    }">
+                      ${wo.userHc ? `✓ YOU ARE HC'D (${wo.hcCount} PAX) — TAP TO UNDO` : `+ HARD COMMIT (${wo.hcCount} PAX)`}
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Public Preblast Notes & Recommended Gear (Read-Only, No Edit Icon) -->
+                <div class="wf-box p-2.5 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold uppercase text-slate-800">📝 Preblast Notes</span>
+                    <span class="text-[9px] mono text-slate-400">By Q: Ironhorse</span>
+                  </div>
+                  <div class="flex flex-wrap gap-1">
+                    <span class="text-[9px] mono bg-slate-100 border border-slate-300 px-1.5 py-0.5 rounded font-semibold">🧤 Work Gloves</span>
+                    <span class="text-[9px] mono bg-slate-100 border border-slate-300 px-1.5 py-0.5 rounded font-semibold">🧱 Coupon (Cinderblock)</span>
+                  </div>
+                  <p class="text-[11px] text-slate-700 leading-snug">
+                    "Bring work gloves and a cinderblock coupon if you have one. 05:00 AM EC 2-mile pre-run leaving from the shovel flags. SYITG!"
+                  </p>
+                </div>
+
+                <!-- Who's HC'd Roster -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="text-[10px] mono font-bold text-slate-800">
+                    👥 PAX Roster (${wo.hcCount} HC'd)
+                  </div>
+                  <div class="flex flex-wrap gap-1 text-[9px] mono">
+                    <span class="bg-slate-900 text-white px-1.5 py-0.5 rounded">Q: Ironhorse</span>
+                    ${wo.userHc ? '<span class="bg-slate-800 text-white px-1.5 py-0.5 rounded">Crash (You)</span>' : ''}
+                    <span class="bg-slate-200 px-1.5 py-0.5 rounded">Stagecoach</span>
+                    <span class="bg-slate-200 px-1.5 py-0.5 rounded">Sparky</span>
+                    <span class="bg-slate-200 px-1.5 py-0.5 rounded">Tater</span>
+                    <span class="bg-slate-200 px-1.5 py-0.5 rounded">Bambi</span>
+                    <span class="bg-slate-100 border border-slate-300 px-1.5 py-0.5 rounded">+5 more</span>
+                  </div>
+                </div>
+
+                <!-- Contextual Event Chat Thread (Linked to Commz) -->
+                <div class="wf-box p-2.5 bg-slate-50 space-y-1.5">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                    <span class="text-[10px] mono font-bold text-slate-900">💬 Event Thread (Commz)</span>
+                    <span class="text-[9px] mono text-slate-500">4 messages</span>
+                  </div>
+                  <div class="space-y-1 text-[10px] text-slate-700">
+                    <div><b>Stagecoach:</b> In for 05:00 EC run! 🏃‍♂️</div>
+                    <div><b>Sparky:</b> I have 2 extra coupons in my truck if anyone needs one.</div>
+                  </div>
+                  <div class="flex gap-1 pt-1">
+                    <input type="text" class="wf-input bg-white" placeholder="Reply to The Foundry thread..." readonly />
+                    <button class="wf-btn-primary px-2.5 text-[10px] mono font-bold">Send</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 6: WORKOUT PREBLAST — Q VIEW (REBEL BASE, Q: CRASH)
+      {
+        id: 'EVT-02',
+        shortLabel: '6. Preblast (Q View)',
+        title: 'Workout Preblast — Q / Leader View (AO: Rebel Base, Q: Crash)',
+        persona: 'The Q (Crash) or Region Admin / SLT',
+        activeTab: 'map_cal',
+        summary: 'What the user sees when viewing an event where he is the Q (Rebel Base, Q: Crash) or is a Region Admin. Unlocks the "Log Backblast" button, a pencil icon (✏️) on the Preblast Notes to edit gear/notes/plan, and the private "The Plan" card with Open, Print, and Prepare actions.',
+        sltNotes: [
+          'Updated per your feedback: Restricts the `[📋 Log Backblast →]` button strictly to the Q (`Crash`) or Region Admins/SLT.',
+          'Includes the pencil icon (`[✏️ Edit]`) on the Preblast card to open the Preblast & Q Plan Editor (Screen 7).',
+          'Displays the Q\'s private **"The Plan (Hidden from PAX)"** card with quick buttons for **Open**, **Print**, and **Prepare** (Beatdown Generator).'
+        ],
+        devNotes: [
+          '`q_plan` is stored as a private field on the event record (`visibility: "Q_AND_ADMINS_ONLY"`) so other PAX only see `preblast_notes` and `recommended_gear`.',
+          'Tapping `✏️` navigates to the Preblast & Q Plan editor (`EVT-03`).'
+        ],
+        questions: [
+          'Click the **`[✏️ Edit]`** pencil button on the Preblast Notes card inside the phone to open **Screen 7 (Edit Preblast & Q Plan)**, or tap **`[📋 Log Backblast →]`** to jump to **Screen 8**!'
+        ],
+        renderHTML: () => {
+          const wo = calendarWorkouts[1]; // Rebel Base (Q: Crash)
+          const selectedGear = rebelBaseGearOptions.filter(g => g.selected);
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Top Nav Back to Calendar -->
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <button onclick="goToStep(3)" class="mono text-[10px] font-bold text-slate-800 hover:underline">
+                    ← Calendar
+                  </button>
+                  <span class="mono text-[9px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">
+                    Q / LEADER VIEW
+                  </span>
+                </div>
+
+                <!-- Workout Header & Q Actions (HC + Log Backblast) -->
+                <div class="wf-box p-2.5 bg-slate-50 space-y-1.5 border-slate-900">
+                  <div>
+                    <span class="text-[9px] mono font-bold uppercase text-slate-500">TUE, OCT 27 • 05:30–06:15 AM</span>
+                    <h3 class="text-sm font-bold text-slate-900">AO: Rebel Base (Running / Track)</h3>
+                    <p class="text-[10px] text-slate-600">📍 North High Track • <b>Q:</b> Crash (You)</p>
+                  </div>
+
+                  <!-- Only Q or Region Admin sees Log Backblast button -->
+                  <div class="grid grid-cols-2 gap-1.5 pt-1">
+                    <button onclick="toggleWorkoutHc('${wo.id}', event)" class="py-1.5 text-[10px] mono font-bold rounded border-2 ${
+                      wo.userHc ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-900 border-slate-800'
+                    }">
+                      ${wo.userHc ? `✓ HC'D (Q • ${wo.hcCount})` : `+ HC (${wo.hcCount})`}
+                    </button>
+                    <button onclick="goToStep(7)" class="wf-btn-secondary py-1.5 text-[10px] mono font-bold border-slate-900">
+                      📋 Log Backblast →
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Preblast Notes with Pencil Icon (✏️) for the Q -->
+                <div class="wf-box p-2.5 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold uppercase text-slate-800">📝 Preblast Notes &amp; Gear</span>
+                    <button onclick="goToStep(6)" class="wf-btn-secondary px-2 py-0.5 text-[10px] mono font-bold flex items-center gap-1" title="Edit Preblast & Plan">
+                      <span>✏️</span>
+                      <span>Edit</span>
+                    </button>
+                  </div>
+                  <div class="flex flex-wrap gap-1">
+                    ${selectedGear.map(g => `
+                      <span class="text-[9px] mono bg-slate-100 border border-slate-300 px-1.5 py-0.5 rounded font-semibold">${g.label}</span>
+                    `).join('')}
+                  </div>
+                  <p class="text-[10px] text-slate-700 leading-snug">
+                    "${rebelBasePreblastNotes}"
+                  </p>
+                </div>
+
+                <!-- Private Q-Only Section: "The Plan" + Open / Print / Prepare Buttons -->
+                <div class="wf-box-dashed p-2.5 bg-amber-50/50 space-y-1.5 border-slate-800">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold uppercase text-slate-900">🔒 The Plan (Private to Q)</span>
+                    <button onclick="goToStep(6)" class="text-[9px] mono underline font-bold text-slate-700">✏️ Edit Plan</button>
+                  </div>
+                  <p class="text-[9px] text-slate-500">Not shown to other PAX on the Preblast detail.</p>
+                  <div class="bg-white border border-slate-300 rounded p-1.5 text-[9px] mono text-slate-700 max-h-16 overflow-y-auto whitespace-pre-line leading-tight">${rebelBasePrivatePlan}</div>
+                  <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+                    <button onclick="triggerPlanAction('open')" class="wf-btn-secondary py-1 text-[9px] mono font-bold">📖 Open</button>
+                    <button onclick="triggerPlanAction('print')" class="wf-btn-secondary py-1 text-[9px] mono font-bold">🖨️ Print</button>
+                    <button onclick="triggerPlanAction('prepare')" class="wf-btn-primary py-1 text-[9px] mono font-bold">⚡ Prepare</button>
+                  </div>
+                </div>
+
+                <!-- Contextual Event Chat Thread -->
+                <div class="wf-box p-2 bg-slate-50 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold text-slate-900">💬 Rebel Base Event Thread (${wo.hcCount} HC'd)</span>
+                    <span class="text-[9px] mono text-slate-500">2 messages</span>
+                  </div>
+                  <div class="text-[10px] text-slate-700">
+                    <b>Tater:</b> Excited for track intervals! See y'all at 05:30.
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 7: EDIT PREBLAST & PRIVATE Q PLAN (REBEL BASE)
+      {
+        id: 'EVT-03',
+        shortLabel: '7. Edit Preblast & Plan',
+        title: 'Edit Preblast & Private Q Plan (AO: Rebel Base)',
+        persona: 'The Q (Crash)',
+        activeTab: 'map_cal',
+        summary: 'Opened when the Q taps the pencil icon (✏️) on his Preblast screen. Allows selecting Recommended Gear chips, writing the public Preblast Preview / Notes, and crafting "The Plan" (kept private from other PAX) with buttons to Open, Print, or Prepare (Beatdown Generator).',
+        sltNotes: [
+          'Added per your feedback: Gives the Q a single workspace to prep both what the PAX need to know beforehand (**Recommended Gear** + **Preblast Preview/Notes**) and his personal workout sheet (**The Plan**).',
+          'Explicitly labels **"The Plan"** as private to the Q so he doesn\'t spoil the beatdown for the PAX.',
+          'Includes the **`[Open]`**, **`[Print]`**, and **`[Prepare]`** buttons right below The Plan—setting up the hook for the **Beatdown Generator** feature we will wireframe in a future step.'
+        ],
+        devNotes: [
+          'PUT `/v1/events/{event_id}/preblast` updates `recommended_gear[]`, `preblast_notes` (public, triggers Slack/Commz preblast update if desired), and `q_plan` (private to Q).',
+          '`Prepare` deep-links into the Beatdown Generator module with `event_id` context so generated exercises populate directly into `q_plan`.'
+        ],
+        questions: [
+          'Try clicking the **Recommended Gear** chips to toggle them on/off, and test the **`[📖 Open]`**, **`[🖨️ Print]`**, and **`[⚡ Prepare]`** buttons below The Plan!'
+        ],
+        renderHTML: () => `
+          <div class="flex flex-col h-full justify-between space-y-2">
+            <div class="space-y-2">
+              <!-- Top Header -->
+              <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                <button onclick="goToStep(5)" class="mono text-[10px] font-bold text-slate-800 hover:underline">
+                  ← Back to Preblast
+                </button>
+                <span class="mono text-[9px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">
+                  ✏️ EDIT PREBLAST &amp; PLAN
+                </span>
+              </div>
+
+              <div>
+                <h3 class="text-xs font-bold text-slate-900">AO: Rebel Base • Tue, Oct 27 @ 05:30 AM</h3>
+                <p class="text-[10px] text-slate-600"><b>Q:</b> Crash (You) • Running / Track</p>
+              </div>
+
+              <!-- 1. Select Recommended Gear -->
+              <div class="wf-box p-2 bg-slate-50 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <span class="text-[10px] mono font-bold uppercase text-slate-800">1. Select Recommended Gear</span>
+                  <span class="text-[9px] mono text-slate-500">Shown on Preblast</span>
+                </div>
+                <div class="flex flex-wrap gap-1">
+                  ${rebelBaseGearOptions.map(g => `
+                    <button onclick="toggleGearChip('${g.id}')" class="px-2 py-0.5 rounded text-[9px] mono border transition ${
+                      g.selected
+                        ? 'bg-slate-900 text-white border-slate-900 font-bold'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                    }">
+                      ${g.selected ? '✓ ' : '+ '}${g.label}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <!-- 2. Public Preblast Preview / Notes -->
+              <div class="wf-box p-2 space-y-1">
+                <div class="flex items-center justify-between">
+                  <label class="text-[10px] mono font-bold uppercase text-slate-800">2. Preblast Preview / Notes</label>
+                  <span class="text-[9px] mono text-slate-500">Visible to All PAX</span>
+                </div>
+                <textarea rows="3" class="wf-input bg-white text-[10px] leading-snug" oninput="rebelBasePreblastNotes = this.value">${rebelBasePreblastNotes}</textarea>
+              </div>
+
+              <!-- 3. Private Section: "The Plan" (Hidden from other users) + Open / Print / Prepare -->
+              <div class="wf-box-dashed p-2.5 bg-amber-50/60 border-slate-800 space-y-1.5">
+                <div class="flex items-center justify-between">
+                  <label class="text-[10px] mono font-bold uppercase text-slate-900">🔒 3. The Plan (Private to Q)</label>
+                  <span class="text-[9px] mono bg-slate-200 px-1.5 py-0.5 rounded font-semibold text-slate-700">Hidden from PAX</span>
+                </div>
+                <textarea rows="5" class="wf-input bg-white font-mono text-[9px] leading-tight" oninput="rebelBasePrivatePlan = this.value">${rebelBasePrivatePlan}</textarea>
+
+                <!-- Action Bar for The Plan: Open, Print, Prepare (Beatdown Generator) -->
+                <div class="grid grid-cols-3 gap-1.5 pt-0.5">
+                  <button onclick="triggerPlanAction('open')" class="wf-btn-secondary py-1.5 text-[10px] mono font-bold flex items-center justify-center gap-1">
+                    <span>📖</span><span>Open</span>
+                  </button>
+                  <button onclick="triggerPlanAction('print')" class="wf-btn-secondary py-1.5 text-[10px] mono font-bold flex items-center justify-center gap-1">
+                    <span>🖨️</span><span>Print</span>
+                  </button>
+                  <button onclick="triggerPlanAction('prepare')" class="wf-btn-primary py-1.5 text-[10px] mono font-bold flex items-center justify-center gap-1" title="Launch Beatdown Generator">
+                    <span>⚡</span><span>Prepare</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Save Button -->
+            <div class="pt-1">
+              <button onclick="goToStep(5)" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+                ✓ Save Preblast &amp; Plan
+              </button>
+            </div>
+          </div>
+        `
+      },
+
+      // SCREEN 8: POST-WORKOUT BACKBLAST & ATTENDANCE LOGGING (REBEL BASE, Q: CRASH)
+      {
+        id: 'BB-01',
+        shortLabel: '8. Log Backblast (Q)',
+        title: 'Post-Workout Backblast & Attendance Form (AO: Rebel Base)',
+        persona: 'The Q (Crash) or Region Admin',
+        activeTab: 'map_cal',
+        summary: 'After Crash leads the workout at Rebel Base, he records who actually posted (pre-populated from the Rebel Base HC roster + walk-up PAX + FNG count) and writes the Backblast recap, syncing to PAX Vault, the F3 API, and Commz.',
+        sltNotes: [
+          'Updated per your feedback: References **AO: Rebel Base** where the current user (`Q: Crash`) is leading the workout.',
+          'Pre-populates the checklist with everyone who tapped "HC" for Rebel Base so post-workout attendance logging takes under 30 seconds.'
+        ],
+        devNotes: [
+          'POST `/v1/backblasts` writes attendance records to the central F3 API (`api.f3nation.com`), triggering downstream updates in `PAX Vault` (`pax-vault.f3nation.com`).',
+          'Automatically posts the formatted Backblast to `#ao-rebel-base` in `Commz` and mirrors it to Slack via `Slack Bot`.'
+        ],
+        questions: [
+          'Try checking/unchecking PAX on the Rebel Base roster, adjusting the FNG counter, and clicking `[Publish Backblast & Sync to PAX Vault →]`!'
+        ],
+        renderHTML: () => {
+          const checkedCount = backblastPaxList.filter(p => p.checked).length;
+          const totalPax = checkedCount + backblastFngCount;
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header -->
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <button onclick="goToStep(5)" class="mono text-[10px] font-bold text-slate-800 hover:underline">
+                    ← Back to Rebel Base
+                  </button>
+                  <span class="mono text-[9px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">Q BACKBLAST LOG</span>
+                </div>
+
+                <div>
+                  <h3 class="text-xs font-bold text-slate-900">Log Attendance &amp; Backblast: Rebel Base</h3>
+                  <p class="text-[10px] text-slate-600">Tue, Oct 27 @ 05:30 AM • <b>Q:</b> Crash (You) • Total: <b>${totalPax} PAX</b> (${backblastFngCount} FNG)</p>
+                </div>
+
+                <!-- Step 1: Attendance Checklist (Pre-filled from Rebel Base HC Roster) -->
+                <div class="wf-box p-2 bg-slate-50 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold uppercase text-slate-800">1. Confirm Rebel Base Roster (From HCs)</span>
+                    <span class="text-[9px] mono text-slate-500">${checkedCount} Checked</span>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-1 max-h-28 overflow-y-auto pr-1">
+                    ${backblastPaxList.map((pax, idx) => `
+                      <label onclick="toggleBackblastPax(${idx})" class="flex items-center gap-1.5 p-1 rounded border text-[10px] cursor-pointer select-none ${
+                        pax.checked ? 'bg-white border-slate-800 font-semibold text-slate-900' : 'bg-slate-100 border-slate-300 text-slate-400 line-through'
+                      }">
+                        <input type="checkbox" ${pax.checked ? 'checked' : ''} class="accent-slate-900 pointer-events-none" />
+                        <span class="truncate">${pax.name}</span>
+                      </label>
+                    `).join('')}
+                  </div>
+
+                  <!-- Search / Tag Walk-up PAX -->
+                  <div class="pt-1">
+                    <input type="text" class="wf-input bg-white" value="+ Search & tag walk-up PAX from F3 Metro..." readonly />
+                  </div>
+                </div>
+
+                <!-- Step 2: FNG Counter & Naming Hook -->
+                <div class="wf-box p-2 flex items-center justify-between">
+                  <div>
+                    <div class="text-[10px] mono font-bold text-slate-900">2. FNGs (First-Timers)</div>
+                    <div class="text-[9px] text-slate-600">FNG logged: "Kickstand" (Auto-approves Commz)</div>
+                  </div>
+                  <div class="flex items-center gap-1.5 mono text-xs">
+                    <button onclick="adjustFngCount(-1)" class="wf-btn-secondary px-2 py-0.5 font-bold">-</button>
+                    <span class="font-bold px-1">${backblastFngCount}</span>
+                    <button onclick="adjustFngCount(1)" class="wf-btn-secondary px-2 py-0.5 font-bold">+</button>
+                  </div>
+                </div>
+
+                <!-- Step 3: Workout Title & Moleskin / Recap -->
+                <div class="space-y-1">
+                  <label class="block text-[9px] mono font-bold text-slate-700">3. BACKBLAST TITLE &amp; MOLESKIN (REBEL BASE RECAP)</label>
+                  <input type="text" class="wf-input font-semibold" value="Track & Bleacher Ladders + Welcome FNG Kickstand!" readonly />
+                  <textarea rows="3" class="wf-input text-[10px] leading-snug" readonly>WARMORAMA: 400m warmup lap, 20 SSH, 15 Imperial Walkers, 10 Merkins.
+THE THANG: 4 rounds of 400m track intervals + Bleacher Snakes + 20 Burpees / 30 LBCs / 40 Squats.
+COT: Welcome FNG John Miller -> named "Kickstand"!</textarea>
+                </div>
+              </div>
+
+              <!-- Publish Button -->
+              <div class="pt-1">
+                <button onclick="publishBackblast()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+                  ${backblastPublished ? '✓ Backblast Published (Tap to View Sync)' : 'Publish Backblast & Sync to PAX Vault →'}
+                </button>
+              </div>
+            </div>
+          `;
+        }
+      }
+    ];
+
+    // ============================================================================
+    // RENDER & NAVIGATION FUNCTIONS
+    // ============================================================================
+    function setViewMode(mode) {
+      currentViewMode = mode;
+      const interactiveView = document.getElementById('interactiveView');
+      const boardView = document.getElementById('boardView');
+      const btnInteractive = document.getElementById('modeInteractiveBtn');
+      const btnBoard = document.getElementById('modeBoardBtn');
+
+      if (mode === 'interactive') {
+        interactiveView.classList.remove('hidden');
+        boardView.classList.add('hidden');
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      } else {
+        interactiveView.classList.add('hidden');
+        boardView.classList.remove('hidden');
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      }
+
+      renderAll();
+    }
+
+    function navigateStep(delta) {
+      const nextIdx = currentStepIndex + delta;
+      if (nextIdx >= 0 && nextIdx < SCREENS.length) {
+        currentStepIndex = nextIdx;
+        closePhoneModal();
+        renderAll();
+      }
+    }
+
+    function goToStep(index) {
+      if (index >= 0 && index < SCREENS.length) {
+        currentStepIndex = index;
+        closePhoneModal();
+        if (currentViewMode === 'board') {
+          setViewMode('interactive');
+        } else {
+          renderAll();
+        }
+      }
+    }
+
+    function updateJumpButtons() {
+      const homeBtn = document.getElementById('jumpHomeBtn');
+      const mapCalBtn = document.getElementById('jumpMapCalBtn');
+      const qFlowBtn = document.getElementById('jumpQFlowBtn');
+
+      const activeClass = 'px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white';
+      const inactiveClass = 'px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200';
+
+      homeBtn.className = currentStepIndex <= 1 ? activeClass : inactiveClass;
+      mapCalBtn.className = (currentStepIndex === 2 || currentStepIndex === 3) ? activeClass : inactiveClass;
+      qFlowBtn.className = currentStepIndex >= 4 ? activeClass : inactiveClass;
+    }
+
+    function renderBottomNavHTML(activeTabId) {
+      return CORE_TABS.map(tab => {
+        const isActive = activeTabId === tab.id;
+        return `
+          <button onclick="handleBottomTabClick('${tab.id}')" class="p-1 rounded transition ${
+            isActive ? 'bg-slate-900 text-white font-bold' : 'text-slate-600 hover:bg-slate-200'
+          }">
+            <div class="w-3.5 h-3.5 mx-auto mb-0.5 border ${isActive ? 'border-white bg-slate-700' : 'border-slate-500'} rounded-sm flex items-center justify-center text-[7px]">
+              ${tab.id === 'home' ? '★' : tab.id === 'map_cal' ? '📅' : tab.id === 'commz' ? '💬' : ''}
+            </div>
+            <div class="text-[9px] mono leading-none">${tab.label}</div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderFlowStepper() {
+      const container = document.getElementById('flowStepperContainer');
+      container.innerHTML = SCREENS.map((scr, idx) => {
+        const isCurrent = idx === currentStepIndex && currentViewMode === 'interactive';
+        return `
+          <button onclick="goToStep(${idx})" class="px-2.5 py-1 rounded text-xs mono whitespace-nowrap transition border ${
+            isCurrent
+              ? 'bg-slate-900 text-white border-slate-900 font-bold shadow-sm'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+          }">
+            ${scr.shortLabel}
+          </button>
+          ${idx < SCREENS.length - 1 ? '<span class="text-slate-400 mono text-xs">→</span>' : ''}
+        `;
+      }).join('');
+    }
+
+    function renderInteractiveView() {
+      const screen = SCREENS[currentStepIndex];
+
+      // Phone Viewport & Nav
+      document.getElementById('phoneScreenViewport').innerHTML = screen.renderHTML();
+      document.getElementById('phoneBottomNav').innerHTML = renderBottomNavHTML(screen.activeTab);
+
+      // Prev / Next controls
+      document.getElementById('screenCounterBadge').textContent = `Screen ${currentStepIndex + 1} of ${SCREENS.length}`;
+      document.getElementById('prevScreenBtn').disabled = currentStepIndex === 0;
+      document.getElementById('nextScreenBtn').disabled = currentStepIndex === SCREENS.length - 1;
+
+      // Right-hand Inspector
+      document.getElementById('inspectorScreenId').textContent = `${screen.id} • STEP ${currentStepIndex + 1} OF ${SCREENS.length}`;
+      document.getElementById('inspectorTitle').textContent = screen.title;
+      document.getElementById('inspectorPersonaBadge').textContent = `Persona: ${screen.persona}`;
+      document.getElementById('inspectorSummary').textContent = screen.summary;
+
+      // SLT & Dev Visibility Toggles
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      document.getElementById('sltNotesCard').classList.toggle('hidden', !showSlt);
+      document.getElementById('devNotesCard').classList.toggle('hidden', !showDev);
+
+      document.getElementById('inspectorSltList').innerHTML = screen.sltNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorDevList').innerHTML = screen.devNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorQuestionsList').innerHTML = screen.questions
+        .map(item => `<li>${item}</li>`)
+        .join('');
+    }
+
+    function renderBoardView() {
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      const container = document.getElementById('boardColumnsContainer');
+      container.innerHTML = SCREENS.map((screen, idx) => `
+        <div class="w-[350px] shrink-0 flex flex-col gap-3">
+          <!-- Step Header Banner -->
+          <div onclick="goToStep(${idx})" class="wf-box p-3 cursor-pointer hover:bg-slate-50 transition">
+            <div class="flex items-center justify-between">
+              <span class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">${screen.id}</span>
+              <span class="mono text-[10px] text-slate-500 underline">Inspect Screen →</span>
+            </div>
+            <h3 class="text-sm font-bold text-slate-900 mt-1">${screen.title}</h3>
+            <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">${screen.summary}</p>
+          </div>
+
+          <!-- Mini Wireframe Phone Card -->
+          <div class="wf-phone !w-[350px] !min-w-[350px] !h-[680px]">
+            <div class="bg-slate-100 border-b-2 border-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px] mono text-slate-600">
+              <span>05:25 AM • F3 Metro</span>
+              <span>${screen.id}</span>
+              <span>5G</span>
+            </div>
+            <div class="flex-1 overflow-y-auto p-3 flex flex-col justify-between bg-white">
+              ${screen.renderHTML()}
+            </div>
+            <div class="bg-slate-100 border-t-2 border-slate-800 px-2 py-1.5 grid grid-cols-5 gap-1 text-center">
+              ${renderBottomNavHTML(screen.activeTab)}
+            </div>
+          </div>
+
+          <!-- Optional Annotations Below Each Screen on Board -->
+          ${showSlt ? `
+            <div class="wf-box p-3 bg-amber-50/70 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">SLT PURPOSE:</div>
+              <ul class="list-disc list-inside space-y-1 text-[11px] text-slate-700">
+                ${screen.sltNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+
+          ${showDev ? `
+            <div class="wf-box p-3 bg-slate-50 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">DEV / API TOUCHPOINTS:</div>
+              <ul class="list-disc list-inside space-y-1 text-[10px] mono text-slate-600">
+                ${screen.devNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderAll() {
+      updateJumpButtons();
+      renderFlowStepper();
+      renderInteractiveView();
+      if (currentViewMode === 'board') {
+        renderBoardView();
+      }
+    }
+
+    window.onload = function () {
+      renderAll();
+    };
+  </script>
+</body>
+</html>

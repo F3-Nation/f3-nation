@@ -1,0 +1,1553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>F3 Mobile App — Profile, PAX Vault Stats, Badges & Settings Wireframe</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --wf-bg: #f1f5f9;
+      --wf-paper: #ffffff;
+      --wf-ink: #1e293b;
+      --wf-muted: #64748b;
+      --wf-line: #94a3b8;
+      --wf-border: #334155;
+      --wf-accent: #0f172a;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--wf-bg);
+      color: var(--wf-ink);
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Classic Wireframe Box Styles */
+    .wf-box {
+      background: #ffffff;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #94a3b8;
+    }
+
+    .wf-box-dashed {
+      background: #f8fafc;
+      border: 2px dashed #64748b;
+      border-radius: 6px;
+    }
+
+    .wf-btn-primary {
+      background: #1e293b;
+      color: #ffffff;
+      border: 2px solid #0f172a;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #64748b;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-primary:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px #475569;
+    }
+    .wf-btn-primary:active {
+      transform: translate(1px, 1px);
+      box-shadow: 1px 1px 0px #475569;
+    }
+
+    .wf-btn-secondary {
+      background: #ffffff;
+      color: #1e293b;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #cbd5e1;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-secondary:hover {
+      background: #f1f5f9;
+    }
+
+    /* Cross-hatched wireframe media placeholder (classic X box) */
+    .wf-placeholder-x {
+      position: relative;
+      background-color: #e2e8f0;
+      border: 2px solid #475569;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .wf-placeholder-x::before,
+    .wf-placeholder-x::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      pointer-events: none;
+    }
+    .wf-placeholder-x::before {
+      background: linear-gradient(to top left, transparent calc(50% - 1px), #94a3b8, transparent calc(50% + 1px));
+    }
+    .wf-placeholder-x::after {
+      background: linear-gradient(to top right, transparent calc(50% - 1px), #94a3b8, transparent calc(50% + 1px));
+    }
+
+    /* Mobile Device Frame (strictly low-fi) */
+    .wf-phone {
+      width: 360px;
+      min-width: 360px;
+      height: 740px;
+      background: #ffffff;
+      border: 3px solid #1e293b;
+      border-radius: 28px;
+      box-shadow: 6px 6px 0px #94a3b8;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .wf-input {
+      background: #f8fafc;
+      border: 1.5px solid #475569;
+      border-radius: 4px;
+      padding: 5px 8px;
+      font-size: 11px;
+      color: #334155;
+      width: 100%;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOP WORKBENCH HEADER -->
+  <header class="bg-white border-b-2 border-slate-800 sticky top-0 z-30 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      
+      <!-- Left: Title & Wireframe Status Badge -->
+      <div class="flex items-center gap-3">
+        <div class="px-2.5 py-1 bg-slate-900 text-white mono text-xs font-bold tracking-wider rounded">
+          PART 5: PROFILE &amp; STATS
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+            F3 Nation Mobile — Profile (F3 Me), PAX Vault Stats, Badges &amp; Settings
+          </h1>
+          <p class="text-xs text-slate-500 mono">
+            Low-Fi Wireframe • F3 Me Profile, PAX Vault Analytics/Leaderboards, Activity Badges &amp; App Preferences
+          </p>
+        </div>
+      </div>
+
+      <!-- Center: Quick Section Jump -->
+      <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-lg border border-slate-300">
+        <span class="text-xs mono font-semibold text-slate-600 px-2">JUMP TO:</span>
+        <button id="jumpHubStatsBtn" onclick="goToStep(0)" class="px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white">
+          Profile Hub &amp; Trends (1–2)
+        </button>
+        <button id="jumpBadgesBoardBtn" onclick="goToStep(2)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Badges &amp; Leaderboards (3–4)
+        </button>
+        <button id="jumpEditSettingsBtn" onclick="goToStep(4)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Edit Profile &amp; Settings (5–6)
+        </button>
+      </div>
+
+      <!-- Right: View Mode Switcher -->
+      <div class="flex items-center gap-2">
+        <div class="inline-flex rounded-lg border-2 border-slate-800 bg-white overflow-hidden">
+          <button id="modeInteractiveBtn" onclick="setViewMode('interactive')" class="px-3 py-1.5 text-xs font-bold bg-slate-900 text-white">
+            Interactive Step-by-Step
+          </button>
+          <button id="modeBoardBtn" onclick="setViewMode('board')" class="px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100">
+            Process Board (All 6 Screens)
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- FLOW STEPPER BAR & ANNOTATION TOGGLES -->
+  <section class="bg-slate-200/80 border-b border-slate-300 px-4 py-2.5">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div id="flowStepperContainer" class="flex items-center gap-1.5 overflow-x-auto py-1">
+        <!-- Dynamically populated flow step pills -->
+      </div>
+      <div class="flex items-center gap-3 text-xs mono shrink-0">
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleSltNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>SLT Notes</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleDevNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>Dev / API Specs</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKBENCH CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+
+    <!-- VIEW 1: INTERACTIVE STEP-BY-STEP WORKBENCH -->
+    <div id="interactiveView" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      
+      <!-- Left/Center Column: Mobile Wireframe Device + Controls -->
+      <div class="lg:col-span-5 flex flex-col items-center">
+        
+        <!-- Screen Step Navigation Bar above phone -->
+        <div class="w-[360px] flex items-center justify-between mb-3">
+          <button id="prevScreenBtn" onclick="navigateStep(-1)" class="wf-btn-secondary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            ← Prev Screen
+          </button>
+          <span id="screenCounterBadge" class="mono text-xs font-bold text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-400">
+            Screen 1 of 6
+          </span>
+          <button id="nextScreenBtn" onclick="navigateStep(1)" class="wf-btn-primary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            Next Screen →
+          </button>
+        </div>
+
+        <!-- Low-Fi Mobile Phone Container -->
+        <div class="wf-phone">
+          <!-- Phone Status Bar -->
+          <div class="bg-slate-100 border-b-2 border-slate-800 px-4 py-2 flex items-center justify-between text-[11px] mono text-slate-600 shrink-0">
+            <span>05:25 AM • F3 Profile</span>
+            <div class="w-14 h-2.5 bg-slate-300 rounded-full border border-slate-500"></div>
+            <span>5G [100%]</span>
+          </div>
+
+          <!-- Dynamic Screen Content Area -->
+          <div id="phoneScreenViewport" class="flex-1 overflow-y-auto p-3.5 flex flex-col justify-between bg-white">
+            <!-- Injected via JS -->
+          </div>
+
+          <!-- Reusable In-Phone Wireframe Modal Overlay -->
+          <div id="phoneModalOverlay" class="hidden absolute inset-0 bg-slate-900/50 z-20 flex items-center justify-center p-4">
+            <div id="phoneModalContent" class="wf-box p-4 bg-white w-full space-y-3">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+          <!-- Bottom Persistent 5-Tab Bar -->
+          <div id="phoneBottomNav" class="bg-slate-100 border-t-2 border-slate-800 px-2 py-2 grid grid-cols-5 gap-1 text-center shrink-0">
+            <!-- Injected via JS -->
+          </div>
+        </div>
+
+        <p class="text-[11px] mono text-slate-500 mt-2.5 text-center max-w-[360px]">
+          Tip: Toggle timeframes on the <b>PAX Vault</b> cards, inspect <b>Recent Backblasts</b>, view <b>Badges &amp; Leaderboards</b>, or edit <b>F3 Me Profile &amp; App Settings</b>!
+        </p>
+      </div>
+
+      <!-- Right Column: Stakeholder & Technical Alignment Panel -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+        
+        <!-- Screen Header Card -->
+        <div class="wf-box p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-3">
+            <div>
+              <span id="inspectorScreenId" class="mono text-xs font-bold uppercase px-2 py-0.5 bg-slate-200 text-slate-800 rounded">
+                STEP 01
+              </span>
+              <h2 id="inspectorTitle" class="text-xl font-bold text-slate-900 mt-1">
+                Screen Title
+              </h2>
+            </div>
+            <span id="inspectorPersonaBadge" class="mono text-xs px-2.5 py-1 rounded border border-slate-400 bg-slate-50 font-semibold">
+              Persona: All PAX
+            </span>
+          </div>
+          <p id="inspectorSummary" class="text-sm text-slate-700 leading-relaxed">
+            Screen description goes here.
+          </p>
+        </div>
+
+        <!-- SLT / Product Purpose Card -->
+        <div id="sltNotesCard" class="wf-box p-5 bg-amber-50/60">
+          <div class="flex items-center gap-2 mb-2.5">
+            <span class="px-2 py-0.5 bg-slate-800 text-white mono text-[11px] font-bold rounded">
+              FOR SLT / STAKEHOLDERS
+            </span>
+            <h3 class="text-sm font-bold text-slate-900">
+              User Value &amp; Operational Purpose
+            </h3>
+          </div>
+          <ul id="inspectorSltList" class="space-y-2 text-sm text-slate-800 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Technical / Developer Spec Card -->
+        <div id="devNotesCard" class="wf-box p-5 bg-slate-50">
+          <div class="flex items-center justify-between mb-2.5">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 bg-slate-700 text-white mono text-[11px] font-bold rounded">
+                FOR DEV TEAM / AGENCY RFP
+              </span>
+              <h3 class="text-sm font-bold text-slate-900">
+                F3 Ecosystem Touchpoints (F3 Me &amp; PAX Vault)
+              </h3>
+            </div>
+          </div>
+          <ul id="inspectorDevList" class="space-y-2 text-xs mono text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Discussion / Decision Questions for this Screen -->
+        <div class="wf-box-dashed p-4 bg-white">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold mono uppercase text-slate-700">
+              Interactive Elements &amp; Open Design Questions
+            </h3>
+            <span class="text-[11px] mono text-slate-500">To align on with SLT</span>
+          </div>
+          <ul id="inspectorQuestionsList" class="space-y-1.5 text-xs text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- VIEW 2: FULL PROCESS BOARD (ALL 6 SCREENS SIDE-BY-SIDE) -->
+    <div id="boardView" class="hidden">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-4 wf-box">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">
+            Profile, PAX Vault Stats &amp; Settings — Complete 6-Screen Storyboard
+          </h2>
+          <p class="text-xs text-slate-600">
+            Scroll horizontally to review the Profile Hub, PAX Vault Attendance Trends &amp; Backblast Log, Activity Badges &amp; Milestones, Region Leaderboards, F3 Me Profile &amp; Emergency Contact Editor, and App Settings.
+          </p>
+        </div>
+        <div class="text-xs mono text-slate-500">
+          [Horizontal Wireframe Storyboard]
+        </div>
+      </div>
+
+      <div id="boardColumnsContainer" class="flex items-start gap-6 overflow-x-auto pb-6 pt-1">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    // ============================================================================
+    // INTERACTIVE STATE FOR PART 5: PROFILE, PAX VAULT & SETTINGS
+    // ============================================================================
+    let currentStepIndex = 0;
+    let currentViewMode = 'interactive'; // 'interactive' | 'board'
+
+    // 1. User Profile State (Synced with F3 Me - me.f3nation.com)
+    let userProfile = {
+      f3Name: 'Crash',
+      hospitalName: 'Alex Carter',
+      email: 'crash@f3metro.com',
+      phone: '(704) 555-0192',
+      fngDate: 'Mar 14, 2021',
+      namingAo: 'The Foundry',
+      homeRegion: 'F3 Metro Charlotte',
+      homeAo: 'The Foundry',
+      subscribedRegions: ['F3 Metro (Home)', 'F3 Waxhaw', 'F3 So. Cary'],
+      emergencyContact: {
+        name: 'Sarah Carter',
+        relation: 'Spouse (M)',
+        phone: '(704) 555-0148',
+        notes: 'No known allergies'
+      }
+    };
+
+    // 2. PAX Vault Stats State (pax-vault.f3nation.com)
+    let statsTimeframe = 'ytd'; // 'month' | 'ytd' | 'all_time'
+    const PAX_VAULT_SUMMARY = {
+      month: {
+        label: 'OCT 2026 (MTD)',
+        posts: 14,
+        qs: 2,
+        qRatio: '14.3%',
+        streakWeeks: 14,
+        uniqueAos: 4,
+        favoriteAo: 'The Foundry (8)',
+        chartBars: [
+          { label: 'Wk 1', posts: 4, qs: 1, pct: 80 },
+          { label: 'Wk 2', posts: 3, qs: 0, pct: 60 },
+          { label: 'Wk 3', posts: 4, qs: 1, pct: 80 },
+          { label: 'Wk 4', posts: 3, qs: 0, pct: 60 }
+        ]
+      },
+      ytd: {
+        label: 'YTD 2026',
+        posts: 142,
+        qs: 19,
+        qRatio: '13.4%',
+        streakWeeks: 14,
+        uniqueAos: 9,
+        favoriteAo: 'The Foundry (82)',
+        chartBars: [
+          { label: 'May', posts: 14, qs: 2, pct: 70 },
+          { label: 'Jun', posts: 16, qs: 2, pct: 80 },
+          { label: 'Jul', posts: 12, qs: 1, pct: 60 },
+          { label: 'Aug', posts: 18, qs: 3, pct: 90 },
+          { label: 'Sep', posts: 15, qs: 2, pct: 75 },
+          { label: 'Oct', posts: 14, qs: 2, pct: 70 }
+        ]
+      },
+      all_time: {
+        label: 'ALL-TIME (SINCE 2021)',
+        posts: 684,
+        qs: 88,
+        qRatio: '12.9%',
+        streakWeeks: 14,
+        uniqueAos: 24,
+        favoriteAo: 'The Foundry (410)',
+        chartBars: [
+          { label: '2022', posts: 112, qs: 12, pct: 55 },
+          { label: '2023', posts: 138, qs: 18, pct: 70 },
+          { label: '2024', posts: 154, qs: 21, pct: 80 },
+          { label: '2025', posts: 162, qs: 22, pct: 85 },
+          { label: '2026', posts: 142, qs: 19, pct: 75 }
+        ]
+      }
+    };
+
+    const RECENT_BACKBLAST_HISTORY = [
+      {
+        id: 'bb-hist-1',
+        date: 'Today • Oct 27',
+        ao: 'AO: Rebel Base',
+        region: 'F3 Metro',
+        role: 'Q (Leader)',
+        title: 'Track & Bleacher Ladders + Welcome FNG Kickstand!',
+        paxCount: 8,
+        moleskin: '4 rounds of 400m track intervals + Bleacher Snakes + 20 Burpees / 30 LBCs / 40 Squats. Named FNG Kickstand!'
+      },
+      {
+        id: 'bb-hist-2',
+        date: 'Yesterday • Oct 26',
+        ao: 'AO: The Foundry',
+        region: 'F3 Metro',
+        role: 'Posted',
+        title: 'Coupon Dora & Tire Flips (Q: Ironhorse)',
+        paxCount: 14,
+        moleskin: 'Partner Dora 1-2-3 with cinderblocks and tractor tire flips across the main field.'
+      },
+      {
+        id: 'bb-hist-3',
+        date: 'Sat • Oct 24',
+        ao: 'AO: JAARS',
+        region: 'F3 Waxhaw',
+        role: 'Downrange Post',
+        title: 'Border Ruck & Kettlebell Grinder (Q: Rev)',
+        paxCount: 19,
+        moleskin: '3.5-mile ruck with 30# plates and kettlebell complexes at the halfway point.'
+      }
+    ];
+
+    // 3. Activity Badges & Milestones State (Screen 3)
+    let activeBadgeFilter = 'all'; // 'all' | 'earned' | 'in_progress'
+    const ACTIVITY_BADGES = [
+      {
+        id: 'bdg-centurion',
+        icon: '💯',
+        name: 'Centurion (2026)',
+        desc: 'Post to 100+ workouts in a single calendar year',
+        earned: true,
+        progressText: '142 / 100 Posts (Earned Aug 12)'
+      },
+      {
+        id: 'bdg-streak',
+        icon: '🔥',
+        name: 'Iron Consistency',
+        desc: 'Post at least 3x/week for 12 consecutive weeks',
+        earned: true,
+        progressText: '14 Week Active Streak (Earned)'
+      },
+      {
+        id: 'bdg-nomad',
+        icon: '🧭',
+        name: 'Region Rove / Nomad',
+        desc: 'Post at 10+ distinct AOs across your region or downrange',
+        earned: true,
+        progressText: '24 Unique AOs Visited (Earned)'
+      },
+      {
+        id: 'bdg-q25',
+        icon: '📣',
+        name: 'Q-Master (25 Qs YTD)',
+        desc: 'Step up to lead (Q) 25 beatdowns in a single year',
+        earned: false,
+        progressPct: 76,
+        progressText: '19 / 25 Qs in 2026 (6 to go)'
+      },
+      {
+        id: 'bdg-blackout',
+        icon: '🏴',
+        name: 'Metro AO Blackout',
+        desc: 'Post at all 18 active AOs in F3 Metro Charlotte',
+        earned: false,
+        progressPct: 78,
+        progressText: '14 / 18 Metro AOs Visited (4 left)'
+      }
+    ];
+
+    // 4. Region Leaderboards & Analytics State (Screen 4)
+    let leaderboardRegion = 'F3 Metro'; // 'F3 Metro' | 'F3 Waxhaw'
+    let leaderboardMetric = 'posts'; // 'posts' | 'qs' | 'aos'
+
+    const LEADERBOARD_DATA = {
+      'F3 Metro': {
+        totalActivePax: 312,
+        uniqueQsPct: '68%',
+        avgAttendance: 13.4,
+        posts: [
+          { rank: 1, name: 'Ironhorse', value: '188 Posts', sub: '28 Qs • 14.9% Q Ratio', isMe: false },
+          { rank: 2, name: 'Stagecoach', value: '176 Posts', sub: '24 Qs • 13.6% Q Ratio', isMe: false },
+          { rank: 3, name: 'Tater', value: '165 Posts', sub: '21 Qs • 12.7% Q Ratio', isMe: false },
+          { rank: 4, name: 'Sparky', value: '151 Posts', sub: '18 Qs • 11.9% Q Ratio', isMe: false },
+          { rank: 5, name: 'Crash (You)', value: '142 Posts', sub: '19 Qs • 13.4% Q Ratio', isMe: true },
+          { rank: 6, name: 'Bambi', value: '129 Posts', sub: '15 Qs • 11.6% Q Ratio', isMe: false }
+        ],
+        qs: [
+          { rank: 1, name: 'Ironhorse', value: '28 Qs', sub: '188 Posts • Site Q', isMe: false },
+          { rank: 2, name: 'Stagecoach', value: '24 Qs', sub: '176 Posts • Nantan', isMe: false },
+          { rank: 3, name: 'Tater', value: '21 Qs', sub: '165 Posts • Weasel Shaker', isMe: false },
+          { rank: 4, name: 'Crash (You)', value: '19 Qs', sub: '142 Posts • 13.4% Q Ratio', isMe: true },
+          { rank: 5, name: 'Sparky', value: '18 Qs', sub: '151 Posts • 2nd/3rd F Q', isMe: false }
+        ],
+        aos: [
+          { rank: 1, name: 'AO: The Foundry', value: '18.2 Avg PAX', sub: '100% Q Fill Rate • Site Q: Ironhorse', isMe: false },
+          { rank: 2, name: 'AO: Rebel Base', value: '14.6 Avg PAX', sub: '96% Q Fill Rate • Track / Run', isMe: true },
+          { rank: 3, name: 'AO: The Ironclad', value: '11.8 Avg PAX', sub: '88% Q Fill Rate • Ruck / Coupon', isMe: false }
+        ]
+      },
+      'F3 Waxhaw': {
+        totalActivePax: 148,
+        uniqueQsPct: '72%',
+        avgAttendance: 11.9,
+        posts: [
+          { rank: 1, name: 'Rev', value: '172 Posts', sub: '26 Qs • Waxhaw Nantan', isMe: false },
+          { rank: 2, name: 'Gumbo', value: '149 Posts', sub: '19 Qs • Site Q', isMe: false },
+          { rank: 18, name: 'Crash (You • Downrange)', value: '14 Posts in Waxhaw', sub: '142 Total Posts Across All Regions', isMe: true }
+        ],
+        qs: [
+          { rank: 1, name: 'Rev', value: '26 Qs', sub: '172 Posts', isMe: false },
+          { rank: 2, name: 'Gumbo', value: '19 Qs', sub: '149 Posts', isMe: false },
+          { rank: 14, name: 'Crash (You • Downrange)', value: '2 Qs in Waxhaw', sub: '19 Total Qs Across All Regions', isMe: true }
+        ],
+        aos: [
+          { rank: 1, name: 'AO: JAARS', value: '15.4 Avg PAX', sub: '100% Q Fill Rate • Bootcamp/Ruck', isMe: false },
+          { rank: 2, name: 'AO: Cane Creek', value: '12.1 Avg PAX', sub: '94% Q Fill Rate • Trail Run', isMe: false }
+        ]
+      }
+    };
+
+    // 5. App Settings & Preferences State (Screen 6)
+    let appSettings = {
+      defaultMapCalView: 'calendar', // 'calendar' | 'map'
+      notifyDmsMentions: true,
+      notifyEventThreads: true,
+      notifyChannelAtChannel: true,
+      notifyChannelAllMessages: false,
+      notifyHomeAnnouncements: true,
+      notifyQReminder48h: true
+    };
+
+    // 5 Core Bottom Navigation Tabs
+    const CORE_TABS = [
+      { id: 'home', label: 'Home' },
+      { id: 'map_cal', label: 'Map/Cal' },
+      { id: 'commz', label: 'Commz' },
+      { id: 'resources', label: 'Resources' },
+      { id: 'profile', label: 'Profile' }
+    ];
+
+    // ============================================================================
+    // INTERACTION HANDLERS
+    // ============================================================================
+    function openBackblastDetailModal(bbId) {
+      const item = RECENT_BACKBLAST_HISTORY.find(b => b.id === bbId);
+      if (!item) return;
+      showPhoneModal(`
+        <div class="space-y-2.5 text-left">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+            <span class="mono text-[9px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">${item.role.toUpperCase()}</span>
+            <span class="mono text-[9px] text-slate-500">${item.date}</span>
+          </div>
+          <div>
+            <h4 class="text-xs font-bold text-slate-900">${item.ao} (${item.region})</h4>
+            <div class="text-[10px] font-semibold text-slate-700 mt-0.5">${item.title}</div>
+          </div>
+          <div class="p-2 rounded bg-slate-50 border border-slate-300 text-[10px] text-slate-700 leading-relaxed">
+            <b>Moleskin / Recap:</b><br/>${item.moleskin}
+          </div>
+          <div class="text-[9px] mono text-slate-500 flex justify-between">
+            <span>Attendance: ${item.paxCount} PAX</span>
+            <span>Synced via PAX Vault</span>
+          </div>
+          <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-1.5 text-xs font-bold mono">
+            Close Backblast
+          </button>
+        </div>
+      `);
+    }
+
+    function openAddSubscribedRegionModal() {
+      showPhoneModal(`
+        <div class="space-y-2.5">
+          <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+            <span class="mono text-[9px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">ADD SUBSCRIBED REGION</span>
+            <button onclick="closePhoneModal()" class="text-xs mono font-bold text-slate-500">✕</button>
+          </div>
+          <p class="text-[10px] text-slate-600 leading-snug">
+            Subscribing to nearby regions lets you switch to their <b>Commz</b> channels, view their <b>Home</b> announcements, and filter their workouts on <b>Map/Cal</b>.
+          </p>
+          <button onclick="if(!userProfile.subscribedRegions.includes('F3 Rock Hill')) userProfile.subscribedRegions.push('F3 Rock Hill'); closePhoneModal(); renderAll();" class="w-full wf-btn-primary py-1.5 text-[10px] font-bold mono">
+            + Subscribe to F3 Rock Hill (18 mi)
+          </button>
+          <button onclick="closePhoneModal()" class="w-full wf-btn-secondary py-1.5 text-[10px] font-bold mono">
+            Cancel
+          </button>
+        </div>
+      `);
+    }
+
+    function toggleSettingCheckbox(key) {
+      appSettings[key] = !appSettings[key];
+      renderAll();
+    }
+
+    function showPhoneModal(htmlContent) {
+      const overlay = document.getElementById('phoneModalOverlay');
+      const content = document.getElementById('phoneModalContent');
+      if (overlay && content) {
+        content.innerHTML = htmlContent;
+        overlay.classList.remove('hidden');
+      }
+    }
+
+    function closePhoneModal() {
+      const overlay = document.getElementById('phoneModalOverlay');
+      if (overlay) {
+        overlay.classList.add('hidden');
+      }
+    }
+
+    function handleBottomTabClick(tabId) {
+      if (tabId === 'profile') {
+        goToStep(0);
+      } else {
+        const tabDescriptions = {
+          home: {
+            title: '★ HOME TAB (COVERED IN PART 2)',
+            desc: 'Displays SLT Announcements, Upcoming Special Events, and Region Leadership info.'
+          },
+          map_cal: {
+            title: '📅 MAP / CALENDAR TAB (COVERED IN PART 2)',
+            desc: 'Discover AOs on the Map or browse the weekly Calendar to HC, claim an Open Q, edit your Preblast Plan, and log Backblasts.'
+          },
+          commz: {
+            title: '💬 COMMZ TAB (COVERED IN PART 3)',
+            desc: 'Multi-region chat channels (#announcements, #special_events, #event_mumblechatter), Area/Nation channels, threads, and Global DMs.'
+          },
+          resources: {
+            title: '📚 RESOURCES TAB (COVERED IN PART 4)',
+            desc: 'Houses Q Tools & Q Builder, F3 Nation E-Books (QSource & Freed to Lead), The Codex (Exicon/Lexicon), LDP Playbooks, and App Help.'
+          }
+        };
+        const info = tabDescriptions[tabId];
+        showPhoneModal(`
+          <div class="text-center space-y-2.5">
+            <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+              ${info.title}
+            </div>
+            <p class="text-xs text-slate-700 leading-relaxed">
+              ${info.desc}
+            </p>
+            <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+              Return to Profile Wireframe
+            </button>
+          </div>
+        `);
+      }
+    }
+
+    // ============================================================================
+    // 6-SCREEN FLOW DATA FOR PART 5: PROFILE, PAX VAULT & SETTINGS
+    // ============================================================================
+    const SCREENS = [
+      // SCREEN 1: PROFILE HUB & PAX VAULT SNAPSHOT
+      {
+        id: 'PROF-01',
+        shortLabel: '1. Profile & Stats Hub',
+        title: 'Profile Hub — F3 Me Identity & PAX Vault Snapshot',
+        persona: 'All PAX (FNGs, Seasoned PAX & Leaders)',
+        activeTab: 'profile',
+        summary: 'The landing screen for the 5th bottom navigation tab (Profile). Combines the user\'s F3 Me identity card (F3 Name, Hospital Name, Home/Subscribed Regions, Emergency Contact status) with an interactive PAX Vault snapshot (Posts, Qs, Q Ratio, Weekly Streak) and navigation into deep-dive analytics, badges, leaderboards, and settings.',
+        sltNotes: [
+          'Unifies two core F3 Nation web properties—**F3 Me** (`me.f3nation.com`) and **PAX Vault** (`pax-vault.f3nation.com`)—into a single mobile tab.',
+          'Lets PAX immediately see their **YTD / Monthly / All-Time** posting numbers, Q Ratio, and current streak ("Data over vibes") while keeping profile edits and app settings one tap away.'
+        ],
+        devNotes: [
+          'Aggregates profile metadata from `GET /v1/pax/me` (`me.f3nation.com`) and summary stats from `GET /v1/pax-vault/users/{pax_id}/summary` (`pax-vault.f3nation.com`).'
+        ],
+        questions: [
+          'Toggle between **`[OCT MTD]`**, **`[YTD 2026]`**, and **`[ALL-TIME]`** on the PAX Vault card inside the phone, or click any of the deep-dive cards (`Trends & Backblasts`, `Badges`, `Leaderboards`, `Edit Profile`, `Settings`)!'
+        ],
+        renderHTML: () => {
+          const stats = PAX_VAULT_SUMMARY[statsTimeframe];
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Top Header + Edit Profile / Settings Buttons -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <span class="text-[9px] mono uppercase text-slate-500 font-bold block">F3 ME &amp; PAX VAULT</span>
+                    <h3 class="text-sm font-bold text-slate-900">My Profile &amp; Stats</h3>
+                  </div>
+                  <div class="flex gap-1">
+                    <button onclick="goToStep(4)" class="wf-btn-secondary px-2 py-1 text-[9px] mono font-bold" title="Edit F3 Me Profile">
+                      ✏️ Edit
+                    </button>
+                    <button onclick="goToStep(5)" class="wf-btn-secondary px-2 py-1 text-[9px] mono font-bold" title="App Settings & Alerts">
+                      ⚙️ Settings
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 1. F3 ME IDENTITY CARD -->
+                <div class="wf-box p-2.5 bg-slate-50 space-y-1.5">
+                  <div class="flex items-center gap-2.5">
+                    <div class="w-11 h-11 wf-placeholder-x rounded-full shrink-0 flex items-center justify-center">
+                      <span class="text-[8px] mono bg-white px-1 font-bold z-10">AVATAR</span>
+                    </div>
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center justify-between">
+                        <span class="text-xs font-bold text-slate-900 truncate">${userProfile.f3Name}</span>
+                        <span class="text-[8px] mono bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">VERIFIED PAX</span>
+                      </div>
+                      <div class="text-[10px] text-slate-600 truncate">
+                        Hospital Name: <b>${userProfile.hospitalName}</b>
+                      </div>
+                      <div class="text-[9px] mono text-slate-500 truncate">
+                        Home: <b>${userProfile.homeRegion}</b> • Named @ ${userProfile.namingAo}
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Subscribed Regions & Safety Status Strip -->
+                  <div class="flex items-center justify-between pt-1 border-t border-slate-200 text-[9px] mono">
+                    <span class="text-slate-700 truncate"><b>Regions (${userProfile.subscribedRegions.length}):</b> Metro, Waxhaw, So. Cary</span>
+                    <button onclick="goToStep(4)" class="text-slate-800 underline shrink-0">🛡️ Safety Info ✓</button>
+                  </div>
+                </div>
+
+                <!-- 2. PAX VAULT SNAPSHOT CARD ("DATA OVER VIBES") -->
+                <div class="wf-box p-2.5 space-y-2 border-slate-900">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-900">📊 PAX Vault Summary</span>
+                    <div class="flex gap-1 text-[8px] mono">
+                      <button onclick="statsTimeframe='month'; renderAll();" class="px-1.5 py-0.5 rounded border ${statsTimeframe === 'month' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'}">OCT MTD</button>
+                      <button onclick="statsTimeframe='ytd'; renderAll();" class="px-1.5 py-0.5 rounded border ${statsTimeframe === 'ytd' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'}">YTD 2026</button>
+                      <button onclick="statsTimeframe='all_time'; renderAll();" class="px-1.5 py-0.5 rounded border ${statsTimeframe === 'all_time' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'}">ALL-TIME</button>
+                    </div>
+                  </div>
+
+                  <!-- 4 Key KPI Boxes -->
+                  <div class="grid grid-cols-4 gap-1 text-center mono">
+                    <div class="p-1.5 rounded bg-slate-100 border border-slate-300">
+                      <div class="text-xs font-bold text-slate-900">${stats.posts}</div>
+                      <div class="text-[8px] text-slate-500">POSTS</div>
+                    </div>
+                    <div class="p-1.5 rounded bg-slate-100 border border-slate-300">
+                      <div class="text-xs font-bold text-slate-900">${stats.qs}</div>
+                      <div class="text-[8px] text-slate-500">TIMES Q'D</div>
+                    </div>
+                    <div class="p-1.5 rounded bg-slate-100 border border-slate-300">
+                      <div class="text-xs font-bold text-slate-900">${stats.qRatio}</div>
+                      <div class="text-[8px] text-slate-500">Q RATIO</div>
+                    </div>
+                    <div class="p-1.5 rounded bg-amber-50 border border-slate-800">
+                      <div class="text-xs font-bold text-slate-900">🔥 ${stats.streakWeeks}w</div>
+                      <div class="text-[8px] text-slate-700 font-bold">STREAK</div>
+                    </div>
+                  </div>
+
+                  <div class="flex items-center justify-between text-[9px] mono text-slate-600 bg-slate-50 px-2 py-1 rounded border border-slate-200">
+                    <span><b>Top AO:</b> ${stats.favoriteAo}</span>
+                    <span><b>Unique AOs:</b> ${stats.uniqueAos}</span>
+                  </div>
+                </div>
+
+                <!-- 3. DEEP-DIVE NAVIGATION CARDS (STATS, BADGES, LEADERBOARDS) -->
+                <div class="space-y-1.5">
+                  <div onclick="goToStep(1)" class="wf-box p-2 flex items-center justify-between cursor-pointer hover:bg-slate-50 transition">
+                    <div>
+                      <div class="text-[11px] font-bold text-slate-900">📈 Posting Trends &amp; My Backblast Log</div>
+                      <div class="text-[9px] text-slate-600">Monthly charts, AO breakdown &amp; past workout recaps</div>
+                    </div>
+                    <span class="mono text-[9px] font-bold underline shrink-0">Open →</span>
+                  </div>
+
+                  <div onclick="goToStep(2)" class="wf-box p-2 flex items-center justify-between cursor-pointer hover:bg-slate-50 transition">
+                    <div>
+                      <div class="text-[11px] font-bold text-slate-900">🏅 Activity Badges &amp; Milestones</div>
+                      <div class="text-[9px] text-slate-600">3 Earned in 2026 • Next: Q-Master (19/25 Qs)</div>
+                    </div>
+                    <span class="mono text-[9px] font-bold underline shrink-0">View →</span>
+                  </div>
+
+                  <div onclick="goToStep(3)" class="wf-box p-2 flex items-center justify-between cursor-pointer hover:bg-slate-50 transition">
+                    <div>
+                      <div class="text-[11px] font-bold text-slate-900">🏆 Region Leaderboards &amp; AO Load</div>
+                      <div class="text-[9px] text-slate-600">Ranked #5 in F3 Metro Posts • #4 in Qs</div>
+                    </div>
+                    <span class="mono text-[9px] font-bold underline shrink-0">Rankings →</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 2: PAX VAULT — PERSONAL ATTENDANCE TRENDS & BACKBLAST LOG
+      {
+        id: 'PROF-02',
+        shortLabel: '2. Trends & Backblasts',
+        title: 'PAX Vault — Attendance Trends, AO Breakdown & Backblast History',
+        persona: 'Seasoned PAX & Veterans',
+        activeTab: 'profile',
+        summary: 'Replicates PAX Vault\'s personal analytics view. Shows a monthly/weekly posting & Q bar chart, an AO attendance distribution bar, and a searchable log of recent Backblasts for workouts the user attended or Q\'d.',
+        sltNotes: [
+          'Directly fulfills the user story: *"where he can see information about his recent workout activity (\'backblasts\' describing the workout, monthly or weekly posting summaries...)"*',
+          'Includes downrange posts (e.g., Crash posting at `AO: JAARS` in `F3 Waxhaw`) so a man\'s full F3 journey across regions is captured in one place.'
+        ],
+        devNotes: [
+          'Powered by `GET /v1/pax-vault/users/{pax_id}/activity?timeframe=ytd` returning monthly buckets, AO distribution percentages, and paginated `backblast` records.'
+        ],
+        questions: [
+          'Click any of the **Recent Backblasts** in the list inside the phone to inspect the full workout recap modal!'
+        ],
+        renderHTML: () => {
+          const stats = PAX_VAULT_SUMMARY[statsTimeframe];
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header + Timeframe Toggle -->
+                <div class="border-b-2 border-slate-800 pb-1.5 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline">
+                      ← Back to Profile Hub
+                    </button>
+                    <span class="mono text-[8px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">
+                      PAX VAULT ANALYTICS
+                    </span>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <h3 class="text-xs font-bold text-slate-900">Posting Trends &amp; Backblast Log</h3>
+                    <div class="flex gap-1 text-[8px] mono">
+                      <button onclick="statsTimeframe='month'; renderAll();" class="px-1.5 py-0.5 rounded border ${statsTimeframe === 'month' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700'}">MTD</button>
+                      <button onclick="statsTimeframe='ytd'; renderAll();" class="px-1.5 py-0.5 rounded border ${statsTimeframe === 'ytd' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700'}">YTD</button>
+                      <button onclick="statsTimeframe='all_time'; renderAll();" class="px-1.5 py-0.5 rounded border ${statsTimeframe === 'all_time' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700'}">ALL</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 1. WIREFRAME BAR CHART (POSTS & QS BY PERIOD) -->
+                <div class="wf-box p-2.5 space-y-1.5">
+                  <div class="flex items-center justify-between text-[9px] mono">
+                    <span class="font-bold text-slate-800 uppercase">1. Posting Cadence (${stats.label})</span>
+                    <span class="text-slate-500">■ Posts / ▨ Qs</span>
+                  </div>
+
+                  <div class="h-24 bg-slate-50 border border-slate-200 rounded p-2 flex items-end justify-around gap-1.5">
+                    ${stats.chartBars.map(bar => `
+                      <div class="flex-1 flex flex-col items-center">
+                        <span class="text-[8px] mono font-bold text-slate-700 mb-0.5">${bar.posts}</span>
+                        <div class="w-full bg-slate-800 rounded-t border border-slate-900 relative" style="height: ${Math.round(bar.pct * 0.55)}px;">
+                          <div class="w-full bg-amber-300 border-t border-slate-900 absolute bottom-0 left-0" style="height: ${Math.max(4, bar.qs * 4)}px;" title="${bar.qs} Qs"></div>
+                        </div>
+                        <span class="text-[8px] mono text-slate-500 mt-1">${bar.label}</span>
+                      </div>
+                    `).join('')}
+                  </div>
+
+                  <!-- AO Distribution Bar -->
+                  <div class="pt-1 space-y-0.5">
+                    <div class="flex justify-between text-[8px] mono text-slate-600">
+                      <span><b>AO Breakdown:</b> The Foundry (58%)</span>
+                      <span>Rebel Base (28%)</span>
+                      <span>Downrange (14%)</span>
+                    </div>
+                    <div class="w-full h-2 rounded overflow-hidden flex border border-slate-400">
+                      <div class="bg-slate-900 h-full" style="width: 58%"></div>
+                      <div class="bg-slate-500 h-full" style="width: 28%"></div>
+                      <div class="bg-amber-300 h-full" style="width: 14%"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2. RECENT WORKOUT ACTIVITY (MY BACKBLAST LOG) -->
+                <div class="space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-800">2. Recent Workout Activity (Backblasts)</span>
+                    <span class="text-[8px] mono text-slate-500">Tap to read</span>
+                  </div>
+
+                  ${RECENT_BACKBLAST_HISTORY.map(bb => `
+                    <div onclick="openBackblastDetailModal('${bb.id}')" class="wf-box p-2 cursor-pointer hover:bg-slate-50 transition space-y-0.5">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[10px] font-bold text-slate-900">${bb.ao} <span class="font-normal text-slate-500">(${bb.region})</span></span>
+                        <span class="mono text-[8px] px-1.5 py-0.2 rounded font-bold ${
+                          bb.role.includes('Q') ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-800'
+                        }">${bb.role}</span>
+                      </div>
+                      <div class="text-[10px] text-slate-700 truncate font-medium">${bb.title}</div>
+                      <div class="flex items-center justify-between text-[8px] mono text-slate-500 pt-0.5">
+                        <span>${bb.date} • ${bb.paxCount} PAX</span>
+                        <span class="underline text-slate-800 font-bold">View Backblast →</span>
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 3: PAX VAULT — ACTIVITY BADGES & MILESTONES
+      {
+        id: 'PROF-03',
+        shortLabel: '3. Activity Badges',
+        title: 'PAX Vault — Activity Badges & Milestone Progress',
+        persona: 'All PAX',
+        activeTab: 'profile',
+        summary: 'Displays earned F3 activity badges and visual progress bars toward upcoming milestones (e.g., Centurion 100+ Posts, Q-Master 25 Qs, Iron Consistency Streak, Region AO Blackout, and Rove/Nomad).',
+        sltNotes: [
+          'Directly fulfills the user story requirement: *"progress towards activity badges"* to drive healthy gamification, consistency, and leadership stepping-up across the region.',
+          'Encourages both **posting consistency** (Streaks, Centurion), **leadership load** (Q-Master), and **cross-AO fellowship** (AO Blackout / Nomad).'
+        ],
+        devNotes: [
+          'Badges and milestone rules are evaluated asynchronously whenever a `Backblast` is published to `api.f3nation.com`.'
+        ],
+        questions: [
+          'Use the filter pills at the top of the phone (**`All (5)`**, **`✓ Earned (3)`**, **`⏳ In Progress (2)`**) to toggle between completed badges and active milestone goals!'
+        ],
+        renderHTML: () => {
+          const filteredBadges = ACTIVITY_BADGES.filter(b => {
+            if (activeBadgeFilter === 'earned') return b.earned;
+            if (activeBadgeFilter === 'in_progress') return !b.earned;
+            return true;
+          });
+
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header -->
+                <div class="border-b-2 border-slate-800 pb-1.5 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline">
+                      ← Back to Profile Hub
+                    </button>
+                    <span class="mono text-[8px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">
+                      MILESTONES
+                    </span>
+                  </div>
+                  <h3 class="text-xs font-bold text-slate-900">🏅 Activity Badges &amp; Challenges</h3>
+                </div>
+
+                <!-- Filter Bar -->
+                <div class="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded border border-slate-300 text-[9px] mono">
+                  <button onclick="activeBadgeFilter='all'; renderAll();" class="py-1 rounded font-bold ${activeBadgeFilter === 'all' ? 'bg-slate-900 text-white' : 'text-slate-700'}">
+                    All (5)
+                  </button>
+                  <button onclick="activeBadgeFilter='earned'; renderAll();" class="py-1 rounded font-bold ${activeBadgeFilter === 'earned' ? 'bg-slate-900 text-white' : 'text-slate-700'}">
+                    ✓ Earned (3)
+                  </button>
+                  <button onclick="activeBadgeFilter='in_progress'; renderAll();" class="py-1 rounded font-bold ${activeBadgeFilter === 'in_progress' ? 'bg-slate-900 text-white' : 'text-slate-700'}">
+                    ⏳ Progress (2)
+                  </button>
+                </div>
+
+                <!-- Badges & Milestones List -->
+                <div class="space-y-1.5 max-h-[420px] overflow-y-auto pr-0.5">
+                  ${filteredBadges.map(b => `
+                    <div class="wf-box p-2.5 space-y-1.5 ${b.earned ? 'bg-white border-slate-900' : 'bg-slate-50 border-slate-400'}">
+                      <div class="flex items-start justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                          <div class="w-8 h-8 rounded border-2 ${b.earned ? 'border-slate-900 bg-amber-100' : 'border-slate-400 bg-slate-200'} flex items-center justify-center text-sm shrink-0">
+                            ${b.icon}
+                          </div>
+                          <div>
+                            <div class="text-xs font-bold text-slate-900">${b.name}</div>
+                            <div class="text-[9px] text-slate-600 leading-tight">${b.desc}</div>
+                          </div>
+                        </div>
+                        <span class="mono text-[8px] px-1.5 py-0.5 rounded font-bold shrink-0 ${
+                          b.earned ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-700'
+                        }">
+                          ${b.earned ? '✓ EARNED' : `${b.progressPct}%`}
+                        </span>
+                      </div>
+
+                      ${!b.earned ? `
+                        <div class="w-full h-2 bg-slate-200 rounded overflow-hidden border border-slate-400">
+                          <div class="bg-slate-900 h-full" style="width: ${b.progressPct}%"></div>
+                        </div>
+                      ` : ''}
+
+                      <div class="text-[9px] mono font-semibold ${b.earned ? 'text-slate-700' : 'text-slate-600'}">
+                        ${b.progressText}
+                      </div>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 4: PAX VAULT — REGION LEADERBOARDS & LEADERSHIP LOAD
+      {
+        id: 'PROF-04',
+        shortLabel: '4. Region Leaderboards',
+        title: 'PAX Vault — Region Leaderboards & Leadership Load ("Data Over Vibes")',
+        persona: 'All PAX & Region SLT',
+        activeTab: 'profile',
+        summary: 'Replicates PAX Vault\'s regional leaderboard and health reporting. Users can switch between their subscribed regions (F3 Metro, F3 Waxhaw) and rank PAX or AOs by Most Posts, Most Qs (Leadership Load), or AO Attendance.',
+        sltNotes: [
+          'Brings PAX Vault\'s **"Data over vibes"** philosophy directly into the mobile app—showing both individual leaderboards and regional health metrics (`312 Active PAX`, `68% Unique Q Load`, `13.4 Avg AO Attendance`).',
+          'Supports switching between subscribed regions (`F3 Metro` vs. `F3 Waxhaw`) so multi-region PAX can see where they stand locally and downrange.'
+        ],
+        devNotes: [
+          'Queries `GET /v1/pax-vault/regions/{region_id}/leaderboards?metric=posts|qs|aos&timeframe=ytd`.'
+        ],
+        questions: [
+          'Switch between **`[F3 Metro]`** and **`[F3 Waxhaw]`** or toggle the metric tabs (**`Most Posts`**, **`Most Qs`**, **`AO Attendance`**) inside the phone screen!'
+        ],
+        renderHTML: () => {
+          const board = LEADERBOARD_DATA[leaderboardRegion];
+          const rows = board[leaderboardMetric] || [];
+
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header + Subscribed Region Switcher -->
+                <div class="border-b-2 border-slate-800 pb-1.5 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline">
+                      ← Back to Profile Hub
+                    </button>
+                    <span class="mono text-[8px] text-slate-500">pax-vault.f3nation.com</span>
+                  </div>
+                  <div class="flex items-center justify-between">
+                    <h3 class="text-xs font-bold text-slate-900">🏆 Region Leaderboards (YTD)</h3>
+                    <div class="flex gap-1 text-[8px] mono">
+                      <button onclick="leaderboardRegion='F3 Metro'; renderAll();" class="px-1.5 py-0.5 rounded border ${leaderboardRegion === 'F3 Metro' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700'}">F3 Metro</button>
+                      <button onclick="leaderboardRegion='F3 Waxhaw'; renderAll();" class="px-1.5 py-0.5 rounded border ${leaderboardRegion === 'F3 Waxhaw' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700'}">F3 Waxhaw</button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Region Health Summary Strip ("Data Over Vibes") -->
+                <div class="grid grid-cols-3 gap-1 text-center mono bg-slate-100 p-1.5 rounded border border-slate-300 text-[9px]">
+                  <div>
+                    <div class="font-bold text-slate-900">${board.totalActivePax}</div>
+                    <div class="text-[8px] text-slate-500">ACTIVE PAX</div>
+                  </div>
+                  <div class="border-x border-slate-300">
+                    <div class="font-bold text-slate-900">${board.uniqueQsPct}</div>
+                    <div class="text-[8px] text-slate-500">UNIQUE Q LOAD</div>
+                  </div>
+                  <div>
+                    <div class="font-bold text-slate-900">${board.avgAttendance}</div>
+                    <div class="text-[8px] text-slate-500">AVG PAX / AO</div>
+                  </div>
+                </div>
+
+                <!-- Metric Selector Tabs (Most Posts | Most Qs | AO Attendance) -->
+                <div class="grid grid-cols-3 gap-1 text-[9px] mono">
+                  <button onclick="leaderboardMetric='posts'; renderAll();" class="py-1 rounded border font-bold ${leaderboardMetric === 'posts' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300'}">
+                    🏃 Most Posts
+                  </button>
+                  <button onclick="leaderboardMetric='qs'; renderAll();" class="py-1 rounded border font-bold ${leaderboardMetric === 'qs' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300'}">
+                    📣 Most Qs
+                  </button>
+                  <button onclick="leaderboardMetric='aos'; renderAll();" class="py-1 rounded border font-bold ${leaderboardMetric === 'aos' ? 'bg-slate-900 text-white border-slate-900' : 'bg-white text-slate-700 border-slate-300'}">
+                    📍 Top AOs
+                  </button>
+                </div>
+
+                <!-- Leaderboard Rows -->
+                <div class="space-y-1.5 max-h-[340px] overflow-y-auto pr-0.5">
+                  ${rows.map(r => `
+                    <div class="wf-box p-2 flex items-center justify-between ${r.isMe ? 'bg-amber-50/80 border-slate-900' : 'bg-white'}">
+                      <div class="flex items-center gap-2 min-w-0">
+                        <span class="mono text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                          r.rank <= 3 ? 'bg-slate-900 text-white' : 'bg-slate-200 text-slate-800'
+                        }">
+                          #${r.rank}
+                        </span>
+                        <div class="truncate">
+                          <div class="text-xs font-bold text-slate-900 truncate">${r.name}</div>
+                          <div class="text-[9px] text-slate-500 truncate">${r.sub}</div>
+                        </div>
+                      </div>
+                      <span class="mono text-[10px] font-bold text-slate-900 shrink-0 ml-2">
+                        ${r.value}
+                      </span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 5: EDIT PROFILE, SUBSCRIBED REGIONS & EMERGENCY CONTACT (F3 ME SYNC)
+      {
+        id: 'PROF-05',
+        shortLabel: '5. Edit Profile (F3 Me)',
+        title: 'Edit Profile, Subscribed Regions & Emergency Contact (F3 Me Sync)',
+        persona: 'All PAX (FNGs Entering Name & Veterans Updating Info)',
+        activeTab: 'profile',
+        summary: 'Modeled directly after F3 Me (me.f3nation.com). Allows a member to update their Avatar, F3 Name (including an FNG entering his new F3 Name after his first beatdown), Hospital Name, Home Region/AO, Subscribed Regions, and Emergency Contact details.',
+        sltNotes: [
+          'Replicates **F3 Me** (`me.f3nation.com`): *"Your personal F3 profile. Update your avatar, manage emergency contacts, and control your info."*',
+          'Also serves as the destination for **Multi-Region Subscription Management**, where a user can add or remove secondary regions (`F3 Waxhaw`, `F3 So. Cary`) that appear in their `Commz` and `Map/Cal` tabs.'
+        ],
+        devNotes: [
+          '`PUT /v1/pax/me` syncs profile changes directly with `me.f3nation.com` and the central F3 API (`api.f3nation.com`).',
+          'Emergency contact info is encrypted at rest and scoped to authorized Site Qs / Region Admins for workout safety.'
+        ],
+        questions: [
+          'Try clicking **`[+ Add Region]`** under Subscribed Regions or editing the **F3 Name / Emergency Contact** fields inside the phone!'
+        ],
+        renderHTML: () => {
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-1.5">
+                <!-- Header -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1">
+                  <div>
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline block">
+                      ← Back to Profile Hub
+                    </button>
+                    <h3 class="text-xs font-bold text-slate-900">✏️ Edit Profile (me.f3nation.com)</h3>
+                  </div>
+                  <span class="mono text-[8px] bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded font-bold">
+                    F3 ME SYNC
+                  </span>
+                </div>
+
+                <!-- 1. Identity & Naming Info -->
+                <div class="wf-box p-2 space-y-1.5">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-700 border-b border-slate-200 pb-0.5">
+                    1. F3 Identity &amp; Contact
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label class="block text-[8px] mono font-bold text-slate-600">F3 NAME</label>
+                      <input type="text" class="wf-input font-bold bg-white" value="${userProfile.f3Name}" oninput="userProfile.f3Name = this.value" />
+                    </div>
+                    <div>
+                      <label class="block text-[8px] mono font-bold text-slate-600">HOSPITAL NAME (REAL)</label>
+                      <input type="text" class="wf-input bg-white" value="${userProfile.hospitalName}" oninput="userProfile.hospitalName = this.value" />
+                    </div>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label class="block text-[8px] mono font-bold text-slate-600">HOME REGION</label>
+                      <input type="text" class="wf-input bg-white" value="${userProfile.homeRegion} ▾" readonly />
+                    </div>
+                    <div>
+                      <label class="block text-[8px] mono font-bold text-slate-600">HOME AO</label>
+                      <input type="text" class="wf-input bg-white" value="${userProfile.homeAo} ▾" readonly />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2. Subscribed Regions Manager (Drives Commz & Map/Cal) -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-700">2. Subscribed Regions</span>
+                    <button onclick="openAddSubscribedRegionModal()" class="text-[8px] mono font-bold underline text-slate-900">+ Add Region</button>
+                  </div>
+                  <div class="flex flex-wrap gap-1 pt-0.5">
+                    ${userProfile.subscribedRegions.map(reg => `
+                      <span class="px-2 py-0.5 rounded bg-slate-100 border border-slate-300 text-[9px] mono font-semibold text-slate-800">
+                        ${reg}
+                      </span>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <!-- 3. Emergency Contact & Safety Info -->
+                <div class="wf-box p-2 bg-amber-50/40 space-y-1.5">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-900">🛡️ 3. Emergency Contact (Safety)</span>
+                    <span class="text-[8px] mono text-slate-500">Visible to Qs/Admins</span>
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label class="block text-[8px] mono font-bold text-slate-600">CONTACT NAME &amp; RELATION</label>
+                      <input type="text" class="wf-input bg-white" value="${userProfile.emergencyContact.name} (${userProfile.emergencyContact.relation})" readonly />
+                    </div>
+                    <div>
+                      <label class="block text-[8px] mono font-bold text-slate-600">EMERGENCY PHONE</label>
+                      <input type="text" class="wf-input bg-white" value="${userProfile.emergencyContact.phone}" readonly />
+                    </div>
+                  </div>
+                  <div>
+                    <label class="block text-[8px] mono font-bold text-slate-600">MEDICAL / ALLERGY NOTES (OPTIONAL)</label>
+                    <input type="text" class="wf-input bg-white" value="${userProfile.emergencyContact.notes}" readonly />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Save Button -->
+              <div class="pt-1">
+                <button onclick="goToStep(0)" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+                  ✓ Save Changes to F3 Me
+                </button>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 6: APP SETTINGS, NOTIFICATION PREFERENCES & ACCOUNT
+      {
+        id: 'PROF-06',
+        shortLabel: '6. App Settings & Alerts',
+        title: 'App Settings, Notification Preferences & F3 SSO Account',
+        persona: 'All PAX',
+        activeTab: 'profile',
+        summary: 'Centralized screen for managing app preferences (default Map vs. Calendar view on the Map/Cal tab), granular Commz & Workout push notification rules, F3 Nation system status, and F3 SSO account sign-out.',
+        sltNotes: [
+          'Gives PAX persistent control over all the preferences introduced during Onboarding: their default `Map/Cal` view (`Calendar` vs `Map`) and granular `Commz` vs `Home/Workout` notifications.',
+          'Includes a quick link to **F3 Nation Service Status** (`apps.f3nation.com/status/`) and F3 Auth SSO management.'
+        ],
+        devNotes: [
+          'Updates client push notification subscriptions (`PATCH /v1/users/me/preferences`) and local view defaults.'
+        ],
+        questions: [
+          'Toggle the **Default Map/Cal View** or any of the **Notification Checkboxes** inside the phone screen to test the preference controls!'
+        ],
+        renderHTML: () => {
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline block">
+                      ← Back to Profile Hub
+                    </button>
+                    <h3 class="text-xs font-bold text-slate-900">⚙️ App Settings &amp; Preferences</h3>
+                  </div>
+                  <span class="mono text-[8px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">
+                    PREFERENCES
+                  </span>
+                </div>
+
+                <!-- 1. App View Defaults -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-700 border-b border-slate-200 pb-0.5">
+                    1. Default Map / Calendar View
+                  </div>
+                  <div class="grid grid-cols-2 gap-1 pt-0.5 text-[9px] mono">
+                    <button onclick="appSettings.defaultMapCalView='calendar'; renderAll();" class="py-1 rounded border font-bold ${
+                      appSettings.defaultMapCalView === 'calendar' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-300'
+                    }">
+                      📅 Calendar View
+                    </button>
+                    <button onclick="appSettings.defaultMapCalView='map'; renderAll();" class="py-1 rounded border font-bold ${
+                      appSettings.defaultMapCalView === 'map' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-300'
+                    }">
+                      🗺️ Map View
+                    </button>
+                  </div>
+                </div>
+
+                <!-- 2. Commz (Chat) Notification Preferences -->
+                <div class="wf-box p-2 space-y-1.5 bg-slate-50">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-800 border-b border-slate-200 pb-0.5">
+                    2. Commz (Chat) Notifications
+                  </div>
+                  <label onclick="toggleSettingCheckbox('notifyDmsMentions')" class="flex items-center justify-between text-[10px] cursor-pointer">
+                    <span><b>Direct Messages &amp; @Mentions</b></span>
+                    <input type="checkbox" ${appSettings.notifyDmsMentions ? 'checked' : ''} class="accent-slate-900 pointer-events-none" />
+                  </label>
+                  <label onclick="toggleSettingCheckbox('notifyEventThreads')" class="flex items-center justify-between text-[10px] cursor-pointer">
+                    <span><b>Event Threads:</b> Workouts I HC or Q</span>
+                    <input type="checkbox" ${appSettings.notifyEventThreads ? 'checked' : ''} class="accent-slate-900 pointer-events-none" />
+                  </label>
+                  <label onclick="toggleSettingCheckbox('notifyChannelAtChannel')" class="flex items-center justify-between text-[10px] cursor-pointer">
+                    <span><b>Subscribed Channels:</b> <code>@channel</code> alerts</span>
+                    <input type="checkbox" ${appSettings.notifyChannelAtChannel ? 'checked' : ''} class="accent-slate-900 pointer-events-none" />
+                  </label>
+                  <label onclick="toggleSettingCheckbox('notifyChannelAllMessages')" class="flex items-center justify-between text-[10px] cursor-pointer">
+                    <span><b>Subscribed Channels:</b> All messages</span>
+                    <input type="checkbox" ${appSettings.notifyChannelAllMessages ? 'checked' : ''} class="accent-slate-900 pointer-events-none" />
+                  </label>
+                </div>
+
+                <!-- 3. Home & Workout Alerts -->
+                <div class="wf-box p-2 space-y-1.5">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-800 border-b border-slate-200 pb-0.5">
+                    3. Home &amp; Workout Reminders
+                  </div>
+                  <label onclick="toggleSettingCheckbox('notifyHomeAnnouncements')" class="flex items-center justify-between text-[10px] cursor-pointer">
+                    <span><b>Home Tab:</b> SLT Region Announcements</span>
+                    <input type="checkbox" ${appSettings.notifyHomeAnnouncements ? 'checked' : ''} class="accent-slate-900 pointer-events-none" />
+                  </label>
+                  <label onclick="toggleSettingCheckbox('notifyQReminder48h')" class="flex items-center justify-between text-[10px] cursor-pointer">
+                    <span><b>Map/Cal:</b> 48h Reminder Before I Q</span>
+                    <input type="checkbox" ${appSettings.notifyQReminder48h ? 'checked' : ''} class="accent-slate-900 pointer-events-none" />
+                  </label>
+                </div>
+
+                <!-- 4. Account & F3 Ecosystem Status -->
+                <div class="wf-box-dashed p-2 bg-white flex items-center justify-between text-[9px] mono">
+                  <div>
+                    <div class="font-bold text-slate-800">🟢 F3 Nation Services: All Operational</div>
+                    <div class="text-[8px] text-slate-500">SSO: ${userProfile.email}</div>
+                  </div>
+                  <button onclick="showPhoneModal('<div class=\\'space-y-2 text-center\\'><div class=\\'mono text-xs font-bold bg-slate-900 text-white px-2 py-0.5 rounded inline-block\\'>F3 AUTH SSO</div><p class=\\'text-xs text-slate-600\\'>Signed in via auth.f3nation.com as Crash (F3 Metro).</p><button onclick=\\'closePhoneModal()\\' class=\\'w-full wf-btn-primary py-1.5 text-xs font-bold mono\\'>Close</button></div>')" class="wf-btn-secondary px-2 py-1 text-[9px] font-bold">
+                    Sign Out
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      }
+    ];
+
+    // ============================================================================
+    // RENDER & NAVIGATION FUNCTIONS
+    // ============================================================================
+    function setViewMode(mode) {
+      currentViewMode = mode;
+      const interactiveView = document.getElementById('interactiveView');
+      const boardView = document.getElementById('boardView');
+      const btnInteractive = document.getElementById('modeInteractiveBtn');
+      const btnBoard = document.getElementById('modeBoardBtn');
+
+      if (mode === 'interactive') {
+        interactiveView.classList.remove('hidden');
+        boardView.classList.add('hidden');
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      } else {
+        interactiveView.classList.add('hidden');
+        boardView.classList.remove('hidden');
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      }
+
+      renderAll();
+    }
+
+    function navigateStep(delta) {
+      const nextIdx = currentStepIndex + delta;
+      if (nextIdx >= 0 && nextIdx < SCREENS.length) {
+        currentStepIndex = nextIdx;
+        closePhoneModal();
+        renderAll();
+      }
+    }
+
+    function goToStep(index) {
+      if (index >= 0 && index < SCREENS.length) {
+        currentStepIndex = index;
+        closePhoneModal();
+        if (currentViewMode === 'board') {
+          setViewMode('interactive');
+        } else {
+          renderAll();
+        }
+      }
+    }
+
+    function updateJumpButtons() {
+      const hubBtn = document.getElementById('jumpHubStatsBtn');
+      const bdgBtn = document.getElementById('jumpBadgesBoardBtn');
+      const setBtn = document.getElementById('jumpEditSettingsBtn');
+
+      const activeClass = 'px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white';
+      const inactiveClass = 'px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200';
+
+      hubBtn.className = currentStepIndex <= 1 ? activeClass : inactiveClass;
+      bdgBtn.className = (currentStepIndex === 2 || currentStepIndex === 3) ? activeClass : inactiveClass;
+      setBtn.className = currentStepIndex >= 4 ? activeClass : inactiveClass;
+    }
+
+    function renderBottomNavHTML(activeTabId) {
+      return CORE_TABS.map(tab => {
+        const isActive = activeTabId === tab.id;
+        return `
+          <button onclick="handleBottomTabClick('${tab.id}')" class="relative p-1 rounded transition ${
+            isActive ? 'bg-slate-900 text-white font-bold' : 'text-slate-600 hover:bg-slate-200'
+          }">
+            <div class="w-3.5 h-3.5 mx-auto mb-0.5 border ${isActive ? 'border-white bg-slate-700' : 'border-slate-500'} rounded-sm flex items-center justify-center text-[7px]">
+              ${tab.id === 'home' ? '★' : tab.id === 'map_cal' ? '📅' : tab.id === 'commz' ? '💬' : tab.id === 'resources' ? '📚' : '👤'}
+            </div>
+            <div class="text-[9px] mono leading-none">${tab.label}</div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderFlowStepper() {
+      const container = document.getElementById('flowStepperContainer');
+      container.innerHTML = SCREENS.map((scr, idx) => {
+        const isCurrent = idx === currentStepIndex && currentViewMode === 'interactive';
+        return `
+          <button onclick="goToStep(${idx})" class="px-2.5 py-1 rounded text-xs mono whitespace-nowrap transition border ${
+            isCurrent
+              ? 'bg-slate-900 text-white border-slate-900 font-bold shadow-sm'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+          }">
+            ${scr.shortLabel}
+          </button>
+          ${idx < SCREENS.length - 1 ? '<span class="text-slate-400 mono text-xs">→</span>' : ''}
+        `;
+      }).join('');
+    }
+
+    function renderInteractiveView() {
+      const screen = SCREENS[currentStepIndex];
+
+      // Phone Viewport & Bottom Nav
+      document.getElementById('phoneScreenViewport').innerHTML = screen.renderHTML();
+      document.getElementById('phoneBottomNav').innerHTML = renderBottomNavHTML(screen.activeTab);
+
+      // Prev / Next controls
+      document.getElementById('screenCounterBadge').textContent = `Screen ${currentStepIndex + 1} of ${SCREENS.length}`;
+      document.getElementById('prevScreenBtn').disabled = currentStepIndex === 0;
+      document.getElementById('nextScreenBtn').disabled = currentStepIndex === SCREENS.length - 1;
+
+      // Right-hand Inspector
+      document.getElementById('inspectorScreenId').textContent = `${screen.id} • STEP ${currentStepIndex + 1} OF ${SCREENS.length}`;
+      document.getElementById('inspectorTitle').textContent = screen.title;
+      document.getElementById('inspectorPersonaBadge').textContent = `Persona: ${screen.persona}`;
+      document.getElementById('inspectorSummary').textContent = screen.summary;
+
+      // SLT & Dev Visibility Toggles
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      document.getElementById('sltNotesCard').classList.toggle('hidden', !showSlt);
+      document.getElementById('devNotesCard').classList.toggle('hidden', !showDev);
+
+      document.getElementById('inspectorSltList').innerHTML = screen.sltNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorDevList').innerHTML = screen.devNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorQuestionsList').innerHTML = screen.questions
+        .map(item => `<li>${item}</li>`)
+        .join('');
+    }
+
+    function renderBoardView() {
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      const container = document.getElementById('boardColumnsContainer');
+      container.innerHTML = SCREENS.map((screen, idx) => `
+        <div class="w-[350px] shrink-0 flex flex-col gap-3">
+          <!-- Step Header Banner -->
+          <div onclick="goToStep(${idx})" class="wf-box p-3 cursor-pointer hover:bg-slate-50 transition">
+            <div class="flex items-center justify-between">
+              <span class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">${screen.id}</span>
+              <span class="mono text-[10px] text-slate-500 underline">Inspect Screen →</span>
+            </div>
+            <h3 class="text-sm font-bold text-slate-900 mt-1">${screen.title}</h3>
+            <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">${screen.summary}</p>
+          </div>
+
+          <!-- Mini Wireframe Phone Card -->
+          <div class="wf-phone !w-[350px] !min-w-[350px] !h-[680px]">
+            <div class="bg-slate-100 border-b-2 border-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px] mono text-slate-600">
+              <span>05:25 AM • Profile</span>
+              <span>${screen.id}</span>
+              <span>5G</span>
+            </div>
+            <div class="flex-1 overflow-y-auto p-3 flex flex-col justify-between bg-white">
+              ${screen.renderHTML()}
+            </div>
+            <div class="bg-slate-100 border-t-2 border-slate-800 px-2 py-1.5 grid grid-cols-5 gap-1 text-center">
+              ${renderBottomNavHTML(screen.activeTab)}
+            </div>
+          </div>
+
+          <!-- Optional Annotations Below Each Screen on Board -->
+          ${showSlt ? `
+            <div class="wf-box p-3 bg-amber-50/70 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">SLT PURPOSE:</div>
+              <ul class="list-disc list-inside space-y-1 text-[11px] text-slate-700">
+                ${screen.sltNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+
+          ${showDev ? `
+            <div class="wf-box p-3 bg-slate-50 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">DEV / API TOUCHPOINTS:</div>
+              <ul class="list-disc list-inside space-y-1 text-[10px] mono text-slate-600">
+                ${screen.devNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderAll() {
+      updateJumpButtons();
+      renderFlowStepper();
+      renderInteractiveView();
+      if (currentViewMode === 'board') {
+        renderBoardView();
+      }
+    }
+
+    window.onload = function () {
+      renderAll();
+    };
+  </script>
+</body>
+</html>

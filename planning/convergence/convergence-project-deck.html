@@ -673,6 +673,60 @@
         border: 1px solid var(--border);
       }
 
+      .wireframe-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        margin-top: auto;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--primary);
+        text-decoration: none;
+      }
+
+      .wireframe-link:hover {
+        text-decoration: underline;
+      }
+
+      .wireframe-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card-muted);
+        font-size: 12px;
+        flex-wrap: wrap;
+      }
+
+      .wireframe-bar-links {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .wireframe-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px;
+        border-radius: 6px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--fg);
+        font-size: 12px;
+        font-weight: 600;
+        text-decoration: none;
+      }
+
+      .wireframe-pill:hover {
+        border-color: var(--primary);
+        color: var(--primary);
+      }
+
       /* Responsive Adjustments */
       @media (max-width: 980px) {
         .grid-5 {
@@ -719,7 +773,9 @@
         .topbar,
         .bottombar,
         .overview-modal,
-        .map-backdrop {
+        .map-backdrop,
+        .wireframe-link,
+        .wireframe-bar {
           display: none !important;
         }
         .deck-shell {
@@ -1160,6 +1216,13 @@
                 <li>SLT Announcements w/ unread counters &amp; reactions</li>
                 <li>Special Events + SLT Leadership roster</li>
               </ul>
+              <a
+                class="wireframe-link"
+                href="wireframes/f3_core_app_wireframe_home_map_cal_loop.html"
+                target="_blank"
+                rel="noopener"
+                >Open Home &amp; Map/Cal Prototype &#8599;</a
+              >
             </div>
             <div class="card accent-amber">
               <h3 class="card-title">
@@ -1172,6 +1235,13 @@
                   Public Preblasts &amp; <code>&lt;30s</code> Backblast logging
                 </li>
               </ul>
+              <a
+                class="wireframe-link"
+                href="wireframes/f3_core_app_wireframe_home_map_cal_loop.html"
+                target="_blank"
+                rel="noopener"
+                >Open Map/Cal Prototype &#8599;</a
+              >
             </div>
             <div class="card accent-violet">
               <h3 class="card-title">
@@ -1186,6 +1256,13 @@
                   <code>M4</code>: Area / Territory / Sector / Nation channels
                 </li>
               </ul>
+              <a
+                class="wireframe-link"
+                href="wireframes/f3_commz_multi_region_chat_wireframe.html"
+                target="_blank"
+                rel="noopener"
+                >Open Commz Prototype &#8599;</a
+              >
             </div>
             <div class="card accent-emerald">
               <h3 class="card-title">
@@ -1203,6 +1280,13 @@
                   App Help, Bug Reporter, 4-Tab Tour &amp; Codex/Vault links
                 </li>
               </ul>
+              <a
+                class="wireframe-link"
+                href="wireframes/f3_profile_pax_vault_stats_settings_wireframe.html"
+                target="_blank"
+                rel="noopener"
+                >Open Profile Prototype &#8599;</a
+              >
             </div>
           </div>
 
@@ -1264,6 +1348,51 @@
                 </tr>
               </tbody>
             </table>
+          </div>
+
+          <div class="wireframe-bar">
+            <span class="muted">
+              <strong style="color: var(--fg)">Interactive Wireframes</strong>
+              (early 5-tab prototypes — V1 trims Q Planner, 5th tab &amp; full
+              charts to <code>M5</code>):
+            </span>
+            <div class="wireframe-bar-links">
+              <a
+                class="wireframe-pill"
+                href="wireframes/f3_onboarding_wireframe_workbench.html"
+                target="_blank"
+                rel="noopener"
+                >Onboarding &#8599;</a
+              >
+              <a
+                class="wireframe-pill"
+                href="wireframes/f3_core_app_wireframe_home_map_cal_loop.html"
+                target="_blank"
+                rel="noopener"
+                >Home &amp; Map/Cal &#8599;</a
+              >
+              <a
+                class="wireframe-pill"
+                href="wireframes/f3_commz_multi_region_chat_wireframe.html"
+                target="_blank"
+                rel="noopener"
+                >Commz &#8599;</a
+              >
+              <a
+                class="wireframe-pill"
+                href="wireframes/f3_profile_pax_vault_stats_settings_wireframe.html"
+                target="_blank"
+                rel="noopener"
+                >Profile &amp; PAX Vault &#8599;</a
+              >
+              <a
+                class="wireframe-pill"
+                href="wireframes/f3_resources_e_books_q_tools_codex_wireframe.html"
+                target="_blank"
+                rel="noopener"
+                >Resources (M5 Preview) &#8599;</a
+              >
+            </div>
           </div>
         </section>
 
@@ -2269,7 +2398,8 @@
           <div class="callout neutral">
             <span>
               <strong>Next Step After Tech Team Sign-Off:</strong> Convert
-              <code>planning/convergence/</code> into live GitHub Milestones
+              <code>planning/convergence/</code> (docs +
+              <code>wireframes/</code> prototypes) into live GitHub Milestones
               (<code>M0</code>–<code>M5</code>), Parent Epics, and the GitHub
               Project v2 board via
               <code>bash scripts/gh-check.sh --require-write</code>.

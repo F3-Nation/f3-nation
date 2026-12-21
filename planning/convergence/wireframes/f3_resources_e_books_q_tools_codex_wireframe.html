@@ -1,0 +1,1758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>F3 Mobile App — Resources (E-Books, Q Tools, Codex & App Help) Wireframe</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --wf-bg: #f1f5f9;
+      --wf-paper: #ffffff;
+      --wf-ink: #1e293b;
+      --wf-muted: #64748b;
+      --wf-line: #94a3b8;
+      --wf-border: #334155;
+      --wf-accent: #0f172a;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--wf-bg);
+      color: var(--wf-ink);
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Classic Wireframe Box Styles */
+    .wf-box {
+      background: #ffffff;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #94a3b8;
+    }
+
+    .wf-box-dashed {
+      background: #f8fafc;
+      border: 2px dashed #64748b;
+      border-radius: 6px;
+    }
+
+    .wf-btn-primary {
+      background: #1e293b;
+      color: #ffffff;
+      border: 2px solid #0f172a;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #64748b;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-primary:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px #475569;
+    }
+    .wf-btn-primary:active {
+      transform: translate(1px, 1px);
+      box-shadow: 1px 1px 0px #475569;
+    }
+
+    .wf-btn-secondary {
+      background: #ffffff;
+      color: #1e293b;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #cbd5e1;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-secondary:hover {
+      background: #f1f5f9;
+    }
+
+    /* Mobile Device Frame (strictly low-fi) */
+    .wf-phone {
+      width: 360px;
+      min-width: 360px;
+      height: 740px;
+      background: #ffffff;
+      border: 3px solid #1e293b;
+      border-radius: 28px;
+      box-shadow: 6px 6px 0px #94a3b8;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .wf-input {
+      background: #f8fafc;
+      border: 1.5px solid #475569;
+      border-radius: 4px;
+      padding: 6px 9px;
+      font-size: 11px;
+      color: #334155;
+      width: 100%;
+    }
+
+    /* Custom Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- TOP WORKBENCH HEADER -->
+  <header class="bg-white border-b-2 border-slate-800 sticky top-0 z-30 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      
+      <!-- Left: Title & Wireframe Status Badge -->
+      <div class="flex items-center gap-3">
+        <div class="px-2.5 py-1 bg-slate-900 text-white mono text-xs font-bold tracking-wider rounded">
+          PART 4: RESOURCES
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+            F3 Nation Mobile — Resources, E-Books, Q Tools &amp; The Codex
+          </h1>
+          <p class="text-xs text-slate-500 mono">
+            Low-Fi Wireframe • E-Books (QSource &amp; Freed to Lead), Q Tools (Q Builder), Exicon/Lexicon &amp; App Help
+          </p>
+        </div>
+      </div>
+
+      <!-- Center: Quick Section Jump -->
+      <div class="flex flex-wrap items-center gap-1.5 bg-slate-100 p-1.5 rounded-lg border border-slate-300">
+        <span class="text-xs mono font-semibold text-slate-600 px-2">JUMP TO:</span>
+        <button id="jumpHubBooksBtn" onclick="goToStep(0)" class="px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white">
+          Hub &amp; E-Books (1–2)
+        </button>
+        <button id="jumpQToolsBtn" onclick="goToStep(2)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Q Tools &amp; Q Builder (3–4)
+        </button>
+        <button id="jumpCodexHelpBtn" onclick="goToStep(4)" class="px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Codex &amp; App Help (5–6)
+        </button>
+      </div>
+
+      <!-- Right: View Mode Switcher -->
+      <div class="flex items-center gap-2">
+        <div class="inline-flex rounded-lg border-2 border-slate-800 bg-white overflow-hidden">
+          <button id="modeInteractiveBtn" onclick="setViewMode('interactive')" class="px-3 py-1.5 text-xs font-bold bg-slate-900 text-white">
+            Interactive Step-by-Step
+          </button>
+          <button id="modeBoardBtn" onclick="setViewMode('board')" class="px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100">
+            Process Board (All 6 Screens)
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <!-- FLOW STEPPER BAR & ANNOTATION TOGGLES -->
+  <section class="bg-slate-200/80 border-b border-slate-300 px-4 py-2.5">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div id="flowStepperContainer" class="flex items-center gap-1.5 overflow-x-auto py-1">
+        <!-- Dynamically populated flow step pills -->
+      </div>
+      <div class="flex items-center gap-3 text-xs mono shrink-0">
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleSltNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>SLT Notes</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleDevNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>Dev / API Specs</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAIN WORKBENCH CONTENT -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+
+    <!-- VIEW 1: INTERACTIVE STEP-BY-STEP WORKBENCH -->
+    <div id="interactiveView" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      
+      <!-- Left/Center Column: Mobile Wireframe Device + Controls -->
+      <div class="lg:col-span-5 flex flex-col items-center">
+        
+        <!-- Screen Step Navigation Bar above phone -->
+        <div class="w-[360px] flex items-center justify-between mb-3">
+          <button id="prevScreenBtn" onclick="navigateStep(-1)" class="wf-btn-secondary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            ← Prev Screen
+          </button>
+          <span id="screenCounterBadge" class="mono text-xs font-bold text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-400">
+            Screen 1 of 6
+          </span>
+          <button id="nextScreenBtn" onclick="navigateStep(1)" class="wf-btn-primary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            Next Screen →
+          </button>
+        </div>
+
+        <!-- Low-Fi Mobile Phone Container -->
+        <div class="wf-phone">
+          <!-- Phone Status Bar -->
+          <div class="bg-slate-100 border-b-2 border-slate-800 px-4 py-2 flex items-center justify-between text-[11px] mono text-slate-600 shrink-0">
+            <span>05:25 AM • F3 Resources</span>
+            <div class="w-14 h-2.5 bg-slate-300 rounded-full border border-slate-500"></div>
+            <span>5G [100%]</span>
+          </div>
+
+          <!-- Dynamic Screen Content Area -->
+          <div id="phoneScreenViewport" class="flex-1 overflow-y-auto p-3.5 flex flex-col justify-between bg-white">
+            <!-- Injected via JS -->
+          </div>
+
+          <!-- Reusable In-Phone Wireframe Modal Overlay -->
+          <div id="phoneModalOverlay" class="hidden absolute inset-0 bg-slate-900/50 z-20 flex items-center justify-center p-4">
+            <div id="phoneModalContent" class="wf-box p-4 bg-white w-full space-y-3">
+              <!-- Populated dynamically by JS -->
+            </div>
+          </div>
+
+          <!-- Bottom Persistent 5-Tab Bar -->
+          <div id="phoneBottomNav" class="bg-slate-100 border-t-2 border-slate-800 px-2 py-2 grid grid-cols-5 gap-1 text-center shrink-0">
+            <!-- Injected via JS -->
+          </div>
+        </div>
+
+        <p class="text-[11px] mono text-slate-500 mt-2.5 text-center max-w-[360px]">
+          Tip: Open the <b>QSource / Freed to Lead eBooks</b>, test the <b>Q Builder</b> beatdown generator &amp; <b>Live Workout Runner</b>, or add exercises from <b>The Codex</b>!
+        </p>
+      </div>
+
+      <!-- Right Column: Stakeholder & Technical Alignment Panel -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+        
+        <!-- Screen Header Card -->
+        <div class="wf-box p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-3">
+            <div>
+              <span id="inspectorScreenId" class="mono text-xs font-bold uppercase px-2 py-0.5 bg-slate-200 text-slate-800 rounded">
+                STEP 01
+              </span>
+              <h2 id="inspectorTitle" class="text-xl font-bold text-slate-900 mt-1">
+                Screen Title
+              </h2>
+            </div>
+            <span id="inspectorPersonaBadge" class="mono text-xs px-2.5 py-1 rounded border border-slate-400 bg-slate-50 font-semibold">
+              Persona: All PAX
+            </span>
+          </div>
+          <p id="inspectorSummary" class="text-sm text-slate-700 leading-relaxed">
+            Screen description goes here.
+          </p>
+        </div>
+
+        <!-- SLT / Product Purpose Card -->
+        <div id="sltNotesCard" class="wf-box p-5 bg-amber-50/60">
+          <div class="flex items-center gap-2 mb-2.5">
+            <span class="px-2 py-0.5 bg-slate-800 text-white mono text-[11px] font-bold rounded">
+              FOR SLT / STAKEHOLDERS
+            </span>
+            <h3 class="text-sm font-bold text-slate-900">
+              User Value &amp; Operational Purpose
+            </h3>
+          </div>
+          <ul id="inspectorSltList" class="space-y-2 text-sm text-slate-800 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Technical / Developer Spec Card -->
+        <div id="devNotesCard" class="wf-box p-5 bg-slate-50">
+          <div class="flex items-center justify-between mb-2.5">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 bg-slate-700 text-white mono text-[11px] font-bold rounded">
+                FOR DEV TEAM / AGENCY RFP
+              </span>
+              <h3 class="text-sm font-bold text-slate-900">
+                F3 Ecosystem Touchpoints &amp; Architecture
+              </h3>
+            </div>
+          </div>
+          <ul id="inspectorDevList" class="space-y-2 text-xs mono text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Discussion / Decision Questions for this Screen -->
+        <div class="wf-box-dashed p-4 bg-white">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold mono uppercase text-slate-700">
+              Interactive Elements &amp; Open Design Questions
+            </h3>
+            <span class="text-[11px] mono text-slate-500">To align on with SLT</span>
+          </div>
+          <ul id="inspectorQuestionsList" class="space-y-1.5 text-xs text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- VIEW 2: FULL PROCESS BOARD (ALL 6 SCREENS SIDE-BY-SIDE) -->
+    <div id="boardView" class="hidden">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-4 wf-box">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">
+            Resources Feature — Complete 6-Screen Storyboard
+          </h2>
+          <p class="text-xs text-slate-600">
+            Scroll horizontally to review the Resources Hub, E-Book Reader (QSource &amp; Freed to Lead), Q Tools (Tips, Instructions &amp; Q Builder), Live Workout Runner (Q Builder), The Codex (Exicon/Lexicon), and App Help.
+          </p>
+        </div>
+        <div class="text-xs mono text-slate-500">
+          [Horizontal Wireframe Storyboard]
+        </div>
+      </div>
+
+      <div id="boardColumnsContainer" class="flex items-start gap-6 overflow-x-auto pb-6 pt-1">
+        <!-- Populated by JS -->
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    // ============================================================================
+    // INTERACTIVE STATE FOR PART 4: RESOURCES FEATURE
+    // ============================================================================
+    let currentStepIndex = 0;
+    let currentViewMode = 'interactive'; // 'interactive' | 'board'
+
+    // 1. Resources Hub State (Screen 1)
+    let activeLdpCategory = 'individual'; // 'individual' | 'regional'
+
+    // 2. E-Book Reader State (Screen 2 — QSource & Freed to Lead)
+    let activeEbook = 'qsource'; // 'qsource' | 'freed_to_lead'
+    let activeQSourceQuadrant = 'Q1'; // 'F' | 'Q1' | 'Q2' | 'Q3' | 'Q4'
+    let activeQSourcePointId = 'q1-1';
+    let ebookDarkMode = false;
+
+    const QSOURCE_DATA = {
+      F: {
+        label: 'Foundations (F1–F5)',
+        points: [
+          {
+            id: 'f-1',
+            code: 'F1',
+            title: 'Disruption',
+            subtitle: 'A stimulus that shakes a man out of his numbness',
+            text: 'Leadership is a skill that a person must learn and master during their lifetime rather than an attribute of their character with which they are born. Disruption is the spark that wakes a man from the status quo and compels him to step into the gloom.',
+            socratic: [
+              'What specific Disruption brought you out to your first F3 post?',
+              'How do we create healthy Disruption for men in our community who are isolated?'
+            ],
+            podcastTitle: '43Feet Podcast Ep. 1: Disruption (F1) — 24:10'
+          },
+          {
+            id: 'f-4',
+            code: 'F4',
+            title: 'LDP (Leadership Development Process)',
+            subtitle: 'The intentional raising up of virtuous leaders',
+            text: 'An organization without a Leadership Development Process eventually stalls out. F3 uses the Q, Shared Leadership Teams, and QSource to systematically grow men from participants into leaders.',
+            socratic: [
+              'Who are you currently apprenticing to take your leadership role in the region?'
+            ],
+            podcastTitle: '43Feet Podcast Ep. 4: LDP (F4) — 28:45'
+          }
+        ]
+      },
+      Q1: {
+        label: 'Get Right (Q1)',
+        points: [
+          {
+            id: 'q1-1',
+            code: 'Q1.1',
+            title: 'DRP (Daily Red Pill)',
+            subtitle: 'The daily commitment to accelerate Fitness, Fellowship & Faith',
+            text: 'A man cannot lead others where he is unwilling to go himself. The Daily Red Pill (DRP) is the foundational discipline of waking up each morning and choosing the harder thing—accelerating across 1st F, 2nd F, and 3rd F before asking others to follow.',
+            socratic: [
+              'Which of the Three Fs is currently out of balance in your weekly routine?',
+              'What is one concrete habit you need to swallowed as part of your DRP tomorrow morning?'
+            ],
+            podcastTitle: '43Feet Podcast: DRP (Q1.1) — 26:15'
+          },
+          {
+            id: 'q1-7',
+            code: 'Q1.7',
+            title: 'Shield Lock',
+            subtitle: 'A horizontal bond of 2–4 men for proximate accountability',
+            text: 'No man is meant to fight his battles alone. A Shield Lock is a small group of two to four men who commit to stand shoulder-to-shoulder through life\'s crucibles.',
+            socratic: [
+              'Do you have 2–3 men who know what is truly happening in your life right now?'
+            ],
+            podcastTitle: '43Feet Podcast: Shield Lock (Q1.7) — 31:05'
+          }
+        ]
+      },
+      Q2: {
+        label: 'Live Right (Q2)',
+        points: [
+          {
+            id: 'q2-1',
+            code: 'Q2.1',
+            title: 'Impact',
+            subtitle: 'Moving from personal acceleration to purposeful action',
+            text: 'Getting right is not the end goal; it is preparation to Live Right and make a lasting impact on your family, workplace, and community.',
+            socratic: [
+              'Where has your personal acceleration translated into visible Impact at home this month?'
+            ],
+            podcastTitle: '43Feet Podcast: Impact (Q2.1) — 22:40'
+          }
+        ]
+      },
+      Q3: {
+        label: 'Lead Right (Q3)',
+        points: [
+          {
+            id: 'q3-1',
+            code: 'Q3.1',
+            title: 'Shared Leadership',
+            subtitle: 'Mutual competence, trust, and clear vision across a team',
+            text: 'Virtuous leaders build teams of leaders rather than gathering followers around themselves. Shared Leadership distributes ownership and multiplies regional impact.',
+            socratic: [
+              'Where in your AO or Region are you holding onto tasks that could grow another man if delegated?'
+            ],
+            podcastTitle: '43Feet Podcast: Shared Leadership (Q3.1) — 29:12'
+          }
+        ]
+      },
+      Q4: {
+        label: 'Leave Right (Q4)',
+        points: [
+          {
+            id: 'q4-1',
+            code: 'Q4.1',
+            title: 'Sua Sponte Leader',
+            subtitle: 'Building leaders who act of their own accord',
+            text: 'The ultimate test of a leader is what happens after he steps away. Leaving Right means equipping Sua Sponte leaders who see a gap and step into the breach without waiting to be told.',
+            socratic: [
+              'If you stepped away from your AO tomorrow, who is ready to step up Sua Sponte?'
+            ],
+            podcastTitle: '43Feet Podcast: Sua Sponte (Q4.1) — 25:50'
+          }
+        ]
+      }
+    };
+
+    const FREED_TO_LEAD_CHAPTERS = [
+      {
+        id: 'ftl-1',
+        chapter: 'Chapter 1: The Sad Clown Syndrome',
+        pages: 'pp. 11–28',
+        text: 'Modern men are surrounded by convenience and digital connection, yet millions live as "Sad Clowns"—outwardly successful, inwardly isolated, lacking a band of brothers and a transcendent purpose. F3 was forged in the gloom on January 1, 2011, to break that isolation through three simple ingredients: Fitness, Fellowship, and Faith.'
+      },
+      {
+        id: 'ftl-2',
+        chapter: 'Chapter 2: The Five Core Principles',
+        pages: 'pp. 29–46',
+        text: 'Every F3 workout—whether in Charlotte, Seattle, or overseas—operates on the exact same Five Core Principles: (1) Free of charge, (2) Open to all men, (3) Held outdoors rain or shine, (4) Peer-led in a rotating fashion, and (5) Ends with a Circle of Trust (COT).'
+      },
+      {
+        id: 'ftl-3',
+        chapter: 'Chapter 3: Stepping Up to the Q',
+        pages: 'pp. 47–68',
+        text: 'Why peer-led? Because when a man stands in the center of the circle at 05:30 AM and calls his first cadence, he flexing a leadership muscle that carries straight back into his marriage, his kids, and his community.'
+      }
+    ];
+    let activeFtlChapterIdx = 0;
+
+    // 3. Q Tools State (Screen 3: Tips, Instructions, Q Builder / Beatdown Generator)
+    let activeQToolSubTab = 'builder'; // 'tips' | 'instructions' | 'builder'
+    let builderStyle = 'Bootcamp'; // 'Bootcamp' | 'Running' | 'Ruck / Coupon'
+    let builderFocus = 'Full Body'; // 'Full Body' | 'Upper & Core' | 'Legs & Cardio'
+    let builderThangFormat = 'Dora 1-2-3 (Partner)';
+
+    let weinkePlan = {
+      linkedEvent: 'AO: Rebel Base (Tomorrow @ 05:30 AM)',
+      warmorama: [
+        { name: 'Side Straddle Hop (SSH)', reps: '20 IC', tag: 'Cardio' },
+        { name: 'Imperial Walkers', reps: '15 IC', tag: 'Core/Legs' },
+        { name: 'Merkins', reps: '10 IC', tag: 'Upper' }
+      ],
+      thang: [
+        { name: 'Merkins (Dora Set 1)', reps: '100 Team + 100m Run', tag: 'Upper' },
+        { name: 'LBCs (Dora Set 2)', reps: '200 Team + 100m Run', tag: 'Core' },
+        { name: 'Air Squats (Dora Set 3)', reps: '300 Team + 100m Run', tag: 'Legs' }
+      ],
+      mary: [
+        { name: 'Flutter Kicks', reps: '25 IC', tag: 'Core' },
+        { name: 'American Hammers', reps: '20 IC', tag: 'Core' }
+      ]
+    };
+
+    // 4. Live Workout Runner State (Screen 4 — Digital Weinke Field Mode)
+    let activeWeinkePhaseIdx = 1; // 0: Warmorama, 1: The Thang, 2: Mary (6MOM), 3: COT
+    let weinkeTimerRunning = true;
+    let completedWeinkeItems = { 'warm-0': true, 'warm-1': true, 'warm-2': true, 'thang-0': true };
+
+    // 5. The Codex State (Screen 5 — Exicon & Lexicon)
+    let activeCodexTab = 'exicon'; // 'exicon' | 'lexicon'
+    let activeExiconFilter = 'All';
+    let codexSearchQuery = '';
+
+    const EXICON_EXERCISES = [
+      {
+        id: 'ex-blockees',
+        name: 'Blockees',
+        category: 'Coupon',
+        tags: ['Coupon', 'Full Body', 'Burpees'],
+        aliases: ['Cinderblock Burpee'],
+        desc: 'Perform a standard Burpee while holding a cinderblock coupon, pressing the coupon overhead at the top of the movement.',
+        hasVideo: true
+      },
+      {
+        id: 'ex-dora',
+        name: 'Dora 1-2-3',
+        category: 'Partner',
+        tags: ['Partner', 'Cardio', 'Classic'],
+        aliases: ['Partner Dora'],
+        desc: 'Partner A performs exercises while Partner B runs a set distance (flapjack). Together the team completes 100 of Exercise 1, 200 of Exercise 2, and 300 of Exercise 3.',
+        hasVideo: false
+      },
+      {
+        id: 'ex-iw',
+        name: 'Imperial Walker',
+        category: 'Core',
+        tags: ['Warmorama', 'Core', 'Cadence'],
+        aliases: ['IW', 'Standing Bicycle Crunch'],
+        desc: 'Standing with hands behind head in 4-count cadence: bring opposite elbow to opposite knee on counts 1 and 3.',
+        hasVideo: true
+      },
+      {
+        id: 'ex-merkin',
+        name: 'Merkin',
+        category: 'Upper',
+        tags: ['Upper', 'Chest', 'Classic'],
+        aliases: ['Push-up'],
+        desc: 'The F3 standard push-up. Chest touches the deck, full extension at the top. Can be done in cadence (IC) or on your own (OYO).',
+        hasVideo: true
+      },
+      {
+        id: 'ex-elevens',
+        name: '11s (Elevens)',
+        category: 'Cardio',
+        tags: ['Cardio', 'Hills/Track', 'Math'],
+        aliases: ['Sevens'],
+        desc: 'Run between two points. Start with 10 reps of Exercise A at Point 1 and 1 rep of Exercise B at Point 2; adjust by 1 each trip until you hit 1 and 10 (always sums to 11).',
+        hasVideo: false
+      }
+    ];
+
+    const LEXICON_TERMS = [
+      { term: 'Q / The Q', def: 'The man responsible for leading a specific workout, AO, or region initiative.' },
+      { term: 'Six (The Six)', def: 'The rear of the workout group; F3 never leaves the Six behind.' },
+      { term: 'Mumblechatter', def: 'Good-natured banter and encouragement among PAX during a beatdown or in Commz.' },
+      { term: 'DRP (Daily Red Pill)', def: 'QSource Q1.1 — The daily commitment to accelerate in Fitness, Fellowship, and Faith.' },
+      { term: 'COT / BOM', def: 'Circle of Trust & Ball of Man — How every F3 workout concludes (Count-off, Name-o-rama, Announcements, Prayer/Spoken Word).' }
+    ];
+
+    // 5 Core Bottom Navigation Tabs
+    const CORE_TABS = [
+      { id: 'home', label: 'Home' },
+      { id: 'map_cal', label: 'Map/Cal' },
+      { id: 'commz', label: 'Commz' },
+      { id: 'resources', label: 'Resources' },
+      { id: 'profile', label: 'Profile' }
+    ];
+
+    // ============================================================================
+    // INTERACTION HANDLERS
+    // ============================================================================
+    function openResourceModal(title, badge, description) {
+      showPhoneModal(`
+        <div class="space-y-2.5 text-center">
+          <div class="mono text-[9px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded inline-block">
+            ${badge}
+          </div>
+          <h4 class="text-xs font-bold text-slate-900">${title}</h4>
+          <p class="text-[11px] text-slate-600 leading-relaxed text-left">
+            ${description}
+          </p>
+          <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-1.5 text-xs font-bold mono">
+            Close Guide
+          </button>
+        </div>
+      `);
+    }
+
+    function selectQSourceQuadrant(quadKey) {
+      activeQSourceQuadrant = quadKey;
+      const firstPt = QSOURCE_DATA[quadKey].points[0];
+      if (firstPt) activeQSourcePointId = firstPt.id;
+      renderAll();
+    }
+
+    function autoGenerateBeatdown() {
+      const randomSets = [
+        {
+          thangFormat: '11s (Hills / Track)',
+          warmorama: [
+            { name: 'SSH', reps: '25 IC', tag: 'Cardio' },
+            { name: 'Hillbillies', reps: '15 IC', tag: 'Legs' },
+            { name: 'tempo Merkins', reps: '10 IC', tag: 'Upper' }
+          ],
+          thang: [
+            { name: 'Blockees (Point A: 10→1)', reps: '11s Ladder', tag: 'Coupon' },
+            { name: 'Big Boy Situps (Point B: 1→10)', reps: '11s Ladder', tag: 'Core' },
+            { name: 'Bear Crawl 50m Bridge', reps: 'Midpoint', tag: 'Full Body' }
+          ],
+          mary: [
+            { name: 'LBCs', reps: '30 IC', tag: 'Core' },
+            { name: ' Freddie Mercurys', reps: '20 IC', tag: 'Core' }
+          ]
+        },
+        {
+          thangFormat: 'Four Corners Escalator',
+          warmorama: [
+            { name: 'Imperial Walkers', reps: '20 IC', tag: 'Core' },
+            { name: 'Windmills', reps: '12 IC', tag: 'Mobility' },
+            { name: 'Carolina Dry Docks', reps: '15 OYO', tag: 'Upper' }
+          ],
+          thang: [
+            { name: 'Corner 1: 10 Burpees', reps: 'Escalator', tag: 'Cardio' },
+            { name: 'Corner 2: 20 Hand-Release Merkins', reps: 'Escalator', tag: 'Upper' },
+            { name: 'Corner 3: 30 Lunges + Corner 4: 40 Plank Jacks', reps: 'Escalator', tag: 'Legs/Core' }
+          ],
+          mary: [
+            { name: 'Box Cutters', reps: '15 IC', tag: 'Core' },
+            { name: 'American Hammers', reps: '25 IC', tag: 'Core' }
+          ]
+        }
+      ];
+      const pick = randomSets[Math.floor(Math.random() * randomSets.length)];
+      builderThangFormat = pick.thangFormat;
+      weinkePlan.warmorama = pick.warmorama;
+      weinkePlan.thang = pick.thang;
+      weinkePlan.mary = pick.mary;
+      renderAll();
+    }
+
+    function addCodexExerciseToBuilder(exName, exCategory) {
+      weinkePlan.thang.push({
+        name: exName,
+        reps: '20 Reps / Round',
+        tag: exCategory
+      });
+      showPhoneModal(`
+        <div class="text-center space-y-2.5">
+          <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded inline-block">
+            ✓ ADDED TO Q BUILDER
+          </div>
+          <h4 class="text-xs font-bold text-slate-900">${exName}</h4>
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Added to <b>"The Thang"</b> in your active Q Builder plan (${weinkePlan.linkedEvent}).
+          </p>
+          <div class="grid grid-cols-2 gap-1.5 pt-1">
+            <button onclick="closePhoneModal()" class="wf-btn-secondary py-1.5 text-[10px] font-bold mono">
+              Keep Browsing Codex
+            </button>
+            <button onclick="closePhoneModal(); activeQToolSubTab='builder'; goToStep(2);" class="wf-btn-primary py-1.5 text-[10px] font-bold mono">
+              Open Q Builder →
+            </button>
+          </div>
+        </div>
+      `);
+    }
+
+    function toggleWeinkeChecklistItem(itemKey) {
+      completedWeinkeItems[itemKey] = !completedWeinkeItems[itemKey];
+      renderAll();
+    }
+
+    function showPhoneModal(htmlContent) {
+      const overlay = document.getElementById('phoneModalOverlay');
+      const content = document.getElementById('phoneModalContent');
+      if (overlay && content) {
+        content.innerHTML = htmlContent;
+        overlay.classList.remove('hidden');
+      }
+    }
+
+    function closePhoneModal() {
+      const overlay = document.getElementById('phoneModalOverlay');
+      if (overlay) {
+        overlay.classList.add('hidden');
+      }
+    }
+
+    function handleBottomTabClick(tabId) {
+      if (tabId === 'resources') {
+        goToStep(0);
+      } else {
+        const tabDescriptions = {
+          home: {
+            title: '★ HOME TAB (COVERED IN PART 2)',
+            desc: 'Displays SLT Announcements, Upcoming Special Events, and Region Leadership info.'
+          },
+          map_cal: {
+            title: '📅 MAP / CALENDAR TAB (COVERED IN PART 2)',
+            desc: 'Discover AOs on the Map or browse the weekly Calendar to HC, claim an Open Q, and edit your Preblast Plan (which syncs directly with the Q Builder in Resources).'
+          },
+          commz: {
+            title: '💬 COMMZ TAB (COVERED IN PART 3)',
+            desc: 'Multi-region chat channels (#announcements, #special_events, #event_mumblechatter), Area/Nation channels, threads, and Global DMs.'
+          },
+          profile: {
+            title: '👤 PROFILE & STATS TAB (NEXT MODULE)',
+            desc: 'Houses your F3 Me profile, Home/Subscribed Regions, Emergency Contact, and PAX Vault personal attendance stats, streaks & region leaderboards.'
+          }
+        };
+        const info = tabDescriptions[tabId];
+        showPhoneModal(`
+          <div class="text-center space-y-2.5">
+            <div class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+              ${info.title}
+            </div>
+            <p class="text-xs text-slate-700 leading-relaxed">
+              ${info.desc}
+            </p>
+            <button onclick="closePhoneModal()" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+              Return to Resources Wireframe
+            </button>
+          </div>
+        `);
+      }
+    }
+
+    // ============================================================================
+    // 6-SCREEN FLOW DATA FOR PART 4: RESOURCES FEATURE
+    // ============================================================================
+    const SCREENS = [
+      // SCREEN 1: RESOURCES HUB (MODELED ON F3NATION.COM/RESOURCES + APP HELP)
+      {
+        id: 'RES-01',
+        shortLabel: '1. Resources Hub',
+        title: 'Resources Hub — Q Tools, Codex, E-Books, LDP Guides & App Help',
+        persona: 'All PAX & Region Leaders',
+        activeTab: 'resources',
+        summary: 'Modeled directly after f3nation.com/resources (omitting "Start Here" since the user is already onboarded). Highlights Q Tools (Tips, Instructions & Q Builder), The Codex (Exicon/Lexicon), F3 Nation E-Books (QSource & Freed to Lead), Individual & Regional LDP playbooks, and an App Help button.',
+        sltNotes: [
+          'Omits "Start Here" and elevates the tools PAX use most—**Q Tools** (with the **Q Builder**), **The Codex** (Exicon/Lexicon), and **F3 Nation E-Books** (*QSource* and *Freed to Lead*).',
+          'Includes the **Individual LDP** (*Whetstone, Shield Lock, 8-Block*) and **Regional LDP** (*SLT Roles, AO Launch Playbook, Q-School, G3L Map, Starfish, 30/30 SOP, Disruptor Playbook*) categories from `f3nation.com/resources`.',
+          'Provides a clear **`[❓ App Help]`** button in the top header and footer for app walkthroughs and support.'
+        ],
+        devNotes: [
+          'Content Sync: E-Books (`QSource`, `Freed to Lead`) and LDP Playbooks are bundled/cached locally for offline access and updated via CDN manifest.',
+          'Deep-Linking: Tapping `Prepare` on a Preblast in `Map/Cal` deep-links directly into `RES-03 (Q Tools -> Q Builder)` with the workout\'s `event_id` attached.'
+        ],
+        questions: [
+          'Click any card inside the phone—**QSource / Freed to Lead E-Books**, **Q Tools**, **The Codex**, the **Individual/Regional LDP** tabs, or **`[❓ App Help]`**—to jump to that resource screen!'
+        ],
+        renderHTML: () => {
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Top Header + App Help Button -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <span class="text-[9px] mono uppercase text-slate-500 font-bold block">F3 NATION LIBRARY &amp; TOOLS</span>
+                    <h3 class="text-sm font-bold text-slate-900">Resources</h3>
+                  </div>
+                  <button onclick="goToStep(5)" class="wf-btn-secondary px-2 py-1 text-[9px] mono font-bold flex items-center gap-1">
+                    <span>❓</span><span>App Help</span>
+                  </button>
+                </div>
+
+                <!-- 1. FEATURED WORKOUT & CODEX TOOLS (Q TOOLS + EXICON/LEXICON) -->
+                <div class="space-y-1">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-700">1. Workout &amp; Lingo Tools</div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <div onclick="goToStep(2)" class="wf-box p-2 cursor-pointer hover:bg-slate-50 transition border-slate-900 bg-slate-50/70">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[9px] mono font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">Q TOOLS</span>
+                        <span class="text-[10px]">📋</span>
+                      </div>
+                      <div class="text-xs font-bold text-slate-900 mt-1">How to Q &amp; Q Builder</div>
+                      <div class="text-[9px] text-slate-600 leading-tight mt-0.5">
+                        Tips, Instructions, <b>Q Builder</b> &amp; Live Workout Runner →
+                      </div>
+                    </div>
+
+                    <div onclick="goToStep(4)" class="wf-box p-2 cursor-pointer hover:bg-slate-50 transition">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[9px] mono font-bold bg-slate-200 text-slate-900 px-1.5 py-0.5 rounded">THE CODEX</span>
+                        <span class="text-[10px]">🏋️</span>
+                      </div>
+                      <div class="text-xs font-bold text-slate-900 mt-1">Exicon &amp; Lexicon</div>
+                      <div class="text-[9px] text-slate-600 leading-tight mt-0.5">
+                        1,240+ F3 exercises &amp; 380+ lingo terms →
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 2. F3 NATION E-BOOKS -->
+                <div class="wf-box p-2 space-y-1.5 bg-amber-50/40">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-900">📚 2. F3 Nation E-Books</span>
+                    <span class="text-[8px] mono bg-slate-900 text-white px-1.5 py-0.2 rounded">Offline Ready</span>
+                  </div>
+
+                  <div onclick="activeEbook='qsource'; goToStep(1);" class="p-1.5 rounded bg-white border border-slate-300 flex items-center justify-between cursor-pointer hover:bg-slate-50">
+                    <div class="pr-2">
+                      <div class="text-[11px] font-bold text-slate-900">📖 QSource: Virtuous Leadership</div>
+                      <div class="text-[9px] text-slate-600">Foundations (F1–F5) &amp; Quadrants (Q1–Q4) + Audio/Spurs</div>
+                    </div>
+                    <span class="mono text-[9px] font-bold underline shrink-0">Read →</span>
+                  </div>
+
+                  <div onclick="activeEbook='freed_to_lead'; goToStep(1);" class="p-1.5 rounded bg-white border border-slate-300 flex items-center justify-between cursor-pointer hover:bg-slate-50">
+                    <div class="pr-2">
+                      <div class="text-[11px] font-bold text-slate-900">📘 Freed to Lead</div>
+                      <div class="text-[9px] text-slate-600">By OBT &amp; Dredd • F3's origin, Three Fs &amp; leadership</div>
+                    </div>
+                    <span class="mono text-[9px] font-bold underline shrink-0">Read →</span>
+                  </div>
+                </div>
+
+                <!-- 3. INDIVIDUAL & REGIONAL LDP (FROM F3NATION.COM/RESOURCES) -->
+                <div class="wf-box p-2 space-y-1.5">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                    <span class="text-[9px] mono font-bold uppercase text-slate-800">🧭 3. Leadership Development (LDP)</span>
+                    <div class="flex gap-1 text-[8px] mono">
+                      <button onclick="activeLdpCategory='individual'; renderAll();" class="px-1.5 py-0.5 rounded border ${activeLdpCategory === 'individual' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'}">
+                        Individual LDP
+                      </button>
+                      <button onclick="activeLdpCategory='regional'; renderAll();" class="px-1.5 py-0.5 rounded border ${activeLdpCategory === 'regional' ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-100 text-slate-700 border-slate-300'}">
+                        Regional LDP
+                      </button>
+                    </div>
+                  </div>
+
+                  ${activeLdpCategory === 'individual' ? `
+                    <div class="grid grid-cols-3 gap-1 text-[9px] mono pt-0.5">
+                      <button onclick="openResourceModal('Whetstone (Mentorship)', 'INDIVIDUAL LDP', 'Structured 1-on-1 mentorship framework pairing a veteran PAX (Blade) with a growing man (Stone) to sharpen leadership across all Three Fs.')" class="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-left">
+                        <div class="font-bold text-slate-900">🪨 Whetstone</div>
+                        <div class="text-[8px] text-slate-500">1:1 Mentorship</div>
+                      </button>
+                      <button onclick="openResourceModal('Shield Lock', 'INDIVIDUAL LDP', 'A small horizontal brotherhood of 2–4 men committed to proximate accountability, candor, and standing together in life\\'s crucibles.')" class="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-left">
+                        <div class="font-bold text-slate-900">🛡️ Shield Lock</div>
+                        <div class="text-[8px] text-slate-500">2–4 Man Bond</div>
+                      </button>
+                      <button onclick="openResourceModal('8-Block Goal Framework', 'INDIVIDUAL LDP', 'Personal acceleration worksheet helping a man map concrete goals across Fitness, Fellowship, Faith, Marriage, Family, Work, Finances & Community.')" class="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-left">
+                        <div class="font-bold text-slate-900">🧱 8-Block</div>
+                        <div class="text-[8px] text-slate-500">Personal Plan</div>
+                      </button>
+                    </div>
+                  ` : `
+                    <div class="grid grid-cols-2 gap-1 text-[9px] mono pt-0.5">
+                      <button onclick="openResourceModal('SLT Roles & AO Launch Playbook', 'NEW REGION LDP', 'Defines Shared Leadership Team roles (Nantan, Weasel Shaker, 1st/2nd/3rd F Qs), Q-School curriculum, and the Distributed AO Model.')" class="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-left">
+                        <div class="font-bold text-slate-900">🚀 New Region / AO</div>
+                        <div class="text-[8px] text-slate-500">SLT Roles, Q-School</div>
+                      </button>
+                      <button onclick="openResourceModal('Accelerate: Starfish, G3L & 30/30 SOP', 'EXISTING REGION LDP', 'Playbooks for multiplying AOs via Starfish launches, G3L leadership mapping, 30/30 recruiting SOP, and Disruptor events.')" class="p-1.5 rounded border border-slate-300 bg-slate-50 hover:bg-slate-100 text-left">
+                        <div class="font-bold text-slate-900">⚡ Region Accelerate</div>
+                        <div class="text-[8px] text-slate-500">Starfish, G3L, 30/30</div>
+                      </button>
+                    </div>
+                  `}
+                </div>
+
+                <!-- 4. APP HELP & SUPPORT QUICK CARD -->
+                <div onclick="goToStep(5)" class="wf-box-dashed p-2 bg-white flex items-center justify-between cursor-pointer hover:bg-slate-50">
+                  <div class="text-[10px]">
+                    <span class="font-bold text-slate-900">❓ Need Help with the F3 App?</span>
+                    <span class="text-[9px] text-slate-500 block">Interactive tutorials, FAQ, notifications &amp; bug reports</span>
+                  </div>
+                  <span class="mono text-[9px] font-bold underline text-slate-800">Open →</span>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 2: E-BOOK READER (QSOURCE & FREED TO LEAD)
+      {
+        id: 'RES-02',
+        shortLabel: '2. E-Books (QSource/FTL)',
+        title: 'E-Book Reader — QSource & Freed to Lead',
+        persona: 'All PAX & 3rd F / QSource Study Groups',
+        activeTab: 'resources',
+        summary: 'E-Book reader for F3 Nation\'s books: QSource ("The F3 Manual of Virtuous Leadership", structured around Foundations F1–F5 and Quadrants Q1–Q4 with Socratic questions and podcast links) and Freed to Lead.',
+        sltNotes: [
+          'Embeds both **QSource** and **Freed to Lead** directly inside the mobile app—no external browser or PDF hunting required.',
+          'For **QSource**, mirrors the structure at `f3nation.com/q-source`: interactive selector for **Foundations (F1–F5)**, **Get Right (Q1)**, **Live Right (Q2)**, **Lead Right (Q3)**, and **Leave Right (Q4)**, complete with **Socratic Discussion Spurs** for local QSource meetups and an embedded **43Feet Podcast** audio player.',
+          'Includes a 1-tap **`[💬 Share Topic to Commz (#3rd-f)]`** button so a 3rd F Q can post the week\'s QSource topic straight into the region\'s study channel.'
+        ],
+        devNotes: [
+          'Structured JSON/Markdown eBook bundle stored locally on device for 100% offline reading, with user bookmark and reading progress sync.',
+          'Supports Dark Mode ("Gloom Mode") and adjustable typography for comfortable reading at Coffeeeteria.'
+        ],
+        questions: [
+          'Toggle between **`[📖 QSource Manual]`** and **`[📘 Freed to Lead]`** at the top of the phone, or click across **`F`**, **`Q1`**, **`Q2`**, **`Q3`**, and **`Q4`**!'
+        ],
+        renderHTML: () => {
+          const quadObj = QSOURCE_DATA[activeQSourceQuadrant] || QSOURCE_DATA.Q1;
+          const activePt = quadObj.points.find(p => p.id === activeQSourcePointId) || quadObj.points[0];
+          const ftlChap = FREED_TO_LEAD_CHAPTERS[activeFtlChapterIdx] || FREED_TO_LEAD_CHAPTERS[0];
+
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header + Book Switcher -->
+                <div class="border-b-2 border-slate-800 pb-1.5 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline">
+                      ← Back to Resources
+                    </button>
+                    <button onclick="ebookDarkMode = !ebookDarkMode; renderAll();" class="text-[8px] mono px-1.5 py-0.5 rounded border border-slate-400 bg-slate-100 font-bold">
+                      ${ebookDarkMode ? '☀️ Light Reader' : '🌙 Dark Reader'}
+                    </button>
+                  </div>
+
+                  <!-- Switcher between QSource and Freed to Lead -->
+                  <div class="grid grid-cols-2 gap-1">
+                    <button onclick="activeEbook='qsource'; renderAll();" class="py-1 px-1.5 rounded text-[9px] mono font-bold border ${
+                      activeEbook === 'qsource' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      📖 QSource Manual
+                    </button>
+                    <button onclick="activeEbook='freed_to_lead'; renderAll();" class="py-1 px-1.5 rounded text-[9px] mono font-bold border ${
+                      activeEbook === 'freed_to_lead' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      📘 Freed to Lead
+                    </button>
+                  </div>
+                </div>
+
+                ${activeEbook === 'qsource' ? `
+                  <!-- QSOURCE INTERACTIVE READER (F1-F5, Q1-Q4) -->
+                  <div class="space-y-1.5">
+                    <!-- Quadrant Selector Pills -->
+                    <div class="grid grid-cols-5 gap-1 text-[8px] mono text-center">
+                      ${['F', 'Q1', 'Q2', 'Q3', 'Q4'].map(qKey => `
+                        <button onclick="selectQSourceQuadrant('${qKey}')" class="py-1 rounded border font-bold ${
+                          activeQSourceQuadrant === qKey ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-700 border-slate-300'
+                        }">
+                          ${qKey === 'F' ? 'Found.' : qKey}
+                        </button>
+                      `).join('')}
+                    </div>
+
+                    <!-- Point Selector within Quadrant -->
+                    <div class="flex items-center justify-between bg-slate-100 px-2 py-1 rounded border border-slate-300 text-[9px] mono">
+                      <span class="font-bold text-slate-800">${quadObj.label}</span>
+                      <div class="flex gap-1">
+                        ${quadObj.points.map(pt => `
+                          <button onclick="activeQSourcePointId='${pt.id}'; renderAll();" class="px-1.5 py-0.2 rounded ${
+                            activePt.id === pt.id ? 'bg-slate-900 text-white font-bold' : 'bg-white text-slate-700 border border-slate-300'
+                          }">
+                            ${pt.code}
+                          </button>
+                        `).join('')}
+                      </div>
+                    </div>
+
+                    <!-- E-Book Page Content Card -->
+                    <div class="wf-box p-2.5 space-y-1.5 ${ebookDarkMode ? 'bg-slate-900 text-white border-slate-700' : 'bg-white text-slate-900'}">
+                      <div class="flex items-center justify-between">
+                        <span class="mono text-[9px] font-bold px-1.5 py-0.5 rounded ${ebookDarkMode ? 'bg-slate-700 text-amber-300' : 'bg-slate-200 text-slate-900'}">
+                          QSOURCE • ${activePt.code}
+                        </span>
+                        <span class="text-[8px] mono opacity-70">F3 Nation E-Book</span>
+                      </div>
+                      <div>
+                        <h4 class="text-xs font-bold">${activePt.code}: ${activePt.title}</h4>
+                        <div class="text-[9px] italic opacity-80">${activePt.subtitle}</div>
+                      </div>
+                      <p class="text-[10px] leading-relaxed">
+                        ${activePt.text}
+                      </p>
+
+                      <!-- Socratic Study Spurs & Questions (from f3nation.com/q-source) -->
+                      <div class="p-2 rounded border ${ebookDarkMode ? 'bg-slate-800 border-slate-700' : 'bg-amber-50/60 border-slate-300'} space-y-1">
+                        <div class="text-[9px] mono font-bold">💬 SOCRATIC QUESTIONS &amp; SPURS (STUDY GROUP):</div>
+                        <ul class="list-disc list-inside text-[9px] space-y-0.5 leading-snug">
+                          ${activePt.socratic.map(q => `<li>${q}</li>`).join('')}
+                        </ul>
+                      </div>
+
+                      <!-- Embedded 43Feet QSource Podcast Bar -->
+                      <div class="p-1.5 rounded border border-slate-400 flex items-center justify-between text-[9px] mono ${ebookDarkMode ? 'bg-slate-800' : 'bg-slate-100'}">
+                        <span class="truncate pr-1">🎧 ${activePt.podcastTitle}</span>
+                        <button class="px-1.5 py-0.5 bg-slate-900 text-white rounded text-[8px] font-bold shrink-0">▶ Play</button>
+                      </div>
+                    </div>
+                  </div>
+                ` : `
+                  <!-- FREED TO LEAD E-BOOK READER -->
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between bg-slate-100 px-2 py-1 rounded border border-slate-300 text-[9px] mono">
+                      <button onclick="activeFtlChapterIdx = Math.max(0, activeFtlChapterIdx - 1); renderAll();" class="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-bold">◀ Prev</button>
+                      <span class="font-bold text-slate-800 truncate px-1">Ch ${activeFtlChapterIdx + 1} of 3 (Preview)</span>
+                      <button onclick="activeFtlChapterIdx = Math.min(FREED_TO_LEAD_CHAPTERS.length - 1, activeFtlChapterIdx + 1); renderAll();" class="px-1.5 py-0.5 bg-white border border-slate-300 rounded font-bold">Next ▶</button>
+                    </div>
+
+                    <div class="wf-box p-3 space-y-2 ${ebookDarkMode ? 'bg-slate-900 text-white border-slate-700' : 'bg-white text-slate-900'}">
+                      <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                        <span class="mono text-[9px] font-bold px-1.5 py-0.5 rounded ${ebookDarkMode ? 'bg-slate-700 text-amber-300' : 'bg-slate-200 text-slate-900'}">
+                          FREED TO LEAD • ${ftlChap.pages}
+                        </span>
+                        <span class="text-[8px] mono opacity-75">🔖 Bookmarked</span>
+                      </div>
+                      <h4 class="text-xs font-bold">${ftlChap.chapter}</h4>
+                      <p class="text-[11px] leading-relaxed">
+                        ${ftlChap.text}
+                      </p>
+                      <div class="p-2 rounded border border-dashed border-slate-400 text-[9px] mono opacity-80">
+                        "Leave no man behind, but leave no man where you find him." — Freed to Lead
+                      </div>
+                    </div>
+                  </div>
+                `}
+              </div>
+
+              <!-- Bottom Share to Commz Action -->
+              <div class="pt-1 border-t border-slate-200">
+                <button onclick="openResourceModal('Share E-Book Topic to Commz', 'COMMZ INTEGRATION', 'Posts a formatted card with this QSource point or Freed to Lead excerpt directly into your region\\'s #3rd-f or #mumblechatter channel to kick off discussion.')" class="w-full wf-btn-secondary py-1.5 text-[10px] mono font-bold">
+                  💬 Share Topic to Commz (#3rd-f) →
+                </button>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 3: Q TOOLS (TIPS, INSTRUCTIONS & THE Q BUILDER / BEATDOWN GENERATOR)
+      {
+        id: 'RES-03',
+        shortLabel: '3. Q Tools & Q Builder',
+        title: 'Q Tools — Tips, Instructions & The Q Builder (Beatdown Generator)',
+        persona: 'First-Time Qs & Seasoned Site Qs',
+        activeTab: 'resources',
+        summary: 'Replaces "How to Q" with a unified "Q Tools" workspace featuring three subsections: (1) Q Tips, (2) Workout Instructions/Structure, and (3) The Q Builder (beatdown generator), allowing a Q to build or auto-generate a workout plan and launch it in the gloom.',
+        sltNotes: [
+          'Gives any PAX everything he needs to step up and lead—**Q Tips**, **Instructions**, and the interactive **Q Builder**.',
+          'Includes a 1-tap **`[🎲 Auto-Generate]`** button that pulls exercises from **The Codex (Exicon)** based on workout style (`Bootcamp`, `Running`, `Ruck/Coupon`) and target focus.',
+          'Connects seamlessly back to the Core Loop: the Q can **Save to My Preblast Plan** (Screen 7 of Part 2) or tap **`[▶️ Run Workout →]`** (Screen 4) when 05:30 AM arrives.'
+        ],
+        devNotes: [
+          'Offline-first architecture: stores the user\'s saved Q Builder plans and local Exicon cache in SQLite/AsyncStorage so it works reliably at outdoor parks with zero cell reception.',
+          'Syncs with `PUT /v1/events/{event_id}/preblast` (`q_plan` field) when linked to a scheduled Q on the Calendar.'
+        ],
+        questions: [
+          'Switch between **`[⚡ Q Builder]`**, **`[💡 Q Tips]`**, and **`[📐 Instructions]`** at the top of the phone, or click **`[🎲 Auto-Generate]`** and **`[▶️ Run Workout →]`**!'
+        ],
+        renderHTML: () => {
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-1.5">
+                <!-- Header + 3 Subsection Tabs (Q Builder | Q Tips | Instructions) -->
+                <div class="border-b-2 border-slate-800 pb-1.5 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline">
+                      ← Back to Resources
+                    </button>
+                    <span class="mono text-[8px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">
+                      Q BUILDER
+                    </span>
+                  </div>
+
+                  <div class="grid grid-cols-3 gap-1 pt-0.5">
+                    <button onclick="activeQToolSubTab='builder'; renderAll();" class="py-1 rounded text-[9px] mono font-bold border ${
+                      activeQToolSubTab === 'builder' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      ⚡ Q Builder
+                    </button>
+                    <button onclick="activeQToolSubTab='tips'; renderAll();" class="py-1 rounded text-[9px] mono font-bold border ${
+                      activeQToolSubTab === 'tips' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      💡 Q Tips
+                    </button>
+                    <button onclick="activeQToolSubTab='instructions'; renderAll();" class="py-1 rounded text-[9px] mono font-bold border ${
+                      activeQToolSubTab === 'instructions' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      📐 Instructions
+                    </button>
+                  </div>
+                </div>
+
+                ${activeQToolSubTab === 'builder' ? `
+                  <!-- SUBSECTION 1: THE Q BUILDER (BEATDOWN GENERATOR) -->
+                  <div class="space-y-1.5">
+                    <!-- Linked Upcoming Q Banner -->
+                    <div class="bg-slate-100 border border-slate-300 px-2 py-1 rounded flex items-center justify-between text-[9px] mono">
+                      <span class="truncate"><b>Linked Q:</b> ${weinkePlan.linkedEvent}</span>
+                      <span class="text-slate-500 shrink-0">45m</span>
+                    </div>
+
+                    <!-- Beatdown Generator Controls -->
+                    <div class="wf-box p-2 bg-slate-50 space-y-1.5">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[9px] mono font-bold uppercase text-slate-800">Beatdown Generator</span>
+                        <button onclick="autoGenerateBeatdown()" class="wf-btn-primary px-2 py-0.5 text-[9px] mono font-bold">
+                          🎲 Auto-Generate
+                        </button>
+                      </div>
+                      <div class="grid grid-cols-2 gap-1 text-[9px] mono">
+                        <div class="bg-white border border-slate-300 rounded px-1.5 py-1">
+                          <span class="text-[8px] text-slate-400 block">STYLE</span>
+                          <b>${builderStyle} ▾</b>
+                        </div>
+                        <div class="bg-white border border-slate-300 rounded px-1.5 py-1">
+                          <span class="text-[8px] text-slate-400 block">THANG FORMAT</span>
+                          <b class="truncate block">${builderThangFormat}</b>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Structured Weinke Blocks (Warmorama / The Thang / Mary) -->
+                    <div class="space-y-1.5 max-h-[270px] overflow-y-auto pr-0.5">
+                      <!-- Warmorama -->
+                      <div class="wf-box p-2 space-y-1">
+                        <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                          <span class="text-[9px] mono font-bold text-slate-900">1. WARMORAMA (8 MIN)</span>
+                          <button onclick="goToStep(4)" class="text-[8px] mono underline font-bold text-slate-700">+ Exicon</button>
+                        </div>
+                        ${weinkePlan.warmorama.map(ex => `
+                          <div class="flex items-center justify-between text-[10px] bg-slate-50 px-1.5 py-0.5 rounded">
+                            <span class="font-medium text-slate-800">• ${ex.name}</span>
+                            <span class="mono text-[9px] font-bold text-slate-600">${ex.reps}</span>
+                          </div>
+                        `).join('')}
+                      </div>
+
+                      <!-- The Thang -->
+                      <div class="wf-box p-2 space-y-1 border-slate-900">
+                        <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                          <span class="text-[9px] mono font-bold text-slate-900">2. THE THANG (30 MIN)</span>
+                          <button onclick="goToStep(4)" class="text-[8px] mono underline font-bold text-slate-700">+ Exicon</button>
+                        </div>
+                        ${weinkePlan.thang.map(ex => `
+                          <div class="flex items-center justify-between text-[10px] bg-amber-50/60 px-1.5 py-0.5 rounded border border-slate-200">
+                            <span class="font-bold text-slate-900">• ${ex.name}</span>
+                            <span class="mono text-[9px] font-bold text-slate-700">${ex.reps}</span>
+                          </div>
+                        `).join('')}
+                      </div>
+
+                      <!-- 6MOM / Mary -->
+                      <div class="wf-box p-2 space-y-1">
+                        <div class="flex items-center justify-between border-b border-slate-200 pb-0.5">
+                          <span class="text-[9px] mono font-bold text-slate-900">3. 6MOM / MARY &amp; COT (7 MIN)</span>
+                          <button onclick="goToStep(4)" class="text-[8px] mono underline font-bold text-slate-700">+ Exicon</button>
+                        </div>
+                        ${weinkePlan.mary.map(ex => `
+                          <div class="flex items-center justify-between text-[10px] bg-slate-50 px-1.5 py-0.5 rounded">
+                            <span class="font-medium text-slate-800">• ${ex.name}</span>
+                            <span class="mono text-[9px] font-bold text-slate-600">${ex.reps}</span>
+                          </div>
+                        `).join('')}
+                      </div>
+                    </div>
+                  </div>
+                ` : activeQToolSubTab === 'tips' ? `
+                  <!-- SUBSECTION 2: Q TIPS (BEST PRACTICES FOR LEADING) -->
+                  <div class="space-y-2">
+                    <div class="wf-box p-2.5 space-y-1.5 bg-amber-50/40">
+                      <span class="mono text-[9px] font-bold bg-slate-900 text-white px-1.5 py-0.5 rounded">FIRST-TIME Q CHECKLIST</span>
+                      <h4 class="text-xs font-bold text-slate-900">Top 5 Tips for Leading in the Gloom</h4>
+                      <ul class="list-disc list-inside text-[10px] text-slate-700 space-y-1 leading-snug">
+                        <li><b>1. Show Up Early (05:15 AM):</b> Scout the AO for hazards, ice, or locked gates and plant the Shovel Flag.</li>
+                        <li><b>2. Give the Disclaimer @ 05:30 Sharp:</b> "I am not a professional; modify as needed."</li>
+                        <li><b>3. Crisp 4-Count Cadence:</b> Practice "Starting Position, Move — In Cadence, Exercise! 1-2-3-ONE!"</li>
+                        <li><b>4. Never Leave the Six:</b> Build loop-backs ("Pick up the Six") into every run so fast and slow PAX finish together.</li>
+                        <li><b>5. End on Time &amp; Lead COT:</b> Count-off, Name-o-rama, FNG Naming, Announcements, and BOM.</li>
+                      </ul>
+                    </div>
+                    <button onclick="activeQToolSubTab='builder'; renderAll();" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+                      Open Q Builder to Plan Your Beatdown →
+                    </button>
+                  </div>
+                ` : `
+                  <!-- SUBSECTION 3: WORKOUT INSTRUCTIONS & TIMING TEMPLATE -->
+                  <div class="space-y-2">
+                    <div class="wf-box p-2.5 space-y-1.5">
+                      <span class="mono text-[9px] font-bold bg-slate-200 text-slate-900 px-1.5 py-0.5 rounded">45-MINUTE ANATOMY</span>
+                      <h4 class="text-xs font-bold text-slate-900">Standard F3 Beatdown Structure</h4>
+                      <div class="space-y-1.5 text-[10px] text-slate-700">
+                        <div class="p-1.5 bg-slate-50 rounded border border-slate-200">
+                          <b>00:00–00:02 • The Disclaimer &amp; Core Principles:</b> Welcome FNGs and state the disclaimer clearly.
+                        </div>
+                        <div class="p-1.5 bg-slate-50 rounded border border-slate-200">
+                          <b>00:02–00:10 • Warmorama (COP):</b> Jog to Circle of Pain for 3–5 cadence warm-up exercises.
+                        </div>
+                        <div class="p-1.5 bg-slate-50 rounded border border-slate-200">
+                          <b>00:10–00:38 • The Thang:</b> Main workout (Dora, 11s, Stations, Track Ladders). Always plan 10% more than you need.
+                        </div>
+                        <div class="p-1.5 bg-slate-50 rounded border border-slate-200">
+                          <b>00:38–00:43 • 6 Minutes of Mary (6MOM):</b> Ab/core work back at the flags.
+                        </div>
+                        <div class="p-1.5 bg-slate-50 rounded border border-slate-200">
+                          <b>00:43–00:45 • Circle of Trust (COT):</b> Count-off, Name-o-rama, Announcements, Prayer/BOM.
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                `}
+              </div>
+
+              <!-- Bottom Action Bar: Save to Preblast or Launch Live Runner -->
+              <div class="grid grid-cols-2 gap-1.5 pt-1 border-t-2 border-slate-800">
+                <button onclick="openResourceModal('Saved to Rebel Base Preblast', 'SYNCED WITH MAP/CAL', 'Your Q Builder plan is now saved privately to your upcoming Q at AO: Rebel Base (Tomorrow @ 05:30 AM).')" class="wf-btn-secondary py-1.5 text-[9px] mono font-bold">
+                  💾 Save to Preblast
+                </button>
+                <button onclick="goToStep(3)" class="wf-btn-primary py-1.5 text-[9px] mono font-bold">
+                  ▶️ Run Workout →
+                </button>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 4: LIVE WORKOUT RUNNER (Q BUILDER FIELD MODE)
+      {
+        id: 'RES-04',
+        shortLabel: '4. Live Workout Runner',
+        title: 'Q Tools — Live Workout Runner (Q Builder Field Mode)',
+        persona: 'The Q (In the Gloom at 05:30 AM)',
+        activeTab: 'resources',
+        summary: 'Shows how the Q actually runs his planned workout from the Q Builder during the beatdown. Uses a high-contrast dark "Gloom Mode" display with an elapsed workout clock, built-in interval/Tabata timer, checkable exercise blocks, and a 1-tap transition to Log Backblast at 06:15 AM.',
+        sltNotes: [
+          'Directly fulfills your requirement to highlight a simple interface to build a workout plan in **Q Builder** and then use the plan to run the workout.',
+          'High-contrast dark UI preserves night vision at 05:30 AM, keeps the screen awake (`WakeLock`), and gives large touch targets for gloved hands.',
+          'When the workout finishes at COT, tapping **`[🏁 Finish Workout & Log Backblast →]`** jumps straight into the Backblast attendance form with the Q Builder exercises pre-filled into the Moleskin!'
+        ],
+        devNotes: [
+          'Enables mobile screen `KeepAwake` / `WakeLock` while in Live Workout Runner mode and runs entirely offline.',
+          'Auto-formats checked exercises into a clean summary string ready to paste/populate into the `Backblast` Moleskin field.'
+        ],
+        questions: [
+          'Click across the phase tabs (**`1. Warm`**, **`2. Thang`**, **`3. Mary`**, **`4. COT`**) or tap the exercise rows to check them off live inside the phone!'
+        ],
+        renderHTML: () => {
+          const phases = ['1. Warm', '2. Thang', '3. Mary', '4. COT'];
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2 bg-slate-900 text-white p-2.5 rounded-lg border-2 border-slate-700">
+              <div class="space-y-2">
+                <!-- Top Exit & Gloom Mode Status -->
+                <div class="flex items-center justify-between border-b border-slate-700 pb-1.5">
+                  <button onclick="goToStep(2)" class="mono text-[9px] font-bold text-slate-300 hover:underline">
+                    ← Exit to Q Builder
+                  </button>
+                  <span class="mono text-[8px] bg-amber-300 text-slate-900 px-1.5 py-0.5 rounded font-bold">
+                    🌙 LIVE GLOOM MODE (SCREEN AWAKE)
+                  </span>
+                </div>
+
+                <!-- Elapsed Workout Clock + Interval Timer Strip -->
+                <div class="grid grid-cols-2 gap-1.5 bg-slate-800 p-2 rounded border border-slate-600 text-center mono">
+                  <div class="border-r border-slate-700 pr-1">
+                    <div class="text-[8px] text-slate-400">WORKOUT ELAPSED</div>
+                    <div class="text-sm font-bold text-white">21:40 <span class="text-[9px] text-slate-400">/ 45:00</span></div>
+                  </div>
+                  <div>
+                    <div class="text-[8px] text-amber-300">ROUND / TABATA TIMER</div>
+                    <div class="flex items-center justify-center gap-1.5 mt-0.5">
+                      <span class="text-sm font-bold text-amber-300">00:45</span>
+                      <button onclick="weinkeTimerRunning = !weinkeTimerRunning; renderAll();" class="px-1.5 py-0.5 rounded bg-slate-700 text-[8px] border border-slate-500">
+                        ${weinkeTimerRunning ? '⏸' : '▶'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 4-Phase Stepper Bar -->
+                <div class="grid grid-cols-4 gap-1 text-[9px] mono">
+                  ${phases.map((p, idx) => `
+                    <button onclick="activeWeinkePhaseIdx=${idx}; renderAll();" class="py-1 rounded font-bold border ${
+                      activeWeinkePhaseIdx === idx
+                        ? 'bg-amber-300 text-slate-900 border-amber-300'
+                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                    }">
+                      ${p}
+                    </button>
+                  `).join('')}
+                </div>
+
+                <!-- Active Phase Exercise Checklist (Glove-Friendly Touch Targets) -->
+                ${activeWeinkePhaseIdx === 0 ? `
+                  <div class="space-y-1.5">
+                    <div class="text-[9px] mono text-slate-400 uppercase font-bold">Phase 1: Warmorama + Disclaimer</div>
+                    ${weinkePlan.warmorama.map((ex, i) => {
+                      const done = completedWeinkeItems['warm-' + i];
+                      return `
+                        <div onclick="toggleWeinkeChecklistItem('warm-${i}')" class="p-2 rounded border cursor-pointer flex items-center justify-between ${
+                          done ? 'bg-slate-800/60 border-slate-700 text-slate-400 line-through' : 'bg-slate-800 border-amber-300 text-white font-bold'
+                        }">
+                          <span class="text-xs">${done ? '✓ ' : '○ '}${ex.name}</span>
+                          <span class="mono text-[10px] bg-slate-900 px-1.5 py-0.5 rounded">${ex.reps}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : activeWeinkePhaseIdx === 1 ? `
+                  <div class="space-y-1.5">
+                    <div class="flex items-center justify-between text-[9px] mono">
+                      <span class="text-amber-300 uppercase font-bold">Phase 2: ${builderThangFormat}</span>
+                      <span class="text-slate-400">Tap to check off</span>
+                    </div>
+                    ${weinkePlan.thang.map((ex, i) => {
+                      const done = completedWeinkeItems['thang-' + i];
+                      return `
+                        <div onclick="toggleWeinkeChecklistItem('thang-${i}')" class="p-2.5 rounded border cursor-pointer flex items-center justify-between ${
+                          done ? 'bg-slate-800/60 border-slate-700 text-slate-400 line-through' : 'bg-slate-800 border-amber-300 text-white font-bold'
+                        }">
+                          <div>
+                            <div class="text-xs">${done ? '✓ ' : '▶ '}${ex.name}</div>
+                            <div class="text-[9px] text-slate-300 font-normal">${ex.reps}</div>
+                          </div>
+                          <span class="mono text-[9px] bg-slate-900 px-1.5 py-0.5 rounded">${ex.tag}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : activeWeinkePhaseIdx === 2 ? `
+                  <div class="space-y-1.5">
+                    <div class="text-[9px] mono text-slate-400 uppercase font-bold">Phase 3: 6 Minutes of Mary (Core)</div>
+                    ${weinkePlan.mary.map((ex, i) => {
+                      const done = completedWeinkeItems['mary-' + i];
+                      return `
+                        <div onclick="toggleWeinkeChecklistItem('mary-${i}')" class="p-2.5 rounded border cursor-pointer flex items-center justify-between ${
+                          done ? 'bg-slate-800/60 border-slate-700 text-slate-400 line-through' : 'bg-slate-800 border-amber-300 text-white font-bold'
+                        }">
+                          <span class="text-xs">${done ? '✓ ' : '○ '}${ex.name}</span>
+                          <span class="mono text-[10px] bg-slate-900 px-1.5 py-0.5 rounded">${ex.reps}</span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                ` : `
+                  <div class="p-2.5 rounded border border-amber-300 bg-slate-800 space-y-1.5 text-[10px]">
+                    <div class="mono text-[9px] font-bold text-amber-300">PHASE 4: CIRCLE OF TRUST (COT) CHECKLIST</div>
+                    <div>1. <b>Count-Off:</b> Total PAX headcount</div>
+                    <div>2. <b>Name-O-Rama:</b> Hospital Name, Age, F3 Name</div>
+                    <div>3. <b>FNG Naming:</b> Welcome &amp; name any FNGs</div>
+                    <div>4. <b>Announcements &amp; Prayer/BOM</b></div>
+                  </div>
+                `}
+              </div>
+
+              <!-- Finish Workout & Auto-Populate Backblast CTA -->
+              <div class="pt-1.5 border-t border-slate-700">
+                <button onclick="openResourceModal('Workout Complete -> Backblast Pre-Filled!', 'Q BUILDER TO BACKBLAST SYNC', 'Opens the Rebel Base Backblast form (Part 2, Screen 8) with your completed Warmorama, Thang, and Mary exercises automatically populated into the Moleskin recap!')" class="w-full py-2 rounded bg-amber-300 text-slate-900 text-xs font-bold mono">
+                  🏁 Finish Workout &amp; Log Backblast →
+                </button>
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 5: THE CODEX (EXICON & LEXICON — CODEX.F3NATION.COM)
+      {
+        id: 'RES-05',
+        shortLabel: '5. The Codex (Exicon/Lex)',
+        title: 'The Codex — Searchable Exicon & Lexicon (codex.f3nation.com)',
+        persona: 'All PAX & Qs Planning a Beatdown',
+        activeTab: 'resources',
+        summary: 'Modeled directly after codex.f3nation.com. Provides a fast, searchable encyclopedia of F3 exercises (The Exicon, with category tags, aliases, demo videos, and a "+ Add to Q Builder" button) and F3 terminology (The Lexicon).',
+        sltNotes: [
+          'Patterned after `https://codex.f3nation.com/` with a top toggle between **The Exicon** (Exercises) and **The Lexicon** (F3 Terminology).',
+          'Connects The Codex directly to **Q Tools**: every exercise card in the Exicon has a **`[+ Add to Q Builder]`** button so a Q browsing for ideas can add exercises straight into his Q Builder plan.'
+        ],
+        devNotes: [
+          'Powered by `codex.f3nation.com` API (`GET /v1/codex/exicon` and `GET /v1/codex/lexicon`) with full-text search and tag filtering cached locally on device.'
+        ],
+        questions: [
+          'Toggle between **`[🏋️ The Exicon]`** and **`[🗣️ The Lexicon]`**, filter by exercise tags (`Coupon`, `Partner`, `Core`), or click **`[+ Q Builder]`** on any exercise!'
+        ],
+        renderHTML: () => {
+          const filteredExercises = EXICON_EXERCISES.filter(ex => {
+            const matchesTag = activeExiconFilter === 'All' || ex.category === activeExiconFilter || ex.tags.includes(activeExiconFilter);
+            const matchesQuery = !codexSearchQuery || ex.name.toLowerCase().includes(codexSearchQuery.toLowerCase()) || ex.desc.toLowerCase().includes(codexSearchQuery.toLowerCase());
+            return matchesTag && matchesQuery;
+          });
+
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header + Exicon / Lexicon Switcher -->
+                <div class="border-b-2 border-slate-800 pb-1.5 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline">
+                      ← Back to Resources
+                    </button>
+                    <span class="mono text-[8px] text-slate-500">codex.f3nation.com</span>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-1">
+                    <button onclick="activeCodexTab='exicon'; renderAll();" class="py-1 rounded text-[9px] mono font-bold border ${
+                      activeCodexTab === 'exicon' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      🏋️ The Exicon (Exercises)
+                    </button>
+                    <button onclick="activeCodexTab='lexicon'; renderAll();" class="py-1 rounded text-[9px] mono font-bold border ${
+                      activeCodexTab === 'lexicon' ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-100 text-slate-700 border-slate-300'
+                    }">
+                      🗣️ The Lexicon (Lingo)
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Search Input -->
+                <input type="text" class="wf-input bg-white" placeholder="🔍 Search ${activeCodexTab === 'exicon' ? '1,240+ exercises, tags, aliases...' : '380+ F3 terms & acronyms...'}" value="${codexSearchQuery}" oninput="codexSearchQuery = this.value; renderAll();" />
+
+                ${activeCodexTab === 'exicon' ? `
+                  <!-- EXICON CATEGORY FILTER CHIPS -->
+                  <div class="flex gap-1 overflow-x-auto pb-0.5 text-[9px] mono">
+                    ${['All', 'Coupon', 'Partner', 'Core', 'Upper', 'Cardio'].map(tag => `
+                      <button onclick="activeExiconFilter='${tag}'; renderAll();" class="px-2 py-0.5 rounded border whitespace-nowrap ${
+                        activeExiconFilter === tag ? 'bg-slate-900 text-white border-slate-900 font-bold' : 'bg-slate-50 text-slate-700 border-slate-300'
+                      }">
+                        ${tag}
+                      </button>
+                    `).join('')}
+                  </div>
+
+                  <!-- EXICON EXERCISE CARDS -->
+                  <div class="space-y-1.5 max-h-[340px] overflow-y-auto pr-0.5">
+                    ${filteredExercises.map(ex => `
+                      <div class="wf-box p-2 space-y-1 bg-white">
+                        <div class="flex items-center justify-between">
+                          <span class="text-xs font-bold text-slate-900">${ex.name}</span>
+                          <div class="flex gap-1">
+                            ${ex.tags.map(t => `<span class="text-[8px] mono bg-slate-100 border border-slate-300 px-1 rounded text-slate-700">${t}</span>`).join('')}
+                          </div>
+                        </div>
+                        <p class="text-[10px] text-slate-700 leading-snug">${ex.desc}</p>
+                        <div class="flex items-center justify-between pt-1 border-t border-slate-100">
+                          <span class="text-[8px] mono text-slate-500">
+                            ${ex.hasVideo ? '🎥 Video Demo Available' : '📄 Form Guide'}
+                          </span>
+                          <button onclick="addCodexExerciseToBuilder('${ex.name}', '${ex.category}')" class="wf-btn-primary px-2 py-0.5 text-[9px] mono font-bold">
+                            + Add to Q Builder
+                          </button>
+                        </div>
+                      </div>
+                    `).join('')}
+                  </div>
+                ` : `
+                  <!-- LEXICON TERMS STREAM -->
+                  <div class="space-y-1.5 max-h-[370px] overflow-y-auto pr-0.5">
+                    ${LEXICON_TERMS.map(item => `
+                      <div class="wf-box p-2 space-y-0.5 bg-white">
+                        <div class="text-xs font-bold text-slate-900 mono">${item.term}</div>
+                        <p class="text-[10px] text-slate-700 leading-snug">${item.def}</p>
+                      </div>
+                    `).join('')}
+                  </div>
+                `}
+              </div>
+            </div>
+          `;
+        }
+      },
+
+      // SCREEN 6: APP HELP & SUPPORT CENTER
+      {
+        id: 'RES-06',
+        shortLabel: '6. App Help & Support',
+        title: 'App Help — Interactive Tutorials, FAQ & Support',
+        persona: 'All PAX & Region Admins',
+        activeTab: 'resources',
+        summary: 'Dedicated App Help section accessible from the Resources tab. Houses quick interactive guides for common app workflows (HC/Q, Q Builder, Multi-Region Commz), a searchable FAQ, and a direct channel to report bugs or request help.',
+        sltNotes: [
+          'Gives PAX and Region Admins a clear self-service **"App Help"** hub right inside the Resources tab so they don\'t get stuck as regions transition from Slack to the mobile app.',
+          'Includes 1-tap **Replay Onboarding Tour**, **How to HC / Claim a Q / Log Backblasts**, **Understanding Commz Unreads & Notifications**, and a link to the `#app-support` channel.'
+        ],
+        devNotes: [
+          'Includes client app version / build diagnostics and deep-links to `#nation-app-support` in Commz or a lightweight feedback webhook.'
+        ],
+        questions: [
+          'Click any of the interactive guide cards or FAQ items on the phone screen to test the App Help experience!'
+        ],
+        renderHTML: () => {
+          return `
+            <div class="flex flex-col h-full justify-between space-y-2">
+              <div class="space-y-2">
+                <!-- Header -->
+                <div class="flex items-center justify-between border-b-2 border-slate-800 pb-1.5">
+                  <div>
+                    <button onclick="goToStep(0)" class="mono text-[9px] font-bold text-slate-600 hover:underline block">
+                      ← Back to Resources
+                    </button>
+                    <h3 class="text-xs font-bold text-slate-900">❓ App Help &amp; Quick Guides</h3>
+                  </div>
+                  <span class="mono text-[8px] bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded font-bold">
+                    v1.0 PILOT
+                  </span>
+                </div>
+
+                <!-- 1. Interactive App Walkthroughs -->
+                <div class="wf-box p-2 space-y-1">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-700 border-b border-slate-200 pb-0.5">
+                    1. Interactive App Walkthroughs
+                  </div>
+                  <button onclick="openResourceModal('How to HC, Claim a Q & Log Backblasts', 'WORKOUT LOOP GUIDE', '1. Open the Map/Cal tab and tap +HC to RSVP.\\n2. Tap an Open Q button to step up and lead.\\n3. After COT, only the Q (or Region Admin) taps Log Backblast to check off the roster and sync to PAX Vault.')" class="w-full text-left p-1.5 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-between text-[10px]">
+                    <span>📅 <b>Workouts:</b> How to HC, Q &amp; Log Backblasts</span>
+                    <span class="mono text-[9px] font-bold">View →</span>
+                  </button>
+                  <button onclick="openResourceModal('Using Commz & Multi-Region Subscriptions', 'COMMZ GUIDE', '• Switch subscribed regions at the top of Commz.\\n• Your bottom Commz badge only counts unread Announcements, @mentions, and DMs (never noisy workout threads).\\n• Enable Area/Territory/Sector/Nation channels via +Levels.')" class="w-full text-left p-1.5 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-between text-[10px]">
+                    <span>💬 <b>Commz:</b> Channels, Threads &amp; Unread Badges</span>
+                    <span class="mono text-[9px] font-bold">View →</span>
+                  </button>
+                  <button onclick="goToStep(2)" class="w-full text-left p-1.5 rounded bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-between text-[10px]">
+                    <span>⚡ <b>Q Tools:</b> Building &amp; Running a Workout in Q Builder</span>
+                    <span class="mono text-[9px] font-bold">Open →</span>
+                  </button>
+                </div>
+
+                <!-- 2. Common Questions (FAQ) -->
+                <div class="wf-box p-2 space-y-1.5">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-700 border-b border-slate-200 pb-0.5">
+                    2. Frequently Asked Questions
+                  </div>
+                  <div class="text-[10px] space-y-1 text-slate-700">
+                    <div class="p-1.5 bg-slate-50 rounded border border-slate-200">
+                      <b>Does the Q Builder work without cell service?</b><br/>
+                      <span class="text-[9px] text-slate-600">Yes—your saved Q Plans, QSource, Freed to Lead, and the Exicon are cached on your phone for offline gloom use.</span>
+                    </div>
+                    <div class="p-1.5 bg-slate-50 rounded border border-slate-200">
+                      <b>Do my Backblasts still sync to Slack &amp; PAX Vault?</b><br/>
+                      <span class="text-[9px] text-slate-600">Yes—everything goes through the central F3 Nation API so hybrid Slack regions stay 100% in sync.</span>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 3. Support & Bug Reporting -->
+                <div class="wf-box-dashed p-2.5 bg-white space-y-1.5">
+                  <div class="text-[9px] mono font-bold uppercase text-slate-800">
+                    🛠️ 3. Still Need Help or Found a Bug?
+                  </div>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <button onclick="openResourceModal('Report an Issue / Feedback', 'F3 NATION TECH SUPPORT', 'Sends your feedback and device logs directly to the F3 Nation Tech team.')" class="wf-btn-primary py-1.5 text-[9px] mono font-bold">
+                      🐞 Report a Bug
+                    </button>
+                    <button onclick="openResourceModal('Replay App Onboarding Tour', 'APP TOUR', 'Launches the 5-tab interactive walkthrough from Part 1 (Onboarding).')" class="wf-btn-secondary py-1.5 text-[9px] mono font-bold">
+                      ↺ Replay App Tour
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+      }
+    ];
+
+    // ============================================================================
+    // RENDER & NAVIGATION FUNCTIONS
+    // ============================================================================
+    function setViewMode(mode) {
+      currentViewMode = mode;
+      const interactiveView = document.getElementById('interactiveView');
+      const boardView = document.getElementById('boardView');
+      const btnInteractive = document.getElementById('modeInteractiveBtn');
+      const btnBoard = document.getElementById('modeBoardBtn');
+
+      if (mode === 'interactive') {
+        interactiveView.classList.remove('hidden');
+        boardView.classList.add('hidden');
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      } else {
+        interactiveView.classList.add('hidden');
+        boardView.classList.remove('hidden');
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      }
+
+      renderAll();
+    }
+
+    function navigateStep(delta) {
+      const nextIdx = currentStepIndex + delta;
+      if (nextIdx >= 0 && nextIdx < SCREENS.length) {
+        currentStepIndex = nextIdx;
+        closePhoneModal();
+        renderAll();
+      }
+    }
+
+    function goToStep(index) {
+      if (index >= 0 && index < SCREENS.length) {
+        currentStepIndex = index;
+        closePhoneModal();
+        if (currentViewMode === 'board') {
+          setViewMode('interactive');
+        } else {
+          renderAll();
+        }
+      }
+    }
+
+    function updateJumpButtons() {
+      const hubBtn = document.getElementById('jumpHubBooksBtn');
+      const qToolsBtn = document.getElementById('jumpQToolsBtn');
+      const codexBtn = document.getElementById('jumpCodexHelpBtn');
+
+      const activeClass = 'px-2.5 py-1 text-xs font-semibold rounded transition bg-slate-900 text-white';
+      const inactiveClass = 'px-2.5 py-1 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200';
+
+      hubBtn.className = currentStepIndex <= 1 ? activeClass : inactiveClass;
+      qToolsBtn.className = (currentStepIndex === 2 || currentStepIndex === 3) ? activeClass : inactiveClass;
+      codexBtn.className = currentStepIndex >= 4 ? activeClass : inactiveClass;
+    }
+
+    function renderBottomNavHTML(activeTabId) {
+      return CORE_TABS.map(tab => {
+        const isActive = activeTabId === tab.id;
+        return `
+          <button onclick="handleBottomTabClick('${tab.id}')" class="relative p-1 rounded transition ${
+            isActive ? 'bg-slate-900 text-white font-bold' : 'text-slate-600 hover:bg-slate-200'
+          }">
+            <div class="w-3.5 h-3.5 mx-auto mb-0.5 border ${isActive ? 'border-white bg-slate-700' : 'border-slate-500'} rounded-sm flex items-center justify-center text-[7px]">
+              ${tab.id === 'home' ? '★' : tab.id === 'map_cal' ? '📅' : tab.id === 'commz' ? '💬' : tab.id === 'resources' ? '📚' : '👤'}
+            </div>
+            <div class="text-[9px] mono leading-none">${tab.label}</div>
+          </button>
+        `;
+      }).join('');
+    }
+
+    function renderFlowStepper() {
+      const container = document.getElementById('flowStepperContainer');
+      container.innerHTML = SCREENS.map((scr, idx) => {
+        const isCurrent = idx === currentStepIndex && currentViewMode === 'interactive';
+        return `
+          <button onclick="goToStep(${idx})" class="px-2.5 py-1 rounded text-xs mono whitespace-nowrap transition border ${
+            isCurrent
+              ? 'bg-slate-900 text-white border-slate-900 font-bold shadow-sm'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+          }">
+            ${scr.shortLabel}
+          </button>
+          ${idx < SCREENS.length - 1 ? '<span class="text-slate-400 mono text-xs">→</span>' : ''}
+        `;
+      }).join('');
+    }
+
+    function renderInteractiveView() {
+      const screen = SCREENS[currentStepIndex];
+
+      // Phone Viewport & Bottom Nav
+      document.getElementById('phoneScreenViewport').innerHTML = screen.renderHTML();
+      document.getElementById('phoneBottomNav').innerHTML = renderBottomNavHTML(screen.activeTab);
+
+      // Prev / Next controls
+      document.getElementById('screenCounterBadge').textContent = `Screen ${currentStepIndex + 1} of ${SCREENS.length}`;
+      document.getElementById('prevScreenBtn').disabled = currentStepIndex === 0;
+      document.getElementById('nextScreenBtn').disabled = currentStepIndex === SCREENS.length - 1;
+
+      // Right-hand Inspector
+      document.getElementById('inspectorScreenId').textContent = `${screen.id} • STEP ${currentStepIndex + 1} OF ${SCREENS.length}`;
+      document.getElementById('inspectorTitle').textContent = screen.title;
+      document.getElementById('inspectorPersonaBadge').textContent = `Persona: ${screen.persona}`;
+      document.getElementById('inspectorSummary').textContent = screen.summary;
+
+      // SLT & Dev Visibility Toggles
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      document.getElementById('sltNotesCard').classList.toggle('hidden', !showSlt);
+      document.getElementById('devNotesCard').classList.toggle('hidden', !showDev);
+
+      document.getElementById('inspectorSltList').innerHTML = screen.sltNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorDevList').innerHTML = screen.devNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorQuestionsList').innerHTML = screen.questions
+        .map(item => `<li>${item}</li>`)
+        .join('');
+    }
+
+    function renderBoardView() {
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      const container = document.getElementById('boardColumnsContainer');
+      container.innerHTML = SCREENS.map((screen, idx) => `
+        <div class="w-[350px] shrink-0 flex flex-col gap-3">
+          <!-- Step Header Banner -->
+          <div onclick="goToStep(${idx})" class="wf-box p-3 cursor-pointer hover:bg-slate-50 transition">
+            <div class="flex items-center justify-between">
+              <span class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">${screen.id}</span>
+              <span class="mono text-[10px] text-slate-500 underline">Inspect Screen →</span>
+            </div>
+            <h3 class="text-sm font-bold text-slate-900 mt-1">${screen.title}</h3>
+            <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">${screen.summary}</p>
+          </div>
+
+          <!-- Mini Wireframe Phone Card -->
+          <div class="wf-phone !w-[350px] !min-w-[350px] !h-[680px]">
+            <div class="bg-slate-100 border-b-2 border-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px] mono text-slate-600">
+              <span>05:25 AM • Resources</span>
+              <span>${screen.id}</span>
+              <span>5G</span>
+            </div>
+            <div class="flex-1 overflow-y-auto p-3 flex flex-col justify-between bg-white">
+              ${screen.renderHTML()}
+            </div>
+            <div class="bg-slate-100 border-t-2 border-slate-800 px-2 py-1.5 grid grid-cols-5 gap-1 text-center">
+              ${renderBottomNavHTML(screen.activeTab)}
+            </div>
+          </div>
+
+          <!-- Optional Annotations Below Each Screen on Board -->
+          ${showSlt ? `
+            <div class="wf-box p-3 bg-amber-50/70 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">SLT PURPOSE:</div>
+              <ul class="list-disc list-inside space-y-1 text-[11px] text-slate-700">
+                ${screen.sltNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+
+          ${showDev ? `
+            <div class="wf-box p-3 bg-slate-50 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">DEV / API TOUCHPOINTS:</div>
+              <ul class="list-disc list-inside space-y-1 text-[10px] mono text-slate-600">
+                ${screen.devNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderAll() {
+      updateJumpButtons();
+      renderFlowStepper();
+      renderInteractiveView();
+      if (currentViewMode === 'board') {
+        renderBoardView();
+      }
+    }
+
+    window.onload = function () {
+      renderAll();
+    };
+  </script>
+</body>
+</html>

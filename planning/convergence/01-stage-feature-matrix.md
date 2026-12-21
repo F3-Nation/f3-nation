@@ -17,7 +17,7 @@
 
 ## 2. Wireframe & Feature Allocation Matrix
 
-> **Wireframe Reference Key:** `FNG-01..06` & `PAX-01..04` (Onboarding) · `HOME-01..02`, `MAP-01`, `CAL-01`, `EVT-01..03`, `BB-01` (Core Loop) · `COMMZ-01..06` (Commz) · `RES-01..06` (`RES-06`/`FNG-03` in V1; `RES-01..05` in `M5`) · `PROF-01..06` (`PROF-01`, `02` snapshot/log, `05`, `06` in V1; `PROF-02` charts, `03`, `04` in `M5`).
+> **Interactive Wireframe Prototypes (`wireframes/`):** [Onboarding (`FNG-01..06`, `PAX-01..04`)](wireframes/f3_onboarding_wireframe_workbench.html) · [Home & Map/Cal Loop (`HOME-01..02`, `MAP-01`, `CAL-01`, `EVT-01..03`, `BB-01`)](wireframes/f3_core_app_wireframe_home_map_cal_loop.html) · [Commz (`COMMZ-01..06`)](wireframes/f3_commz_multi_region_chat_wireframe.html) · [Resources (`RES-01..06` — `RES-06` in V1, `RES-01..05` in `M5`)](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html) · [Profile & PAX Vault (`PROF-01..06` — `01`/`02` log/`05`/`06` in V1, charts/`03`/`04` in `M5`)](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html). _(Prototypes show the full 5-tab ideal state; V1 ships 4 tabs and defers Q Planner, 5th tab, and full charts/leaderboards to `M5`.)_
 
 ### 2.1 Platform, Design System, Environments & Sync
 
@@ -32,6 +32,8 @@
 ---
 
 ### 2.2 Module 1: Onboarding & FNG Verification (`FNG-01..06`, `PAX-01..04`)
+
+> **Prototype:** [`f3_onboarding_wireframe_workbench.html`](wireframes/f3_onboarding_wireframe_workbench.html)
 
 | Capability / Screen                                               | Stage 1: Alpha (`M0`–`M2`)                                                                                                                                     | Stage 2: Regional Beta (`M3`)                                                                | Stage 3: Countrywide GA (`M4`)            | Stage 4: Ideal Future State (`M5`)                                               |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------- |
@@ -55,6 +57,8 @@
 
 ### 2.3 Module 2A: Home Hub (`HOME-01`, `HOME-02`)
 
+> **Prototype:** [`f3_core_app_wireframe_home_map_cal_loop.html`](wireframes/f3_core_app_wireframe_home_map_cal_loop.html)
+
 | Capability / Screen                     | Stage 1: Alpha (`M0`–`M2`)                                                                                                                                   | Stage 2: Regional Beta (`M3`)                                    | Stage 3: Countrywide GA (`M4`)                       | Stage 4: Ideal Future State (`M5`)                           |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------ |
 | **Home Hub Feed (`HOME-01`)**           | `M1`: Region selector, **1. SLT Announcements** (unread/read tracking + counts), **2. Upcoming Special Events** (HC count), **3. About Region & SLT Roster** | Live pilot-region announcements replacing Slack `#announcements` | Multi-region home switcher for Downrange subscribers | Region-custom resource blocks                                |
@@ -64,6 +68,8 @@
 ---
 
 ### 2.4 Module 2B: Map, Calendar, Preblasts & Backblasts (`MAP-01`, `CAL-01`, `EVT-01..03`, `BB-01`)
+
+> **Prototype:** [`f3_core_app_wireframe_home_map_cal_loop.html`](wireframes/f3_core_app_wireframe_home_map_cal_loop.html) _(`EVT-03` private Q Plan / Q tools deferred to `M5`)_
 
 | Capability / Screen                                | Stage 1: Alpha (`M0`–`M2`)                                                                                                                                                                    | Stage 2: Regional Beta (`M3`)                 | Stage 3: Countrywide GA (`M4`)                    | Stage 4: Ideal Future State (`M5`)                                                                                                                          |
 | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -78,6 +84,8 @@
 
 ### 2.5 Module 3: Commz & Unified Notifications (`COMMZ-01..06`)
 
+> **Prototype:** [`f3_commz_multi_region_chat_wireframe.html`](wireframes/f3_commz_multi_region_chat_wireframe.html)
+>
 > **Architecture Note:** Commz backend implementation is gated by **`ADR-0009`** in `M0`. All UI epics target a clean client abstraction so the chosen engine (F3-native Postgres/oRPC+realtime vs. Matrix/Mattermost vs. Managed SDK) plugs in cleanly.
 
 | Capability / Screen                                              | Stage 1: Alpha (`M0`–`M2`)                                                                                                                                                           | Stage 2: Regional Beta (`M3`)                                                       | Stage 3: Countrywide GA (`M4`)                                                                                                                                         | Stage 4: Ideal Future State (`M5`)              |
@@ -95,6 +103,8 @@
 
 ### 2.6 Module 4: V1 Help & Outbound Links → `M5` 5th `Resources` Tab & Q Planner (`RES-01..06`)
 
+> **Prototype:** [`f3_resources_e_books_q_tools_codex_wireframe.html`](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html) _(full 5th-tab prototype; only `RES-06` ships inside `Profile` in V1)_
+>
 > **Scope Boundary:** In **V1 (`M0`–`M4`, 4 bottom tabs)**, FNG Intro/Lingo, App Help/Bug Reporter, and outbound F3 resource links (`codex.f3nation.com`, QSource, Q-Tips, `pax-vault.f3nation.com`) live inside **`Profile` / `Home` / Onboarding**. The **5th `Resources` tab (`RES-01`)**, native Codex (`RES-05`), QSource/LDP (`RES-02`), and **all Q Planner capabilities (`EVT-03` private `q_plan`, `RES-03`, `RES-04`)** move to **`M5` Ideal Future State**.
 
 | Capability / Screen                                | Stage 1: Alpha (`M0`–`M2`)                                 | Stage 2: Regional Beta (`M3`)                                                                                                                                                       | Stage 3: Countrywide GA (`M4`)               | Stage 4: Ideal Future State (`M5`)                                                                                                                                                                                                                                                                         |
@@ -108,6 +118,8 @@
 ---
 
 ### 2.7 Module 5: Profile, Safety, Personal Stats & Future PAX Vault (`PROF-01..06`)
+
+> **Prototype:** [`f3_profile_pax_vault_stats_settings_wireframe.html`](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html) _(charts, badges UI & leaderboards deferred to `M5`)_
 
 | Capability / Screen                                          | Stage 1: Alpha (`M0`–`M2`)                                                                                                | Stage 2: Regional Beta (`M3`)                                                                                                                                                | Stage 3: Countrywide GA (`M4`)                     | Stage 4: Ideal Future State (`M5`)                                                                                                |
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |

@@ -592,6 +592,61 @@
         color: var(--fg);
       }
 
+      .mockup-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        margin-top: 4px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--primary);
+        text-decoration: none;
+      }
+
+      .mockup-link:hover {
+        text-decoration: underline;
+      }
+
+      .mockup-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 14px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--card-muted);
+        font-size: 12px;
+        flex-wrap: wrap;
+      }
+
+      .mockup-links {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .mockup-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: var(--card);
+        color: var(--fg);
+        font-size: 12px;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+
+      .mockup-pill:hover {
+        border-color: var(--primary);
+        color: var(--primary);
+      }
+
       /* Responsive */
       @media (max-width: 1024px) {
         .hero {
@@ -632,7 +687,9 @@
           font-size: 10px;
         }
         .map-backdrop,
-        .float-controls {
+        .float-controls,
+        .mockup-link,
+        .mockup-strip {
           display: none !important;
         }
         .page {
@@ -871,6 +928,13 @@
               Official SLT announcements (never buried in chat), Special Events
               &amp; leadership roster.
             </p>
+            <a
+              class="mockup-link"
+              href="wireframes/f3_core_app_wireframe_home_map_cal_loop.html"
+              target="_blank"
+              rel="noopener"
+              >View mockup &#8599;</a
+            >
           </div>
         </article>
 
@@ -896,6 +960,13 @@
               Open workout map, weekly schedule, 1-tap HC &amp; Open Q, public
               Preblasts &amp; &lt;30s Backblasts.
             </p>
+            <a
+              class="mockup-link"
+              href="wireframes/f3_core_app_wireframe_home_map_cal_loop.html"
+              target="_blank"
+              rel="noopener"
+              >View mockup &#8599;</a
+            >
           </div>
         </article>
 
@@ -922,6 +993,13 @@
               AO &amp; Region rooms, workout threads, global Direct Messages
               &amp; smart push alerts.
             </p>
+            <a
+              class="mockup-link"
+              href="wireframes/f3_commz_multi_region_chat_wireframe.html"
+              target="_blank"
+              rel="noopener"
+              >View mockup &#8599;</a
+            >
           </div>
         </article>
 
@@ -947,6 +1025,13 @@
               F3 Me, emergency safety lookup, personal stats &amp; workout log,
               plus links to Codex &amp; PAX Vault.
             </p>
+            <a
+              class="mockup-link"
+              href="wireframes/f3_profile_pax_vault_stats_settings_wireframe.html"
+              target="_blank"
+              rel="noopener"
+              >View mockup &#8599;</a
+            >
           </div>
         </article>
       </section>
@@ -1307,6 +1392,53 @@
             </p>
           </div>
         </article>
+      </section>
+
+      <!-- SCREEN-ONLY MOCKUP LINKS -->
+      <section class="mockup-strip" aria-label="Interactive Mockups">
+        <span>
+          <strong>Explore Interactive Mockups</strong>
+          <span style="color: var(--muted-fg)">
+            (early prototypes show the full vision, including Stage 4 items)
+          </span>
+        </span>
+        <div class="mockup-links">
+          <a
+            class="mockup-pill"
+            href="wireframes/f3_onboarding_wireframe_workbench.html"
+            target="_blank"
+            rel="noopener"
+            >Onboarding &#8599;</a
+          >
+          <a
+            class="mockup-pill"
+            href="wireframes/f3_core_app_wireframe_home_map_cal_loop.html"
+            target="_blank"
+            rel="noopener"
+            >Home &amp; Map/Calendar &#8599;</a
+          >
+          <a
+            class="mockup-pill"
+            href="wireframes/f3_commz_multi_region_chat_wireframe.html"
+            target="_blank"
+            rel="noopener"
+            >Commz &#8599;</a
+          >
+          <a
+            class="mockup-pill"
+            href="wireframes/f3_profile_pax_vault_stats_settings_wireframe.html"
+            target="_blank"
+            rel="noopener"
+            >Profile &#8599;</a
+          >
+          <a
+            class="mockup-pill"
+            href="wireframes/f3_resources_e_books_q_tools_codex_wireframe.html"
+            target="_blank"
+            rel="noopener"
+            >Resources (Stage 4) &#8599;</a
+          >
+        </div>
       </section>
 
       <!-- FOOTER -->

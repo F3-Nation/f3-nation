@@ -15,6 +15,20 @@
 | [`02-monorepo-gap-analysis.md`](02-monorepo-gap-analysis.md)                                       | Concrete reuse wins and gaps across `packages/db`, `packages/api`, `apps/auth`, `apps/slackbot`, and external apps                            |
 | [`03-milestones-and-epics.md`](03-milestones-and-epics.md)                                         | Mermaid dependency graph plus 6 Milestones (`M0`–`M5`) and 36 Epics (`24` in `M0`–`M4` V1 + `12` in `M5` Ideal Future State)                  |
 | [`04-documentation-and-github-board-blueprint.md`](04-documentation-and-github-board-blueprint.md) | 4-part repo-native doc strategy (`durable-docs`-compliant), 4 Phase 0 ADRs (`0008`–`0011`), feature spec queue, and GitHub Project v2 setup   |
+| [`convergence-project-deck.html`](convergence-project-deck.html)                                   | Interactive 11-slide HTML presentation for the tech team (Dark/Light Map theme, Grid overview, landscape PDF export)                          |
+| [`convergence-slt-one-pager.html`](convergence-slt-one-pager.html)                                 | Visual, jargon-free 1-page HTML executive overview for F3 Nation SLT (4-stage rollout & guardrails, 1-page landscape PDF)                     |
+
+### Interactive Wireframe Prototypes (`wireframes/`)
+
+> **Scope Note:** These 5 interactive HTML prototypes capture the full **5-tab** vision (including tech notes drafted during early exploration). They remain **unmodified visual references**: **V1 (`M0`–`M4`) ships 4 bottom tabs (`Home`, `Map/Cal`, `Commz`, `Profile`)** with `Q Planner`, the 5th `Resources` tab, and full `PAX Vault` charts/badges/leaderboards sequenced into **`M5`**, and **`ADR-0008`–`ADR-0011`** (not prototype tech notes) govern architectural decisions.
+
+| Wireframe Prototype                                                                                                   | Screens (`36` total)                                           | V1 (`M0`–`M4`) vs. `M5` Scope                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| [`f3_onboarding_wireframe_workbench.html`](wireframes/f3_onboarding_wireframe_workbench.html)                         | `FNG-01..06`, `PAX-01..04` (`10`)                              | **V1 (`M1`–`M3`):** Core onboarding, unauthenticated Map browse, FNG intake & naming, email-claim (`4-tab` tour in V1)         |
+| [`f3_core_app_wireframe_home_map_cal_loop.html`](wireframes/f3_core_app_wireframe_home_map_cal_loop.html)             | `HOME-01..02`, `MAP-01`, `CAL-01`, `EVT-01..03`, `BB-01` (`8`) | **V1 (`M1`–`M2`):** Home, Map/Cal, HC/Q, public Preblasts & `<30s` Backblasts · **`M5`:** Private `q_plan` & `EVT-03` Q tools  |
+| [`f3_commz_multi_region_chat_wireframe.html`](wireframes/f3_commz_multi_region_chat_wireframe.html)                   | `COMMZ-01..06` (`6`)                                           | **V1 (`M2`):** Single-region Commz, `#event_mumblechatter`, global DMs, admin setup · **`M4`:** Downrange & hierarchy channels |
+| [`f3_resources_e_books_q_tools_codex_wireframe.html`](wireframes/f3_resources_e_books_q_tools_codex_wireframe.html)   | `RES-01..06` (`6`)                                             | **V1 (`M3`):** `RES-06` App Help & Bug Reporter (in `Profile`) + outbound links · **`M5`:** 5th tab, Codex, QSource & Q tools  |
+| [`f3_profile_pax_vault_stats_settings_wireframe.html`](wireframes/f3_profile_pax_vault_stats_settings_wireframe.html) | `PROF-01..06` (`6`)                                            | **V1 (`M1`, `M3`):** `F3 Me`, safety lookup, settings, personal snapshot & blast log · **`M5`:** Charts, badges UI & boards    |
 
 ---
 

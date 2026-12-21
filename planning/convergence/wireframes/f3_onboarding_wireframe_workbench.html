@@ -1,0 +1,1339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>F3 Mobile App — Low-Fi Onboarding Wireframe</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --wf-bg: #f1f5f9;
+      --wf-paper: #ffffff;
+      --wf-ink: #1e293b;
+      --wf-muted: #64748b;
+      --wf-line: #94a3b8;
+      --wf-border: #334155;
+      --wf-accent: #0f172a;
+    }
+
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: var(--wf-bg);
+      color: var(--wf-ink);
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
+    .mono {
+      font-family: 'JetBrains Mono', monospace;
+    }
+
+    /* Classic Wireframe Box Styles */
+    .wf-box {
+      background: #ffffff;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #94a3b8;
+    }
+
+    .wf-box-dashed {
+      background: #f8fafc;
+      border: 2px dashed #64748b;
+      border-radius: 6px;
+    }
+
+    .wf-btn-primary {
+      background: #1e293b;
+      color: #ffffff;
+      border: 2px solid #0f172a;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #64748b;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-primary:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: 3px 3px 0px #475569;
+    }
+    .wf-btn-primary:active {
+      transform: translate(1px, 1px);
+      box-shadow: 1px 1px 0px #475569;
+    }
+
+    .wf-btn-secondary {
+      background: #ffffff;
+      color: #1e293b;
+      border: 2px solid #334155;
+      border-radius: 6px;
+      box-shadow: 2px 2px 0px #cbd5e1;
+      transition: all 0.12s ease;
+    }
+    .wf-btn-secondary:hover {
+      background: #f1f5f9;
+    }
+
+    /* Cross-hatched wireframe media placeholder (classic X box) */
+    .wf-placeholder-x {
+      position: relative;
+      background-color: #e2e8f0;
+      border: 2px solid #475569;
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    .wf-placeholder-x::before,
+    .wf-placeholder-x::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      pointer-events: none;
+    }
+    .wf-placeholder-x::before {
+      background: linear-gradient(to top left, transparent calc(50% - 1px), #94a3b8, transparent calc(50% + 1px));
+    }
+    .wf-placeholder-x::after {
+      background: linear-gradient(to top right, transparent calc(50% - 1px), #94a3b8, transparent calc(50% + 1px));
+    }
+
+    /* Mobile Device Frame (strictly low-fi) */
+    .wf-phone {
+      width: 360px;
+      min-width: 360px;
+      height: 720px;
+      background: #ffffff;
+      border: 3px solid #1e293b;
+      border-radius: 28px;
+      box-shadow: 6px 6px 0px #94a3b8;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .wf-input {
+      background: #f8fafc;
+      border: 1.5px solid #475569;
+      border-radius: 4px;
+      padding: 7px 10px;
+      font-size: 12px;
+      color: #334155;
+      width: 100%;
+    }
+
+    /* Custom Scrollbar for Phone & Storyboard */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #e2e8f0;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #94a3b8;
+      border-radius: 3px;
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <header class="bg-white border-b-2 border-slate-800 sticky top-0 z-30 px-4 py-3">
+    <div class="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+      
+      <!-- Left: Title & Wireframe Status Badge -->
+      <div class="flex items-center gap-3">
+        <div class="px-2.5 py-1 bg-slate-900 text-white mono text-xs font-bold tracking-wider rounded">
+          LOW-FI WIREFRAME
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">
+            F3 Nation Mobile — Onboarding Flow
+          </h1>
+          <p class="text-xs text-slate-500 mono">
+            Artifact v0.2 • Merged Map/Cal + "Commz" Chat &amp; Approval Gate
+          </p>
+        </div>
+      </div>
+
+      <!-- Center: User Journey Path Switcher -->
+      <div class="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-lg border border-slate-300">
+        <span class="text-xs mono font-semibold text-slate-600 px-2">USER PATH:</span>
+        <button id="pathFngBtn" onclick="setJourneyPath('fng')" class="px-3 py-1.5 text-xs font-semibold rounded transition bg-slate-900 text-white">
+          Path A: New Member ("FNG") (6 Screens)
+        </button>
+        <button id="pathPaxBtn" onclick="setJourneyPath('pax')" class="px-3 py-1.5 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200">
+          Path B: Existing PAX via SSO (4 Screens)
+        </button>
+      </div>
+
+      <!-- Right: View Mode Switcher -->
+      <div class="flex items-center gap-2">
+        <div class="inline-flex rounded-lg border-2 border-slate-800 bg-white overflow-hidden">
+          <button id="modeInteractiveBtn" onclick="setViewMode('interactive')" class="px-3 py-1.5 text-xs font-bold bg-slate-900 text-white">
+            Interactive Step-by-Step
+          </button>
+          <button id="modeBoardBtn" onclick="setViewMode('board')" class="px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100">
+            Process Board (All Screens)
+          </button>
+        </div>
+      </div>
+
+    </div>
+  </header>
+
+  <section class="bg-slate-200/80 border-b border-slate-300 px-4 py-2.5">
+    <div class="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div id="flowStepperContainer" class="flex items-center gap-1.5 overflow-x-auto py-1">
+        <!-- Dynamically populated flow step pills -->
+      </div>
+      <div class="flex items-center gap-3 text-xs mono shrink-0">
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleSltNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>SLT Notes</span>
+        </label>
+        <label class="flex items-center gap-1.5 cursor-pointer select-none text-slate-700">
+          <input type="checkbox" id="toggleDevNotes" checked onchange="renderAll()" class="accent-slate-900 rounded" />
+          <span>Dev / API Specs</span>
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6">
+
+    <!-- VIEW 1: INTERACTIVE STEP-BY-STEP WORKBENCH -->
+    <div id="interactiveView" class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      
+      <!-- Left/Center Column: Mobile Wireframe Device + Controls -->
+      <div class="lg:col-span-5 flex flex-col items-center">
+        
+        <!-- Screen Step Navigation Bar above phone -->
+        <div class="w-[360px] flex items-center justify-between mb-3">
+          <button id="prevScreenBtn" onclick="navigateStep(-1)" class="wf-btn-secondary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            ← Prev Screen
+          </button>
+          <span id="screenCounterBadge" class="mono text-xs font-bold text-slate-700 bg-white px-2.5 py-1 rounded border border-slate-400">
+            Screen 1 of 6
+          </span>
+          <button id="nextScreenBtn" onclick="navigateStep(1)" class="wf-btn-primary px-3 py-1.5 text-xs font-bold mono flex items-center gap-1 disabled:opacity-40">
+            Next Screen →
+          </button>
+        </div>
+
+        <!-- Low-Fi Mobile Phone Container -->
+        <div class="wf-phone">
+          <!-- Phone Status Bar -->
+          <div class="bg-slate-100 border-b-2 border-slate-800 px-4 py-2 flex items-center justify-between text-[11px] mono text-slate-600 shrink-0">
+            <span>05:25 AM</span>
+            <div class="w-16 h-2.5 bg-slate-300 rounded-full border border-slate-500"></div>
+            <span>5G [100%]</span>
+          </div>
+
+          <!-- Dynamic Screen Content Area -->
+          <div id="phoneScreenViewport" class="flex-1 overflow-y-auto p-4 flex flex-col justify-between bg-white">
+            <!-- Injected via JS -->
+          </div>
+
+          <!-- Locked Commz Gate Modal (Shown when tapping locked Commz tab) -->
+          <div id="commzLockModal" class="hidden absolute inset-0 bg-slate-900/50 z-20 flex items-center justify-center p-5">
+            <div class="wf-box p-4 bg-white w-full space-y-3 text-center">
+              <div class="mono text-xs font-bold bg-slate-900 text-white px-2 py-1 rounded inline-block">
+                🔒 COMMZ ACCESS LOCKED
+              </div>
+              <p class="text-xs text-slate-700 leading-relaxed">
+                For member privacy and security, Region <b>Commz (Chat)</b> is only available once you are signed in and approved by your local region.
+              </p>
+              <button onclick="toggleCommzLockModal(false)" class="w-full wf-btn-primary py-2 text-xs font-bold mono">
+                Got It
+              </button>
+            </div>
+          </div>
+
+          <!-- Bottom Persistent 5-Tab Bar (Shown dimmed/locked during onboarding or active on tour/completion) -->
+          <div id="phoneBottomNav" class="bg-slate-100 border-t-2 border-slate-800 px-2 py-2 grid grid-cols-5 gap-1 text-center shrink-0">
+            <!-- Injected via JS -->
+          </div>
+        </div>
+
+        <p class="text-[11px] mono text-slate-500 mt-2.5 text-center">
+          Tip: Click buttons inside the wireframe screen (or tap the locked 🔒 Commz tab) to test interactions.
+        </p>
+      </div>
+
+      <!-- Right Column: Stakeholder & Technical Alignment Panel -->
+      <div class="lg:col-span-7 flex flex-col gap-4">
+        
+        <!-- Screen Header Card -->
+        <div class="wf-box p-5">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3 mb-3">
+            <div>
+              <span id="inspectorScreenId" class="mono text-xs font-bold uppercase px-2 py-0.5 bg-slate-200 text-slate-800 rounded">
+                STEP 01
+              </span>
+              <h2 id="inspectorTitle" class="text-xl font-bold text-slate-900 mt-1">
+                Screen Title
+              </h2>
+            </div>
+            <span id="inspectorPersonaBadge" class="mono text-xs px-2.5 py-1 rounded border border-slate-400 bg-slate-50 font-semibold">
+              Persona: All Users
+            </span>
+          </div>
+          <p id="inspectorSummary" class="text-sm text-slate-700 leading-relaxed">
+            Screen description goes here.
+          </p>
+        </div>
+
+        <!-- SLT / Product Purpose Card -->
+        <div id="sltNotesCard" class="wf-box p-5 bg-amber-50/60">
+          <div class="flex items-center gap-2 mb-2.5">
+            <span class="px-2 py-0.5 bg-slate-800 text-white mono text-[11px] font-bold rounded">
+              FOR SLT / STAKEHOLDERS
+            </span>
+            <h3 class="text-sm font-bold text-slate-900">
+              User Value &amp; Operational Purpose
+            </h3>
+          </div>
+          <ul id="inspectorSltList" class="space-y-2 text-sm text-slate-800 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Technical / Developer Spec Card -->
+        <div id="devNotesCard" class="wf-box p-5 bg-slate-50">
+          <div class="flex items-center gap-2 mb-2.5">
+            <span class="px-2 py-0.5 bg-slate-700 text-white mono text-[11px] font-bold rounded">
+              FOR DEV TEAM / AGENCY RFP
+            </span>
+            <h3 class="text-sm font-bold text-slate-900">
+              F3 Ecosystem Touchpoints &amp; API Contracts
+            </h3>
+          </div>
+          <ul id="inspectorDevList" class="space-y-2 text-xs mono text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+        <!-- Discussion / Decision Questions for this Screen -->
+        <div class="wf-box-dashed p-4 bg-white">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs font-bold mono uppercase text-slate-700">
+              Open Design / Process Questions for This Step
+            </h3>
+            <span class="text-[11px] mono text-slate-500">To align on with SLT</span>
+          </div>
+          <ul id="inspectorQuestionsList" class="space-y-1.5 text-xs text-slate-700 list-disc list-inside">
+            <!-- Populated by JS -->
+          </ul>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- VIEW 2: FULL PROCESS BOARD (ALL SCREENS SIDE-BY-SIDE) -->
+    <div id="boardView" class="hidden">
+      <div class="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-4 wf-box">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">
+            End-to-End Onboarding Process Map (<span id="boardPathTitle">FNG Flow</span>)
+          </h2>
+          <p class="text-xs text-slate-600">
+            Scroll horizontally to review the complete sequence at a glance. Click any screen header to inspect it in Interactive Mode.
+          </p>
+        </div>
+        <div class="text-xs mono text-slate-500">
+          [Horizontal Wireframe Storyboard]
+        </div>
+      </div>
+
+      <div id="boardColumnsContainer" class="flex items-start gap-6 overflow-x-auto pb-6 pt-1">
+        <!-- Populated by JS with all screens in the active journey -->
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    // State Management
+    let currentPath = 'fng'; // 'fng' | 'pax'
+    let currentStepIndex = 0;
+    let currentViewMode = 'interactive'; // 'interactive' | 'board'
+    let mapCalPreviewMode = 'map'; // 'map' | 'calendar' toggle inside Step 4 wireframe
+
+    // Updated Bottom Navigation Tabs (5 Core Tabs: Merged Map/Cal + Added Commz)
+    const CORE_TABS = [
+      { id: 'home', label: 'Home' },
+      { id: 'map_cal', label: 'Map/Cal' },
+      { id: 'commz', label: 'Commz' },
+      { id: 'resources', label: 'Resources' },
+      { id: 'profile', label: 'Profile' }
+    ];
+
+    function toggleMapCalSubView(mode) {
+      mapCalPreviewMode = mode;
+      renderAll();
+    }
+
+    function toggleCommzLockModal(show) {
+      const modal = document.getElementById('commzLockModal');
+      if (modal) {
+        modal.classList.toggle('hidden', !show);
+      }
+    }
+
+    // Wireframe Flow Data: Path A (FNG) and Path B (Existing PAX)
+    const FLOW_DATA = {
+      fng: [
+        {
+          id: 'FNG-01',
+          shortLabel: '1. Welcome & Fork',
+          title: 'Welcome & User Type Fork',
+          persona: 'All Users (Entry Gate)',
+          activeTab: null,
+          commzLocked: true,
+          summary: 'First screen after download. Separates brand-new men ("FNGs") from existing F3 members ("PAX") and allows quick no-account workout browsing while keeping "Commz" (chat) locked behind sign-in and approval.',
+          sltNotes: [
+            'Lowers friction for an FNG while enforcing privacy: unauthenticated users can browse public workout locations, while tapping "Commz" displays a prompt explaining that chat requires sign-in and region approval.',
+            'Separates the FNG educational flow from seasoned PAX who already have an F3 Name and verified region membership.',
+            'Shows the 5-tab bar at the bottom: Home, Map/Cal (merged), Commz (with lock icon until verified), Resources, and Profile.'
+          ],
+          devNotes: [
+            'Auth Service: Connects to F3 Shared SSO (`auth.f3nation.com`).',
+            'Security Gate: Tapping `Commz` while unauthenticated or unapproved triggers the client-side gate modal; backend chat endpoints require `region_membership_status === "APPROVED"`.'
+          ],
+          questions: [
+            'Should FNGs create an account BEFORE or AFTER they browse the Map/Calendar for a local AO?',
+            'Try tapping the locked "Commz" icon in the bottom navigation bar to preview the gate message!'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-4">
+                <div class="text-center pt-2">
+                  <div class="w-16 h-16 mx-auto wf-placeholder-x flex items-center justify-center">
+                    <span class="bg-white px-1.5 py-0.5 text-[10px] mono font-bold border border-slate-700 z-10">[F3 LOGO]</span>
+                  </div>
+                  <h3 class="text-base font-bold mt-2 text-slate-900">F3 NATION</h3>
+                  <p class="text-xs text-slate-600">Fitness • Fellowship • Faith</p>
+                </div>
+
+                <div class="wf-box-dashed p-3 text-center">
+                  <p class="text-xs text-slate-700 leading-snug">
+                    "Free, peer-led outdoor workouts for men. Leave no man behind, but leave no man where you find him."
+                  </p>
+                </div>
+
+                <div class="space-y-2.5 pt-1">
+                  <div class="text-[11px] mono font-bold text-slate-500 uppercase">How are you joining us?</div>
+                  
+                  <!-- Path A Trigger -->
+                  <button onclick="navigateStep(1)" class="w-full wf-btn-primary p-3 text-left flex items-center justify-between">
+                    <div>
+                      <div class="text-xs font-bold">I'm New to F3 (FNG)</div>
+                      <div class="text-[11px] text-slate-300">Create an account &amp; find your first workout</div>
+                    </div>
+                    <span class="mono text-sm">→</span>
+                  </button>
+
+                  <!-- Path B Trigger -->
+                  <button onclick="setJourneyPath('pax', 1)" class="w-full wf-btn-secondary p-3 text-left flex items-center justify-between">
+                    <div>
+                      <div class="text-xs font-bold">I Already Post with F3</div>
+                      <div class="text-[11px] text-slate-500">Sign in with your F3 Nation account</div>
+                    </div>
+                    <span class="mono text-sm">→</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="border-t border-dashed border-slate-300 pt-3 text-center">
+                <button onclick="goToStep(3)" class="text-[11px] mono underline text-slate-600 hover:text-slate-900">
+                  [Skip for now: Just show workouts near me →]
+                </button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'FNG-02',
+          shortLabel: '2. Account & Safety',
+          title: 'FNG Account & Emergency Info',
+          persona: 'New Member (FNG)',
+          activeTab: null,
+          commzLocked: true,
+          summary: 'Collects essential account info ("Hospital Name", email, phone) and emergency contact info before showing the FNG intro video.',
+          sltNotes: [
+            'Keeps initial account creation clean and focused on basic identity and safety information.',
+            'Captures Emergency Contact upfront so site leaders (Qs) have safety info on file.'
+          ],
+          devNotes: [
+            'POST to `Auth SSO` + create initial PAX record in `F3 Me` (`me.f3nation.com`).',
+            'Sets `is_fng: true`, `f3_name: null`, and `commz_access: "PENDING_APPROVAL"` until verified by a Region Admin/Q or named in a Backblast.'
+          ],
+          questions: [
+            'How should self-signup approval work in practice when the user requests to join a region or taps Commz? (Region Admin approval vs. automatic approval once logged in a Backblast?)'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-3">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <span class="mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded font-bold">STEP 1 OF 4</span>
+                  <span class="mono text-[10px] text-slate-500">FNG Account Setup</span>
+                </div>
+
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">Your Contact &amp; Safety Info</h3>
+                </div>
+
+                <div class="space-y-2.5">
+                  <div>
+                    <label class="block text-[10px] mono font-bold text-slate-700 mb-0.5">FIRST &amp; LAST NAME ("HOSPITAL NAME") *</label>
+                    <input type="text" class="wf-input" value="John Miller" readonly />
+                  </div>
+                  <div class="grid grid-cols-2 gap-2">
+                    <div>
+                      <label class="block text-[10px] mono font-bold text-slate-700 mb-0.5">EMAIL *</label>
+                      <input type="text" class="wf-input" value="john@email.com" readonly />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] mono font-bold text-slate-700 mb-0.5">MOBILE PHONE</label>
+                      <input type="text" class="wf-input" value="(555) 234-5678" readonly />
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Emergency Contact Wireframe Block -->
+                <div class="wf-box p-2.5 bg-slate-50 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold text-slate-800">EMERGENCY CONTACT (SAFETY)</span>
+                  </div>
+                  <input type="text" class="wf-input bg-white" value="Sarah Miller (Spouse) • (555) 987-6543" readonly />
+                </div>
+
+                <!-- F3 Name Explainer Box -->
+                <div class="wf-box-dashed p-2.5 text-[11px] text-slate-700">
+                  <span class="font-bold">What about my F3 Name?</span> You don't pick one now—the PAX will give you your F3 Name at the end of your first workout!
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <button onclick="navigateStep(1)" class="w-full wf-btn-primary py-2.5 text-xs font-bold">
+                  Create Account &amp; Watch Intro →
+                </button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'FNG-03',
+          shortLabel: '3. Video & Lingo',
+          title: 'Intro Video & Essential F3 Lingo',
+          persona: 'New Member (FNG)',
+          activeTab: null,
+          commzLocked: true,
+          summary: 'Presents a short welcome video explaining what happens at an F3 workout, alongside a quick-reference "About F3 & Common Lingo" card pulled from The Codex (including Mumblechatter / 1st F).',
+          sltNotes: [
+            'Directly fulfills the user story: "...he is presented with an intro video to F3... along with a brief history of F3 and some of the most common lingo."',
+            'Introduces terms he will see in the app and Commz channels (`1st F`, `Mumblechatter`, `AO`, `Q`, `HC`).'
+          ],
+          devNotes: [
+            'Video Asset: Hosted stream / CDN embed with caption support.',
+            'Lingo Data: Pulls curated FNG starter terms from `The Codex` API (`codex.f3nation.com`).'
+          ],
+          questions: [
+            'Should the intro video auto-play (muted with captions) or require a tap?',
+            'Are these the right starter lingo terms to prep an FNG for the workout and Commz channels?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-3">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <span class="mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded font-bold">STEP 2 OF 4</span>
+                  <button onclick="navigateStep(1)" class="mono text-[10px] underline text-slate-600">Skip Intro →</button>
+                </div>
+
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">What to Expect at Your First Workout</h3>
+                  <p class="text-[11px] text-slate-600">Watch a quick 90-second overview from F3 Nation.</p>
+                </div>
+
+                <!-- Wireframe Video Player Box -->
+                <div class="wf-placeholder-x h-28 flex flex-col items-center justify-center p-3">
+                  <div class="bg-white border-2 border-slate-800 px-3 py-1.5 rounded shadow-sm z-10 flex items-center gap-1.5">
+                    <span class="text-xs font-bold">▶ [VIDEO: WELCOME TO F3 (1:30)]</span>
+                  </div>
+                </div>
+
+                <!-- Lingo Primer Card (From The Codex) -->
+                <div class="wf-box p-2.5 space-y-1">
+                  <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                    <span class="text-[10px] mono font-bold text-slate-800">KEY TERMS TO KNOW (THE CODEX)</span>
+                    <span class="text-[9px] mono text-slate-500">codex.f3nation.com</span>
+                  </div>
+                  <div class="text-[11px] space-y-1 text-slate-700">
+                    <div><span class="font-bold mono">FNG / PAX:</span> Friendly New Guy (you!) / The members.</div>
+                    <div><span class="font-bold mono">AO &amp; The Q:</span> Workout location &amp; the man leading it.</div>
+                    <div><span class="font-bold mono">HC:</span> "Hard Commit" — RSVPing to an upcoming workout.</div>
+                    <div><span class="font-bold mono">1st F / 2nd F / 3rd F:</span> Fitness, Fellowship &amp; Faith.</div>
+                    <div><span class="font-bold mono">Mumblechatter:</span> Banter during workouts &amp; in Commz chat.</div>
+                  </div>
+                </div>
+
+                <div class="wf-box-dashed p-2 text-[11px] text-slate-600">
+                  <span class="font-bold">What to bring:</span> Outdoor workout clothes, running shoes, work gloves, and water. All fitness levels welcome.
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <button onclick="navigateStep(1)" class="w-full wf-btn-primary py-2.5 text-xs font-bold">
+                  Next: Find Workouts (Map / Calendar) →
+                </button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'FNG-04',
+          shortLabel: '4. Map / Calendar',
+          title: 'Merged Map / Calendar Discovery & Region Request',
+          persona: 'New Member (FNG)',
+          activeTab: 'map_cal',
+          commzLocked: true,
+          summary: 'Introduces the combined "Map / Calendar" tab with a top toggle. Defaults to Map View for FNGs (who need geographic context), while allowing a 1-tap switch to Calendar View. Selecting a local Region also submits their request for Region Commz approval.',
+          sltNotes: [
+            'Validates the merged navigation concept: keeps the bottom bar at 5 tabs by combining Map and Calendar behind a clean top segmented toggle.',
+            'Newer members default to Map View to see where AOs physically are; seasoned members can default to Calendar View to quickly scan the week\'s Q-sheet and tap HC.',
+            'Joining a Region here triggers the approval request to local Region Admins for Commz access.'
+          ],
+          devNotes: [
+            'Tab 2 (`Map/Cal`) persists the user\'s last-used view (`map` vs `calendar`), defaulting to `map` when `is_fng === true`.',
+            'Submitting `Join Region` creates a `region_membership_request` record for local Region Admins / Welcomers to approve.'
+          ],
+          questions: [
+            'Try clicking the [Map View] and [Calendar View] toggle inside the wireframe screen to test how both views share Tab 2!',
+            'Should requesting to join a Region notify a specific "FNG Welcomer" role in that region?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                  <span class="mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded font-bold">STEP 3 OF 4 • MAP/CAL TAB</span>
+                  <span class="mono text-[10px] text-slate-600">📍 28202</span>
+                </div>
+
+                <!-- Merged Map / Calendar Segmented Toggle -->
+                <div class="bg-slate-200 p-1 rounded-md grid grid-cols-2 gap-1 border border-slate-400">
+                  <button onclick="toggleMapCalSubView('map')" class="py-1 text-[10px] mono font-bold rounded ${mapCalPreviewMode === 'map' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}">
+                    🗺️ MAP VIEW (FNG Default)
+                  </button>
+                  <button onclick="toggleMapCalSubView('calendar')" class="py-1 text-[10px] mono font-bold rounded ${mapCalPreviewMode === 'calendar' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-700 hover:bg-slate-100'}">
+                    📅 CALENDAR VIEW
+                  </button>
+                </div>
+
+                ${mapCalPreviewMode === 'map' ? `
+                  <!-- MAP SUB-VIEW -->
+                  <div class="wf-placeholder-x h-32 relative flex items-center justify-center">
+                    <div class="absolute top-1.5 left-1.5 bg-white/90 border border-slate-700 px-1.5 py-0.5 rounded text-[9px] mono">
+                      [INTERACTIVE AO MAP]
+                    </div>
+                    <div class="z-10 flex gap-2 items-center">
+                      <div class="bg-slate-900 text-white px-2 py-1 rounded text-[10px] mono font-bold shadow">
+                        📍 The Foundry (0.8m)
+                      </div>
+                      <div class="bg-white border-2 border-slate-800 px-2 py-1 rounded text-[10px] mono font-bold shadow">
+                        📍 Rebel Base (1.4m)
+                      </div>
+                    </div>
+                  </div>
+                ` : `
+                  <!-- CALENDAR SUB-VIEW -->
+                  <div class="wf-box p-2 bg-slate-50 space-y-1.5 h-32 overflow-y-auto">
+                    <div class="flex justify-between text-[9px] mono font-bold text-slate-500 border-b border-slate-200 pb-1">
+                      <span>MON 26</span><span class="bg-slate-900 text-white px-1 rounded">TUE 27</span><span>WED 28</span><span>THU 29</span><span>FRI 30</span>
+                    </div>
+                    <div class="wf-box p-1.5 flex items-center justify-between text-[10px]">
+                      <div><b>05:30</b> The Foundry (Bootcamp) • Q: Ironhorse</div>
+                      <span class="mono font-bold border border-slate-700 px-1 rounded">[HC: 9]</span>
+                    </div>
+                    <div class="wf-box p-1.5 flex items-center justify-between text-[10px]">
+                      <div><b>05:30</b> Rebel Base (Running) • Q: Sparky</div>
+                      <span class="mono font-bold border border-slate-700 px-1 rounded">[HC: 6]</span>
+                    </div>
+                  </div>
+                `}
+
+                <!-- Detected Local Region Card -->
+                <div class="wf-box p-2 bg-slate-50 space-y-1">
+                  <div class="flex items-center justify-between">
+                    <div>
+                      <span class="text-[9px] mono uppercase bg-slate-200 px-1 rounded font-bold">Detected Local Region</span>
+                      <h4 class="text-xs font-bold text-slate-900">F3 Metro Charlotte</h4>
+                    </div>
+                    <span class="text-[9px] mono bg-amber-100 border border-amber-500 px-1.5 py-0.5 rounded font-bold">
+                      Approval Req. for Commz
+                    </span>
+                  </div>
+                  <p class="text-[10px] text-slate-600">
+                    18 Active AOs • Selecting region requests access to F3 Metro Commz channels.
+                  </p>
+                </div>
+
+                <!-- Nearest AO Selection Card -->
+                <div class="wf-box p-2 flex items-center justify-between">
+                  <div>
+                    <div class="text-xs font-bold">Selected AO: The Foundry</div>
+                    <div class="text-[10px] text-slate-600">Tomorrow @ 05:30 AM • Bootcamp</div>
+                  </div>
+                  <span class="text-[10px] mono bg-slate-900 text-white px-2 py-1 rounded font-bold">[+ HC as FNG]</span>
+                </div>
+              </div>
+
+              <div class="pt-1.5">
+                <button onclick="navigateStep(1)" class="w-full wf-btn-primary py-2.5 text-xs font-bold">
+                  Request "F3 Metro" Access &amp; Next →
+                </button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'FNG-05',
+          shortLabel: '5. Tour, Commz & Alerts',
+          title: '5-Tab Tour, Commz Approval Status & Notifications',
+          persona: 'New Member (FNG)',
+          activeTab: 'commz',
+          commzLocked: true,
+          summary: 'Walks the FNG through the 5 bottom tabs—explicitly distinguishing Home (Announcements) from Commz (Subscribed Channels, Event Threads, DMs)—and lets him configure workout & chat notification options.',
+          sltNotes: [
+            'Clearly separates "Home" (top-down region announcements & special events) from "Commz" (subscribed channels, event threads, and DMs).',
+            'Includes granular Subscribed Channel notification options: subscribing to @channel mentions vs. subscribing to all messages (default off).'
+          ],
+          devNotes: [
+            'Registers push notification preferences (`commz_dms`, `commz_event_threads`, `commz_channels_at_channel`, `commz_channels_all_messages: false`, `home_announcements`).',
+            'Displays `commz_access: "PENDING_APPROVAL"` state banner.'
+          ],
+          questions: [
+            'While an FNG is "Pending Approval" for full Commz, should he be allowed to read/post in the single Preblast event thread for the workout he HC\'d to?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                  <span class="mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded font-bold">STEP 4 OF 4 • TOUR &amp; ALERTS</span>
+                  <span class="mono text-[10px] text-slate-500">5 Core Tabs</span>
+                </div>
+
+                <!-- 5-Tab Architecture Summary (Highlighting Home vs Commz) -->
+                <div class="space-y-1 text-[10px]">
+                  <div class="wf-box p-1.5 flex items-center justify-between">
+                    <span><b>1. HOME:</b> Official Region Announcements &amp; Events</span>
+                    <span class="mono text-[9px] text-slate-500">Top-Down</span>
+                  </div>
+                  <div class="wf-box p-1.5 flex items-center justify-between">
+                    <span><b>2. MAP/CAL:</b> Toggle Map &amp; Calendar to HC or Q</span>
+                    <span class="mono text-[9px] text-slate-500">Workouts</span>
+                  </div>
+                  <div class="wf-box p-1.5 border-slate-900 bg-slate-50 space-y-0.5">
+                    <div class="flex items-center justify-between">
+                      <span><b>3. COMMZ (Chat):</b> Region &amp; AO Communications</span>
+                      <span class="mono text-[9px] bg-amber-100 border border-amber-500 px-1 rounded font-bold">🔒 Pending Approval</span>
+                    </div>
+                    <div class="text-[9px] text-slate-600">
+                      • Subscribed Channels (<i>#1st-f, #mumblechatter, AOs</i>)<br/>
+                      • Preblast/Backblast Event Threads &amp; Direct Messages
+                    </div>
+                  </div>
+                  <div class="wf-box p-1.5 flex items-center justify-between">
+                    <span><b>4. RESOURCES &amp; 5. PROFILE:</b> Codex, Q-Source &amp; Stats</span>
+                  </div>
+                </div>
+
+                <!-- Notification Preferences (Including Chat / Commz) -->
+                <div class="wf-box p-2 bg-slate-50 space-y-1.5">
+                  <div class="text-[10px] mono font-bold uppercase text-slate-800 border-b border-slate-200 pb-1">
+                    Notification Preferences (Commz &amp; Workouts)
+                  </div>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Direct Messages &amp; @Mentions</b> (Commz)</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Preblast / Backblast Threads</b> (Workouts I HC)</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Subscribed Channels:</b> <code>@channel</code> messages</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Subscribed Channels:</b> All messages (Default Off)</span>
+                    <input type="checkbox" disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Region Announcements</b> (Home Tab)</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                </div>
+              </div>
+
+              <div class="pt-1.5">
+                <button onclick="navigateStep(1)" class="w-full wf-btn-primary py-2.5 text-xs font-bold">
+                  Finish Setup (See Post-Workout State) →
+                </button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'FNG-06',
+          shortLabel: '6. Named & Commz Unlocked',
+          title: 'Post-Workout Loop: F3 Name & Commz Unlocked',
+          persona: 'New Member (FNG → Verified PAX)',
+          activeTab: 'profile',
+          commzLocked: false,
+          summary: 'After attending his first workout (or being approved by a local leader), the FNG enters/confirms his new F3 Name on his Profile and unlocks full access to Region Commz channels and DMs.',
+          sltNotes: [
+            'Closes both the FNG naming story AND the self-signup security loop: once verified at a workout (or by a Region Admin), the lock on Commz disappears.',
+            'Automatically places him into his Region\'s core channels (#1st-f, #mumblechatter) and his Home AO channel (#ao-the-foundry).'
+          ],
+          devNotes: [
+            'Updates `f3_name` in `F3 Me` + `PAX Vault` and flips `commz_access` from `PENDING_APPROVAL` to `APPROVED`.',
+            'Auto-joins user to default Region & Home AO rooms in the chat server and syncs with Slack if the region runs in hybrid mode.'
+          ],
+          questions: [
+            'Should getting tagged as an FNG in a Backblast by the Q automatically approve the user for Region Commz without waiting on a Region Admin?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                  <span class="mono text-[10px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">POST-BEATDOWN STATE</span>
+                  <span class="mono text-[10px] text-slate-700 font-bold">✓ Region Verified</span>
+                </div>
+
+                <!-- FNG Naming Card -->
+                <div class="wf-box p-2.5 bg-slate-100 border-2 border-slate-900 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold uppercase bg-white px-1.5 py-0.5 rounded border border-slate-600">
+                      🎉 1st Workout Complete!
+                    </span>
+                    <span class="text-[9px] mono text-slate-600">AO: The Foundry</span>
+                  </div>
+                  <h4 class="text-xs font-bold text-slate-900">Claim Your Official F3 Name</h4>
+                  <div class="grid grid-cols-2 gap-1.5">
+                    <div>
+                      <label class="block text-[9px] mono font-bold text-slate-700">YOUR NEW F3 NAME</label>
+                      <input type="text" class="wf-input bg-white font-bold" value="Kickstand" readonly />
+                    </div>
+                    <div>
+                      <label class="block text-[9px] mono font-bold text-slate-700">NAMING AO</label>
+                      <input type="text" class="wf-input bg-white" value="The Foundry" readonly />
+                    </div>
+                  </div>
+                  <button class="w-full wf-btn-primary py-1.5 text-xs font-bold">
+                    Save F3 Name &amp; Unlock Commz
+                  </button>
+                </div>
+
+                <!-- Newly Unlocked Commz Channels Preview -->
+                <div class="wf-box p-2.5 space-y-1.5">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] mono font-bold text-slate-900">💬 COMMZ NOW UNLOCKED (F3 METRO)</span>
+                    <span class="text-[9px] mono bg-slate-200 px-1 rounded">Auto-Joined</span>
+                  </div>
+                  <div class="text-[10px] text-slate-700 space-y-1">
+                    <div class="flex justify-between"><span><b># 1st-f</b> (Fitness &amp; Q discussion)</span><span class="mono text-slate-500">Channel</span></div>
+                    <div class="flex justify-between"><span><b># mumblechatter</b> (Region banter)</span><span class="mono text-slate-500">Channel</span></div>
+                    <div class="flex justify-between"><span><b># ao-the-foundry</b> (Location group)</span><span class="mono text-slate-500">AO Room</span></div>
+                    <div class="flex justify-between"><span><b>💬 Today's Backblast Thread</b></span><span class="mono text-slate-500">Event Chat</span></div>
+                    <div class="flex justify-between"><span><b>✉️ Direct Messages (PAX-to-PAX)</b></span><span class="mono text-slate-500">1:1 / Group</span></div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-1.5">
+                <button onclick="goToStep(0)" class="w-full wf-btn-secondary py-2 text-xs font-bold mono">
+                  ↺ Restart FNG Onboarding Flow
+                </button>
+              </div>
+            </div>
+          `
+        }
+      ],
+
+      // PATH B: EXISTING PAX FLOW
+      pax: [
+        {
+          id: 'PAX-01',
+          shortLabel: '1. Welcome & Fork',
+          title: 'Welcome & User Type Fork',
+          persona: 'Existing PAX',
+          activeTab: null,
+          commzLocked: true,
+          summary: 'Shared entry screen. Existing members tap "I Already Post with F3" to authenticate via F3 SSO and unlock their Region Commz and Calendar.',
+          sltNotes: [
+            'Ensures veterans and seasoned PAX aren\'t forced through FNG education, while still enforcing sign-in before accessing Commz.'
+          ],
+          devNotes: [
+            'Same entry component as FNG-01; routes to OAuth / F3 SSO login screen.'
+          ],
+          questions: [
+            'Should we support "Sign in with Slack" as a one-tap option since 300+ regions currently use Slack?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-4">
+                <div class="text-center pt-2">
+                  <div class="w-16 h-16 mx-auto wf-placeholder-x flex items-center justify-center">
+                    <span class="bg-white px-1.5 py-0.5 text-[10px] mono font-bold border border-slate-700 z-10">[F3 LOGO]</span>
+                  </div>
+                  <h3 class="text-base font-bold mt-2 text-slate-900">F3 NATION</h3>
+                  <p class="text-xs text-slate-600">Fitness • Fellowship • Faith</p>
+                </div>
+
+                <div class="space-y-2.5 pt-2">
+                  <div class="text-[11px] mono font-bold text-slate-500 uppercase">Select Onboarding Path:</div>
+                  
+                  <button onclick="setJourneyPath('fng', 1)" class="w-full wf-btn-secondary p-3 text-left flex items-center justify-between">
+                    <div>
+                      <div class="text-xs font-bold">I'm New to F3 (FNG)</div>
+                      <div class="text-[11px] text-slate-500">Create account, find an AO &amp; request region access</div>
+                    </div>
+                    <span class="mono text-sm">→</span>
+                  </button>
+
+                  <!-- Highlighted Active Path B -->
+                  <button onclick="navigateStep(1)" class="w-full wf-btn-primary p-3 text-left flex items-center justify-between">
+                    <div>
+                      <div class="text-xs font-bold">I Already Post with F3 (PAX)</div>
+                      <div class="text-[11px] text-slate-300">Sign in with F3 SSO to unlock Region Commz</div>
+                    </div>
+                    <span class="mono text-sm">→</span>
+                  </button>
+                </div>
+              </div>
+              <div class="text-center text-[10px] mono text-slate-500 border-t border-dashed border-slate-300 pt-2">
+                Existing PAX Flow Selected
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'PAX-02',
+          shortLabel: '2. F3 SSO Sign-In',
+          title: 'F3 Nation Centralized SSO Sign-In',
+          persona: 'Existing PAX',
+          activeTab: null,
+          commzLocked: true,
+          summary: 'Authenticates the member directly via F3 Auth SSO so their historical attendance, profile, and region membership sync automatically.',
+          sltNotes: [
+            'Uses F3\'s centralized SSO authentication exclusively (no third-party Slack, Google, or Apple login dependencies).',
+            'PAX who are already verified in PAX Vault / F3 Me are automatically approved for their Region\'s Commz without manual admin bottlenecks.'
+          ],
+          devNotes: [
+            'Uses `Auth` (`auth.f3nation.com` — Shared SSO authentication powering F3 Nation apps).',
+            'Queries `api.f3nation.com` by verified email to resolve existing `pax_id` and region memberships.'
+          ],
+          questions: [
+            'Should F3 SSO support passwordless magic-link / one-time passcode via email in addition to password sign-in?',
+            'If an existing user signs up with an email NOT found in PAX Vault/F3 Me, should they be routed into the Region Admin approval queue before seeing Commz?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-3.5">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-2">
+                  <span class="mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded font-bold">PAX STEP 1 OF 3</span>
+                  <span class="mono text-[10px] text-slate-500">F3 Auth SSO</span>
+                </div>
+
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">Sign In to F3 Nation</h3>
+                  <p class="text-[11px] text-slate-600">Sign in with your F3 Nation SSO account to sync your profile and region.</p>
+                </div>
+
+                <div class="wf-box p-3.5 space-y-3 bg-slate-50">
+                  <div>
+                    <label class="block text-[10px] mono font-bold text-slate-700 mb-1">EMAIL ADDRESS</label>
+                    <input type="text" class="wf-input bg-white" value="crash@f3metro.com" readonly />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] mono font-bold text-slate-700 mb-1">PASSWORD / SSO CODE</label>
+                    <input type="password" class="wf-input bg-white" value="••••••••••••" readonly />
+                  </div>
+                  <button onclick="navigateStep(1)" class="w-full wf-btn-primary py-2.5 text-xs font-bold">
+                    Sign In with F3 SSO →
+                  </button>
+                </div>
+              </div>
+
+              <div class="wf-box-dashed p-2.5 text-[10px] text-slate-600">
+                <span class="font-bold mono">Security Note:</span> Existing PAX matched via F3 Me / PAX Vault automatically pass Region verification; unrecognized self-signups require Region Admin approval.
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'PAX-03',
+          shortLabel: '3. Verify Profile & Region',
+          title: 'Confirm Linked PAX Profile & Home Region',
+          persona: 'Existing PAX',
+          activeTab: null,
+          commzLocked: false,
+          summary: 'Shows the member their synced F3 Me / PAX Vault profile, confirms their Home Region selection, displays their Subscribed Commz Channels, and sets their default Map/Cal view.',
+          sltNotes: [
+            'Focuses the region box cleanly on selecting/confirming their Home Region.',
+            'Shows their "Subscribed Commz Channels" (combining region-wide channels like #1st-f and #mumblechatter with their AO channels).'
+          ],
+          devNotes: [
+            'GET `/v1/pax/me` pulling merged profile from `F3 Me` + summary metrics from `PAX Vault`.',
+            'Sets `map_cal_default_view: "calendar"` for seasoned PAX.'
+          ],
+          questions: [
+            'If a PAX travels ("Downrange"), can they temporarily browse or join another region\'s public channels, or just use Map/Cal to HC to workouts there?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1.5">
+                  <span class="mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded font-bold">PAX STEP 2 OF 3</span>
+                  <span class="mono text-[10px] bg-slate-900 text-white px-1.5 py-0.5 rounded font-bold">✓ Profile Linked</span>
+                </div>
+
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">Welcome Back, Crash!</h3>
+                  <p class="text-[11px] text-slate-600">Synced from F3 Me &amp; PAX Vault.</p>
+                </div>
+
+                <!-- Synced PAX Card -->
+                <div class="wf-box p-2.5 bg-slate-50 space-y-1.5">
+                  <div class="flex items-center gap-3">
+                    <div class="w-11 h-11 wf-placeholder-x rounded-full shrink-0 flex items-center justify-center">
+                      <span class="text-[8px] mono bg-white px-1 z-10">AVATAR</span>
+                    </div>
+                    <div>
+                      <div class="text-xs font-bold text-slate-900">F3 Name: Crash</div>
+                      <div class="text-[10px] mono text-slate-500">PAX Vault: 142 Posts • 19 Qs</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Region & Subscribed Channels -->
+                <div class="space-y-2">
+                  <div>
+                    <label class="block text-[10px] mono font-bold text-slate-700 mb-0.5">HOME REGION</label>
+                    <input type="text" class="wf-input" value="F3 Metro Charlotte ▾" readonly />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] mono font-bold text-slate-700 mb-0.5">SUBSCRIBED COMMZ CHANNELS</label>
+                    <input type="text" class="wf-input" value="#1st-f, #mumblechatter, #ao-the-foundry, #ao-rebel-base" readonly />
+                  </div>
+                  <div>
+                    <label class="block text-[10px] mono font-bold text-slate-700 mb-0.5">DEFAULT MAP/CAL VIEW</label>
+                    <input type="text" class="wf-input" value="📅 Calendar View (Seasoned PAX Default)" readonly />
+                  </div>
+                </div>
+              </div>
+
+              <div class="pt-2">
+                <button onclick="navigateStep(1)" class="w-full wf-btn-primary py-2.5 text-xs font-bold">
+                  Configure Commz &amp; Notifications →
+                </button>
+              </div>
+            </div>
+          `
+        },
+        {
+          id: 'PAX-04',
+          shortLabel: '4. Commz & Notifications',
+          title: 'Commz (Chat) & Alert Preferences',
+          persona: 'Existing PAX',
+          activeTab: 'commz',
+          commzLocked: false,
+          summary: 'Lets the PAX configure notification preferences for Subscribed Channels (@channel messages vs. all messages, which defaults to off), Event Threads, and Direct Messages, kept distinct from Home Announcements.',
+          sltNotes: [
+            'Simplifies channel alert controls to "Subscribed channels" with separate toggles for @channel messages (default on) and All messages (default off).',
+            'Keeps noisy chat notifications separate from official Home Announcements and Q Reminders.'
+          ],
+          devNotes: [
+            'Subscribes device push token to selected Matrix/Commz notification rules (`dms_mentions: true`, `event_threads: true`, `subscribed_channels_at_channel: true`, `subscribed_channels_all: false`).',
+            'Supports bidirectional bridge via `SyncBot` / `Slack Bot` for regions running in hybrid mode.'
+          ],
+          questions: [
+            'Should users be able to override the "All messages" setting on a per-channel basis later inside the Commz tab?'
+          ],
+          renderHTML: () => `
+            <div class="flex flex-col h-full justify-between">
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between border-b border-slate-200 pb-1">
+                  <span class="mono text-[10px] bg-slate-200 px-1.5 py-0.5 rounded font-bold">PAX STEP 3 OF 3</span>
+                  <span class="mono text-[10px] text-slate-500">Commz &amp; Alerts</span>
+                </div>
+
+                <div>
+                  <h3 class="text-sm font-bold text-slate-900">Your Commz &amp; Alert Preferences</h3>
+                  <p class="text-[10px] text-slate-600">Customize notifications for Chat, Workouts &amp; Home Announcements:</p>
+                </div>
+
+                <!-- Commz (Chat) Notification Controls -->
+                <div class="wf-box p-2 bg-slate-50 space-y-1.5">
+                  <div class="text-[10px] mono font-bold text-slate-900 border-b border-slate-200 pb-1">
+                    1. COMMZ (CHAT) NOTIFICATIONS
+                  </div>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Direct Messages (1:1 &amp; Group) &amp; @Mentions</b></span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Event Threads:</b> Preblasts &amp; Backblasts I HC/Q</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Subscribed Channels:</b> <code>@channel</code> messages</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Subscribed Channels:</b> All messages (Default Off)</span>
+                    <input type="checkbox" disabled />
+                  </label>
+                </div>
+
+                <!-- Operations & Home Announcements Controls -->
+                <div class="wf-box p-2 space-y-1.5">
+                  <div class="text-[10px] mono font-bold text-slate-900 border-b border-slate-200 pb-1">
+                    2. HOME &amp; WORKOUT ALERTS (SEPARATE FROM CHAT)
+                  </div>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Home Tab:</b> Official Region Announcements</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                  <label class="flex items-center justify-between text-[10px]">
+                    <span><b>Map/Cal Tab:</b> 48h Reminder Before I Q (+ Q-Tips)</span>
+                    <input type="checkbox" checked disabled />
+                  </label>
+                </div>
+              </div>
+
+              <div class="pt-1.5">
+                <button onclick="goToStep(0)" class="w-full wf-btn-primary py-2.5 text-xs font-bold">
+                  Enter App (Go to Region Home) →
+                </button>
+              </div>
+            </div>
+          `
+        }
+      ]
+    };
+
+    function setJourneyPath(path, stepIdx = 0) {
+      currentPath = path;
+      currentStepIndex = stepIdx;
+
+      // Update Top Buttons
+      const fngBtn = document.getElementById('pathFngBtn');
+      const paxBtn = document.getElementById('pathPaxBtn');
+
+      if (path === 'fng') {
+        fngBtn.className = 'px-3 py-1.5 text-xs font-semibold rounded transition bg-slate-900 text-white';
+        paxBtn.className = 'px-3 py-1.5 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200';
+      } else {
+        paxBtn.className = 'px-3 py-1.5 text-xs font-semibold rounded transition bg-slate-900 text-white';
+        fngBtn.className = 'px-3 py-1.5 text-xs font-semibold rounded transition text-slate-700 hover:bg-slate-200';
+      }
+
+      renderAll();
+    }
+
+    function setViewMode(mode) {
+      currentViewMode = mode;
+      const interactiveView = document.getElementById('interactiveView');
+      const boardView = document.getElementById('boardView');
+      const btnInteractive = document.getElementById('modeInteractiveBtn');
+      const btnBoard = document.getElementById('modeBoardBtn');
+
+      if (mode === 'interactive') {
+        interactiveView.classList.remove('hidden');
+        boardView.classList.add('hidden');
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      } else {
+        interactiveView.classList.add('hidden');
+        boardView.classList.remove('hidden');
+        btnBoard.className = 'px-3 py-1.5 text-xs font-bold bg-slate-900 text-white';
+        btnInteractive.className = 'px-3 py-1.5 text-xs font-bold text-slate-800 hover:bg-slate-100';
+      }
+
+      renderAll();
+    }
+
+    function navigateStep(delta) {
+      const screens = FLOW_DATA[currentPath];
+      const nextIdx = currentStepIndex + delta;
+      if (nextIdx >= 0 && nextIdx < screens.length) {
+        currentStepIndex = nextIdx;
+        renderAll();
+      }
+    }
+
+    function goToStep(index) {
+      const screens = FLOW_DATA[currentPath];
+      if (index >= 0 && index < screens.length) {
+        currentStepIndex = index;
+        if (currentViewMode === 'board') {
+          setViewMode('interactive');
+        } else {
+          renderAll();
+        }
+      }
+    }
+
+    function renderBottomNavHTML(activeTabId, commzLocked = false) {
+      return CORE_TABS.map(tab => {
+        const isActive = activeTabId === tab.id;
+        const showLock = tab.id === 'commz' && commzLocked;
+        const clickHandler = showLock ? 'onclick="toggleCommzLockModal(true)" title="Tap to preview locked Commz prompt"' : '';
+        return `
+          <div ${clickHandler} class="p-1 rounded ${showLock ? 'cursor-pointer hover:bg-slate-200' : ''} ${isActive ? 'bg-slate-900 text-white font-bold' : 'text-slate-500 opacity-60'}">
+            <div class="w-3.5 h-3.5 mx-auto mb-0.5 border ${isActive ? 'border-white bg-slate-700' : 'border-slate-400'} rounded-sm flex items-center justify-center text-[7px]">
+              ${showLock ? '🔒' : ''}
+            </div>
+            <div class="text-[9px] mono leading-none">${tab.label}</div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderFlowStepper() {
+      const screens = FLOW_DATA[currentPath];
+      const container = document.getElementById('flowStepperContainer');
+      container.innerHTML = screens.map((scr, idx) => {
+        const isCurrent = idx === currentStepIndex && currentViewMode === 'interactive';
+        return `
+          <button onclick="goToStep(${idx})" class="px-2.5 py-1 rounded text-xs mono whitespace-nowrap transition border ${
+            isCurrent
+              ? 'bg-slate-900 text-white border-slate-900 font-bold shadow-sm'
+              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+          }">
+            ${scr.shortLabel}
+          </button>
+          ${idx < screens.length - 1 ? '<span class="text-slate-400 mono text-xs">→</span>' : ''}
+        `;
+      }).join('');
+    }
+
+    function renderInteractiveView() {
+      const screens = FLOW_DATA[currentPath];
+      const screen = screens[currentStepIndex];
+
+      // Phone Viewport & Nav
+      document.getElementById('phoneScreenViewport').innerHTML = screen.renderHTML();
+      document.getElementById('phoneBottomNav').innerHTML = renderBottomNavHTML(screen.activeTab, screen.commzLocked);
+
+      // Prev / Next controls
+      document.getElementById('screenCounterBadge').textContent = `Screen ${currentStepIndex + 1} of ${screens.length}`;
+      document.getElementById('prevScreenBtn').disabled = currentStepIndex === 0;
+      document.getElementById('nextScreenBtn').disabled = currentStepIndex === screens.length - 1;
+
+      // Right-hand Inspector
+      document.getElementById('inspectorScreenId').textContent = `${screen.id} • STEP ${currentStepIndex + 1} OF ${screens.length}`;
+      document.getElementById('inspectorTitle').textContent = screen.title;
+      document.getElementById('inspectorPersonaBadge').textContent = `Persona: ${screen.persona}`;
+      document.getElementById('inspectorSummary').textContent = screen.summary;
+
+      // SLT & Dev Visibility Toggles
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      const sltCard = document.getElementById('sltNotesCard');
+      const devCard = document.getElementById('devNotesCard');
+
+      sltCard.classList.toggle('hidden', !showSlt);
+      devCard.classList.toggle('hidden', !showDev);
+
+      document.getElementById('inspectorSltList').innerHTML = screen.sltNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorDevList').innerHTML = screen.devNotes
+        .map(item => `<li>${item}</li>`)
+        .join('');
+
+      document.getElementById('inspectorQuestionsList').innerHTML = screen.questions
+        .map(item => `<li>${item}</li>`)
+        .join('');
+    }
+
+    function renderBoardView() {
+      const screens = FLOW_DATA[currentPath];
+      const showSlt = document.getElementById('toggleSltNotes').checked;
+      const showDev = document.getElementById('toggleDevNotes').checked;
+
+      document.getElementById('boardPathTitle').textContent =
+        currentPath === 'fng' ? 'Path A: New Member ("FNG") — 6 Screens' : 'Path B: Existing PAX via SSO — 4 Screens';
+
+      const container = document.getElementById('boardColumnsContainer');
+      container.innerHTML = screens.map((screen, idx) => `
+        <div class="w-[340px] shrink-0 flex flex-col gap-3">
+          <!-- Step Header Banner -->
+          <div onclick="goToStep(${idx})" class="wf-box p-3 cursor-pointer hover:bg-slate-50 transition">
+            <div class="flex items-center justify-between">
+              <span class="mono text-[10px] font-bold bg-slate-900 text-white px-2 py-0.5 rounded">${screen.id}</span>
+              <span class="mono text-[10px] text-slate-500 underline">Inspect Screen →</span>
+            </div>
+            <h3 class="text-sm font-bold text-slate-900 mt-1">${screen.title}</h3>
+            <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">${screen.summary}</p>
+          </div>
+
+          <!-- Mini Wireframe Phone Card -->
+          <div class="wf-phone !w-[340px] !min-w-[340px] !h-[640px]">
+            <div class="bg-slate-100 border-b-2 border-slate-800 px-3 py-1.5 flex items-center justify-between text-[10px] mono text-slate-600">
+              <span>05:25 AM</span>
+              <span>${screen.id}</span>
+              <span>5G</span>
+            </div>
+            <div class="flex-1 overflow-y-auto p-3.5 flex flex-col justify-between bg-white">
+              ${screen.renderHTML()}
+            </div>
+            <div class="bg-slate-100 border-t-2 border-slate-800 px-2 py-1.5 grid grid-cols-5 gap-1 text-center">
+              ${renderBottomNavHTML(screen.activeTab, screen.commzLocked)}
+            </div>
+          </div>
+
+          <!-- Optional Annotations Below Each Screen on Board -->
+          ${showSlt ? `
+            <div class="wf-box p-3 bg-amber-50/70 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">SLT PURPOSE:</div>
+              <ul class="list-disc list-inside space-y-1 text-[11px] text-slate-700">
+                ${screen.sltNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+
+          ${showDev ? `
+            <div class="wf-box p-3 bg-slate-50 text-xs">
+              <div class="mono text-[10px] font-bold text-slate-800 mb-1">DEV / API TOUCHPOINTS:</div>
+              <ul class="list-disc list-inside space-y-1 text-[10px] mono text-slate-600">
+                ${screen.devNotes.map(n => `<li>${n}</li>`).join('')}
+              </ul>
+            </div>
+          ` : ''}
+        </div>
+      `).join('');
+    }
+
+    function renderAll() {
+      toggleCommzLockModal(false);
+      renderFlowStepper();
+      renderInteractiveView();
+      if (currentViewMode === 'board') {
+        renderBoardView();
+      }
+    }
+
+    window.onload = function () {
+      renderAll();
+    };
+  </script>
+</body>
+</html>
