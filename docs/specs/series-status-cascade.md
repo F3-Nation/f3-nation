@@ -127,6 +127,10 @@ hard-deleting or regenerating instances.
   A move and an extension serialize on the series; reject a placement that
   would duplicate an occupied date. Individually canceled dates stay reserved:
   extending the cutoff skips them, but reactivating the series can restore them.
+  For a canceled workout on the requested date, Admin offers **Edit existing
+  workout** to editors of its host AO. Opening it does not reactivate it:
+  the editor must set Status to Active and save. Do not offer this action for
+  a moved workout's original slot, a series cutoff, or an inactive series or host.
   Do not infer unrecorded historical slots.
 
 ## 5. Roles & authorization (RBAC)

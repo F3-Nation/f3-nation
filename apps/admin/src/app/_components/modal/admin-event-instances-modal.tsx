@@ -256,6 +256,12 @@ export default function AdminEventInstancesModal({
 }) {
   const router = useRouter();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [conflict, setConflict] = useState<{
+    id: number;
+    date: string;
+    seriesId: number;
+    orgId: number;
+  } | null>(null);
 
   // These dropdowns need every matching region/AO/location, not one page of
   // them -- org.all and location.all are capped server-side (see
@@ -412,7 +418,7 @@ export default function AdminEventInstancesModal({
         );
         router.refresh();
       },
-      onError: (err) => {
+      onError: (err, input) => {
         if (err instanceof ORPCError && err.code === "UNAUTHORIZED") {
           // Surface the server's message verbatim: it distinguishes "you can't
           // edit this instance" from "you can't move it to that organization",
@@ -425,6 +431,22 @@ export default function AdminEventInstancesModal({
           return;
         }
         if (err instanceof ORPCError && err.code === "CONFLICT") {
+          const match = z
+            .object({ inactiveWorkoutId: z.number().int().positive() })
+            .safeParse(err.data);
+          if (
+            match.success &&
+            typeof input.orgId === "number" &&
+            typeof input.seriesId === "number"
+          ) {
+            setConflict({
+              id: match.data.inactiveWorkoutId,
+              date: input.startDate,
+              seriesId: input.seriesId,
+              orgId: input.orgId,
+            });
+            return;
+          }
           toast.error(err.message);
           return;
         }
@@ -434,6 +456,7 @@ export default function AdminEventInstancesModal({
   );
 
   const onSubmit = async (formData: EventInstanceFormValues) => {
+    setConflict(null);
     setIsSubmitting(true);
     try {
       // Blank maps to null so clearing a time actually removes it; the form is
@@ -944,6 +967,49 @@ export default function AdminEventInstancesModal({
                   </FormItem>
                 )}
               />
+              {conflict?.id &&
+                conflict.date === form.watch("startDate") &&
+                conflict.seriesId === form.watch("seriesId") &&
+                conflict.orgId === form.watch("orgId") && (
+                  <div
+                    role="alert"
+                    className="space-y-2 rounded-md border p-3 text-sm"
+                  >
+                    <p className="font-medium">
+                      An inactive workout already exists for{" "}
+                      {new Date(
+                        conflict.date + "T00:00:00Z",
+                      ).toLocaleDateString("en-US", {
+                        dateStyle: "long",
+                        timeZone: "UTC",
+                      })}
+                      .
+                    </p>
+                    <p>
+                      To use that workout, open it, change Status to Active and
+                      save. Opening it discards your unsaved changes here.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isSubmitting}
+                      onClick={() => {
+                        setConflict(null);
+                        void invalidateQueries({
+                          queryKey: orpc.eventInstance.byId.queryOptions({
+                            input: { id: conflict.id },
+                          }).queryKey,
+                          exact: true,
+                        });
+                        openModal(ModalType.ADMIN_EVENT_INSTANCES, {
+                          id: conflict.id,
+                        });
+                      }}
+                    >
+                      Edit existing workout
+                    </Button>
+                  </div>
+                )}
               <div className="flex flex-col gap-2 sm:flex-row sm:gap-4">
                 <Button
                   type="button"

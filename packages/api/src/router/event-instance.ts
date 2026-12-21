@@ -1067,10 +1067,18 @@ export const eventInstanceRouter = {
         if (moved && target != null) {
           const [occupied] = await tx
             .select({
+              id: instance.id,
+              orgId: instance.orgId,
               active: instance.isActive,
               slot: instance.seriesSlotDate,
+              hiddenBySeries: instance.deactivatedBySeriesEnd,
+              seriesActive: schema.events.isActive,
+              seriesEnd: schema.events.endDate,
+              hostActive: schema.orgs.isActive,
             })
             .from(instance)
+            .leftJoin(schema.events, eq(schema.events.id, instance.seriesId))
+            .leftJoin(schema.orgs, eq(schema.orgs.id, instance.orgId))
             .where(
               and(
                 eq(instance.seriesId, target),
@@ -1082,14 +1090,44 @@ export const eventInstanceRouter = {
               ),
             )
             .limit(1);
-          if (occupied)
+          if (occupied) {
+            if (occupied.slot === input.startDate)
+              throw new ORPCError("CONFLICT", {
+                message:
+                  "A moved workout reserves this date. Edit that workout or choose another date.",
+              });
+            if (occupied.active)
+              throw new ORPCError("CONFLICT", {
+                message:
+                  "This series already has a workout for that date. Choose another date.",
+              });
+
+            // The reserved workout may belong to a different AO from the one being edited.
+            if (
+              !occupied.hiddenBySeries &&
+              occupied.seriesActive &&
+              occupied.hostActive &&
+              (!occupied.seriesEnd || input.startDate <= occupied.seriesEnd) &&
+              (
+                await checkHasRoleOnOrg({
+                  db: tx,
+                  session: ctx.session,
+                  orgId: occupied.orgId,
+                  roleName: "editor",
+                })
+              ).success
+            ) {
+              throw new ORPCError("CONFLICT", {
+                message:
+                  "An inactive workout already exists for this date. Reactivate it or choose another date.",
+                data: { inactiveWorkoutId: occupied.id },
+              });
+            }
             throw new ORPCError("CONFLICT", {
-              message: !occupied.active
-                ? "An inactive workout reserves this date. Edit that workout or choose another date."
-                : occupied.slot === input.startDate
-                  ? "A moved workout reserves this date. Edit that workout or choose another date."
-                  : "This series already has a workout for that date. Choose another date.",
+              message:
+                "An inactive workout reserves this date. Check the series and host AO or choose another date.",
             });
+          }
         }
         // Create or update the event instance
         const [upserted] = await tx

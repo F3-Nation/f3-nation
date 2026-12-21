@@ -5650,6 +5650,114 @@ describe("Event Router", () => {
         },
       );
 
+      it.each([
+        "cutoff",
+        "past cutoff",
+        "moved",
+        "other AO",
+        "inactive AO",
+        "inactive series",
+      ])(
+        "does not offer individual reactivation for a reserved date: %s",
+        async (reason) => {
+          const {
+            instances: { plain, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          if (reason === "inactive AO") {
+            await db
+              .update(schema.orgs)
+              .set({ isActive: false })
+              .where(eq(schema.orgs.id, host.id));
+            await mockAuthWithSession(await createAdminSession());
+          }
+          if (reason === "past cutoff")
+            await db
+              .update(schema.events)
+              .set({ endDate: plain.startDate })
+              .where(eq(schema.events.id, unchangedInput.id));
+          if (reason === "inactive series")
+            await db
+              .update(schema.events)
+              .set({ isActive: false })
+              .where(eq(schema.events.id, unchangedInput.id));
+          await db
+            .update(schema.eventInstances)
+            .set({
+              isActive: false,
+              orgId:
+                reason === "other AO" || reason === "inactive AO"
+                  ? host.id
+                  : unchangedInput.aoId,
+              deactivatedBySeriesEnd: reason === "cutoff",
+              seriesSlotDate: reason === "moved" ? drifted.startDate : null,
+              startDate:
+                reason === "moved" ? nextFutureMonday(6) : drifted.startDate,
+            })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          const before = await rowsById();
+          await expect(
+            createTestClient().eventInstance.crupdate({
+              id: plain.id,
+              orgId: unchangedInput.aoId,
+              startDate: drifted.startDate,
+            }),
+          ).rejects.toMatchObject({
+            code: "CONFLICT",
+            data: undefined,
+            message:
+              reason === "moved"
+                ? "A moved workout reserves this date. Edit that workout or choose another date."
+                : "An inactive workout reserves this date. Check the series and host AO or choose another date.",
+          });
+          expect(await rowsById()).toEqual(before);
+        },
+      );
+
+      it("reactivates the existing workout without moving the attempted replacement", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: drifted.id });
+        const move = {
+          id: plain.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+        };
+        await expect(client.eventInstance.crupdate(move)).rejects.toMatchObject(
+          {
+            code: "CONFLICT",
+            data: { inactiveWorkoutId: drifted.id },
+          },
+        );
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(false);
+        await client.eventInstance.crupdate({
+          ...move,
+          id: drifted.id,
+          isActive: true,
+        });
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)).toMatchObject({
+          isActive: true,
+          startDate: drifted.startDate,
+        });
+        expect(rows.get(plain.id)?.startDate).toBe(plain.startDate);
+        await expect(client.eventInstance.crupdate(move)).rejects.toMatchObject(
+          {
+            code: "CONFLICT",
+            data: undefined,
+            message:
+              "This series already has a workout for that date. Choose another date.",
+          },
+        );
+      });
+
       it("keeps a canceled date reserved through series reactivation", async () => {
         const {
           instances: { plain, drifted },
@@ -5667,8 +5775,7 @@ describe("Event Router", () => {
           }),
         ).rejects.toMatchObject({
           code: "CONFLICT",
-          message:
-            "An inactive workout reserves this date. Edit that workout or choose another date.",
+          data: { inactiveWorkoutId: drifted.id },
         });
         await client.event.crupdate({ ...unchangedInput, isActive: false });
         await client.event.crupdate(unchangedInput);
