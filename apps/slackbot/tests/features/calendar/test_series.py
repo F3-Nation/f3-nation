@@ -460,6 +460,13 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                 blocks = {b["block_id"]: b for b in view["blocks"]}
                 toggle = blocks["series_set_end_date"]
                 self.assertTrue(toggle["dispatch_action"])
+                self.assertTrue(toggle["optional"])
+                self.assertEqual(toggle["element"]["action_id"], actions.SERIES_SET_END_DATE)
+                self.assertEqual(toggle["element"]["options"][0]["value"], "set")
+                self.assertLess(
+                    list(blocks).index("series_set_end_date"),
+                    list(blocks).index(actions.CALENDAR_ADD_SERIES_START_TIME),
+                )
                 if event and event.end_date:
                     self.assertEqual(toggle["element"]["initial_options"][0]["value"], "set")
                     self.assertEqual(
@@ -494,7 +501,11 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             view["blocks"] = client.views_update.call_args.kwargs["view"]["blocks"]
             return view["blocks"]
 
-        self.assertNotIn("initial_date", dispatch(toggle)[1]["element"])
+        picker = dispatch(toggle)[1]
+        self.assertNotIn("initial_date", picker["element"])
+        self.assertEqual(picker["element"]["action_id"], date_id)
+        self.assertTrue(picker["dispatch_action"])
+        self.assertEqual(picker["hint"]["type"], "plain_text")
         for day in ("2027-01-01", "2027-03-01"):
             values[date_id] = {date_id: {"type": "datepicker", "selected_date": day}}
             blocks = dispatch(date_id)
@@ -503,6 +514,8 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             self.assertNotIn("initial_date", blocks[1]["element"])
             self.assertNotIn(day, blocks[2]["element"]["options"][0]["text"]["text"])
             self.assertTrue(blocks[2]["optional"])
+            self.assertEqual(blocks[2]["element"]["action_id"], blocks[2]["block_id"])
+            self.assertIn("Required", blocks[2]["hint"]["text"])
             self.assertIn(day, blocks[2]["block_id"])
         blocks = dispatch(date_id, selected_date=None)
         self.assertEqual([b["block_id"] for b in blocks], [toggle, date_id, "other"])

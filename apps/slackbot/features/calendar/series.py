@@ -5,6 +5,7 @@ from logging import Logger
 
 from f3_data_models.models import Day_Of_Week, Event_Cadence
 from slack_sdk.errors import SlackApiError
+from slack_sdk.models.blocks import CheckboxesElement, DatePickerElement, InputBlock
 from slack_sdk.web import WebClient
 
 from application.ao.service import AoService
@@ -33,7 +34,7 @@ from utilities.helper_functions import (
     safe_get,
     trigger_map_revalidation,
 )
-from utilities.slack import actions, orm
+from utilities.slack import actions, orm, sdk_orm
 
 META_DO_NOT_SEND_AUTO_PREBLASTS = "do_not_send_auto_preblasts"
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
@@ -100,29 +101,57 @@ def _confirmation_id(day: str) -> str:
     return f"{actions.SERIES_CONFIRM_END_DATE}:{day}"
 
 
+class _SeriesForm(orm.BlockView):
+    """Keep the SDK controls separate from the legacy fields until Slack serialization."""
+
+    duration: sdk_orm.SdkBlockView | None = None
+
+    def as_form_field(self) -> list[dict]:
+        blocks = super().as_form_field()
+        if self.duration:
+            index = next(
+                i for i, block in enumerate(blocks) if block["block_id"] == actions.CALENDAR_ADD_SERIES_START_TIME
+            )
+            blocks[index:index] = self.duration.to_dict_list()
+        return blocks
+
+    def get_selected_values(self, body: dict) -> dict:
+        data = super().get_selected_values(body)
+        values = body["view"]["state"]["values"]
+        toggle = actions.SERIES_SET_END_DATE
+        picker = actions.CALENDAR_ADD_SERIES_END_DATE
+        data[toggle] = [option["value"] for option in (safe_get(values, toggle, toggle, "selected_options") or [])]
+        data[picker] = safe_get(values, picker, picker, "selected_date")
+        return data
+
+
 def _date_blocks(
     enabled: bool, day: str | None, original: str | None, *, initial_date: str | None = None
-) -> list[orm.InputBlock]:
+) -> sdk_orm.SdkBlockView:
+    blocks = sdk_orm.SdkBlockView([])
     if not enabled:
-        return []
-    blocks = [
-        orm.InputBlock(
+        return blocks
+    picker = actions.CALENDAR_ADD_SERIES_END_DATE
+    blocks.add_block(
+        InputBlock(
             label="End Date",
-            action=actions.CALENDAR_ADD_SERIES_END_DATE,
-            element=orm.DatepickerElement(placeholder="Enter the end date", initial_value=initial_date),
+            block_id=picker,
+            element=DatePickerElement(action_id=picker, placeholder="Enter the end date", initial_date=initial_date),
             # Slack on iPhone can clear the picker without dispatching an action. Validate both fields on submit.
             optional=True,
             hint="Choose a date or uncheck Set an end date to keep the series ongoing.",
             dispatch_action=True,
         )
-    ]
+    )
     if day and day != original:
-        blocks.append(
-            orm.InputBlock(
+        confirmation = _confirmation_id(day)
+        blocks.add_block(
+            InputBlock(
                 label="Confirm end date",
-                action=_confirmation_id(day),
-                element=orm.CheckboxInputElement(
-                    options=orm.as_selector_options(["End this series on the date above"], [day])
+                block_id=confirmation,
+                element=CheckboxesElement(
+                    action_id=confirmation,
+                    options=sdk_orm.as_selector_options(["End this series on the date above"], [day]),
                 ),
                 hint="Required for a new or changed date. The workout leaves the map after that date.",
                 optional=True,
@@ -150,7 +179,7 @@ def update_series_dates(body: dict, client: WebClient, logger: Logger, context: 
             continue
         blocks.append(block)
         if key == actions.SERIES_SET_END_DATE:
-            blocks.extend(b.as_form_field() for b in _date_blocks(enabled, day, original))
+            blocks.extend(_date_blocks(enabled, day, original).to_dict_list())
     try:
         client.views_update(view_id=view["id"], hash=view["hash"], view={**updated, "blocks": blocks})
     except SlackApiError as exc:
@@ -274,12 +303,19 @@ def build_series_add_form(
         draft = SERIES_FORM.get_selected_values(body)
         enabled = "set" in draft[actions.SERIES_SET_END_DATE]
         day = draft[actions.CALENDAR_ADD_SERIES_END_DATE]
-    if enabled:
-        initial_values[actions.SERIES_SET_END_DATE] = ["set"]
-    index = next(i for i, block in enumerate(form.blocks) if block.action == actions.CALENDAR_ADD_SERIES_END_DATE)
     # Slack retains the draft by block and action ID. Reapplying it as a default undoes native Clear on iPhone.
-    form.blocks[index : index + 1] = _date_blocks(
-        enabled, day, original, initial_date=None if editing_draft else original
+    form.duration = _date_blocks(enabled, day, original, initial_date=None if editing_draft else original)
+    toggle = actions.SERIES_SET_END_DATE
+    options = sdk_orm.as_selector_options(["Set an end date"], ["set"])
+    form.duration.blocks.insert(
+        0,
+        InputBlock(
+            label="Series duration",
+            block_id=toggle,
+            element=CheckboxesElement(action_id=toggle, options=options, initial_options=options if enabled else None),
+            dispatch_action=True,
+            optional=True,
+        ),
     )
     initial_values = {key: value for key, value in initial_values.items() if value is not None}
 
@@ -647,7 +683,7 @@ def handle_series_edit_delete(
         )
 
 
-SERIES_FORM = orm.BlockView(
+SERIES_FORM = _SeriesForm(
     blocks=[
         orm.InputBlock(
             label="AO",
@@ -680,13 +716,6 @@ SERIES_FORM = orm.BlockView(
             element=orm.DatepickerElement(placeholder="Enter the start date"),
             optional=False,
         ),
-        orm.InputBlock(
-            label="Series duration",
-            action=actions.SERIES_SET_END_DATE,
-            element=orm.CheckboxInputElement(options=orm.as_selector_options(["Set an end date"], ["set"])),
-            dispatch_action=True,
-        ),
-        *_date_blocks(True, None, None),
         orm.InputBlock(
             label="Start Time",
             action=actions.CALENDAR_ADD_SERIES_START_TIME,
