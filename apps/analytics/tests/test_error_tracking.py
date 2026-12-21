@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import analytics.cli as cli
-from analytics.error_tracking import install_error_tracking, report_logged_error
+from analytics.error_tracking import flush_error_tracking, install_error_tracking, report_logged_error
 from analytics.logging import JsonLogger
 
 
@@ -73,6 +73,39 @@ def test_install_stays_off_when_the_client_cannot_start(monkeypatch, client, cap
         "context": {"error_type": "RuntimeError"},
     }
     report_logged_error(event="analytics.etl.cli_failed", error=RuntimeError("x"), detail="runtime_error")
+    assert client == []
+
+
+def test_cli_runs_the_command_when_startup_warning_cannot_be_written(monkeypatch, client, capsys):
+    ran: list[str] = []
+
+    def boom(*_args, **_kwargs):
+        raise OSError("can't start new thread")
+
+    def unwritable_warning(self, _event, **_context):
+        raise BrokenPipeError("stdout closed")
+
+    class _Connection:
+        def close(self) -> None:
+            ran.append("closed")
+
+    def connect(_settings):
+        ran.append("connected")
+        return _Connection()
+
+    monkeypatch.setattr("analytics.error_tracking.Posthog", boom)
+    monkeypatch.setattr(JsonLogger, "warning", unwritable_warning)
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    monkeypatch.setattr(cli, "Settings", SimpleNamespace(from_env=lambda: SimpleNamespace(environment="production")))
+    monkeypatch.setattr(cli, "select_materializations", lambda *_args, **_kwargs: ())
+    monkeypatch.setattr(cli, "connect", connect)
+    monkeypatch.setattr(sys, "argv", ["analytics-etl", "preflight"])
+
+    assert cli.main() == 0
+    assert ran == ["connected", "closed"]
+    events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
+    assert events == ["analytics.etl.preflight_succeeded"]
     assert client == []
 
 
@@ -167,6 +200,69 @@ def test_report_sends_the_event_and_type_not_the_message(monkeypatch, client):
     assert props["product"] == "pax-vault"
     assert props["$process_person_profile"] is False
     assert props["$exception_fingerprint"].endswith(":prod:pax-vault")
+
+
+def test_capture_failure_warns_and_does_not_raise(monkeypatch, client, capsys):
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    assert install_error_tracking() is True
+    secret = "SELECT email FROM users WHERE id = 9"
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError(secret)
+
+    monkeypatch.setattr(client[0], "capture", boom)
+    report_logged_error(event="analytics.etl.cli_failed", error=RuntimeError("row"), detail="runtime_error")
+    warning = json.loads(capsys.readouterr().out)
+    assert warning == {
+        "severity": "WARNING",
+        "level": "WARNING",
+        "event": "analytics.error_tracking.capture_failed",
+        "context": {"error_type": "RuntimeError", "reported_event": "analytics.etl.cli_failed"},
+    }
+    assert secret not in json.dumps(warning)
+
+
+def test_flush_failure_warns_and_does_not_raise(monkeypatch, client, capsys):
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    assert install_error_tracking() is True
+
+    def boom(*_args, **_kwargs):
+        raise TimeoutError("posthog flush hung")
+
+    monkeypatch.setattr(client[0], "flush", boom)
+    flush_error_tracking()
+    warning = json.loads(capsys.readouterr().out)
+    assert warning == {
+        "severity": "WARNING",
+        "level": "WARNING",
+        "event": "analytics.error_tracking.flush_failed",
+        "context": {"error_type": "TimeoutError"},
+    }
+    assert "hung" not in json.dumps(warning)
+
+
+def test_logger_report_failure_warns_after_the_error_line(monkeypatch, client):
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    install_error_tracking()
+
+    def boom(**_kwargs):
+        raise ImportError("error_tracking unavailable")
+
+    monkeypatch.setattr("analytics.error_tracking.report_logged_error", boom)
+    stream = io.StringIO()
+    JsonLogger(stream=stream).error("analytics.etl.cli_failed", RuntimeError("token=abc"), product="pax-vault")
+    lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+    assert [line["event"] for line in lines] == [
+        "analytics.etl.cli_failed",
+        "analytics.error_tracking.report_failed",
+    ]
+    assert lines[1]["severity"] == "WARNING"
+    assert lines[1]["context"] == {"error_type": "ImportError"}
+    assert "token=abc" not in stream.getvalue()
+    assert client[0].calls == []
 
 
 def test_logger_error_does_not_report_when_tracking_is_off(monkeypatch, client):

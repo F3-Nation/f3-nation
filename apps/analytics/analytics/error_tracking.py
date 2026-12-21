@@ -40,6 +40,16 @@ def _settings() -> tuple[str, str] | None:
     return key, environment
 
 
+def _warn_reporting_failure(event: str, error: BaseException, **context: Any) -> None:
+    """Best-effort warning. A logging I/O error must not stop the ETL."""
+    try:
+        from .logging import JsonLogger
+
+        JsonLogger().warning(event, error_type=type(error).__name__, **context)
+    except Exception:
+        return
+
+
 def install_error_tracking() -> bool:
     """Create the client when reporting is on. Safe to call more than once."""
     global _client, _enabled
@@ -63,11 +73,9 @@ def install_error_tracking() -> bool:
             timeout=3.0,
         )
     except Exception as error:  # Optional integration boundary: the ETL runs without reporting.
-        from .logging import JsonLogger
-
         _client = None
         _enabled = False
-        JsonLogger().warning("analytics.error_tracking.install_failed", error_type=type(error).__name__)
+        _warn_reporting_failure("analytics.error_tracking.install_failed", error)
         return False
     atexit.register(flush_error_tracking)
     _install_sigterm_flush()
@@ -82,7 +90,7 @@ def report_logged_error(
     detail: str,
     product: str | None = None,
 ) -> None:
-    """Send one ERROR log. Failures here are swallowed so the ETL still exits."""
+    """Send one ERROR log. Failures here warn and return so the ETL still exits."""
     if not _enabled or _client is None:
         return
     environment = _ENVIRONMENTS.get(os.environ.get("ANALYTICS_ENVIRONMENT", ""))
@@ -119,7 +127,8 @@ def report_logged_error(
             distinct_id=_APP,
             properties=properties,
         )
-    except Exception:
+    except Exception as error:
+        _warn_reporting_failure("analytics.error_tracking.capture_failed", error, reported_event=event)
         return
 
 
@@ -128,7 +137,8 @@ def flush_error_tracking() -> None:
         return
     try:
         _client.flush(timeout_seconds=_FLUSH_TIMEOUT_SECONDS)
-    except Exception:
+    except Exception as error:
+        _warn_reporting_failure("analytics.error_tracking.flush_failed", error)
         return
 
 

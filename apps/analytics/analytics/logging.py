@@ -124,7 +124,15 @@ class JsonLogger:
                     detail=detail,
                     product=product if isinstance(product, str) else None,
                 )
-            except Exception:
+            except Exception as error:
+                # Warning stays below ERROR, so this cannot re-enter report_logged_error.
+                try:
+                    self.warning(
+                        "analytics.error_tracking.report_failed",
+                        error_type=type(error).__name__,
+                    )
+                except Exception:
+                    return
                 return
 
     def info(self, event: str, **context: Any) -> None:
