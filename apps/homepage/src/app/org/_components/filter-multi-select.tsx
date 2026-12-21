@@ -344,9 +344,11 @@ export function FilterMultiSelect<Id extends number | string>({
               ))}
             </ul>
           )}
+          {/* min-w-0: a fieldset defaults to its content's min-content width,
+              which let long option names push it past the popup's edge. */}
           <fieldset
             disabled={optionsDisabled}
-            className={optionsDisabled ? "opacity-50" : undefined}
+            className={optionsDisabled ? "min-w-0 opacity-50" : "min-w-0"}
           >
             <input
               ref={searchRef}
