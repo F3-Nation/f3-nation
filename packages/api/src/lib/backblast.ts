@@ -4,6 +4,12 @@ import { and, eq, inArray, schema, sql } from "@acme/db";
 import type { AttendanceType } from "@acme/shared/app/enums";
 
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
+import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
+import {
+  checkWorkoutDate,
+  lockSchedules,
+  originalSlot,
+} from "./workout-placement";
 import { logError } from "../logger";
 import { requireEditorOnRescope } from "../require-editor-on-rescope";
 import type { Context } from "../shared";
@@ -183,13 +189,20 @@ export async function saveBackblast(
   ctx: Context,
   input: SaveBackblastInput,
 ): Promise<{ eventInstanceId: number; meta: Meta }> {
-  let existing: { orgId: number; locationId: number | null } | null = null;
+  let existing: {
+    orgId: number;
+    locationId: number | null;
+    seriesId: number | null;
+    startDate: string;
+  } | null = null;
   let linkedEventTypeIds: number[] = [];
   if (input.eventInstanceId != null) {
     const [row] = await ctx.db
       .select({
         orgId: schema.eventInstances.orgId,
         locationId: schema.eventInstances.locationId,
+        seriesId: schema.eventInstances.seriesId,
+        startDate: schema.eventInstances.startDate,
         isActive: schema.eventInstances.isActive,
       })
       .from(schema.eventInstances)
@@ -286,6 +299,13 @@ export async function saveBackblast(
   try {
     return await ctx.db.transaction(async (tx) => {
       let storedMeta: unknown = null;
+      let seriesSlotDate: string | null | undefined;
+      if (
+        existing?.seriesId != null &&
+        existing.startDate !== input.startDate
+      ) {
+        await lockSchedules(tx, [existing.seriesId]);
+      }
       let lockedEventTypeIds: number[] = [];
       if (input.eventInstanceId != null) {
         // Locked so a weather capture can't land between this read and the
@@ -293,6 +313,9 @@ export async function saveBackblast(
         const [locked] = await tx
           .select({
             meta: schema.eventInstances.meta,
+            seriesId: schema.eventInstances.seriesId,
+            startDate: schema.eventInstances.startDate,
+            slot: schema.eventInstances.seriesSlotDate,
             isActive: schema.eventInstances.isActive,
             orgId: schema.eventInstances.orgId,
             locationId: schema.eventInstances.locationId,
@@ -327,12 +350,22 @@ export async function saveBackblast(
         if (
           locked.orgId !== existing?.orgId ||
           locked.locationId !== existing.locationId ||
+          locked.seriesId !== existing.seriesId ||
+          locked.startDate !== existing.startDate ||
           !sameTypes
         ) {
           throw new ORPCError("CONFLICT", {
             message:
               "The event was changed while the backblast was being saved; try again",
           });
+        }
+        if (locked.seriesId != null && locked.startDate !== input.startDate) {
+          void logIfOrgTreeExceedsMaxDepth(ctx.db);
+          await checkWorkoutDate(tx, ctx.session, locked.seriesId, {
+            id: input.eventInstanceId,
+            startDate: input.startDate,
+          });
+          seriesSlotDate = originalSlot(locked, input.startDate);
         }
         storedMeta = locked.meta;
       }
@@ -354,7 +387,7 @@ export async function saveBackblast(
         eventInstanceId = input.eventInstanceId;
         await tx
           .update(schema.eventInstances)
-          .set({ ...fields, meta })
+          .set({ ...fields, meta, seriesSlotDate })
           .where(eq(schema.eventInstances.id, eventInstanceId));
       } else {
         const [created] = await tx

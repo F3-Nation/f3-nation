@@ -483,7 +483,9 @@ export default function AdminEventInstancesModal({
         seriesException: formData.seriesException ?? null,
         isPrivate: formData.isPrivate,
         highlight: formData.highlight,
-        // An explicit false cancels a date even if a series cutoff already hid it.
+        ...(formData.keepCanceled && !formData.isActive
+          ? { keepCanceled: true }
+          : {}),
         ...(instance?.isActive === formData.isActive && !formData.keepCanceled
           ? {}
           : { isActive: formData.isActive }),

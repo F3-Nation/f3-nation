@@ -116,7 +116,10 @@ hard-deleting or regenerating instances.
   at series or AO shutdown remain eligible for restoration on later extension.
   Unmarked inactive dates have unknown history and stay inactive on extension.
   Routine Admin and Slack preblast edits omit unchanged status. Admin can
-  explicitly cancel a hidden workout without activating it first.
+  explicitly cancel a hidden workout by sending `keepCanceled: true` with
+  `isActive: false`. An inactive status alone preserves the cutoff marker.
+  Schedule repair marks dates it deactivates beyond an active series’ end
+  for restoration, not dates removed for another reason.
 - **AC-18** — WHEN a cutoff changes visibility for a workout hosted by
   another AO THEN require editor access on that AO or reject the whole edit.
   This also applies when deactivating, deleting or reactivating a series.
@@ -124,13 +127,16 @@ hard-deleting or regenerating instances.
 - **AC-19** — WHEN a linked workout moves THEN reserve its original scheduled
   date and its actual date during extension, including after repeated moves.
   Returning to the original date or leaving the series clears the reservation.
-  A move and an extension serialize on the series; reject a placement that
+  Moves through workout edits and backblast saves serialize with extensions on the series; reject a placement that
   would duplicate an occupied date. Individually canceled dates stay reserved:
   extending the cutoff skips them, but reactivating the series can restore them.
   For a canceled workout on the requested date, Admin offers **Edit existing
   workout** to editors of its host AO. Opening it does not reactivate it:
   the editor must set Status to Active and save. Do not offer this action for
   a moved workout's original slot, a series cutoff, or an inactive series or host.
+  Inactive ancestors of either organization also prevent the offer.
+  Reactivation of a linked workout requires both organization chains and
+  the series to be active and the date to fall on or before any cutoff.
   Do not infer unrecorded historical slots.
 
 ## 5. Roles & authorization (RBAC)

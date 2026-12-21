@@ -5653,6 +5653,7 @@ describe("Event Router", () => {
       it.each([
         "cutoff",
         "past cutoff",
+        "inactive ancestor",
         "moved",
         "other AO",
         "inactive AO",
@@ -5672,6 +5673,13 @@ describe("Event Router", () => {
               .update(schema.orgs)
               .set({ isActive: false })
               .where(eq(schema.orgs.id, host.id));
+            await mockAuthWithSession(await createAdminSession());
+          }
+          if (reason === "inactive ancestor") {
+            await db
+              .update(schema.orgs)
+              .set({ isActive: false })
+              .where(eq(schema.orgs.id, unchangedInput.regionId));
             await mockAuthWithSession(await createAdminSession());
           }
           if (reason === "past cutoff")
@@ -5698,6 +5706,20 @@ describe("Event Router", () => {
                 reason === "moved" ? nextFutureMonday(6) : drifted.startDate,
             })
             .where(eq(schema.eventInstances.id, drifted.id));
+          if (
+            reason === "inactive ancestor" ||
+            reason === "inactive AO" ||
+            reason === "inactive series"
+          ) {
+            await expect(
+              createTestClient().eventInstance.crupdate({
+                id: drifted.id,
+                orgId: reason === "inactive AO" ? host.id : unchangedInput.aoId,
+                startDate: drifted.startDate,
+                isActive: true,
+              }),
+            ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+          }
           const before = await rowsById();
           await expect(
             createTestClient().eventInstance.crupdate({
@@ -5829,6 +5851,58 @@ describe("Event Router", () => {
           expect(dates[0]?.id === drifted.id).toBe(first === "move");
         },
       );
+
+      it("reserves a linked workout's slot across backblast moves and extension", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        const [leader] = await db
+          .insert(schema.users)
+          .values({ email: `blast-${uniqueId()}@example.com` })
+          .returning();
+        if (!leader) throw new Error("Missing leader");
+        createdUserIds.push(leader.id);
+        const move = (startDate: string) =>
+          client.eventInstance.saveBackblast({
+            eventInstanceId: drifted.id,
+            orgId: unchangedInput.aoId,
+            startDate,
+            name: "Workout",
+            backblast: "Workout",
+            backblastRich: [],
+            backblastTs: null,
+            paxCount: 1,
+            fngCount: 0,
+            meta: {},
+            qUserId: leader.id,
+            coQUserIds: [],
+            paxUserIds: [],
+          });
+        await move(nextFutureMonday(6));
+        await move(nextFutureMonday(7));
+        await expect(move(plain.startDate)).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)).toMatchObject({
+          seriesSlotDate: drifted.startDate,
+          startDate: nextFutureMonday(7),
+        });
+        expect(
+          [...rows.values()].some((row) => row.startDate === drifted.startDate),
+        ).toBe(false);
+      });
 
       it("reserves the original series cutoff slot through repeated moves and partial extensions", async () => {
         const {
@@ -6270,6 +6344,42 @@ describe("Event Router", () => {
         });
       });
 
+      it("preserves cutoff restoration on legacy saves and rejects activation beyond the end", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        const input = {
+          id: drifted.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+        };
+        await expect(
+          client.eventInstance.crupdate({ ...input, isActive: true }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await client.eventInstance.crupdate({
+          ...input,
+          isActive: false,
+          description: "Updated",
+        });
+        expect((await rowsById()).get(drifted.id)).toMatchObject({
+          isActive: false,
+          deactivatedBySeriesEnd: true,
+          description: "Updated",
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(true);
+      });
+
       it("respects individual cancellations made while hidden by a series cutoff", async () => {
         const {
           instances: { plain, ownTypes, drifted },
@@ -6281,12 +6391,21 @@ describe("Event Router", () => {
           ...unchangedInput,
           endDate: plain.startDate,
         });
+        await expect(
+          client.eventInstance.crupdate({
+            id: drifted.id,
+            orgId: unchangedInput.aoId,
+            startDate: drifted.startDate,
+            keepCanceled: true,
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
         await client.eventInstance.delete({ id: ownTypes.id });
         await client.eventInstance.crupdate({
           id: drifted.id,
           orgId: unchangedInput.aoId,
           startDate: drifted.startDate,
           isActive: false,
+          keepCanceled: true,
         });
         await client.event.crupdate({
           ...unchangedInput,

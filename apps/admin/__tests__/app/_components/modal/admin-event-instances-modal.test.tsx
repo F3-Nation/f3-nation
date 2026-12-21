@@ -616,7 +616,11 @@ describe("AdminEventInstancesModal", () => {
         screen.getByLabelText("Keep canceled if the series is extended"),
       );
       save();
-      expect(await saved()).toMatchObject({ isActive: false, seriesId: 200 });
+      expect(await saved()).toMatchObject({
+        isActive: false,
+        seriesId: 200,
+        keepCanceled: true,
+      });
     });
 
     it("omits unchanged inactive status so a save is not a cancellation", async () => {

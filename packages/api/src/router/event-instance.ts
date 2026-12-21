@@ -15,7 +15,6 @@ import {
   inArray,
   isNull,
   lte,
-  ne,
   notExists,
   or,
   schema,
@@ -31,6 +30,12 @@ import {
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import {
+  canRestoreWorkout,
+  checkWorkoutDate,
+  lockSchedules,
+  originalSlot,
+} from "../lib/workout-placement";
 import { logWarn } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
@@ -806,6 +811,12 @@ export const eventInstanceRouter = {
         name: z.string().optional(),
         description: z.string().nullish(),
         isActive: z.boolean().optional(),
+        keepCanceled: z
+          .boolean()
+          .optional()
+          .describe(
+            "Cancel a cutoff-hidden workout on extension. Requires isActive: false.",
+          ),
         locationId: z.coerce.number().nullish(),
         orgId: z.coerce.number(),
         seriesId: z.coerce.number().nullish(), // Link to series if this is a series instance
@@ -1012,6 +1023,7 @@ export const eventInstanceRouter = {
         eventTagId,
         name: _inputName,
         isActive: _inputIsActive,
+        keepCanceled,
         highlight: _inputHighlight,
         isPrivate: _inputIsPrivate,
         ...eventData
@@ -1025,14 +1037,13 @@ export const eventInstanceRouter = {
           target !== existingSeriesId ||
           input.startDate !== placement?.startDate;
         const seriesIds = [existingSeriesId, target].filter((id) => id != null);
-        // Lock both schedules in ID order before the workout, matching generation.
-        if (moved && seriesIds.length) {
-          await tx
-            .select({ id: schema.events.id })
-            .from(schema.events)
-            .where(inArray(schema.events.id, seriesIds))
-            .orderBy(asc(schema.events.id))
-            .for("no key update");
+        if (keepCanceled && input.isActive !== false)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "Keep canceled requires inactive status.",
+          });
+        const restoring = existingIsActive === false && input.isActive === true;
+        if ((moved || restoring) && seriesIds.length) {
+          await lockSchedules(tx, seriesIds);
         }
         let seriesSlotDate: string | null | undefined;
         if (input.id) {
@@ -1042,6 +1053,7 @@ export const eventInstanceRouter = {
               seriesId: instance.seriesId,
               startDate: instance.startDate,
               slot: instance.seriesSlotDate,
+              active: instance.isActive,
             })
             .from(instance)
             .where(eq(instance.id, input.id))
@@ -1050,84 +1062,35 @@ export const eventInstanceRouter = {
             !current ||
             current.orgId !== placement?.orgId ||
             current.seriesId !== existingSeriesId ||
-            current.startDate !== placement.startDate
+            current.startDate !== placement.startDate ||
+            (input.isActive === true && current.active !== existingIsActive)
           ) {
             throw new ORPCError("CONFLICT", {
               message: "Workout changed. Reload before saving.",
             });
           }
-          const original = current.slot ?? current.startDate;
+          if (restoring && target != null) {
+            void logIfOrgTreeExceedsMaxDepth(ctx.db);
+            const eligible = await canRestoreWorkout(
+              tx,
+              target,
+              input.orgId,
+              input.startDate,
+            );
+            if (!eligible)
+              throw new ORPCError("BAD_REQUEST", {
+                message:
+                  "Check the series end date and activate the series and host AO before restoring this workout.",
+              });
+          }
           seriesSlotDate =
-            target != null &&
-            target === existingSeriesId &&
-            input.startDate !== original
-              ? original
+            target != null && target === existingSeriesId
+              ? originalSlot(current, input.startDate)
               : null;
         }
         if (moved && target != null) {
-          const [occupied] = await tx
-            .select({
-              id: instance.id,
-              orgId: instance.orgId,
-              active: instance.isActive,
-              slot: instance.seriesSlotDate,
-              hiddenBySeries: instance.deactivatedBySeriesEnd,
-              seriesActive: schema.events.isActive,
-              seriesEnd: schema.events.endDate,
-              hostActive: schema.orgs.isActive,
-            })
-            .from(instance)
-            .leftJoin(schema.events, eq(schema.events.id, instance.seriesId))
-            .leftJoin(schema.orgs, eq(schema.orgs.id, instance.orgId))
-            .where(
-              and(
-                eq(instance.seriesId, target),
-                input.id ? ne(instance.id, input.id) : undefined,
-                or(
-                  eq(instance.startDate, input.startDate),
-                  eq(instance.seriesSlotDate, input.startDate),
-                ),
-              ),
-            )
-            .limit(1);
-          if (occupied) {
-            if (occupied.slot === input.startDate)
-              throw new ORPCError("CONFLICT", {
-                message:
-                  "A moved workout reserves this date. Edit that workout or choose another date.",
-              });
-            if (occupied.active)
-              throw new ORPCError("CONFLICT", {
-                message:
-                  "This series already has a workout for that date. Choose another date.",
-              });
-
-            // The reserved workout may belong to a different AO from the one being edited.
-            if (
-              !occupied.hiddenBySeries &&
-              occupied.seriesActive &&
-              occupied.hostActive &&
-              (!occupied.seriesEnd || input.startDate <= occupied.seriesEnd) &&
-              (
-                await checkHasRoleOnOrg({
-                  db: tx,
-                  session: ctx.session,
-                  orgId: occupied.orgId,
-                  roleName: "editor",
-                })
-              ).success
-            ) {
-              throw new ORPCError("CONFLICT", {
-                message:
-                  "An inactive workout already exists for this date. Reactivate it or choose another date.",
-                data: { inactiveWorkoutId: occupied.id },
-              });
-            }
-            throw new ORPCError("CONFLICT", {
-              message:
-                "An inactive workout reserves this date. Check the series and host AO or choose another date.",
-            });
-          }
+          void logIfOrgTreeExceedsMaxDepth(ctx.db);
+          await checkWorkoutDate(tx, ctx.session, target, input);
         }
         // Create or update the event instance
         const [upserted] = await tx
@@ -1149,7 +1112,8 @@ export const eventInstanceRouter = {
               isPrivate,
               seriesSlotDate,
               deactivatedBySeriesEnd:
-                input.isActive !== undefined ||
+                input.isActive === true ||
+                keepCanceled ||
                 (input.seriesId !== undefined &&
                   input.seriesId !== existingSeriesId)
                   ? false
