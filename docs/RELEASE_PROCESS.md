@@ -217,7 +217,9 @@ its `deploy` job, for any tag, sits in the one group `deploy-homepage` with
 `cancel-in-progress: false`; its build isn't serialized. The limits above apply
 to it as well: while one Homepage deploy waits for approval, the next tag's
 deploy waits behind it, and a still newer tag's deploy replaces that waiting
-one.
+one. Because only the deploy is serialized, an older tag's run can reach
+`deploy` after a newer tag has published: reject that deploy, since approving
+it would publish the older release over the newer one.
 
 #### Who can release and approve
 
