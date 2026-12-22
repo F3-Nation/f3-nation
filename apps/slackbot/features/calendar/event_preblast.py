@@ -57,6 +57,7 @@ from utilities.helper_functions import (
     extract_state_values,
     fix_from_llm_tags,
     get_location_display_name,
+    get_stored_workspace_settings,
     get_user,
     get_user_names,
     log_error_event,
@@ -1007,16 +1008,26 @@ def _configured_channel(settings: SlackSettings, channel: str) -> bool:
     return channel == getattr(settings, "preblast_destination_channel", None)
 
 
-def _confirmed_ao_channel(settings, event, requested, response):
+def _ao_posting(settings: SlackSettings) -> bool:
     mode = getattr(settings, "default_preblast_destination", None)
     implicit_ao = mode is None and not getattr(settings, "preblast_destination_channel", None)
+    return mode == constants.CONFIG_DESTINATION_AO["value"] or implicit_ao
+
+
+def _confirmed_ao_channel(settings, event, requested, response):
     if (
-        (mode == constants.CONFIG_DESTINATION_AO["value"] or implicit_ao)
+        _ao_posting(settings)
         and safe_get(getattr(event, "org_meta", None), "slack_channel_id") == requested
         and safe_get(response, "channel") == requested
     ):
         return requested
     return None
+
+
+def _confirmed_ao_edit(settings, event, channel, ts, response):
+    if (event.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) != channel or safe_get(response, "ts") != ts:
+        return None
+    return _confirmed_ao_channel(settings, event, channel, response)
 
 
 def retire_preblast(
@@ -1067,6 +1078,10 @@ def retire_preblast(
                 if not current or current.id != event_id or safe_get(current.org_meta, "slack_channel_id") != channel:
                     logger.warning("slack.preblast.join_refused event_instance_id=%s channel=%s", event_id, channel)
                     return False
+            stored = get_stored_workspace_settings(team)
+            if not stored or not (_configured_channel(stored, channel) if configured_channel else _ao_posting(stored)):
+                logger.warning("slack.preblast.join_refused event_instance_id=%s channel=%s", event_id, channel)
+                return False
             client.conversations_join(channel=channel)
             joined = True
             history = lookup()
@@ -1301,7 +1316,7 @@ def send_preblast(
             posted_ts = f"{decision.existing_preblast_ts:.6f}"
             service = _build_event_instance_service()
             for attempt in range(2):
-                _, photo_omitted = _send_preblast_blocks(
+                response, photo_omitted = _send_preblast_blocks(
                     post_client.chat_update,
                     blocks,
                     logger,
@@ -1325,7 +1340,14 @@ def send_preblast(
                     desired_channel = current_channel
                     break
                 if not reconcile_post(
-                    post_client, logger, post_settings, event_instance_id, posted_channel, posted_ts, latest
+                    post_client,
+                    logger,
+                    post_settings,
+                    event_instance_id,
+                    posted_channel,
+                    posted_ts,
+                    latest,
+                    confirmed_ao_channel=_confirmed_ao_edit(post_settings, event, posted_channel, posted_ts, response),
                 ):
                     retirement_failed = True
                 if attempt:
@@ -1340,8 +1362,9 @@ def send_preblast(
                     action_text = "could not be verified. Check the calendar."
                     outcome = "error"
                     break
-                posted_channel = (fresh.event_record.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or current_channel
-                posted_ts = f"{fresh.event_record.preblast_ts:.6f}"
+                event = fresh.event_record
+                posted_channel = (event.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or current_channel
+                posted_ts = f"{event.preblast_ts:.6f}"
                 blocks, metadata_dict = _editor_content(fresh, event_instance_id)
         except Exception as e:
             log_error_event(logger, "slack.preblast.update_failed", e, event_instance_id=event_instance_id)
@@ -1775,8 +1798,9 @@ def _refresh_posted_preblast(
 
             metadata["preblast_channel_id"] = preblast_channel
 
+            response = None
             try:
-                _send_preblast_blocks(
+                response, _ = _send_preblast_blocks(
                     client.chat_update,
                     blocks,
                     logger,
@@ -1796,7 +1820,16 @@ def _refresh_posted_preblast(
                 break
             if _destination(after) != _destination(latest):
                 if not reconcile_post(
-                    client, logger, region_record, event_instance_id, preblast_channel, current_ts, after
+                    client,
+                    logger,
+                    region_record,
+                    event_instance_id,
+                    preblast_channel,
+                    current_ts,
+                    after,
+                    confirmed_ao_channel=_confirmed_ao_edit(
+                        region_record, latest, preblast_channel, current_ts, response
+                    ),
                 ):
                     warn("The previous preblast could not be updated. Use the new post.")
                 continue

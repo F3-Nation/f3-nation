@@ -32,6 +32,7 @@ from features.calendar.event_preblast import (
     _build_event_instance_service,
     _build_preblast_service,
     _confirmed_ao_channel,
+    _confirmed_ao_edit,
     _destination,
     _insert_preblast_image,
     _send_preblast_blocks,
@@ -1239,7 +1240,7 @@ def _update_preblast_post(
     conflict = False
     confirmed_ao_channel = None
     try:
-        _send_preblast_blocks(
+        edit_response, _ = _send_preblast_blocks(
             client.chat_update,
             blocks,
             logger,
@@ -1311,6 +1312,10 @@ def _update_preblast_post(
                     slack_user_id,
                     "The previous preblast could not be updated. Use the new post.",
                 )
+    else:
+        confirmed_ao_channel = _confirmed_ao_edit(
+            region_record, preblast_info.event_record, posted_channel, preblast_ts, edit_response
+        )
     if check_destination:
         try:
             latest = _build_event_instance_service().get_by_id(event_instance_id)

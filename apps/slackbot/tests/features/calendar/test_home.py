@@ -2598,6 +2598,10 @@ def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(m
 
 @pytest.mark.parametrize("case", ["confirmed", "missing", "different_request"])
 def test_home_joins_only_slack_confirmed_ao_after_repost(brook_event, monkeypatch, case):
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings={"team_id": "T_200"})),
+    )
     client = MagicMock()
     client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
     client.chat_postMessage.return_value = {"ts": "1800000000.000100"}
@@ -2735,6 +2739,10 @@ def test_home_fallback_lost_to_an_editor(brook_event, monkeypatch):
 
 @pytest.mark.parametrize("case", ["confirmed", "missing_response", "missing_winner", "other_winner", "changed_ao"])
 def test_home_conflict_joins_only_for_confirmed_same_ao_copy(brook_event, monkeypatch, case):
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings={"team_id": "T_200"})),
+    )
     client = MagicMock()
     channel = "C_T_200"
     client.chat_update.side_effect = [TimeoutError(), {}, {}]

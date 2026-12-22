@@ -578,6 +578,12 @@ def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> Slack
     return None
 
 
+def get_stored_workspace_settings(team_id: str) -> SlackSettings | None:
+    """Read workspace settings without falling back to cached or starter settings."""
+    space = DbManager.find_first_record(SlackSpace, filters=[SlackSpace.team_id == team_id])
+    return parse_stored_settings(space, team_id)
+
+
 def get_region_record(team_id: str, body, context, client, logger) -> SlackSettings:
     ensure_region_records_loaded()
 
