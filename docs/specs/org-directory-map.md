@@ -638,8 +638,9 @@ unpopulated tier for one branch requires no per-level code.
 
 The directory is **public, read-only, and requires no user account**. The
 org-chart read procedures are **`publicReadProcedure`**, so the browser calls
-them directly with no credential, plus a `client` header. The static bundle
-carries no API key: anything in it is visible in devtools.
+them directly with no credential, plus a `client` header. The org-chart
+client sends no API key; any value in the static bundle is visible in
+devtools.
 
 | Action                                                                                                                                          | Allowed                       | Explicitly denied                      |
 | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------- |
