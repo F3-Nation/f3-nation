@@ -251,13 +251,11 @@ def test_new_achievement_form_has_no_hidden_filter_notice():
     assert form.get_block(achievements.ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE) is None
 
 
-def test_metric_options_cover_every_metric_the_award_job_supports():
-    from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
-
+def test_new_achievement_form_does_not_offer_posts_at_ao():
     form = achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [])
     options = form.get_block(achievements.ACHIEVEMENT_NEW_METRIC).element.options
 
-    assert {option.value for option in options} == SUPPORTED_THRESHOLD_TYPES
+    assert [option.value for option in options] == ["posts", "qs", "unique_aos"]
 
 
 def test_edit_form_prefills_a_posts_at_ao_metric():
@@ -269,7 +267,7 @@ def test_edit_form_prefills_a_posts_at_ao_metric():
         auto_cadence=None,
         auto_threshold_type="posts_at_ao",
         auto_threshold=10,
-        auto_filters={"include": [{"ao_org_id": [55]}]},
+        auto_filters={"include": [{"ao_org_id": 55}]},
     )
 
     form = achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [], edit_achievement=achievement)
