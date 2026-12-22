@@ -36,10 +36,12 @@
 
 **Convergence** is F3 Nation's unified mobile and web platform designed to bring together the full daily lifecycle of an F3 member ("PAX") and region leadership team ("SLT") into one cohesive experience:
 
-1. **Consistent Organization Across Regions:** Unify workouts, schedules, Hard Commits ("HCs"), Q sign-ups, Preblasts, Backblasts, announcements, and special events across all F3 regions on one platform.
+1. **Consistent Experience & Discoverability Across F3 Tools:** Deliver a cohesive, consistent day-to-day experience for workouts, schedules, Hard Commits ("HCs"), Q sign-ups, Preblasts, Backblasts, announcements, and special events — while giving PAX clear access and discoverability across F3 Nation's existing tools and apps (Map, F3 Me, PAX Vault, The Codex, QSource, and region admin tools) from one front door.
 2. **Guided Onboarding & Links to F3 Resources (`V1`) Leading to Native Hubs (`M5`):** Welcome Friendly New Guys ("FNGs") with clear expectations, intro video, and starter lingo plus quick outbound links to F3's Codex, QSource, and Q-Tips (`V1`), ahead of bringing native searchable Codex, QSource/LDP readers, Q Planner / Live Gloom Runner, and Print Weinke inside Convergence (`M5`, with optional offline mode also in `M5`).
 3. **Engagement Through Activity Tracking & Reporting:** Provide immediate post-workout backblast logging (`<30` seconds from the HC roster) and personal posting/Q/streak snapshots and backblast history in `V1`, expanding to full PAX Vault interactive trend charts, activity badge progress UI, and region leaderboards in `M5` ("Data Over Vibes").
-4. **Simplify Operational Burden for Region Administrators:** Replace fragmented Slack setups, custom bots, and manual scheduling workarounds with native, turnkey region communications and operations — allowing regions to execute a clean **one-way cutover off Slack** without sacrificing historical workout or badge data.
+4. **Build Closer Community Across Regions:** Break down single-workspace regional silos so PAX connect effortlessly across neighboring and nationwide regions — through Downrange workout discovery and subscriptions, global Direct Messages (`Name (Region)`), and shared Area, Territory, Sector, and Nation channels.
+5. **Simplify Operational Burden for Region Administrators:** Replace fragmented Slack setups, custom bots, and manual scheduling workarounds with native, turnkey region communications and operations — allowing regions to execute a clean **one-way cutover off Slack** without sacrificing historical workout or badge data.
+6. **Build Tech Independence from Slack & Third-Party Platforms:** Reduce F3 Nation's reliance on Slack, Band, and other commercial communication platforms — insulating regions from third-party pricing tiers, message-retention limits, API restrictions, and platform policy changes on an F3-owned, volunteer-stewarded stack.
 
 ---
 
