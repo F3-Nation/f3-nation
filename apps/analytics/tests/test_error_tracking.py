@@ -237,8 +237,8 @@ def test_sigterm_exits_when_the_timeout_warning_cannot_write(monkeypatch, client
     finally:
         release.set()
         worker.join(1)
-        blocked.close()
         os.close(read_fd)
+        blocked.close()
 
 
 def test_sigterm_still_exits_when_the_flush_thread_cannot_start(monkeypatch, client):
