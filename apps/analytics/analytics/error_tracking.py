@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import atexit
 import os
+import select
 import signal
+import sys
 import threading
 from types import FrameType
 from typing import Any
@@ -52,6 +54,14 @@ def _warn_reporting_failure(event: str, error: BaseException, **context: Any) ->
         JsonLogger().warning(event, error_type=type(error).__name__, **context)
     except Exception:
         return
+
+
+def _stdout_accepts_a_write() -> bool:
+    """True only when a stdout write can proceed without waiting on the log sink."""
+    try:
+        return bool(select.select([], [sys.stdout], [], 0)[1])
+    except Exception:
+        return False
 
 
 def install_error_tracking() -> bool:
@@ -160,14 +170,16 @@ def _install_sigterm_flush() -> None:
             flusher = threading.Thread(target=flush_error_tracking, daemon=True)
             flusher.start()
             flusher.join(_FLUSH_TIMEOUT_SECONDS)
-            if flusher.is_alive():
+            if flusher.is_alive() and _stdout_accepts_a_write():
+                # A blocked stdout write here would hold SIGTERM past the join.
                 _warn_reporting_failure(
                     "analytics.error_tracking.flush_timeout",
                     TimeoutError(),
                     timeout_seconds=_FLUSH_TIMEOUT_SECONDS,
                 )
         except Exception as error:
-            _warn_reporting_failure("analytics.error_tracking.flush_thread_failed", error)
+            if _stdout_accepts_a_write():
+                _warn_reporting_failure("analytics.error_tracking.flush_thread_failed", error)
         if callable(previous):
             previous(signum, frame)
             return

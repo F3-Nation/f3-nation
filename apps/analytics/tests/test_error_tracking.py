@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import signal
 import sys
 import threading
@@ -170,6 +171,7 @@ def test_sigterm_flushes_then_hands_over_to_an_earlier_handler(monkeypatch, clie
 def test_sigterm_exits_when_the_flush_does_not_return(monkeypatch, client, capsys):
     handler, _flushed = _installed_sigterm_handler(monkeypatch, client, signal.SIG_DFL)
     monkeypatch.setattr("analytics.error_tracking._FLUSH_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr("analytics.error_tracking._stdout_accepts_a_write", lambda: True)
     release = threading.Event()
 
     def hang(*, timeout_seconds: float) -> None:
@@ -197,6 +199,46 @@ def test_sigterm_exits_when_the_flush_does_not_return(monkeypatch, client, capsy
     finally:
         release.set()
         worker.join(1)
+
+
+def test_sigterm_exits_when_the_timeout_warning_cannot_write(monkeypatch, client):
+    handler, _flushed = _installed_sigterm_handler(monkeypatch, client, signal.SIG_DFL)
+    monkeypatch.setattr("analytics.error_tracking._FLUSH_TIMEOUT_SECONDS", 0.2)
+    release = threading.Event()
+
+    def hang(*, timeout_seconds: float) -> None:
+        release.wait(30)
+
+    monkeypatch.setattr(client[0], "flush", hang)
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(write_fd, False)
+    try:
+        while True:
+            os.write(write_fd, b"x" * 4096)
+    except BlockingIOError:
+        pass
+    os.set_blocking(write_fd, True)
+    blocked = os.fdopen(write_fd, "w")
+    monkeypatch.setattr(sys, "stdout", blocked)
+    outcome: list[object] = []
+
+    def run() -> None:
+        try:
+            handler(signal.SIGTERM, None)
+        except SystemExit as stopped:
+            outcome.append(stopped.code)
+
+    worker = threading.Thread(target=run)
+    worker.start()
+    worker.join(2)
+    try:
+        assert not worker.is_alive()
+        assert outcome == [128 + signal.SIGTERM]
+    finally:
+        release.set()
+        worker.join(1)
+        blocked.close()
+        os.close(read_fd)
 
 
 def test_sigterm_still_exits_when_the_flush_thread_cannot_start(monkeypatch, client):
