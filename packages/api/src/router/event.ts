@@ -988,7 +988,14 @@ export const eventRouter = {
           message: "AO ID is required",
         });
       }
-      const { eventTypeIds, eventTagIds, meta, ...eventData } = input;
+      const {
+        eventTypeIds,
+        eventTagIds,
+        meta,
+        expectedEndDate,
+        requireRegionMatch,
+        ...eventData
+      } = input;
       const normalizedEventTagIds =
         eventTagIds === undefined ? undefined : [...new Set(eventTagIds)];
       const mapSeed =
@@ -1025,7 +1032,12 @@ export const eventRouter = {
           ),
         ].sort((a, b) => a - b);
         const lockedAos = await transactionDb
-          .select({ id: schema.orgs.id, parentId: schema.orgs.parentId })
+          .select({
+            id: schema.orgs.id,
+            parentId: schema.orgs.parentId,
+            isActive: schema.orgs.isActive,
+            orgType: schema.orgs.orgType,
+          })
           .from(schema.orgs)
           .where(inArray(schema.orgs.id, lockedAoIds))
           .orderBy(asc(schema.orgs.id))
@@ -1054,6 +1066,30 @@ export const eventRouter = {
           targetOrgId: input.aoId,
           entity: "Event",
         });
+        if (
+          requireRegionMatch &&
+          (lockedAos.length !== lockedAoIds.length ||
+            lockedAos.some(
+              (ao) =>
+                ao.parentId !== input.regionId ||
+                !ao.isActive ||
+                ao.orgType !== "ao",
+            ))
+        ) {
+          throw new ORPCError("CONFLICT", {
+            message:
+              "The workout region changed. Reopen the series and try again.",
+          });
+        }
+        if (
+          input.id &&
+          expectedEndDate !== undefined &&
+          transactionExistingEvent?.endDate !== expectedEndDate
+        ) {
+          throw new ORPCError("CONFLICT", {
+            message: "The end date changed. Reopen the workout and try again.",
+          });
+        }
         await assertEventRefsInScope({
           ctx: transactionContext,
           aoId: input.aoId,

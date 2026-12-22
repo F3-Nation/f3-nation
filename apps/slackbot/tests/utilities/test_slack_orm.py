@@ -27,6 +27,16 @@ def _slack_rejection() -> SlackApiError:
     )
 
 
+def test_stale_modal_update_warns_without_reporting_failure(caplog):
+    client = MagicMock()
+    client.views_update.side_effect = SlackApiError("stale", {"error": "hash_conflict"})
+    with caplog.at_level(logging.WARNING):
+        result = BlockView(blocks=[DividerBlock()]).update_modal(client, "V1", "Calendar", "calendar", view_hash="old")
+    assert result is None
+    assert "hash_conflict" in caplog.text
+    assert max(record.levelno for record in caplog.records) == logging.WARNING
+
+
 def test_update_modal_logs_sanitized_slack_error_and_preserves_legacy_suppression(caplog):
     client = MagicMock()
     client.views_update.side_effect = _slack_rejection()

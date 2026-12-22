@@ -1,9 +1,11 @@
 import copy
 import json
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from logging import Logger
 
 from f3_data_models.models import Day_Of_Week, Event_Cadence
+from slack_sdk.errors import SlackApiError
+from slack_sdk.models.blocks import CheckboxesElement, DatePickerElement, InputBlock
 from slack_sdk.web import WebClient
 
 from application.ao.service import AoService
@@ -23,6 +25,7 @@ from utilities import constants
 from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     MapUpdateData,
     _parse_view_private_metadata,
@@ -31,7 +34,7 @@ from utilities.helper_functions import (
     safe_get,
     trigger_map_revalidation,
 )
-from utilities.slack import actions, orm
+from utilities.slack import actions, orm, sdk_orm
 
 META_DO_NOT_SEND_AUTO_PREBLASTS = "do_not_send_auto_preblasts"
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
@@ -74,6 +77,115 @@ def manage_series(body: dict, client: WebClient, logger: Logger, context: dict, 
         build_series_add_form(body, client, logger, context, region_record, loading_form=True)
     elif action == "edit":
         build_series_list_form(body, client, logger, context, region_record, loading_form=True)
+
+
+class SeriesAccessError(PermissionError):
+    pass
+
+
+class SeriesEditError(ValueError):
+    pass
+
+
+class PartialSeriesCreateError(Exception):
+    def __init__(self, saved_days: list[str], failure: Exception):
+        self.failure = failure
+        days = ", ".join(d.name.capitalize() for d in Day_Of_Week if d.name in saved_days)
+        super().__init__(
+            f"Saved series for: {days}. The remaining saves could not be confirmed. "
+            "Check existing series, including inactive ones, and retry only missing days."
+        )
+
+
+def _confirmation_id(day: str) -> str:
+    return f"{actions.SERIES_CONFIRM_END_DATE}:{day}"
+
+
+class _SeriesForm(orm.BlockView):
+    """Keep the SDK controls separate from the legacy fields until Slack serialization."""
+
+    duration: sdk_orm.SdkBlockView | None = None
+
+    def as_form_field(self) -> list[dict]:
+        blocks = super().as_form_field()
+        if self.duration:
+            index = next(
+                i for i, block in enumerate(blocks) if block["block_id"] == actions.CALENDAR_ADD_SERIES_START_TIME
+            )
+            blocks[index:index] = self.duration.to_dict_list()
+        return blocks
+
+    def get_selected_values(self, body: dict) -> dict:
+        data = super().get_selected_values(body)
+        values = body["view"]["state"]["values"]
+        toggle = actions.SERIES_SET_END_DATE
+        picker = actions.CALENDAR_ADD_SERIES_END_DATE
+        data[toggle] = [option["value"] for option in (safe_get(values, toggle, toggle, "selected_options") or [])]
+        data[picker] = safe_get(values, picker, picker, "selected_date")
+        return data
+
+
+def _date_blocks(
+    enabled: bool, day: str | None, original: str | None, *, initial_date: str | None = None
+) -> sdk_orm.SdkBlockView:
+    blocks = sdk_orm.SdkBlockView([])
+    if not enabled:
+        return blocks
+    picker = actions.CALENDAR_ADD_SERIES_END_DATE
+    blocks.add_block(
+        InputBlock(
+            label="End Date",
+            block_id=picker,
+            element=DatePickerElement(action_id=picker, placeholder="Enter the end date", initial_date=initial_date),
+            # Slack on iPhone can clear the picker without dispatching an action. Validate both fields on submit.
+            optional=True,
+            hint="Choose a date or uncheck Set an end date to keep the series ongoing.",
+            dispatch_action=True,
+        )
+    )
+    if day and day != original:
+        confirmation = _confirmation_id(day)
+        blocks.add_block(
+            InputBlock(
+                label="Confirm end date",
+                block_id=confirmation,
+                element=CheckboxesElement(
+                    action_id=confirmation,
+                    options=sdk_orm.as_selector_options(["End this series on the date above"], [day]),
+                ),
+                hint="Required for a new or changed date. The workout leaves the map after that date.",
+                optional=True,
+            )
+        )
+    return blocks
+
+
+def update_series_dates(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
+    view = body["view"]
+    data = SERIES_FORM.get_selected_values(body)
+    enabled = "set" in data[actions.SERIES_SET_END_DATE]
+    day = data[actions.CALENDAR_ADD_SERIES_END_DATE]
+    action = body["actions"][0]
+    if action["action_id"] == actions.CALENDAR_ADD_SERIES_END_DATE:
+        day = action.get("selected_date", day)
+    original = _parse_view_private_metadata(body).get("original_end")
+    updated = {
+        key: view[key] for key in ("type", "title", "callback_id", "submit", "close", "private_metadata") if key in view
+    }
+    blocks = []
+    for block in view["blocks"]:
+        key = block["block_id"]
+        if key == actions.CALENDAR_ADD_SERIES_END_DATE or key.startswith(actions.SERIES_CONFIRM_END_DATE):
+            continue
+        blocks.append(block)
+        if key == actions.SERIES_SET_END_DATE:
+            blocks.extend(_date_blocks(enabled, day, original).to_dict_list())
+    try:
+        client.views_update(view_id=view["id"], hash=view["hash"], view={**updated, "blocks": blocks})
+    except SlackApiError as exc:
+        if exc.response.get("error") != "hash_conflict":
+            raise
+        logger.warning("slack.series.date_refresh_conflict")
 
 
 def build_series_add_form(
@@ -145,7 +257,8 @@ def build_series_add_form(
         form.delete_block(actions.CALENDAR_ADD_SERIES_INTERVAL)
         form.delete_block(actions.CALENDAR_ADD_SERIES_INDEX)
         form.delete_block(actions.CALENDAR_ADD_SERIES_START_DATE)
-        form.delete_block(actions.CALENDAR_ADD_SERIES_END_DATE)
+        parent_metadata.setdefault("original_end", edit_event.end_date)
+        parent_metadata["series_start"] = edit_event.start_date
         initial_values = {
             actions.CALENDAR_ADD_SERIES_NAME: edit_event.name,
             actions.CALENDAR_ADD_SERIES_DESCRIPTION: edit_event.description,
@@ -183,6 +296,29 @@ def build_series_add_form(
             actions.CALENDAR_ADD_SERIES_INDEX: "1",
         }
 
+    original = parent_metadata.get("original_end")
+    enabled, day = bool(original), original
+    editing_draft = actions.SERIES_SET_END_DATE in (safe_get(body, "view", "state", "values") or {})
+    if editing_draft:
+        draft = SERIES_FORM.get_selected_values(body)
+        enabled = "set" in draft[actions.SERIES_SET_END_DATE]
+        day = draft[actions.CALENDAR_ADD_SERIES_END_DATE]
+    # Slack retains the draft by block and action ID. Reapplying it as a default undoes native Clear on iPhone.
+    form.duration = _date_blocks(enabled, day, original, initial_date=None if editing_draft else original)
+    toggle = actions.SERIES_SET_END_DATE
+    options = sdk_orm.as_selector_options(["Set an end date"], ["set"])
+    form.duration.blocks.insert(
+        0,
+        InputBlock(
+            label="Series duration",
+            block_id=toggle,
+            element=CheckboxesElement(action_id=toggle, options=options, initial_options=options if enabled else None),
+            dispatch_action=True,
+            optional=True,
+        ),
+    )
+    initial_values = {key: value for key, value in initial_values.items() if value is not None}
+
     # Triggered when the AO is selected - defaults are loaded for the location
     action_id = safe_get(body, "actions", 0, "action_id")
     if action_id in (actions.CALENDAR_ADD_SERIES_AO, actions.CALENDAR_ADD_EVENT_AO):
@@ -195,6 +331,7 @@ def build_series_add_form(
         form.update_modal(
             client=client,
             view_id=safe_get(body, "view", "id"),
+            view_hash=body["view"]["hash"],
             callback_id=actions.ADD_SERIES_CALLBACK_ID,
             title_text=title_text,
             parent_metadata=parent_metadata,
@@ -220,12 +357,56 @@ def build_series_add_form(
         )
 
 
+def series_date_errors(body: dict) -> dict[str, str]:
+    data = SERIES_FORM.get_selected_values(body)
+    values = body["view"]["state"]["values"]
+    if actions.SERIES_SET_END_DATE not in values:
+        return {actions.CALENDAR_ADD_SERIES_AO: "Reopen Manage Series to use the current form."}
+    if "set" not in data[actions.SERIES_SET_END_DATE]:
+        return {}
+    metadata = _parse_view_private_metadata(body)
+    picker = actions.CALENDAR_ADD_SERIES_END_DATE
+    day = data[picker]
+    if not day:
+        target = picker if picker in body["view"]["state"]["values"] else actions.SERIES_SET_END_DATE
+        return {target: "Choose an end date or uncheck Set an end date to keep the series ongoing."}
+    try:
+        if date.fromisoformat(day).isoformat() != day:
+            raise ValueError
+    except ValueError:
+        return {picker: "Choose a valid end date."}
+    start = metadata.get("series_start") or data[actions.CALENDAR_ADD_SERIES_START_DATE]
+    if start and day < start:
+        return {picker: "End date cannot be before the start date."}
+    key = _confirmation_id(day)
+    confirmed = safe_get(body, "view", "state", "values", key, key, "selected_options", 0, "value")
+    if day != metadata.get("original_end") and confirmed != day:
+        if key not in values:
+            return {picker: "Reselect the end date to refresh the confirmation, then confirm it before saving."}
+        return {picker: "Confirm the selected end date before saving."}
+    return {}
+
+
 def handle_series_add(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     metadata = _parse_view_private_metadata(body)
     form_data = SERIES_FORM.get_selected_values(body)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
-    end_date = safe_get(form_data, actions.CALENDAR_ADD_SERIES_END_DATE)  # "YYYY-MM-DD" string or None
+    if not region_record.org_id or not region_record.team_id:
+        raise RuntimeError("Missing region settings for series submission.")
+
+    # Settings can stay open after a role or Slack account link changes.
+    if not constants.ALL_USERS_ARE_ADMINS and not (
+        slack_user_id
+        and any(
+            identity and identity.slack_id == slack_user_id
+            for _, identity in get_admin_users(region_record.org_id, region_record.team_id)
+        )
+    ):
+        raise SeriesAccessError("Regional Admin access is required to save a series.")
+
+    enabled = "set" in form_data[actions.SERIES_SET_END_DATE]
+    end_date = form_data[actions.CALENDAR_ADD_SERIES_END_DATE] if enabled else None
 
     start_time_str = safe_get(form_data, actions.CALENDAR_ADD_SERIES_START_TIME)
     start_time = datetime.strptime(start_time_str, "%H:%M").strftime("%H%M") if start_time_str else None
@@ -265,6 +446,11 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
     ao_service = _build_ao_service()
     event_type_service = _build_event_type_service()
 
+    # An AO can move after the form opens. The bot writes with its own API key.
+    region_aos = {ao.id for ao in ao_service.get_region_aos(region_record.org_id)}
+    if org_id not in region_aos:
+        raise SeriesEditError("Selected AO unavailable in this region. Reopen Manage Series.")
+
     if safe_get(form_data, actions.CALENDAR_ADD_SERIES_NAME):
         series_name = safe_get(form_data, actions.CALENDAR_ADD_SERIES_NAME)
     else:
@@ -277,6 +463,20 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
     if safe_get(metadata, "series_id"):
         series_id = int(metadata["series_id"])
         existing_series = series_service.get_by_id(series_id)
+        if (
+            not existing_series
+            or existing_series.id != series_id
+            or not existing_series.is_active
+            or existing_series.org_id not in region_aos
+        ):
+            raise SeriesEditError("Series unavailable in this region. Reopen Manage Series.")
+        toggle = actions.SERIES_SET_END_DATE
+        selections = safe_get(body, "view", "state", "values", toggle, toggle, "selected_options")
+        clear_end_date = selections == [] and bool(metadata.get("original_end"))
+        if enabled and end_date == metadata.get("original_end"):
+            end_date = None
+        if (end_date is not None or clear_end_date) and metadata.get("original_end") != existing_series.end_date:
+            raise SeriesEditError("The series end date changed. Reopen the series and try again.")
         merged_meta = dict(safe_get(existing_series, "meta") or {})
         if exclude_from_pax_vault:
             merged_meta[META_EXCLUDE_FROM_PAX_VAULT] = True
@@ -298,8 +498,9 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             end_time=end_time,
             description=safe_get(form_data, actions.CALENDAR_ADD_SERIES_DESCRIPTION),
             location_id=location_id,
-            # end_date is not shown in the edit form; preserve from existing record
-            end_date=existing_series.end_date,
+            end_date=end_date,
+            clear_end_date=clear_end_date,
+            expected_end_date=existing_series.end_date,
             event_type_ids=[event_type_id] if event_type_id else [],
             event_tag_ids=[event_tag_id] if event_tag_id else [],
             is_active=True,
@@ -332,36 +533,42 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             meta[META_DO_NOT_SEND_AUTO_PREBLASTS] = True
 
         created_series = []
-        for dow in day_of_weeks:
-            created = series_service.create_series(
-                region_id=region_record.org_id,
-                ao_id=org_id,
-                name=series_name,
-                start_date=safe_get(form_data, actions.CALENDAR_ADD_SERIES_START_DATE),
-                start_time=start_time,
-                end_time=end_time,
-                day_of_week=dow,
-                description=safe_get(form_data, actions.CALENDAR_ADD_SERIES_DESCRIPTION),
-                location_id=location_id,
-                end_date=end_date,
-                recurrence_pattern=safe_get(form_data, actions.CALENDAR_ADD_SERIES_FREQUENCY),
-                recurrence_interval=recurrence_interval,
-                index_within_interval=index_within_interval,
-                event_type_ids=[event_type_id] if event_type_id else [],
-                event_tag_ids=[event_tag_id] if event_tag_id else [],
-                is_active=True,
-                is_private=is_private,
-                highlight=highlight,
-                meta=meta or None,
-            )
-            created_series.append(created)
-        # The API cascade automatically creates all future EventInstances; no local create needed.
-        for record in created_series:
-            trigger_map_revalidation(
-                logger=logger,
-                action="map.created",
-                map_update_data=MapUpdateData(eventId=record.id),
-            )
+        try:
+            for dow in day_of_weeks:
+                created = series_service.create_series(
+                    region_id=region_record.org_id,
+                    ao_id=org_id,
+                    name=series_name,
+                    start_date=safe_get(form_data, actions.CALENDAR_ADD_SERIES_START_DATE),
+                    start_time=start_time,
+                    end_time=end_time,
+                    day_of_week=dow,
+                    description=safe_get(form_data, actions.CALENDAR_ADD_SERIES_DESCRIPTION),
+                    location_id=location_id,
+                    end_date=end_date,
+                    recurrence_pattern=safe_get(form_data, actions.CALENDAR_ADD_SERIES_FREQUENCY),
+                    recurrence_interval=recurrence_interval,
+                    index_within_interval=index_within_interval,
+                    event_type_ids=[event_type_id] if event_type_id else [],
+                    event_tag_ids=[event_tag_id] if event_tag_id else [],
+                    is_active=True,
+                    is_private=is_private,
+                    highlight=highlight,
+                    meta=meta or None,
+                )
+                created_series.append((dow, created.id))
+        except Exception as exc:
+            if not created_series:
+                raise
+            raise PartialSeriesCreateError([day for day, _ in created_series], exc) from exc
+        finally:
+            for _, event_id in created_series:
+                trigger_map_revalidation(
+                    logger=logger,
+                    action="map.created",
+                    map_update_data=MapUpdateData(eventId=event_id),
+                    timeout=(2, 3),
+                )
         post_bot_log(
             client=client,
             region_record=region_record,
@@ -476,7 +683,7 @@ def handle_series_edit_delete(
         )
 
 
-SERIES_FORM = orm.BlockView(
+SERIES_FORM = _SeriesForm(
     blocks=[
         orm.InputBlock(
             label="AO",
@@ -508,12 +715,6 @@ SERIES_FORM = orm.BlockView(
             action=actions.CALENDAR_ADD_SERIES_START_DATE,
             element=orm.DatepickerElement(placeholder="Enter the start date"),
             optional=False,
-        ),
-        orm.InputBlock(
-            label="End Date",
-            action=actions.CALENDAR_ADD_SERIES_END_DATE,
-            element=orm.DatepickerElement(placeholder="Enter the end date"),
-            hint="If no end date is provided, the series will continue indefinitely.",
         ),
         orm.InputBlock(
             label="Start Time",
