@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.6.2](https://github.com/F3-Nation/f3-nation/compare/me@2.6.1...me@2.6.2) (2026-12-21)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.2.0
+    * @acme/shared bumped to 0.11.0
+    * @acme/ui bumped to 0.3.5
+
 ## [2.6.1](https://github.com/F3-Nation/f3-nation/compare/me@2.6.0...me@2.6.1) (2026-12-17)
 
 

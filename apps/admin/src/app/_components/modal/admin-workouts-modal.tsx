@@ -164,7 +164,6 @@ function WorkoutForm({ data }: { data: DataType[ModalType.ADMIN_EVENTS] }) {
   );
   const event = eventResponse?.event;
   const isEditing = !!event;
-  const actionText = isEditing ? "update" : "create";
   const fallbackActionText = isEditing ? "update" : "add";
   const actionTextPast = isEditing ? "updated" : "added";
 
@@ -252,8 +251,9 @@ function WorkoutForm({ data }: { data: DataType[ModalType.ADMIN_EVENTS] }) {
         const conflict = err instanceof ORPCError && err.code === "CONFLICT";
         if (conflict) await invalidateQueries("event");
         toast.error(
-          err instanceof ORPCError && err.code === "UNAUTHORIZED"
-            ? `You are not authorized to ${actionText} this event`
+          err instanceof ORPCError &&
+            (err.code === "UNAUTHORIZED" || err.code === "BAD_REQUEST")
+            ? err.message
             : conflict
               ? "This event changed. Reopen it and try again."
               : `Failed to ${fallbackActionText} event`,

@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.13.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.12.0...homepage@1.13.0) (2026-12-21)
+
+
+### Features
+
+* **admin,homepage,api,db:** simplify annual review ([#2219](https://github.com/F3-Nation/f3-nation/issues/2219)) ([3942ac8](https://github.com/F3-Nation/f3-nation/commit/3942ac84b34324577549f8d811922dd415168643))
+* **homepage,admin:** open the reviewed item from last-reviewed links ([#2215](https://github.com/F3-Nation/f3-nation/issues/2215)) ([9b8f058](https://github.com/F3-Nation/f3-nation/commit/9b8f058ffe63b33d8e0efe793c0dfecfc197cd9e))
+* **homepage,api,db:** show annual review progress and maintenance activity ([#2228](https://github.com/F3-Nation/f3-nation/issues/2228)) ([8000fed](https://github.com/F3-Nation/f3-nation/commit/8000fedf39bec60fa8b3f09032dc5a22ad02e089))
+* **map:** show additional same-day workouts in desktop previews ([#2226](https://github.com/F3-Nation/f3-nation/issues/2226)) ([00340fe](https://github.com/F3-Nation/f3-nation/commit/00340fe28baaf9b555b20e3cdfd50bff7b76b0a6))
+
+
+### Bug Fixes
+
+* **repo:** upgrade Node.js to 26.15.1 across development and container builds ([#2234](https://github.com/F3-Nation/f3-nation/issues/2234)) ([61160fe](https://github.com/F3-Nation/f3-nation/commit/61160fe7e696e7a43cdbfca3a524f3c490088655))
+* **slackbot:** retire superseded preblasts and check live attendance ([#2211](https://github.com/F3-Nation/f3-nation/issues/2211)) ([8112dfd](https://github.com/F3-Nation/f3-nation/commit/8112dfd08625b88a47bad982b877c6e82f5e4be2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.0
+    * @acme/ui bumped to 0.3.5
+
 ## [1.12.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.11.0...homepage@1.12.0) (2026-12-17)
 
 

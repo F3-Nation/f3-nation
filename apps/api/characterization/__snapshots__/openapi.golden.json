@@ -6407,6 +6407,10 @@
                   "isPrivate": {
                     "type": "boolean"
                   },
+                  "keepCanceled": {
+                    "description": "Cancel a cutoff-hidden workout on extension. Requires isActive: false.",
+                    "type": "boolean"
+                  },
                   "locationId": {
                     "anyOf": [
                       {
@@ -9933,6 +9937,275 @@
           }
         ],
         "summary": "List rows due for annual review",
+        "tags": [
+          "Last Reviewed"
+        ]
+      }
+    },
+    "/v1/last-reviewed/activity": {
+      "get": {
+        "operationId": "lastReviewed.activity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asOf": {
+                      "description": "UTC time the counts were computed; cached responses repeat it",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "campaign": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "emailAdded": {
+                              "description": "Qualifying records gaining an email in that update",
+                              "type": "number"
+                            },
+                            "logistics": {
+                              "description": "Qualifying records with location or schedule changes in that update",
+                              "type": "number"
+                            },
+                            "qualifying": {
+                              "description": "Distinct active records crossing the threshold since launch",
+                              "type": "number"
+                            },
+                            "withEdits": {
+                              "description": "Qualifying records edited in the same update",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "qualifying",
+                            "withEdits",
+                            "emailAdded",
+                            "logistics"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Overlapping counts, or null without complete campaign history"
+                    },
+                    "campaignStart": {
+                      "description": "Inclusive campaign launch instant",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "weeks": {
+                      "description": "Distinct records edited per trailing seven days, oldest first; null for incomplete periods",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "maxItems": 7,
+                      "minItems": 7,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "thresholdDate",
+                    "deactivationDate",
+                    "asOf",
+                    "campaignStart",
+                    "campaign",
+                    "weeks"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Count review changes and weekly edits in the selected area",
+        "tags": [
+          "Last Reviewed"
+        ]
+      }
+    },
+    "/v1/last-reviewed/progress": {
+      "get": {
+        "operationId": "lastReviewed.progress",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asOf": {
+                      "description": "UTC time the counts were computed; cached responses repeat it",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "groups": {
+                      "description": "Nonempty groups across all pages",
+                      "items": {
+                        "properties": {
+                          "qualifying": {
+                            "description": "Records meeting the review threshold",
+                            "type": "number"
+                          },
+                          "total": {
+                            "description": "Active records in this group",
+                            "type": "number"
+                          },
+                          "type": {
+                            "description": "Record type; other covers the remaining org types",
+                            "enum": [
+                              "ao",
+                              "region",
+                              "other",
+                              "location",
+                              "event"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "total",
+                          "qualifying"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "thresholdDate",
+                    "deactivationDate",
+                    "asOf",
+                    "groups"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Count active and qualifying records by type across the selected area",
         "tags": [
           "Last Reviewed"
         ]

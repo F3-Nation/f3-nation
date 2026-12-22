@@ -540,6 +540,24 @@ describe("AdminWorkoutsModal", () => {
       expect(mocks.save).not.toHaveBeenCalled();
     });
 
+    it.each(["UNAUTHORIZED", "BAD_REQUEST", "INTERNAL_SERVER_ERROR"])(
+      "explains a rejected series edit: %s",
+      async (code) => {
+        await loadEvent(null);
+        const message =
+          "Reactivate Test AO before restoring workouts on 2027-01-04.";
+        mocks.save.mockRejectedValueOnce(new ORPCError(code, { message }));
+        save();
+        await waitFor(() =>
+          expect(toast.error).toHaveBeenCalledWith(
+            code === "INTERNAL_SERVER_ERROR"
+              ? "Failed to update event"
+              : message,
+          ),
+        );
+      },
+    );
+
     it("leaves stored metadata out of a workout rename", async () => {
       await loadEvent(null, { mapSeed: true, note: "keep" });
 
