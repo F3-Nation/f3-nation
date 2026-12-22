@@ -533,8 +533,8 @@ class AchievementViews:
 
         # Metric options
         metric_options = as_selector_options(
-            names=["Posts (attendance count)", "Qs (times as Q)", "Unique AOs"],
-            values=["posts", "qs", "unique_aos"],
+            names=["Posts (attendance count)", "Qs (times as Q)", "Unique AOs", "Posts at an AO"],
+            values=["posts", "qs", "unique_aos", "posts_at_ao"],
         )
 
         # Category options
@@ -623,6 +623,7 @@ class AchievementViews:
                 ),
                 block_id=ACHIEVEMENT_NEW_METRIC,
                 optional=True,
+                hint=PlainTextObject(text="Posts at an AO counts every post until an AO filter is set through the API"),
             ),
             InputBlock(
                 label=PlainTextObject(text="Threshold"),

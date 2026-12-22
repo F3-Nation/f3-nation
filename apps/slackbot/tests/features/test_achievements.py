@@ -251,6 +251,34 @@ def test_new_achievement_form_has_no_hidden_filter_notice():
     assert form.get_block(achievements.ACHIEVEMENT_NEW_HIDDEN_FILTERS_NOTICE) is None
 
 
+def test_metric_options_cover_every_metric_the_award_job_supports():
+    from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
+
+    form = achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [])
+    options = form.get_block(achievements.ACHIEVEMENT_NEW_METRIC).element.options
+
+    assert {option.value for option in options} == SUPPORTED_THRESHOLD_TYPES
+
+
+def test_edit_form_prefills_a_posts_at_ao_metric():
+    achievement = SimpleNamespace(
+        name="Synthetic AO Regular",
+        description=None,
+        image_url=None,
+        auto_award=True,
+        auto_cadence=None,
+        auto_threshold_type="posts_at_ao",
+        auto_threshold=10,
+        auto_filters={"include": [{"ao_org_id": [55]}]},
+    )
+
+    form = achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [], edit_achievement=achievement)
+    element = form.get_block(achievements.ACHIEVEMENT_NEW_METRIC).element
+
+    assert element.initial_option is not None
+    assert element.initial_option.value == "posts_at_ao"
+
+
 def test_edit_form_prefills_only_the_filter_clauses_it_can_show(monkeypatch):
     captured = {}
     monkeypatch.setattr(achievements.SdkBlockView, "set_initial_values", lambda self, values: captured.update(values))
