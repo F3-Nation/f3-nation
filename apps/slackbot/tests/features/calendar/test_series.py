@@ -407,7 +407,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                 main_response(body, logger, client, MagicMock(), {})
             logger.error.assert_not_called()
             if reason == "race":
-                logger.warning.assert_called_once_with("slack.series.end_date_conflict")
+                logger.warning.assert_called_once_with("slack.series.save_conflict status=%s", 409)
             else:
                 logger.warning.assert_called()
             text = client.chat_postMessage.call_args.kwargs["text"]

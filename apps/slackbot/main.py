@@ -238,7 +238,7 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             if isinstance(exc, PartialSeriesCreateError):
                 exc = exc.failure
             if request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409:
-                logger.warning("slack.series.end_date_conflict")
+                logger.warning("slack.series.save_conflict status=%s", exc.status_code)
             elif isinstance(exc, (SeriesAccessError, SeriesEditError)):
                 logger.warning("slack.series.save_rejected reason=%s", type(exc).__name__)
             elif isinstance(exc, F3ApiError):
