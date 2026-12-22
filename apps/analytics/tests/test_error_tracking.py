@@ -167,7 +167,7 @@ def test_sigterm_flushes_then_hands_over_to_an_earlier_handler(monkeypatch, clie
     assert seen == [signal.SIGTERM]
 
 
-def test_sigterm_exits_when_the_flush_does_not_return(monkeypatch, client):
+def test_sigterm_exits_when_the_flush_does_not_return(monkeypatch, client, capsys):
     handler, _flushed = _installed_sigterm_handler(monkeypatch, client, signal.SIG_DFL)
     monkeypatch.setattr("analytics.error_tracking._FLUSH_TIMEOUT_SECONDS", 0.2)
     release = threading.Event()
@@ -190,6 +190,10 @@ def test_sigterm_exits_when_the_flush_does_not_return(monkeypatch, client):
     try:
         assert not worker.is_alive()
         assert outcome == [128 + signal.SIGTERM]
+        warning = json.loads(capsys.readouterr().out)
+        assert warning["event"] == "analytics.error_tracking.flush_timeout"
+        assert warning["severity"] == "WARNING"
+        assert warning["context"] == {"error_type": "TimeoutError", "timeout_seconds": 0.2}
     finally:
         release.set()
         worker.join(1)

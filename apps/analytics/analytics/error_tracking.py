@@ -160,6 +160,12 @@ def _install_sigterm_flush() -> None:
             flusher = threading.Thread(target=flush_error_tracking, daemon=True)
             flusher.start()
             flusher.join(_FLUSH_TIMEOUT_SECONDS)
+            if flusher.is_alive():
+                _warn_reporting_failure(
+                    "analytics.error_tracking.flush_timeout",
+                    TimeoutError(),
+                    timeout_seconds=_FLUSH_TIMEOUT_SECONDS,
+                )
         except Exception as error:
             _warn_reporting_failure("analytics.error_tracking.flush_thread_failed", error)
         if callable(previous):
