@@ -17243,7 +17243,9 @@
             "required": true,
             "schema": {
               "description": "The unique identifier of the organization",
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -17312,6 +17314,17 @@
                         "nation"
                       ],
                       "type": "string"
+                    },
+                    "parentId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "ID of the parent organization (for an AO, its region); null for the top of the tree"
                     },
                     "phone": {
                       "anyOf": [
@@ -17451,6 +17464,7 @@
                     "id",
                     "name",
                     "orgType",
+                    "parentId",
                     "email",
                     "phone",
                     "website",

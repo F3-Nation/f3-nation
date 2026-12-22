@@ -468,6 +468,9 @@ export const orgChartRouter = {
       z.object({
         orgId: z.coerce
           .number()
+          .int()
+          .min(1)
+          .max(2_147_483_647)
           .describe("The unique identifier of the organization"),
       }),
     )
@@ -484,6 +487,12 @@ export const orgChartRouter = {
         id: z.number().describe("Organization ID"),
         name: z.string().nullable().describe("Organization name"),
         orgType: z.enum(OrgType).describe("Organization type"),
+        parentId: z
+          .number()
+          .nullable()
+          .describe(
+            "ID of the parent organization (for an AO, its region); null for the top of the tree",
+          ),
         email: z.string().nullable().describe("Organization email"),
         phone: z.string().nullable().describe("Organization phone number"),
         website: z.string().nullable().describe("Organization website"),
@@ -524,6 +533,7 @@ export const orgChartRouter = {
           id: schema.orgs.id,
           name: schema.orgs.name,
           orgType: schema.orgs.orgType,
+          parentId: schema.orgs.parentId,
           email: schema.orgs.email,
           phone: schema.orgs.phone,
           website: schema.orgs.website,
@@ -605,6 +615,7 @@ export const orgChartRouter = {
         id: org.id,
         name: org.name,
         orgType: org.orgType,
+        parentId: org.parentId,
         email: org.email,
         phone: org.phone,
         website: org.website,

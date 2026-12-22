@@ -101,6 +101,9 @@ export function readViewFromUrl(): DirectoryView {
   return view === "table" ? "table" : "map";
 }
 
+/** Ids are 32-bit database serials; anything larger can't name a record. */
+const MAX_ID = 2_147_483_647;
+
 function readIdList(name: string): number[] {
   if (typeof window === "undefined") return [];
   const param = new URLSearchParams(window.location.search).get(name);
@@ -108,7 +111,7 @@ function readIdList(name: string): number[] {
   const ids = param
     .split(",")
     .map(Number)
-    .filter((id) => Number.isSafeInteger(id) && id > 0);
+    .filter((id) => Number.isSafeInteger(id) && id > 0 && id <= MAX_ID);
   return [...new Set(ids)];
 }
 
