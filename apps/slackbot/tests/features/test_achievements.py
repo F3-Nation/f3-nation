@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from features import achievements
 from infrastructure.api_client.exceptions import F3ApiError
+from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
 
 REGION_ID = 17
 
@@ -255,7 +256,7 @@ def test_new_achievement_form_does_not_offer_posts_at_ao():
     form = achievements.AchievementViews.build_new_achievement_modal(REGION_ID, [], [])
     options = form.get_block(achievements.ACHIEVEMENT_NEW_METRIC).element.options
 
-    assert [option.value for option in options] == ["posts", "qs", "unique_aos"]
+    assert {option.value for option in options} == SUPPORTED_THRESHOLD_TYPES - {"posts_at_ao"}
 
 
 def test_edit_form_prefills_a_posts_at_ao_metric():
