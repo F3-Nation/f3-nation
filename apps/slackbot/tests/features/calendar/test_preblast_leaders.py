@@ -372,6 +372,7 @@ def test_empty_exact_history_requires_a_known_channel(known):
         "untrusted",
         "public",
         "archived",
+        "nonboolean_channel",
         "pending",
         "external",
         "other_ao",
@@ -387,7 +388,7 @@ def test_nonmember_joins_only_a_configured_local_public_channel(case):
     client, logger = MagicMock(), MagicMock()
     info = {
         "id": "COLD",
-        "is_channel": True,
+        "is_channel": "false" if case == "nonboolean_channel" else True,
         "is_private": case == "private",
         "is_shared": case == "shared",
         "is_ext_shared": case == "external",

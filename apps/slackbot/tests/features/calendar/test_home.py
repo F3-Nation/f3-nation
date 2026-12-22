@@ -2596,12 +2596,14 @@ def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(m
     _images_then_failed_update(monkeypatch, "not_found")
 
 
-@pytest.mark.parametrize("confirmed", [True, False])
-def test_home_joins_only_slack_confirmed_ao_after_repost(brook_event, confirmed):
+@pytest.mark.parametrize("case", ["confirmed", "missing", "different_request"])
+def test_home_joins_only_slack_confirmed_ao_after_repost(brook_event, monkeypatch, case):
     client = MagicMock()
     client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
     client.chat_postMessage.return_value = {"ts": "1800000000.000100"}
-    if confirmed:
+    if case == "different_request":
+        monkeypatch.setattr(home, "get_preblast_channel", lambda *_: "C_OTHER")
+    if case != "missing":
         client.chat_postMessage.return_value["channel"] = "C_T_200"
     brook_event.preblast_info.event_record.org_meta = {"slack_channel_id": "C_T_200"}
     saved = home._build_preblast_service.return_value.persist_posted_preblast.return_value
@@ -2636,7 +2638,7 @@ def test_home_joins_only_slack_confirmed_ao_after_repost(brook_event, confirmed)
         "U_ACTOR",
         True,
     )
-    if confirmed:
+    if case == "confirmed":
         client.conversations_join.assert_called_once_with(channel="C_T_200")
         assert client.chat_update.call_args.kwargs["blocks"] == []
         assert "C_T_200&ts=1800000000.000100" in client.chat_update.call_args.kwargs["text"]
