@@ -30,6 +30,12 @@ import {
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import {
+  canRestoreWorkout,
+  checkWorkoutDate,
+  lockSchedules,
+  originalSlot,
+} from "../lib/workout-placement";
 import { logWarn } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
@@ -805,6 +811,12 @@ export const eventInstanceRouter = {
         name: z.string().optional(),
         description: z.string().nullish(),
         isActive: z.boolean().optional(),
+        keepCanceled: z
+          .boolean()
+          .optional()
+          .describe(
+            "Cancel a cutoff-hidden workout on extension. Requires isActive: false.",
+          ),
         locationId: z.coerce.number().nullish(),
         orgId: z.coerce.number(),
         seriesId: z.coerce.number().nullish(), // Link to series if this is a series instance
@@ -857,10 +869,12 @@ export const eventInstanceRouter = {
       let existingHighlight: boolean | null = null;
       let existingIsPrivate: boolean | null = null;
       let existingSeriesId: number | null = null;
+      let placement: { orgId: number; startDate: string } | undefined;
       if (input.id) {
         const [existing] = await ctx.db
           .select({
             orgId: schema.eventInstances.orgId,
+            startDate: schema.eventInstances.startDate,
             name: schema.eventInstances.name,
             isActive: schema.eventInstances.isActive,
             highlight: schema.eventInstances.highlight,
@@ -908,6 +922,7 @@ export const eventInstanceRouter = {
         existingHighlight = existing.highlight;
         existingIsPrivate = existing.isPrivate;
         existingSeriesId = existing.seriesId;
+        placement = existing;
       } else {
         const createAuth = await checkHasRoleOnOrg({
           orgId: input.orgId,
@@ -1008,12 +1023,75 @@ export const eventInstanceRouter = {
         eventTagId,
         name: _inputName,
         isActive: _inputIsActive,
+        keepCanceled,
         highlight: _inputHighlight,
         isPrivate: _inputIsPrivate,
         ...eventData
       } = input;
 
       const result = await ctx.db.transaction(async (tx) => {
+        const target =
+          input.seriesId === undefined ? existingSeriesId : input.seriesId;
+        const instance = schema.eventInstances;
+        const moved =
+          target !== existingSeriesId ||
+          input.startDate !== placement?.startDate;
+        const seriesIds = [existingSeriesId, target].filter((id) => id != null);
+        if (keepCanceled && input.isActive !== false)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "Keep canceled requires inactive status.",
+          });
+        const restoring = existingIsActive === false && input.isActive === true;
+        if ((moved || restoring) && seriesIds.length) {
+          await lockSchedules(tx, seriesIds);
+        }
+        let seriesSlotDate: string | null | undefined;
+        if (input.id) {
+          const [current] = await tx
+            .select({
+              orgId: instance.orgId,
+              seriesId: instance.seriesId,
+              startDate: instance.startDate,
+              slot: instance.seriesSlotDate,
+              active: instance.isActive,
+            })
+            .from(instance)
+            .where(eq(instance.id, input.id))
+            .for("no key update");
+          if (
+            !current ||
+            current.orgId !== placement?.orgId ||
+            current.seriesId !== existingSeriesId ||
+            current.startDate !== placement.startDate ||
+            (input.isActive === true && current.active !== existingIsActive)
+          ) {
+            throw new ORPCError("CONFLICT", {
+              message: "Workout changed. Reload before saving.",
+            });
+          }
+          if (restoring && target != null) {
+            void logIfOrgTreeExceedsMaxDepth(ctx.db);
+            const eligible = await canRestoreWorkout(
+              tx,
+              target,
+              input.orgId,
+              input.startDate,
+            );
+            if (!eligible)
+              throw new ORPCError("BAD_REQUEST", {
+                message:
+                  "Check the series end date and activate the series and host AO before restoring this workout.",
+              });
+          }
+          seriesSlotDate =
+            target != null && target === existingSeriesId
+              ? originalSlot(current, input.startDate)
+              : null;
+        }
+        if (moved && target != null) {
+          void logIfOrgTreeExceedsMaxDepth(ctx.db);
+          await checkWorkoutDate(tx, ctx.session, target, input);
+        }
         // Create or update the event instance
         const [upserted] = await tx
           .insert(schema.eventInstances)
@@ -1029,9 +1107,17 @@ export const eventInstanceRouter = {
             set: {
               ...eventData,
               name,
-              isActive,
+              isActive: input.isActive,
               highlight,
               isPrivate,
+              seriesSlotDate,
+              deactivatedBySeriesEnd:
+                input.isActive === true ||
+                keepCanceled ||
+                (input.seriesId !== undefined &&
+                  input.seriesId !== existingSeriesId)
+                  ? false
+                  : undefined,
               // An edit without a timestamp must not move the current post to a stale channel.
               ...(input.meta !== undefined && input.preblastTs === undefined
                 ? {
@@ -1088,7 +1174,12 @@ export const eventInstanceRouter = {
           }
         }
 
-        return upserted;
+        const {
+          deactivatedBySeriesEnd: _cutoff,
+          seriesSlotDate: _slot,
+          ...saved
+        } = upserted;
+        return saved;
       });
 
       return result;
@@ -1248,7 +1339,7 @@ export const eventInstanceRouter = {
       // Soft delete for event instances
       await ctx.db
         .update(schema.eventInstances)
-        .set({ isActive: false })
+        .set({ isActive: false, deactivatedBySeriesEnd: false })
         .where(eq(schema.eventInstances.id, input.id));
 
       return { eventInstanceId: input.id };

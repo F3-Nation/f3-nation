@@ -45,6 +45,8 @@ export interface OrgDetail {
   id: number;
   name: string | null;
   orgType: OrgType;
+  /** The parent org (an AO's region); missing from APIs older than it. */
+  parentId?: number | null;
   email: string | null;
   phone: string | null;
   website: string | null;

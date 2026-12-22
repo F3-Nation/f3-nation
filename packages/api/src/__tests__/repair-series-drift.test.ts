@@ -573,6 +573,10 @@ describe("series drift repair against Postgres", () => {
   });
 
   it("writes the planned changes and records the audit source", async () => {
+    const shortened = await insertSeries(ao1, { endDate: day(0) });
+    await approve({ eventId: shortened });
+    await insertDate(shortened);
+    const beyond = await insertDate(shortened, { startDate: day(7) });
     const untouched = ["c", "d", "e", "f", "h", "dd0", "r3", "mv"] as const;
     const before = await Promise.all(untouched.map((key) => read(ids[key])));
 
@@ -629,7 +633,14 @@ describe("series drift repair against Postgres", () => {
     expect((await datesOf(series.r)).map(({ startDate }) => startDate)).toEqual(
       [day(1), day(8), day(14)],
     );
-    expect(await read(ids.r1)).toMatchObject({ isActive: false });
+    expect(await read(beyond)).toMatchObject({
+      isActive: false,
+      deactivatedBySeriesEnd: true,
+    });
+    expect(await read(ids.r1)).toMatchObject({
+      isActive: false,
+      deactivatedBySeriesEnd: false,
+    });
     expect((await datesOf(series.p)).map(({ startDate }) => startDate)).toEqual(
       [day(35), day(42), day(49)],
     );

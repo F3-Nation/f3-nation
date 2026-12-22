@@ -7,6 +7,7 @@ from copy import copy
 from types import SimpleNamespace
 
 import pytest
+import requests
 from google.cloud.logging_v2.handlers import StructuredLogHandler
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import SlackResponse
@@ -1602,3 +1603,27 @@ def test_log_error_event_logs_at_the_requested_level():
     assert record.levelno == logging.WARNING
     assert record.json_fields["event"] == "slack.test.retrying"
     assert SENSITIVE_TEXT not in repr(record.__dict__)
+
+
+@pytest.mark.parametrize("status", [503, None])
+def test_map_refresh_warning_identifies_failed_event_without_request_details(monkeypatch, caplog, status):
+    monkeypatch.setenv("MAP_REVALIDATION_URL", "https://example.invalid/refresh")
+    monkeypatch.setenv("MAP_REVALIDATION_KEY", SENSITIVE_TEXT)
+
+    def fail(**kwargs):
+        if status is None:
+            raise requests.ConnectionError(SENSITIVE_TEXT)
+        response = requests.Response()
+        response.status_code = status
+        response.reason = SENSITIVE_TEXT
+        return response
+
+    monkeypatch.setattr(requests, "post", fail)
+    logger = logging.getLogger("test.map.refresh")
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        assert not helper_functions.trigger_map_revalidation(
+            logger=logger, action="map.created", map_update_data=helper_functions.MapUpdateData(eventId=42)
+        )
+    reason = "HTTPError" if status else "ConnectionError"
+    assert caplog.messages == [f"slack.map.revalidation_failed event_id=42 reason={reason} status={status}"]
+    assert SENSITIVE_TEXT not in caplog.text

@@ -396,6 +396,7 @@ describe("event mutation map cache", () => {
       expect({ ...saved, updated: instance.updated }).toEqual({
         ...instance,
         isActive: false,
+        deactivatedBySeriesEnd: true,
       });
     }
     for (const instance of [past, otherInstance]) {
