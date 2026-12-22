@@ -218,8 +218,9 @@ its `deploy` job, for any tag, sits in the one group `deploy-homepage` with
 to it as well: while one Homepage deploy waits for approval, the next tag's
 deploy waits behind it, and a still newer tag's deploy replaces that waiting
 one. Because only the deploy is serialized, an older tag's run can reach
-`deploy` after a newer tag has published: reject that deploy, since approving
-it would publish the older release over the newer one.
+`deploy` after a newer tag has published: reject an older deploy that reaches
+approval after a newer release has published, unless it is an intentional
+rollback.
 
 #### Who can release and approve
 

@@ -120,9 +120,10 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
           path: apps/homepage/out
-          # The deploy job waits for a github-pages reviewer, often for days, and
-          # publishes this artifact once approved; the action's default keeps it
-          # for one day.
+          # The deploy job may queue behind an older Homepage deploy and then wait
+          # for a github-pages reviewer; it publishes this artifact once approved.
+          # The artifact expires 30 days after this upload (the action's default is
+          # one day), so a deploy older than that is re-run, not approved.
           retention-days: 30
 
   # ── Deploy to GitHub Pages ──

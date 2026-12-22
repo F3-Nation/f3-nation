@@ -294,7 +294,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 ### Step 4: Test
 
-<!-- scripts/check-filed-plans.sh finds the link by "Staging test plan, #<n>"; change both together. -->
+<!-- scripts/check-filed-plans.sh finds the link by "Staging test plan, #<n>"; change both together. Delete this item when no test plan was drafted (SKILL.md step 7). -->
 
 - [ ] **Work through the Staging test plan, #{{TEST_PLAN_ISSUE}},** with any volunteers who claimed sections there. Owner: Release lead
   - **Watch:** keep the app error logs streaming. Post any new error not on the [known-noise list](#known-noise-ignore-these) in `#monorepo` with the time and what you were doing. {{ANYTHING_ELSE_TO_WATCH}}
@@ -410,6 +410,16 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   ```
 
   Traffic then stays on that revision until `--to-latest` sends it back.{{APPS_NOT_TO_ROLL_BACK_AND_WHY}}
+
+<!-- OPTIONAL (Production, only when Homepage is in the release): -->
+
+- **Homepage misbehaves:** post it in `#monorepo` first. If rolling back makes sense, the Release lead re-deploys the Homepage tag before this release from `main`; a `github-pages` reviewer other than the Release lead approves its `deploy` job:
+
+  ```bash
+  gh api 'repos/F3-Nation/f3-nation/git/matching-refs/tags/homepage@' --jq '.[].ref | sub("refs/tags/";"")' | sort -V | tail -3
+  TAG=paste-the-homepage-tag-before-this-release
+  gh workflow run deploy-homepage.yml --repo F3-Nation/f3-nation --ref main -f tag="$TAG"
+  ```
 
 <!-- OPTIONAL (only if there is a migration): one bullet on how to undo it, naming the backup (the newest of the time-stamped files; the backup refuses to run once the migration is in, so every file is from before it) and any restore notes. -->
 <!-- OPTIONAL (one bullet per setting change, with its rollback block). -->
