@@ -334,7 +334,7 @@ Use `hog`, the PostHog CLI, for PostHog tasks, such as querying data or managing
 - `hog commands -o json` lists every command, with its options and the scopes it needs.
 - `hog api search <pattern>` finds a PostHog API tool, `hog api info <tool>` shows its input, and `hog api call <tool>` runs it.
 - Before starting a PostHog task, run `hog skills search <keywords>` to find a step-by-step guide for it. If one matches, run `hog skills read <skill>` and follow it.
-- When a command needs a login or a scope, its error names the `hog auth` command to run.
+- If a command requires a login or additional scopes, use `hog auth` to inspect or update your credentials.
 
 </posthog>
 
