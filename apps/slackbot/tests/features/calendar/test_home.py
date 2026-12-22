@@ -2596,6 +2596,57 @@ def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(m
     _images_then_failed_update(monkeypatch, "not_found")
 
 
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_home_joins_only_slack_confirmed_ao_after_repost(brook_event, confirmed):
+    client = MagicMock()
+    client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
+    client.chat_postMessage.return_value = {"ts": "1800000000.000100"}
+    if confirmed:
+        client.chat_postMessage.return_value["channel"] = "C_T_200"
+    brook_event.preblast_info.event_record.org_meta = {"slack_channel_id": "C_T_200"}
+    saved = home._build_preblast_service.return_value.persist_posted_preblast.return_value
+    saved.previous_preblast_channel = "C_T_200"
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": "C_T_200",
+            "is_channel": True,
+            "is_archived": False,
+            "is_private": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
+    }
+    client.conversations_history.side_effect = [
+        SlackApiError("Not a member", {"error": "not_in_channel"}),
+        {
+            "messages": [
+                {
+                    "ts": "1700000000.000100",
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+                }
+            ]
+        },
+    ]
+    home._update_preblast_post(
+        client,
+        MagicMock(),
+        _brook_settings(default_preblast_destination="ao_channel"),
+        brook_event.preblast_info,
+        7,
+        "U_ACTOR",
+        True,
+    )
+    if confirmed:
+        client.conversations_join.assert_called_once_with(channel="C_T_200")
+        assert client.chat_update.call_args.kwargs["blocks"] == []
+        assert "C_T_200&ts=1800000000.000100" in client.chat_update.call_args.kwargs["text"]
+        client.chat_postEphemeral.assert_not_called()
+    else:
+        client.conversations_join.assert_not_called()
+        client.chat_update.assert_called_once()
+        assert "previous preblast" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
 def test_home_retires_verified_previous_post_after_transient_failure(brook_event):
     client = MagicMock()
     client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]

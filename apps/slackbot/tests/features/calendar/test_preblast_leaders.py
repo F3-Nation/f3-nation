@@ -208,19 +208,40 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
     assert [block["action_id"] for block in info.action_blocks] == expected_actions
 
 
-def test_reposts_replace_only_the_previous_message_and_keep_the_roster():
+@pytest.mark.parametrize("member", [True, False])
+def test_reposts_replace_only_the_previous_message_and_keep_the_roster(member):
     info = _info(WITH_LEADERS, 1761800000.0001)
     info.event_record.meta = {"preblast_post_channel_id": "C_FIRST"}
+    info.event_record.org_meta = {"slack_channel_id": "C_FIRST"}
     client = MagicMock()
-    client.conversations_history.side_effect = lambda **kwargs: {
-        "messages": [
-            {
-                "ts": kwargs["latest"],
-                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
-            }
-        ]
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": "C_FIRST",
+            "is_channel": True,
+            "is_archived": False,
+            "is_private": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
     }
-    client.chat_postMessage.side_effect = [{"ts": "1761800001.000200"}, {"ts": "1761800002.000300"}]
+
+    def history(**kwargs):
+        if not member and not client.conversations_join.called:
+            raise event_preblast.SlackApiError("Not a member", {"error": "not_in_channel"})
+        return {
+            "messages": [
+                {
+                    "ts": kwargs["latest"],
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+                }
+            ]
+        }
+
+    client.conversations_history.side_effect = history
+    client.chat_postMessage.side_effect = [
+        {"channel": "C_FIRST", "ts": "1761800001.000200"},
+        {"channel": "C_FIRST", "ts": "1761800002.000300"},
+    ]
     events = MagicMock()
     events.persist_posted_preblast.side_effect = [
         SimpleNamespace(id=EVENT_ID, previous_preblast_ts=ts, previous_preblast_channel="C_FIRST")
@@ -235,8 +256,15 @@ def test_reposts_replace_only_the_previous_message_and_keep_the_roster():
     ):
         for _ in range(2):
             event_preblast.send_preblast(
-                client=client, region_record=MagicMock(team_id="T1"), event_instance_id=EVENT_ID, repost=True
+                client=client,
+                region_record=MagicMock(team_id="T1", default_preblast_destination="ao_channel"),
+                event_instance_id=EVENT_ID,
+                repost=True,
             )
+    if member:
+        client.conversations_join.assert_not_called()
+    else:
+        client.conversations_join.assert_called_once_with(channel="C_FIRST")
     assert "ts=1761800001.000200" in bot_log.call_args_list[0].kwargs["text"]
     assert len(client.chat_update.call_args_list) == 2
     for call, old, new in zip(
@@ -335,7 +363,26 @@ def test_empty_exact_history_requires_a_known_channel(known):
     client.chat_update.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["private", "shared", "unknown", "untrusted", "public"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "private",
+        "shared",
+        "unknown",
+        "untrusted",
+        "public",
+        "archived",
+        "pending",
+        "external",
+        "other_ao",
+        "regional_mode",
+        "missing_previous",
+        "wrong_response",
+        "different_channel",
+        "wrong_event",
+        "denied",
+    ],
+)
 def test_nonmember_joins_only_a_configured_local_public_channel(case):
     client, logger = MagicMock(), MagicMock()
     info = {
@@ -343,35 +390,58 @@ def test_nonmember_joins_only_a_configured_local_public_channel(case):
         "is_channel": True,
         "is_private": case == "private",
         "is_shared": case == "shared",
-        "is_ext_shared": False,
+        "is_ext_shared": case == "external",
+        "is_archived": case == "archived",
+        "is_pending_ext_shared": case == "pending",
     }
     client.conversations_info.return_value = {"channel": {} if case == "unknown" else info}
     client.conversations_history.side_effect = [
-        event_preblast.SlackApiError("private detail", {"error": "not_in_channel"}),
+        event_preblast.SlackApiError(
+            "private detail", {"error": "missing_scope" if case == "denied" else "not_in_channel"}
+        ),
         {
             "messages": [
                 {
                     "ts": "1.000100",
-                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+                    "metadata": {
+                        "event_type": "preblast",
+                        "event_payload": {"event_instance_id": EVENT_ID + 1 if case == "wrong_event" else EVENT_ID},
+                    },
                 }
             ]
         },
     ]
     client.chat_update.side_effect = [TimeoutError(), {}]
-    settings = SimpleNamespace(team_id="T", preblast_destination_channel="COTHER" if case == "untrusted" else "COLD")
+    settings = SimpleNamespace(
+        team_id="T",
+        preblast_destination_channel="COLD" if case == "public" else "COTHER",
+        default_preblast_destination="specified_channel" if case in ("regional_mode", "public") else "ao_channel",
+    )
+    destination = "CNEW" if case in ("public", "different_channel") else "COLD"
     saved = SimpleNamespace(
         id=EVENT_ID,
         previous_preblast_ts=1.0001,
-        previous_preblast_channel="COLD",
+        previous_preblast_channel=None if case == "missing_previous" else "COLD",
         meta={"preblast_channel_id": "COLD"},
-        org_meta={"slack_channel_id": "COLD"},
+        org_meta={"slack_channel_id": "COTHER" if case == "other_ao" else "COLD"},
     )
-    assert event_preblast.retire_previous_post(client, logger, settings, saved, "COLD", "CNEW", "2.000200") is (
-        case == "public"
-    )
+    assert event_preblast.retire_previous_post(
+        client,
+        logger,
+        settings,
+        saved,
+        "COLD",
+        destination,
+        "2.000200",
+        event=None if case == "untrusted" else saved,
+        post_response={"channel": "COTHER" if case == "wrong_response" else destination},
+    ) is (case == "public")
     if case == "public":
         client.conversations_join.assert_called_once_with(channel="COLD")
         assert client.chat_update.call_count == 2
+    elif case == "wrong_event":
+        client.conversations_join.assert_called_once_with(channel="COLD")
+        client.chat_update.assert_not_called()
     else:
         client.conversations_join.assert_not_called()
         client.chat_update.assert_not_called()

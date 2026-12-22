@@ -1004,7 +1004,6 @@ def _valid_channel(channel: object) -> bool:
 
 
 def _configured_channel(settings: SlackSettings, channel: str) -> bool:
-    # Editor-controlled AO and event metadata cannot authorize a channel join.
     return channel == getattr(settings, "preblast_destination_channel", None)
 
 
@@ -1039,7 +1038,8 @@ def retire_preblast(
             info = client.conversations_info(channel=channel)["channel"]
             if (
                 info.get("id") != channel
-                or not info.get("is_channel")
+                or info.get("is_channel") is not True
+                or info.get("is_archived") is not False
                 or info.get("is_private") is not False
                 or info.get("is_shared") is not False
                 or info.get("is_ext_shared") is not False
@@ -1084,13 +1084,22 @@ def retire_preblast(
         return False
 
 
-def retire_previous_post(client, logger, settings, saved, fallback_channel, new_channel, new_ts):
+def retire_previous_post(
+    client, logger, settings, saved, fallback_channel, new_channel, new_ts, *, event, post_response
+):
     if not saved.previous_preblast_ts:
         return True
     channel = saved.previous_preblast_channel or fallback_channel
     ts = f"{saved.previous_preblast_ts:.6f}"
     if (channel, ts) == (new_channel, new_ts):
         return True
+    # An editable destination or a guessed previous channel alone cannot authorize membership.
+    same_ao = (
+        getattr(settings, "default_preblast_destination", None) == constants.CONFIG_DESTINATION_AO["value"]
+        and saved.previous_preblast_channel == new_channel
+        and safe_get(getattr(event, "org_meta", None), "slack_channel_id") == new_channel
+        and safe_get(post_response, "channel") == new_channel
+    )
     return retire_preblast(
         client,
         logger,
@@ -1101,7 +1110,7 @@ def retire_previous_post(client, logger, settings, saved, fallback_channel, new_
         new_channel,
         new_ts,
         known_channel=bool(saved.previous_preblast_channel),
-        allow_join=_configured_channel(settings, channel),
+        allow_join=_configured_channel(settings, channel) or same_ao,
     )
 
 
@@ -1258,6 +1267,8 @@ def send_preblast(
                     decision.posted_channel_id or desired_channel,
                     desired_channel,
                     res["ts"],
+                    event=event,
+                    post_response=res,
                 )
     elif mode == PostMode.UPDATE_EXISTING:
         posted_channel = decision.posted_channel_id or desired_channel

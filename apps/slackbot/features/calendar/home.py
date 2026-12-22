@@ -1294,6 +1294,8 @@ def _update_preblast_post(
                 posted_channel,
                 thread_channel,
                 thread_ts,
+                event=preblast_info.event_record,
+                post_response=response if thread_channel == new_channel else None,
             ):
                 post_hc_ephemeral(
                     {},
