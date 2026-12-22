@@ -1007,6 +1007,18 @@ def _configured_channel(settings: SlackSettings, channel: str) -> bool:
     return channel == getattr(settings, "preblast_destination_channel", None)
 
 
+def _confirmed_ao_channel(settings, event, requested, response):
+    mode = getattr(settings, "default_preblast_destination", None)
+    implicit_ao = mode is None and not getattr(settings, "preblast_destination_channel", None)
+    if (
+        (mode == constants.CONFIG_DESTINATION_AO["value"] or implicit_ao)
+        and safe_get(getattr(event, "org_meta", None), "slack_channel_id") == requested
+        and safe_get(response, "channel") == requested
+    ):
+        return requested
+    return None
+
+
 def retire_preblast(
     client: WebClient,
     logger: Logger,
@@ -1018,7 +1030,8 @@ def retire_preblast(
     new_ts: str,
     *,
     known_channel: bool = True,
-    allow_join: bool = False,
+    configured_channel: bool = False,
+    same_ao: bool = False,
 ) -> bool:
     """Event editors can change the stored destination. Verify it against Slack before clearing controls."""
     if not _valid_channel(channel) or not _valid_channel(new_channel):
@@ -1030,10 +1043,11 @@ def retire_preblast(
                 channel=channel, oldest=ts, latest=ts, inclusive=True, limit=1, include_all_metadata=True
             )
 
+        joined = False
         try:
             history = lookup()
         except SlackApiError as error:
-            if not allow_join or error.response.get("error") != "not_in_channel":
+            if not (configured_channel or same_ao) or error.response.get("error") != "not_in_channel":
                 raise
             info = client.conversations_info(channel=channel)["channel"]
             if (
@@ -1045,8 +1059,16 @@ def retire_preblast(
                 or info.get("is_ext_shared") is not False
                 or info.get("is_pending_ext_shared")
             ):
+                logger.warning("slack.preblast.join_refused event_instance_id=%s channel=%s", event_id, channel)
                 return False
+            if not configured_channel:
+                # AO mappings can change while Slack posts the replacement.
+                current = _build_event_instance_service().get_by_id(event_id)
+                if not current or current.id != event_id or safe_get(current.org_meta, "slack_channel_id") != channel:
+                    logger.warning("slack.preblast.join_refused event_instance_id=%s channel=%s", event_id, channel)
+                    return False
             client.conversations_join(channel=channel)
+            joined = True
             history = lookup()
         messages = history["messages"]
         if not messages:
@@ -1057,6 +1079,10 @@ def retire_preblast(
             or safe_get(message, "metadata", "event_type") != "preblast"
             or safe_get(message, "metadata", "event_payload", "event_instance_id") != event_id
         ):
+            if joined:
+                logger.warning(
+                    "slack.preblast.retirement_unverified event_instance_id=%s channel=%s", event_id, channel
+                )
             return False
         link = f"slack://channel?team={team}&id={new_channel}&ts={new_ts}"
 
@@ -1095,10 +1121,8 @@ def retire_previous_post(
         return True
     # An editable destination or a guessed previous channel alone cannot authorize membership.
     same_ao = (
-        getattr(settings, "default_preblast_destination", None) == constants.CONFIG_DESTINATION_AO["value"]
-        and saved.previous_preblast_channel == new_channel
-        and safe_get(getattr(event, "org_meta", None), "slack_channel_id") == new_channel
-        and safe_get(post_response, "channel") == new_channel
+        saved.previous_preblast_channel == new_channel
+        and _confirmed_ao_channel(settings, event, new_channel, post_response) == new_channel
     )
     return retire_preblast(
         client,
@@ -1110,7 +1134,8 @@ def retire_previous_post(
         new_channel,
         new_ts,
         known_channel=bool(saved.previous_preblast_channel),
-        allow_join=_configured_channel(settings, channel) or same_ao,
+        configured_channel=_configured_channel(settings, channel),
+        same_ao=same_ao,
     )
 
 
@@ -1673,9 +1698,10 @@ def _destination(event):
     )
 
 
-def reconcile_post(client, logger, settings, event_id, channel, ts, latest):
+def reconcile_post(client, logger, settings, event_id, channel, ts, latest, *, confirmed_ao_channel=None):
     """Repair a delayed Slack write that restored a superseded message's controls."""
-    new_channel = (latest.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY) or channel
+    recorded = (latest.meta or {}).get(PREBLAST_POST_CHANNEL_META_KEY)
+    new_channel = recorded or channel
     if (new_channel, f"{latest.preblast_ts:.6f}") == (channel, ts):
         return True
     return retire_preblast(
@@ -1687,7 +1713,10 @@ def reconcile_post(client, logger, settings, event_id, channel, ts, latest):
         settings.team_id,
         new_channel,
         f"{latest.preblast_ts:.6f}",
-        allow_join=_configured_channel(settings, channel),
+        configured_channel=_configured_channel(settings, channel),
+        same_ao=(
+            confirmed_ao_channel == channel == recorded and safe_get(latest.org_meta, "slack_channel_id") == channel
+        ),
     )
 
 

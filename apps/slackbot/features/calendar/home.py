@@ -31,6 +31,7 @@ from features.calendar.event_preblast import (
     _build_attendance_service,
     _build_event_instance_service,
     _build_preblast_service,
+    _confirmed_ao_channel,
     _destination,
     _insert_preblast_image,
     _send_preblast_blocks,
@@ -1236,6 +1237,7 @@ def _update_preblast_post(
 
     check_destination = True
     conflict = False
+    confirmed_ao_channel = None
     try:
         _send_preblast_blocks(
             client.chat_update,
@@ -1272,6 +1274,10 @@ def _update_preblast_post(
         except Exception as persist_error:
             conflict = isinstance(persist_error, F3ApiError) and persist_error.status_code == 409
             check_destination = conflict
+            if conflict:
+                confirmed_ao_channel = _confirmed_ao_channel(
+                    region_record, preblast_info.event_record, new_channel, response
+                )
             if not conflict:
                 log_error_event(
                     logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
@@ -1315,7 +1321,14 @@ def _update_preblast_post(
             if conflict or _destination(latest) != _destination(preblast_info.event_record):
                 if (
                     not reconcile_post(
-                        client, logger, region_record, event_instance_id, thread_channel, thread_ts, latest
+                        client,
+                        logger,
+                        region_record,
+                        event_instance_id,
+                        thread_channel,
+                        thread_ts,
+                        latest,
+                        confirmed_ao_channel=confirmed_ao_channel,
                     )
                     and repost
                 ):

@@ -243,6 +243,7 @@ def test_reposts_replace_only_the_previous_message_and_keep_the_roster(member):
         {"channel": "C_FIRST", "ts": "1761800002.000300"},
     ]
     events = MagicMock()
+    events.get_by_id.return_value = info.event_record
     events.persist_posted_preblast.side_effect = [
         SimpleNamespace(id=EVENT_ID, previous_preblast_ts=ts, previous_preblast_channel="C_FIRST")
         for ts in (1761800000.0001, 1761800001.0002)
@@ -251,6 +252,7 @@ def test_reposts_replace_only_the_previous_message_and_keep_the_roster(member):
     with (
         patch.object(event_preblast, "build_preblast_info", return_value=info),
         patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "_build_event_instance_service", return_value=events),
         patch.object(event_preblast, "get_preblast_channel", return_value="C_FIRST"),
         patch.object(event_preblast, "post_bot_log") as bot_log,
     ):
@@ -372,6 +374,12 @@ def test_empty_exact_history_requires_a_known_channel(known):
         "untrusted",
         "public",
         "archived",
+        "implicit",
+        "unset_with_region",
+        "remapped",
+        "wrong_id",
+        "missing_event",
+        "lookup_failed",
         "nonboolean_channel",
         "pending",
         "external",
@@ -384,7 +392,7 @@ def test_empty_exact_history_requires_a_known_channel(known):
         "denied",
     ],
 )
-def test_nonmember_joins_only_a_configured_local_public_channel(case):
+def test_nonmember_joins_only_a_configured_local_public_channel(case, monkeypatch):
     client, logger = MagicMock(), MagicMock()
     info = {
         "id": "COLD",
@@ -418,6 +426,20 @@ def test_nonmember_joins_only_a_configured_local_public_channel(case):
         preblast_destination_channel="COLD" if case == "public" else "COTHER",
         default_preblast_destination="specified_channel" if case in ("regional_mode", "public") else "ao_channel",
     )
+    if case in ("implicit", "unset_with_region"):
+        settings.default_preblast_destination = None
+        if case == "implicit":
+            settings.preblast_destination_channel = None
+    events = MagicMock()
+    monkeypatch.setattr(event_preblast, "_build_event_instance_service", lambda: events)
+    events.get_by_id.return_value = SimpleNamespace(
+        id=EVENT_ID + 1 if case == "wrong_id" else EVENT_ID,
+        org_meta={"slack_channel_id": "COTHER" if case == "remapped" else "COLD"},
+    )
+    if case == "missing_event":
+        events.get_by_id.return_value = None
+    if case == "lookup_failed":
+        events.get_by_id.side_effect = TimeoutError()
     destination = "CNEW" if case in ("public", "different_channel") else "COLD"
     saved = SimpleNamespace(
         id=EVENT_ID,
@@ -436,11 +458,22 @@ def test_nonmember_joins_only_a_configured_local_public_channel(case):
         "2.000200",
         event=None if case == "untrusted" else saved,
         post_response={"channel": "COTHER" if case == "wrong_response" else destination},
-    ) is (case == "public")
-    if case == "public":
+    ) is (case in ("public", "implicit"))
+    if case in ("implicit", "remapped", "wrong_id", "missing_event", "lookup_failed", "wrong_event"):
+        events.get_by_id.assert_called_once_with(EVENT_ID)
+    else:
+        events.get_by_id.assert_not_called()
+    if case in ("private", "archived", "remapped", "missing_event"):
+        logger.warning.assert_called_once_with(
+            "slack.preblast.join_refused event_instance_id=%s channel=%s", EVENT_ID, "COLD"
+        )
+    if case in ("public", "implicit"):
         client.conversations_join.assert_called_once_with(channel="COLD")
         assert client.chat_update.call_count == 2
     elif case == "wrong_event":
+        logger.warning.assert_called_once_with(
+            "slack.preblast.retirement_unverified event_instance_id=%s channel=%s", EVENT_ID, "COLD"
+        )
         client.conversations_join.assert_called_once_with(channel="COLD")
         client.chat_update.assert_not_called()
     else:

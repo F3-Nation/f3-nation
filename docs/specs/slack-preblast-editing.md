@@ -74,10 +74,14 @@ attendance while respecting Slack's presentation limits.
   If Slack denies history access because the bot is not a member, the bot may
   join an active, public, unshared channel and retry verification once. The
   channel must be the workspace's configured preblast channel or, in AO posting
-  mode, the workout's mapped AO channel. For an AO join, the recorded previous
+  mode, the workout's mapped AO channel. An unset mode with no configured
+  channel defaults to AO posting. For an AO join, the recorded previous
   channel, requested destination and Slack-confirmed replacement channel must
-  all match the mapping. Editors who change the AO mapping can therefore
-  influence where the bot joins. A manual destination alone is not enough.
+  match the AO mapping at posting and immediately before joining. When Home
+  loses a save race, its requested and Slack-confirmed copy channel and the
+  winner's recorded channel must match that same mapping. Editors who change
+  the AO mapping can therefore influence where the bot joins. A manual
+  destination alone is not enough.
   The bot stays in the channel. A successful retry and edit show no warning.
   A failed Home redraw can replace only the post it tried to update. If another
   post won the race, Home retires its redundant copy and refreshes the winner.
