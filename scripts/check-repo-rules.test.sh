@@ -151,6 +151,10 @@ expect "CONCURRENTLY in a nested SQL comment passes" 0 "packages/db/drizzle/0002
 expect "block comment before CONCURRENTLY fails" 1 "packages/db/drizzle/0002_y.sql" $'SELECT 1; /* a\nb */\nCREATE INDEX /* note */ CONCURRENTLY "i" ON "t" ("c");' "0002_y.sql:3"
 expect "line comment before CONCURRENTLY fails" 1 "packages/db/drizzle/0002_y.sql" $'CREATE INDEX -- note\nCONCURRENTLY "i" ON "t" ("c");' "0002_y.sql:1"
 expect "comment marker in a SQL string hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT \'/*\';\nCREATE INDEX CONCURRENTLY "i" ON "t" ("c");' "0002_y.sql:2"
+expect "comment marker in a dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" 'SELECT $$/*$$; CREATE INDEX CONCURRENTLY i ON t (c);' "CONCURRENTLY"
+expect "comment marker in a tagged dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT $a$/* $$ $a$;\nCREATE INDEX CONCURRENTLY i ON t (c);' "0002_y.sql:2"
+expect "comment in a dollar-quoted body passes" 0 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\n-- no INDEX CONCURRENTLY here\nEND $$;'
+expect "escaped quote in an E string hides nothing" 1 "packages/db/drizzle/0002_y.sql" "SELECT E'\\'/*'; CREATE INDEX CONCURRENTLY i ON t (c);" "CONCURRENTLY"
 expect "short node tag fails" 1 "apps/x/Dockerfile" "FROM node:24-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24 differs"
 expect "untagged node image fails" 1 "apps/x/Dockerfile" "FROM node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag (none) differs"
 expect "commented logger import in a client module passes" 0 "apps/web/src/a.tsx" $'"use client";\n// import { logError } from "~/lib/logging";\nexport {};'

@@ -67,13 +67,32 @@ const isJsPath = (path) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
 
 // SQL with each `--` and block comment replaced by spaces, keeping line breaks.
 // Postgres block comments nest. Quoted text is copied as is, so a comment
-// marker inside a string or quoted name doesn't start a comment.
+// marker inside a string or quoted name doesn't start a comment. A
+// dollar-quoted body is usually a function's SQL, so its comments are blanked
+// too, but separately: one left open in the body ends with the body.
 function stripSqlComments(sql) {
+  // A quote right after a lone `E` starts a string with backslash escapes; a
+  // `$` inside a name doesn't start a dollar quote.
+  const escapeString = /(?<![\w$])E'(?:[^'\\]|\\[^]|'')*'/iy;
+  const dollarTag = /(?<![\w$])\$(?:[a-z_]\w*)?\$/iy;
+  const matchAt = (pattern, index) => {
+    pattern.lastIndex = index;
+    return pattern.exec(sql)?.[0];
+  };
   let out = "";
   let i = 0;
   while (i < sql.length) {
     const start = i;
-    if (sql[i] === "'" || sql[i] === '"') {
+    const escaped = matchAt(escapeString, i);
+    const tag = matchAt(dollarTag, i);
+    const close = tag ? sql.indexOf(tag, i + tag.length) : -1;
+    if (escaped) {
+      i += escaped.length;
+      out += escaped;
+    } else if (close !== -1) {
+      out += tag + stripSqlComments(sql.slice(i + tag.length, close)) + tag;
+      i = close + tag.length;
+    } else if (sql[i] === "'" || sql[i] === '"') {
       const end = sql.indexOf(sql[i], i + 1);
       i = end === -1 ? sql.length : end + 1;
       out += sql.slice(start, i);
