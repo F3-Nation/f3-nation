@@ -71,8 +71,8 @@ The proxy protects non-public routes and handles token refresh:
 
 1. Allow public routes, `/api/auth/*` and static assets.
 2. Read `access_token` and `refresh_token` cookies.
-3. If the access token's signature verifies against the auth provider's JWKS, continue. If the JWKS can't be fetched, also continue, so an auth-server outage doesn't log users out.
-4. If the access token is missing or invalid but a refresh token exists, request a fresh token set from the auth provider.
+3. If the access token passes signature (against the auth provider's JWKS) and expiry verification, continue. If the token hasn't expired but the JWKS can't be fetched, also continue, so an auth-server outage doesn't log users out.
+4. If the access token is missing, expired or invalid but a refresh token exists, request a fresh token set from the auth provider.
 5. Rotate cookies on success.
 6. When refresh fails on a navigation request, clear auth cookies and redirect to `/`. Other requests get a 401 and keep their cookies, because concurrent requests race to redeem the same refresh token and only one wins.
 

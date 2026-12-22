@@ -65,10 +65,49 @@ function codeOf(line, isJs) {
 
 const isJsPath = (path) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
 
-// The file's text with comment-only lines blanked, so line numbers still match.
+// SQL with each `--` and block comment replaced by spaces, keeping line breaks.
+// Postgres block comments nest. Quoted text is copied as is, so a comment
+// marker inside a string or quoted name doesn't start a comment.
+function stripSqlComments(sql) {
+  let out = "";
+  let i = 0;
+  while (i < sql.length) {
+    const start = i;
+    if (sql[i] === "'" || sql[i] === '"') {
+      const end = sql.indexOf(sql[i], i + 1);
+      i = end === -1 ? sql.length : end + 1;
+      out += sql.slice(start, i);
+    } else if (sql.startsWith("--", i)) {
+      const end = sql.indexOf("\n", i);
+      i = end === -1 ? sql.length : end;
+      out += " ".repeat(i - start);
+    } else if (sql.startsWith("/*", i)) {
+      let depth = 0;
+      do {
+        if (sql.startsWith("/*", i)) {
+          depth++;
+          i += 2;
+        } else if (sql.startsWith("*/", i)) {
+          depth--;
+          i += 2;
+        } else {
+          i++;
+        }
+      } while (depth > 0 && i < sql.length);
+      out += sql.slice(start, i).replace(/[^\n]/g, " ");
+    } else {
+      out += sql[i++];
+    }
+  }
+  return out;
+}
+
+// The file's text with comments blanked, so line numbers still match: every
+// comment in SQL, comment-only lines elsewhere.
 function codeText(path) {
   const text = read(path);
   if (text === null) return null;
+  if (path.endsWith(".sql")) return stripSqlComments(text);
   const isJs = isJsPath(path);
   return text
     .split("\n")
