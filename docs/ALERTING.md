@@ -180,8 +180,8 @@ production PostHog, so follow it with a PR the same day. Before a PR, run
 writes nothing. You need a PostHog **personal API key** with
 access to F3 Monorepo (Settings → Personal API keys; scopes: error tracking,
 hog functions, integrations, project and query, with write access to error
-tracking and hog functions). Export it as `POSTHOG_CLI_API_KEY`, the variable
-`posthog-cli` also uses.
+tracking and hog functions). Export it as `HOG_PERSONAL_API_KEY`, the variable
+`hog`, the PostHog CLI, also uses.
 
 ```bash
 # How often a setting would have alerted over the last 30 days. Flags try

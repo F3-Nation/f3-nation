@@ -687,15 +687,15 @@ const cli = fileURLToPath(new URL("./alerts.mjs", import.meta.url));
 
 test("the CLI process exits 1 when the API key is missing", () => {
   const result = spawnSync(process.execPath, [cli, "plan", "--check"], {
-    env: { ...process.env, POSTHOG_CLI_API_KEY: "" },
+    env: { ...process.env, HOG_PERSONAL_API_KEY: "" },
     encoding: "utf8",
   });
   assert.equal(result.status, 1);
-  assert.match(result.stderr, /POSTHOG_CLI_API_KEY is not set/);
+  assert.match(result.stderr, /HOG_PERSONAL_API_KEY is not set/);
 });
 
 test("the CLI process exits 2 when plan --check finds a difference", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "posthog-cli-"));
+  const dir = mkdtempSync(join(tmpdir(), "posthog-alerts-"));
   const preload = join(dir, "fetch-stub.mjs");
   // Loaded before the CLI. PostHog answers {} for every request, so the
   // settings differ from the config and plan --check exits 2. Nothing is
@@ -717,8 +717,8 @@ test("the CLI process exits 2 when plan --check finds a difference", async () =>
     {
       env: {
         PATH: process.env.PATH,
-        POSTHOG_CLI_API_KEY: "test-key",
-        POSTHOG_CLI_HOST: "https://alerts.test.invalid",
+        HOG_PERSONAL_API_KEY: "test-key",
+        HOG_HOST: "https://alerts.test.invalid",
       },
     },
   );
