@@ -258,8 +258,9 @@ Then bring the stack back in line before anyone next applies it:
 ## Bootstrapping a new state bucket
 
 The state bucket has to exist before `bootstrap/` can store its own state in
-it. To rebuild the state after the bucket is lost, as an owner, run the
-commands below. Everything else
+it. To rebuild the state after the bucket is lost, as a member of
+`gcp.owners@f3nation.com`, whose `roles/admin` on the organization covers
+`f3-github` and its bucket, run the commands below. Everything else
 [`bootstrap/imports.tf`](bootstrap/imports.tf) imports must still exist: the
 `f3-github` project, its Workload Identity pool and provider, the `tofu-plan`
 account and its APIs. An `import` block for something that no longer exists
