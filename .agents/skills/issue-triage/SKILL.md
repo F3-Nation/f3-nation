@@ -1,6 +1,6 @@
 ---
 name: issue-triage
-description: 'Use right after creating any GitHub issue in this repo (gh issue create, an issue filed from an audit or review, a bug found while coding), even when the user never mentions triage, and whenever asked to triage issues ("triage #123", "triage the backlog", "which issues need Priority?", "which issues are good first issues?"). Proposes the issue''s Type, Priority, Effort and App, and whether it should get the `good first issue` label, with a one-line reason each, and writes them only once approved.'
+description: 'Use right after creating any GitHub issue in this repo (gh issue create, an issue filed from an audit or review, a bug found while coding), even when the user never mentions triage, and whenever asked to triage issues ("triage #123", "triage the backlog", "which issues need Priority?", "which issues are good first issues?") or re-prioritize them ("re-prioritize the open issues", "lower everything about the map"). Proposes the issue''s Type, Priority, Effort and App, and whether it should get the `good first issue` label or a Convergence label (`cvg 1.0`, `cvg future`), with a one-line reason each, and writes them only once approved.'
 compatibility: Any agent with bash, jq and an authenticated gh. Writing needs the repo scope; reading the organization's fields needs read:org.
 ---
 
@@ -11,7 +11,9 @@ type) and three organization issue fields, **Priority**, **Effort** and
 **App**. This skill decides them from the issue's content and sets them with
 [`scripts/issue-fields.sh`](scripts/issue-fields.sh). It also recommends the
 `good first issue` label for issues a newcomer could pick up (see
-[Good first issue](#good-first-issue)).
+[Good first issue](#good-first-issue)), and the label that says whether
+Convergence needs the issue (see [Convergence label](#convergence-label)),
+which Priority depends on.
 
 The allowed values are set at the organization level and can change. Never
 type them from memory: run `issue-fields.sh options` first and choose only
@@ -28,18 +30,22 @@ ask before choosing.
   If an existing value looks wrong, say so in the proposal, and change it only
   when the user agrees. Right before writing, re-read the issues with `get`
   and drop any proposed value the issue has gained since, unless the user
-  approved replacing it.
+  approved replacing it. A request to re-prioritize existing issues is a
+  request to replace their Priority: follow
+  [Re-prioritizing the backlog](#re-prioritizing-the-backlog).
 - **Propose before writing.** Show each issue's values with a one-line reason
   each, and write only after the user approves. Exception: the user asked you
   to set the values outright. Filing an issue is not that request; after
   filing, propose the values in the same reply.
-- **Priority is the maintainers' call.** Your Priority is a suggestion they
-  can change. When the issue doesn't say who is affected or how badly, give
-  your best guess and mark it _unsure_ rather than leaving it empty.
+- **Priority is the maintainers' call.** Your Priority is a suggestion they can
+  change. The [Priority](#priority) rules are theirs too: when they give a new
+  rule, use it, and propose updating this file. When the issue doesn't say who
+  is affected or how badly, give your best guess and mark it _unsure_ rather
+  than leaving it empty.
 - Read the whole issue before deciding: body, labels, parent issue and
-  sub-issue count. The title alone misleads. `get` and `untriaged` cut long
-  bodies and end them with `[truncated]`; read the full text with
-  `gh issue view <n> --json body` before deciding.
+  sub-issue count. The title alone misleads. `get`, `list` and `untriaged` cut
+  long bodies and end them with `[truncated]`; read the full text with `gh
+issue view <n> --json body` before deciding.
 
 ## Commands
 
@@ -51,12 +57,14 @@ Keep working files in a private temp directory (`mktemp -d`), shown as
 S=.agents/skills/issue-triage/scripts/issue-fields.sh
 bash $S options                 # allowed Types and field values
 bash $S get 123 456             # one JSON object per issue, current values + body
+bash $S list > <scratch>/open.jsonl            # every open issue, same shape as get
 bash $S untriaged > <scratch>/untriaged.jsonl  # open issues missing any of the four
 bash $S set 123 --type Bug --priority Medium --effort Low --app Map
 bash $S apply <scratch>/proposals.tsv  # bulk write; checks every row before writing any
 gh api graphql -F owner='{owner}' -F name='{repo}' -F n=123 -f query='query($owner:String!,$name:String!,$n:Int!){ repository(owner:$owner,name:$name){ issue(number:$n){ assignees(first:5){ nodes{ login } } closedByPullRequestsReferences(first:5){ nodes{ number state } } blockedBy(first:10){ nodes{ number state } } subIssuesSummary{ total completed } } } }' --jq '.data.repository.issue'  # free to take?
 gh issue edit 123 --add-label "good first issue"
 gh issue edit 123 --remove-label "good first issue"
+gh issue edit 123 --add-label "cvg 1.0"        # or "cvg future"; never both
 ```
 
 `apply` reads tab-separated rows of `number`, `type`, `priority`, `effort`,
@@ -118,25 +126,60 @@ Strong hints: an `app: …` label, the first scope in a Conventional Commit
 title (`fix(admin): …`), file paths in the body and the issue form's
 "Affected app" answer.
 
+### Convergence label
+
+Convergence is the mobile and web app being built to replace Me, Slackbot and
+Map. It will use the shared API, database and sign-in, so it inherits their
+problems, but not the old apps' screens or Slack handling. Decide this label
+before Priority:
+
+- **`cvg 1.0`** — Convergence can't ship its first release without it: the
+  issue is about something shared that the release will use, or about moving
+  regions over from the Slack bot.
+- **`cvg future`** — Convergence will need it, but not for the first release.
+- **Neither** — everything else, including a bug or feature that exists only
+  in the screens or Slack handling of Me, Slackbot or Map.
+
+An issue never carries both labels. A sub-issue of a `cvg 1.0` Epic is
+`cvg 1.0` too, unless the release can ship without it. When it isn't clear
+whether the first release needs the issue, give your best guess and mark it
+_unsure_. If an existing label looks wrong, say so, and change it only when the
+user agrees.
+
 ### Priority
 
-How much it matters that this gets done soon, judged by who is affected and
-how badly:
+Start from the Convergence label, using the one you are proposing when the
+issue has none yet:
+
+| Label        | Priority |
+| ------------ | -------- |
+| `cvg 1.0`    | High     |
+| `cvg future` | Medium   |
+| Neither      | Low      |
+
+Low covers ordinary bugs and feature requests in Me, Slackbot and Map, because
+Convergence replaces those apps, and in every other app, because Convergence
+comes first.
+
+Then raise it, never lower it, for **live harm**: a security weakness, data
+being exposed or lost, a failure in production, or a fault that blocks merges
+or releases. It has to be real today, not theoretical or a rare edge case. Say
+in the reason that you raised it and why. For live harm, judge who is affected
+and how badly:
 
 - **Urgent** — drop other work: production is down or broken for most users,
   data is being lost, or a security hole is being exploited. Very rare.
 - **High** — a security weakness (data visible to the wrong people, secrets
   stored or logged in the clear), a core flow broken with no workaround
-  (sign-in, sign-out, saving data), work that blocks a release or other
-  planned work, or a cost or reliability risk in production.
-- **Medium** — a user-visible bug with a workaround or limited reach, a
-  feature users have asked for, flaky tests, or debt that slows regular work.
-- **Low** — polish, cleanup and refactors with no current pain, rare edge
-  cases, and proposals not yet planned.
+  (sign-in, sign-out, saving data), or a cost or reliability risk in
+  production.
+- **Medium** — harm with a workaround or limited reach, such as flaky tests
+  that knock pull requests out of the merge queue or an unused secret that
+  should be revoked.
 
-Most issues are Medium or Low. Reserve High for issues where waiting has a
-real cost. Judge a sub-issue on its own: it is higher than its parent only
-when it blocks the parent's outcome, and lower when it is optional polish.
+Judge a sub-issue by its own label and its own harm, not its parent's
+Priority. Adding, changing or removing a Convergence label can leave the
+Priority out of date, so propose the matching one with it.
 
 ### Effort
 
@@ -192,13 +235,15 @@ issue no longer qualifies, and a removal when it now does, and report why.
 1. `bash $S options`, then `bash $S get <n>`, and, for a possible
    `good first issue`, the free-to-take query above.
 2. Decide each missing value using "Deciding each value", and show the user a
-   short table: value, then a one-line reason. Add a `good first issue` row
-   when the issue qualifies, or when it carries the label but doesn't.
+   short table: value, then a one-line reason. Always add a Convergence label
+   row (`cvg 1.0`, `cvg future` or neither). Add a `good first issue` row when
+   the issue qualifies, or when it carries the label but doesn't.
 3. On approval (or straight away if asked to set them), run `bash $S set`
    with the approved values, skipping it when no Type or field value was
    approved (it exits with `nothing to set`). Only after `set` succeeds,
    change an approved label with `gh issue edit`, first re-checking it as
-   [Good first issue](#good-first-issue) describes. Then run
+   [Good first issue](#good-first-issue) describes. Add an approved
+   Convergence label the same way. Then run
    `bash $S get <n>` to confirm.
 
 ## The backlog
@@ -211,20 +256,24 @@ A run without an issue number follows these steps over the issues
    about one field, keep only the issues missing it, e.g.
    `jq -c 'select(.priority == null)' <scratch>/untriaged.jsonl > <scratch>/todo.jsonl`
    (for App, `select(.app == [])`), and work from that file.
+   Drop the issues that track a process instead of work to do: release plans,
+   Staging test plans and Renovate's Dependency Dashboard. They stay without
+   values, so tell the user how many you dropped.
    When the user asks only which issues are good first issues, work from
    every open issue instead:
-   `gh issue list --state open --limit 2000 --json number --jq '.[].number'`,
-   then `get` those numbers.
+   `bash $S list > <scratch>/open.jsonl`.
 2. For more than about 20 issues, split the file and give each part to a
    subagent along with this file; each returns TSV rows. Tell them to leave
-   cells empty for values the issue already has, and to run the
-   free-to-take query for each possible `good first issue`. In the `gfi`
-   column, put `yes` only for an issue without the label that meets every
-   [Good first issue](#good-first-issue) condition, `keep` for an issue that
-   has the label and still meets every condition, and `remove` for an issue
-   that has the label but fails one, naming the failed condition in `reason`.
+   cells empty for values the issue already has, and to run the free-to-take
+   query for each possible `good first issue`. In the `gfi` column, put `yes`
+   only for an issue without the label that meets every [Good first
+   issue](#good-first-issue) condition, `keep` for an issue that has the label
+   and still meets every condition, and `remove` for an issue that has the
+   label but fails one, naming the failed condition in `reason`. In the `cvg`
+   column, put the [Convergence label](#convergence-label) to add, or leave it
+   empty when the issue already has one or needs neither.
 3. Combine the rows into `<scratch>/proposals.tsv` with the header
-   `# number	type	priority	effort	app	gfi	title	reason` and show it to
+   `# number	type	priority	effort	app	gfi	cvg	title	reason` and show it to
    the user as a table, grouped by App. `apply` ignores `gfi` and the columns
    after it.
 4. Apply the approved rows with `bash $S apply`, leaving out rows whose four
@@ -235,11 +284,36 @@ A run without an issue number follows these steps over the issues
    no longer holds. Add the label to the remaining `yes` issues with
    `gh issue edit --add-label` and remove it from the remaining `remove`
    issues with `gh issue edit --remove-label`. A `keep` row changes no label.
-5. Then confirm: for field rows, re-run `untriaged` with the same filter as
-   step 1 and check that only two groups remain, listed separately: issues
-   the user held back, and issues whose App stayed empty because `options`
-   had no entry for their app. For labels, run `bash $S get` on the issues
-   whose label step 4 added or removed and check that each one's `labels`
-   includes `good first issue` (or no longer does, for a removal). List the
-   label changes step 4 skipped separately, each with its reason; a skip is
-   not a failed write.
+   Add each approved `cvg` label with `gh issue edit --add-label`.
+5. Then confirm: for field rows, re-run `untriaged` with the same filters as
+   step 1, including the process-tracking issues it drops, and check that only
+   two groups remain, listed separately: issues the user held back, and issues
+   whose App stayed empty because `options` had no entry for their app. For
+   labels, run `bash $S get` on the issues whose label step 4 added or removed
+   and check that each one's `labels` includes the label (or no longer does,
+   for a removal). List the label changes step 4 skipped separately, each with
+   its reason; a skip is not a failed write.
+
+### Re-prioritizing the backlog
+
+Use these steps when the user gives a rule for changing the Priority of issues
+that already have one. Change nothing but Priority.
+
+1. Save the current values with `bash $S list > <scratch>/before.jsonl`, and
+   tell the user where the file is, so the old priorities can be restored. Drop
+   the process-tracking issues, as in [The backlog](#the-backlog).
+2. Work out each issue's new Priority from the user's rule. Where the rule is
+   silent, use [Priority](#priority).
+3. Set aside the exceptions: issues the rule would lower despite
+   [live harm](#priority), and issues it doesn't clearly place. Read each one
+   in full before deciding it is an exception.
+4. Write the rest. If the user asked for the change outright, apply it without
+   showing every row; otherwise propose it first. Put only the issues whose
+   Priority changes in the file, with the other value cells empty, and run
+   `bash $S apply`.
+5. Run `list` again and compare it with `before.jsonl` and the intended values:
+   every issue has the Priority you meant, and no Type, Effort, App or label
+   changed. Report how many issues changed and how many now sit at each
+   Priority.
+6. Show the user only the exceptions: the current Priority, what the rule would
+   make it, your pick and why. Write those once the user answers.
