@@ -235,6 +235,39 @@ describe("me.breakdown", () => {
         "2024-06-15",
         "2024-09-01",
       ]);
+      // The two June workouts share a date; the one created first is first
+      expect(result.posts).toEqual([
+        {
+          date: "2024-01-01",
+          orgId: homeAoId,
+          attendanceType: "pax",
+          paxCount: null,
+        },
+        {
+          date: "2024-01-08",
+          orgId: homeAoId,
+          attendanceType: "q",
+          paxCount: 14,
+        },
+        {
+          date: "2024-06-15",
+          orgId: homeAoId,
+          attendanceType: "co_q",
+          paxCount: null,
+        },
+        {
+          date: "2024-06-15",
+          orgId: awayAoId,
+          attendanceType: "pax",
+          paxCount: null,
+        },
+        {
+          date: "2024-09-01",
+          orgId: homeAoId,
+          attendanceType: "pax",
+          paxCount: null,
+        },
+      ]);
       expect(result.months[0]).toBe(2);
       expect(result.months[5]).toBe(2);
       expect(result.months[8]).toBe(1);

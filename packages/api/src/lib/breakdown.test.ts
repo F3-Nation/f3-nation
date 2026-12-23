@@ -4,6 +4,7 @@ import type { BreakdownInput, BreakdownOrg, BreakdownPost } from "./breakdown";
 import {
   BREAKDOWN_MAX_CREW,
   BREAKDOWN_MAX_PLACES,
+  BREAKDOWN_MAX_POSTS,
   breakdownThroughDate,
   buildBreakdown,
   weekIndex,
@@ -67,6 +68,7 @@ describe("buildBreakdown", () => {
     expect(result.months).toEqual(Array.from({ length: 12 }, () => 0));
     expect(result.weekdays).toEqual(Array.from({ length: 7 }, () => 0));
     expect(result.postDates).toEqual([]);
+    expect(result.posts).toEqual([]);
     expect(result.streak).toEqual({ longestWeeks: 0, bestWeekPosts: 0 });
     expect(result.places).toEqual([]);
     expect(result.home).toBeNull();
@@ -111,6 +113,33 @@ describe("buildBreakdown", () => {
     );
 
     expect(result.postDates).toEqual(["2024-01-03", "2024-05-09"]);
+  });
+
+  it("lists each post oldest first, with where, how and the headcount", () => {
+    const later = post("2024-05-09", 11, "q", 14);
+    const sameDaySecond = post("2024-01-03", 11, "co_q");
+    const sameDayFirst = post("2024-01-03", 10);
+    // Given out of order: the earlier id on a shared date comes first
+    sameDayFirst.eventInstanceId = sameDaySecond.eventInstanceId - 1000;
+    const result = buildBreakdown(
+      input({ posts: [later, sameDaySecond, sameDayFirst] }),
+    );
+
+    expect(result.posts).toEqual([
+      { date: "2024-01-03", orgId: 10, attendanceType: "pax", paxCount: null },
+      { date: "2024-01-03", orgId: 11, attendanceType: "co_q", paxCount: null },
+      { date: "2024-05-09", orgId: 11, attendanceType: "q", paxCount: 14 },
+    ]);
+  });
+
+  it("caps the post list without changing the totals", () => {
+    const many = Array.from({ length: BREAKDOWN_MAX_POSTS + 5 }, () =>
+      post("2024-03-02"),
+    );
+    const result = buildBreakdown(input({ posts: many }));
+
+    expect(result.posts).toHaveLength(BREAKDOWN_MAX_POSTS);
+    expect(result.totals.posts).toBe(BREAKDOWN_MAX_POSTS + 5);
   });
 
   it("tells a Q from a co-Q and counts both as leading", () => {

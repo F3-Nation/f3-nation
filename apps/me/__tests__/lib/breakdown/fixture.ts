@@ -28,7 +28,13 @@ export function breakdownFixture(
     previousYear: { posts: 80 },
     months: [8, 7, 9, 8, 6, 5, 12, 9, 8, 9, 8, 7],
     weekdays: [0, 20, 5, 30, 4, 22, 15],
-    postDates: ["2025-01-01"],
+    postDates: ["2025-01-01", "2025-01-08", "2025-07-04"],
+    posts: [
+      { date: "2025-01-01", orgId: 1, attendanceType: "pax", paxCount: 12 },
+      { date: "2025-01-08", orgId: 1, attendanceType: "q", paxCount: 31 },
+      { date: "2025-07-04", orgId: 2, attendanceType: "co_q", paxCount: null },
+      { date: "2025-07-04", orgId: 3, attendanceType: "pax", paxCount: 9 },
+    ],
     streak: { longestWeeks: 21, bestWeekPosts: 4 },
     places: [
       {

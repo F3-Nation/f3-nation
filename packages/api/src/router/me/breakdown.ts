@@ -141,6 +141,27 @@ export const breakdownSchema = z.object({
   postDates: z
     .array(z.string())
     .describe("Every date he posted on, YYYY-MM-DD, oldest first, no repeats."),
+  posts: z
+    .array(
+      z.object({
+        date: z.string().describe("The date of the workout, YYYY-MM-DD."),
+        orgId: z
+          .number()
+          .int()
+          .describe("The org the workout belongs to; see places."),
+        attendanceType: z
+          .enum(["pax", "q", "co_q"])
+          .describe("Whether he attended, led, or co-led."),
+        paxCount: z
+          .number()
+          .int()
+          .nullable()
+          .describe("The headcount on the backblast, when one was recorded."),
+      }),
+    )
+    .describe(
+      "Each of his posts in the year, oldest first, capped at 1,000. Totals count every post.",
+    ),
   streak: z
     .object({
       longestWeeks: z
