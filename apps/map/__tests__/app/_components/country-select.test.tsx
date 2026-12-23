@@ -34,7 +34,8 @@ it("lists countries alphabetically by default", () => {
 });
 
 it("puts the US first and keeps the rest alphabetical with usFirst", () => {
-  render(<Harness usFirst />);
+  const { rerender } = render(<Harness />);
+  rerender(<Harness usFirst />);
 
   const [first, ...rest] = countries();
   expect(first).toBe("United States");
