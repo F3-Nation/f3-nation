@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { appVersion } from "@/lib/app-version";
 
 /** App with a production URL — renders as a clickable card. */
 interface NavigableApp {
@@ -273,6 +274,10 @@ export default function HomePage() {
             </section>
           ))}
         </div>
+
+        <footer className="mt-16 text-center text-xs text-muted-foreground">
+          v{appVersion}
+        </footer>
       </div>
     </div>
   );
