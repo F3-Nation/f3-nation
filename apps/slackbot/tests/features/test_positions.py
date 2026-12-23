@@ -481,33 +481,88 @@ class SltFormHoldersTest(unittest.TestCase):
 
         self._assert_refused(shown)
 
-    def test_adding_a_position_keeps_the_record_of_who_the_form_opened_with(self):
-        for relinked in (False, True):
-            with self.subTest(relinked=relinked):
-                self.links["U_ALPHA"] = 100
-                shown = self._open()
-                client = MagicMock()
-                body = {"trigger_id": "T1", "view": {"private_metadata": self.metadata}}
-                build_new_position_form(body, client, MagicMock(), {}, _make_region_record())
-                new_position_view = client.views_push.call_args.kwargs["view"]
-                if relinked:
-                    self.links["U_ALPHA"] = 101
-                body = {
-                    "view": {
-                        "previous_view_id": "V_SLT",
-                        "private_metadata": new_position_view["private_metadata"],
-                        "blocks": new_position_view["blocks"],
-                        "state": {"values": {}},
-                    }
-                }
-                handle_new_position_post(body, client, MagicMock(), {}, _make_region_record())
-                self.metadata = client.views_update.call_args.kwargs["view"]["private_metadata"]
+    def _slt_view(self, org_id):
+        level = {actions.SLT_LEVEL_SELECT: {"selected_option": {"value": str(org_id)}}}
+        return {"private_metadata": self.metadata, "state": {"values": {actions.SLT_LEVEL_SELECT: level}}}
 
-                if relinked:
+    def _submit_child(self, handler, client, view):
+        """Submit a form opened from the SLT form, and return the SLT form as it is refreshed underneath."""
+        child = {**view, "previous_view_id": "V_SLT", "state": {"values": {}}}
+        handler({"view": child}, client, MagicMock(), {}, _make_region_record())
+        call = client.views_update.call_args.kwargs
+        self.assertEqual(call["view_id"], "V_SLT")
+        self.metadata = call["view"]["private_metadata"]
+        return call["view"]
+
+    def _add_position(self, org_id=0):
+        client = MagicMock()
+        body = {"trigger_id": "T1", "view": self._slt_view(org_id)}
+        build_new_position_form(body, client, MagicMock(), {}, _make_region_record())
+        return self._submit_child(handle_new_position_post, client, client.views_push.call_args.kwargs["view"])
+
+    def _edit_position(self, org_id=0):
+        """Delete one position from the list and edit another."""
+        client = MagicMock()
+        self.service.get_org_positions.return_value = [_make_position()]
+        self.service.get_by_id.return_value = _make_position()
+        body = {"trigger_id": "T1", "view": self._slt_view(org_id)}
+        build_position_list_form(body, client, MagicMock(), {}, _make_region_record())
+        view = client.views_push.call_args.kwargs["view"]
+        for action in ("Delete", "Edit"):
+            selected = {"action_id": "edit_1", "selected_option": {"value": action}}
+            body = {"view": {**view, "id": "V_LIST"}, "actions": [selected]}
+            handle_position_edit_delete(body, client, MagicMock(), {}, _make_region_record())
+            view = client.views_update.call_args.kwargs["view"]
+        return self._submit_child(handle_edit_position_post, client, view)
+
+    def test_adding_or_editing_a_position_keeps_the_record_of_who_the_form_opened_with(self):
+        for change_position in (self._add_position, self._edit_position):
+            for relinked in (False, True):
+                with self.subTest(change_position=change_position.__name__, relinked=relinked):
                     self.service.update_org_assignments.reset_mock()
-                    self._assert_refused(shown)
-                else:
-                    self.assertEqual(self._save(shown), self.holders)
+                    self.links["U_ALPHA"] = 100
+                    shown = self._open()
+                    self.links["U_ALPHA"] = 101 if relinked else 100
+                    change_position()
+
+                    if relinked:
+                        self._assert_refused(shown)
+                    else:
+                        self.assertEqual(self._save(shown), self.holders)
+
+    def test_adding_or_editing_a_position_does_not_give_a_form_the_record_it_lacks(self):
+        for change_position in (self._add_position, self._edit_position):
+            with self.subTest(change_position=change_position.__name__):
+                shown = self._open()
+                self.metadata = ""
+                change_position()
+
+                self._assert_refused(shown)
+
+    def test_a_position_form_without_the_record_does_not_refresh_it(self):
+        for handler in (handle_new_position_post, handle_edit_position_post):
+            with self.subTest(handler=handler.__name__):
+                shown = self._open()
+                self._submit_child(handler, MagicMock(), {"private_metadata": '{"org_id": 10}', "blocks": []})
+
+                self._assert_refused(shown)
+
+    def test_adding_or_editing_a_position_returns_to_the_org_the_form_showed(self):
+        for change_position in (self._add_position, self._edit_position):
+            for selected, org_id in ((0, 10), (55, 55)):
+                with self.subTest(change_position=change_position.__name__, selected=selected):
+                    self._open()
+                    block_ids = [b.get("block_id") for b in change_position(selected)["blocks"]]
+
+                    self.assertIn(f"{actions.SLT_SELECT}{self.PRESIDENT}_{org_id}", block_ids)
+
+    def test_a_refused_save_does_not_resolve_newly_selected_accounts(self):
+        self._open()
+        self.links["U_ALPHA"] = 101
+        with patch("features.positions.get_user") as get_user:
+            self._assert_refused({self.PRESIDENT: ["U_NEW"], self.TREASURER: ["U_BRAVO"]})
+
+        get_user.assert_not_called()
 
     def test_a_hidden_holder_changed_while_the_form_was_open_is_kept_as_changed(self):
         self.holders[self.PRESIDENT] = [100, 998]

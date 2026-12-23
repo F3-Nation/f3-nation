@@ -206,7 +206,7 @@ def build_config_slt_form(
     )
 
     metadata = opened_with_metadata(_shown_holders(position_assignments, user_id_to_slack_id))
-    if opened_with:
+    if opened_with is not None:
         # Slack keeps the admin's selections when it updates an open form, so they still belong to what it opened with.
         metadata = {FORM_OPENED_WITH: opened_with}
 
@@ -229,33 +229,36 @@ def build_config_slt_form(
         )
 
 
+def _slt_form_metadata(body: dict, region_record: SlackSettings) -> dict:
+    """Return what a form opened from the SLT form needs to refresh it: the org it shows, and who it opened with.
+
+    A missing record is passed on as an empty one, so the refreshed form is still refused.
+    """
+    selected_org_id = safe_get(
+        body,
+        "view",
+        "state",
+        "values",
+        actions.SLT_LEVEL_SELECT,
+        actions.SLT_LEVEL_SELECT,
+        "selected_option",
+        "value",
+    )
+    return {
+        "org_id": safe_convert(selected_org_id, int) or region_record.org_id,
+        FORM_OPENED_WITH: _parse_view_private_metadata(body).get(FORM_OPENED_WITH, ""),
+    }
+
+
 def build_new_position_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form = copy.deepcopy(forms.CONFIG_NEW_POSITION_FORM)
-    selected_org_id = safe_convert(
-        safe_get(
-            body,
-            "view",
-            "state",
-            "values",
-            actions.SLT_LEVEL_SELECT,
-            actions.SLT_LEVEL_SELECT,
-            "selected_option",
-            "value",
-        ),
-        int,
-    )
-    selected_org_id = selected_org_id if selected_org_id != 0 else region_record.org_id
-
     form.post_modal(
         client=client,
         trigger_id=safe_get(body, "trigger_id"),
         callback_id=actions.NEW_POSITION_CALLBACK_ID,
         title_text="New Position",
         new_or_add="add",
-        parent_metadata={
-            "org_id": selected_org_id,
-            FORM_OPENED_WITH: _parse_view_private_metadata(body).get(FORM_OPENED_WITH),
-        },
+        parent_metadata=_slt_form_metadata(body, region_record),
     )
 
 
@@ -283,45 +286,38 @@ def handle_new_position_post(
         region_record,
         update_view_id=safe_get(body, "view", "previous_view_id"),
         selected_org_id=org_id,
-        opened_with=metadata.get(FORM_OPENED_WITH),
+        opened_with=metadata.get(FORM_OPENED_WITH, ""),
     )
 
 
 def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = body["view"]["state"]["values"]
-    linked_user_ids = get_linked_user_ids(region_record.team_id)
-    org_assignments: dict = {}
+    selected: dict[int, dict[int, list[str]]] = {}
 
     for key, value in form_data.items():
         if key.startswith(actions.SLT_SELECT):
             position_id, org_id = map(int, key.replace(actions.SLT_SELECT, "").split("_"))
             org_id = org_id if org_id != 0 else region_record.org_id
-            slack_user_ids = value[key].get("selected_users", [])
-            user_ids = [
-                linked_user_ids.get(u) or get_user(u, region_record, client, logger).user_id for u in slack_user_ids
-            ]
-
-            if org_id not in org_assignments:
-                org_assignments[org_id] = {}
-            org_assignments[org_id][position_id] = user_ids
+            selected.setdefault(org_id, {})[position_id] = value[key].get("selected_users", [])
 
     service = _build_position_service()
+    linked_user_ids = get_linked_user_ids(region_record.team_id)
     user_id_to_slack_id = _slack_ids_by_user_id(linked_user_ids)
-    for org_id, position_map in org_assignments.items():
+    for org_id, slack_ids_by_position in selected.items():
         positions = service.get_positions_with_assignments(org_id, region_record.org_id)
+        # Checked before get_user, which can create an F3 user for a selected account that has none.
         if is_form_out_of_date(body, _shown_holders(positions, user_id_to_slack_id)):
             logger.warning("slackbot.positions.save_refused reason=form_out_of_date")
             send_error_response(body, client, FORM_OUT_OF_DATE)
             return
         # The save replaces every holder, so keep the ones the form cannot show because they have no Slack account here.
-        for position in positions:
-            if position.id in position_map:
-                position_map[position.id] += [u.user_id for u in position.users if u.user_id not in user_id_to_slack_id]
-        # A repeated user fails the whole save, such as a kept holder the admin also selected by a new Slack account.
-        assignments = [
-            {"positionId": pos_id, "userIds": list(dict.fromkeys(uid_list))}
-            for pos_id, uid_list in position_map.items()
-        ]
+        hidden_holders = {p.id: [u.user_id for u in p.users if u.user_id not in user_id_to_slack_id] for p in positions}
+        assignments = []
+        for position_id, slack_ids in slack_ids_by_position.items():
+            user_ids = [linked_user_ids.get(s) or get_user(s, region_record, client, logger).user_id for s in slack_ids]
+            user_ids += hidden_holders.get(position_id, [])
+            # A repeated user, such as a kept holder the admin also selected, fails the whole save.
+            assignments.append({"positionId": position_id, "userIds": list(dict.fromkeys(user_ids))})
         service.update_org_assignments(org_id=org_id, assignments=assignments)
 
 
@@ -345,6 +341,7 @@ def build_position_list_form(
             callback_id=actions.EDIT_DELETE_POSITION_CALLBACK_ID,
             title_text="Edit/Delete Positions",
             submit_button_text="None",
+            parent_metadata=_parse_view_private_metadata(body),
         )
     else:
         form.post_modal(
@@ -353,6 +350,7 @@ def build_position_list_form(
             title_text="Edit/Delete Positions",
             callback_id=actions.EDIT_DELETE_POSITION_CALLBACK_ID,
             submit_button_text="None",
+            parent_metadata=_slt_form_metadata(body, region_record),
             new_or_add="add",
         )
 
@@ -398,7 +396,7 @@ def build_edit_position_form(
         view_id=safe_get(body, "view", "id"),
         callback_id=actions.EDIT_POSITION_CALLBACK_ID,
         title_text="Edit Position",
-        parent_metadata={"position_id": position.id},
+        parent_metadata={**_parse_view_private_metadata(body), "position_id": position.id},
     )
 
 
@@ -425,4 +423,5 @@ def handle_edit_position_post(
         region_record,
         update_view_id=safe_get(body, "view", "previous_view_id"),
         selected_org_id=metadata.get("org_id"),
+        opened_with=metadata.get(FORM_OPENED_WITH, ""),
     )
