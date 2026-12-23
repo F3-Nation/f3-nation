@@ -232,3 +232,21 @@ resource "google_project_iam_member" "tofu_plan_database_project" {
   role    = "roles/iam.securityReviewer"
   member  = google_service_account.tofu_plan.member
 }
+
+# Drift runs refresh infra/monitoring's metrics scope, and the provider looks
+# up each watched project to do it. A project with its own stack grants
+# tofu-plan roles/viewer there.
+resource "google_project_iam_member" "tofu_plan_watched_project" {
+  for_each = toset([
+    "f3-slackbot",
+    "f3-map-app",
+    "f3-admin-portal",
+    "f3-authentication",
+    "f3-region-pages-app",
+    "f3data",
+  ])
+
+  project = each.value
+  role    = "roles/browser"
+  member  = google_service_account.tofu_plan.member
+}

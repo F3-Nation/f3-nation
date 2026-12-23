@@ -21,7 +21,7 @@ override_data {
 
 mock_provider "external" {
   mock_data "external" {
-    defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
+    defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com", metrics = "" } }
   }
 }
 
@@ -255,4 +255,39 @@ run "rejects_a_liveness_timeout_longer_than_its_period" {
   }
 
   expect_failures = [var.liveness_probe]
+}
+
+run "declares_no_alert_metrics_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(module.alert_metrics) == 0
+    error_message = "Only a production stack that asks for them declares the alert counters."
+  }
+}
+
+# The project's untracked-metric check fails this run unless the module
+# declares the counters it creates.
+run "declares_the_alert_metrics_when_asked" {
+  command = plan
+
+  override_data {
+    target = module.project.data.external.enabled_services
+    values = { result = { services = "iam.googleapis.com,logging.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
+  }
+
+  override_data {
+    target = module.project.data.external.log_metrics[0]
+    values = { result = { metrics = "app_error_count,cloudrun_platform_failure_count,error_pipeline_failure_count" } }
+  }
+
+  variables {
+    services      = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"]
+    alert_metrics = true
+  }
+
+  assert {
+    condition     = length(module.alert_metrics) == 1 && module.alert_metrics[0].names == ["app_error_count", "cloudrun_platform_failure_count", "error_pipeline_failure_count"]
+    error_message = "A production stack that asks for the alert counters declares all three in its project."
+  }
 }
