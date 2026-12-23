@@ -3,7 +3,7 @@ import sys
 import unittest
 from datetime import date
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
@@ -706,6 +706,22 @@ class HandleEventInstanceEditDeleteTest(unittest.TestCase):
         r = MagicMock()
         r.org_id = 10
         return r
+
+    @patch("features.calendar.event_instance.build_event_instance_add_form")
+    @patch("features.calendar.event_instance._build_event_instance_service")
+    def test_edit_missing_workout_does_not_open_add_form(self, service, add_form):
+        service.return_value.get_by_id.return_value = None
+        body = {
+            "actions": [{"action_id": "event-instance-edit-delete_3", "selected_option": {"value": "Edit"}}],
+            "user": {"id": "U_ACTOR"},
+            "view": {"id": "V_LIST"},
+        }
+        client = MagicMock()
+        handle_event_instance_edit_delete(body, client, MagicMock(), {}, self._region_record())
+        add_form.assert_not_called()
+        client.chat_postMessage.assert_called_once_with(
+            channel="U_ACTOR", text="This workout is no longer available.", blocks=ANY
+        )
 
     @patch("features.calendar.event_instance.build_event_instance_add_form")
     @patch("features.calendar.event_instance._build_event_instance_service")
