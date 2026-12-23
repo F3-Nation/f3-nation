@@ -1,4 +1,5 @@
 import json
+import time
 from unittest.mock import MagicMock
 
 import pytest
@@ -33,6 +34,13 @@ def postgres_schema():
 
     yield create
     helper_functions.REGION_RECORDS.clear()
+
+
+@pytest.fixture
+def other_workspace_cached(monkeypatch):
+    """A just-loaded cache without this workspace, so only this lookup reads and parses its row."""
+    helper_functions.REGION_RECORDS["T_OTHER"] = SlackSettings(team_id="T_OTHER")
+    monkeypatch.setattr(helper_functions, "_region_records_checked_at", time.monotonic())
 
 
 def _slack_client():
@@ -78,7 +86,7 @@ def test_get_region_record_creates_row_without_token_when_missing(isolated_postg
     assert "xoxb" not in settings
 
 
-def test_get_region_record_keeps_settings_configured_elsewhere(isolated_postgres):
+def test_get_region_record_keeps_settings_configured_elsewhere(isolated_postgres, other_workspace_cached):
     # Another instance configured the workspace after this process cached the regions.
     _seed(isolated_postgres, expires_in=None, refresh_token=None)
     configured = SlackSettings(team_id=TEAM_ID, org_id=77, workspace_name="Configured", canvas_channel="C_CANVAS")
@@ -88,7 +96,6 @@ def test_get_region_record_keeps_settings_configured_elsewhere(isolated_postgres
             {"s": json.dumps(configured.__dict__), "t": TEAM_ID},
         )
         session.commit()
-    helper_functions.REGION_RECORDS["T_OTHER"] = SlackSettings(team_id="T_OTHER")
 
     record = helper_functions.get_region_record(TEAM_ID, {}, {}, _slack_client(), MagicMock())
 
@@ -106,7 +113,9 @@ def test_get_region_record_keeps_settings_configured_elsewhere(isolated_postgres
         ({"team_id": TEAM_ID, "unexpected_key": True}, "TypeError"),
     ],
 )
-def test_get_region_record_leaves_unreadable_settings_for_repair(isolated_postgres, caplog, stored, error_type):
+def test_get_region_record_leaves_unreadable_settings_for_repair(
+    isolated_postgres, other_workspace_cached, caplog, stored, error_type
+):
     _seed(isolated_postgres, expires_in=None, refresh_token=None)
     with Session(isolated_postgres) as session:
         session.execute(
@@ -114,8 +123,6 @@ def test_get_region_record_leaves_unreadable_settings_for_repair(isolated_postgr
             {"s": json.dumps(stored), "t": TEAM_ID},
         )
         session.commit()
-    # A cached entry for another workspace skips the bulk cache load, so only this lookup parses the row.
-    helper_functions.REGION_RECORDS["T_OTHER"] = SlackSettings(team_id="T_OTHER")
 
     record = helper_functions.get_region_record(TEAM_ID, {}, {}, _slack_client(), MagicMock())
 

@@ -708,6 +708,44 @@ def test_slack_identity_restore_rehearsal(isolated_postgres, legacy):
             connection.exec_driver_sql("DROP TABLE pg_temp.slack_users_restore")
 
 
+def test_get_user_re_reads_only_the_requested_workspaces_stale_row(isolated_postgres, monkeypatch):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    with Session(isolated_postgres) as session:
+        previous, current = User(email="previous@example.invalid"), User(email="current@example.invalid")
+        session.add_all([previous, current])
+        session.flush()
+        previous_id, current_id = previous.id, current.id
+        for team_id in ("T_RELINKED", "T_UNCHANGED"):
+            session.add(
+                SlackUser(
+                    slack_id="U_SHARED",
+                    slack_team_id=team_id,
+                    user_id=previous_id,
+                    user_name="Synthetic",
+                    email="previous@example.invalid",
+                    is_admin=False,
+                    is_owner=False,
+                    is_bot=False,
+                )
+            )
+        session.commit()
+
+    def linked_user_id(team_id):
+        return helper_functions.get_user("U_SHARED", SimpleNamespace(team_id=team_id, org_id=None), None, None).user_id
+
+    assert [linked_user_id("T_RELINKED"), linked_user_id("T_UNCHANGED")] == [previous_id, previous_id]
+    with Session(isolated_postgres) as session:
+        session.execute(
+            text("UPDATE slack_users SET user_id = :user_id WHERE slack_team_id = 'T_RELINKED'"),
+            {"user_id": current_id},
+        )
+        session.commit()
+    assert linked_user_id("T_RELINKED") == previous_id
+
+    monkeypatch.setattr(helper_functions, "_SLACK_USERS_CHECKED_AT", {})
+    assert [linked_user_id("T_RELINKED"), linked_user_id("T_UNCHANGED")] == [current_id, previous_id]
+
+
 @pytest.fixture
 def linked_member(isolated_postgres):
     """One Slack account linked to the first of three F3 users, stored with an address none of them has."""
