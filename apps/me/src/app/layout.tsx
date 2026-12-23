@@ -15,10 +15,7 @@ import packageJson from "../../package.json";
 const inter = Inter({ subsets: ["latin"] });
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "hsl(39 33% 94%)" },
-    { media: "(prefers-color-scheme: dark)", color: "hsl(225 26% 5%)" },
-  ],
+  themeColor: "hsl(39 33% 94%)",
 };
 
 export const metadata: Metadata = {
