@@ -360,6 +360,35 @@ describe("exchangeAuthorizationCode", () => {
     });
   });
 
+  it("rejects a code whose stored expiry cannot be read as a date", async () => {
+    dbMock.delete.mockReturnValueOnce(
+      chain([
+        {
+          code: "code-1",
+          clientId: PUBLIC_CLIENT.id,
+          userId: 1,
+          redirectUri: "https://example.com/callback",
+          scopes: "openid profile email",
+          codeChallenge: "challenge",
+          codeChallengeMethod: "S256",
+          expiresAt: "not-a-date",
+          createdAt: "",
+        },
+      ]),
+    );
+
+    await exchangeAuthorizationCode({
+      code: "code-1",
+      clientId: PUBLIC_CLIENT.id,
+      redirectUri: "https://example.com/callback",
+    });
+
+    expect(logWarn).toHaveBeenCalledWith(
+      "auth.oauth.token_rejected",
+      expect.objectContaining({ reason: "code_expired" }),
+    );
+  });
+
   it("rejects a code issued to a different client", async () => {
     dbMock.delete.mockReturnValueOnce(
       chain([

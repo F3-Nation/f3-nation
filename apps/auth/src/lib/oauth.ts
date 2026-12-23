@@ -119,7 +119,8 @@ export async function exchangeAuthorizationCode(params: {
     .returning();
 
   if (!authCode) return reject("code_not_found");
-  if (parseUtcTimestamp(authCode.expiresAt) < new Date())
+  // An unparseable expiry fails every comparison, so it is rejected too.
+  if (!(parseUtcTimestamp(authCode.expiresAt) >= new Date()))
     return reject("code_expired");
   if (authCode.clientId !== params.clientId) return reject("client_mismatch");
   if (authCode.redirectUri !== params.redirectUri)
