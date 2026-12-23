@@ -89,10 +89,12 @@ attendance while respecting Slack's presentation limits.
 - **AC-16** — GIVEN a request to set `co_q` through `createPlanned` or
   `updateAttendanceTypes` WHEN the caller lacks editor access THEN only an
   existing Q or Co-Q on that event's matching roster (planned or actual)
-  may assign the role. They cannot replace another Q. A delegated leader
-  must also be in scope. Permission failures return `UNAUTHORIZED`; a missing
-  or inactive event or assignee returns `NOT_FOUND` for an authorized caller.
-  Neither changes attendance. HC, Un-HC and taking an open Q remain self-service.
+  may assign the role. They cannot replace another Q. `createPlanned` accepts
+  delegated leaders only within scope. `updateAttendanceTypes` rejects delegated
+  calls with `ACTING_USER_NOT_ALLOWED`. Roster and editor authorization failures
+  return `UNAUTHORIZED`; a missing or inactive event or assignee returns
+  `NOT_FOUND` for an authorized caller. Rejections leave attendance unchanged.
+  HC, Un-HC and taking an open Q remain self-service.
 
 ## 5. Roles & authorization (RBAC)
 

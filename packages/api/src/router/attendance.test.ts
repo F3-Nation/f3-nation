@@ -743,6 +743,28 @@ describe("Attendance Router", () => {
           expect(await getAttendanceType(row.id)).toBe("pax");
         });
 
+        it("does not count someone else's Q as the caller's authority", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          const q = (await createTestUser())!;
+          const leader = await createAttendanceOfType(
+            eventInstance.id,
+            q.id,
+            "q",
+            isPlanned,
+          );
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "pax",
+            isPlanned,
+          );
+          await expect(
+            assign(eventInstance.id, user.id, row.id),
+          ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+          expect(await getAttendanceType(row.id)).toBe("pax");
+          expect(await getAttendanceType(leader.id)).toBe("q");
+        });
+
         it("rejects editors of a different org", async () => {
           const { eventInstance, user } = (await plannedSignupFixture())!;
           const { ao } = await createTestAO();
@@ -2358,6 +2380,44 @@ describe("Attendance Router", () => {
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     };
+
+    it("rechecks a leader losing their role during a Co-Q assignment", async () => {
+      const { eventInstance, user } = (await plannedSignupFixture())!;
+      const member = (await createTestUser())!;
+      const leader = await createAttendanceOfType(
+        eventInstance.id,
+        user.id,
+        "co_q",
+      );
+      const target = await createAttendanceOfType(
+        eventInstance.id,
+        member.id,
+        "pax",
+      );
+      const { pending } = await db.transaction(async (tx) => {
+        const [backend] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        await tx
+          .update(schema.attendance)
+          .set({ attendanceType: "pax" })
+          .where(eq(schema.attendance.id, leader.id));
+        const pending = createTestClient()
+          .attendance.updateAttendanceTypes({
+            attendanceId: target.id,
+            attendanceType: "co_q",
+          })
+          .then(
+            (value) => ({ value }),
+            (error: unknown) => ({ error }),
+          );
+        await Promise.race([waitForBlockedBy(backend!.pid), pending]);
+        return { pending };
+      });
+      expect(await pending).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+      expect(await getAttendanceType(leader.id)).toBe("pax");
+      expect(await getAttendanceType(target.id)).toBe("pax");
+    });
 
     it("serializes delta and full-roster calls whose row orders disagree", async () => {
       await mockAuthWithSession(await createAdminSession());
