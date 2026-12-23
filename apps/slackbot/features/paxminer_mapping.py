@@ -31,7 +31,7 @@ PAXMINER_REGION = "paxminer-assign-region"
 PAXMINER_CURRENT_MAPPING = "paxminer-current-mapping"
 
 REASSIGN_PATH = "/v1/event-instance/reassign"
-# The most event instances the API accepts in one call.
+# Keep this at or below the API's reassign limit: it refuses a longer list.
 REASSIGN_BATCH_SIZE = 1000
 # Longer than the client's default: a batch that times out leaves its outcome unknown.
 REASSIGN_TIMEOUT_SECONDS = 20.0

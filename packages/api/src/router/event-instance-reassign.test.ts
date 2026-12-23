@@ -404,6 +404,35 @@ describe("Event Instance reassign", () => {
       );
     });
 
+    it("refuses events the caller can't edit without waiting for their locks", async () => {
+      const s = await setup();
+      const farAo = await createOrg("ao", (await createRegion()).id);
+      const far = await createEventInstance(farAo.id, []);
+      const before = await stored(far.id);
+      await editorOf(s.region);
+
+      const outcome = await db.transaction(async (tx) => {
+        await tx
+          .select({ id: schema.eventInstances.id })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, far.id))
+          .for("update");
+        return Promise.race([
+          client()
+            .reassign({
+              eventInstanceIds: [far.id],
+              aoId: s.target.id,
+              eventTypeId: s.newType.id,
+            })
+            .catch((error: unknown) => error),
+          new Promise((resolve) => setTimeout(resolve, 3_000, "still waiting")),
+        ]);
+      });
+
+      expect(outcome).toMatchObject({ code: "UNAUTHORIZED" });
+      expect(await stored(far.id)).toEqual(before);
+    });
+
     it("refuses an event type that was deactivated", async () => {
       const s = await setup();
       const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];

@@ -9,6 +9,25 @@ import {
 import type { Context } from "../shared";
 import { assertEventTypeUsable, regionScopeOrgIds } from "./backblast";
 
+async function assertCanEditSources(
+  ctx: Context,
+  db: Context["db"],
+  instances: { orgId: number }[],
+): Promise<void> {
+  const canEditSources = await checkHasRoleOnAllOrgs({
+    orgIds: instances.map(({ orgId }) => orgId),
+    session: ctx.session,
+    db,
+    roleName: "editor",
+  });
+  if (!canEditSources) {
+    throw new ORPCError("UNAUTHORIZED", {
+      message:
+        "You are not authorized to update every one of these event instances",
+    });
+  }
+}
+
 /**
  * Moves every listed event instance to the AO and makes `eventTypeId` its only
  * event type, in one transaction. One refused event refuses the whole list.
@@ -63,29 +82,22 @@ export async function reassignEventInstances(
       await regionScopeOrgIds(db, input.aoId),
     );
 
-    const instances = await tx
+    const listed = tx
       .select({ orgId: schema.eventInstances.orgId })
       .from(schema.eventInstances)
       .where(inArray(schema.eventInstances.id, ids))
       .orderBy(asc(schema.eventInstances.id))
-      .for("no key update");
+      .$dynamic();
+    // Checked before locking, so a caller who can't edit these events never
+    // blocks writes to them, and again after, in case one moved meanwhile.
+    await assertCanEditSources(ctx, db, await listed);
+    const instances = await listed.for("no key update");
     if (instances.length !== ids.length) {
       throw new ORPCError("NOT_FOUND", {
         message: `${ids.length - instances.length} of the event instances were not found`,
       });
     }
-    const canEditSources = await checkHasRoleOnAllOrgs({
-      orgIds: instances.map(({ orgId }) => orgId),
-      session: ctx.session,
-      db: tx,
-      roleName: "editor",
-    });
-    if (!canEditSources) {
-      throw new ORPCError("UNAUTHORIZED", {
-        message:
-          "You are not authorized to update every one of these event instances",
-      });
-    }
+    await assertCanEditSources(ctx, db, instances);
 
     await tx
       .update(schema.eventInstances)
