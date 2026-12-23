@@ -949,6 +949,46 @@ def test_text_and_rich_text_names_use_workspace_context():
     assert block["elements"][0]["elements"][0]["type"] == "user"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Repeat {round 1}",
+        "Keep {} and {{double}} braces",
+        "Lone { and } braces",
+        "Pairs {first} and {second} stay",
+        "Strong work :fire: — {round 1}!",
+        "  ",
+    ],
+    ids=["single", "empty_and_doubled", "lone", "paired", "emoji_and_punctuation", "whitespace"],
+)
+def test_replace_user_channel_ids_keeps_literal_braces(text):
+    region = SimpleNamespace(team_id="T_TEXT")
+    client = SimpleNamespace(conversations_list=lambda: {"channels": []})
+
+    assert helper_functions.replace_user_channel_ids(text, region, client, None) == text
+
+
+def test_replace_user_channel_ids_resolves_repeated_mentions_without_formatting_names(monkeypatch):
+    monkeypatch.setitem(
+        helper_functions.SLACK_USERS,
+        ("T_MENTIONS", "UONE"),
+        SimpleNamespace(user_name="Alpha {not-a-field}", avatar_url=None),
+    )
+    monkeypatch.setitem(
+        helper_functions.SLACK_USERS, ("T_MENTIONS", "UTWO"), SimpleNamespace(user_name="Beta", avatar_url=None)
+    )
+    region = SimpleNamespace(team_id="T_MENTIONS")
+    client = SimpleNamespace(
+        conversations_list=lambda: {"channels": [{"id": "CONE", "name": "general"}]},
+        conversations_info=lambda channel: {"channel": {}},
+    )
+    text = "Repeat {round 1}: <@UONE>, <@UTWO>, <@UONE> in <#CONE|general> and <#CMISSING> — {{round 2}} :fire:"
+
+    assert helper_functions.replace_user_channel_ids(text, region, client, None) == (
+        "Repeat {round 1}: Alpha {not-a-field}, Beta, Alpha {not-a-field} in general and CMISSING — {{round 2}} :fire:"
+    )
+
+
 @pytest.mark.parametrize("production", [False, True])
 @pytest.mark.parametrize(
     "explicit_team,payload_team", [("T_CONTEXT", None), ("T_CONTEXT", "T_OTHER"), (None, "T_CONTEXT")]

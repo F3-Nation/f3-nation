@@ -952,6 +952,106 @@ def test_save_and_send_later_shows_weather(submission_body, posting_context, reg
     assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
+def _rich_text_input(elements):
+    return {
+        "type": "rich_text_input",
+        "rich_text_value": {
+            "type": "rich_text",
+            "elements": [{"type": "rich_text_section", "elements": elements}],
+        },
+    }
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "Repeat {round 1}",
+        "Keep {} and then {{finish}}",
+        "Lone { and } braces",
+        "Pairs {first} and {second} stay",
+        "Strong work :fire: — {round 1}!",
+    ],
+    ids=["single", "empty_and_doubled", "lone", "paired", "emoji_and_punctuation"],
+)
+def test_backblast_keeps_literal_braces_in_notes(submission_body, posting_context, region_record, send, notes):
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_MOLESKIN] = {
+        actions.BACKBLAST_MOLESKIN: _rich_text_input([{"type": "text", "text": notes}])
+    }
+    posted = {}
+
+    def post_message(**kwargs):
+        if kwargs["channel"] == "C_TEST":
+            posted.update(kwargs)
+        return {
+            "channel": kwargs["channel"],
+            "ts": "999.000",
+            "message": {"blocks": copy.deepcopy(kwargs.get("blocks") or [])},
+        }
+
+    posting_context.client.chat_postMessage.side_effect = post_message
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    expected_rich = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": notes}]}],
+    }
+    assert f"\n{notes}\n" in fields["backblast"]
+    assert fields["backblastRich"][1] == expected_rich
+    if send == "Send now":
+        assert posted["channel"] == "C_TEST"
+        assert notes in posted["text"]
+        assert posted["blocks"][1] == expected_rich
+    else:
+        calls = posting_context.client.chat_postMessage.call_args_list
+        assert [call.kwargs["channel"] for call in calls] == ["U_TEST"]
+        assert "saved but not posted yet" in calls[0].kwargs["text"]
+        assert fields["backblastTs"] is None
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_backblast_resolves_repeated_mentions_and_keeps_braces(
+    submission_body, posting_context, region_record, monkeypatch, send
+):
+    from utilities import helper_functions
+
+    monkeypatch.setitem(
+        helper_functions.SLACK_USERS, ("T_TEST", "UBRACE"), SimpleNamespace(user_name="Test PAX", avatar_url=None)
+    )
+    posting_context.client.conversations_list.return_value = {"channels": [{"id": "CAOCHAN", "name": "ao-channel"}]}
+    elements = [
+        {"type": "text", "text": "Repeat {round 1} with "},
+        {"type": "user", "user_id": "UBRACE"},
+        {"type": "text", "text": " in "},
+        {"type": "channel", "channel_id": "CAOCHAN"},
+        {"type": "text", "text": ", then "},
+        {"type": "user", "user_id": "UBRACE"},
+        {"type": "text", "text": " and "},
+        {"type": "channel", "channel_id": "CAOCHAN"},
+        {"type": "text", "text": " again — {{done}} :fire:"},
+    ]
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_MOLESKIN] = {
+        actions.BACKBLAST_MOLESKIN: _rich_text_input(elements)
+    }
+    posting_context.client.chat_postMessage.side_effect = lambda **kwargs: {
+        "channel": kwargs["channel"],
+        "ts": "999.000",
+        "message": {"blocks": copy.deepcopy(kwargs.get("blocks") or [])},
+    }
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    assert (
+        "Repeat {round 1} with Test PAX in ao-channel, then Test PAX and ao-channel again — {{done}} :fire:"
+        in fields["backblast"]
+    )
+    assert fields["backblastRich"][1]["elements"][0]["elements"] == elements
+    if send == "Save and send later":
+        calls = posting_context.client.chat_postMessage.call_args_list
+        assert [call.kwargs["channel"] for call in calls] == ["U_TEST"]
+
+
 def test_edit_shows_the_gmi_for_the_new_count(submission_body, posting_context, region_record):
     submission_body["view"]["state"]["values"][actions.BACKBLAST_COUNT] = {
         actions.BACKBLAST_COUNT: {"type": "number_input", "value": "6"}

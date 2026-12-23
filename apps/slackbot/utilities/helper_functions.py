@@ -843,6 +843,10 @@ def replace_user_channel_ids(
 ) -> str:
     """Replace user and channel ids with their names
 
+    Only matched ``<@U…>`` and ``<#C…>`` references are rewritten; the rest of the message is
+    copied as typed, so literal braces and other punctuation survive instead of being read as
+    ``str.format`` fields. A reference whose name cannot be found keeps its id.
+
     Args:
         text (str): text with slack ids
         region_record (Region): region record
@@ -852,24 +856,34 @@ def replace_user_channel_ids(
     Returns:
         str: text with slack ids replaced
     """
+    if not text:
+        return text
 
     USER_PATTERN = r"<@([A-Z0-9]+)>"
     CHANNEL_PATTERN = r"<#([A-Z0-9]+)(?:\|[A-Za-z\d]+)?>"
 
-    text = text.replace("{}", "")
+    user_names: Dict[str, str] = {}
 
-    slack_user_ids = re.findall(USER_PATTERN, text or "")
-    slack_user_names = get_user_names(slack_user_ids, logger, client, return_urls=False, team_id=region_record.team_id)
-    text = re.sub(USER_PATTERN, "{}", text)
-    text = text.format(*slack_user_names)
+    def replace_user(match: re.Match) -> str:
+        user_id = match.group(1)
+        if user_id not in user_names:
+            user_names[user_id] = get_user_names(
+                [user_id], logger, client, return_urls=False, team_id=region_record.team_id
+            )[0]
+        return user_names[user_id]
 
-    slack_channel_ids = re.findall(CHANNEL_PATTERN, text or "")
-    slack_channel_names = get_channel_names(slack_channel_ids, logger, client)
+    text = re.sub(USER_PATTERN, replace_user, text)
 
-    text = re.sub(CHANNEL_PATTERN, "{}", text)
-    text = text.format(*slack_channel_names)
+    channel_names: Dict[str, str] = {}
 
-    return text
+    def replace_channel(match: re.Match) -> str:
+        channel_id = match.group(1)
+        if channel_id not in channel_names:
+            names = get_channel_names([channel_id], logger, client)
+            channel_names[channel_id] = names[0] if names else channel_id
+        return channel_names[channel_id]
+
+    return re.sub(CHANNEL_PATTERN, replace_channel, text)
 
 
 def replace_rich_text_user_channel(
