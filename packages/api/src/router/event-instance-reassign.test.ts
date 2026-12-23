@@ -451,6 +451,35 @@ describe("Event Instance reassign", () => {
       );
     });
 
+    it("refuses an event type whose AO moved to another region", async () => {
+      const s = await setup();
+      const otherRegion = await createRegion();
+      const sibling = await createOrg("ao", s.region.id);
+      const siblingType = await createEventType({ specificOrgId: sibling.id });
+      const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];
+      await editorOf(s.region);
+
+      const outcome = await reassignDuring(
+        { ...s, newType: siblingType },
+        async (tx) => {
+          await tx
+            .update(schema.orgs)
+            .set({ parentId: otherRegion.id })
+            .where(eq(schema.orgs.id, sibling.id));
+          await tx
+            .select({ id: schema.eventInstances.id })
+            .from(schema.eventInstances)
+            .where(eq(schema.eventInstances.id, s.mapped.id))
+            .for("update");
+        },
+      );
+
+      expect(outcome).toMatchObject({ code: "BAD_REQUEST" });
+      expect([await stored(s.unmapped.id), await stored(s.mapped.id)]).toEqual(
+        before,
+      );
+    });
+
     it("refuses an event that was moved to an org the caller can't edit", async () => {
       const s = await setup();
       const farAo = await createOrg("ao", (await createRegion()).id);

@@ -76,11 +76,6 @@ export async function reassignEventInstances(
       .from(schema.eventTypes)
       .where(eq(schema.eventTypes.id, input.eventTypeId))
       .for("share");
-    await assertEventTypeUsable(
-      db,
-      input.eventTypeId,
-      await regionScopeOrgIds(db, input.aoId),
-    );
 
     const listed = tx
       .select({ orgId: schema.eventInstances.orgId })
@@ -98,6 +93,13 @@ export async function reassignEventInstances(
       });
     }
     await assertCanEditSources(ctx, db, instances);
+    // Checked last, so it sees the region's AOs as they are once the wait for
+    // the events is over: an AO that left the region took its event types along.
+    await assertEventTypeUsable(
+      db,
+      input.eventTypeId,
+      await regionScopeOrgIds(db, input.aoId),
+    );
 
     await tx
       .update(schema.eventInstances)
