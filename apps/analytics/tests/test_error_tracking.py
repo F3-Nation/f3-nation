@@ -3,10 +3,12 @@ from __future__ import annotations
 import io
 import json
 import os
+import select
 import signal
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
@@ -359,10 +361,64 @@ def _child_env(port: int) -> dict[str, str]:
     return env
 
 
+_READY_TIMEOUT_SECONDS = 8.0
+
+
+def _stop_child(child: subprocess.Popen[str]) -> str:
+    """Kill a live child, then read stderr. Reading a live child can block."""
+    if child.poll() is None:
+        child.kill()
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+    if child.stderr is None:
+        return ""
+    return child.stderr.read()
+
+
 def _wait_ready(child: subprocess.Popen[str]) -> None:
     assert child.stdout is not None
-    line = child.stdout.readline()
-    assert line.strip() == "READY", child.stderr.read() if child.stderr is not None else line
+    deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
+    line = ""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            pytest.fail(f"child did not print READY within {_READY_TIMEOUT_SECONDS}s: {_stop_child(child)}")
+        readable, _, _ = select.select([child.stdout], [], [], remaining)
+        if readable or child.poll() is not None:
+            line = child.stdout.readline()
+            break
+    if line.strip() == "READY":
+        return
+    pytest.fail(f"child printed {line!r} instead of READY: {_stop_child(child)}")
+
+
+def _assert_readiness_failure_stops_the_child(script: str) -> None:
+    child = subprocess.Popen(
+        [sys.executable, "-c", script],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    started = time.monotonic()
+    try:
+        with pytest.raises(pytest.fail.Exception, match="READY"):
+            _wait_ready(child)
+        assert time.monotonic() - started < _READY_TIMEOUT_SECONDS + 2
+        assert child.poll() is not None
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=2)
+
+
+def test_readiness_wait_fails_when_the_child_stays_silent() -> None:
+    _assert_readiness_failure_stops_the_child("import time; time.sleep(30)")
+
+
+def test_readiness_wait_fails_when_the_child_prints_the_wrong_line() -> None:
+    _assert_readiness_failure_stops_the_child("import sys, time; print('NOPE', flush=True); time.sleep(30)")
 
 
 def test_sigterm_exits_when_the_posthog_queue_lock_is_held() -> None:
@@ -424,7 +480,7 @@ def test_normal_exit_still_flushes_queued_reports() -> None:
     )
     try:
         code = child.wait(timeout=8)
-        assert code == 0, child.stderr.read() if child.stderr is not None else code
+        assert code == 0, _stop_child(child)
         assert any(b"analytics.etl.cli_failed" in body for body in bodies)
     finally:
         if child.poll() is None:
