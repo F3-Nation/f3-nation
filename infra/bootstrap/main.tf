@@ -35,9 +35,23 @@ locals {
   # it, and the state prefix it may write. The app's stack makes the account
   # an owner of that environment's project.
   apply_accounts = {
-    "tofu-me-staging"    = { environment = "me-staging", state_prefix = "apps/me/staging" }
-    "tofu-me-production" = { environment = "me-production", state_prefix = "apps/me/production" }
+    "tofu-me-staging"     = { environment = "me-staging", state_prefix = "apps/me/staging" }
+    "tofu-me-production"  = { environment = "me-production", state_prefix = "apps/me/production" }
+    "tofu-api-staging"    = { environment = "api-staging", state_prefix = "apps/api/staging" }
+    "tofu-api-production" = { environment = "api-production", state_prefix = "apps/api/production" }
   }
+
+  # The project that holds the shared Cloud SQL instances. No stack manages
+  # it, so this stack adds only its own members to its policy.
+  database_project = "f3data"
+
+  # The runtime accounts app stacks create for services that connect to a
+  # Cloud SQL instance in database_project. An app stack can't grant this
+  # itself: its apply account would need rights over f3data's whole policy.
+  cloudsql_clients = toset([
+    "serviceAccount:cloudrun-f3-api@f3-api-app-staging.iam.gserviceaccount.com",
+    "serviceAccount:cloudrun-f3-api@f3-api-app.iam.gserviceaccount.com",
+  ])
 }
 
 module "project" {
@@ -199,4 +213,19 @@ resource "google_service_account_iam_policy" "tofu_apply" {
 
   service_account_id = google_service_account.tofu_apply[each.key].name
   policy_data        = data.google_iam_policy.tofu_apply[each.key].policy_data
+}
+
+resource "google_project_iam_member" "cloudsql_client" {
+  for_each = local.cloudsql_clients
+
+  project = local.database_project
+  role    = "roles/cloudsql.client"
+  member  = each.value
+}
+
+# Drift runs read the grants above.
+resource "google_project_iam_member" "tofu_plan_database_project" {
+  project = local.database_project
+  role    = "roles/iam.securityReviewer"
+  member  = google_service_account.tofu_plan.member
 }

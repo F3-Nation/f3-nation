@@ -143,3 +143,20 @@ variable "artifact_readers" {
   type        = set(string)
   default     = []
 }
+
+variable "cloudsql_instances" {
+  description = "Cloud SQL connection names (project:region:instance) the service connects to through its /cloudsql socket. Granting the runtime account roles/cloudsql.client on each instance's project is up to whoever owns that project."
+  type        = set(string)
+  default     = []
+}
+
+variable "liveness_probe" {
+  description = "An HTTP liveness check: Cloud Run restarts an instance after failure_threshold failed GETs of path in a row. Null for none."
+  type = object({
+    path              = string
+    period_seconds    = number
+    timeout_seconds   = number
+    failure_threshold = number
+  })
+  default = null
+}

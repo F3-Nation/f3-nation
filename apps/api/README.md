@@ -137,6 +137,12 @@ The characterization suite in `characterization/` pins the API's request/respons
 
 Deployed to GCP Cloud Run via tag-based deploys (tag `api@X.Y.Z` on `main` triggers `.github/workflows/deploy-api.yml`), same pattern as [`apps/me`](../me/README.md#deployment). Staging and production deploy the same Cloud Run service (`f3-api`) into separate GCP projects (`f3-api-app-staging`, `f3-api-app`).
 
+Everything in those two projects, from the service's env vars and secrets to IAM, is declared in the OpenTofu stacks in [`infra/staging/`](infra/staging/) and [`infra/production/`](infra/production/). Each release's deploy applies its environment's stack, so a setting changes the way code does: edit the stack in a PR, and the next `api@` release applies it. How the stacks work: [`infra/README.md`](../../infra/README.md#app-stacks-and-releases).
+
+- **A plain env var:** edit `env` in the environment's `main.tf`.
+- **A secret:** declare it in `secrets` and mount it in `env_secrets`, then add its value before the release that mounts it: `printf '%s' "$VALUE" | gcloud secrets versions add <SECRET> --project=<project> --data-file=-`. Rotating a secret is that command alone, then a deploy so every instance reads the new version.
+- **Access for people:** the `gcp.managers.api@f3nation.com` group, whose members are managed in Google Workspace.
+
 ## Related Documentation
 
 - [Main Monorepo README](../../README.md) — overview of the entire monorepo structure
