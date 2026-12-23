@@ -225,6 +225,23 @@ printf '%s\n' "update module.app.google_project_iam_member.m" >"$tmp_dir/publish
 run none '{"resource_changes":[{"address":"module.app.google_cloud_run_v2_service.this","change":{"actions":["update"]}},{"address":"module.app.google_project_iam_member.m","change":{"actions":["update"]}}]}'
 assert_eq "an unpublished service update stops before applying" "1 init;plan;show;" "$status $calls"
 
+# Only the service's own update is exempt.
+for line in "update module.app.google_project_iam_member.m" \
+  "create module.app.google_cloud_run_v2_service.this" \
+  "update module.app.google_cloud_run_v2_service_iam_policy.this"; do
+  printf '%s\n' "$line" >"$tmp_dir/published"
+  run none '{}'
+  assert_eq "a published '$line' the plan lacks stops before applying" "1 init;plan;show;" "$status $calls"
+done
+
+# A comparison that can't run must stop the deploy.
+printf '#!/usr/bin/env bash\nexit 2\n' >"$tmp_dir/bin/comm"
+chmod +x "$tmp_dir/bin/comm"
+: >"$tmp_dir/published"
+run
+assert_eq "a failed comparison stops before applying" "1 init;plan;show;" "$status $calls"
+rm "$tmp_dir/bin/comm"
+
 : >"$tmp_dir/published"
 run none '{}'
 assert_eq "an empty plan matching an empty published list applies" "0 init;plan;show;apply;" "$status $calls"

@@ -129,9 +129,18 @@ changes="$(bash "${here}/plan-summary.sh" "${dir}" tfplan)" || {
 sorted() { LC_ALL=C sort <<<"$1" | sed '/^$/d'; }
 
 if [[ -n "${published}" ]]; then
-  unpublished="$(LC_ALL=C comm -23 <(sorted "${changes}") <(sorted "${approved}"))"
-  unplanned="$(LC_ALL=C comm -13 <(sorted "${changes}") <(sorted "${approved}") |
-    grep -Ev '^update [^ ]*google_cloud_run_v2_service\.' || true)"
+  # A comparison that couldn't run must stop the deploy, not read as a match.
+  compare_failed() {
+    echo '{"@level":"error","diagnostic":{"summary":"the plan could not be compared with the published change list"}}' >"${log}"
+    fail "the published-list check"
+  }
+  planned_sorted="$(sorted "${changes}")" || compare_failed
+  approved_sorted="$(sorted "${approved}")" || compare_failed
+  unpublished="$(LC_ALL=C comm -23 <(printf '%s\n' "${planned_sorted}") <(printf '%s\n' "${approved_sorted}"))" || compare_failed
+  missing="$(LC_ALL=C comm -13 <(printf '%s\n' "${planned_sorted}") <(printf '%s\n' "${approved_sorted}"))" || compare_failed
+  grep_status=0
+  unplanned="$(grep -Ev '^update [^ ]*google_cloud_run_v2_service\.' <<<"${missing}")" || grep_status=$?
+  [[ "${grep_status}" -le 1 ]] || compare_failed
   if [[ -n "${unpublished}${unplanned}" ]]; then
     {
       echo "### ${dir}: the plan differs from the change list published before approval"
