@@ -1,0 +1,105 @@
+import { ORPCError } from "@orpc/server";
+
+import { asc, eq, inArray, schema } from "@acme/db";
+
+import {
+  checkHasRoleOnAllOrgs,
+  checkHasRoleOnOrg,
+} from "../check-has-role-on-org";
+import type { Context } from "../shared";
+import { assertEventTypeUsable, regionScopeOrgIds } from "./backblast";
+
+/**
+ * Moves every listed event instance to the AO and makes `eventTypeId` its only
+ * event type, in one transaction. One refused event refuses the whole list.
+ */
+export async function reassignEventInstances(
+  ctx: Context,
+  input: { eventInstanceIds: number[]; aoId: number; eventTypeId: number },
+): Promise<{ reassignedCount: number }> {
+  const ids = [...new Set(input.eventInstanceIds)];
+
+  return ctx.db.transaction(async (tx) => {
+    const db = tx as unknown as Context["db"];
+
+    // Deactivating an AO locks it before its events. Taking the locks in the
+    // same order keeps the two from deadlocking, and holding them keeps every
+    // check below true until the write commits.
+    const [ao] = await tx
+      .select({ orgType: schema.orgs.orgType, isActive: schema.orgs.isActive })
+      .from(schema.orgs)
+      .where(eq(schema.orgs.id, input.aoId))
+      .for("share");
+    if (!ao) throw new ORPCError("NOT_FOUND", { message: "AO not found" });
+    const target = await checkHasRoleOnOrg({
+      orgId: input.aoId,
+      session: ctx.session,
+      db: tx,
+      roleName: "editor",
+    });
+    if (!target.success) {
+      throw new ORPCError("UNAUTHORIZED", {
+        message: "You are not authorized to move event instances to this AO",
+      });
+    }
+    if (ao.orgType !== "ao") {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "Event instances can only be reassigned to an AO",
+      });
+    }
+    if (!ao.isActive) {
+      throw new ORPCError("BAD_REQUEST", { message: "The AO is not active" });
+    }
+
+    await tx
+      .select({ id: schema.eventTypes.id })
+      .from(schema.eventTypes)
+      .where(eq(schema.eventTypes.id, input.eventTypeId))
+      .for("share");
+    await assertEventTypeUsable(
+      db,
+      input.eventTypeId,
+      await regionScopeOrgIds(db, input.aoId),
+    );
+
+    const instances = await tx
+      .select({ orgId: schema.eventInstances.orgId })
+      .from(schema.eventInstances)
+      .where(inArray(schema.eventInstances.id, ids))
+      .orderBy(asc(schema.eventInstances.id))
+      .for("no key update");
+    if (instances.length !== ids.length) {
+      throw new ORPCError("NOT_FOUND", {
+        message: `${ids.length - instances.length} of the event instances were not found`,
+      });
+    }
+    const canEditSources = await checkHasRoleOnAllOrgs({
+      orgIds: instances.map(({ orgId }) => orgId),
+      session: ctx.session,
+      db: tx,
+      roleName: "editor",
+    });
+    if (!canEditSources) {
+      throw new ORPCError("UNAUTHORIZED", {
+        message:
+          "You are not authorized to update every one of these event instances",
+      });
+    }
+
+    await tx
+      .update(schema.eventInstances)
+      .set({ orgId: input.aoId })
+      .where(inArray(schema.eventInstances.id, ids));
+    await tx
+      .delete(schema.eventInstancesXEventTypes)
+      .where(inArray(schema.eventInstancesXEventTypes.eventInstanceId, ids));
+    await tx.insert(schema.eventInstancesXEventTypes).values(
+      ids.map((eventInstanceId) => ({
+        eventInstanceId,
+        eventTypeId: input.eventTypeId,
+      })),
+    );
+
+    return { reassignedCount: ids.length };
+  });
+}

@@ -82,6 +82,11 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+The PAXminer mapping form is the exception: its region picker lets an admin
+move imported events to an AO in another region, so the bot doesn't compare
+the AO with the workspace's region. See
+[PAXminer mapping](../../../docs/specs/slack-paxminer-mapping.md).
+
 ### Recurring workout end dates
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API

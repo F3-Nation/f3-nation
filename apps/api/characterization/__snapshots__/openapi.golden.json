@@ -7408,6 +7408,82 @@
         ]
       }
     },
+    "/v1/event-instance/reassign": {
+      "post": {
+        "description": "Moves the listed event instances to an AO and replaces each one's event types with the one sent, in one transaction: if any of them is refused, none changes. Every event instance must exist, the AO must be active, and the event type must be active and either nation-wide or from the AO's region. The caller must be an editor of the AO and of every org the event instances are in now. Nothing else on an event instance changes. Repeating a call has no further effect.",
+        "operationId": "eventInstance.reassign",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "aoId": {
+                    "description": "Org ID of the AO to move them to",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "eventInstanceIds": {
+                    "description": "The event instances to move, active or not (at most 1000). A repeated id counts once.",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "eventTypeId": {
+                    "description": "The event type that replaces all of their current ones",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventInstanceIds",
+                  "aoId",
+                  "eventTypeId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reassignedCount": {
+                      "description": "How many event instances now have that AO and event type through this call",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "reassignedCount"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Reassign event instances to an AO",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
     "/v1/event-instance/upcoming-qs": {
       "get": {
         "description": "Get events where the user has Q or Co-Q attendance for preblast creation",

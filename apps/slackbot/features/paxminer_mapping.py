@@ -2,7 +2,7 @@ import copy
 from logging import Logger
 from typing import List
 
-from f3_data_models.models import EventInstance, EventType_x_EventInstance, Org, Org_Type
+from f3_data_models.models import EventInstance, Org, Org_Type
 from f3_data_models.utils import DbManager, get_session
 from slack_sdk.models.blocks import (
     DividerBlock,
@@ -12,8 +12,12 @@ from slack_sdk.models.blocks import (
 from slack_sdk.models.blocks.basic_components import Option
 from slack_sdk.models.blocks.block_elements import ChannelSelectElement, ExternalDataSelectElement, SelectElement
 from slack_sdk.web import WebClient
-from sqlalchemy import func
+from sqlalchemy import func, select
 
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.refusal import describe_refusal
+from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_convert, safe_get
 from utilities.slack.sdk_orm import SdkBlockView
@@ -25,6 +29,12 @@ PAXMINER_AO = "paxminer-assign-ao"
 PAXMINER_MAPPING_ID = "paxminer-mapping-id"
 PAXMINER_REGION = "paxminer-assign-region"
 PAXMINER_CURRENT_MAPPING = "paxminer-current-mapping"
+
+REASSIGN_PATH = "/v1/event-instance/reassign"
+# The most event instances the API accepts in one call.
+REASSIGN_BATCH_SIZE = 1000
+# Longer than the client's default: a batch that times out leaves its outcome unknown.
+REASSIGN_TIMEOUT_SECONDS = 20.0
 
 
 def get_paxminer_mapping_text(channel_id: str) -> str:
@@ -94,7 +104,7 @@ def build_paxminer_mapping_form(
         )
 
         org_record = DbManager.get(Org, (initial_org or region_record.org_id), joinedloads=[Org.event_types])
-        event_type_options = [Option(label=et.name, value=str(et.id)) for et in org_record.event_types]
+        event_type_options = [Option(label=et.name, value=str(et.id)) for et in org_record.event_types if et.is_active]
         intial_event_type = next(et for et in event_type_options if et.label == "Bootcamp")
         initial_region = {"text": org_record.name, "value": str(org_record.id)}
         current_mapping_text = get_paxminer_mapping_text(initial_channel)
@@ -197,18 +207,77 @@ PAXMINER_MAPPING_FORM = SdkBlockView(
 )
 
 
+def _imported_event_instance_ids(channel_id: str) -> List[int]:
+    """Every event instance imported from the channel, in any org and whether or not it is active."""
+    with get_session() as session:
+        return list(
+            session.scalars(
+                select(EventInstance.id)
+                .where(EventInstance.meta.op("->>")("og_channel") == channel_id)
+                .order_by(EventInstance.id)
+            )
+        )
+
+
+def reassign_event_instances(event_instance_ids: List[int], ao_id: int, event_type_id: int) -> dict:
+    """Move up to REASSIGN_BATCH_SIZE event instances to the AO, with that one event type, or none of them."""
+    return get_f3_api_client().post(
+        REASSIGN_PATH,
+        json={"eventInstanceIds": event_instance_ids, "aoId": ao_id, "eventTypeId": event_type_id},
+        timeout_seconds=REASSIGN_TIMEOUT_SECONDS,
+    )
+
+
+def _is_refusal(error: F3ApiError) -> bool:
+    """The API answered and refused the batch, so none of it was saved. Any other failure may have been saved."""
+    return 400 <= error.status_code < 500
+
+
+def _reassign_failed_message(error: F3ApiError, reassigned: int, total: int) -> str:
+    """What the user is told when a batch failed after `reassigned` of the `total` events were moved."""
+    done = f"{reassigned} of {total}" if reassigned else f"None of the {total}"
+    if _is_refusal(error):
+        reason, _, _ = describe_refusal(error, {}, "The F3 Nation API refused the change.")
+        return (
+            f"{done} events were reassigned. {reason.rstrip('.')}. "
+            "Once that is fixed, submit the same mapping again to finish."
+        )
+    confirmed = f"{done} events were reassigned, but we" if reassigned else "We"
+    return (
+        f"{confirmed} couldn't confirm whether the {'rest' if reassigned else 'events'} were. "
+        "It's safe to submit the same mapping again to finish."
+    )
+
+
 def handle_paxminer_mapping_post(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
     data = PAXMINER_MAPPING_FORM.get_selected_values(body)
     if data.get(PAXMINER_ORIGINATING_CHANNEL) and data.get(PAXMINER_AO) and data.get(PAXMINER_EVENT_TYPE):
-        DbManager.update_records(
-            EventInstance,
-            filters=[EventInstance.meta.op("->>")("og_channel") == data[PAXMINER_ORIGINATING_CHANNEL]],
-            fields={
-                EventInstance.org_id: int(data[PAXMINER_AO]),
-                EventInstance.event_instances_x_event_types: [
-                    EventType_x_EventInstance(event_type_id=int(data[PAXMINER_EVENT_TYPE]))
-                ],
-            },
-        )
+        ao_id = int(data[PAXMINER_AO])
+        event_type_id = int(data[PAXMINER_EVENT_TYPE])
+        event_instance_ids = _imported_event_instance_ids(data[PAXMINER_ORIGINATING_CHANNEL])
+        total = len(event_instance_ids)
+        for start in range(0, total, REASSIGN_BATCH_SIZE):
+            try:
+                reassign_event_instances(event_instance_ids[start : start + REASSIGN_BATCH_SIZE], ao_id, event_type_id)
+            except F3ApiError as error:
+                refused = _is_refusal(error)
+                log = logger.warning if refused else logger.error
+                log(
+                    "slack.paxminer_mapping.reassign_refused"
+                    if refused
+                    else "slack.paxminer_mapping.reassign_outcome_unknown",
+                    extra={
+                        "json_fields": {
+                            "ao_id": ao_id,
+                            "event_type_id": event_type_id,
+                            "reassigned": start,
+                            "total": total,
+                            "status": error.status_code,
+                            "cause": type(error.__cause__).__name__ if error.__cause__ else None,
+                        }
+                    },
+                )
+                send_error_response(body=body, client=client, error=_reassign_failed_message(error, start, total))
+                return

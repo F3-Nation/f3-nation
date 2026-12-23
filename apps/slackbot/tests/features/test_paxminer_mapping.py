@@ -1,0 +1,172 @@
+import json
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+
+from features import paxminer_mapping
+from infrastructure.api_client.exceptions import F3ApiError
+
+AO_ID = 22
+EVENT_TYPE_ID = 5
+CHANNEL = "C0OLDAO"
+
+
+def _state(action: str, element: dict) -> dict:
+    return {action: {action: element}}
+
+
+def _option(kind: str, value: str | None) -> dict:
+    return {"type": kind, "selected_option": {"value": value} if value else None}
+
+
+def _submission(ao: str | None = str(AO_ID)) -> dict:
+    return {
+        "type": "view_submission",
+        "user": {"id": "U1"},
+        "view": {
+            "id": "V1",
+            "callback_id": paxminer_mapping.PAXMINER_MAPPING_ID,
+            "state": {
+                "values": {
+                    **_state(
+                        paxminer_mapping.PAXMINER_ORIGINATING_CHANNEL,
+                        {"type": "channels_select", "selected_channel": CHANNEL},
+                    ),
+                    **_state(paxminer_mapping.PAXMINER_REGION, _option("external_select", "7")),
+                    **_state(paxminer_mapping.PAXMINER_AO, _option("static_select", ao)),
+                    **_state(paxminer_mapping.PAXMINER_EVENT_TYPE, _option("static_select", str(EVENT_TYPE_ID))),
+                }
+            },
+        },
+    }
+
+
+def _refusal(status: int = 400, message: str = "The AO is not active") -> F3ApiError:
+    return F3ApiError(status, json.dumps({"code": "BAD_REQUEST", "message": message}))
+
+
+@pytest.fixture
+def bot(monkeypatch):
+    """Drives the real submit handler; the API client and the event lookup are stand-ins."""
+    api = MagicMock()
+    event_ids = MagicMock(return_value=[11, 12])
+    monkeypatch.setattr(paxminer_mapping, "get_f3_api_client", lambda: api)
+    monkeypatch.setattr(paxminer_mapping, "_imported_event_instance_ids", event_ids)
+    client = MagicMock()
+
+    def submit(body: dict):
+        paxminer_mapping.handle_paxminer_mapping_post(body, client, MagicMock(), {}, SimpleNamespace(org_id=7))
+
+    def told() -> str:
+        assert client.chat_postMessage.call_count == 1
+        assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
+        return client.chat_postMessage.call_args.kwargs["text"]
+
+    return SimpleNamespace(api=api, event_ids=event_ids, client=client, submit=submit, told=told)
+
+
+def _sent_ids(bot) -> list[list[int]]:
+    return [call.kwargs["json"]["eventInstanceIds"] for call in bot.api.post.call_args_list]
+
+
+def test_submit_reassigns_the_channels_events_as_the_bot(bot):
+    bot.submit(_submission())
+
+    bot.event_ids.assert_called_once_with(CHANNEL)
+    assert bot.api.post.call_count == 1
+    call = bot.api.post.call_args
+    assert call.args == ("/v1/event-instance/reassign",)
+    assert call.kwargs["json"] == {"eventInstanceIds": [11, 12], "aoId": AO_ID, "eventTypeId": EVENT_TYPE_ID}
+    assert "acting_user_id" not in call.kwargs
+    bot.client.chat_postMessage.assert_not_called()
+
+
+def test_a_channel_with_no_imported_events_calls_nothing(bot):
+    bot.event_ids.return_value = []
+
+    bot.submit(_submission())
+
+    bot.api.post.assert_not_called()
+    bot.client.chat_postMessage.assert_not_called()
+
+
+def test_a_submission_without_an_ao_calls_nothing(bot):
+    bot.submit(_submission(ao=None))
+
+    bot.api.post.assert_not_called()
+
+
+@pytest.mark.parametrize(("count", "sizes"), [(1000, [1000]), (1001, [1000, 1]), (2500, [1000, 1000, 500])])
+def test_a_mapping_over_the_api_limit_is_split(bot, count, sizes):
+    ids = list(range(1, count + 1))
+    bot.event_ids.return_value = ids
+
+    bot.submit(_submission())
+
+    sent = _sent_ids(bot)
+    assert [len(batch) for batch in sent] == sizes
+    assert [event_id for batch in sent for event_id in batch] == ids
+
+
+def test_a_refused_mapping_says_nothing_moved_and_why(bot):
+    bot.api.post.side_effect = _refusal()
+
+    bot.submit(_submission())
+
+    message = bot.told()
+    assert "None of the 2 events were reassigned" in message
+    assert "The AO is not active" in message
+
+
+def test_a_later_refusal_stops_and_reports_what_moved(bot):
+    bot.event_ids.return_value = list(range(2500))
+    bot.api.post.side_effect = [{"reassignedCount": 1000}, _refusal(), {"reassignedCount": 500}]
+
+    bot.submit(_submission())
+
+    assert bot.api.post.call_count == 2
+    message = bot.told()
+    assert "1000 of 2500 events were reassigned" in message
+    assert "The AO is not active" in message
+    assert "submit the same mapping again" in message
+
+
+@pytest.mark.parametrize("status", [0, 500])
+def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
+    bot.event_ids.return_value = list(range(1500))
+    bot.api.post.side_effect = [{"reassignedCount": 1000}, F3ApiError(status, "upstream detail")]
+
+    bot.submit(_submission())
+
+    message = bot.told()
+    assert "1000 of 1500 events were reassigned" in message
+    assert "couldn't confirm" in message
+    assert "submit the same mapping again" in message
+    assert "upstream detail" not in message
+
+
+def test_the_form_offers_only_active_event_types(monkeypatch):
+    region = SimpleNamespace(
+        id=7,
+        name="Region",
+        event_types=[
+            SimpleNamespace(id=1, name="Bootcamp", is_active=True),
+            SimpleNamespace(id=2, name="Retired", is_active=False),
+        ],
+    )
+    monkeypatch.setattr(paxminer_mapping.DbManager, "get", lambda *args, **kwargs: region)
+    monkeypatch.setattr(
+        paxminer_mapping.DbManager, "find_records", lambda *args, **kwargs: [SimpleNamespace(id=AO_ID, name="AO")]
+    )
+    monkeypatch.setattr(paxminer_mapping, "get_paxminer_mapping_text", lambda channel: "Current mapping")
+    client = MagicMock()
+    body = _submission()
+    body["actions"] = [{"action_id": paxminer_mapping.PAXMINER_ORIGINATING_CHANNEL}]
+
+    paxminer_mapping.build_paxminer_mapping_form(body, client, MagicMock(), {}, SimpleNamespace(org_id=7))
+
+    view = client.views_update.call_args.kwargs["view"]
+    blocks = view["blocks"] if isinstance(view, dict) else json.loads(view)["blocks"]
+    event_type_block = next(b for b in blocks if b.get("block_id") == paxminer_mapping.PAXMINER_EVENT_TYPE)
+    assert [option["value"] for option in event_type_block["element"]["options"]] == ["1"]

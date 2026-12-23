@@ -1,0 +1,344 @@
+/**
+ * Tests for the Event Instance Router's `reassign` procedure.
+ *
+ * These tests require TEST_DATABASE_URL to point at a seeded test database.
+ */
+
+import { vi } from "vitest";
+
+const mockLimit = vi.hoisted(() => vi.fn());
+
+vi.mock("@orpc/experimental-ratelimit/memory", () => ({
+  MemoryRatelimiter: vi.fn(function () {
+    return { limit: mockLimit };
+  }),
+}));
+
+import { eq, schema } from "@acme/db";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  cleanup,
+  createEditorSession,
+  createTestClient,
+  db,
+  getOrCreateF3NationOrg,
+  mockAuthWithSession,
+  uniqueId,
+} from "../__tests__/test-utils";
+
+const MISSING_ID = 2_147_483_647;
+
+describe("Event Instance reassign", () => {
+  const createdEventInstanceIds: number[] = [];
+  const createdOrgIds: number[] = [];
+  const createdEventTypeIds: number[] = [];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockLimit.mockResolvedValue({
+      success: true,
+      limit: 10,
+      remaining: 9,
+      reset: Date.now() + 60000,
+    });
+  });
+
+  afterEach(async () => {
+    for (const id of createdEventInstanceIds.splice(0)) {
+      await db
+        .delete(schema.eventInstancesXEventTypes)
+        .where(eq(schema.eventInstancesXEventTypes.eventInstanceId, id));
+      await db
+        .delete(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, id));
+    }
+    for (const id of createdEventTypeIds.splice(0)) {
+      await db.delete(schema.eventTypes).where(eq(schema.eventTypes.id, id));
+    }
+    for (const id of createdOrgIds.splice(0).reverse()) {
+      await cleanup.org(id);
+    }
+  });
+
+  const createOrg = async (
+    orgType: "ao" | "region",
+    parentId: number,
+    isActive = true,
+  ) => {
+    const [org] = await db
+      .insert(schema.orgs)
+      .values({
+        name: `Test ${orgType} ${uniqueId()}`,
+        orgType,
+        parentId,
+        isActive,
+      })
+      .returning();
+    createdOrgIds.push(org!.id);
+    return org!;
+  };
+
+  const createRegion = async () =>
+    createOrg("region", (await getOrCreateF3NationOrg()).id);
+
+  const createEventType = async (
+    options: { isActive?: boolean; specificOrgId?: number } = {},
+  ) => {
+    const [eventType] = await db
+      .insert(schema.eventTypes)
+      .values({
+        name: `Test Event Type ${uniqueId()}`,
+        eventCategory: "first_f",
+        isActive: options.isActive ?? true,
+        specificOrgId: options.specificOrgId ?? null,
+      })
+      .returning();
+    createdEventTypeIds.push(eventType!.id);
+    return eventType!;
+  };
+
+  const createEventInstance = async (
+    orgId: number,
+    eventTypeIds: number[],
+    isActive = true,
+  ) => {
+    const [instance] = await db
+      .insert(schema.eventInstances)
+      .values({
+        name: `Test Event ${uniqueId()}`,
+        orgId,
+        startDate: "2020-03-07",
+        startTime: "0530",
+        isActive,
+        highlight: false,
+        meta: { source: "paxminer_import", og_channel: "C1" },
+      })
+      .returning();
+    createdEventInstanceIds.push(instance!.id);
+    for (const eventTypeId of eventTypeIds) {
+      await db
+        .insert(schema.eventInstancesXEventTypes)
+        .values({ eventInstanceId: instance!.id, eventTypeId });
+    }
+    return instance!;
+  };
+
+  /** The stored row without its bookkeeping timestamp, and its event types. */
+  const stored = async (id: number) => {
+    const [row] = await db
+      .select()
+      .from(schema.eventInstances)
+      .where(eq(schema.eventInstances.id, id));
+    const { updated: _updated, ...rest } = row!;
+    const types = await db
+      .select({ id: schema.eventInstancesXEventTypes.eventTypeId })
+      .from(schema.eventInstancesXEventTypes)
+      .where(eq(schema.eventInstancesXEventTypes.eventInstanceId, id));
+    return {
+      ...rest,
+      eventTypeIds: types.map((type) => type.id).sort((a, b) => a - b),
+    };
+  };
+
+  const editorOf = (org: { id: number; name: string | null }) =>
+    mockAuthWithSession(
+      createEditorSession({ orgId: org.id, orgName: org.name ?? "" }),
+    );
+
+  /** A region with an imported event on itself and one on an AO, to move to `target`. */
+  const setup = async () => {
+    const region = await createRegion();
+    const otherAo = await createOrg("ao", region.id);
+    const target = await createOrg("ao", region.id);
+    const oldTypeA = await createEventType();
+    const oldTypeB = await createEventType();
+    const newType = await createEventType({ specificOrgId: region.id });
+    const unmapped = await createEventInstance(region.id, [
+      oldTypeA.id,
+      oldTypeB.id,
+    ]);
+    const mapped = await createEventInstance(otherAo.id, [oldTypeA.id]);
+    return { region, otherAo, target, oldTypeA, newType, unmapped, mapped };
+  };
+
+  const client = () => createTestClient().eventInstance;
+
+  /** Expects the call to be refused with `code` and to leave both events as they were. */
+  const expectRefused = async (
+    s: Awaited<ReturnType<typeof setup>>,
+    overrides: Partial<{
+      eventInstanceIds: number[];
+      aoId: number;
+      eventTypeId: number;
+    }>,
+    code: string,
+  ) => {
+    const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];
+    await expect(
+      client().reassign({
+        eventInstanceIds: [s.unmapped.id, s.mapped.id],
+        aoId: s.target.id,
+        eventTypeId: s.newType.id,
+        ...overrides,
+      }),
+    ).rejects.toMatchObject({ code });
+    expect([await stored(s.unmapped.id), await stored(s.mapped.id)]).toEqual(
+      before,
+    );
+  };
+
+  it("moves every event to the AO and replaces its event types, changing nothing else", async () => {
+    const s = await setup();
+    const untouched = await createEventInstance(s.region.id, [s.oldTypeA.id]);
+    const before = {
+      unmapped: await stored(s.unmapped.id),
+      mapped: await stored(s.mapped.id),
+      untouched: await stored(untouched.id),
+    };
+    await editorOf(s.region);
+
+    const result = await client().reassign({
+      eventInstanceIds: [s.unmapped.id, s.mapped.id],
+      aoId: s.target.id,
+      eventTypeId: s.newType.id,
+    });
+
+    expect(result).toEqual({ reassignedCount: 2 });
+    const changes = { orgId: s.target.id, eventTypeIds: [s.newType.id] };
+    expect(await stored(s.unmapped.id)).toEqual({
+      ...before.unmapped,
+      ...changes,
+    });
+    expect(await stored(s.mapped.id)).toEqual({ ...before.mapped, ...changes });
+    expect(await stored(untouched.id)).toEqual(before.untouched);
+  });
+
+  it("counts a repeated id once, keeps a canceled event canceled, and can be repeated", async () => {
+    const s = await setup();
+    const canceled = await createEventInstance(
+      s.region.id,
+      [s.oldTypeA.id],
+      false,
+    );
+    await editorOf(s.region);
+    const input = {
+      eventInstanceIds: [canceled.id, canceled.id],
+      aoId: s.target.id,
+      eventTypeId: s.newType.id,
+    };
+
+    expect(await client().reassign(input)).toEqual({ reassignedCount: 1 });
+    expect(await client().reassign(input)).toEqual({ reassignedCount: 1 });
+
+    expect(await stored(canceled.id)).toMatchObject({
+      orgId: s.target.id,
+      isActive: false,
+      eventTypeIds: [s.newType.id],
+    });
+  });
+
+  it("accepts a nation-wide event type and an AO in another region the caller edits", async () => {
+    const s = await setup();
+    const nation = await getOrCreateF3NationOrg();
+    const farAo = await createOrg("ao", (await createRegion()).id);
+    await editorOf({ id: nation.id, name: nation.name });
+
+    await client().reassign({
+      eventInstanceIds: [s.unmapped.id],
+      aoId: farAo.id,
+      eventTypeId: s.oldTypeA.id,
+    });
+
+    expect(await stored(s.unmapped.id)).toMatchObject({
+      orgId: farAo.id,
+      eventTypeIds: [s.oldTypeA.id],
+    });
+  });
+
+  describe("refuses the whole list and changes nothing", () => {
+    it("when an event doesn't exist", async () => {
+      const s = await setup();
+      await editorOf(s.region);
+      await expectRefused(
+        s,
+        { eventInstanceIds: [s.unmapped.id, s.mapped.id, MISSING_ID] },
+        "NOT_FOUND",
+      );
+    });
+
+    it("when the AO doesn't exist, is inactive, or is a region", async () => {
+      const s = await setup();
+      const inactiveAo = await createOrg("ao", s.region.id, false);
+      await editorOf(s.region);
+      await expectRefused(s, { aoId: MISSING_ID }, "NOT_FOUND");
+      await expectRefused(s, { aoId: inactiveAo.id }, "BAD_REQUEST");
+      await expectRefused(s, { aoId: s.region.id }, "BAD_REQUEST");
+    });
+
+    it("when the event type doesn't exist, is inactive, or is another region's", async () => {
+      const s = await setup();
+      const inactive = await createEventType({ isActive: false });
+      const foreign = await createEventType({
+        specificOrgId: (await createRegion()).id,
+      });
+      await editorOf(s.region);
+      await expectRefused(s, { eventTypeId: MISSING_ID }, "NOT_FOUND");
+      await expectRefused(s, { eventTypeId: inactive.id }, "BAD_REQUEST");
+      await expectRefused(s, { eventTypeId: foreign.id }, "BAD_REQUEST");
+    });
+
+    it("when the caller can't edit the AO", async () => {
+      const s = await setup();
+      const farAo = await createOrg("ao", (await createRegion()).id);
+      await editorOf(s.region);
+      await expectRefused(
+        s,
+        { aoId: farAo.id, eventTypeId: s.oldTypeA.id },
+        "UNAUTHORIZED",
+      );
+    });
+
+    it("when the caller can't edit the current org of one of the events", async () => {
+      const s = await setup();
+      const farAo = await createOrg("ao", (await createRegion()).id);
+      const foreign = await createEventInstance(farAo.id, [s.oldTypeA.id]);
+      const before = await stored(foreign.id);
+      await editorOf(s.region);
+      await expectRefused(
+        s,
+        { eventInstanceIds: [s.unmapped.id, s.mapped.id, foreign.id] },
+        "UNAUTHORIZED",
+      );
+      expect(await stored(foreign.id)).toEqual(before);
+    });
+
+    it("when nobody is signed in", async () => {
+      const s = await setup();
+      await mockAuthWithSession(null);
+      await expectRefused(s, {}, "UNAUTHORIZED");
+    });
+
+    it("when the list is empty or longer than 1000", async () => {
+      const s = await setup();
+      await editorOf(s.region);
+      await expectRefused(s, { eventInstanceIds: [] }, "BAD_REQUEST");
+      await expectRefused(
+        s,
+        { eventInstanceIds: Array.from({ length: 1001 }, () => s.unmapped.id) },
+        "BAD_REQUEST",
+      );
+    });
+  });
+
+  it("accepts a list of exactly 1000", async () => {
+    const s = await setup();
+    await editorOf(s.region);
+    await expect(
+      client().reassign({
+        eventInstanceIds: Array.from({ length: 1000 }, () => s.unmapped.id),
+        aoId: s.target.id,
+        eventTypeId: s.newType.id,
+      }),
+    ).resolves.toEqual({ reassignedCount: 1 });
+  });
+});
