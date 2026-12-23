@@ -3,6 +3,12 @@
 - **Date:** 2026-07-15
 - **Author(s):** @taterhead247
 
+## Amendments
+
+| #   | Date       | Amended by                                | What changed                                                                                                                                                               |
+| --- | ---------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2026-12-23 | [ADR 0009](0009-vanilla-oidc-provider.md) | NextAuth is removed, so no cookie session carries roles. Every caller signs in with a provider access token or an API key, and the API reads its grants from the database. |
+
 ## Context
 
 ### The triggering incident
@@ -72,17 +78,17 @@ vestigial `Permissions` enums (`packages/shared/src/app/constants.ts`,
 
 - Role grants live in `roles_x_users_x_org` (role × user × org). How fresh a
   caller's roles are depends on the credential:
-  - Cookie sessions bake them into the session JWT at sign-in as
+  - ~~Cookie sessions bake them into the session JWT at sign-in as
     `{orgId, orgName, roleName}[]` (the `jwt` callback in
-    `packages/auth/src/config.ts`). Grant changes do not reach a live cookie
+    `packages/auth/src/config.ts`).~~ ~~Grant changes do not reach a live cookie
     session until re-login or session update — the ComzQ grant above needed a
-    re-login to take effect.
+    re-login to take effect.~~ (see [Amendment 1](#amendments))
   - Auth-service access tokens and API keys carry no roles; when one of them
     authenticates a request, the API reads its grants from the database for
     that request (`getSession` in `packages/api/src/shared.ts`), so a grant
-    change takes effect at once. `getSession` checks the session cookie
+    change takes effect at once. ~~`getSession` checks the session cookie
     first, so a request that also carries a valid cookie is authorized with
-    the cookie session's roles instead.
+    the cookie session's roles instead.~~ (see [Amendment 1](#amendments))
 - `roles.name` is a Postgres enum (`user_role`). Adding any new role (e.g. `comz`)
   requires an `ALTER TYPE` migration, not just an insert.
 - API keys authenticate through the same role tables

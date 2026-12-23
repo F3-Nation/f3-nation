@@ -138,6 +138,8 @@ list and the custom `token_use` claim.
   PKCE required (the plugin's default).
 - Web apps request `openid profile email`. Native apps also request
   `offline_access`.
+- Native apps are public clients: they hold no secret and authenticate with
+  PKCE alone. Only a server-side web app may be confidential.
 - Dynamic client registration stays off (the default).
 - A minimal consent page still exists, so `prompt=consent` works as OIDC
   requires.
