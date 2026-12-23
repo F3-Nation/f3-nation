@@ -246,8 +246,8 @@ adopts the service the same way `apps/me/infra` does, and the hand-run
   id with no trigger to drift.
 - **Refresh tokens for web apps.** Rejected: OIDC refresh tokens outlive
   sign-out, and concurrent refreshes sign people out. Silent
-  `prompt=none` renewal gives the same experience and honours sign-out within
-  an hour.
+  `prompt=none` renewal gives the same experience and honours sign-out at
+  the app's next renewal attempt.
 - **Back-channel logout.** Rejected: every app would need a server-side
   session store to act on it.
 - **A client allowlist in the API (`AUTH_TRUSTED_CLIENT_IDS`).** Rejected in
