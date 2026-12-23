@@ -125,7 +125,9 @@ doesn't have, so choose the tag itself there; each `*-production` environment
 accepts its app's release tags. `deploy-auth3.yml` is the exception: its
 `auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
 from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
-Dockerfile the workflow on `main` names.
+Dockerfile the workflow on `main` names. A tag's own workflow runs its own
+deploy jobs, so a tag cut before an app's deploy had `plan-prod` deploys
+production with no published change list to read or check.
 
 A workflow that pins a runtime service account (`--service-account` in its
 `staging_flags` / `prod_flags`) deploys each revision as that account. The
@@ -204,9 +206,12 @@ What this does not guarantee:
   dispatched after a newer one still deploys last. Re-dispatch the newer tag
   to fix it.
 - **A current `plan-prod` list.** For an app with stacks, each run's
-  `plan-prod` plans before any production deploy queued ahead of it applies,
-  so a second run's production deploy usually stops with a plan that differs.
-  Re-run that run's `plan-prod` and approve again.
+  `plan-prod` plans before any production deploy queued ahead of it applies.
+  When the earlier deploy changes which resources the second run's plan
+  touches, the second run's production deploy stops: re-run its `plan-prod`
+  and approve again. When it changes only their values, as two releases that
+  each update just the service do, the change lists match and the second
+  deploy applies: a change list names actions and addresses, not values.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
   run shows as cancelled. A production job waiting for approval may hold its
