@@ -159,4 +159,9 @@ variable "liveness_probe" {
     failure_threshold = number
   })
   default = null
+
+  validation {
+    condition     = var.liveness_probe == null || try(var.liveness_probe.timeout_seconds <= var.liveness_probe.period_seconds, false)
+    error_message = "liveness_probe.timeout_seconds must not exceed period_seconds."
+  }
 }

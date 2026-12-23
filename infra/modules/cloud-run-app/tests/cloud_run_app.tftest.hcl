@@ -246,3 +246,13 @@ run "sets_the_liveness_probe" {
     error_message = "The service restarts an instance whose liveness path fails as configured."
   }
 }
+
+run "rejects_a_liveness_timeout_longer_than_its_period" {
+  command = plan
+
+  variables {
+    liveness_probe = { path = "/live", period_seconds = 5, timeout_seconds = 10, failure_threshold = 3 }
+  }
+
+  expect_failures = [var.liveness_probe]
+}
