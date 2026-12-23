@@ -140,7 +140,16 @@ Deployed to GCP Cloud Run via tag-based deploys (tag `api@X.Y.Z` on `main` trigg
 Everything in those two projects, from the service's env vars and secrets to IAM, is declared in the OpenTofu stacks in [`infra/staging/`](infra/staging/) and [`infra/production/`](infra/production/). Each release's deploy applies its environment's stack, so a setting changes the way code does: edit the stack in a PR, and the next `api@` release applies it. How the stacks work: [`infra/README.md`](../../infra/README.md#app-stacks-and-releases).
 
 - **A plain env var:** edit `env` in the environment's `main.tf`.
-- **A secret:** declare it in `secrets` and mount it in `env_secrets`, then add its value before the release that mounts it: `printf '%s' "$VALUE" | gcloud secrets versions add <SECRET> --project=<project> --data-file=-`. Rotating a secret is that command alone; running instances keep the old value until the next `api@` release starts a new revision.
+- **A new secret:** declare it in `secrets` and mount it in `env_secrets`. A revision that mounts a secret with no version can't start, so before the release that ships it, an owner creates the secret from each environment's stack and adds its value:
+
+  ```bash
+  tofu apply -var release="$(tofu output -raw release)" -target='module.app.google_secret_manager_secret.this["<SECRET>"]'
+  printf '%s' "$VALUE" | gcloud secrets versions add <SECRET> --project=<project> --data-file=-
+  ```
+
+  Until that release ships, the drift run reports the secret, since the release it plans at doesn't declare it.
+
+- **Rotating a secret:** the `gcloud secrets versions add` command alone. Each instance reads the latest version when it starts, so new instances get the new value at once and running ones keep the old one until they're replaced; the next `api@` release replaces them all.
 - **Access for people:** the `gcp.managers.api@f3nation.com` group, whose members are managed in Google Workspace.
 
 ## Related Documentation

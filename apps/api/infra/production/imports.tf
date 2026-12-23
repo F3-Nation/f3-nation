@@ -1,5 +1,7 @@
-# Keep these imports so this stack can adopt live resources when rebuilding
-# empty state.
+# The resources that existed before this stack, which it adopted. The runtime
+# account and EMAIL_ADMIN_DESTINATIONS were created by the stack, so empty
+# state can't be rebuilt from these alone: restore an earlier version of the
+# state object from the versioned f3-tofu-state bucket instead.
 
 import {
   to = module.app.module.project.google_project_iam_policy.this
