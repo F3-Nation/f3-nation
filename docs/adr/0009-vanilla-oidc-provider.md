@@ -166,20 +166,22 @@ list and the custom `token_use` claim.
 - A person enters a code once. While their provider session lasts, every other
   app signs them in with no prompt. The session is Better Auth's default: it
   expires 7 days after it was last used, and any use renews it to 7 days from
-  then, at most once a day. Every page load in any F3 app counts, through the
-  hourly renewal below, so someone who opens any F3 app at least once a week
-  stays signed in indefinitely.
+  then, at most once a day. Only a request that reaches the provider, such as
+  a sign-in or a silent renewal, counts as a use; a page load that doesn't
+  renew a token does not extend the session.
 - Web apps don't use refresh tokens. Better Auth issues them only for
   `offline_access`, and OIDC defines them to survive sign-out, so another app
   holding one would stay signed in after the user signed out. Refresh tokens
   also sign people out when two tabs or requests refresh at once.
 - Instead, each app's access token lasts 1 hour. `@f3nation/sso-next` renews it
-  silently with a `prompt=none` redirect on a page load in its last 10
-  minutes; the user sees nothing. An API call made with an expired token gets
+  silently with a `prompt=none` redirect on a page load when it has expired
+  or expires within 10 minutes; the user sees nothing. An API call made with an expired token gets
   a 401, and the app reloads the page, which renews it.
 - Signing out of any app ends the provider session through RP-initiated
-  logout (`end_session_endpoint` with `id_token_hint`). Every other web app is
-  then signed out at its next renewal, at most an hour later.
+  logout (`end_session_endpoint` with `id_token_hint`). Every other web app's
+  access token still expires within an hour, and the app clears its own
+  session at its next renewal attempt, which fails; an app left idle keeps its
+  local session until then.
 - When a silent renewal answers `login_required` or `interaction_required`,
   the app clears its own session and starts an interactive sign-in.
 - Back-channel logout is not used: it needs a server-side session store in
@@ -272,7 +274,8 @@ adopts the service the same way `apps/me/infra` does, and the hand-run
 - Every app gets a new client id and secret; nothing is copied from auth2 or
   the legacy server. Third-party apps need a new client and must switch to
   discovery.
-- Sign-out reaches other web apps within an hour, not instantly. Native apps
+- Sign-out doesn't reach other web apps instantly: their access tokens expire
+  within an hour, and each clears its own session at its next renewal. Native apps
   that hold `offline_access` refresh tokens stay signed in after a web
   sign-out, as OIDC defines.
 - Customization now has to justify itself against this ADR: any setting beyond
