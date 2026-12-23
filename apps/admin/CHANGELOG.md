@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.15.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.14.1...admin@2.15.0) (2026-12-21)
+
+
+### Features
+
+* **admin,homepage,api,db:** simplify annual review ([#2219](https://github.com/F3-Nation/f3-nation/issues/2219)) ([3942ac8](https://github.com/F3-Nation/f3-nation/commit/3942ac84b34324577549f8d811922dd415168643))
+* **homepage,admin:** open the reviewed item from last-reviewed links ([#2215](https://github.com/F3-Nation/f3-nation/issues/2215)) ([9b8f058](https://github.com/F3-Nation/f3-nation/commit/9b8f058ffe63b33d8e0efe793c0dfecfc197cd9e))
+
+
+### Bug Fixes
+
+* **admin:** keep unsaved edits in location and event modals on refetch ([#2046](https://github.com/F3-Nation/f3-nation/issues/2046)) ([664463c](https://github.com/F3-Nation/f3-nation/commit/664463cec6e200283b5d624fc4b9a96a44eac306))
+* **api:** reject future annual review dates ([#2205](https://github.com/F3-Nation/f3-nation/issues/2205)) ([10320fe](https://github.com/F3-Nation/f3-nation/commit/10320fe94f9280517aee1263a77b24b736430645))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.2.0
+    * @acme/shared bumped to 0.11.0
+    * @acme/ui bumped to 0.3.5
+    * @acme/validators bumped to 0.7.2
+
 ## [2.14.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.14.0...admin@2.14.1) (2026-12-17)
 
 

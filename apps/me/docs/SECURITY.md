@@ -74,7 +74,7 @@ The proxy protects non-public routes and handles token refresh:
 3. If the access token passes signature (against the auth provider's JWKS) and expiry verification, continue. If the token hasn't expired but the JWKS can't be fetched, also continue, so an auth-server outage doesn't log users out.
 4. If the access token is missing, expired or invalid but a refresh token exists, request a fresh token set from the auth provider.
 5. Rotate cookies on success.
-6. When refresh fails on a navigation request, clear auth cookies and redirect to `/`. Other requests get a 401 and keep their cookies, because concurrent requests race to redeem the same refresh token and only one wins.
+6. When refresh fails on a navigation request, clear auth cookies and redirect to `/`; `/<year>` is let through instead, to show its sign-in invitation. Other requests get a 401 and keep their cookies, because concurrent requests race to redeem the same refresh token and only one wins.
 
 Server components verify the access token again through `requireAuth()`, so a protected page is not reachable with a forged or expired token even if the proxy is bypassed.
 
@@ -156,9 +156,13 @@ Public routes:
 - `/`
 - `/health`
 - every route under `/api/auth/`
+- `/<year>` (four digits), for a visitor with no session only: the Beatdown
+  Breakdown's sign-in invitation and its link-preview tags. It renders no
+  user data and makes no API call; see
+  [the page spec](../../../docs/specs/me-breakdown-page.md), AC-4.
 - static assets and framework internals
 
-Protected routes require a valid token path. A missing or stale token leads to a refresh in the proxy. If there is no refresh token or the refresh fails, a page load redirects to the login page and an API request gets a 401.
+Protected routes require a valid token path. A missing or stale token leads to a refresh in the proxy. If there is no refresh token or the refresh fails, a page load redirects to the login page (`/<year>` shows its sign-in invitation instead) and an API request gets a 401.
 
 ## Known Risks & Watch Points
 

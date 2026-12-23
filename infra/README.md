@@ -12,24 +12,39 @@ lists, the plan warns about it and the daily drift run reports it.
 These GCP projects are managed here, each whole: its APIs, IAM, and the
 resources its stack declares. Any other project is not yet managed by tofu.
 
-| Project             | Stack                                                       |
-| ------------------- | ----------------------------------------------------------- |
-| `f3-github`         | [`bootstrap/`](bootstrap/)                                  |
-| `f3-me-app-staging` | [`apps/me/infra/staging/`](../apps/me/infra/staging/)       |
-| `f3-me-app`         | [`apps/me/infra/production/`](../apps/me/infra/production/) |
+| Project               | Stack                                                         |
+| --------------------- | ------------------------------------------------------------- |
+| `f3-github`           | [`bootstrap/`](bootstrap/)                                    |
+| `f3-me-app-staging`   | [`apps/me/infra/staging/`](../apps/me/infra/staging/)         |
+| `f3-me-app`           | [`apps/me/infra/production/`](../apps/me/infra/production/)   |
+| `f3-api-app-staging`  | [`apps/api/infra/staging/`](../apps/api/infra/staging/)       |
+| `f3-api-app`          | [`apps/api/infra/production/`](../apps/api/infra/production/) |
+| `f3nation-monitoring` | [`monitoring/`](monitoring/)                                  |
+
+`bootstrap/` also adds its own members to the policy of `f3data`, which holds
+the shared Cloud SQL instances: `roles/cloudsql.client` for the runtime
+account of each app stack that connects to one, limited to its own
+environment's instance, and `roles/iam.securityReviewer` for `tofu-plan`, so
+drift runs can read those grants. It also grants `tofu-plan` `roles/browser`
+on each production project the alerts watch that has no stack of its own, so
+drift runs of `monitoring/` can look the project up. The rest of `f3data`, including the access
+of services that no stack manages, is not managed here.
 
 ## Layout
 
 | Path                                                           | What it owns                                                                                                                                                                                  | Who applies it                                                                         |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [`bootstrap/`](bootstrap/)                                     | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | A project owner, from their own machine                                                |
+| [`bootstrap/`](bootstrap/)                                     | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | An owner, from their own machine                                                       |
 | [`modules/project/`](modules/project/)                         | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
 | [`modules/cloud-run-app/`](modules/cloud-run-app/)             | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
 | [`modules/github-environments/`](modules/github-environments/) | A repository's GitHub Actions environments, their deployment rules and plain variables, and the checks for live ones the config doesn't declare                                               | Used by `github/`                                                                      |
+| [`modules/log-metrics/`](modules/log-metrics/)                 | The log-based counters the production alerts read, in one project                                                                                                                             | Used by `modules/cloud-run-app` when a production stack sets `alert_metrics`           |
+| [`modules/prod-alerts/`](modules/prod-alerts/)                 | The production alerts: a metrics scope over every production project, the `#prod-alerts` Slack channel, and the alert policies                                                                | Used by `monitoring/`                                                                  |
 | [`modules/cloudflare-records/`](modules/cloudflare-records/)   | DNS records in one Cloudflare zone, with a precondition that stops a plan against any other zone                                                                                              | Used by `cloudflare/`                                                                  |
 | `apps/<app>/infra/staging/`, `apps/<app>/infra/production/`    | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
 | [`github/`](github/)                                           | This repository's GitHub Actions environments: reviewers, the branches and tags that may deploy, and their plain variables                                                                    | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
 | [`cloudflare/`](cloudflare/)                                   | The `f3nation.com` zone's DNS records for the apps                                                                                                                                            | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
+| [`monitoring/`](monitoring/)                                   | The `f3nation-monitoring` project and the production alerts in it                                                                                                                             | An owner, from their own machine (see [Production alerts](#production-alerts))         |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
 stack. The bucket keeps old versions of each state file, so a corrupted or
@@ -45,7 +60,7 @@ its own stack's state.
 
 Install the OpenTofu version in [`.opentofu-version`](.opentofu-version),
 `gcloud` and `jq`, and sign in twice: `gcloud auth login` for the
-untracked-API check, which lists APIs through `gcloud`, and
+[untracked-resource checks](#untracked-resources) that list through `gcloud`, and
 `gcloud auth application-default login` for the providers. Then from the
 stack's directory:
 
@@ -80,13 +95,19 @@ code reach each environment together:
 
 - The **staging** deploy job builds the image when a release tag is pushed,
   then applies `apps/<app>/infra/staging`.
+- The **plan-prod** job, which needs no approval, plans
+  `apps/<app>/infra/production` as `tofu-plan` and publishes its change list
+  in the run summary, so the reviewer reads what the production deploy will
+  change before approving it.
 - The **production** deploy job, once a reviewer approves the production
   deployment, copies the image to production's registry, then applies
   `apps/<app>/infra/production`.
 
-Each job applies the stack at the release commit with
+Each deploy job applies the stack at the release commit with
 [`scripts/release-apply.sh`](scripts/release-apply.sh), as the environment's
-`TOFU_APPLY_SA`, and lists the changes in the run summary. The stack runs the
+`TOFU_APPLY_SA`, and lists the changes in the run summary. Every job runs the
+`infra/scripts` of the deploy workflow's own commit, so a release tagged
+before a script change can still be redeployed. The stack runs the
 image tagged with the release's version, by the digest the tag points to, so
 the image and its settings start together in one new revision, in either
 direction: deploying an earlier release gets that release's settings with
@@ -95,11 +116,27 @@ redeploying a release whose image was rebuilt deploys the rebuild. If the
 revision can't start, the apply fails and the previous revision keeps
 serving.
 
+The plan-prod plan takes no state lock and sets a placeholder image, since
+the release's image reaches production's registry only after approval. Its
+tag is one no service runs, not even a stack's first-apply placeholder, so the
+plan always lists the service's `update`, as the release's own image does. The production
+deploy applies only a plan whose change list equals the published one, and
+otherwise stops before applying anything and lists the difference. The one
+exception is a published service `update` its plan lacks, as when a retry
+after a partial apply deploys the image the service already runs. To deploy the new plan, re-run the plan-prod job: GitHub
+re-runs the production deploy after it, and that waits for a new approval.
+
 A release whose plan deletes or replaces a resource fails before applying
 anything. An owner reviews that plan and applies it by hand from the release
 tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
-the failed deploy job; the stack then plans no deletes, so the re-run
-applies. Production's job needs staging's, so when staging stops here,
+the failed deploy job (in production, the plan-prod job, which runs the same
+check); the stack then plans no deletes, so the re-run
+applies. In production that check runs alongside the staging deploy and
+before the production deploy copies the image, so the owner first waits for
+staging to succeed (finishing its own recovery if it stopped the same way),
+then copies the release image from staging's registry to
+production's, as the deploy job's promotion step does (`docker pull`,
+`docker tag`, `docker push`): the stack looks the image up there. Production's job needs staging's, so when staging stops here,
 production deploys only once that re-run passes. A plan that deletes or
 replaces a secret or the service can't be applied even by hand, since both
 are deletion-protected: keep the resource declared and fix forward in a new
@@ -185,6 +222,30 @@ gh secret set GH_APP_PRIVATE_KEY --env tofu-plan --repo F3-Nation/f3-nation < "$
 gh secret set CLOUDFLARE_API_TOKEN --env tofu-plan --repo F3-Nation/f3-nation
 ```
 
+## Production alerts
+
+[`monitoring/`](monitoring/) owns the `f3nation-monitoring` project, whose
+alert policies page `#prod-alerts` in Slack about every production project
+(what they catch: [`docs/ALERTING.md`](../docs/ALERTING.md#google-cloud-monitoring)).
+An owner applies it from their own machine, since it decides what pages the
+on-call channel. The Slack channel is connected once in the console, because
+that runs Slack's OAuth, and then imported.
+
+The policies read three log-based counters in each production project. An
+app's production stack declares them by setting `alert_metrics` on
+`modules/cloud-run-app`, so its release applies them. A production project
+not yet in tofu gets them from
+[`scripts/monitoring/setup-prod-alerts.sh`](../scripts/monitoring/setup-prod-alerts.sh),
+which reads the same definitions. When a production stack starts setting
+`alert_metrics`, import the project's existing counters in its `imports.tf`
+and remove the project from the script's list in the same change; the
+script's test fails while a project is in both or neither. The alerts see a
+new production project once it is in `other_production_projects` in
+[`monitoring/main.tf`](monitoring/main.tf) and an owner applies that stack.
+Until the project has its own stack, also add it to
+`tofu_plan_watched_project` in [`bootstrap/main.tf`](bootstrap/main.tf) and
+apply bootstrap first, or drift runs of `monitoring/` fail to look it up.
+
 ## IAM is authoritative
 
 Stacks set whole IAM policies (`google_project_iam_policy`,
@@ -201,7 +262,8 @@ the service it belongs to.
 
 [`modules/project/`](modules/project/) warns in the plan, naming each
 offender, while a project has an enabled API, a service account, a Secret
-Manager secret or a Cloud Storage bucket that its stack doesn't declare. The
+Manager secret, a Cloud Storage bucket or a log-based metric that its stack
+doesn't declare. The
 warning doesn't block an apply. Import each one into the stack or delete it.
 Listing service accounts needs the IAM API, so every stack declares
 `iam.googleapis.com` in its services; while that API is neither enabled nor
@@ -230,14 +292,16 @@ Then bring the stack back in line before anyone next applies it:
 
 - A setting or grant on a resource tofu manages is reverted by the next apply.
   Change the config to match, or decide to let the apply put it back.
-- A new API, account, secret or bucket shows up as a warning, and in the
+- A new API, account, secret, bucket or log-based metric shows up as a
+  warning, and in the
   drift issue. Import it with an `import` block, or delete it.
 
 ## Bootstrapping a new state bucket
 
 The state bucket has to exist before `bootstrap/` can store its own state in
-it. To rebuild the state after the bucket is lost, as a project owner on
-`f3-github`, run the commands below. Everything else
+it. To rebuild the state after the bucket is lost, as a member of
+`gcp.owners@f3nation.com`, whose `roles/admin` on the organization covers
+`f3-github` and its bucket, run the commands below. Everything else
 [`bootstrap/imports.tf`](bootstrap/imports.tf) imports must still exist: the
 `f3-github` project, its Workload Identity pool and provider, the `tofu-plan`
 account and its APIs. An `import` block for something that no longer exists
@@ -269,9 +333,8 @@ and the project's APIs and IAM policy.
   [`scripts/drift-roots.sh`](scripts/drift-roots.sh) fails when a stack
   isn't in the `drift` job's matrix or outputs, or in the drift issue's list.
 - **`drift`**, daily and on demand from `main`: plans each stack as
-  `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
-  `main`, with [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack
-  at the release it last applied, every other stack as on `main`. `github/`
+  `tofu-plan` in the `tofu-plan` GitHub environment with
+  [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack at the release it last applied, every other stack as on `main`. `github/`
   and `cloudflare/` plan with the read-only credentials in
   [GitHub and Cloudflare](#github-and-cloudflare).
   [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each

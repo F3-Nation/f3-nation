@@ -81,7 +81,10 @@ export function getPresentTypes(orgById: Map<number, Org>): OrgType[] {
   return ORG_TYPES.filter((t) => present.has(t)).reverse();
 }
 
-function parentOf(org: Org, orgById: Map<number, Org>): Org | undefined {
+function parentOf(
+  org: Org,
+  orgById: ReadonlyMap<number, Org>,
+): Org | undefined {
   return org.parentId == null ? undefined : orgById.get(org.parentId);
 }
 
@@ -103,7 +106,8 @@ export function isWithin(
   return false;
 }
 
-function ancestors(org: Org, orgById: Map<number, Org>): Org[] {
+/** The orgs above `org`, nearest first. */
+export function ancestors(org: Org, orgById: ReadonlyMap<number, Org>): Org[] {
   const result: Org[] = [];
   const seen = new Set<number>([org.id]);
   for (

@@ -4466,17 +4466,47 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "expectedType": {
+                    "description": "Only remove attendance still matching this role",
+                    "enum": [
+                      "pax",
+                      "q",
+                      "co_q"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "deletedCount": {
+                      "description": "Number of matching planned records removed",
+                      "type": "number"
+                    },
+                    "success": {
+                      "description": "True when the request completed",
+                      "type": "boolean"
                     }
-                  ]
+                  },
+                  "required": [
+                    "success",
+                    "deletedCount"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -5302,6 +5332,18 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "expectedEndDate": {
+                    "anyOf": [
+                      {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "On edits only, end date seen by the editor; null expects an ongoing series. Omit to skip the conflict check."
+                  },
                   "highlight": {
                     "type": "boolean"
                   },
@@ -5422,6 +5464,15 @@
                   },
                   "regionId": {
                     "type": "number"
+                  },
+                  "requireRegionMatch": {
+                    "description": "Require both current and selected AOs to be active in regionId at save time.",
+                    "type": "boolean"
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
+                    "type": "integer"
                   },
                   "seriesId": {
                     "anyOf": [
@@ -6356,6 +6407,10 @@
                   "isPrivate": {
                     "type": "boolean"
                   },
+                  "keepCanceled": {
+                    "description": "Cancel a cutoff-hidden workout on extension. Requires isActive: false.",
+                    "type": "boolean"
+                  },
                   "locationId": {
                     "anyOf": [
                       {
@@ -6577,6 +6632,14 @@
                     ],
                     "description": "Total FNGs"
                   },
+                  "formMetaKeys": {
+                    "description": "For an existing event, keep its date and location and update only these metadata keys. Listed keys absent from meta are cleared. Ignored on creation.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
+                  },
                   "locationId": {
                     "anyOf": [
                       {
@@ -6588,11 +6651,11 @@
                         "type": "null"
                       }
                     ],
-                    "description": "The event's location. Omit to leave it unchanged; null clears it."
+                    "description": "Omit to keep the location or send null to clear it. An existing event with `formMetaKeys` always keeps its location."
                   },
                   "meta": {
                     "additionalProperties": {},
-                    "description": "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+                    "description": "Replaces the event's `meta`, except that for an existing event with `formMetaKeys` only the listed keys change. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
                     "propertyNames": {
                       "type": "string"
                     },
@@ -7114,6 +7177,100 @@
           }
         },
         "summary": "Get event instance by ID",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/id/{id}/closure": {
+      "post": {
+        "description": "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
+        "operationId": "eventInstance.setClosure",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The workout to close or reopen",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "closed": {
+                    "description": "Close the workout when true; clear its exception when false",
+                    "type": "boolean"
+                  },
+                  "expectedOrgId": {
+                    "description": "The host organization when the workout was selected",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "maxLength": 3000,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Optional closing reason; ignored on reopen"
+                  },
+                  "regionId": {
+                    "description": "The region in which the action was requested",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expectedOrgId",
+                  "regionId",
+                  "closed"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "The updated workout",
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Close or reopen a workout without changing its schedule",
         "tags": [
           "event-instance"
         ]
@@ -9650,7 +9807,7 @@
     },
     "/v1/last-reviewed": {
       "get": {
-        "description": "Return the active orgs, locations and events not reviewed since the threshold date, with the review cycle's dates.",
+        "description": "Return the active orgs, locations and events not reviewed since the threshold date, leaving out any whose owning org or an org above it is inactive, with the review cycle's dates.",
         "operationId": "lastReviewed.all",
         "parameters": [
           {
@@ -9690,30 +9847,6 @@
               ],
               "default": true,
               "description": "Also include every org below orgId and what they own"
-            }
-          },
-          {
-            "allowEmptyValue": true,
-            "allowReserved": true,
-            "in": "query",
-            "name": "hideInactiveBranches",
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "enum": [
-                    "0",
-                    "1",
-                    "true",
-                    "false"
-                  ],
-                  "type": "string"
-                }
-              ],
-              "default": false,
-              "description": "Leave out rows whose owning org or any org above it is inactive"
             }
           },
           {
@@ -9786,7 +9919,7 @@
                       "type": "string"
                     },
                     "rows": {
-                      "description": "Active rows due for annual review",
+                      "description": "Active rows in active branches due for annual review",
                       "items": {
                         "properties": {
                           "entityType": {
@@ -9801,10 +9934,6 @@
                           "id": {
                             "description": "ID of the org, location or event",
                             "type": "number"
-                          },
-                          "inInactiveBranch": {
-                            "description": "True when the owning org or any org above it is inactive",
-                            "type": "boolean"
                           },
                           "isPrivate": {
                             "description": "True for a private event, or a location with no active public event in an active branch; always false for orgs",
@@ -9875,7 +10004,6 @@
                           "ownerOrgId",
                           "ownerOrgName",
                           "lastAnnualReview",
-                          "inInactiveBranch",
                           "isPrivate"
                         ],
                         "type": "object"
@@ -9911,6 +10039,275 @@
           }
         ],
         "summary": "List rows due for annual review",
+        "tags": [
+          "Last Reviewed"
+        ]
+      }
+    },
+    "/v1/last-reviewed/activity": {
+      "get": {
+        "operationId": "lastReviewed.activity",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asOf": {
+                      "description": "UTC time the counts were computed; cached responses repeat it",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "campaign": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "emailAdded": {
+                              "description": "Qualifying records gaining an email in that update",
+                              "type": "number"
+                            },
+                            "logistics": {
+                              "description": "Qualifying records with location or schedule changes in that update",
+                              "type": "number"
+                            },
+                            "qualifying": {
+                              "description": "Distinct active records crossing the threshold since launch",
+                              "type": "number"
+                            },
+                            "withEdits": {
+                              "description": "Qualifying records edited in the same update",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "qualifying",
+                            "withEdits",
+                            "emailAdded",
+                            "logistics"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Overlapping counts, or null without complete campaign history"
+                    },
+                    "campaignStart": {
+                      "description": "Inclusive campaign launch instant",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "weeks": {
+                      "description": "Distinct records edited per trailing seven days, oldest first; null for incomplete periods",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "maxItems": 7,
+                      "minItems": 7,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "thresholdDate",
+                    "deactivationDate",
+                    "asOf",
+                    "campaignStart",
+                    "campaign",
+                    "weeks"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Count review changes and weekly edits in the selected area",
+        "tags": [
+          "Last Reviewed"
+        ]
+      }
+    },
+    "/v1/last-reviewed/progress": {
+      "get": {
+        "operationId": "lastReviewed.progress",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "orgId",
+            "schema": {
+              "description": "Limit to this org; omit for the whole nation",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": false,
+            "allowReserved": true,
+            "in": "query",
+            "name": "includeDescendants",
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "enum": [
+                    "0",
+                    "1",
+                    "true",
+                    "false"
+                  ],
+                  "type": "string"
+                }
+              ],
+              "default": true,
+              "description": "Also include every org below orgId and what they own"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "asOf": {
+                      "description": "UTC time the counts were computed; cached responses repeat it",
+                      "format": "date-time",
+                      "type": "string"
+                    },
+                    "deactivationDate": {
+                      "description": "Date rows still due are to be deactivated (YYYY-MM-DD)",
+                      "type": "string"
+                    },
+                    "groups": {
+                      "description": "Nonempty groups across all pages",
+                      "items": {
+                        "properties": {
+                          "qualifying": {
+                            "description": "Records meeting the review threshold",
+                            "type": "number"
+                          },
+                          "total": {
+                            "description": "Active records in this group",
+                            "type": "number"
+                          },
+                          "type": {
+                            "description": "Record type; other covers the remaining org types",
+                            "enum": [
+                              "ao",
+                              "region",
+                              "other",
+                              "location",
+                              "event"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "total",
+                          "qualifying"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "thresholdDate": {
+                      "description": "Rows not reviewed since this date are due (YYYY-MM-DD)",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "thresholdDate",
+                    "deactivationDate",
+                    "asOf",
+                    "groups"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Count active and qualifying records by type across the selected area",
         "tags": [
           "Last Reviewed"
         ]
@@ -9965,7 +10362,7 @@
             "in": "query",
             "name": "sorting",
             "schema": {
-              "description": "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, created.",
+              "description": "Sort results by field(s). Format: [{ id: 'fieldName', desc: true/false }]. Available fields: id, locationName, regionName, isActive, latitude, longitude, addressStreet, addressCity, addressState, addressZip, lastAnnualReview, created.",
               "items": {
                 "properties": {
                   "desc": {
@@ -10152,6 +10549,17 @@
                             "description": "Whether the location is active",
                             "type": "boolean"
                           },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date"
+                          },
                           "latitude": {
                             "anyOf": [
                               {
@@ -10233,6 +10641,7 @@
                           "addressZip",
                           "addressCountry",
                           "meta",
+                          "lastAnnualReview",
                           "created"
                         ],
                         "type": "object"
@@ -10443,6 +10852,11 @@
                   "orgId": {
                     "maximum": 2147483647,
                     "minimum": -2147483648,
+                    "type": "integer"
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
                     "type": "integer"
                   },
                   "updated": {
@@ -11763,6 +12177,17 @@
                             "description": "Whether the event is private",
                             "type": "boolean"
                           },
+                          "lastAnnualReview": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Last annual review date"
+                          },
                           "location": {
                             "anyOf": [
                               {
@@ -11960,6 +12385,7 @@
                           "endTime",
                           "email",
                           "created",
+                          "lastAnnualReview",
                           "locationName",
                           "locationAddress",
                           "locationAddress2",
@@ -13804,6 +14230,679 @@
         ]
       }
     },
+    "/v1/me/breakdown": {
+      "get": {
+        "description": "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year.",
+        "operationId": "me.breakdown",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "year",
+            "required": true,
+            "schema": {
+              "description": "The calendar year to tell, from 2011 up to the current year (UTC).",
+              "maximum": 9007199254740991,
+              "minimum": 2011,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "through",
+            "required": false,
+            "schema": {
+              "description": "Tell the year as it stood at the end of this date (YYYY-MM-DD, within the year asked for) instead of as it stands today. A date later than today is treated as today.",
+              "format": "date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "breakdown": {
+                      "description": "The authenticated user's Beatdown Breakdown for the year asked for.",
+                      "properties": {
+                        "complete": {
+                          "description": "Whether the whole year was counted because it is over (UTC); false when `through` stops at an earlier date. Backblasts saved or edited later can still change the numbers.",
+                          "type": "boolean"
+                        },
+                        "crew": {
+                          "description": "The men he posted with most at non-private workouts, most first; at most 16. Never includes contact details.",
+                          "items": {
+                            "properties": {
+                              "avatarUrl": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "His avatar."
+                              },
+                              "dates": {
+                                "description": "The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice. Capped at the first 1,000, which `together` is not.",
+                                "items": {
+                                  "description": "A workout both attended, as YYYY-MM-DD.",
+                                  "type": "string"
+                                },
+                                "maxItems": 1000,
+                                "type": "array"
+                              },
+                              "f3Name": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "His F3 name."
+                              },
+                              "together": {
+                                "description": "Workouts in the year both attended, leaving out private ones and those of a private series.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "userId": {
+                                "description": "The other man's user id.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "userId",
+                              "f3Name",
+                              "avatarUrl",
+                              "together",
+                              "dates"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 16,
+                          "type": "array"
+                        },
+                        "home": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "latitude": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "Latitude of the location most of his posts here met at; null when none had coordinates."
+                                },
+                                "led": {
+                                  "description": "His posts here in the year as the Q or a co-Q.",
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "longitude": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "That location's longitude."
+                                },
+                                "name": {
+                                  "description": "The org's name.",
+                                  "type": "string"
+                                },
+                                "orgId": {
+                                  "description": "The org he posted at: an AO, or a region.",
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "posts": {
+                                  "description": "His posts here in the year.",
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "regionId": {
+                                  "anyOf": [
+                                    {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "The region the org sits under, or is; null when it has none."
+                                },
+                                "regionName": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "That region's name."
+                                }
+                              },
+                              "required": [
+                                "orgId",
+                                "name",
+                                "regionId",
+                                "regionName",
+                                "posts",
+                                "led",
+                                "latitude",
+                                "longitude"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Where he posted most; null in a year with no posts."
+                        },
+                        "leading": {
+                          "description": "His year as a leader.",
+                          "properties": {
+                            "biggestPaxCount": {
+                              "anyOf": [
+                                {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "The largest recorded headcount at a workout he led in the year; null when none was recorded."
+                            },
+                            "count": {
+                              "description": "Posts in the year as Q or co-Q.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "firstEverDate": {
+                              "anyOf": [
+                                {
+                                  "description": "The first time he ever led, as YYYY-MM-DD.",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "The first time he led, as YYYY-MM-DD; null if he had not by the last date counted."
+                            },
+                            "firstThisYear": {
+                              "description": "Whether the first time he ever led was in this year.",
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "firstEverDate",
+                            "firstThisYear",
+                            "biggestPaxCount"
+                          ],
+                          "type": "object"
+                        },
+                        "lifetime": {
+                          "description": "Where the year sits in all his time in F3.",
+                          "properties": {
+                            "firstPostAoName": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "The name of the org that first post was at."
+                            },
+                            "firstPostDate": {
+                              "anyOf": [
+                                {
+                                  "description": "His first post ever, as YYYY-MM-DD.",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "His first post, as YYYY-MM-DD; null if he had none by the last date counted."
+                            },
+                            "isFirstYear": {
+                              "description": "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none.",
+                              "type": "boolean"
+                            },
+                            "postsThroughYear": {
+                              "description": "All his posts ever, up to the last date counted.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "yearsIn": {
+                              "description": "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "postsThroughYear",
+                            "firstPostDate",
+                            "firstPostAoName",
+                            "yearsIn",
+                            "isFirstYear"
+                          ],
+                          "type": "object"
+                        },
+                        "months": {
+                          "description": "His posts in each month, January first.",
+                          "items": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "maxItems": 12,
+                          "minItems": 12,
+                          "type": "array"
+                        },
+                        "places": {
+                          "description": "Where he posted, most posts first; at most 50.",
+                          "items": {
+                            "properties": {
+                              "latitude": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Latitude of the location most of his posts here met at; null when none had coordinates."
+                              },
+                              "led": {
+                                "description": "His posts here in the year as the Q or a co-Q.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "longitude": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "That location's longitude."
+                              },
+                              "name": {
+                                "description": "The org's name.",
+                                "type": "string"
+                              },
+                              "orgId": {
+                                "description": "The org he posted at: an AO, or a region.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "posts": {
+                                "description": "His posts here in the year.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "regionId": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "The region the org sits under, or is; null when it has none."
+                              },
+                              "regionName": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "That region's name."
+                              }
+                            },
+                            "required": [
+                              "orgId",
+                              "name",
+                              "regionId",
+                              "regionName",
+                              "posts",
+                              "led",
+                              "latitude",
+                              "longitude"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
+                        "postDates": {
+                          "description": "Every date he posted on, YYYY-MM-DD, oldest first, no repeats.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "posts": {
+                          "description": "Each of his posts in the year, oldest first, capped at 1,000. Totals count every post.",
+                          "items": {
+                            "properties": {
+                              "attendanceType": {
+                                "description": "Whether he attended, led, or co-led.",
+                                "enum": [
+                                  "pax",
+                                  "q",
+                                  "co_q"
+                                ],
+                                "type": "string"
+                              },
+                              "date": {
+                                "description": "The date of the workout, YYYY-MM-DD.",
+                                "type": "string"
+                              },
+                              "orgId": {
+                                "description": "The org the workout belongs to; described in places unless it falls past that list's cap.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "paxCount": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "The headcount on the backblast, when one was recorded."
+                              },
+                              "startTime": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When it started, as HHMM in the workout's own local time; null when not recorded that way."
+                              },
+                              "title": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "What the workout was called; null when it had no name."
+                              }
+                            },
+                            "required": [
+                              "date",
+                              "orgId",
+                              "attendanceType",
+                              "paxCount",
+                              "startTime",
+                              "title"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "previousYear": {
+                          "description": "The year before, to set this one against.",
+                          "properties": {
+                            "posts": {
+                              "description": "His posts in the year before.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "posts"
+                          ],
+                          "type": "object"
+                        },
+                        "streak": {
+                          "description": "How steadily he posted.",
+                          "properties": {
+                            "bestWeekPosts": {
+                              "description": "The most posts in one week.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "longestWeeks": {
+                              "description": "His longest run of back-to-back Monday-to-Sunday weeks with a post.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "longestWeeks",
+                            "bestWeekPosts"
+                          ],
+                          "type": "object"
+                        },
+                        "throughDate": {
+                          "description": "The last date counted: the `through` date when one earlier than today was asked for, otherwise today (UTC), and never after December 31 of the year, as YYYY-MM-DD.",
+                          "type": "string"
+                        },
+                        "totals": {
+                          "description": "His headline numbers for the year.",
+                          "properties": {
+                            "aos": {
+                              "description": "Different orgs he posted at.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "coQs": {
+                              "description": "Of those, the ones he co-Q'd.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "daysPosted": {
+                              "description": "Different dates in the year he posted on.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "minutes": {
+                              "description": "Minutes he spent at those workouts: each one's recorded start to end time, or 60 where the times are missing, out of order or more than four hours apart.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "paxMet": {
+                              "description": "Different men who attended a non-private workout with him in the year.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "posts": {
+                              "description": "Workouts he attended in the year.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "qs": {
+                              "description": "Of those, the ones he was the Q of.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "regions": {
+                              "description": "Different regions those sit under.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "posts",
+                            "qs",
+                            "coQs",
+                            "daysPosted",
+                            "aos",
+                            "regions",
+                            "paxMet",
+                            "minutes"
+                          ],
+                          "type": "object"
+                        },
+                        "user": {
+                          "description": "The caller: a Breakdown is only ever his own.",
+                          "properties": {
+                            "avatarUrl": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "His avatar, when he has one."
+                            },
+                            "f3Name": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "His F3 name."
+                            },
+                            "id": {
+                              "description": "The caller's user id.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "f3Name",
+                            "avatarUrl"
+                          ],
+                          "type": "object"
+                        },
+                        "weekdays": {
+                          "description": "His posts on each day of the week, Sunday first.",
+                          "items": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "maxItems": 7,
+                          "minItems": 7,
+                          "type": "array"
+                        },
+                        "year": {
+                          "description": "The year this is the story of.",
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "year",
+                        "complete",
+                        "throughDate",
+                        "user",
+                        "totals",
+                        "lifetime",
+                        "previousYear",
+                        "months",
+                        "weekdays",
+                        "postDates",
+                        "posts",
+                        "streak",
+                        "places",
+                        "home",
+                        "crew",
+                        "leading"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "breakdown"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get own Beatdown Breakdown",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/v1/me/positions": {
       "delete": {
         "description": "Remove the authenticated user from a specific position at a specific org.",
@@ -15588,6 +16687,7 @@
                   "lastAnnualReview": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -15679,6 +16779,11 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "reviewUtcOffsetMinutes": {
+                    "maximum": 840,
+                    "minimum": -720,
+                    "type": "integer"
                   },
                   "twitter": {
                     "anyOf": [
@@ -16929,7 +18034,9 @@
             "required": true,
             "schema": {
               "description": "The unique identifier of the organization",
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -16998,6 +18105,17 @@
                         "nation"
                       ],
                       "type": "string"
+                    },
+                    "parentId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "ID of the parent organization (for an AO, its region); null for the top of the tree"
                     },
                     "phone": {
                       "anyOf": [
@@ -17137,6 +18255,7 @@
                     "id",
                     "name",
                     "orgType",
+                    "parentId",
                     "email",
                     "phone",
                     "website",
@@ -24366,6 +25485,118 @@
         ],
         "x-required-permissions": [
           "messages.send"
+        ]
+      }
+    },
+    "/v1/slack/preblast": {
+      "post": {
+        "operationId": "slack.savePreblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "channelId": {
+                    "description": "Channel where Slack posted the message",
+                    "pattern": "^[CGD][A-Z0-9_]+$",
+                    "type": "string"
+                  },
+                  "eventInstanceId": {
+                    "description": "Event the message belongs to",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "expected": {
+                    "description": "Only replace the post whose redraw failed",
+                    "properties": {
+                      "channel": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "ts": {
+                        "pattern": "^\\d{10}\\.\\d{6}$",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "ts",
+                      "channel"
+                    ],
+                    "type": "object"
+                  },
+                  "ts": {
+                    "description": "Timestamp returned by Slack",
+                    "pattern": "^\\d{10}\\.\\d{6}$",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "eventInstanceId",
+                  "channelId",
+                  "ts"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "previousChannel": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Channel of the superseded post, if recorded"
+                    },
+                    "previousTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Timestamp of the superseded post, or null for a first post"
+                    }
+                  },
+                  "required": [
+                    "previousTs",
+                    "previousChannel"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Record a posted preblast and return its predecessor",
+        "tags": [
+          "slack"
         ]
       }
     },

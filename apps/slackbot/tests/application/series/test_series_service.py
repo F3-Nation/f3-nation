@@ -176,6 +176,24 @@ class SeriesServiceTest(unittest.TestCase):
         self.assertEqual(call_kwargs["region_id"], 5)
         self.assertEqual(call_kwargs["ao_id"], 10)
         self.assertEqual(call_kwargs["name"], "Updated")
+        self.assertIs(call_kwargs["clear_end_date"], False)
+
+    def test_update_series_forwards_explicit_end_date_removal(self):
+        repo = self._mock_repo()
+        SeriesService(repository=repo).update_series(
+            series_id=1,
+            region_id=5,
+            ao_id=10,
+            name="Updated",
+            start_date="2025-01-06",
+            start_time="0600",
+            end_time="0645",
+            clear_end_date=True,
+            expected_end_date="2100-12-22",
+        )
+        self.assertEqual(repo.update.call_args.kwargs["expected_end_date"], "2100-12-22")
+        self.assertIs(repo.update.call_args.kwargs["clear_end_date"], True)
+        self.assertIsNone(repo.update.call_args.kwargs["end_date"])
 
     # ------------------------------------------------------------------
     # delete_series

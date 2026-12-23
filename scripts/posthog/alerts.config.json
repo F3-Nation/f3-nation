@@ -5,7 +5,7 @@
   "spikeDetection": { "threshold": 20, "multiplier": 5, "snoozeMinutes": 60 },
   "perIssueIngestionLimit": { "events": 1000, "windowMinutes": 60 },
   "alerts": {
-    "spiking": { "enabled": true },
+    "spiking": { "enabled": true, "where": { "environment": ["prod"] } },
     "reopened": { "enabled": true, "where": { "environment": ["prod"] } },
     "created": {
       "enabled": false,

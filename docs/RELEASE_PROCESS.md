@@ -111,6 +111,13 @@ release's image and config together, unless a later release added a
 resource: that plan deletes it, so the deploy stops before applying. The stack declares the runtime account
 and its secret grants, so the same apply creates them.
 
+Before the production approval, such an app's `plan-prod` job plans its
+production stack and lists the changes in the run summary. Read that list
+before approving: the production deploy applies only a plan with the same
+changes. If its plan differs, it stops before applying anything and lists the
+difference; re-run `plan-prod`, read its new list, and approve production
+again.
+
 A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
@@ -118,7 +125,9 @@ doesn't have, so choose the tag itself there; each `*-production` environment
 accepts its app's release tags. `deploy-auth3.yml` is the exception: its
 `auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
 from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
-Dockerfile the workflow on `main` names.
+Dockerfile the workflow on `main` names. A tag's own workflow runs its own
+deploy jobs, so a tag cut before an app's deploy had `plan-prod` deploys
+production with no published change list to read or check.
 
 A workflow that pins a runtime service account (`--service-account` in its
 `staging_flags` / `prod_flags`) deploys each revision as that account. The
@@ -164,17 +173,14 @@ the upload. With only one set, or when PostHog rejects the upload, the build
 fails and nothing deploys. See
 [Map source maps](../apps/map/README.md#source-maps).
 
-The [API deploy workflow](../.github/workflows/deploy-api.yml) configures an
-HTTP liveness probe on `/live`, independently of the TCP startup probe.
-Its [database recovery contract](specs/api-database-recovery.md) distinguishes
-the restart signal from `/health` dependency status. A traffic-shift rollback
-retains the selected revision's probe configuration and is the preferred rollback.
-The API workflow always configures `/live`; it cannot redeploy an image without
-that route safely. An authorized operator redeploying such an image must use a
-separate manual deployment, preserving the service's other settings and passing
-`gcloud run deploy f3-api --image=<pinned-image> --liveness-probe=""` with the
-correct project and region. The empty value clears the service's existing liveness
-probe; otherwise the missing route repeatedly restarts the image.
+The [API's stacks](../apps/api/infra/) configure an HTTP liveness probe on
+`/live`, independently of the TCP startup probe. Its
+[database recovery contract](specs/api-database-recovery.md) distinguishes the
+restart signal from `/health` dependency status. Roll the API back by shifting
+traffic to an earlier revision, which keeps that revision's image and probe
+configuration. First confirm that the revision's runtime account can still read
+every secret it mounts: a revision that can't starts no new instances. A release applies its own commit's stack, so a release older
+than the stacks can't be redeployed.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes
 directly to GitHub Pages. Its emitted check names must stay distinct from the CI
@@ -196,6 +202,14 @@ What this does not guarantee:
 - **Newest wins.** Serialization stops overlap, not regressions: an older tag
   dispatched after a newer one still deploys last. Re-dispatch the newer tag
   to fix it.
+- **A current `plan-prod` list.** For an app with stacks, `plan-prod` isn't
+  serialized with production deploys, so a run's `plan-prod` may plan before
+  or after an earlier run's production deploy applies. When it plans before,
+  and that earlier deploy changes which resources the second run's plan
+  touches, the second run's production deploy stops: re-run its `plan-prod`
+  and approve again. When it changes only their values, as two releases that
+  each update just the service do, the change lists match and the second
+  deploy applies: a change list names actions and addresses, not values.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
   run shows as cancelled. A production job waiting for approval may hold its
@@ -243,7 +257,8 @@ deploy behind reviewed code and a second person:
   only from its app's release tags (`api@*` for `api-production`) or `main`,
   where `workflow_dispatch` re-deploys run. Admins can't bypass it, and a
   required reviewer can't approve a deploy they started, so give each one at
-  least two reviewers.
+  least two people who can approve: two reviewers, or a reviewer team with at
+  least two members.
 
 The ruleset and environment settings live in GitHub.
 [`scripts/release-protections.sh`](../scripts/release-protections.sh) checks

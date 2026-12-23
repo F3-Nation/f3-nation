@@ -108,6 +108,7 @@ class EventInstanceRepository(Protocol):
         preblast_ts: int | float,
         preblast_post_channel_id: str,
         existing_instance: EventInstanceData | None = None,
+        expected: tuple[float, str | None] | None = None,
     ) -> EventInstanceData:
         """Persist posted Slack timestamp and actual post channel in meta."""
         ...

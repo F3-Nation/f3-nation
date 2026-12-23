@@ -21,7 +21,7 @@ from infrastructure.api_client import (
     get_api_location_repository,
 )
 from utilities.bot_logger import post_bot_log
-from utilities.builders import add_loading_form
+from utilities.builders import add_loading_form, send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
     _parse_view_private_metadata,
@@ -592,6 +592,9 @@ def handle_event_instance_edit_delete(
 
     if action == "Edit":
         event_instance = service.get_by_id(event_instance_id)
+        if event_instance is None:
+            send_error_response(body=body, client=client, error="This workout is no longer available.")
+            return
         build_event_instance_add_form(
             body, client, logger, context, region_record, edit_event_instance=event_instance, loading_form=True
         )

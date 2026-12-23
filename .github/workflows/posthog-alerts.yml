@@ -66,7 +66,7 @@ jobs:
       - name: Plan
         if: steps.gate.outputs.apply == 'true'
         env:
-          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+          HOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: |
           set -o pipefail
           echo '```' >>"$GITHUB_STEP_SUMMARY"
@@ -89,7 +89,7 @@ jobs:
       - name: Apply
         if: steps.gate.outputs.apply == 'true' && steps.writegate.outputs.apply == 'true'
         env:
-          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+          HOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: node scripts/posthog/alerts.mjs apply
 
   drift:
@@ -117,7 +117,7 @@ jobs:
       - name: Check for drift
         id: check
         env:
-          POSTHOG_CLI_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
+          HOG_PERSONAL_API_KEY: ${{ secrets.POSTHOG_ALERTS_API_KEY }}
         run: |
           set +e
           set -o pipefail

@@ -861,6 +861,7 @@ def _post_scheduled_backblast(
     send="Send now",
     logger=None,
     saves=True,
+    attachments=None,
 ):
     """Submit a backblast for a scheduled event with one Slack PAX, and return the fields saved.
 
@@ -879,7 +880,7 @@ def _post_scheduled_backblast(
         actions.BACKBLAST_EDIT_CALLBACK_ID if edit else actions.BACKBLAST_CALLBACK_ID
     )
     submission_body["view"]["private_metadata"] = json.dumps(
-        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456"}
+        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456", **(attachments or {})}
     )
     values = submission_body["view"]["state"]["values"]
     for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
@@ -1010,6 +1011,70 @@ def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, r
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
     assert "GLOOM MISERY INDEX: 🥶 8\n" in fields["backblast"]
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_scheduled_save_marks_submitted_custom_fields_including_clears(
+    submission_body, posting_context, region_record, send
+):
+    region_record.custom_fields = {
+        name: {"name": name, "type": "Text", "enabled": True} for name in ("Notes", "Route", "Not shown")
+    }
+    values = submission_body["view"]["state"]["values"]
+    for name, value in (("Notes", "Hills"), ("Route", None)):
+        action = actions.CUSTOM_FIELD_PREFIX + name
+        values[action] = {action: {"type": "plain_text_input", "value": value}}
+    values[actions.BACKBLAST_OPTIONS] = {actions.BACKBLAST_OPTIONS: {"type": "checkboxes", "selected_options": []}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    assert fields["meta"] == {"Notes": "Hills"}
+    assert set(fields["formMetaKeys"]) == {"Notes", "Route", "exclude_from_pax_vault"}
+
+
+def test_field_disabled_while_the_modal_is_open_keeps_its_stored_value(submission_body, posting_context, region_record):
+    region_record.custom_fields = {"Route": {"name": "Route", "type": "Text", "enabled": False}}
+    action = actions.CUSTOM_FIELD_PREFIX + "Route"
+    submission_body["view"]["state"]["values"][action] = {action: {"type": "plain_text_input", "value": "River loop"}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    # Listing the key without a value would tell the API to clear it.
+    assert "Route" not in fields["formMetaKeys"]
+
+
+@pytest.mark.parametrize("upload", ["none", "failed", "saved"])
+def test_edit_writes_only_newly_uploaded_photos(submission_body, posting_context, region_record, upload):
+    if upload != "none":
+        submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+            actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+        }
+        posting_context.upload_files.return_value = (
+            (["new"], [], ["F_NEW"], []) if upload == "saved" else ([], [], [], [])
+        )
+
+    fields = _post_scheduled_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        edit=True,
+        attachments={actions.BACKBLAST_FILE: ["old"], "files": ["old"], "file_ids": ["F_OLD"]},
+    )
+
+    expected = {"files": ["new"], "file_ids": ["F_NEW"]} if upload == "saved" else {}
+    assert set(fields["formMetaKeys"]) == set(expected)
+    assert fields["meta"] == expected
+
+
+def test_custom_fields_cannot_edit_photos_or_cross_posts(submission_body, posting_context, region_record):
+    for name, value in (("files", "text"), ("file_ids", None), ("downrange_posts", "text")):
+        region_record.custom_fields[name] = {"name": name, "type": "Text", "enabled": True}
+        action = actions.CUSTOM_FIELD_PREFIX + name
+        submission_body["view"]["state"]["values"][action] = {action: {"type": "plain_text_input", "value": value}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert fields["formMetaKeys"] == []
 
 
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):
@@ -1283,6 +1348,58 @@ def test_a_failed_weather_call_posts_without_weather(monkeypatch):
         "slack.backblast.weather_capture_failed",
         extra={"json_fields": {"event_instance_id": 42, "status": 0, "cause": None}},
     )
+
+
+def test_regular_save_sends_only_the_selected_keys_even_when_empty(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+    for keys in ([], ["Notes", "Route"]):
+        backblast.save_backblast(
+            {"eventInstanceId": 42, "formMetaKeys": keys, "meta": {"Notes": "Hills", "unrelated": "old"}}
+        )
+        sent = api.post.call_args.kwargs["json"]
+        assert sent["formMetaKeys"] == keys
+        assert sent["meta"] == ({"Notes": "Hills"} if keys else {})
+
+
+def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+    fields = {
+        "eventInstanceId": 42,
+        "startDate": "2026-10-05",
+        "locationId": 7,
+        "meta": {
+            "Region notes": "stale",
+            "downrange_posts": [],
+            "backblast_fngs": "New PAX",
+            "files": ["photo"],
+            "file_ids": ["F1"],
+        },
+    }
+
+    backblast.save_backblast(fields)
+
+    sent = api.post.call_args.kwargs["json"]
+    assert "locationId" not in sent
+    assert set(sent["formMetaKeys"]) == {
+        "exclude_from_pax_vault",
+        "backblast_fngs",
+        "backblast_untaggable_pax",
+        "files",
+        "file_ids",
+    }
+    assert sent["meta"] == {"backblast_fngs": "New PAX", "files": ["photo"], "file_ids": ["F1"]}
+
+
+def test_other_region_save_without_photos_does_not_list_them(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+
+    backblast.save_backblast({"eventInstanceId": 42, "meta": {"backblast_fngs": "New PAX"}})
+
+    # Listing a photo key without a value would tell the API to clear the stored photos.
+    assert not {"files", "file_ids"} & set(api.post.call_args.kwargs["json"]["formMetaKeys"])
 
 
 def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):

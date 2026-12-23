@@ -82,6 +82,23 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
+own key. The bot checks that the member is a region admin or Site Q. The API
+checks editor access on the stored host and rejects an inactive workout or a
+host or region mismatch. Send the closure state and optional reason, not the
+schedule or a copy of metadata: unrelated edits must survive the save.
+
+### Recurring workout end dates
+
+For Add and Edit Series, the bot sends `requireRegionMatch` so the API
+checks the active AOs against the workspace region under lock.
+
+The bot omits an unchanged end date when editing a series. To set or clear
+one, it also sends the original value, including when the date was blank.
+The API checks that value while holding the event row lock. If the dates
+differ, reopen the series to review the current date instead of retrying
+the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
+
 ### Backblasts
 
 The bot saves backblasts through `saveBackblast`. For scheduled events, it
@@ -90,6 +107,10 @@ are in [`features/backblast.py`](../features/backblast.py). What each stores is 
 [Saving a backblast](../../../docs/specs/backblast-save.md) and
 [Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
 
+- For an existing event, the bot sends `formMetaKeys` to preserve the stored
+  date, location and unlisted form fields. A listed form field omitted from
+  `meta` is cleared. An empty list makes no form metadata edits. The API retains the
+  weather reading and recalculates the Gloom Misery Index independently.
 - Weather is best effort: any failed capture call posts the backblast without
   a weather line.
 - A save that fails is either refused or of unknown outcome. A 4xx is a
@@ -142,3 +163,15 @@ They return `CONFLICT` if the locked event is missing or no longer belongs to
 the originally authorized org, without partial attendance changes. Behavior
 and verification are specified in
 [preblast editing](../../../docs/specs/slack-preblast-editing.md).
+
+## Preblast messages and Un-HC
+
+After posting, the bot sends the event instance ID, channel ID and six-decimal
+Slack timestamp to `POST /v1/slack/preblast`. The API checks editor access on
+the locked event and returns the previous timestamp and channel. Only that
+previous message is a candidate for retirement. Ordinary event edits omit
+`preblastTs` so an old form cannot move the posted message reference.
+
+For Un-HC, `attendance.removePlanned` receives `expectedType: "pax"` in the
+DELETE body. If no row matched, the bot checks attendance again before
+announcing a removal: a member promoted to Q or Co-Q keeps their record.

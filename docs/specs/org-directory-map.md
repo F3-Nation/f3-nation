@@ -182,7 +182,8 @@ unpopulated tier for one branch requires no per-level code.
   that are invalid, unknown, or outside the Table's layers are ignored (not
   applied); position ids the base data lacks and AO roles may be AO picks, so
   they stay in the URL until cleared (AC-46), while roles at levels that
-  can't exist are dropped. A
+  can't exist are dropped. An org id the base data lacks may be an AO: it is
+  restored with its region (AC-46), even when the link names the AO alone. A
   listed org's ancestors are checked as in AC-27. Switching to the Map and
   back keeps the Position and Role filters and their pinned checkboxes (AC-42)
   as they were (the org filters follow AC-33). Sort order is not kept.
@@ -443,11 +444,23 @@ unpopulated tier for one branch requires no per-level code.
   checked region is loading or has failed. Until every checked region's AOs
   are in, Download CSV is disabled, and Position or Role picks waiting on
   them match nothing rather than widening to every row. A link or URL naming
-  AOs with their regions (AC-36), as the page writes them, checks the regions
-  first, then the AOs once loaded (a link naming an AO without its region
-  can't place it yet and drops it; resolving those is follow-up work); until
-  every checked region's AOs are in, the URL keeps the link's AO ids, so a
-  refresh or retry can still restore them. An AO picked in search (AC-29)
+  AOs (AC-36) checks their regions first, then the AOs once loaded. When it
+  names the regions too, as the page writes them, nothing more is needed;
+  once every checked region's AOs are in, each AO id still not found (a link
+  naming an AO without its region) is looked up to find its region, up to 5
+  per link, and that region is checked, then the AO once loaded. An id that
+  isn't found, isn't an AO, or whose region isn't listed is dropped, as are
+  ids past the first 5, and one whose region, or an org above it, the
+  visitor unchecked (so it isn't checked again). While a lookup runs (and the AO isn't yet restored another way), the count line
+  shows "· Loading AOs…", Download CSV is disabled, and Clear filters is
+  offered (it drops the pending AO). If a lookup fails (not a missing AO;
+  an API too old to give the AO's parent counts as a failure), the count
+  line adds "· Couldn't find a linked AO; refresh to retry" and Download CSV
+  stays disabled, until the AO is restored another way (its region checked,
+  or the AO picked in search, if its region is listed) or Clear filters,
+  which is offered meanwhile, drops it. Until every checked region's AOs are in, and
+  while an AO's region is being looked up or its lookup has failed, the URL
+  keeps the link's AO ids, so a refresh or retry can still restore them. An AO picked in search (AC-29)
   checks its region, then the AO once loaded, unless the region is unchecked
   or Clear filters runs first; an AO of a region loaded earlier is checked at
   once, with no new request. AO positions or roles picked while no region is
@@ -618,7 +631,9 @@ unpopulated tier for one branch requires no per-level code.
   AOs; and every position and admin/editor role holder at those AOs, with
   the same exclusions as AC-30. No regions, more than 1000, or an id outside
   1 to 2147483647 is a validation error, and the OpenAPI spec states those
-  bounds.
+  bounds. `GET /v1/org-chart/{orgId}` also returns the org's `parentId` (null
+  at the top of the tree), which the Table uses to find an AO's region
+  (AC-46); an `orgId` outside 1 to 2147483647 is a validation error.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -723,7 +738,8 @@ caller.
     a region: one `/leadership/aos` request loads its AOs, the AO filter and
     AO levels appear, and its AOs' rows show; uncheck and re-check it: no new
     request. Search an AO and pick it: its region, then the AO, are checked
-    (AC-46, AC-47, AC-29).
+    (AC-46, AC-47, AC-29). Open `/org?view=table&orgs=<an AO id>` (no region
+    in the link): its region, then the AO, are checked (AC-46).
 17. Pick a region with no editor and check Show open roles: it gets a "NO PAX
     LISTED" editor row with a Role tag; the count adds "· 1 open role" (more
     with other orgs missing roles); with Region "Admin" checked in the Role

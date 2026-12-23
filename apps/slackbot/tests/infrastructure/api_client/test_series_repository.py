@@ -280,6 +280,7 @@ class ApiSeriesRepositoryTest(unittest.TestCase):
         self.assertNotIn("id", payload)
         self.assertEqual(payload["name"], "New Series")
         self.assertEqual(payload["regionId"], 5)
+        self.assertIs(payload["requireRegionMatch"], True)
         self.assertEqual(payload["aoId"], 10)
         self.assertTrue(payload["isActive"])
         self.assertEqual(payload["eventTypeIds"], [42])
@@ -321,27 +322,37 @@ class ApiSeriesRepositoryTest(unittest.TestCase):
     # update
     # ------------------------------------------------------------------
 
-    def test_update_posts_with_id(self):
+    def test_update_clears_end_date_only_on_explicit_request(self):
         self.client.post.return_value = _raw_crupdate_response(id=1)
-        self.repo.update(
-            series_id=1,
-            region_id=5,
-            ao_id=10,
-            name="Updated Series",
-            start_date="2025-01-06",
-            start_time="0600",
-            end_time="0645",
-            description=None,
-            location_id=None,
-            end_date=None,
-            event_type_ids=[42],
-            event_tag_ids=[],
-            is_active=True,
-            is_private=False,
-            highlight=False,
-            meta=None,
-        )
+        args = {
+            "series_id": 1,
+            "region_id": 5,
+            "ao_id": 10,
+            "name": "Updated Series",
+            "start_date": "2025-01-06",
+            "start_time": "0600",
+            "end_time": "0645",
+            "description": None,
+            "location_id": None,
+            "end_date": None,
+            "event_type_ids": [42],
+            "event_tag_ids": [],
+            "is_active": True,
+            "is_private": False,
+            "highlight": False,
+            "meta": None,
+        }
+        self.repo.update(**args)
+        self.assertNotIn("endDate", self.client.post.call_args.kwargs["json"])
+        self.assertNotIn("expectedEndDate", self.client.post.call_args.kwargs["json"])
+        self.repo.update(**{**args, "end_date": "2027-01-01"})
+        self.assertEqual(self.client.post.call_args.kwargs["json"]["endDate"], "2027-01-01")
+        self.assertIs(self.client.post.call_args.kwargs["json"]["requireRegionMatch"], True)
+        self.assertIsNone(self.client.post.call_args.kwargs["json"]["expectedEndDate"])
+        self.repo.update(**args, clear_end_date=True, expected_end_date="2100-12-22")
+        self.assertEqual(self.client.post.call_args.kwargs["json"]["expectedEndDate"], "2100-12-22")
         payload = self.client.post.call_args.kwargs["json"]
+        self.assertIsNone(payload["endDate"])
         self.assertEqual(payload["id"], 1)
         self.assertEqual(payload["name"], "Updated Series")
 

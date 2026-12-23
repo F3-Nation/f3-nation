@@ -229,6 +229,10 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
     # Saving a replacement preblast goes through the F3 API too.
     monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
+    home._build_preblast_service.return_value.persist_posted_preblast.return_value = SimpleNamespace(
+        id=7, previous_preblast_ts=1700000000.0001, previous_preblast_channel=None
+    )
+    monkeypatch.setattr(home, "_build_event_instance_service", MagicMock())
     monkeypatch.setattr(
         home, "selections_in_scope", lambda _scope, aos, locations, types, *_grouped: (aos, locations, types)
     )
@@ -1052,6 +1056,7 @@ def _patch_home_event(monkeypatch, home, preblast_info=None):
     info = preblast_info or SimpleNamespace(
         event_record=SimpleNamespace(preblast_ts=None), attendance_records=[], preblast_blocks=[]
     )
+    home._build_event_instance_service.return_value.get_by_id.return_value = info.event_record
     monkeypatch.setattr(home, "build_preblast_info", lambda *_a, **_k: info)
 
 
@@ -1627,6 +1632,7 @@ def brook_event(monkeypatch):
         attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
         preblast_blocks=[PREBLAST_SUMMARY],
     )
+    home._build_event_instance_service.return_value.get_by_id.return_value = state.preblast_info.event_record
     state.build_preblast_info = MagicMock(side_effect=lambda *_a, **_k: state.preblast_info)
     monkeypatch.setattr(home, "build_preblast_info", state.build_preblast_info)
     state.database = MagicMock()
@@ -1837,6 +1843,7 @@ def test_hc_announcement_goes_to_the_replacement_post_when_the_old_one_is_gone(b
 
 def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypatch):
     service = MagicMock()
+    service.persist_posted_preblast.return_value.previous_preblast_ts = None
     monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
     client = MagicMock()
     client.chat_update.side_effect = SlackApiError("message_not_found", {"error": "message_not_found"})
@@ -1850,6 +1857,7 @@ def test_replacement_post_is_saved_as_the_events_preblast(brook_event, monkeypat
         instance_id=7,
         preblast_ts=1800000000.0001,
         channel_id="C_NEW",
+        expected=(1700000000.0001, None),
     )
 
 
@@ -1867,8 +1875,9 @@ def test_hc_reply_still_goes_to_the_replacement_post_when_saving_it_fails(brook_
     )
 
     assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
-    assert "event instance 7" in logger.error.call_args_list[-1].args[0]
-    assert "RuntimeError" in logger.error.call_args_list[-1].args[0]
+    fields = logger.log.call_args.kwargs["extra"]["json_fields"]
+    assert fields["event_instance_id"] == 7 and fields["error_type"] == "RuntimeError"
+    assert "api down" not in str(logger.log.call_args)
     notice = client.chat_postEphemeral.call_args.kwargs
     assert (notice["channel"], notice["user"]) == ("C_NEW", "U_ACTOR")
     assert "couldn't be linked to the event" in notice["text"]
@@ -1892,6 +1901,7 @@ def test_hc_reply_still_goes_out_when_the_not_saved_notice_fails(brook_event, mo
 
 def test_replacement_post_is_not_saved_when_the_update_works(brook_event, monkeypatch):
     service = MagicMock()
+    service.persist_posted_preblast.return_value.previous_preblast_ts = None
     monkeypatch.setattr(home, "_build_preblast_service", lambda: service)
 
     home._update_preblast_post(
@@ -2584,3 +2594,311 @@ def test_a_failed_special_events_update_is_raised_for_the_dispatcher(monkeypatch
 def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(monkeypatch):
     # The reader closed the view before the update reached it.
     _images_then_failed_update(monkeypatch, "not_found")
+
+
+def test_home_retires_verified_previous_post_after_transient_failure(brook_event):
+    client = MagicMock()
+    client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
+    client.chat_postMessage.return_value = {"channel": "C_NEW", "ts": "1800000000.000100"}
+    client.conversations_history.return_value = {
+        "messages": [
+            {
+                "ts": "1700000000.000100",
+                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+            }
+        ]
+    }
+    home._update_preblast_post(
+        client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True, user_label=None
+    )
+    assert client.chat_update.call_count == 2
+    retired = client.chat_update.call_args.kwargs
+    assert retired["ts"] == "1700000000.000100"
+    assert retired["blocks"] == []
+    assert "C_NEW&ts=1800000000.000100" in retired["text"]
+
+
+@pytest.mark.parametrize("notice_fails", [False, True])
+def test_failed_retirement_notice_does_not_interrupt_the_new_thread(brook_event, notice_fails):
+    client = MagicMock()
+    client.chat_update.side_effect = RuntimeError("temporary")
+    client.chat_postMessage.side_effect = [{"channel": "C_NEW", "ts": "1800000000.000100"}, RuntimeError("DM disabled")]
+    client.conversations_history.return_value = {"messages": []}
+    if notice_fails:
+        client.chat_postEphemeral.side_effect = RuntimeError("not a member")
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    notice = client.chat_postEphemeral.call_args.kwargs
+    assert (notice["channel"], notice["user"]) == ("C_NEW", "U_ACTOR")
+    assert "previous preblast" in notice["text"]
+    if notice_fails:
+        assert client.chat_postMessage.call_args.kwargs == {"channel": "U_ACTOR", "text": notice["text"]}
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_home_repairs_a_late_update_and_announces_on_the_repost(brook_event, monkeypatch):
+    client = MagicMock()
+    fresh = SimpleNamespace(preblast_ts=1800000000.0001, meta={"preblast_post_channel_id": "C_NEW"})
+    home._build_event_instance_service.return_value.get_by_id.return_value = fresh
+    brook_event.build_preblast_info.side_effect = lambda *args: SimpleNamespace(
+        event_record=fresh, attendance_records=[], preblast_blocks=[]
+    )
+    repair = MagicMock()
+    monkeypatch.setattr(home, "reconcile_post", repair)
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    assert repair.call_args.args[5] == "1700000000.000100"
+    assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+def test_home_warns_when_the_destination_check_fails(brook_event):
+    client = MagicMock()
+    home._build_event_instance_service.return_value.get_by_id.side_effect = TimeoutError()
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    client.chat_update.assert_called_once()
+    home.post_hc_thread_reply.assert_not_called()
+    assert "saved" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
+def test_home_fallback_lost_to_an_editor(brook_event, monkeypatch):
+    client = MagicMock()
+    client.chat_update.side_effect = [TimeoutError(), {}]
+    client.chat_postMessage.return_value = {"channel": "C_COPY", "ts": "1800000002.000300"}
+    home._build_preblast_service.return_value.persist_posted_preblast.side_effect = home.F3ApiError(409, "conflict")
+    fresh = SimpleNamespace(preblast_ts=1800000000.0001, meta={"preblast_post_channel_id": "C_NEW"})
+    home._build_event_instance_service.return_value.get_by_id.return_value = fresh
+    brook_event.build_preblast_info.side_effect = lambda *args: SimpleNamespace(
+        event_record=fresh, attendance_records=[], preblast_blocks=[]
+    )
+    repair = MagicMock()
+    monkeypatch.setattr(home, "reconcile_post", repair)
+    home._update_preblast_post(client, MagicMock(), _brook_settings(), brook_event.preblast_info, 7, "U_ACTOR", True)
+    assert repair.call_args.args[4:] == ("C_COPY", "1800000002.000300", fresh)
+    assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
+    assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+@pytest.fixture
+def home_state_write(monkeypatch):
+    from infrastructure.api_client.event_instance_repository import ApiEventInstanceRepository
+
+    http = MagicMock()
+    http.get.return_value = {
+        "id": 7,
+        "orgId": 12,
+        "startDate": "2027-01-04",
+        "seriesId": 8,
+        "meta": {"keep": True, "series_exception_reason": "Old reason"},
+        "eventTypes": [{"eventTypeId": 1}, {"eventTypeId": 2}],
+        "eventTags": [{"eventTagId": 3}, {"eventTagId": 4}],
+    }
+    monkeypatch.setattr(home, "get_api_event_instance_repository", lambda: ApiEventInstanceRepository(http))
+    monkeypatch.setattr(home, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
+    monkeypatch.setattr(home.constants, "ALL_USERS_ARE_ADMINS", False)
+    monkeypatch.setattr(home, "get_admin_users", lambda *_a: [(SimpleNamespace(id=42),)])
+    monkeypatch.setattr(home, "get_aoq_users", lambda *_a: [])
+    for name in (
+        "log_error_event",
+        "DbManager",
+        "build_home_form",
+        "build_preblast_info",
+        "_update_preblast_post",
+        "send_error_response",
+    ):
+        monkeypatch.setattr(home, name, MagicMock())
+    return http
+
+
+def _submit_home_close(reason="Ice", region_id=1, *, logger=None):
+    field = home.event_instance.EVENT_CLOSE_REASON
+    body = {
+        "type": "view_submission",
+        "user": {"id": "U_ACTOR"},
+        "view": {
+            "blocks": [],
+            "callback_id": actions.EVENT_CLOSE_HOME_CALLBACK_ID,
+            "previous_view_id": "V_HOME",
+            "private_metadata": json.dumps({"event_instance_id": 7}),
+            "state": {"values": {field: {field: {"type": "plain_text_input", "value": reason}}}},
+        },
+    }
+    home.handle_event_instance_close(
+        body, MagicMock(), logger or MagicMock(), {}, SimpleNamespace(org_id=region_id, team_id="T_TEST")
+    )
+
+
+def test_home_state_write_close(home_state_write):
+    _submit_home_close()
+    home_state_write.get.assert_called_once_with("/v1/event-instance/id/7")
+    home_state_write.post.assert_called_once_with(
+        "/v1/event-instance/id/7/closure",
+        json={
+            "expectedOrgId": 12,
+            "regionId": 1,
+            "closed": True,
+            "reason": "Ice",
+        },
+    )
+    assert home.build_home_form.call_args.kwargs["update_view_id"] == "V_HOME"
+
+
+def _reopen_home_event(*, logger=None):
+    home.handle_home_event(
+        _home_event_body("Reopen Event"),
+        MagicMock(),
+        logger or MagicMock(),
+        {},
+        SimpleNamespace(org_id=1, team_id="T_TEST"),
+    )
+
+
+def test_home_state_write_reopen_clears_exception_without_rewriting_schedule(home_state_write):
+    home_state_write.get.return_value.update(seriesException="closed", startTime="0600")
+    _reopen_home_event()
+    home_state_write.get.assert_called_once_with("/v1/event-instance/id/7")
+    home_state_write.post.assert_called_once_with(
+        "/v1/event-instance/id/7/closure",
+        json={
+            "expectedOrgId": 12,
+            "regionId": 1,
+            "closed": False,
+        },
+    )
+    assert home.build_home_form.call_args.kwargs["update_view_id"] == "V_HOME"
+    home._update_preblast_post.assert_called_once()
+
+
+@pytest.mark.parametrize("submit", [_submit_home_close, _reopen_home_event])
+@pytest.mark.parametrize(
+    "denial", ["not_admin", "other_region", "inactive", "wrong_id", "missing", "read", "bad_response", "write"]
+)
+def test_home_state_write_failure_leaves_home_unchanged(home_state_write, monkeypatch, submit, denial):
+    if denial == "not_admin":
+        monkeypatch.setattr(home, "get_admin_users", lambda *_a: [])
+    elif denial == "other_region":
+        monkeypatch.setattr(
+            home, "get_event_region_id", MagicMock(side_effect=[1, 2] if submit is _reopen_home_event else [2])
+        )
+    elif denial == "inactive":
+        home_state_write.get.return_value["isActive"] = False
+    elif denial == "wrong_id":
+        home_state_write.get.return_value["id"] = 8
+    elif denial == "missing":
+        home_state_write.get.return_value = None
+    elif denial == "bad_response":
+        home_state_write.get.return_value["startDate"] = "not-a-date"
+    elif denial == "read":
+        home_state_write.get.side_effect = F3ApiError(503, "Unavailable")
+    else:
+        home_state_write.get.return_value["seriesException"] = "closed" if submit is _reopen_home_event else None
+        home_state_write.post.side_effect = F3ApiError(503, "Unavailable")
+    logger = MagicMock()
+    submit(logger=logger)
+    if denial in ("read", "bad_response", "write"):
+        event = "slack.calendar.state_change_unconfirmed" if denial == "write" else "slack.calendar.state_change_failed"
+        home.log_error_event.assert_called_once_with(
+            logger, event, ANY, event_instance_id=7, status=None if denial == "bad_response" else 503
+        )
+        message = home.send_error_response.call_args.kwargs["error"]
+        if denial == "bad_response":
+            assert "Contact your region admin" in message
+        elif denial == "read":
+            assert "Please try again" in message
+    else:
+        home.log_error_event.assert_not_called()
+    if denial in ("missing", "inactive", "other_region", "wrong_id"):
+        logger.warning.assert_called_once_with(
+            "slack.calendar.state_change_refused event_instance_id=%s region_id=%s found=%s active=%s",
+            7,
+            1,
+            denial != "missing",
+            None if denial == "missing" else denial != "inactive",
+        )
+    if denial == "write":
+        home_state_write.post.assert_called_once()
+    else:
+        home_state_write.post.assert_not_called()
+    home.send_error_response.assert_called_once()
+    if denial == "missing":
+        assert (
+            home.send_error_response.call_args.kwargs["error"] == "This workout is no longer available in your region."
+        )
+    home.build_home_form.assert_not_called()
+    home._update_preblast_post.assert_not_called()
+
+
+def test_home_state_write_site_q_can_close_without_reusing_an_old_reason(home_state_write, monkeypatch):
+    monkeypatch.setattr(home, "get_admin_users", lambda *_a: [])
+    monkeypatch.setattr(home, "get_aoq_users", lambda *_a: [SimpleNamespace(id=42)])
+    _submit_home_close(None)
+    assert home_state_write.post.call_args.kwargs["json"]["reason"] is None
+
+
+def test_home_state_write_unmapped_workspace_cannot_close(home_state_write, monkeypatch):
+    monkeypatch.setattr(home.constants, "ALL_USERS_ARE_ADMINS", True)
+    monkeypatch.setattr(home, "get_event_region_id", lambda *_a: None)
+    _submit_home_close(region_id=None)
+    home_state_write.get.assert_not_called()
+    home_state_write.post.assert_not_called()
+    home.send_error_response.assert_called_once()
+    home.build_home_form.assert_not_called()
+
+
+@pytest.mark.parametrize("submit", [_submit_home_close, _reopen_home_event])
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 409])
+def test_home_state_write_refusal_does_not_read_back(home_state_write, submit, status):
+    home_state_write.post.side_effect = F3ApiError(status, "Refused")
+    submit()
+    home.log_error_event.assert_called_once_with(
+        ANY, "slack.calendar.state_change_failed", ANY, event_instance_id=7, status=status
+    )
+    message = home.send_error_response.call_args.kwargs["error"]
+    if status == 409:
+        assert "Reload Home" in message
+        assert "try again" in message
+    else:
+        assert "try again" not in message
+    assert ("Contact your region admin" in message) == (status != 409)
+    home_state_write.get.assert_called_once()
+    home_state_write.post.assert_called_once()
+    home.send_error_response.assert_called_once()
+    home.build_home_form.assert_not_called()
+    home._update_preblast_post.assert_not_called()
+
+
+@pytest.mark.parametrize("submit", [_submit_home_close, _reopen_home_event])
+@pytest.mark.parametrize(
+    "outcome", ["saved", "timeout", "different", "unavailable", "moved", "region", "inactive", "wrong_id"]
+)
+def test_home_state_write_lost_reply_reads_back_without_retrying(home_state_write, submit, outcome, monkeypatch):
+    reopening = submit is _reopen_home_event
+    before = dict(home_state_write.get.return_value, seriesException="closed" if reopening else None)
+    after = dict(before, seriesException=None if reopening else "closed", meta={"series_exception_reason": "Ice"})
+    if outcome == "different":
+        after.update(seriesException="closed", meta={"series_exception_reason": "Later reason"})
+    if outcome == "moved":
+        after["orgId"] = 99
+    if outcome == "region":
+        monkeypatch.setattr(home, "get_event_region_id", MagicMock(side_effect=[1, 1, 2] if reopening else [1, 2]))
+    if outcome == "inactive":
+        after["isActive"] = False
+    if outcome == "wrong_id":
+        after["id"] = 8
+    home_state_write.get.side_effect = [before, F3ApiError(503, "Unavailable") if outcome == "unavailable" else after]
+    home_state_write.post.side_effect = F3ApiError(408 if outcome == "timeout" else 0, "Lost reply")
+    submit()
+    home_state_write.post.assert_called_once()
+    assert home_state_write.get.call_count == 2
+    expected_logs = [("slack.calendar.state_change_unconfirmed", 408 if outcome == "timeout" else 0)]
+    if outcome == "unavailable":
+        expected_logs.append(("slack.calendar.state_check_failed", 503))
+    assert [(c.args[1], c.kwargs) for c in home.log_error_event.call_args_list] == [
+        (event, {"event_instance_id": 7, "status": status}) for event, status in expected_logs
+    ]
+    if outcome in ("saved", "timeout"):
+        home.send_error_response.assert_not_called()
+        home.build_home_form.assert_called_once()
+        assert home._update_preblast_post.call_count == int(reopening)
+    else:
+        assert "could not confirm" in home.send_error_response.call_args.kwargs["error"].lower()
+        home.build_home_form.assert_not_called()
+        home._update_preblast_post.assert_not_called()

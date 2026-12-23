@@ -1,7 +1,7 @@
 import type { DehydratedState, QueryClient } from "@tanstack/react-query";
-import { dehydrate, hydrate } from "@tanstack/react-query";
+import { dehydrate, environmentManager, hydrate } from "@tanstack/react-query";
 import { ORPCError } from "@orpc/client";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createQueryClient,
@@ -102,5 +102,41 @@ describe("createQueryClient", () => {
       expect.any(Error),
     );
     error.mockRestore();
+  });
+});
+
+// The server builds a QueryClient per render. A finite gcTime there arms a
+// timer per query that keeps the query's data, and the render it came from,
+// in memory until it fires.
+describe("createQueryClient gcTime", () => {
+  const wasServer = environmentManager.isServer();
+  afterEach(() => {
+    environmentManager.setIsServer(() => wasServer);
+    vi.useRealTimers();
+  });
+
+  const fetchOnce = async (server: boolean) => {
+    environmentManager.setIsServer(() => server);
+    vi.useFakeTimers();
+    const client = createQueryClient();
+    await client.query({
+      queryKey: ["map", "eventsAndLocations"],
+      queryFn: () => ({ locations: [] }),
+    });
+    return client;
+  };
+
+  it("arms no garbage-collection timer on the server", async () => {
+    const client = await fetchOnce(true);
+    expect(client.getDefaultOptions().queries?.gcTime).toBe(Infinity);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("keeps unused queries for 30 minutes in the browser", async () => {
+    const client = await fetchOnce(false);
+    expect(client.getDefaultOptions().queries?.gcTime).toBe(30 * 60_000);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(client.getQueryData(["map", "eventsAndLocations"])).toBeUndefined();
   });
 });

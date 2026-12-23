@@ -1,0 +1,211 @@
+/* The Count: a pile of embers, one per post, and the number they add up to. */
+
+.bb-count-scene {
+  /* a little warmth coming up from where the pile will be */
+  background:
+    radial-gradient(
+      130% 55% at 50% 104%,
+      rgba(255, 122, 61, 0.13),
+      transparent 62%
+    ),
+    linear-gradient(180deg, var(--bb-bg) 0%, #0a0c12 100%);
+
+  /* Everything drops through the whole stage, behind the words */
+  .bb-count-canvas {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .bb-eyebrow,
+  .bb-count-head,
+  .bb-count-lede,
+  .bb-count-facts,
+  .bb-count-legend {
+    position: relative;
+    z-index: 1;
+  }
+
+  .bb-count-head {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin: calc(var(--bb-v) * 1.8) 0 0;
+    font: inherit;
+  }
+
+  .bb-count-num {
+    display: block;
+    /* as big as the stage lets it be: the first thing he sees is his number */
+    font-size: min(calc(var(--bb-u) * 52), calc(var(--bb-v) * 24));
+    /* room for the tops of the digits, which the gradient would otherwise clip */
+    line-height: 0.86;
+    transform-origin: 12% 70%;
+    /* not there until the first one lands */
+    opacity: 0;
+  }
+
+  .bb-count-num--on {
+    opacity: 1;
+    animation: bb-count-in 0.5s var(--bb-ease-spring) both;
+  }
+
+  .bb-count-num--landed {
+    animation: bb-count-thump 0.9s var(--bb-ease-out) both;
+  }
+
+  .bb-count-num--only {
+    animation: bb-count-arrive 0.9s var(--bb-ease-out) both;
+  }
+
+  .bb-count-times {
+    margin-top: calc(var(--bb-v) * 0.6);
+  }
+
+  /* The words wait for the last ember to land */
+  .bb-count-late {
+    --bb-delay: var(--bb-count-reveal, 3800ms);
+  }
+
+  .bb-count-lede {
+    margin-top: calc(var(--bb-v) * 2);
+  }
+
+  .bb-count-facts {
+    display: flex;
+    align-items: flex-start;
+    gap: 14px;
+    margin-top: calc(var(--bb-v) * 2.8);
+
+    .bb-stat {
+      flex: 0 1 auto;
+
+      b {
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      span {
+        font-size: min(12px, calc(var(--bb-u) * 3.1));
+      }
+    }
+
+    .bb-stat + .bb-stat {
+      padding-left: 14px;
+      border-left: 1px solid var(--bb-line);
+    }
+  }
+
+  /* What's left of the stage: the pile sits on the bottom edge of this */
+  .bb-count-pit {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .bb-count-legend {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    /* (the padding is room for the dots' glow inside the clipping) */
+    margin: 4px 0 -8px;
+    padding: 8px 0;
+    list-style: none;
+    color: var(--bb-ink-2);
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    overflow: hidden;
+
+    li {
+      display: flex;
+      flex: none;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* dropped to make the rest fit on the line */
+    li[hidden] {
+      display: none;
+    }
+
+    /* the dot, lit the way the ones in the pile are */
+    i {
+      flex: none;
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: currentColor;
+      box-shadow: 0 0 6px currentColor;
+    }
+
+    span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    b {
+      color: var(--bb-ink-3);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+  }
+
+  /* down to one name and it still doesn't fit: let that one be cut short */
+  .bb-count-legend--alone li {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+
+  .bb-count-legend .bb-count-legend-more {
+    flex: none;
+    color: var(--bb-ink-3);
+  }
+}
+
+@keyframes bb-count-in {
+  from {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+}
+
+@keyframes bb-count-arrive {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+    filter: brightness(1) drop-shadow(0 0 0 rgba(255, 122, 61, 0));
+  }
+
+  22% {
+    opacity: 1;
+    transform: scale(1.085);
+    filter: brightness(1.45) drop-shadow(0 0 26px rgba(255, 150, 70, 0.7));
+  }
+
+  100% {
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 0 18px rgba(255, 122, 61, 0.28));
+  }
+}
+
+@keyframes bb-count-thump {
+  0% {
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 0 0 rgba(255, 122, 61, 0));
+  }
+
+  16% {
+    transform: scale(1.085);
+    filter: brightness(1.45) drop-shadow(0 0 26px rgba(255, 150, 70, 0.7));
+  }
+
+  100% {
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 0 18px rgba(255, 122, 61, 0.28));
+  }
+}

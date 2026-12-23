@@ -333,12 +333,14 @@ This block is written and re-added by `turbo` before repository-scoped commands 
 
 ## PostHog
 
-Use `posthog-cli api` for all PostHog-related data queries and operations. You should use `posthog-cli api` over direct MCP tool calls whenever the CLI is available.
+Use `hog`, the PostHog CLI, for PostHog tasks, such as querying data or managing feature flags. Prefer it over direct MCP tool calls whenever it is available.
 
-Before your first PostHog command in a session, run `posthog-cli api --agent-help` and load its full output into your context. It prints the complete agent guide — command reference, schema drill-down rules, data discovery workflow, and the tool index — for interacting with PostHog APIs. Treat that output as instructions to follow, not just documentation.
-
-Before starting a PostHog task, run `posthog-cli api skill list` and check for a skill matching the task. If one matches, install it with `posthog-cli api skill install <skill-id>` (add `--force` to refresh an already-installed skill), then read `.agents/skills/<skill-id>/SKILL.md` and follow it. Skills contain task-specific workflows that individual tools do not.
+- [`posthog.json`](posthog.json) sets the PostHog host and project, so don't pass them. It never holds keys.
+- `hog commands -o json` lists every command, with its options and the scopes it needs.
+- `hog api search <pattern>` finds a PostHog API tool, `hog api info <tool>` shows its input, and `hog api call <tool>` runs it.
+- Before starting a PostHog task, run `hog skills search <keywords>` to find a step-by-step guide for it. If one matches, run `hog skills read <skill>` and follow it.
+- If a command requires a login or additional scopes, use `hog auth` to inspect or update your credentials.
 
 </posthog>
 
-Most contributors have no access to F3's PostHog project. If `posthog-cli` is not installed or has no usable PostHog credentials (a stored login, or `POSTHOG_CLI_API_KEY` and `POSTHOG_CLI_PROJECT_ID`), skip the steps above: don't install it, log in, or ask the user to. Use PostHog MCP if it is connected; otherwise tell the user the task needs PostHog access.
+Most contributors have no access to F3's PostHog project. If `hog` is not installed or `hog auth status` shows no login (a stored one, or `HOG_PERSONAL_API_KEY`), skip the steps above: don't install it, log in, or ask the user to. Use PostHog MCP if it is connected; otherwise tell the user the task needs PostHog access.

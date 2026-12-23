@@ -47,16 +47,35 @@ city X" to "this workout, this address, this time" in a few interactions.
   WHEN the user clicks the cluster THEN the map zooms toward its contents and
   the cluster splits into smaller clusters or individual pins.
 
+- **AC-26** — GIVEN no workout panel is open WHEN a visitor pans or
+  changes zoom (even with the same center) THEN the URL reflects the latest
+  center and zoom without a page navigation. Reloading the link restores
+  that view. The first set of pins uses the linked zoom even when the
+  browser remembers a different zoom.
+
 - **AC-24** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
   THEN each unclustered location is a plain F3-red pin (its status color when
   a workout there has an upcoming change); from zoom 12 up each pin whose
   label fits without covering another shows its workout days once each in
   week order ("Tu Th Sa"), a day in its status color when it has one, and the
-  location open in the panel is outlined and raised. The open location's
-  label is placed first; a pin whose label would overlap one already placed
-  stays plain until the map is zoomed in further. Clustering runs through
-  zoom 11, so locations come apart into their own pins at zoom 12, the same
-  zoom their day labels appear.
+  location open in the panel is outlined and raised. The open location (or
+  the hovered one if none is open) always shows its label, even when it
+  covers a nearby pin. Other labels must leave room for placed labels and
+  plain pins at distinct pixels. Pins sharing a pixel can show one label,
+  preferring more workout days, then the lower location ID when none is
+  selected. For example, a
+  [short Friday label can fit beside a plain pin](images/map-nearby-pins.png)
+  where the other location’s five-day label would cover Friday.
+  Clustering runs through zoom 11, so locations come apart into their own
+  pins at zoom 12, the same zoom their day labels appear.
+
+- **AC-25** — GIVEN a desktop preview of a workout with a weekday, WHEN
+  other workouts at that location on that weekday match the active filters,
+  THEN the card keeps the selected workout and shows the additional count
+  (for example, “+1 more workout on Friday”) and “Click to see all”. The
+  count includes matching one-offs. Both hints stay hidden if the previewed
+  workout is outside the filtered results or no other workout qualifies.
+  Clicking still opens the full location details.
 
 ### Search
 

@@ -32,6 +32,9 @@ src/
 │   ├── page.tsx            — Landing page (redirects if authed)
 │   ├── globals.css         — Tailwind CSS + CSS variables
 │   ├── profile/page.tsx    — Profile editor (server component)
+│   ├── [year]/page.tsx     — Beatdown Breakdown for a year, e.g. /2026 (server component)
+│   ├── [year]/layout.tsx   — 404s an address that names no year, ahead of the loading screen
+│   ├── breakdown/page.tsx  — Forwards to the year worth showing today
 │   └── api/
 │       ├── auth/           — OAuth login/callback/me/logout routes
 │       └── profile/        — Profile CRUD (GET/PATCH, avatar, roles, positions)
@@ -41,15 +44,20 @@ src/
 │   ├── region-select.tsx   — Searchable region dropdown
 │   ├── role-list.tsx       — Role badges with remove buttons
 │   ├── position-list.tsx   — Position badges with remove buttons
+│   ├── breakdown/          — The Breakdown story: stage, shared motion helpers and
+│   │                         one folder per animated scene under scenes/ (client)
 │   ├── navbar.tsx          — Top navigation bar
 │   └── auth-card.tsx       — Sign-in card for landing page
 └── lib/
     ├── auth/
     │   ├── constants.ts    — Cookie names, TTLs
     │   ├── oauth.ts        — AuthClient wrapper (@f3nation/sso)
-    │   ├── server.ts       — getSessionUser(), requireAuth() (re-verify the access token)
+    │   ├── server.ts       — getSessionUser(), checkSession(), requireAuth() (re-verify the access token)
     │   └── AuthProvider.tsx — Client-side auth context
     ├── api/client.ts       — Server-side F3 API client
+    ├── breakdown/story.ts  — Breakdown year parsing and defaults
+    ├── breakdown/view.ts   — The API's year laid out for the Breakdown's scenes
+    ├── breakdown/trophies.ts — The trophies a year earns, and how near the rest are
     ├── gcs.ts              — Google Cloud Storage upload helper
     └── types.ts            — TypeScript interfaces
 ```
@@ -64,6 +72,7 @@ src/
 
 - `client.me.profile()` — Load authenticated user's profile (user fields + roles + positions)
 - `client.me.regions()` — List active regions for the region picker
+- `client.me.breakdown({ year })` — The user's own year in review ([spec](../../docs/specs/me-breakdown-page.md))
 - `client.me.updateProfile(payload)` — Update user profile fields
 - `client.me.deleteRole({ orgId, roleId })` — Remove a role from the user
 - `client.me.deletePosition({ orgId, positionId })` — Remove a position from the user

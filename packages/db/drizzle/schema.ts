@@ -109,6 +109,10 @@ export const eventInstances = pgTable(
     backblastTs: doublePrecision("backblast_ts"),
     isPrivate: boolean("is_private").default(false).notNull(),
     seriesException: seriesException("series_exception"),
+    seriesSlotDate: date("series_slot_date"),
+    deactivatedBySeriesEnd: boolean("deactivated_by_series_end")
+      .default(false)
+      .notNull(),
     meta: jsonb(),
     created: timestamp({ mode: "string" })
       .default(sql`timezone('utc'::text, now())`)
@@ -430,7 +434,10 @@ export const locations = pgTable(
       .notNull(),
     email: varchar(),
     addressStreet2: varchar("address_street2"),
-    lastAnnualReview: date("last_annual_review"),
+    // A new row counts as reviewed on the UTC day it is created.
+    lastAnnualReview: date("last_annual_review").default(
+      sql`(timezone('utc'::text, now()))::date`,
+    ),
   },
   (table) => [
     index("idx_locations_is_active").using(
@@ -617,7 +624,10 @@ export const orgs = pgTable(
     twitter: varchar(),
     facebook: varchar(),
     instagram: varchar(),
-    lastAnnualReview: date("last_annual_review"),
+    // A new row counts as reviewed on the UTC day it is created.
+    lastAnnualReview: date("last_annual_review").default(
+      sql`(timezone('utc'::text, now()))::date`,
+    ),
     aoCount: integer("ao_count").default(0),
     meta: jsonb().$type<OrgMeta>(),
     created: timestamp({ mode: "string" })
@@ -702,7 +712,10 @@ export const events = pgTable(
       .default(sql`timezone('utc'::text, now())`)
       .notNull(),
     email: varchar(),
-    lastAnnualReview: date("last_annual_review"),
+    // A new row counts as reviewed on the UTC day it is created.
+    lastAnnualReview: date("last_annual_review").default(
+      sql`(timezone('utc'::text, now()))::date`,
+    ),
   },
   (table) => [
     index("idx_events_is_active").using(

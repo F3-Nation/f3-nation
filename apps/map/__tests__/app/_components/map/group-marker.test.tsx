@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock("@vis.gl/react-google-maps", () => ({
+  useMap: () => null,
   AdvancedMarker: ({
     children,
     onClick,
@@ -49,6 +50,8 @@ vi.mock("~/app/_components/map/filtered-map-results-provider", () => ({
     filteredLocationMarkers: [
       {
         id: 5,
+        lat: 34,
+        lon: -81,
         aoName: "The Roost",
         // Days arrive out of week order, so the label must sort them.
         events: [
@@ -72,6 +75,12 @@ vi.mock("~/app/_components/map/filtered-map-results-provider", () => ({
   }),
 }));
 
+vi.mock("~/utils/hooks/use-map-viewport", () => ({
+  useMapViewport: () => ({ bbox: [-82, 33, -80, 35], zoom: 14 }),
+}));
+
+import { ClusteredMarkers } from "~/app/_components/marker-clusters/clustered-markers";
+import { mapStore } from "~/utils/store/map";
 import { FeatureMarker } from "~/app/_components/map/group-marker";
 
 const renderMarker = (showDayLabels: boolean) =>
@@ -83,7 +92,7 @@ const renderMarker = (showDayLabels: boolean) =>
     />,
   );
 
-describe("FeatureMarker", () => {
+describe("workout markers", () => {
   beforeEach(() => {
     h.groupMarkerClick.mockClear();
     h.panelLocationId.current = null;
@@ -147,5 +156,18 @@ describe("FeatureMarker", () => {
       locationId: 5,
       eventId: 2,
     });
+  });
+
+  it("renders weekday labels on the first linked view despite a remembered zoom of 2.9", () => {
+    const previousZoom = mapStore.get("zoom");
+    mapStore.setState({ zoom: 2.9 });
+    try {
+      render(<ClusteredMarkers />);
+      expect(
+        screen.getAllByRole("button").map((day) => day.textContent),
+      ).toEqual(["Tu", "Th", "Sa"]);
+    } finally {
+      mapStore.setState({ zoom: previousZoom });
+    }
   });
 });

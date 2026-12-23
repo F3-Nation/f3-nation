@@ -1,0 +1,771 @@
+/*
+ * Trophy case: a socket for every trophy in a cabinet, and a struck medal
+ * in each one he earned. Everything in the case is sized from --m, the
+ * width of one medal, which the scene measures to fit the stage.
+ */
+
+.bb-trophies {
+  --bb-trophies-num: clamp(44px, calc(var(--bb-v) * 8.4), 74px);
+  --bb-trophies-name: clamp(10.5px, calc(var(--bb-v) * 1.52), 13px);
+  --bb-trophies-cap-h: clamp(46px, calc(var(--bb-v) * 7), 60px);
+  /* what an icon's inner lines are cut back to: the ground behind it */
+  --bb-trophies-cut: var(--bb-bg);
+  /* the hint this room is kept for is only ever on the first scene */
+  padding-bottom: calc(
+    env(safe-area-inset-bottom, 0px) +
+      clamp(18px, calc(var(--bb-v) * 10 - 40px), 44px)
+  );
+  gap: clamp(8px, calc(var(--bb-v) * 1.5), 14px);
+
+  [data-tier="gold"] {
+    --hi: #fff2bf;
+    --mid: var(--bb-gold);
+    /* its name, lit */
+    --name: var(--bb-gold);
+    --lo: #a8761a;
+    --deep: #5a3b05;
+    --glow: rgba(242, 193, 78, 0.55);
+  }
+
+  [data-tier="silver"] {
+    --hi: #ffffff;
+    --mid: var(--bb-silver);
+    --name: #ffffff;
+    --lo: #7b8591;
+    --deep: #353d47;
+    --glow: rgba(201, 209, 217, 0.5);
+  }
+
+  [data-tier="bronze"] {
+    --hi: #ffd6ad;
+    --mid: var(--bb-bronze);
+    --name: #eaa671;
+    --lo: #87501f;
+    --deep: #42230b;
+    --glow: rgba(201, 136, 80, 0.55);
+  }
+
+  /* A lamp over the cabinet, and the fire a long way below */
+  .bb-trophies-mood {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(
+        90% 46% at 50% 26%,
+        rgba(242, 193, 78, 0.13),
+        transparent 70%
+      ),
+      radial-gradient(
+        120% 50% at 50% 112%,
+        rgba(255, 122, 61, 0.14),
+        transparent 62%
+      );
+    pointer-events: none;
+  }
+
+  .bb-trophies-confetti {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  /* An icon: solid on a medal, a line drawing in an empty socket */
+  .bb-trophies-icon {
+    display: block;
+    flex: none;
+    width: 1em;
+    height: 1em;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .bb-trophies-icon-body {
+    fill: currentColor;
+  }
+
+  .bb-trophies-icon-cut {
+    fill: var(--bb-trophies-cut);
+  }
+
+  .bb-trophies-icon-etch {
+    stroke: var(--bb-trophies-cut);
+    stroke-width: 1.5;
+  }
+
+  .bb-trophies-icon-bar {
+    stroke: currentColor;
+    stroke-width: 2.3;
+  }
+
+  .bb-trophies-icon--ghost path {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* The count                                                           */
+  /* ------------------------------------------------------------------ */
+
+  .bb-trophies-head {
+    position: relative;
+    flex: none;
+  }
+
+  .bb-trophies-score {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 4px;
+  }
+
+  .bb-trophies-count {
+    display: flex;
+    align-items: baseline;
+    gap: 0.16em;
+    margin: 0;
+    font: 700 var(--bb-trophies-num) / 0.86 var(--bb-display);
+    font-variant-numeric: tabular-nums;
+    text-transform: uppercase;
+  }
+
+  .bb-trophies-count-n {
+    display: inline-block;
+    /* room for the flame gradient's descent, which a tight line box clips */
+    padding-bottom: 0.04em;
+    transform-origin: 30% 80%;
+  }
+
+  .bb-trophies-count-of {
+    color: var(--bb-ink-3);
+    font-size: 0.5em;
+    letter-spacing: 0.02em;
+  }
+
+  .bb-trophies-tiers {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: 0 0 0.1em;
+    padding: 0;
+    list-style: none;
+    color: var(--bb-ink-2);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    line-height: 1.2;
+    text-transform: uppercase;
+
+    li {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+
+    b {
+      min-width: 1.2em;
+      color: var(--bb-ink);
+      font: 700 15px/1 var(--bb-display);
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0.02em;
+      text-align: right;
+    }
+  }
+
+  .bb-trophies-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle at 35% 30%,
+      var(--hi),
+      var(--mid) 55%,
+      var(--lo)
+    );
+    box-shadow: 0 0 6px var(--glow);
+  }
+
+  .bb-trophies-line {
+    margin-top: clamp(4px, calc(var(--bb-v) * 0.9), 8px);
+    font-size: clamp(14px, calc(var(--bb-v) * 1.9), 16px);
+    line-height: 1.3;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* The case                                                            */
+  /* ------------------------------------------------------------------ */
+
+  .bb-trophies-case {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    padding: clamp(4px, calc(var(--bb-v) * 0.8), 8px) 8px;
+    border: 1px solid rgba(242, 193, 78, 0.24);
+    border-radius: 20px;
+    background:
+      radial-gradient(
+        110% 55% at 50% 0%,
+        rgba(242, 193, 78, 0.1),
+        transparent 65%
+      ),
+      linear-gradient(180deg, #131822, #090c11 80%);
+    box-shadow:
+      inset 0 0 0 1px rgba(0, 0, 0, 0.7),
+      inset 0 1px 0 1px rgba(255, 255, 255, 0.06),
+      inset 0 0 40px rgba(0, 0, 0, 0.55),
+      0 24px 40px -24px #000;
+    animation: bb-trophies-case-in 0.8s 0.12s var(--bb-ease-out) both;
+  }
+
+  /* The pane of glass in front of it */
+  .bb-trophies-glass {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    border-radius: inherit;
+    background: linear-gradient(
+      112deg,
+      transparent 22%,
+      rgba(255, 255, 255, 0.045) 22%,
+      rgba(255, 255, 255, 0.02) 31%,
+      transparent 31%,
+      transparent 35%,
+      rgba(255, 255, 255, 0.03) 35%,
+      rgba(255, 255, 255, 0.012) 38%,
+      transparent 38%
+    );
+    pointer-events: none;
+
+    /* and, every so often, light crossing it */
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 0 -20%;
+      background: linear-gradient(
+        108deg,
+        transparent 38%,
+        rgba(255, 255, 255, 0.075) 50%,
+        transparent 62%
+      );
+      transform: translateX(-110%);
+      animation: bb-trophies-sheen 9s 0.3s ease-in-out infinite;
+    }
+  }
+
+  /* Every one of them: the cabinet can't keep quiet about it */
+  .bb-trophies-case--full {
+    border-color: rgba(242, 193, 78, 0.7);
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: inherit;
+      box-shadow:
+        0 0 26px rgba(242, 193, 78, 0.55),
+        inset 0 0 30px rgba(242, 193, 78, 0.22);
+      opacity: 0;
+      pointer-events: none;
+      animation: bb-trophies-full 2.4s var(--bb-trophies-done, 3s) ease-in-out
+        infinite alternate;
+    }
+  }
+
+  .bb-trophies-grid {
+    --m: 56px;
+    flex: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    /* a row is as tall as its medal and its longest name, and what's left
+       over is shared out between the rows */
+    grid-auto-rows: auto;
+    align-content: stretch;
+  }
+
+  .bb-trophies-cell {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: calc(var(--m) * 0.07 + 2px);
+    min-width: 0;
+    margin: 0;
+    /* room for the medal to lift when it's the one being read out */
+    padding: calc(var(--m) * 0.1 + 2px) 2px 0;
+    border: 0;
+    /* a glass shelf under each row but the last */
+    box-shadow:
+      0 1px 0 rgba(255, 255, 255, 0.07),
+      0 2px 0 rgba(0, 0, 0, 0.45);
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    &:nth-last-child(-n + 3) {
+      box-shadow: none;
+    }
+
+    /* the ring goes round the medal, not the whole cell */
+    &:focus,
+    &:focus-visible {
+      outline: none;
+    }
+
+    &:focus-visible .bb-trophies-slot {
+      outline: 2px solid var(--bb-ember);
+      outline-offset: 3px;
+      border-radius: 50%;
+    }
+  }
+
+  .bb-trophies-slot {
+    position: relative;
+    flex: none;
+    width: var(--m);
+    height: var(--m);
+    perspective: calc(var(--m) * 5);
+    transition: transform 0.45s var(--bb-ease-spring);
+
+    /* the light that comes up behind the one being read out */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -34%;
+      border-radius: 50%;
+      background: radial-gradient(circle, var(--glow), transparent 68%);
+      opacity: 0;
+      transition: opacity 0.45s ease;
+    }
+  }
+
+  /* Where a medal goes: a dark recess, with a ghost of what would fill it */
+  .bb-trophies-socket {
+    position: absolute;
+    inset: 3%;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 30%, #040609, #0f141c 78%);
+    box-shadow:
+      inset 0 calc(var(--m) * 0.05) calc(var(--m) * 0.1) rgba(0, 0, 0, 0.9),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.07),
+      0 1px 0 rgba(255, 255, 255, 0.08);
+    animation: bb-trophies-socket-in 0.5s calc(260ms + var(--n) * 32ms) ease
+      both;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 9%;
+      border: 1px dashed rgba(246, 242, 234, 0.16);
+      border-radius: 50%;
+      transition: border-color 0.3s;
+    }
+
+    .bb-trophies-icon {
+      font-size: calc(var(--m) * 0.4);
+      color: rgba(246, 242, 234, 0.2);
+      transition: color 0.3s;
+    }
+  }
+
+  .bb-trophies-name {
+    display: block;
+    width: 100%;
+    min-height: 1.05em;
+    color: var(--bb-ink-3);
+    font: 600 var(--bb-trophies-name) / 1.05 var(--bb-display);
+    letter-spacing: 0.07em;
+    text-align: center;
+    text-transform: uppercase;
+    transition: color 0.3s;
+  }
+
+  .bb-trophies-cell--earned .bb-trophies-name {
+    color: var(--bb-ink);
+    animation: bb-trophies-name-in 0.5s calc(var(--d) + 300ms) ease both;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* A medal                                                             */
+  /* ------------------------------------------------------------------ */
+
+  .bb-trophies-medal {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+    animation: bb-trophies-drop 660ms var(--d) cubic-bezier(0.3, 0.6, 0.35, 1)
+      both;
+  }
+
+  .bb-trophies-front,
+  .bb-trophies-back {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 50%;
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    box-shadow:
+      0 calc(var(--m) * 0.08) calc(var(--m) * 0.13) rgba(0, 0, 0, 0.7),
+      0 0 calc(var(--m) * 0.3) -4px var(--glow);
+    /* the rim: light running round turned metal, and a milled edge */
+    background:
+      repeating-conic-gradient(
+        rgba(0, 0, 0, 0.2) 0deg 2.5deg,
+        transparent 2.5deg 6deg
+      ),
+      conic-gradient(
+        from 215deg,
+        var(--lo),
+        var(--hi) 11%,
+        var(--mid) 24%,
+        var(--lo) 38%,
+        var(--mid) 50%,
+        var(--hi) 61%,
+        var(--mid) 74%,
+        var(--lo) 88%,
+        var(--lo)
+      );
+  }
+
+  .bb-trophies-back {
+    transform: rotateY(180deg);
+
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 11%;
+      border-radius: 50%;
+      background: repeating-radial-gradient(
+        circle,
+        var(--mid) 0 6%,
+        var(--lo) 7% 9%
+      );
+    }
+  }
+
+  .bb-trophies-front {
+    display: grid;
+    place-items: center;
+    /* an icon's inner lines show the metal through */
+    --bb-trophies-cut: var(--mid);
+
+    /* the face, set a little below the rim */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: 11%;
+      border-radius: 50%;
+      background:
+        radial-gradient(
+          circle at 32% 24%,
+          rgba(255, 255, 255, 0.75),
+          transparent 40%
+        ),
+        radial-gradient(
+          circle at 36% 28%,
+          var(--hi),
+          var(--mid) 44%,
+          var(--lo) 108%
+        );
+      box-shadow:
+        inset 0 calc(var(--m) * 0.03) calc(var(--m) * 0.05) rgba(0, 0, 0, 0.5),
+        inset 0 -1px 1px rgba(255, 255, 255, 0.55),
+        0 0 0 1px rgba(0, 0, 0, 0.28);
+    }
+
+    /* a line engraved round it */
+    &::after {
+      content: "";
+      position: absolute;
+      inset: 17.5%;
+      border: 1px solid rgba(0, 0, 0, 0.2);
+      border-radius: 50%;
+      box-shadow:
+        0 1px 0 rgba(255, 255, 255, 0.4),
+        inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+
+    .bb-trophies-icon {
+      position: relative;
+      z-index: 1;
+      font-size: calc(var(--m) * 0.4);
+      color: var(--deep);
+      /* struck into the metal: a lit lower edge */
+      filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.6));
+    }
+  }
+
+  .bb-trophies-glint {
+    position: absolute;
+    inset: -12%;
+    z-index: 2;
+    background: linear-gradient(
+      100deg,
+      transparent 34%,
+      rgba(255, 255, 255, 0.35) 43%,
+      rgba(255, 255, 255, 0.95) 50%,
+      rgba(255, 255, 255, 0.35) 57%,
+      transparent 66%
+    );
+    transform: translateX(-130%) skewX(-16deg);
+    animation: bb-trophies-glint 720ms calc(var(--d) + 360ms) ease-in-out both;
+  }
+
+  /* The flash round the socket as one lands */
+  .bb-trophies-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    box-shadow:
+      0 0 0 2px var(--mid),
+      0 0 calc(var(--m) * 0.35) var(--mid);
+    opacity: 0;
+    animation: bb-trophies-ring 620ms calc(var(--d) + 350ms) ease-out both;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* The one being read out                                              */
+  /* ------------------------------------------------------------------ */
+
+  .bb-trophies-cell--on {
+    z-index: 2;
+
+    .bb-trophies-slot {
+      transform: translateY(-4%) scale(1.14);
+    }
+
+    .bb-trophies-name {
+      color: var(--bb-ember-hot);
+    }
+
+    &.bb-trophies-cell--earned {
+      .bb-trophies-slot::before {
+        opacity: 1;
+      }
+
+      .bb-trophies-name {
+        color: var(--name);
+        text-shadow: 0 0 12px var(--glow);
+      }
+    }
+
+    &:not(.bb-trophies-cell--earned) {
+      .bb-trophies-slot {
+        transform: scale(1.08);
+      }
+
+      .bb-trophies-socket::after {
+        border-color: var(--bb-ember);
+        animation: bb-trophies-turn 9s linear infinite;
+      }
+
+      .bb-trophies-socket .bb-trophies-icon {
+        color: var(--bb-ember);
+      }
+    }
+  }
+
+  /* Nothing earned yet: the ones to go for first keep a pilot light on */
+  .bb-trophies-case--empty .bb-trophies-cell--start:not(.bb-trophies-cell--on) {
+    .bb-trophies-socket::after {
+      border-color: rgba(255, 122, 61, 0.5);
+    }
+
+    .bb-trophies-socket .bb-trophies-icon {
+      color: rgba(255, 122, 61, 0.45);
+    }
+
+    .bb-trophies-name {
+      color: var(--bb-ink-2);
+    }
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* The caption                                                         */
+  /* ------------------------------------------------------------------ */
+
+  .bb-trophies-caption {
+    position: relative;
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: var(--bb-trophies-cap-h);
+  }
+
+  .bb-trophies-cap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(3px, calc(var(--bb-v) * 0.7), 6px);
+    margin: 0;
+    text-align: center;
+    animation: bb-trophies-cap-in 0.5s var(--bb-ease-out) both;
+  }
+
+  .bb-trophies-cap-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--name);
+    font: 700 clamp(19px, calc(var(--bb-v) * 2.8), 24px) / 1 var(--bb-display);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+
+    .bb-trophies-icon {
+      font-size: 0.85em;
+    }
+  }
+
+  .bb-trophies-cap-kicker {
+    padding: 3px 7px 2px;
+    border: 1px solid currentColor;
+    border-radius: 999px;
+    font: 700 9.5px/1.2 var(--bb-body);
+    letter-spacing: 0.16em;
+    opacity: 0.85;
+  }
+
+  .bb-trophies-cap-detail {
+    color: var(--bb-ink);
+    font-size: clamp(14px, calc(var(--bb-v) * 1.9), 16px);
+    font-weight: 500;
+    line-height: 1.25;
+  }
+
+  .bb-trophies-cap--open {
+    .bb-trophies-cap-head {
+      color: var(--bb-ink);
+    }
+
+    .bb-trophies-cap-kicker {
+      color: var(--bb-ember);
+    }
+
+    .bb-trophies-cap-detail {
+      color: var(--bb-ink-2);
+    }
+  }
+
+  /* Less motion asked for: a full case still glows, it just doesn't breathe */
+  @media (prefers-reduced-motion: reduce) {
+    .bb-trophies-case--full::after {
+      opacity: 1;
+      animation: none;
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+
+@keyframes bb-trophies-case-in {
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.98);
+  }
+}
+
+@keyframes bb-trophies-socket-in {
+  from {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+}
+
+@keyframes bb-trophies-name-in {
+  from {
+    color: var(--bb-ink-3);
+  }
+}
+
+/* Down out of the light, turning, and home with a wobble */
+@keyframes bb-trophies-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-70%) scale(1.55) rotateY(-340deg);
+  }
+  14% {
+    opacity: 1;
+  }
+  54% {
+    transform: translateY(0) scale(1) rotateY(24deg);
+  }
+  64% {
+    transform: translateY(0) scale(0.93) rotateY(14deg);
+  }
+  82% {
+    transform: translateY(0) scale(1.03) rotateY(-9deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1) rotateY(0deg);
+  }
+}
+
+@keyframes bb-trophies-glint {
+  from {
+    transform: translateX(-130%) skewX(-16deg);
+  }
+  to {
+    transform: translateX(130%) skewX(-16deg);
+  }
+}
+
+@keyframes bb-trophies-ring {
+  0% {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+  8% {
+    opacity: 0.95;
+    transform: scale(0.92);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.7);
+  }
+}
+
+@keyframes bb-trophies-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bb-trophies-cap-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+
+@keyframes bb-trophies-sheen {
+  0% {
+    transform: translateX(-110%);
+  }
+  16%,
+  100% {
+    transform: translateX(110%);
+  }
+}
+
+@keyframes bb-trophies-full {
+  to {
+    opacity: 1;
+  }
+}
