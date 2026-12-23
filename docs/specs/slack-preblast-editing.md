@@ -91,9 +91,12 @@ attendance while respecting Slack's presentation limits.
   existing Q or Co-Q on that event's matching roster (planned or actual)
   may assign the role. They cannot replace another Q. `createPlanned` accepts
   delegated leaders only within scope. `updateAttendanceTypes` rejects delegated
-  calls with `ACTING_USER_NOT_ALLOWED`. Roster and editor authorization failures
-  return `UNAUTHORIZED`; a missing or inactive event or assignee returns
-  `NOT_FOUND` for an authorized caller. Rejections leave attendance unchanged.
+  calls with `ACTING_USER_NOT_ALLOWED`. A missing event returns `NOT_FOUND`.
+  For an existing event, callers without assignment rights get `UNAUTHORIZED`
+  regardless of event activity. Authorized callers get `NOT_FOUND` for an
+  inactive event or a missing or inactive assignee. Rejections leave attendance
+  unchanged. The current roster determines leadership regardless of who made
+  the assignment.
   HC, Un-HC and taking an open Q remain self-service.
 
 ## 5. Roles & authorization (RBAC)

@@ -94,7 +94,7 @@ export async function assertSelfOrEditorOnEventOrg({
   return { orgId };
 }
 
-// Lock the caller's existing leadership before inserting: a new Co-Q cannot
+// Lock the caller's existing leadership before writing: a new Co-Q cannot
 // authorize itself. Only editors may replace a different Q, so return the
 // leader's row id for the target check when authority comes from attendance.
 export async function assertCanAssignCoQ(
@@ -107,14 +107,12 @@ export async function assertCanAssignCoQ(
   }: { eventInstanceId: number; isPlanned: boolean; userId: number },
 ) {
   const [event] = await db
-    .select({ orgId: schema.eventInstances.orgId })
+    .select({
+      orgId: schema.eventInstances.orgId,
+      isActive: schema.eventInstances.isActive,
+    })
     .from(schema.eventInstances)
-    .where(
-      and(
-        eq(schema.eventInstances.id, eventInstanceId),
-        eq(schema.eventInstances.isActive, true),
-      ),
-    )
+    .where(eq(schema.eventInstances.id, eventInstanceId))
     .for("no key update");
   if (!event)
     throw new ORPCError("NOT_FOUND", { message: "Event instance not found" });
@@ -150,6 +148,11 @@ export async function assertCanAssignCoQ(
     throw new ORPCError("UNAUTHORIZED", {
       message: "You are not authorized to assign a Co-Q",
     });
+
+  // Do not reveal event activity to callers without assignment rights.
+  if (!event.isActive) {
+    throw new ORPCError("NOT_FOUND", { message: "Event instance not found" });
+  }
 
   const [target] = await db
     .select({ id: schema.users.id })

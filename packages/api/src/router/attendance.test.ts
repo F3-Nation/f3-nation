@@ -617,13 +617,40 @@ describe("Attendance Router", () => {
   describe("Co-Q assignments", () => {
     afterEach(cleanupFixtures);
 
-    it("refuses Co-Q assignments on inactive events", async () => {
+    it.each([
+      ["member", "UNAUTHORIZED"],
+      ["admin", "NOT_FOUND"],
+    ] as const)(
+      "checks the %s before rejecting an inactive event",
+      async (role, code) => {
+        const { eventInstance, user } = (await plannedSignupFixture())!;
+        await db
+          .update(schema.eventInstances)
+          .set({ isActive: false })
+          .where(eq(schema.eventInstances.id, eventInstance.id));
+        if (role === "admin")
+          await mockAuthWithSession(await createAdminSession());
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "co_q",
+          }),
+        ).rejects.toMatchObject({ code });
+        expect(
+          await db
+            .select()
+            .from(schema.attendance)
+            .where(eq(schema.attendance.eventInstanceId, eventInstance.id)),
+        ).toEqual([]);
+      },
+    );
+
+    it("returns NOT_FOUND when the event no longer exists", async () => {
       const { eventInstance, user } = (await plannedSignupFixture())!;
       await db
-        .update(schema.eventInstances)
-        .set({ isActive: false })
+        .delete(schema.eventInstances)
         .where(eq(schema.eventInstances.id, eventInstance.id));
-      await mockAuthWithSession(await createAdminSession());
       await expect(
         createTestClient().attendance.createPlanned({
           eventInstanceId: eventInstance.id,
