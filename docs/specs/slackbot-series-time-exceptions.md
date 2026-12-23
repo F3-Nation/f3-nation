@@ -11,8 +11,10 @@ remain closed until reopened.
 
 ## 2. Context & links
 
-- App(s) affected: slackbot
-- Key code: `apps/slackbot/application/event_instance/`, calendar features
+- App(s) affected: slackbot, api
+- Key code: `apps/slackbot/application/event_instance/`, calendar features; for
+  Calendar Home, `_save_home_state` in `apps/slackbot/features/calendar/home.py`
+  and `setClosure` in `packages/api/src/router/event-instance.ts`
 
 ## 3. User stories
 
@@ -80,4 +82,9 @@ for editor access on the stored host using the bot key.
 - Calendar Home logs `slack.calendar.state_change_failed` for failed lookups
   and refused writes, `slack.calendar.state_change_unconfirmed` for an uncertain
   write, and `slack.calendar.state_check_failed` if the follow-up lookup fails.
-  These events include the workout ID, not the reason.
+  These events include the workout ID and API status when available (zero for
+  network failures), never the response body or closure reason.
+- If the workout is missing, inactive, has the wrong ID or belongs to another
+  region at save time, Home warns with `slack.calendar.state_change_refused`,
+  the requested workout and region IDs, whether the lookup found a workout
+  and its active flag when present.

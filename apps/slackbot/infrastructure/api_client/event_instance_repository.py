@@ -7,11 +7,13 @@ Endpoints used:
   GET    /v1/event-instance                 - list (filter by regionOrgId, aoOrgId, startDate)
   GET    /v1/event-instance/id/{id}         - single
   POST   /v1/event-instance                 - create or update (crupdate)
+  POST   /v1/event-instance/id/{id}/closure - close or reopen without sending the schedule
   DELETE /v1/event-instance/id/{id}         - hard delete
 
 Note: DELETE on event-instance is a HARD delete (unlike most other domains which soft-delete).
-Close and reopen are implemented via crupdate POST using the existing instance details plus the
-updated seriesException value.
+With a Home region, close and reopen use the closure endpoint to preserve concurrent schedule
+edits. Without one, they resend the instance details through crupdate. Before that write,
+reopen compares the workout and series times when both are available.
 """
 
 from __future__ import annotations

@@ -2696,12 +2696,19 @@ def home_state_write(monkeypatch):
     monkeypatch.setattr(home.constants, "ALL_USERS_ARE_ADMINS", False)
     monkeypatch.setattr(home, "get_admin_users", lambda *_a: [(SimpleNamespace(id=42),)])
     monkeypatch.setattr(home, "get_aoq_users", lambda *_a: [])
-    for name in ("DbManager", "build_home_form", "build_preblast_info", "_update_preblast_post", "send_error_response"):
+    for name in (
+        "log_error_event",
+        "DbManager",
+        "build_home_form",
+        "build_preblast_info",
+        "_update_preblast_post",
+        "send_error_response",
+    ):
         monkeypatch.setattr(home, name, MagicMock())
     return http
 
 
-def _submit_home_close(reason="Ice", region_id=1):
+def _submit_home_close(reason="Ice", region_id=1, *, logger=None):
     field = home.event_instance.EVENT_CLOSE_REASON
     body = {
         "type": "view_submission",
@@ -2715,7 +2722,7 @@ def _submit_home_close(reason="Ice", region_id=1):
         },
     }
     home.handle_event_instance_close(
-        body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=region_id, team_id="T_TEST")
+        body, MagicMock(), logger or MagicMock(), {}, SimpleNamespace(org_id=region_id, team_id="T_TEST")
     )
 
 
@@ -2734,9 +2741,13 @@ def test_home_state_write_close(home_state_write):
     assert home.build_home_form.call_args.kwargs["update_view_id"] == "V_HOME"
 
 
-def _reopen_home_event():
+def _reopen_home_event(*, logger=None):
     home.handle_home_event(
-        _home_event_body("Reopen Event"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1, team_id="T_TEST")
+        _home_event_body("Reopen Event"),
+        MagicMock(),
+        logger or MagicMock(),
+        {},
+        SimpleNamespace(org_id=1, team_id="T_TEST"),
     )
 
 
@@ -2757,7 +2768,9 @@ def test_home_state_write_reopen_clears_exception_without_rewriting_schedule(hom
 
 
 @pytest.mark.parametrize("submit", [_submit_home_close, _reopen_home_event])
-@pytest.mark.parametrize("denial", ["not_admin", "other_region", "inactive", "wrong_id", "missing", "read", "write"])
+@pytest.mark.parametrize(
+    "denial", ["not_admin", "other_region", "inactive", "wrong_id", "missing", "read", "bad_response", "write"]
+)
 def test_home_state_write_failure_leaves_home_unchanged(home_state_write, monkeypatch, submit, denial):
     if denial == "not_admin":
         monkeypatch.setattr(home, "get_admin_users", lambda *_a: [])
@@ -2771,12 +2784,35 @@ def test_home_state_write_failure_leaves_home_unchanged(home_state_write, monkey
         home_state_write.get.return_value["id"] = 8
     elif denial == "missing":
         home_state_write.get.return_value = None
+    elif denial == "bad_response":
+        home_state_write.get.return_value["startDate"] = "not-a-date"
     elif denial == "read":
         home_state_write.get.side_effect = F3ApiError(503, "Unavailable")
     else:
         home_state_write.get.return_value["seriesException"] = "closed" if submit is _reopen_home_event else None
         home_state_write.post.side_effect = F3ApiError(503, "Unavailable")
-    submit()
+    logger = MagicMock()
+    submit(logger=logger)
+    if denial in ("read", "bad_response", "write"):
+        event = "slack.calendar.state_change_unconfirmed" if denial == "write" else "slack.calendar.state_change_failed"
+        home.log_error_event.assert_called_once_with(
+            logger, event, ANY, event_instance_id=7, status=None if denial == "bad_response" else 503
+        )
+        message = home.send_error_response.call_args.kwargs["error"]
+        if denial == "bad_response":
+            assert "Contact your region admin" in message
+        elif denial == "read":
+            assert "Please try again" in message
+    else:
+        home.log_error_event.assert_not_called()
+    if denial in ("missing", "inactive", "other_region", "wrong_id"):
+        logger.warning.assert_called_once_with(
+            "slack.calendar.state_change_refused event_instance_id=%s region_id=%s found=%s active=%s",
+            7,
+            1,
+            denial != "missing",
+            None if denial == "missing" else denial != "inactive",
+        )
     if denial == "write":
         home_state_write.post.assert_called_once()
     else:
@@ -2808,9 +2844,16 @@ def test_home_state_write_unmapped_workspace_cannot_close(home_state_write, monk
 
 
 @pytest.mark.parametrize("submit", [_submit_home_close, _reopen_home_event])
-def test_home_state_write_refusal_does_not_read_back(home_state_write, submit):
-    home_state_write.post.side_effect = F3ApiError(409, "Conflict")
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 409])
+def test_home_state_write_refusal_does_not_read_back(home_state_write, submit, status):
+    home_state_write.post.side_effect = F3ApiError(status, "Refused")
     submit()
+    home.log_error_event.assert_called_once_with(
+        ANY, "slack.calendar.state_change_failed", ANY, event_instance_id=7, status=status
+    )
+    message = home.send_error_response.call_args.kwargs["error"]
+    assert ("Please try again" in message) == (status == 409)
+    assert ("Contact your region admin" in message) == (status != 409)
     home_state_write.get.assert_called_once()
     home_state_write.post.assert_called_once()
     home.send_error_response.assert_called_once()
@@ -2841,6 +2884,12 @@ def test_home_state_write_lost_reply_reads_back_without_retrying(home_state_writ
     submit()
     home_state_write.post.assert_called_once()
     assert home_state_write.get.call_count == 2
+    expected_logs = [("slack.calendar.state_change_unconfirmed", 408 if outcome == "timeout" else 0)]
+    if outcome == "unavailable":
+        expected_logs.append(("slack.calendar.state_check_failed", 503))
+    assert [(c.args[1], c.kwargs) for c in home.log_error_event.call_args_list] == [
+        (event, {"event_instance_id": 7, "status": status}) for event, status in expected_logs
+    ]
     if outcome in ("saved", "timeout"):
         home.send_error_response.assert_not_called()
         home.build_home_form.assert_called_once()
