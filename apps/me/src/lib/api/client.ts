@@ -207,10 +207,14 @@ export async function getRegions() {
 /**
  * The authenticated user's year in review: what he did in `year`, from
  * recorded attendance.
+ * @param through Tell the year as it stood at the end of this date
+ *   (`YYYY-MM-DD`, in that year) instead of as it stands today
  */
-export async function getMyBreakdown(year: number) {
+export async function getMyBreakdown(year: number, through?: string) {
   const client = await getApiClient();
-  const result = await client.me.breakdown({ year });
+  const result = await client.me.breakdown(
+    through === undefined ? { year } : { year, through },
+  );
   return result.breakdown;
 }
 

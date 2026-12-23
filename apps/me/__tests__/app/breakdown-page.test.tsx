@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
 import type * as ClientModule from "@/lib/api/client";
-import { breakdownFixture } from "../lib/breakdown/fixture";
+import { yearFixture } from "../lib/breakdown/year-fixture";
 
 const { getMyBreakdown, redirect, notFound, requireAuth, logError, logWarn } =
   vi.hoisted(() => ({
@@ -29,7 +29,14 @@ vi.mock("@/env", () => ({
   env: { F3_API_BASE_URL: "https://api.test/v1" },
 }));
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
-vi.mock("next/navigation", () => ({ redirect, notFound }));
+vi.mock("next/navigation", () => ({
+  redirect,
+  notFound,
+  useRouter: () => ({ push: vi.fn() }),
+}));
+vi.mock("next/font/google", () => ({
+  Barlow_Condensed: () => ({ variable: "font-bb-display" }),
+}));
 vi.mock("next/image", () => ({
   default: (props: { alt: string }) => <span>{props.alt}</span>,
 }));
@@ -55,7 +62,9 @@ describe("BreakdownPage", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
     requireAuth.mockResolvedValue({ userId: 42 });
-    getMyBreakdown.mockResolvedValue(breakdownFixture());
+    getMyBreakdown.mockImplementation((year: number) =>
+      Promise.resolve(yearFixture({ year })),
+    );
   });
 
   afterEach(() => {
@@ -70,6 +79,55 @@ describe("BreakdownPage", () => {
     expect(
       screen.getByRole("region", { name: "2025 Beatdown Breakdown" }),
     ).toBeDefined();
+    expect(screen.getByRole("button", { name: "Let's roll" })).toBeDefined();
+  });
+
+  it("fetches last year too, for the comparison", async () => {
+    await renderPage("2025");
+
+    expect(getMyBreakdown.mock.calls).toEqual([[2025], [2024, undefined]]);
+  });
+
+  it("asks for last year as it stood on the same day while this one runs", async () => {
+    getMyBreakdown.mockImplementation((year: number, through?: string) =>
+      Promise.resolve(
+        yearFixture({ year, throughDate: through ?? "2026-06-15" }),
+      ),
+    );
+
+    await renderPage("2026");
+
+    expect(getMyBreakdown.mock.calls).toEqual([[2026], [2025, "2025-06-15"]]);
+  });
+
+  it("does not ask for last year when there was none", async () => {
+    getMyBreakdown.mockResolvedValue(yearFixture({ postsBefore: 0 }));
+    await renderPage("2025");
+    expect(getMyBreakdown.mock.calls).toEqual([[2025]]);
+
+    // nor for a year before the first the API will answer for
+    getMyBreakdown.mockClear();
+    getMyBreakdown.mockResolvedValue(yearFixture({ year: 2011 }));
+    await renderPage("2011");
+    expect(getMyBreakdown.mock.calls).toEqual([[2011]]);
+  });
+
+  it("tells the story without last year when that cannot be had", async () => {
+    const err = new TypeError("fetch failed");
+    getMyBreakdown
+      .mockResolvedValueOnce(yearFixture())
+      .mockRejectedValueOnce(err);
+
+    render(await renderPage("2025"));
+
+    expect(
+      screen.getByRole("region", { name: "2025 Beatdown Breakdown" }),
+    ).toBeDefined();
+    expect(logWarn).toHaveBeenCalledWith(
+      "me.breakdown.previous_year_failed",
+      expect.objectContaining({ sessionUserId: 42, year: 2025, err }),
+    );
+    expect(logError).not.toHaveBeenCalled();
   });
 
   it.each(["2099", "2010", "nope", "profile.php"])(
@@ -91,8 +149,9 @@ describe("BreakdownPage", () => {
   });
 
   it("says so when the year has no posts, and points at last year", async () => {
-    const empty = breakdownFixture();
+    const empty = yearFixture({ postsBefore: 310 });
     empty.totals.posts = 0;
+    empty.lifetime.postsThroughYear = 310;
     getMyBreakdown.mockResolvedValue(empty);
 
     render(await renderPage());
@@ -118,7 +177,7 @@ describe("BreakdownPage", () => {
   });
 
   it("offers no earlier year to a man with nothing on record", async () => {
-    const empty = breakdownFixture({ previousYear: { posts: 0 } });
+    const empty = yearFixture({ postsBefore: 0 });
     empty.totals.posts = 0;
     empty.lifetime.postsThroughYear = 0;
     getMyBreakdown.mockResolvedValue(empty);

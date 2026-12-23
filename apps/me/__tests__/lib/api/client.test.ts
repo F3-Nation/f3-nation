@@ -220,6 +220,18 @@ describe("API client (oRPC)", () => {
     expect(mockMe.breakdown).toHaveBeenCalledWith({ year: 2025 });
   });
 
+  it("getMyBreakdown passes on a date to tell the year through", async () => {
+    mockMe.breakdown.mockResolvedValue({ breakdown: { year: 2024 } });
+
+    const { getMyBreakdown } = await import("@/lib/api/client");
+    await getMyBreakdown(2024, "2024-06-15");
+
+    expect(mockMe.breakdown).toHaveBeenCalledWith({
+      year: 2024,
+      through: "2024-06-15",
+    });
+  });
+
   it("throws when the access token cookie is missing", async () => {
     mockCookieStore.get.mockReturnValue(undefined);
 

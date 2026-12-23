@@ -1,242 +1,349 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import { BreakdownStory } from "@/components/breakdown/breakdown-story";
-import { breakdownFixture } from "../lib/breakdown/fixture";
+import type { SceneProps } from "@/components/breakdown/scene";
+import { yearFixture } from "../lib/breakdown/year-fixture";
 
+const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+
+vi.mock("next/font/google", () => ({
+  Barlow_Condensed: () => ({ variable: "font-bb-display" }),
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 vi.mock("next/link", () => ({
   default: ({
     href,
     children,
+    ...rest
   }: {
     href: string;
     children: React.ReactNode;
-  }) => <a href={href}>{children}</a>,
+  }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
 }));
 
+// Three stand-in scenes: the real ones are tested on their own
+vi.mock("@/components/breakdown/scenes", () => {
+  const One = ({ data }: SceneProps) => (
+    <section>
+      <h2>{`One: ${data.totals.posts} posts`}</h2>
+      <p>
+        {data.versus ? `against ${data.versus.previousYear}` : "no last year"}
+      </p>
+    </section>
+  );
+  const Two = ({ advance, hold }: SceneProps) => (
+    <section>
+      <h2>Two</h2>
+      <button type="button" onClick={() => hold(true)}>
+        Hold
+      </button>
+      <button type="button" onClick={() => hold(false)}>
+        Let go
+      </button>
+      <button type="button" onClick={advance}>
+        Move on
+      </button>
+      <div data-bb-hold="">
+        <span>Draggable</span>
+      </div>
+      <input aria-label="Goal" />
+    </section>
+  );
+  const Three = () => (
+    <section>
+      <h2>Three</h2>
+    </section>
+  );
+  const scenes = [
+    { id: "count", label: "First", Scene: One },
+    { id: "ring", label: "Second", Scene: Two },
+    { id: "finale", label: "Third", Scene: Three },
+  ];
+  return { SCENES: scenes, scenesFor: () => scenes };
+});
+
+beforeEach(() => vi.clearAllMocks());
 afterEach(cleanup);
 
+const breakdown = yearFixture();
+const stage = () =>
+  screen.getByRole("region", { name: "2025 Beatdown Breakdown" });
 const heading = () => screen.getByRole("heading", { level: 2 }).textContent;
 const step = () =>
   Number(screen.getByRole("progressbar").getAttribute("aria-valuenow"));
 const press = (name: string) =>
   fireEvent.click(screen.getByRole("button", { name }));
+const key = (name: string, init: KeyboardEventInit = {}) =>
+  fireEvent.keyDown(document, { key: name, ...init });
 
-/** Press Next until the last scene. */
-function toTheEnd() {
-  while (screen.queryByRole("button", { name: "Next" })) press("Next");
+/** Tap the stage a share of the way across (it is 400 wide here). */
+function tap(across: number, target: Element = stage()) {
+  vi.spyOn(stage(), "getBoundingClientRect").mockReturnValue({
+    left: 0,
+    top: 0,
+    width: 400,
+    height: 800,
+    right: 400,
+    bottom: 800,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+  fireEvent.click(target, { clientX: across * 400, clientY: 400 });
+}
+
+function swipe(dx: number, dy = 0, target: Element = stage()) {
+  fireEvent.touchStart(target, { touches: [{ clientX: 200, clientY: 300 }] });
+  fireEvent.touchEnd(target, {
+    changedTouches: [{ clientX: 200 + dx, clientY: 300 + dy }],
+  });
+}
+
+function start() {
+  render(<BreakdownStory breakdown={breakdown} />);
+  press("Let's roll");
 }
 
 describe("BreakdownStory", () => {
-  it("opens on the post count, with last year for comparison", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
+  it("opens on a title page that names the man and the year", () => {
+    render(<BreakdownStory breakdown={breakdown} />);
 
-    expect(
-      screen.getByRole("region", { name: "2025 Beatdown Breakdown" }),
-    ).toBeDefined();
-    expect(heading()).toBe("You posted");
-    expect(screen.getByText("96")).toBeDefined();
-    expect(screen.getByText(/94 mornings/).textContent).toContain(
-      "16 more than 2024.",
+    expect(stage()).toBeDefined();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "2025BeatdownBreakdown",
     );
+    expect(screen.getByText("Sandbag")).toBeDefined();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: "Close" }).getAttribute("href"),
+    ).toBe("/profile");
+  });
+
+  it("does not move from the title page on a tap or a key", () => {
+    render(<BreakdownStory breakdown={breakdown} />);
+
+    tap(0.8);
+    key("ArrowRight");
+    swipe(-120);
+
+    expect(screen.getByRole("heading", { level: 1 })).toBeDefined();
+    expect(screen.queryByRole("heading", { level: 2 })).toBeNull();
+  });
+
+  it("starts the story at the first scene", () => {
+    start();
+
+    expect(heading()).toBe(`One: ${breakdown.totals.posts} posts`);
+    expect(screen.getByText("no last year")).toBeDefined();
     expect(step()).toBe(1);
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuemax")).toBe(
-      "9",
+    const bar = screen.getByRole("progressbar");
+    expect(bar.getAttribute("aria-valuemax")).toBe("3");
+    expect(bar.getAttribute("aria-valuetext")).toBe("First");
+    expect(screen.getByText("Tap to continue")).toBeDefined();
+    expect(screen.getByRole("button", { name: "Previous" })).toHaveProperty(
+      "disabled",
+      true,
     );
   });
 
-  it("says so when the year is not over", () => {
+  it("hands the scenes last year when it has it", () => {
     render(
-      <BreakdownStory breakdown={breakdownFixture({ complete: false })} />,
+      <BreakdownStory
+        breakdown={breakdown}
+        previous={yearFixture({ year: 2024, every: 5 })}
+        initialScene="count"
+      />,
     );
-    expect(screen.getByText("Your 2025, so far")).toBeDefined();
+
+    expect(screen.getByText("against 2024")).toBeDefined();
   });
 
-  it("walks every scene in order with Next, and back again", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
-    const seen = [heading()];
-    while (screen.queryByRole("button", { name: "Next" })) {
-      press("Next");
-      seen.push(heading());
-    }
-    expect(seen).toEqual([
-      "You posted",
-      "July was your month",
-      "Wednesdays are yours",
-      "Your longest run",
-      "7 AOs in 2 regions",
-      "Where you post most",
-      "You posted with 143 men",
-      "You led",
-      "Sandbag",
-    ]);
+  it("can open straight at a scene, past the title page", () => {
+    render(<BreakdownStory breakdown={breakdown} initialScene="finale" />);
 
-    press("Back");
-    expect(heading()).toBe("You led");
-    expect(step()).toBe(8);
+    expect(heading()).toBe("Three");
+    expect(step()).toBe(3);
   });
 
-  it("moves with the arrow keys and stops at either end", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
+  it("moves with the side buttons and stops at either end", () => {
+    start();
 
-    fireEvent.keyDown(window, { key: "ArrowLeft" });
-    expect(step()).toBe(1);
-    fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect(heading()).toBe("July was your month");
-    fireEvent.keyDown(window, { key: "ArrowRight", metaKey: true });
-    fireEvent.keyDown(window, { key: "Enter" });
-    expect(step()).toBe(2);
-    for (let i = 0; i < 20; i++) {
-      fireEvent.keyDown(window, { key: "ArrowRight" });
-    }
-    expect(step()).toBe(9);
-  });
-
-  it("moves on with a tap on the card, but not on one of its buttons", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
-
-    fireEvent.click(screen.getByText("96"));
-    expect(step()).toBe(2);
-    press("Back");
+    press("Next");
+    expect(heading()).toBe("Two");
+    expect(screen.queryByText("Tap to continue")).toBeNull();
+    press("Next");
+    expect(heading()).toBe("Three");
+    expect(screen.getByRole("button", { name: "Next" })).toHaveProperty(
+      "disabled",
+      true,
+    );
+    press("Previous");
+    press("Previous");
     expect(step()).toBe(1);
   });
 
-  it("reads the charts out as lists", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
+  it("moves with the arrow keys and the space bar", () => {
+    start();
+
+    key("ArrowRight");
+    expect(step()).toBe(2);
+    key(" ");
+    expect(step()).toBe(3);
+    key("ArrowRight");
+    expect(step()).toBe(3);
+    key("ArrowLeft");
+    expect(step()).toBe(2);
+    key("ArrowLeft");
+    key("ArrowLeft");
+    expect(step()).toBe(1);
+  });
+
+  it("leaves keys alone in a field, on a button, or with a modifier", () => {
+    start();
+    key("ArrowRight");
+
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Goal" }), {
+      key: "ArrowRight",
+    });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Hold" }), {
+      key: " ",
+    });
+    key("ArrowRight", { metaKey: true });
+    key("Escape", { ctrlKey: true });
+
+    expect(step()).toBe(2);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("leaves on Escape, from the title page too", () => {
+    render(<BreakdownStory breakdown={breakdown} />);
+    key("Escape");
+    expect(push).toHaveBeenCalledWith("/profile");
+
+    press("Let's roll");
+    key("Escape");
+    expect(push).toHaveBeenCalledTimes(2);
+  });
+
+  it("moves on with a tap on the right and back with one on the left edge", () => {
+    start();
+
+    tap(0.6);
+    expect(step()).toBe(2);
+    tap(0.1);
+    expect(step()).toBe(1);
+    tap(0.1);
+    expect(step()).toBe(1);
+  });
+
+  it("leaves a tap on a button, a field or a held part to the scene", () => {
+    start();
     press("Next");
-    expect(screen.getByText("July: 12")).toBeDefined();
-    expect(screen.getByText("12 posts in July.")).toBeDefined();
+
+    tap(0.8, screen.getByRole("button", { name: "Let go" }));
+    tap(0.8, screen.getByRole("textbox", { name: "Goal" }));
+    tap(0.8, screen.getByText("Draggable"));
+
+    expect(step()).toBe(2);
+  });
+
+  it("moves with a swipe, but not a short or a mostly vertical one", () => {
+    start();
+
+    swipe(-30);
+    swipe(-60, 200);
+    expect(step()).toBe(1);
+
+    swipe(-120);
+    expect(step()).toBe(2);
+    // the click a browser sends after a swipe is not a second step
+    fireEvent.click(stage(), { clientX: 300, clientY: 400 });
+    expect(step()).toBe(2);
+
+    swipe(-120, 0, screen.getByText("Draggable"));
+    expect(step()).toBe(2);
+
+    swipe(120);
+    expect(step()).toBe(1);
+  });
+
+  it("lets a scene move the story on itself", () => {
+    start();
     press("Next");
-    expect(screen.getByText("Wednesday: 30")).toBeDefined();
-    expect(screen.getByText("Sunday: 0")).toBeDefined();
+
+    press("Move on");
+
+    expect(heading()).toBe("Three");
   });
 
-  it("lists the top five places and counts the rest", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
-    for (let i = 0; i < 4; i++) press("Next");
+  it("stays put while a scene holds it, except to go back", () => {
+    start();
+    press("Next");
+    press("Hold");
 
-    expect(screen.getAllByRole("listitem")).toHaveLength(5);
-    expect(screen.getByText("The Depot")).toBeDefined();
-    expect(screen.getByText("An AO")).toBeDefined();
-    expect(screen.queryByText("Foundry")).toBeNull();
-    expect(screen.getByText("and 2 more")).toBeDefined();
-  });
-
-  it("names the home AO and its share of the year", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
-    for (let i = 0; i < 5; i++) press("Next");
-
-    expect(screen.getByText("The Depot")).toBeDefined();
-    expect(screen.getByText("Riverside")).toBeDefined();
-    expect(
-      screen.getByText("43 posts there: 45% of your year. You led 6 times."),
-    ).toBeDefined();
-  });
-
-  it("shows the crew by name, with a stand-in for a man without one", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
-    for (let i = 0; i < 6; i++) press("Next");
-
-    expect(screen.getByText("Hammer")).toBeDefined();
-    expect(screen.getByText("51 times")).toBeDefined();
-    expect(screen.getByText("A PAX")).toBeDefined();
-    expect(screen.getByText("1 time")).toBeDefined();
-  });
-
-  it("tells a first Q apart from another year of leading", () => {
-    const first = breakdownFixture({
-      leading: {
-        count: 1,
-        firstEverDate: "2025-05-06",
-        firstThisYear: true,
-        biggestPaxCount: null,
-      },
-    });
-    first.totals.qs = 1;
-    first.totals.coQs = 0;
-    render(<BreakdownStory breakdown={first} />);
-    for (let i = 0; i < 7; i++) press("Next");
-
-    expect(heading()).toBe("You led");
-    expect(screen.getByText("time")).toBeDefined();
-    expect(screen.getByText(/Your first Q was May 6, 2025\./)).toBeDefined();
-    cleanup();
-
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
-    for (let i = 0; i < 7; i++) press("Next");
-    expect(
-      screen.getByText("10 Qs and 2 co-Qs. Your biggest crowd: 31 PAX."),
-    ).toBeDefined();
-  });
-
-  it("ends on the year's numbers, a way back to last year and a restart", () => {
-    render(<BreakdownStory breakdown={breakdownFixture()} />);
-    toTheEnd();
-
-    expect(screen.getByText("PAX beside you")).toBeDefined();
-    expect(
-      screen.getByText(
-        "310 posts all-time, 5 years in. Your first post on record: March 4, 2021 at The Depot.",
-      ),
-    ).toBeDefined();
-    expect(
-      screen.getByRole("link", { name: "See 2024" }).getAttribute("href"),
-    ).toBe("/2024");
-
-    press("Start over");
-    expect(heading()).toBe("You posted");
-  });
-
-  it("welcomes a first-year man and offers no earlier year", () => {
-    const rookie = breakdownFixture({
-      previousYear: { posts: 0 },
-      lifetime: {
-        postsThroughYear: 96,
-        firstPostDate: "2025-02-03",
-        firstPostAoName: null,
-        yearsIn: 1,
-        isFirstYear: true,
-      },
-    });
-    render(<BreakdownStory breakdown={rookie} />);
-    toTheEnd();
-
-    expect(
-      screen.getByText(
-        "Your first year on record. Welcome. Your first post on record: February 3, 2025.",
-      ),
-    ).toBeDefined();
-    expect(screen.queryByRole("link", { name: /See/ })).toBeNull();
-  });
-
-  it("skips the scenes a thin year has nothing for", () => {
-    const thin = breakdownFixture({
-      streak: { longestWeeks: 1, bestWeekPosts: 1 },
-      home: null,
-      crew: [],
-      leading: {
-        count: 0,
-        firstEverDate: null,
-        firstThisYear: false,
-        biggestPaxCount: null,
-      },
-    });
-    thin.places = thin.places.slice(0, 1);
-    thin.totals.posts = 1;
-    thin.totals.daysPosted = 1;
-    render(<BreakdownStory breakdown={thin} />);
-
-    expect(screen.getByText("time")).toBeDefined();
-    expect(screen.getByText(/1 morning you/)).toBeDefined();
-    expect(screen.getByRole("progressbar").getAttribute("aria-valuemax")).toBe(
-      "4",
+    expect(screen.getByRole("button", { name: "Next" })).toHaveProperty(
+      "disabled",
+      true,
     );
+    key("ArrowRight");
+    tap(0.8);
+    swipe(-120);
+    expect(step()).toBe(2);
+
+    press("Let go");
+    key("ArrowRight");
+    expect(step()).toBe(3);
   });
 
-  it("renders nothing for a year without posts", () => {
-    const empty = breakdownFixture();
-    empty.totals.posts = 0;
-    const { container } = render(<BreakdownStory breakdown={empty} />);
-    expect(container.innerHTML).toBe("");
+  it("forgets a hold once the story has moved off the scene", () => {
+    start();
+    press("Next");
+    press("Hold");
+
+    key("ArrowLeft");
+    expect(step()).toBe(1);
+    key("ArrowRight");
+    key("ArrowRight");
+
+    expect(step()).toBe(3);
+  });
+
+  it("measures the stage for the scenes, and again when it changes size", () => {
+    let resized: (() => void) | undefined;
+    const disconnect = vi.fn();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          resized = callback;
+        }
+        observe() {
+          return undefined;
+        }
+        disconnect = disconnect;
+      },
+    );
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ width: 400, height: 800 } as DOMRect);
+
+    const { unmount } = render(<BreakdownStory breakdown={breakdown} />);
+    expect(stage().style.getPropertyValue("--bb-u")).toBe("4px");
+    expect(stage().style.getPropertyValue("--bb-v")).toBe("8px");
+
+    rect.mockReturnValue({ width: 300, height: 600 } as DOMRect);
+    resized?.();
+    expect(stage().style.getPropertyValue("--bb-u")).toBe("3px");
+
+    unmount();
+    expect(disconnect).toHaveBeenCalled();
+    rect.mockRestore();
+    vi.unstubAllGlobals();
   });
 });

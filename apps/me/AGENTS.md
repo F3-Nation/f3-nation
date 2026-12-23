@@ -41,7 +41,8 @@ src/
 │   ├── region-select.tsx   — Searchable region dropdown
 │   ├── role-list.tsx       — Role badges with remove buttons
 │   ├── position-list.tsx   — Position badges with remove buttons
-│   ├── breakdown/          — The Breakdown story shell and its scenes (client)
+│   ├── breakdown/          — The Breakdown story: stage, shared motion helpers and
+│   │                         one folder per animated scene under scenes/ (client)
 │   ├── navbar.tsx          — Top navigation bar
 │   └── auth-card.tsx       — Sign-in card for landing page
 └── lib/
@@ -52,7 +53,9 @@ src/
     │   ├── server.ts       — getSessionUser(), requireAuth(), requireAccessToken()
     │   └── AuthProvider.tsx — Client-side auth context
     ├── api/client.ts       — Server-side F3 API client
-    ├── breakdown/story.ts  — Which Breakdown scenes apply, year parsing, wording
+    ├── breakdown/story.ts  — Breakdown year parsing and defaults
+    ├── breakdown/view.ts   — The API's year laid out for the Breakdown's scenes
+    ├── breakdown/trophies.ts — The trophies a year earns, and how near the rest are
     ├── gcs.ts              — Google Cloud Storage upload helper
     └── types.ts            — TypeScript interfaces
 ```

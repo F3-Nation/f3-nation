@@ -13,6 +13,7 @@ import type { Breakdown } from "@/lib/breakdown/story";
 import {
   BREAKDOWN_FIRST_YEAR,
   breakdownYearFromPath,
+  sameDayLastYear,
 } from "@/lib/breakdown/story";
 import { logError, logWarn } from "@/lib/logging";
 
@@ -64,7 +65,22 @@ export default async function BreakdownPage({ params }: PageProps) {
   if (breakdown.totals.posts === 0) {
     return <NothingOnRecord breakdown={breakdown} />;
   }
-  return <BreakdownStory breakdown={breakdown} />;
+
+  // Last year, for the comparison scene: all of it against a finished year,
+  // and as it stood on the same day against one still going. The story is
+  // told without it if it cannot be had: one scene is not worth an error page.
+  let previous: Breakdown | null = null;
+  if (breakdown.previousYear.posts > 0 && year > BREAKDOWN_FIRST_YEAR) {
+    try {
+      previous = await getMyBreakdown(
+        year - 1,
+        breakdown.complete ? undefined : sameDayLastYear(breakdown.throughDate),
+      );
+    } catch (err) {
+      logWarn("me.breakdown.previous_year_failed", { ...context, err });
+    }
+  }
+  return <BreakdownStory breakdown={breakdown} previous={previous} />;
 }
 
 /** A year with no posts recorded: say so plainly, and point somewhere. */
