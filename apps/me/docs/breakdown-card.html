@@ -124,7 +124,7 @@
       }
       .noyear .mark {
         font-size: 152px;
-        margin-top: 30px;
+        margin-top: 48px;
       }
       .noyear .mark .fire {
         color: transparent;
@@ -133,18 +133,6 @@
         -webkit-background-clip: text;
         background-clip: text;
         filter: drop-shadow(0 6px 34px rgba(255, 122, 61, 0.28));
-      }
-      .lede {
-        margin: 22px 0 0;
-        color: rgba(246, 242, 234, 0.82);
-        font-size: 27px;
-        font-weight: 500;
-        line-height: 1.35;
-        text-shadow: 0 1px 16px rgba(5, 7, 12, 0.7);
-      }
-      .noyear .lede {
-        margin-top: 30px;
-        font-size: 30px;
       }
       .foot {
         position: absolute;
@@ -182,7 +170,6 @@
       <div class="text">
         <p class="eyebrow">F3 Nation presents</p>
         <h1 class="mark" id="mark"></h1>
-        <p class="lede" id="lede"></p>
       </div>
       <div class="foot">
         <img src="../public/f3_logo.png" alt="" /><span id="addr"
@@ -195,13 +182,10 @@
       const mark = document.getElementById("mark");
       if (year) {
         mark.innerHTML = `<span class="year">${year}</span><span>Beatdown</span><span>Breakdown</span>`;
-        document.getElementById("lede").remove();
         document.getElementById("addr").textContent = `me.f3nation.com/${year}`;
       } else {
         document.getElementById("card").classList.add("noyear");
         mark.innerHTML = `<span>Beatdown</span><span class="fire">Breakdown</span>`;
-        document.getElementById("lede").textContent =
-          "Your year in the gloom, one scene at a time.";
       }
       // a fixed scatter of stars, thinning toward the horizon
       let seed = 20260101;
