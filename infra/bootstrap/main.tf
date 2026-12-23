@@ -230,7 +230,7 @@ resource "google_project_iam_member" "cloudsql_client" {
   }
 }
 
-# Drift runs read the grants above.
+# Drift runs read f3data's IAM policy to plan the cloudsql_client grants.
 resource "google_project_iam_member" "tofu_plan_database_project" {
   project = local.database_project
   role    = "roles/iam.securityReviewer"

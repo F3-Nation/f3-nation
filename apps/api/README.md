@@ -149,7 +149,7 @@ Everything in those two projects, from the service's env vars and secrets to IAM
 
   Until that release ships, the drift run reports the secret, since the release it plans at doesn't declare it.
 
-- **Rotating a secret:** the `gcloud secrets versions add` command alone. Each instance reads the latest version when it starts, so new instances get the new value at once and running ones keep the old one until they're replaced; the next `api@` release replaces them all.
+- **Rotating a secret:** the `gcloud secrets versions add` command alone. Each instance reads the latest version when it starts, so new instances get the new value at once and running ones keep the old one until they're replaced; the next `api@` release replaces them all. Once it has, disable the previous version, so a leaked copy of it can't be read back: `gcloud secrets versions disable <VERSION> --secret=<SECRET> --project=<project>`.
 - **Access for people:** the `gcp.managers.api@f3nation.com` group, whose members are managed in Google Workspace.
 
 ## Related Documentation

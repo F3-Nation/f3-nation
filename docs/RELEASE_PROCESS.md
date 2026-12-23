@@ -178,7 +178,8 @@ The [API's stacks](../apps/api/infra/) configure an HTTP liveness probe on
 [database recovery contract](specs/api-database-recovery.md) distinguishes the
 restart signal from `/health` dependency status. Roll the API back by shifting
 traffic to an earlier revision, which keeps that revision's image and probe
-configuration. A release applies its own commit's stack, so a release older
+configuration. First confirm that the revision's runtime account can still read
+every secret it mounts: a revision that can't starts no new instances. A release applies its own commit's stack, so a release older
 than the stacks can't be redeployed.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes

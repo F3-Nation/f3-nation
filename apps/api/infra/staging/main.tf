@@ -13,6 +13,11 @@ locals {
   # Google creates this account with the project. Its domain can't be
   # declared as a google_service_account, so it is listed, not managed.
   compute_email = "${local.project_number}-compute@developer.gserviceaccount.com"
+  # Revisions from before this stack run as the compute account. It keeps
+  # reading the secrets they mount, so traffic can shift back to one of them
+  # and its new instances still start. Remove it from secrets once no such
+  # revision may be needed.
+  pre_stack_reader = "serviceAccount:${local.compute_email}"
 
   # The APIs this stack keeps from those already enabled when it adopted the
   # project, which imports.tf imports. Importing an API that isn't enabled
@@ -105,20 +110,21 @@ module "app" {
   }
   extra_service_accounts = [local.compute_email]
 
-  # Secrets the service doesn't mount have no readers.
+  # Secret ID => who reads it besides the runtime account, which reads every
+  # secret env_secrets mounts.
   secrets = {
-    "API_KEY"                             = []
-    "AUTH_SECRET"                         = []
-    "DATABASE_URL"                        = []
-    "EMAIL_ADMIN_DESTINATIONS"            = []
-    "EMAIL_SERVER"                        = []
-    "GOOGLE_LOGO_BUCKET_CLIENT_EMAIL"     = []
-    "GOOGLE_LOGO_BUCKET_PRIVATE_KEY"      = []
+    "API_KEY"                             = [local.pre_stack_reader]
+    "AUTH_SECRET"                         = [local.pre_stack_reader]
+    "DATABASE_URL"                        = [local.pre_stack_reader]
+    "EMAIL_ADMIN_DESTINATIONS"            = [local.pre_stack_reader]
+    "EMAIL_SERVER"                        = [local.pre_stack_reader]
+    "GOOGLE_LOGO_BUCKET_CLIENT_EMAIL"     = [local.pre_stack_reader]
+    "GOOGLE_LOGO_BUCKET_PRIVATE_KEY"      = [local.pre_stack_reader]
     "NEXT_PUBLIC_GOOGLE_API_KEY"          = []
     "NOTIFY_WEBHOOK_URLS_COMMA_SEPARATED" = []
-    "STRAVA_CLIENT_SECRET"                = []
+    "STRAVA_CLIENT_SECRET"                = [local.pre_stack_reader]
     "SUPER_ADMIN_API_KEY"                 = []
-    "TEST_DATABASE_URL"                   = []
+    "TEST_DATABASE_URL"                   = [local.pre_stack_reader]
   }
 
   env = {
