@@ -49,3 +49,15 @@ it("offers the categories of the shared label map, in its order", () => {
     "first_f: Label A",
   ]);
 });
+
+it("keeps the F categories in order in the shared label map", async () => {
+  const { EVENT_CATEGORY_LABEL_MAP } = await vi.importActual<{
+    EVENT_CATEGORY_LABEL_MAP: Record<string, string>;
+  }>("@acme/shared/app/constants");
+
+  expect(Object.entries(EVENT_CATEGORY_LABEL_MAP)).toEqual([
+    ["first_f", "1st F"],
+    ["second_f", "2nd F"],
+    ["third_f", "3rd F"],
+  ]);
+});
