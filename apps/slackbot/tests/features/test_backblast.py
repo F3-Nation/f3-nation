@@ -861,6 +861,7 @@ def _post_scheduled_backblast(
     send="Send now",
     logger=None,
     saves=True,
+    attachments=None,
 ):
     """Submit a backblast for a scheduled event with one Slack PAX, and return the fields saved.
 
@@ -879,7 +880,7 @@ def _post_scheduled_backblast(
         actions.BACKBLAST_EDIT_CALLBACK_ID if edit else actions.BACKBLAST_CALLBACK_ID
     )
     submission_body["view"]["private_metadata"] = json.dumps(
-        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456"}
+        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456", **(attachments or {})}
     )
     values = submission_body["view"]["state"]["values"]
     for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
@@ -1029,6 +1030,29 @@ def test_scheduled_save_marks_submitted_custom_fields_including_clears(
 
     assert fields["meta"] == {"Notes": "Hills"}
     assert set(fields["formMetaKeys"]) == {"Notes", "Route", "exclude_from_pax_vault"}
+
+
+@pytest.mark.parametrize("upload", ["none", "failed", "saved"])
+def test_edit_writes_only_newly_uploaded_photos(submission_body, posting_context, region_record, upload):
+    if upload != "none":
+        submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+            actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+        }
+        posting_context.upload_files.return_value = (
+            (["new"], [], ["F_NEW"], []) if upload == "saved" else ([], [], [], [])
+        )
+
+    fields = _post_scheduled_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        edit=True,
+        attachments={"files": ["old"], "file_ids": ["F_OLD"]},
+    )
+
+    expected = {"files": ["new"], "file_ids": ["F_NEW"]} if upload == "saved" else {}
+    assert set(fields["formMetaKeys"]) == set(expected)
+    assert fields["meta"] == expected
 
 
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):

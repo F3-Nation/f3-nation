@@ -1199,7 +1199,7 @@ export const eventInstanceRouter = {
         locationId: dbIdSchema
           .nullish()
           .describe(
-            "The event's location. Omit to leave it unchanged; null clears it.",
+            "Omit to keep the location or send null to clear it. An existing event with `formMetaKeys` always keeps its location.",
           ),
         eventTypeId: dbIdSchema
           .optional()

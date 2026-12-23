@@ -588,45 +588,50 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
-    it("creates an unscheduled event with the Q's sign-up, its event type and attendance", async () => {
-      const s = await scheduledSetup();
-      await editorOf(s.region);
+    it.each([{}, { formMetaKeys: [] }])(
+      "creates an unscheduled event with its location, metadata, event type and attendance (%j)",
+      async (options) => {
+        const s = await scheduledSetup();
+        await editorOf(s.region);
 
-      const { eventInstanceId } =
-        await createTestClient().eventInstance.saveBackblast(
-          backblastInput(s, {
-            eventInstanceId: undefined,
-            locationId: s.location.id,
-            eventTypeId: s.newType.id,
-          }),
+        const { eventInstanceId } =
+          await createTestClient().eventInstance.saveBackblast(
+            backblastInput(s, {
+              ...options,
+              eventInstanceId: undefined,
+              locationId: s.location.id,
+              eventTypeId: s.newType.id,
+            }),
+          );
+        createdEventInstanceIds.push(eventInstanceId);
+
+        expect(eventInstanceId).not.toBe(s.event.id);
+        expect(await eventInstanceRow(eventInstanceId)).toMatchObject({
+          name: "Cold one",
+          meta: { "Custom Field": "value" },
+          orgId: s.ao.id,
+          locationId: s.location.id,
+          startDate: "2026-12-02",
+          startTime: null,
+          isActive: true,
+          highlight: false,
+          isPrivate: false,
+          backblastTs: 1764670000.123456,
+        });
+        expect(await eventTypeIdsOf(eventInstanceId)).toEqual([s.newType.id]);
+        expect(await attendanceOf(eventInstanceId)).toEqual(
+          [
+            { userId: s.q.id, attendanceType: "q", isPlanned: false },
+            { userId: s.coQ.id, attendanceType: "co_q", isPlanned: false },
+            { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
+            { userId: s.q.id, attendanceType: "q", isPlanned: true },
+          ].sort(
+            (a, b) =>
+              Number(a.isPlanned) - Number(b.isPlanned) || a.userId - b.userId,
+          ),
         );
-      createdEventInstanceIds.push(eventInstanceId);
-
-      expect(eventInstanceId).not.toBe(s.event.id);
-      expect(await eventInstanceRow(eventInstanceId)).toMatchObject({
-        name: "Cold one",
-        orgId: s.ao.id,
-        locationId: s.location.id,
-        startDate: "2026-12-02",
-        startTime: null,
-        isActive: true,
-        highlight: false,
-        isPrivate: false,
-        backblastTs: 1764670000.123456,
-      });
-      expect(await eventTypeIdsOf(eventInstanceId)).toEqual([s.newType.id]);
-      expect(await attendanceOf(eventInstanceId)).toEqual(
-        [
-          { userId: s.q.id, attendanceType: "q", isPlanned: false },
-          { userId: s.coQ.id, attendanceType: "co_q", isPlanned: false },
-          { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
-          { userId: s.q.id, attendanceType: "q", isPlanned: true },
-        ].sort(
-          (a, b) =>
-            Number(a.isPlanned) - Number(b.isPlanned) || a.userId - b.userId,
-        ),
-      );
-    });
+      },
+    );
 
     describe("refusals leave the event unchanged", () => {
       const expectUnchanged = async (

@@ -1085,6 +1085,9 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     else:
         destination_channel = safe_get(event_org.meta, "slack_channel_id")
 
+    # Saved photos can still render in Slack, but a text edit must not restore
+    # an attachment another editor replaced while the modal was open.
+    uploaded_photo = bool(files and file_list)
     if create_or_edit == "edit":
         message_channel = safe_get(metadata, "channel_id")
         message_ts = safe_get(metadata, "message_ts")
@@ -1211,7 +1214,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         weather_text = ""
     post_msg = post_header + weather_text + custom_text
 
-    if file_list:
+    if uploaded_photo or (not event_instance_id and file_list):
         custom_fields["files"] = file_list
         custom_fields["file_ids"] = file_ids
 
