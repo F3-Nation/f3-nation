@@ -59,6 +59,7 @@ from utilities.helper_functions import (
     current_date_cst,
     escape_mrkdwn,
     get_user,
+    listed_name,
     safe_convert,
     safe_get,
     update_local_region_records,
@@ -408,6 +409,21 @@ def _refusal(error: F3ApiError) -> tuple[str, str]:
 # =============================================================================
 # Views Class - Slack UI Construction
 # =============================================================================
+# Slack rejects a section whose text is over 3,000 characters; the "…and N more" notice stays inside the remainder.
+ACHIEVEMENT_LIST_LIMIT = 2900
+
+
+def _listed_achievements(lines: List[str]) -> str:
+    """Join escaped achievement lines up to the section limit, then say how many were left out."""
+    text = ""
+    for index, line in enumerate(lines):
+        candidate = f"{text}\n{line}" if text else line
+        if text and len(candidate) > ACHIEVEMENT_LIST_LIMIT:
+            return f"{text}\n_…and {len(lines) - index} more_"
+        text = candidate
+    return text
+
+
 class AchievementViews:
     """Class for building Slack modal views related to achievements."""
 
@@ -423,9 +439,9 @@ class AchievementViews:
             for a in achievements:
                 scope = "🌐 Global" if a.specific_org_id is None else "📍 Region"
                 mode = "Auto" if a.auto_award else "Manual"
-                description = f": _{escape_mrkdwn(a.description)}_" if a.description else ""
-                achievement_lines.append(f"• *{escape_mrkdwn(a.name)}* ({scope}, {mode}){description}")
-            achievement_list_text = "\n".join(achievement_lines)
+                description = f": _{listed_name(a.description)}_" if a.description else ""
+                achievement_lines.append(f"• *{listed_name(a.name)}* ({scope}, {mode}){description}")
+            achievement_list_text = _listed_achievements(achievement_lines)
         else:
             achievement_list_text = "_No achievements configured_"
 

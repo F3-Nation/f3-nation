@@ -527,6 +527,21 @@ def test_config_achievement_list_escapes_user_supplied_text():
     )
 
 
+def test_config_achievement_list_stays_within_the_section_limit():
+    achievements_list = [
+        SimpleNamespace(name="&" * 100, description="&" * 500, specific_org_id=REGION_ID, auto_award=False)
+        for _ in range(10)
+    ]
+
+    form = achievements.AchievementViews.build_config_modal(
+        SimpleNamespace(send_achievements=0, achievement_send_option=None, achievement_channel=None), achievements_list
+    )
+
+    text = _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST)
+    assert len(text) <= 3000
+    assert "…and" in text
+
+
 def test_manage_achievement_list_escapes_user_supplied_text():
     form = achievements.AchievementViews.build_manage_modal([SimpleNamespace(id=7, name="<!channel>", auto_award=True)])
 

@@ -223,16 +223,6 @@ def _post_one_workspace(
     return award_achievements.post_achievements(session, candidates, dry_run=dry_run)
 
 
-def _mrkdwn_texts(blocks):
-    texts = []
-    for block in blocks or []:
-        if block["type"] == "section":
-            texts.append(block["text"]["text"])
-        elif block["type"] == "context":
-            texts.extend(element["text"] for element in block["elements"])
-    return texts
-
-
 @pytest.mark.parametrize("send_option", ["post_individually", "post_summary", "send_in_dms_only"])
 def test_announcements_escape_achievement_text_and_keep_member_mentions(monkeypatch, send_option):
     client = MagicMock()
@@ -248,28 +238,32 @@ def test_announcements_escape_achievement_text_and_keep_member_mentions(monkeypa
 
     calls = client.chat_postMessage.call_args_list
     assert calls
-    texts = [call.kwargs["text"] for call in calls]
+    mentioned_members = set()
     for call in calls:
-        texts.extend(_mrkdwn_texts(call.kwargs.get("blocks")))
-    for text in texts:
-        assert "<!channel>" not in text
-        assert "<@U999>" not in text
+        fallback = call.kwargs["text"]
+        blocks = call.kwargs.get("blocks") or []
+        sections = [block["text"]["text"] for block in blocks if block["type"] == "section"]
+        contexts = [element["text"] for block in blocks if block["type"] == "context" for element in block["elements"]]
 
-    sections = [
-        block["text"]["text"]
-        for call in calls
-        for block in call.kwargs.get("blocks") or []
-        if block["type"] == "section"
-    ]
-    assert sections and all("&lt;!channel&gt; test" in text for text in sections)
-    assert any("&lt;@U999&gt; &amp; friends" in text for text in texts)
+        assert "&lt;!channel&gt; test" in fallback
+        assert "&lt;@U999&gt; &amp; friends" in fallback
+        assert sections and all("&lt;!channel&gt; test" in section for section in sections)
+        if send_option == "post_summary":
+            assert any("&lt;@U999&gt; &amp; friends" in section for section in sections)
+            assert not contexts
+        else:
+            assert contexts and all("&lt;@U999&gt; &amp; friends" in context for context in contexts)
+        for surface in [fallback, *sections, *contexts]:
+            assert "<!channel>" not in surface
+            assert "<@U999>" not in surface
+        for member in ("U_SYNTHETIC_1", "U_SYNTHETIC_2"):
+            if f"<@{member}>" in fallback:
+                mentioned_members.add(member)
 
-    mentions = " ".join(texts)
     if send_option == "send_in_dms_only":
-        assert "<@U_SYNTHETIC_1>" not in mentions
+        assert mentioned_members == set()
     else:
-        assert "<@U_SYNTHETIC_1>" in mentions
-        assert "<@U_SYNTHETIC_2>" in mentions
+        assert mentioned_members == {"U_SYNTHETIC_1", "U_SYNTHETIC_2"}
 
     alt_texts = [
         block["alt_text"] for call in calls for block in call.kwargs.get("blocks") or [] if block["type"] == "image"
