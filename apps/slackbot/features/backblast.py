@@ -881,6 +881,18 @@ def save_backblast(fields: dict) -> dict:
 
     Returns the API's `eventInstanceId` (created when `fields` has none) and the saved `meta`.
     """
+    if fields.get("eventInstanceId"):
+        fields = fields.copy()
+        fields.pop("locationId", None)
+        meta = fields["meta"]
+        # A form without regional custom inputs can carry a copy of the host region's
+        # metadata. Never treat that copy as edits to the host's fields.
+        keys = fields.get("formMetaKeys")
+        if keys is None:
+            keys = [META_EXCLUDE_FROM_PAX_VAULT, "backblast_fngs", "backblast_untaggable_pax"]
+            keys.extend(key for key in ("files", "file_ids") if key in meta)
+        fields["formMetaKeys"] = keys
+        fields["meta"] = {key: meta[key] for key in keys if key in meta}
     return get_f3_api_client().post(SAVE_BACKBLAST_PATH, json=fields, timeout_seconds=SAVE_TIMEOUT_SECONDS)
 
 
@@ -1286,6 +1298,18 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     }
     if event_instance_id:
         save_fields["eventInstanceId"] = event_instance_id
+        # The parser also returns empty values for controls missing from the submitted
+        # modal. Only a control actually present can signal an intentional clear.
+        submitted = {action for block in body["view"]["state"]["values"].values() for action in block}
+        keys = set(custom_fields)
+        if actions.BACKBLAST_OPTIONS in submitted:
+            keys.add(META_EXCLUDE_FROM_PAX_VAULT)
+        keys.update(
+            action.removeprefix(actions.CUSTOM_FIELD_PREFIX)
+            for action in submitted.intersection(backblast_data)
+            if action.startswith(actions.CUSTOM_FIELD_PREFIX)
+        )
+        save_fields["formMetaKeys"] = sorted(keys)
     if event_type:
         save_fields["eventTypeId"] = event_type
 

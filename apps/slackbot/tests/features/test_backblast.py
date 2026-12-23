@@ -1012,6 +1012,25 @@ def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, r
     assert "GLOOM MISERY INDEX: 🥶 8\n" in fields["backblast"]
 
 
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_scheduled_save_marks_submitted_custom_fields_including_clears(
+    submission_body, posting_context, region_record, send
+):
+    region_record.custom_fields = {
+        name: {"name": name, "type": "Text", "enabled": True} for name in ("Notes", "Route", "Not shown")
+    }
+    values = submission_body["view"]["state"]["values"]
+    for name, value in (("Notes", "Hills"), ("Route", None)):
+        action = actions.CUSTOM_FIELD_PREFIX + name
+        values[action] = {action: {"type": "plain_text_input", "value": value}}
+    values[actions.BACKBLAST_OPTIONS] = {actions.BACKBLAST_OPTIONS: {"type": "checkboxes", "selected_options": []}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    assert fields["meta"] == {"Notes": "Hills"}
+    assert set(fields["formMetaKeys"]) == {"Notes", "Route", "exclude_from_pax_vault"}
+
+
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
@@ -1283,6 +1302,48 @@ def test_a_failed_weather_call_posts_without_weather(monkeypatch):
         "slack.backblast.weather_capture_failed",
         extra={"json_fields": {"event_instance_id": 42, "status": 0, "cause": None}},
     )
+
+
+def test_regular_save_sends_only_the_selected_keys_even_when_empty(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+    for keys in ([], ["Notes", "Route"]):
+        backblast.save_backblast(
+            {"eventInstanceId": 42, "formMetaKeys": keys, "meta": {"Notes": "Hills", "unrelated": "old"}}
+        )
+        sent = api.post.call_args.kwargs["json"]
+        assert sent["formMetaKeys"] == keys
+        assert sent["meta"] == ({"Notes": "Hills"} if keys else {})
+
+
+def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+    fields = {
+        "eventInstanceId": 42,
+        "startDate": "2026-10-05",
+        "locationId": 7,
+        "meta": {
+            "Region notes": "stale",
+            "downrange_posts": [],
+            "backblast_fngs": "New PAX",
+            "files": ["photo"],
+            "file_ids": ["F1"],
+        },
+    }
+
+    backblast.save_backblast(fields)
+
+    sent = api.post.call_args.kwargs["json"]
+    assert "locationId" not in sent
+    assert set(sent["formMetaKeys"]) == {
+        "exclude_from_pax_vault",
+        "backblast_fngs",
+        "backblast_untaggable_pax",
+        "files",
+        "file_ids",
+    }
+    assert sent["meta"] == {"backblast_fngs": "New PAX", "files": ["photo"], "file_ids": ["F1"]}
 
 
 def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):

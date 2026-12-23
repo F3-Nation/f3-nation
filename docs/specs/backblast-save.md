@@ -29,11 +29,11 @@ rules.
 
 ### What a save writes
 
-- On the event instance: date, org, name, backblast text, its Slack blocks,
-  the posted message's timestamp (null until posted), PAX and FNG counts,
-  `meta`, and `is_active = true`. The location changes only when the save
-  sends one: a post or edit sends it, and "Save and send later" sends it only
-  for a new (unscheduled) event.
+- The save writes the org, name, backblast text, Slack blocks, posted message
+  timestamp (null until posted), PAX and FNG counts, and `is_active = true`.
+  For an existing event, Slack sends `formMetaKeys` so the save leaves the
+  date and location alone, even if the payload carries older values. Without
+  that list, the API writes the date and any explicitly supplied location.
 - The event type links are replaced by the one sent, unless the event already
   has that type and stays in its org: then all of its types are kept. With
   none sent they are left alone.
@@ -41,9 +41,13 @@ rules.
   one type, by precedence: the Q is `q`, Co-Qs are `co_q`, everyone else is
   `pax`, so someone listed both as PAX and as Co-Q is saved as Co-Q. Planned
   attendance (preblast sign-ups) is not touched.
-- `meta` is replaced by what the save sends, except `weather` and
-  `gloom_misery_index`, which the API sets: the stored reading is kept, and the
-  GMI is worked out from it and the PAX count.
+- For an existing event with `formMetaKeys`, the API starts with the metadata
+  on the locked event. It sets listed keys present in `meta` and clears listed
+  keys absent from it. An empty list preserves all unrelated metadata.
+  A form without regional custom inputs cannot overwrite those fields.
+  On creation or without the list, the save uses the supplied `meta` instead.
+  In all cases the API keeps the stored weather reading and computes
+  `gloom_misery_index` from it and the PAX count.
 - An unscheduled backblast also creates the event instance (no start time,
   public, not highlighted) and the Q's planned attendance as `q`.
 
@@ -81,6 +85,10 @@ rules.
 - **AC-6 — Weather keys:** GIVEN a save that sends `weather` or
   `gloom_misery_index` in `meta`, WHEN it is saved, THEN the stored values are
   the API's, not the caller's.
+- **AC-6a — Concurrent edits:** GIVEN an existing event changed after Slack
+  read it, WHEN a backblast save succeeds, THEN the newer date, location and
+  metadata outside the submitted form survive alongside the form edits and
+  attendance, including when the form comes from another region.
 - **AC-7 — Slack, unscheduled:** GIVEN an unscheduled backblast posted to a
   channel, WHEN it is posted, THEN the message has no Edit button, and WHEN it
   saves, THEN the message gets an Edit button that carries the new event's id.

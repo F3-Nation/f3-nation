@@ -328,6 +328,76 @@ describe("Event Instance backblast procedures", () => {
   });
 
   describe("saveBackblast", () => {
+    it("applies only form edits to the latest event and replaces actual attendance", async () => {
+      const s = await scheduledSetup();
+      const location = await createLocation(s.ao.id);
+      await addAttendance(s.event.id, s.pax.id, "q", false);
+      await editorOf(s.region);
+      const input = backblastInput(s, {
+        locationId: s.location.id,
+        meta: { Notes: "edited", admin: "stale", weather: null },
+        formMetaKeys: ["Notes", "exclude_from_pax_vault", "weather"],
+      });
+      await db
+        .update(schema.eventInstances)
+        .set({
+          startDate: "2026-12-08",
+          locationId: location.id,
+        })
+        .where(eq(schema.eventInstances.id, s.event.id));
+      afterAuthorization.run = async () => {
+        await db
+          .update(schema.eventInstances)
+          .set({
+            meta: {
+              admin: "latest",
+              weather: CAPTURED,
+              exclude_from_pax_vault: true,
+              downrange_posts: ["new"],
+            },
+          })
+          .where(eq(schema.eventInstances.id, s.event.id));
+      };
+
+      const result =
+        await createTestClient().eventInstance.saveBackblast(input);
+      const meta = {
+        Notes: "edited",
+        admin: "latest",
+        weather: CAPTURED,
+        gloom_misery_index: 16,
+        downrange_posts: ["new"],
+      };
+      expect(result.meta).toEqual(meta);
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        startDate: "2026-12-08",
+        locationId: location.id,
+        name: "Cold one",
+        meta,
+      });
+      expect(await attendanceOf(s.event.id)).toEqual([
+        { userId: s.q.id, attendanceType: "q", isPlanned: false },
+        { userId: s.coQ.id, attendanceType: "co_q", isPlanned: false },
+        { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
+      ]);
+    });
+
+    it("treats an empty form key list as no edits, even without stored metadata", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, {
+          formMetaKeys: [],
+          startDate: "2026-12-09",
+          locationId: null,
+        }),
+      );
+      const row = await eventInstanceRow(s.event.id);
+      expect(row.meta).toEqual({});
+      expect(row.startDate).toBe(s.event.startDate);
+      expect(row.locationId).toBe(s.location.id);
+    });
+
     it("saves the event, its event type and its attendance with each type", async () => {
       const s = await scheduledSetup();
       const newLocation = await createLocation(s.ao.id);
