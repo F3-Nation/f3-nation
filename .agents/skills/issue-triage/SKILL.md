@@ -190,8 +190,8 @@ and how badly:
   data is being lost, or a security hole is being exploited. Very rare.
 - **High** — a security weakness (data visible to the wrong people, secrets
   stored or logged in the clear), a core flow broken with no workaround
-  (sign-in, sign-out, saving data), or a cost or reliability risk in
-  production.
+  (sign-in, sign-out, saving data), a fault that blocks merges or releases with
+  no workaround, or a cost or reliability risk in production.
 - **Medium** — harm with a workaround or limited reach, such as flaky tests
   that knock pull requests out of the merge queue or an unused secret that
   should be revoked.
@@ -354,17 +354,21 @@ that already have one. Change nothing but Priority.
    in full before deciding it is an exception.
 4. Write the rest. If the user asked for the change outright, apply it without
    showing every row; otherwise propose it first. Put only the issues whose
-   Priority changes in the file, with the other value cells empty. Drop any
-   whose Convergence label changed, as [Convergence label](#convergence-label)
-   describes, and run `bash $S apply`. When no rows remain, skip `apply`, which
-   fails on an empty file, and go on to the next step.
+   Priority changes in the file, with the other value cells empty. Right before
+   writing, run `list` again. Drop any whose Priority no longer matches
+   `before.jsonl`, and any whose Convergence label changed, as
+   [Convergence label](#convergence-label) describes. Then run
+   `bash $S apply`. When no rows remain, skip `apply`, which fails on an empty
+   file, and go on to the next step.
 5. Run `list` again and compare it with `before.jsonl` and the intended values:
    every issue you wrote has the Priority you meant, and no Type, Effort, App
    or label changed. Separately, list the issues you dropped because of a
-   changed Convergence label, with their current label and Priority; they are
-   not failures. If `apply` failed partway, also list the issues with no `set`
-   line as not written, and retry them or ask the user whether to leave them.
-   Report how many issues changed and how many now sit at each Priority.
+   changed Priority or Convergence label, with their current label and
+   Priority; they are not failures. If `apply` failed partway, also list the
+   issues with no `set` line as not written, and ask the user whether to leave
+   them or retry them, repeating the check in step 4 before a retry. Report how
+   many issues changed and how many now sit at each Priority.
 6. Show the user only the exceptions: the current Priority, what the rule would
-   make it, your pick and why. Write those once the user answers, then
-   compare them with `before.jsonl` and the intended values too.
+   make it, your pick and why. Once the user answers, repeat the check in step 4
+   and write the ones that pass it. Then compare them with `before.jsonl` and
+   the intended values, and list any you dropped, as in step 5.
