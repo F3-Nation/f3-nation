@@ -145,6 +145,14 @@
       "scope": ["packages/ui/**"]
     },
     {
+      "path": "docs/specs/me-beatdown-breakdown.md",
+      "description": "Feature spec: a signed-in man's own year in review from actual attendance; what counts as a post, self-only access and what is shown of other men.",
+      "scope": [
+        "packages/api/src/router/me/**",
+        "packages/api/src/lib/breakdown*"
+      ]
+    },
+    {
       "path": "docs/specs/admin-position-org-level.md",
       "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
       "scope": ["apps/admin/**", "packages/api/**"]
