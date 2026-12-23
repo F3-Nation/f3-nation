@@ -2007,7 +2007,10 @@ describe("OrgTable", { timeout: 20_000 }, () => {
       await screen.findByText(/Couldn't find a linked AO; refresh to retry/);
       expect(screen.getByText(/0 positions · 1 role/)).toBeTruthy();
       expect(screen.queryByText(/Compass/)).toBeNull();
-      expect(window.location.search).toBe("?view=table&orgs=20&positions=5");
+      // An effect writes the URL, which can come after the text is on the page
+      await waitFor(() =>
+        expect(window.location.search).toBe("?view=table&orgs=20&positions=5"),
+      );
     });
 
     it("looks each linked AO up only once", async () => {
