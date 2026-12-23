@@ -18,7 +18,7 @@ flowchart TD
     M3 --> M4["M4: Countrywide Launch / V1 GA: Cutover Wizard, Downrange & Org Channels (Stage 3)"]
     M4 --> M5["M5: Ideal Future State (Stage 4 Post-GA Backlog: 5th Resources Tab, Q Planner, Full PAX Vault, Offline)"]
 
-    subgraph PRE_GATES ["Pre-Convergence Monorepo Gates (Label: convergence-pre-dependency)"]
+    subgraph PRE_GATES ["Pre-Convergence Monorepo Gates (Label: cvg 1.0)"]
         P1["Pre-Gate: apps/auth Cleanup & Better Auth Consolidation"]
         P2["Pre-Gate: packages/api Permission RBAC Rollout"]
         P3["Pre-Gate: apps/slackbot Shared-Table Migration to API"]
@@ -42,9 +42,9 @@ flowchart TD
     P3 --> M3
 ```
 
-### Pre-Convergence Monorepo Gates (`convergence-pre-dependency`)
+### Pre-Convergence Monorepo Gates (`cvg 1.0`)
 
-Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and are tracked via the `convergence-pre-dependency` label rather than blocking inside a separate Pre-M0 milestone:
+Existing repo prerequisites run in parallel with `M0` store/UX/ADR kickoff and are tracked via the `cvg 1.0` label, which marks everything the 1.0 release needs, rather than blocking inside a separate Pre-M0 milestone:
 
 | Gate                       | Monorepo Workstream                                                                                                                                                                               | Convergence Epics Gated                                                                             |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |

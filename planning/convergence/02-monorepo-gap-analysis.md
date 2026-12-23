@@ -4,9 +4,9 @@
 
 ---
 
-## Pre-Convergence Monorepo Gates (`convergence-pre-dependency`)
+## Pre-Convergence Monorepo Gates (`cvg 1.0`)
 
-Several in-flight monorepo initiatives sit directly on Convergence's critical path. Rather than holding all `M0` work behind a separate Pre-M0 milestone, these existing initiatives are tagged with `convergence-pre-dependency` and linked directly to the Convergence epics they gate:
+Several in-flight monorepo initiatives sit directly on Convergence's critical path. Rather than holding all `M0` work behind a separate Pre-M0 milestone, these existing initiatives are tagged with `cvg 1.0`, the label for everything the 1.0 release needs, and linked directly to the Convergence epics they gate:
 
 | Pre-Convergence Monorepo Initiative                                                                                                                                                                   | Why Convergence Needs It                                                                                                                                                                                 | Convergence Epics Gated                                                                       |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -56,7 +56,7 @@ Convergence is planned as a universal workspace at `apps/convergence` consuming 
 | **Register Convergence OAuth Client(s)**            | Register `f3-convergence-mobile` (public PKCE, custom URI scheme + universal link) and `f3-convergence-web` across **both Staging (`staging.auth`) and Production (`auth`)** and whitelist in `AUTH_TRUSTED_CLIENT_IDS` on `apps/api`.                       | `M0`             |
 | **Optional `clientSecret` in `@f3nation/sso`**      | [`AuthClientConfig` in `packages/sso/src/index.ts`](../../packages/sso/src/index.ts#L7-L12) currently requires `clientSecret: string`. Make `clientSecret` optional for public PKCE mobile/SPA clients (or implement shared token-exchange/PKCE helper).     | `M0`             |
 | **Serialized Refresh Mutex on Mobile**              | Because rotating refresh tokens revoke the entire family on concurrent replay, Convergence mobile/web auth storage must serialize refresh calls behind an in-flight promise mutex and persist tokens in `expo-secure-store` (native) / secure storage (web). | `M0`             |
-| **App-Native FNG Signup vs. Web OAuth Redirect UX** | Align with `apps/auth` cleanup (`convergence-pre-dependency`) on whether FNG registration uses the `apps/auth` hosted WebView (`ASWebAuthenticationSession` / Chrome Custom Tabs) or an API-assisted OTP flow bridged cleanly into Better Auth (`auth3`).    | `M0` / `M1`      |
+| **App-Native FNG Signup vs. Web OAuth Redirect UX** | Align with `apps/auth` cleanup (`cvg 1.0`) on whether FNG registration uses the `apps/auth` hosted WebView (`ASWebAuthenticationSession` / Chrome Custom Tabs) or an API-assisted OTP flow bridged cleanly into Better Auth (`auth3`).                       | `M0` / `M1`      |
 
 ---
 

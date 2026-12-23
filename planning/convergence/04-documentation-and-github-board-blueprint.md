@@ -95,7 +95,7 @@ When you are ready to convert [`03-milestones-and-epics.md`](03-milestones-and-e
 
 - **Status Columns:**
   1. `Backlog`
-  2. `Needs ADR / Spec` _(blocked on Phase 0 ADR, `convergence-pre-dependency`, or unapproved `docs/specs/` acceptance criteria)_
+  2. `Needs ADR / Spec` _(blocked on Phase 0 ADR, an open pre-Convergence gate, or unapproved `docs/specs/` acceptance criteria)_
   3. `Ready for Dev` _(ADR/Spec settled, wireframe linked, 3-bullet DoD complete)_
   4. `In Progress`
   5. `In Review`
@@ -106,13 +106,14 @@ When you are ready to convert [`03-milestones-and-epics.md`](03-milestones-and-e
   - `Owner Seam` (`Code Q`, `UX / UI`, `Platform Engineering`, `Backend / Realtime`, `Volunteer Dev`, `Advisory Group`, `PO / Ops`, `QA`)
   - `Start Date` & `Target Date` (date fields powering the native Roadmap timeline view)
   - `Sub-issues progress` (built-in rollup field displaying `completed / total` and `%` progress bars on every `Epic`)
-- **Pre-Convergence Gate Label:**
-  - Create and apply the **`convergence-pre-dependency`** label to existing monorepo prerequisite epics/issues (`apps/auth` cleanup, `packages/api` permission-based authorization rollout, `apps/slackbot` shared-table API migration) and pull those existing issues onto the Convergence Project v2 board (no duplicate tracking issues needed).
+- **Convergence Labels:**
+  - **`cvg 1.0`**: required for the 1.0 release (`M0`–`M4`). It covers the pre-Convergence gates and any other existing issue 1.0 depends on. Apply it to the existing monorepo prerequisite epics and their child issues (`apps/auth` cleanup, `packages/api` permission-based authorization rollout, `apps/slackbot` shared-table API migration) and pull those existing issues onto the Convergence Project v2 board (no duplicate tracking issues needed).
+  - **`cvg future`**: eventually needed for Convergence, but not for 1.0. An issue carries one of the two labels, never both.
 - **Recommended Saved Views:**
   1. **Executive Roadmap (Epics Only)** (Roadmap layout filtered strictly to `Type = Epic`, plotted on `Start Date` / `Target Date`, displaying `Sub-issues progress` bars, grouped by `Stage`, and color-coded by `Status` or `Priority`)
   2. **Active Milestone Kanban** (Board layout filtered to the current Milestone, grouped by `Status`)
   3. **Volunteer Pick-Up Queue** (`Status = Ready for Dev` AND `Owner Seam = Volunteer Dev` or label `good first issue`)
-  4. **Needs Decision / Pre-Dependencies** (`Status = Needs ADR / Spec` OR label `convergence-pre-dependency`)
+  4. **Needs Decision / Pre-Dependencies** (`Status = Needs ADR / Spec` OR label `cvg 1.0` with `Type = Epic`, which surfaces the gate epics without listing every 1.0 issue)
   5. **Platform & Backend Workstreams View** (`Owner Seam in [Platform Engineering, Backend / Realtime]` — isolates self-contained foundational and Commz deliverables)
 
 ### 5.2 Executive Visibility & Reporting Cadence (No Commercial Tools Required)
@@ -123,15 +124,15 @@ Staying natively on **GitHub Issues + GitHub Projects v2** avoids multi-tool log
 - **Insights & Burn-Up Charts:** Configure native GitHub Project **Insights** charts for _Burn-up over time_, _Items by Status per Milestone_, and _Priority distribution_, while observing three built-in platform guardrails:
   1. **Do not archive completed items:** GitHub Insights omits archived or deleted items from historical chart queries, which distorts burn-up curves; keep completed issues unarchived under `Done` (use view filters instead of archiving).
   2. **Keep sub-issues uniformly sized (2–6 hours):** Because native burn-up charts count items rather than weighted story points, splitting sub-issues into consistent 2–6 hour slices keeps completion velocity curves accurate.
-  3. **Track cross-epic order via `blocked by`:** GitHub's Roadmap layout does not draw visual dependency arrows between timeline bars, so record ordering constraints using native GitHub `blocked by` issue links alongside milestone grouping (including links to `convergence-pre-dependency` items).
+  3. **Track cross-epic order via `blocked by`:** GitHub's Roadmap layout does not draw visual dependency arrows between timeline bars, so record ordering constraints using native GitHub `blocked by` issue links alongside milestone grouping (including links to the pre-Convergence gate epics).
 - **Zero-Login Executive Digest Escape Hatch (Optional):** If non-technical SLT stakeholders want zero-login visibility during `M1`/`M2`, add a lightweight read-only GitHub GraphQL script (or GitHub Action) that exports Milestone `%` completion, Epic `Sub-issues progress`, open Phase 0 ADRs, and top blockers to a monthly summary doc or static web view—keeping GitHub Projects v2 as the authoritative database.
 
 ### 5.3 Legacy App Support & Triage Posture During Build
 
 Convergence V1 targets replacement of `apps/map`, `apps/me`, `apps/slackbot` (for cutover regions), and `SyncBot`, while **`The Codex` (`codex.f3nation.com`) and `PAX Vault` (`pax-vault.f3nation.com`) stay active as linked companion web apps during V1** until superseded in `M5`, and heavy org administration stays in `apps/admin` until `M5`. Issue triage across overlapping legacy apps adopts a **limited, maintenance-focused posture** during Convergence development:
 
-- **Prioritize:** Production bugs, security/privacy fixes, reliability incidents, and `convergence-pre-dependency` backend/API/auth cleanups that unblock Convergence.
-- **Defer or Redirect:** Net-new standalone UI enhancements or overlapping feature requests on apps slated for retirement should be deferred or captured as Convergence requirements (`V1` or `M5`) rather than built twice.
+- **Prioritize:** Production bugs, security/privacy fixes, reliability incidents, and `cvg 1.0` backend/API/auth cleanups that unblock Convergence.
+- **Defer or Redirect:** Net-new standalone UI enhancements or overlapping feature requests on apps slated for retirement should be deferred or captured as Convergence requirements (`cvg 1.0` for `V1`, `cvg future` for `M5`) rather than built twice.
 
 ### 5.4 Repo-Compliant Issue & Epic Creation Protocol
 
@@ -144,7 +145,7 @@ Convergence V1 targets replacement of `apps/map`, `apps/me`, `apps/slackbot` (fo
    bash .agents/skills/issue-triage/scripts/issue-fields.sh options
    ```
    _(If `Convergence` is not yet listed under `App`, add it at the org level or leave `App` unset until added per `issue-triage` rules rather than substituting a neighboring app.)_
-3. **Create GitHub Repository Milestones (`M0`–`M5`)** matching the exact milestone names and exit gates from [`03-milestones-and-epics.md`](03-milestones-and-epics.md), plus apply `convergence-pre-dependency` to existing prerequisite epics/issues.
+3. **Create GitHub Repository Milestones (`M0`–`M5`)** matching the exact milestone names and exit gates from [`03-milestones-and-epics.md`](03-milestones-and-epics.md), plus apply `cvg 1.0` or `cvg future` to the existing issues Convergence depends on.
 4. **Create Parent Epics & Link Child Sub-Issues:**
    - Open one issue per Epic with links to the matching `planning/convergence/wireframes/*.html` prototype and acceptance gates, ending the body with `_written by <model_name>_`.
    - Set its native GitHub Issue Type to `Epic` and attach child sub-issues using the REST sub-issues endpoint (`POST .../issues/<parent_number>/sub_issues` with the child issue's numeric `id`, not its issue number, per [`AGENTS.md`](../../AGENTS.md#filing-issues)).
