@@ -108,3 +108,7 @@ The PAX must be active but can be from any region, so a region can award a visit
   carries the error code, org id and achievement id.
 - `slackbot.achievement.announce_failed` (error): an award was saved but one of
   its announcements wasn't sent; carries the org id and achievement id.
+- `slackbot.achievement.notice_failed` (error): the message telling the person
+  who submitted about failed announcements or repeat awards wasn't sent. They
+  see no error, because the awards were saved. Carries the org id and
+  achievement id.

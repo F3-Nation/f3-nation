@@ -657,6 +657,17 @@ def test_a_failed_announcement_still_tells_the_submitter_who_already_had_it(awar
     assert "couldn't be sent" in notice and "<@U1>" in notice
 
 
+def test_a_failed_notice_to_the_submitter_does_not_look_like_a_failed_award(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+    award_bot.client.chat_postMessage.side_effect = [None, RuntimeError("synthetic")]
+
+    messages = award_bot.submit("post_summary")
+
+    assert [channel for channel, _ in messages] == ["C1", "UADMIN"]
+    assert "slackbot.achievement.notice_failed" in award_bot.logger.log.call_args.args[2]
+    award_bot.send_error.assert_not_called()
+
+
 def test_other_award_failures_go_to_the_shared_error_handler(award_bot):
     award_bot.award.side_effect = F3ApiError(500, "{}")
 

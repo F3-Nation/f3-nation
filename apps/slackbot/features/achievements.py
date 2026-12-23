@@ -240,7 +240,7 @@ class AchievementService:
 # =============================================================================
 ACHIEVEMENT_PATH = "/v1/achievement"
 UNLINKED_WORKSPACE = "This workspace isn't linked to a region, so it can't save or award achievements."
-# Longer than the client's default: an award that times out leaves its outcome unknown.
+# A timed-out award may have committed, so allow more time before declaring its outcome unknown.
 AWARD_TIMEOUT_SECONDS = 20.0
 NOT_REGION_ACHIEVEMENT = "This achievement isn't one of your region's achievements."
 
@@ -1306,4 +1306,13 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
             f"for that period: {holders}"
         )
     if notices:
-        client.chat_postMessage(channel=safe_get(body, "user", "id"), text="\n\n".join(notices))
+        try:
+            client.chat_postMessage(channel=safe_get(body, "user", "id"), text="\n\n".join(notices))
+        except Exception as error:
+            log_error_event(
+                logger,
+                "slackbot.achievement.notice_failed",
+                error,
+                org_id=region_record.org_id,
+                achievement_id=achievement_id,
+            )
