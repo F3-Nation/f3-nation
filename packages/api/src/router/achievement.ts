@@ -8,6 +8,7 @@ import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { Permission } from "@acme/shared/app/permissions";
 
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
+import { getAwardPeriod } from "../lib/achievement-period";
 import type { Context } from "../shared";
 import { permissionProcedure } from "../shared";
 
@@ -18,6 +19,7 @@ const NAME_MAX = 100;
 const DESCRIPTION_MAX = 500;
 const FILTER_IDS_MAX = 100;
 const FILTER_CLAUSES_MAX = 20;
+const AWARD_USERS_MAX = 500;
 
 const idSchema = z.number().int().min(1).max(2147483647);
 const idListSchema = z.array(idSchema).max(FILTER_IDS_MAX);
@@ -383,6 +385,33 @@ const crupdateInputSchema = z.object({
   autoFilters: autoFiltersSchema.optional(),
 });
 
+/** Today's date (YYYY-MM-DD) in US Central time, which award dates use. */
+const todayCentral = () =>
+  new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Chicago",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+
+const awardOutputSchema = z.object({
+  achievementId: z.number().describe("The achievement that was awarded"),
+  awardYear: z.number().describe("Calendar year the awards count toward"),
+  awardPeriod: z
+    .number()
+    .describe(
+      "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly and lifetime, -1 with no cadence",
+    ),
+  awardedUserIds: z
+    .array(z.number())
+    .describe("Users this call gave the award to, in ascending order"),
+  alreadyAwardedUserIds: z
+    .array(z.number())
+    .describe(
+      "Users who already held the award for the period, left unchanged, in ascending order",
+    ),
+});
+
 export const achievementRouter = {
   byOrgId: permissionProcedure(Permission.EntitiesManage)
     .input(
@@ -610,6 +639,121 @@ export const achievementRouter = {
         });
       }
       return { achievement };
+    }),
+
+  award: permissionProcedure(Permission.EntitiesManage)
+    .input(
+      z.object({
+        id: z.coerce.number().int().min(1).max(2147483647),
+        orgId: idSchema.describe(
+          "Active region giving the award; a region's own achievement can be awarded only by that region",
+        ),
+        userIds: z
+          .array(idSchema)
+          .min(1)
+          .max(AWARD_USERS_MAX)
+          .describe("Users to award, from any region; repeats are ignored"),
+        earnedOn: z.iso
+          .date()
+          .describe(
+            "Date the achievement was earned (YYYY-MM-DD), which sets the period",
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/award",
+      tags: ["achievement"],
+      summary: "Award an achievement by hand",
+      description:
+        "Gives one achievement to a list of users for the period containing earnedOn, all or nothing. A user who already holds it for that period is reported in alreadyAwardedUserIds and doesn't fail the call. The award date stored is today in US Central time",
+    })
+    .output(awardOutputSchema)
+    .handler(async ({ context: ctx, input }) => {
+      const [org] = await ctx.db
+        .select({ id: schema.orgs.id })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, input.orgId));
+      if (!org) {
+        throw new ORPCError("NOT_FOUND", { message: "Organization not found" });
+      }
+      await ctx.assertPermissionsOnOrg(org.id);
+
+      // Sorted, so two calls naming the same users lock them in the same order.
+      const userIds = [...new Set(input.userIds)].sort((a, b) => a - b);
+
+      // The region, achievement and users stay locked until the awards are
+      // written, so none can be deactivated or deleted after its check.
+      return ctx.db.transaction(async (tx) => {
+        const [region] = await tx
+          .select({
+            orgType: schema.orgs.orgType,
+            isActive: schema.orgs.isActive,
+          })
+          .from(schema.orgs)
+          .where(eq(schema.orgs.id, org.id))
+          .for("share");
+        if (region?.orgType !== "region" || !region.isActive) {
+          throw badRequest("Only an active region can award an achievement");
+        }
+
+        const [achievement] = await tx
+          .select({
+            specificOrgId: schema.achievements.specificOrgId,
+            isActive: schema.achievements.isActive,
+            autoCadence: schema.achievements.autoCadence,
+          })
+          .from(schema.achievements)
+          .where(eq(schema.achievements.id, input.id))
+          .for("share");
+        if (!achievement) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "Achievement not found",
+          });
+        }
+        if (
+          !achievement.isActive ||
+          (achievement.specificOrgId !== null &&
+            achievement.specificOrgId !== org.id)
+        ) {
+          throw badRequest("This region can't award this achievement");
+        }
+
+        const found = await tx
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(inArray(schema.users.id, userIds))
+          .orderBy(asc(schema.users.id))
+          .for("key share");
+        if (found.length !== userIds.length) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "One or more users were not found",
+          });
+        }
+
+        const period = getAwardPeriod(achievement.autoCadence, input.earnedOn);
+        const dateAwarded = todayCentral();
+        const inserted = await tx
+          .insert(schema.achievementsXUsers)
+          .values(
+            userIds.map((userId) => ({
+              achievementId: input.id,
+              userId,
+              ...period,
+              dateAwarded,
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({ userId: schema.achievementsXUsers.userId });
+        const awarded = new Set(inserted.map((row) => row.userId));
+
+        return {
+          achievementId: input.id,
+          ...period,
+          awardedUserIds: userIds.filter((id) => awarded.has(id)),
+          alreadyAwardedUserIds: userIds.filter((id) => !awarded.has(id)),
+        };
+      });
     }),
 
   delete: permissionProcedure(Permission.EntitiesManage)

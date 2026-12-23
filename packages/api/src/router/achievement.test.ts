@@ -9,7 +9,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import type { InferInsertModel } from "@acme/db";
-import { eq, inArray, schema, sql } from "@acme/db";
+import { asc, eq, inArray, schema, sql } from "@acme/db";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -29,6 +29,7 @@ describe("Achievement Router", () => {
   const createdEventTypeIds: number[] = [];
   const createdEventTagIds: number[] = [];
   const createdOrgIds: number[] = [];
+  const createdUserIds: number[] = [];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -43,6 +44,14 @@ describe("Achievement Router", () => {
   afterAll(async () => {
     if (createdAchievementIds.length) {
       await db
+        .delete(schema.achievementsXUsers)
+        .where(
+          inArray(
+            schema.achievementsXUsers.achievementId,
+            createdAchievementIds,
+          ),
+        );
+      await db
         .delete(schema.achievements)
         .where(inArray(schema.achievements.id, createdAchievementIds));
     }
@@ -53,6 +62,7 @@ describe("Achievement Router", () => {
     }
     for (const id of createdEventTypeIds) await cleanup.eventType(id);
     for (const id of createdOrgIds.reverse()) await cleanup.org(id);
+    for (const id of createdUserIds) await cleanup.user(id);
   });
 
   const createOrg = async (
@@ -116,6 +126,38 @@ describe("Achievement Router", () => {
     createdAchievementIds.push(row.id);
     return row;
   };
+
+  const createUsers = async (count: number) => {
+    const rows = await db
+      .insert(schema.users)
+      .values(
+        Array.from({ length: count }, () => ({
+          email: `award-${uniqueId()}@example.com`,
+          f3Name: "Award Test",
+        })),
+      )
+      .returning({ id: schema.users.id });
+    const ids = rows.map((r) => r.id).sort((a, b) => a - b);
+    createdUserIds.push(...ids);
+    return ids;
+  };
+
+  /** Every award stored for the achievement, by user, year and period. */
+  const readAwards = (achievementId: number) =>
+    db
+      .select({
+        userId: schema.achievementsXUsers.userId,
+        awardYear: schema.achievementsXUsers.awardYear,
+        awardPeriod: schema.achievementsXUsers.awardPeriod,
+        dateAwarded: schema.achievementsXUsers.dateAwarded,
+      })
+      .from(schema.achievementsXUsers)
+      .where(eq(schema.achievementsXUsers.achievementId, achievementId))
+      .orderBy(
+        asc(schema.achievementsXUsers.userId),
+        asc(schema.achievementsXUsers.awardYear),
+        asc(schema.achievementsXUsers.awardPeriod),
+      );
 
   const readAchievement = async (id: number) => {
     const [row] = await db
@@ -1251,5 +1293,351 @@ describe("Achievement Router", () => {
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
       expect((await readAchievement(row.id))?.isActive).toBe(true);
     });
+  });
+
+  describe("award", () => {
+    it("stores one award per user for the period, dated today in Central time", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        autoCadence: "monthly",
+      });
+      const [first, second] = await createUsers(2);
+      await editorOf(region);
+
+      // 03:00 UTC on June 1 is still May 31 in Central time.
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-06-01T03:00:00Z"),
+      });
+      const result = await createTestClient()
+        .achievement.award({
+          id: row.id,
+          orgId: region.id,
+          userIds: [first!, second!],
+          earnedOn: "2026-04-15",
+        })
+        .finally(() => vi.useRealTimers());
+
+      expect(result).toEqual({
+        achievementId: row.id,
+        awardYear: 2026,
+        awardPeriod: 4,
+        awardedUserIds: [first, second],
+        alreadyAwardedUserIds: [],
+      });
+      const stored = {
+        awardYear: 2026,
+        awardPeriod: 4,
+        dateAwarded: "2026-05-31 00:00:00",
+      };
+      expect(await readAwards(row.id)).toEqual([
+        { userId: first, ...stored },
+        { userId: second, ...stored },
+      ]);
+    });
+
+    it.each([
+      ["weekly", "2025-12-29", 2025, 1],
+      ["weekly", "2027-01-01", 2027, 53],
+      ["quarterly", "2026-08-01", 2026, 3],
+      ["yearly", "2026-08-01", 2026, 1],
+      ["lifetime", "2026-08-01", 2026, 1],
+      [null, "2026-08-01", 2026, -1],
+    ] as const)(
+      "stores a %s award earned on %s as year %i, period %i",
+      async (autoCadence, earnedOn, awardYear, awardPeriod) => {
+        const region = await createOrg("region");
+        const row = await insertAchievement({
+          specificOrgId: region.id,
+          autoCadence,
+        });
+        const [userId] = await createUsers(1);
+        await editorOf(region);
+
+        await createTestClient().achievement.award({
+          id: row.id,
+          orgId: region.id,
+          userIds: [userId!],
+          earnedOn,
+        });
+
+        expect(await readAwards(row.id)).toMatchObject([
+          { userId, awardYear, awardPeriod },
+        ]);
+      },
+    );
+
+    it("reports users who already hold the award, leaves theirs unchanged and ignores repeats", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        autoCadence: "yearly",
+      });
+      const [holder, newcomer] = await createUsers(2);
+      await db.insert(schema.achievementsXUsers).values({
+        achievementId: row.id,
+        userId: holder!,
+        awardYear: 2026,
+        awardPeriod: 1,
+        dateAwarded: "2026-01-02 00:00:00",
+      });
+      await editorOf(region);
+
+      const result = await createTestClient().achievement.award({
+        id: row.id,
+        orgId: region.id,
+        userIds: [newcomer!, holder!, newcomer!],
+        earnedOn: "2026-08-01",
+      });
+
+      expect(result).toMatchObject({
+        awardedUserIds: [newcomer],
+        alreadyAwardedUserIds: [holder],
+      });
+      const awards = await readAwards(row.id);
+      expect(awards.map((a) => a.userId)).toEqual([holder, newcomer]);
+      expect(awards[0]?.dateAwarded).toBe("2026-01-02 00:00:00");
+    });
+
+    it("gives a user the same achievement again for another period", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        autoCadence: "monthly",
+      });
+      const [userId] = await createUsers(1);
+      await editorOf(region);
+      const award = (earnedOn: string) =>
+        createTestClient().achievement.award({
+          id: row.id,
+          orgId: region.id,
+          userIds: [userId!],
+          earnedOn,
+        });
+
+      await award("2026-04-01");
+      expect((await award("2026-05-01")).awardedUserIds).toEqual([userId]);
+
+      expect(await readAwards(row.id)).toMatchObject([
+        { awardPeriod: 4 },
+        { awardPeriod: 5 },
+      ]);
+    });
+
+    it("lets a region award a nation-wide achievement", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: null });
+      const [userId] = await createUsers(1);
+      await editorOf(region);
+
+      await createTestClient().achievement.award({
+        id: row.id,
+        orgId: region.id,
+        userIds: [userId!],
+        earnedOn: "2026-08-01",
+      });
+
+      expect(await readAwards(row.id)).toMatchObject([{ userId }]);
+    });
+
+    it("awards every user when two calls name them at the same time, each exactly once", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        autoCadence: "yearly",
+      });
+      const userIds = await createUsers(5);
+      await editorOf(region);
+      const award = (ids: number[]) =>
+        createTestClient().achievement.award({
+          id: row.id,
+          orgId: region.id,
+          userIds: ids,
+          earnedOn: "2026-08-01",
+        });
+
+      const [a, b] = await Promise.all([
+        award(userIds),
+        award([...userIds].reverse()),
+      ]);
+
+      expect(
+        [...a.awardedUserIds, ...b.awardedUserIds].sort((x, y) => x - y),
+      ).toEqual(userIds);
+      expect((await readAwards(row.id)).map((r) => r.userId)).toEqual(userIds);
+    });
+
+    /** Awards one user and expects a refusal with `code` and nothing stored. */
+    const expectRefused = async (
+      code: string,
+      input: { id: number; orgId: number; userIds?: number[] },
+    ) => {
+      const userIds = input.userIds ?? (await createUsers(1));
+      await expect(
+        createTestClient().achievement.award({
+          ...input,
+          userIds,
+          earnedOn: "2026-08-01",
+        }),
+      ).rejects.toMatchObject({ code });
+      expect(await readAwards(input.id)).toEqual([]);
+    };
+
+    it("refuses a caller without the permission on the awarding region", async () => {
+      const region = await createOrg("region");
+      const otherRegion = await createOrg("region");
+      const own = await insertAchievement({ specificOrgId: region.id });
+      const nationWide = await insertAchievement({ specificOrgId: null });
+
+      await editorOf(otherRegion);
+      await expectRefused("UNAUTHORIZED", { id: own.id, orgId: region.id });
+      await expectRefused("UNAUTHORIZED", {
+        id: nationWide.id,
+        orgId: region.id,
+      });
+      await mockAuthWithSession(createNoPermissionSession());
+      await expectRefused("UNAUTHORIZED", { id: own.id, orgId: region.id });
+    });
+
+    it("refuses another region's achievement", async () => {
+      const region = await createOrg("region");
+      const otherRegion = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: otherRegion.id });
+      await editorOf(region);
+
+      await expectRefused("BAD_REQUEST", { id: row.id, orgId: region.id });
+    });
+
+    it("refuses a deleted achievement", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({
+        specificOrgId: region.id,
+        isActive: false,
+      });
+      await editorOf(region);
+
+      await expectRefused("BAD_REQUEST", { id: row.id, orgId: region.id });
+    });
+
+    it.each([
+      ["an inactive region", "region", false],
+      ["an AO", "ao", true],
+    ] as const)(
+      "refuses %s as the awarding org",
+      async (_, orgType, isActive) => {
+        const org = await createOrg(orgType, { isActive });
+        const row = await insertAchievement({ specificOrgId: null });
+        await editorOf(org);
+
+        await expectRefused("BAD_REQUEST", { id: row.id, orgId: org.id });
+      },
+    );
+
+    it("returns NOT_FOUND for a missing achievement or org", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+      await mockAuthWithSession(await createAdminSession());
+
+      await expectRefused("NOT_FOUND", { id: 2147483000, orgId: region.id });
+      await expectRefused("NOT_FOUND", { id: row.id, orgId: 2147483000 });
+    });
+
+    it("awards nobody when one user doesn't exist", async () => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+      const [userId] = await createUsers(1);
+      await editorOf(region);
+
+      await expectRefused("NOT_FOUND", {
+        id: row.id,
+        orgId: region.id,
+        userIds: [userId!, 2147483000],
+      });
+    });
+
+    it.each([
+      ["no users", { userIds: [] }],
+      [
+        "over 500 users",
+        { userIds: Array.from({ length: 501 }, (_, i) => i + 1) },
+      ],
+      ["a date that isn't on the calendar", { earnedOn: "2026-02-30" }],
+    ])("rejects %s", async (_, override) => {
+      const region = await createOrg("region");
+      const row = await insertAchievement({ specificOrgId: region.id });
+      const userIds = await createUsers(1);
+      await editorOf(region);
+
+      await expect(
+        createTestClient().achievement.award({
+          id: row.id,
+          orgId: region.id,
+          userIds,
+          earnedOn: "2026-08-01",
+          ...override,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await readAwards(row.id)).toEqual([]);
+    });
+
+    it.each(["achievement", "region"] as const)(
+      "refuses when a deactivation of the %s commits while the award waits",
+      async (target) => {
+        const region = await createOrg("region");
+        const row = await insertAchievement({ specificOrgId: region.id });
+        const userIds = await createUsers(1);
+        await editorOf(region);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let locked!: () => void;
+        const held = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+
+        let blockerPid = 0;
+        const deactivating = db.transaction(async (tx) => {
+          if (target === "achievement") {
+            await tx
+              .update(schema.achievements)
+              .set({ isActive: false })
+              .where(eq(schema.achievements.id, row.id));
+          } else {
+            await tx
+              .update(schema.orgs)
+              .set({ isActive: false })
+              .where(eq(schema.orgs.id, region.id));
+          }
+          blockerPid = await backendPid(tx);
+          locked();
+          await gate;
+        });
+        try {
+          await Promise.race([held, deactivating]);
+          const outcome = createTestClient()
+            .achievement.award({
+              id: row.id,
+              orgId: region.id,
+              userIds,
+              earnedOn: "2026-08-01",
+            })
+            .then(
+              () => "awarded",
+              (error: unknown) => error,
+            );
+          await waitForLockWait(blockerPid);
+          release();
+          await deactivating;
+
+          expect(await outcome).toMatchObject({ code: "BAD_REQUEST" });
+          expect(await readAwards(row.id)).toEqual([]);
+        } finally {
+          release();
+          await deactivating.catch(() => undefined);
+        }
+      },
+    );
   });
 });

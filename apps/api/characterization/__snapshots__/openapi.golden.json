@@ -2724,6 +2724,120 @@
         ]
       }
     },
+    "/v1/achievement/id/{id}/award": {
+      "post": {
+        "description": "Gives one achievement to a list of users for the period containing earnedOn, all or nothing. A user who already holds it for that period is reported in alreadyAwardedUserIds and doesn't fail the call. The award date stored is today in US Central time\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.award",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "earnedOn": {
+                    "description": "Date the achievement was earned (YYYY-MM-DD), which sets the period",
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "orgId": {
+                    "description": "Active region giving the award; a region's own achievement can be awarded only by that region",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "userIds": {
+                    "description": "Users to award, from any region; repeats are ignored",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 500,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "orgId",
+                  "userIds",
+                  "earnedOn"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievementId": {
+                      "description": "The achievement that was awarded",
+                      "type": "number"
+                    },
+                    "alreadyAwardedUserIds": {
+                      "description": "Users who already held the award for the period, left unchanged, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "awardPeriod": {
+                      "description": "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly and lifetime, -1 with no cadence",
+                      "type": "number"
+                    },
+                    "awardYear": {
+                      "description": "Calendar year the awards count toward",
+                      "type": "number"
+                    },
+                    "awardedUserIds": {
+                      "description": "Users this call gave the award to, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievementId",
+                    "awardYear",
+                    "awardPeriod",
+                    "awardedUserIds",
+                    "alreadyAwardedUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Award an achievement by hand",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
     "/v1/achievement/org/{orgId}": {
       "get": {
         "description": "Active achievements of the org, plus nation-wide ones unless ignoreNationAchievements is true, ordered by name\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",

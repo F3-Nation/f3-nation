@@ -1,0 +1,104 @@
+# Awarding an achievement by hand
+
+> Human designer: Crash (Andy Pickler, @BigGillyStyle)
+
+## 1. Summary
+
+Someone in a region's Slack workspace can give an achievement to one or more
+PAX with `/tag-achievement`. They pick the achievement, the PAX and the date it
+was earned. The F3 API works out which week, month, quarter or year the award
+counts toward, saves an award for every PAX or for none, and says who already
+had it. The Slack app then announces the new awards.
+
+Achievements are not live: the screens open only for the regions listed in
+`ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS`.
+
+## 2. Context & links
+
+- Apps affected: `apps/api`, `apps/slackbot`
+- Key code:
+  - [`packages/api/src/router/achievement.ts`](../../packages/api/src/router/achievement.ts):
+    `achievement.award`
+  - [`packages/api/src/lib/achievement-period.ts`](../../packages/api/src/lib/achievement-period.ts):
+    the period rule
+  - [`apps/slackbot/features/achievements.py`](../../apps/slackbot/features/achievements.py):
+    `handle_tag_achievement`
+- Storage: one `achievements_x_users` row per award, keyed by achievement, user,
+  `award_year` and `award_period`. `date_awarded` is the day the award was
+  given, in US Central time, not the day it was earned.
+
+### Award periods
+
+The date earned and the achievement's cadence set the period:
+
+| Cadence   | `award_year`  | `award_period`  |
+| --------- | ------------- | --------------- |
+| Weekly    | calendar year | ISO week number |
+| Monthly   | calendar year | month, 1–12     |
+| Quarterly | calendar year | quarter, 1–4    |
+| Yearly    | calendar year | 1               |
+| Lifetime  | calendar year | 1               |
+| None      | calendar year | -1              |
+
+Two results of this table are easy to misread as errors in the data:
+
+- A weekly award around New Year keeps its calendar year even when its ISO week
+  belongs to the neighboring year. December 29, 2025 is 2025 week 1, the same
+  period as early January 2025.
+- A lifetime award given by hand is keyed to a calendar year, while the
+  automatic award job
+  ([`award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py))
+  stores lifetime as year -1, period -1. The two don't block each other.
+
+## 3. User stories
+
+- As a region leader, I want to award an achievement to several PAX at once, so
+  I don't repeat the form for each of them.
+- As a region leader, I want to know who already had the award, so I can tell
+  that apart from a failure.
+
+## 4. Acceptance criteria (testable, non-contradictory)
+
+- **AC-1** — GIVEN an active achievement the region can use WHEN it is awarded
+  to several PAX THEN each gets one award for the period in the table above.
+- **AC-2** — GIVEN one PAX already holds the award for that period WHEN it is
+  awarded to them and others THEN the others get it, the existing award is
+  unchanged, and only the new awards are announced.
+- **AC-3** — GIVEN at least one PAX already held the award WHEN the form is
+  submitted THEN the person who submitted it gets a direct message naming them.
+- **AC-4** — GIVEN one of the users doesn't exist WHEN the award is requested
+  THEN nobody is awarded.
+- **AC-5** — GIVEN the achievement is deleted or belongs to another region WHEN
+  the award is requested THEN it is refused, nobody is awarded or announced,
+  and the person sees the reason.
+- **AC-6** — GIVEN two people award the same achievement to the same PAX at the
+  same moment THEN each PAX gets it once, and only one of the two requests
+  reports it as new.
+
+## 5. Roles & authorization (RBAC)
+
+| Action                             | Allowed                                                                                   | Explicitly denied                                         |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| Call `achievement.award`           | Callers with the Manage entities permission on the awarding region                        | Callers with it only on another region; signed-in PAX     |
+| Award a region's own achievement   | That region                                                                               | Every other region                                        |
+| Award a nation-wide achievement    | Any active region                                                                         | Inactive regions and orgs that aren't regions             |
+| Submit `/tag-achievement` in Slack | Anyone in the workspace of a region in the alpha list; the bot calls the API with its key | Everyone in other workspaces; workspaces without a region |
+
+The PAX can be from any region, so a region can award a visitor.
+
+## 6. Out of scope / non-goals
+
+- Automatic awards, which the award job decides and stores.
+- Removing an award.
+
+## 7. Critical-path test cases
+
+- `packages/api/src/router/achievement.test.ts`: stored rows for each cadence,
+  repeat and simultaneous awards, and every refusal.
+- `apps/slackbot/tests/features/test_achievements.py`: what the form sends, who
+  is announced in each announcement mode, and what a refusal shows.
+
+## 8. Observability
+
+- `slackbot.achievement.award_refused` (warning): the API turned an award down;
+  carries the error code, org id and achievement id.

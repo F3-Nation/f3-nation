@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from features import achievements
 from infrastructure.api_client.exceptions import F3ApiError
 from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
+from utilities.slack import actions
 
 REGION_ID = 17
 
@@ -507,3 +508,146 @@ def test_deactivate_achievement_deletes_by_id(monkeypatch):
 
     assert achievements.deactivate_achievement(5) == {"achievementId": 5}
     api.delete.assert_called_once_with("/v1/achievement/id/5")
+
+
+@pytest.fixture
+def award_bot(monkeypatch):
+    """Drives the real tag handler with a raw payload; the API call and the reads are patched."""
+    award = MagicMock(return_value={"awardedUserIds": [101, 102], "alreadyAwardedUserIds": []})
+    send_error = MagicMock()
+    client = MagicMock()
+    logger = MagicMock()
+    users = {"U1": 101, "U2": 102}
+    stored = {
+        5: SimpleNamespace(id=5, name="Iron <PAX>", description="Synthetic", image_url="https://example.test/b.png"),
+    }
+    monkeypatch.setattr(achievements, "award_achievement", award)
+    monkeypatch.setattr(achievements, "send_error_response", send_error)
+    monkeypatch.setattr(achievements.AchievementService, "get_achievement", staticmethod(stored.get))
+    monkeypatch.setattr(
+        achievements,
+        "get_user",
+        lambda slack_id, *_: SimpleNamespace(slack_id=slack_id, user_id=users[slack_id]),
+    )
+
+    def submit(send_option="post_individually", org_id=REGION_ID, send=1):
+        body = {
+            "user": {"id": "UADMIN"},
+            "view": {
+                "blocks": [],
+                "state": {
+                    "values": {
+                        **_state(actions.ACHIEVEMENT_SELECT, _choice("5")),
+                        **_state(
+                            actions.ACHIEVEMENT_PAX, {"type": "multi_users_select", "selected_users": ["U1", "U2"]}
+                        ),
+                        **_state(actions.ACHIEVEMENT_DATE, {"type": "datepicker", "selected_date": "2026-04-15"}),
+                    }
+                },
+            },
+        }
+        region = SimpleNamespace(
+            org_id=org_id,
+            send_achievements=send,
+            achievement_channel="C1",
+            achievement_send_option=send_option,
+        )
+        achievements.handle_tag_achievement(body, client, logger, {}, region)
+        return [(call.kwargs["channel"], call.kwargs["text"]) for call in client.chat_postMessage.call_args_list]
+
+    return SimpleNamespace(award=award, send_error=send_error, client=client, logger=logger, submit=submit)
+
+
+def test_tagging_awards_every_pax_in_one_call_with_the_picked_date(award_bot):
+    award_bot.submit()
+
+    award_bot.award.assert_called_once_with(5, REGION_ID, [101, 102], "2026-04-15")
+
+
+@pytest.mark.parametrize(
+    "send_option,channels",
+    [("post_individually", ["C1", "C1"]), ("post_summary", ["C1"]), ("send_in_dms_only", ["U1", "U2"])],
+)
+def test_tagging_announces_every_new_award_and_sends_no_notice(award_bot, send_option, channels):
+    messages = award_bot.submit(send_option)
+
+    assert [channel for channel, _ in messages] == channels
+    assert all("Iron <PAX>" in text for _, text in messages)
+
+
+@pytest.mark.parametrize(
+    "send_option,announced_in", [("post_individually", "C1"), ("post_summary", "C1"), ("send_in_dms_only", "U2")]
+)
+def test_tagging_announces_only_new_awards_and_tells_the_submitter_who_already_had_it(
+    award_bot, send_option, announced_in
+):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+
+    (channel, announcement), (notice_channel, notice) = award_bot.submit(send_option)
+
+    assert channel == announced_in
+    assert "<@U1>" not in announcement
+    assert notice_channel == "UADMIN"
+    assert "<@U1>" in notice and "<@U2>" not in notice
+    assert "Iron &lt;PAX&gt;" in notice
+
+
+def test_tagging_announces_nothing_when_everyone_already_had_the_award(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [], "alreadyAwardedUserIds": [101, 102]}
+
+    messages = award_bot.submit("post_summary")
+
+    assert [channel for channel, _ in messages] == ["UADMIN"]
+
+
+def test_tagging_with_announcements_off_still_tells_the_submitter_who_already_had_it(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+
+    assert [channel for channel, _ in award_bot.submit(send=0)] == ["UADMIN"]
+
+
+def test_tagging_refuses_a_workspace_without_a_region(award_bot):
+    assert award_bot.submit(org_id=None) == []
+
+    award_bot.award.assert_not_called()
+    assert award_bot.send_error.call_args.args[2] == achievements.UNLINKED_WORKSPACE
+
+
+@pytest.mark.parametrize(
+    "detail,shown",
+    [
+        (
+            '{"code": "BAD_REQUEST", "message": "This region can\'t award this achievement"}',
+            "This region can't award this achievement",
+        ),
+        (
+            '{"code": "BAD_REQUEST", "message": "x", "data": {"issues": [{"path": ["userIds"], "code": "too_big"}]}}',
+            "The achievement couldn't be awarded. Reopen the form and try again.",
+        ),
+    ],
+)
+def test_a_refused_award_shows_a_reason_and_announces_nothing(award_bot, detail, shown):
+    award_bot.award.side_effect = F3ApiError(400, detail)
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == shown
+
+
+def test_other_award_failures_go_to_the_shared_error_handler(award_bot):
+    award_bot.award.side_effect = F3ApiError(500, "{}")
+
+    with pytest.raises(F3ApiError):
+        award_bot.submit()
+    award_bot.client.chat_postMessage.assert_not_called()
+
+
+def test_award_achievement_posts_to_the_award_endpoint_as_the_bot(monkeypatch):
+    api = MagicMock()
+    api.post.return_value = {"awardedUserIds": [101], "alreadyAwardedUserIds": []}
+    monkeypatch.setattr(achievements, "get_f3_api_client", lambda: api)
+
+    assert achievements.award_achievement(5, REGION_ID, [101], "2026-04-15") == api.post.return_value
+    api.post.assert_called_once_with(
+        "/v1/achievement/id/5/award",
+        json={"orgId": REGION_ID, "userIds": [101], "earnedOn": "2026-04-15"},
+    )
