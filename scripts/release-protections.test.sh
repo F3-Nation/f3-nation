@@ -413,6 +413,10 @@ jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 12, slug: "t
 mv "$tmp_dir/x.json" "$tmp_dir/state/env/api-production.json"
 jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 13, slug: "one"}}]' "$tmp_dir/state/env/auth-production.json" >"$tmp_dir/x.json"
 mv "$tmp_dir/x.json" "$tmp_dir/state/env/auth-production.json"
+jq '.protection_rules[0].reviewers = [{type: "User", reviewer: {id: 15, login: "solo"}}, {type: "Team", reviewer: {id: 13, slug: "one"}}]' "$tmp_dir/state/env/map-production.json" >"$tmp_dir/x.json"
+mv "$tmp_dir/x.json" "$tmp_dir/state/env/map-production.json"
+jq '.protection_rules[0].reviewers = [{type: "User", reviewer: {id: 11, login: "a"}}, {type: "Team", reviewer: {id: 13, slug: "one"}}]' "$tmp_dir/state/env/admin-production.json" >"$tmp_dir/x.json"
+mv "$tmp_dir/x.json" "$tmp_dir/state/env/admin-production.json"
 out="$(run)"
 code=$?
 assert_eq "check fails on an extra deployment policy" "1" "$code"
@@ -420,15 +424,30 @@ assert_contains "check names the extra policy" "DRIFT: me-production: deployment
 assert_contains "check warns about a single reviewer" "WARN: region-pages-production: only one person can approve" "$out"
 assert_not_contains "check counts a reviewer team's members" "WARN: api-production: only one" "$out"
 assert_contains "check warns about a reviewer team of one" "WARN: auth-production: only one person can approve" "$out"
+assert_contains "check counts a user who is also in the reviewer team once" "WARN: map-production: only one person can approve" "$out"
+assert_not_contains "check adds a team's members to the user reviewers" "WARN: admin-production: only one" "$out"
 
 # A reviewer team whose members can't be read stops the check.
 reset_state
-jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 14, slug: "gone"}}]' "$tmp_dir/state/env/api-production.json" >"$tmp_dir/x.json"
+run --apply >/dev/null
+jq '.protection_rules[0].reviewers = [{type: "User", reviewer: {id: 11, login: "a"}}, {type: "User", reviewer: {id: 17, login: "b"}}, {type: "Team", reviewer: {id: 14, slug: "gone"}}]' "$tmp_dir/state/env/api-production.json" >"$tmp_dir/x.json"
 mv "$tmp_dir/x.json" "$tmp_dir/state/env/api-production.json"
 out="$(run)"
 code=$?
 assert_eq "check fails when a reviewer team can't be read" "1" "$code"
 assert_contains "check names the team it couldn't read" "ERROR: api-production: couldn't read the members of reviewer team gone" "$out"
+assert_not_contains "check doesn't report OK when a reviewer team can't be read" "OK:" "$out"
+
+# A reviewer team with no members is drift: nobody can approve.
+reset_state
+run --apply >/dev/null
+: >"$tmp_dir/state/teams/empty"
+jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 16, slug: "empty"}}]' "$tmp_dir/state/env/api-production.json" >"$tmp_dir/x.json"
+mv "$tmp_dir/x.json" "$tmp_dir/state/env/api-production.json"
+out="$(run)"
+code=$?
+assert_eq "check fails when a reviewer team is empty" "1" "$code"
+assert_contains "check reports an empty reviewer team" "DRIFT: api-production: its reviewer teams have no members" "$out"
 
 # 5. A missing environment is drift; apply refuses to create it without reviewers.
 reset_state

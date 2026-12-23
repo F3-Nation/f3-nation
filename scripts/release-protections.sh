@@ -220,7 +220,7 @@ desired_policies() {
 }
 
 check_environment() {
-  local env="$1" pattern="$2" env_json status=0 problems reviewers
+  local env="$1" pattern="$2" env_json status=0 problems
   env_json="$(get_environment "$env")" || status=$?
   if [[ "$status" -eq 3 ]]; then
     drift "${env}: environment does not exist"
@@ -257,7 +257,11 @@ check_environment() {
     fi
     approvers+=$'\n'"${members}"
   done
-  if [[ "$(sort -u <<<"$approvers" | grep -c .)" -eq 1 ]]; then
+  local approver_count
+  approver_count="$(sort -u <<<"$approvers" | grep -c . || true)"
+  if [[ "$approver_count" -eq 0 && "$problems" != *"no required reviewers"* ]]; then
+    drift "${env}: its reviewer teams have no members, so nobody can approve a deploy"
+  elif [[ "$approver_count" -eq 1 ]]; then
     echo "WARN: ${env}: only one person can approve, who can't approve a deploy they start themselves (a workflow_dispatch re-deploy); add a second"
   fi
 
