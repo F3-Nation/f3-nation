@@ -80,13 +80,19 @@ code reach each environment together:
 
 - The **staging** deploy job builds the image when a release tag is pushed,
   then applies `apps/<app>/infra/staging`.
+- The **plan-prod** job, which needs no approval, plans
+  `apps/<app>/infra/production` as `tofu-plan` and publishes its change list
+  in the run summary, so the reviewer reads what the production deploy will
+  change before approving it.
 - The **production** deploy job, once a reviewer approves the production
   deployment, copies the image to production's registry, then applies
   `apps/<app>/infra/production`.
 
-Each job applies the stack at the release commit with
+Each deploy job applies the stack at the release commit with
 [`scripts/release-apply.sh`](scripts/release-apply.sh), as the environment's
-`TOFU_APPLY_SA`, and lists the changes in the run summary. The stack runs the
+`TOFU_APPLY_SA`, and lists the changes in the run summary. Every job runs the
+`infra/scripts` of the deploy workflow's own commit, so a release tagged
+before a script change can still be redeployed. The stack runs the
 image tagged with the release's version, by the digest the tag points to, so
 the image and its settings start together in one new revision, in either
 direction: deploying an earlier release gets that release's settings with
@@ -95,11 +101,27 @@ redeploying a release whose image was rebuilt deploys the rebuild. If the
 revision can't start, the apply fails and the previous revision keeps
 serving.
 
+The plan-prod plan takes no state lock and sets a placeholder image, since
+the release's image reaches production's registry only after approval. Its
+tag is one no service runs, not even a stack's first-apply placeholder, so the
+plan always lists the service's `update`, as the release's own image does. The production
+deploy applies only a plan whose change list equals the published one, and
+otherwise stops before applying anything and lists the difference. The one
+exception is a published service `update` its plan lacks, as when a retry
+after a partial apply deploys the image the service already runs. To deploy the new plan, re-run the plan-prod job: GitHub
+re-runs the production deploy after it, and that waits for a new approval.
+
 A release whose plan deletes or replaces a resource fails before applying
 anything. An owner reviews that plan and applies it by hand from the release
 tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
-the failed deploy job; the stack then plans no deletes, so the re-run
-applies. Production's job needs staging's, so when staging stops here,
+the failed deploy job (in production, the plan-prod job, which runs the same
+check); the stack then plans no deletes, so the re-run
+applies. In production that check runs alongside the staging deploy and
+before the production deploy copies the image, so the owner first waits for
+staging to succeed (finishing its own recovery if it stopped the same way),
+then copies the release image from staging's registry to
+production's, as the deploy job's promotion step does (`docker pull`,
+`docker tag`, `docker push`): the stack looks the image up there. Production's job needs staging's, so when staging stops here,
 production deploys only once that re-run passes. A plan that deletes or
 replaces a secret or the service can't be applied even by hand, since both
 are deletion-protected: keep the resource declared and fix forward in a new
@@ -269,9 +291,8 @@ and the project's APIs and IAM policy.
   [`scripts/drift-roots.sh`](scripts/drift-roots.sh) fails when a stack
   isn't in the `drift` job's matrix or outputs, or in the drift issue's list.
 - **`drift`**, daily and on demand from `main`: plans each stack as
-  `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
-  `main`, with [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack
-  at the release it last applied, every other stack as on `main`. `github/`
+  `tofu-plan` in the `tofu-plan` GitHub environment with
+  [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack at the release it last applied, every other stack as on `main`. `github/`
   and `cloudflare/` plan with the read-only credentials in
   [GitHub and Cloudflare](#github-and-cloudflare).
   [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each
