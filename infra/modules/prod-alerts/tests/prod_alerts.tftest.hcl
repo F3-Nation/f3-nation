@@ -116,6 +116,20 @@ run "policies_are_enabled_and_count_per_series" {
   }
 
   assert {
+    condition = alltrue(flatten([
+      for p in concat([google_monitoring_alert_policy.repeated_app_error], values(google_monitoring_alert_policy.one_line)) : [
+        for c in p.conditions :
+        c.condition_threshold[0].aggregations[0].cross_series_reducer == "REDUCE_SUM" &&
+        contains(
+          c.condition_threshold[0].aggregations[0].group_by_fields,
+          strcontains(c.condition_threshold[0].filter, "resource.type=\"cloud_run_job\"") ? "resource.label.job_name" : "resource.label.service_name",
+        )
+      ]
+    ]))
+    error_message = "Every condition counts each service or job on its own, so one failing service can't hide another."
+  }
+
+  assert {
     condition = alltrue([
       for c in google_monitoring_alert_policy.repeated_app_error.conditions :
       length(c.condition_threshold[0].aggregations[0].group_by_fields) == 4 &&

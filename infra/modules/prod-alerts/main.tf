@@ -21,8 +21,8 @@ locals {
     "metric.label.message_event = monitoring.regex.full_match(\"${local.event_id}\")",
   ])
 
-  # The repeated-error thresholds. Monitoring compares with greater-than
-  # only, so each is one below the count that pages.
+  # The repeated-error thresholds. Monitoring has no greater-than-or-equal
+  # comparison, so each is one below the count that pages.
   repeated_error_groups = {
     slackbot = {
       title     = "Slackbot"
@@ -48,9 +48,10 @@ resource "google_monitoring_monitored_project" "production" {
 
 # Only the console can create a Slack channel, since connecting it runs
 # Slack's OAuth, so the channel is connected there and imported in
-# infra/monitoring/imports.tf. The API reads back the bot token masked, so state never
-# holds it; ignoring it keeps an apply from removing the token the console
-# stored.
+# infra/monitoring/imports.tf. The API reads back the bot token masked, so
+# state never holds it. Ignoring the label keeps it out of the plan's
+# changes, but an update sends every label, the masked token included: send a
+# test notification after any apply that changes this channel.
 resource "google_monitoring_notification_channel" "prod_alerts" {
   project      = var.project_id
   display_name = "#prod-alerts"

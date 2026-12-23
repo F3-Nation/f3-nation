@@ -25,7 +25,9 @@ resources its stack declares. Any other project is not yet managed by tofu.
 the shared Cloud SQL instances: `roles/cloudsql.client` for the runtime
 account of each app stack that connects to one, limited to its own
 environment's instance, and `roles/iam.securityReviewer` for `tofu-plan`, so
-drift runs can read those grants. The rest of `f3data`, including the access
+drift runs can read those grants. It also grants `tofu-plan` `roles/browser`
+on each production project the alerts watch that has no stack of its own, so
+drift runs of `monitoring/` can look the project up. The rest of `f3data`, including the access
 of services that no stack manages, is not managed here.
 
 ## Layout
@@ -58,7 +60,7 @@ its own stack's state.
 
 Install the OpenTofu version in [`.opentofu-version`](.opentofu-version),
 `gcloud` and `jq`, and sign in twice: `gcloud auth login` for the
-untracked-API check, which lists APIs through `gcloud`, and
+[untracked-resource checks](#untracked-resources) that list through `gcloud`, and
 `gcloud auth application-default login` for the providers. Then from the
 stack's directory:
 
@@ -240,6 +242,9 @@ and remove the project from the script's list in the same change; the
 script's test fails while a project is in both or neither. The alerts see a
 new production project once it is in `other_production_projects` in
 [`monitoring/main.tf`](monitoring/main.tf) and an owner applies that stack.
+Until the project has its own stack, also add it to
+`tofu_plan_watched_project` in [`bootstrap/main.tf`](bootstrap/main.tf) and
+apply bootstrap first, or drift runs of `monitoring/` fail to look it up.
 
 ## IAM is authoritative
 

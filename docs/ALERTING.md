@@ -341,8 +341,10 @@ after changing a counter or adding a production project not yet in OpenTofu.
 It creates or updates the counters in each project it lists. Running it again
 updates the same counters. A new production project also goes into
 `other_production_projects` in
-[`infra/monitoring/main.tf`](../infra/monitoring/main.tf); the alerts see it
-once an owner applies that stack.
+[`infra/monitoring/main.tf`](../infra/monitoring/main.tf), and, until it has
+its own OpenTofu stack, into `tofu_plan_watched_project` in
+[`infra/bootstrap/main.tf`](../infra/bootstrap/main.tf). The alerts see it
+once an owner applies bootstrap and then the monitoring stack.
 
 ```bash
 scripts/monitoring/setup-prod-alerts.sh --dry-run
@@ -362,13 +364,18 @@ runs Slack's OAuth. A Slack workspace admin does this once:
 
 Then set the new channel's id in the `import` block in
 [`infra/monitoring/imports.tf`](../infra/monitoring/imports.tf), so the stack
-adopts it and tracks its settings like the rest. The Slack token stays out of OpenTofu
+adopts it and tracks its settings like the rest. OpenTofu ignores an `import`
+block while its resource is already in state, so when replacing a channel, an
+owner first runs
+`tofu state rm module.alerts.google_monitoring_notification_channel.prod_alerts`
+in `infra/monitoring`. Before applying, check that the plan imports the new
+channel and updates all three policies to use it. The Slack token stays out of OpenTofu
 state: the API returns it masked.
 
 Do not point a webhook notification channel at a Slack incoming webhook.
 Slack rejects the payload Cloud Monitoring sends.
 
-To check the connection, send a test notification from that channel's page
+After connecting the channel, and after any apply that changes it, send a test notification from that channel's page
 in the console and confirm it arrives in `#prod-alerts`.
 
 Cloud Monitoring charges for alert conditions. The current rates are on

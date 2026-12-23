@@ -36,7 +36,7 @@ module "alert_metrics" {
   source = "../log-metrics"
   count  = var.alert_metrics ? 1 : 0
 
-  project_id = var.project_id
+  project_id = module.project.project_id
 }
 
 resource "google_service_account" "runtime" {

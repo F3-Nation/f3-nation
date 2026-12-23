@@ -77,7 +77,10 @@ module "project" {
   # is authoritative: a service agent binding Google adds to this project goes
   # here, or the next apply removes it.
   iam_bindings = {
-    # Drift runs read the scope, the Slack channel and the policies.
+    # Drift runs read the scope, the Slack channel and the policies. Reading
+    # the scope also looks up each watched project: tofu-plan holds
+    # roles/viewer in a project with its own stack, and roles/browser, from
+    # infra/bootstrap, in the others.
     "roles/viewer"               = [local.tofu_plan, local.managers]
     "roles/iam.securityReviewer" = [local.tofu_plan]
   }
