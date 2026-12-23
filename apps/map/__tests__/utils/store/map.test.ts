@@ -1,0 +1,51 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@acme/shared/app/constants";
+
+const defaultView = {
+  center: { lat: DEFAULT_CENTER[0], lng: DEFAULT_CENTER[1] },
+  zoom: DEFAULT_ZOOM,
+};
+
+/** Loads a fresh store, which restores the saved view as it is created. */
+const loadViewFrom = async (saved: string) => {
+  localStorage.setItem("map-store", saved);
+  vi.resetModules();
+  const { mapStore } = await import("~/utils/store/map");
+  const { center, zoom } = mapStore.getState();
+  return { center, zoom };
+};
+
+const savedState = (state: unknown) => JSON.stringify({ state, version: 2 });
+
+describe("mapStore saved view", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("restores a valid saved view", async () => {
+    const view = { center: { lat: 35.2271, lng: -80.8431 }, zoom: 13.5 };
+
+    expect(await loadViewFrom(savedState(view))).toEqual(view);
+  });
+
+  it("restores a view saved at zero coordinates and zoom", async () => {
+    const view = { center: { lat: 0, lng: 0 }, zoom: 0 };
+
+    expect(await loadViewFrom(savedState(view))).toEqual(view);
+  });
+
+  it.each([
+    ["a null center", { center: null, zoom: 13 }],
+    ["no center", { zoom: 13 }],
+    ["a missing latitude", { center: { lng: -80.8 }, zoom: 13 }],
+    ["a missing longitude", { center: { lat: 35.2 }, zoom: 13 }],
+    ["a text latitude", { center: { lat: "35.2", lng: -80.8 }, zoom: 13 }],
+    ["a null longitude", { center: { lat: 35.2, lng: null }, zoom: 13 }],
+    ["a null zoom", { center: { lat: 35.2, lng: -80.8 }, zoom: null }],
+    ["a text zoom", { center: { lat: 35.2, lng: -80.8 }, zoom: "13" }],
+    ["no state", null],
+  ])("opens at the default view when it holds %s", async (_name, state) => {
+    expect(await loadViewFrom(savedState(state))).toEqual(defaultView);
+  });
+});
