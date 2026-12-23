@@ -13,6 +13,7 @@ from features.positions import (
     PositionViews,
     _build_position_service,
     build_config_slt_form,
+    build_new_position_form,
     build_position_list_form,
     handle_config_slt_post,
     handle_edit_position_post,
@@ -20,6 +21,7 @@ from features.positions import (
     handle_position_edit_delete,
 )
 from tests.modal_assertions import assert_edit_delete_selector
+from utilities.helper_functions import opened_with_metadata
 from utilities.slack import actions
 
 # ---------------------------------------------------------------------------
@@ -253,7 +255,7 @@ class PositionViewsBuildListModalTest(unittest.TestCase):
 class BuildConfigSltFormTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions._build_ao_service")
-    @patch("features.positions._linked_user_ids", return_value={})
+    @patch("features.positions.get_linked_user_ids", return_value={})
     @patch("features.positions.PositionViews.build_slt_modal")
     def test_build_config_slt_form_posts_modal(
         self, mock_build_modal, mock_linked_user_ids, mock_build_ao_service, mock_build_service
@@ -277,7 +279,7 @@ class BuildConfigSltFormTest(unittest.TestCase):
 
     @patch("features.positions._build_position_service")
     @patch("features.positions._build_ao_service")
-    @patch("features.positions._linked_user_ids", return_value={})
+    @patch("features.positions.get_linked_user_ids", return_value={})
     @patch("features.positions.PositionViews.build_slt_modal")
     def test_build_config_slt_form_updates_on_level_change(
         self, mock_build_modal, mock_linked_user_ids, mock_build_ao_service, mock_build_service
@@ -302,7 +304,7 @@ class BuildConfigSltFormTest(unittest.TestCase):
         mock_build_modal.return_value.update_modal.assert_called_once()
 
 
-@patch("features.positions._linked_user_ids", new=MagicMock(return_value={}))
+@patch("features.positions.get_linked_user_ids", new=MagicMock(return_value={}))
 class HandleConfigSltPostTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions.get_user")
@@ -314,7 +316,8 @@ class HandleConfigSltPostTest(unittest.TestCase):
         mock_service = MagicMock()
         mock_build_service.return_value = mock_service
 
-        body = {"view": {"state": {"values": {"slt-select1_10": {"slt-select1_10": {"selected_users": ["USLACK1"]}}}}}}
+        values = {"slt-select1_10": {"slt-select1_10": {"selected_users": ["USLACK1"]}}}
+        body = {"view": {"private_metadata": opened_with_metadata([]), "state": {"values": values}}}
         region_record = _make_region_record(org_id=10)
 
         handle_config_slt_post(body, MagicMock(), MagicMock(), {}, region_record)
@@ -332,7 +335,8 @@ class HandleConfigSltPostTest(unittest.TestCase):
         mock_build_service.return_value = mock_service
 
         # org_id=0 should be replaced with region_record.org_id
-        body = {"view": {"state": {"values": {"slt-select2_0": {"slt-select2_0": {"selected_users": ["U1"]}}}}}}
+        values = {"slt-select2_0": {"slt-select2_0": {"selected_users": ["U1"]}}}
+        body = {"view": {"private_metadata": opened_with_metadata([]), "state": {"values": values}}}
         region_record = _make_region_record(org_id=10)
 
         handle_config_slt_post(body, MagicMock(), MagicMock(), {}, region_record)
@@ -358,15 +362,12 @@ class SltFormHoldersTest(unittest.TestCase):
         for target, replacement in (
             ("features.positions._build_position_service", lambda: self.service),
             ("features.positions._build_ao_service", MagicMock()),
-            ("features.positions.DbManager.find_records", self._find_links),
+            ("features.positions.get_linked_user_ids", lambda _team_id: dict(self.links)),
             ("features.positions.get_user", self._resolve),
         ):
             patcher = patch(target, replacement)
             patcher.start()
             self.addCleanup(patcher.stop)
-
-    def _find_links(self, _model, filters):
-        return [SimpleNamespace(slack_id=slack_id, user_id=user_id) for slack_id, user_id in self.links.items()]
 
     def _resolve(self, slack_user_id, *_args):
         return SimpleNamespace(user_id=self.resolved[slack_user_id])
@@ -374,8 +375,9 @@ class SltFormHoldersTest(unittest.TestCase):
     def _open(self):
         client = MagicMock()
         build_config_slt_form({"trigger_id": "T1"}, client, MagicMock(), {}, _make_region_record())
-        self.blocks = client.views_push.call_args.kwargs["view"]["blocks"]
-        blocks = {b.get("block_id"): b for b in self.blocks}
+        view = client.views_push.call_args.kwargs["view"]
+        self.metadata = view["private_metadata"]
+        blocks = {b.get("block_id"): b for b in view["blocks"]}
         return {
             position_id: blocks[f"{actions.SLT_SELECT}{position_id}_10"]["element"].get("initial_users", [])
             for position_id in self.holders
@@ -384,7 +386,7 @@ class SltFormHoldersTest(unittest.TestCase):
     def _submit(self, selected):
         keys = {position_id: f"{actions.SLT_SELECT}{position_id}_10" for position_id in selected}
         values = {keys[position_id]: {keys[position_id]: {"selected_users": u}} for position_id, u in selected.items()}
-        body = {"view": {"blocks": self.blocks, "state": {"values": values}}}
+        body = {"view": {"private_metadata": self.metadata, "state": {"values": values}}}
         self.logger = MagicMock()
         with patch("features.positions.send_error_response") as self.send_error:
             handle_config_slt_post(body, MagicMock(), self.logger, {}, _make_region_record())
@@ -445,6 +447,81 @@ class SltFormHoldersTest(unittest.TestCase):
                 self.links["U_ALPHA"] = 101
 
                 self._assert_refused({self.PRESIDENT: selected, self.TREASURER: ["U_BRAVO"]})
+
+    def test_refuses_a_save_after_a_holder_was_relinked_to_another_holder(self):
+        self.holders[self.PRESIDENT] = [100, 200]
+        self._open()
+        self.links["U_ALPHA"] = 200
+
+        self._assert_refused({self.PRESIDENT: ["U_BRAVO"], self.TREASURER: ["U_BRAVO"]})
+
+    def test_refuses_a_save_after_a_holder_was_relinked_and_the_position_moved_with_them(self):
+        self._open()
+        self.links["U_ALPHA"] = 101
+        self.holders[self.PRESIDENT] = [101]
+
+        self._assert_refused({self.PRESIDENT: [], self.TREASURER: ["U_BRAVO"]})
+
+    def test_refuses_a_save_after_two_holders_swapped_slack_accounts(self):
+        self.holders[self.PRESIDENT] = [100, 200]
+        self._open()
+        self.links = {"U_ALPHA": 200, "U_BRAVO": 100}
+
+        self._assert_refused({self.PRESIDENT: ["U_BRAVO"], self.TREASURER: ["U_BRAVO"]})
+
+    def test_refuses_a_save_after_two_holders_swapped_positions(self):
+        shown = self._open()
+        self.holders = {self.PRESIDENT: [200], self.TREASURER: [100]}
+
+        self._assert_refused(shown)
+
+    def test_refuses_a_form_that_does_not_record_who_it_showed(self):
+        shown = self._open()
+        self.metadata = ""
+
+        self._assert_refused(shown)
+
+    def test_adding_a_position_keeps_the_record_of_who_the_form_opened_with(self):
+        for relinked in (False, True):
+            with self.subTest(relinked=relinked):
+                self.links["U_ALPHA"] = 100
+                shown = self._open()
+                client = MagicMock()
+                body = {"trigger_id": "T1", "view": {"private_metadata": self.metadata}}
+                build_new_position_form(body, client, MagicMock(), {}, _make_region_record())
+                new_position_view = client.views_push.call_args.kwargs["view"]
+                if relinked:
+                    self.links["U_ALPHA"] = 101
+                body = {
+                    "view": {
+                        "previous_view_id": "V_SLT",
+                        "private_metadata": new_position_view["private_metadata"],
+                        "blocks": new_position_view["blocks"],
+                        "state": {"values": {}},
+                    }
+                }
+                handle_new_position_post(body, client, MagicMock(), {}, _make_region_record())
+                self.metadata = client.views_update.call_args.kwargs["view"]["private_metadata"]
+
+                if relinked:
+                    self.service.update_org_assignments.reset_mock()
+                    self._assert_refused(shown)
+                else:
+                    self.assertEqual(self._save(shown), self.holders)
+
+    def test_a_hidden_holder_changed_while_the_form_was_open_is_kept_as_changed(self):
+        self.holders[self.PRESIDENT] = [100, 998]
+        shown = self._open()
+        self.holders[self.PRESIDENT] = [100, 999]
+
+        self.assertEqual(self._save(shown), self.holders)
+
+    def test_a_holder_with_two_slack_accounts_can_be_saved(self):
+        self.links = {"U_ALPHA": 100, "U_ALPHA_2": 100, "U_BRAVO": 200}
+        shown = self._open()
+        self.links = dict(reversed(self.links.items()))
+
+        self.assertEqual(self._save(shown), self.holders)
 
     def test_refuses_a_save_after_the_holders_changed_while_the_form_was_open(self):
         for holders in ([200], [], [100, 200]):

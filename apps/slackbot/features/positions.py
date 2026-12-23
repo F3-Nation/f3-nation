@@ -3,8 +3,6 @@ import json
 from logging import Logger
 from typing import List
 
-from f3_data_models.models import SlackUser
-from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from application.ao import AoData
@@ -15,7 +13,16 @@ from infrastructure.api_client.ao_repository import get_api_ao_repository
 from infrastructure.api_client.position_repository import get_api_position_repository
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import get_user, safe_convert, safe_get
+from utilities.helper_functions import (
+    FORM_OPENED_WITH,
+    _parse_view_private_metadata,
+    get_linked_user_ids,
+    get_user,
+    is_form_out_of_date,
+    opened_with_metadata,
+    safe_convert,
+    safe_get,
+)
 from utilities.slack import actions, forms, orm
 
 FORM_OUT_OF_DATE = (
@@ -140,16 +147,21 @@ class PositionViews:
 # ---------------------------------------------------------------------------
 
 
-def _linked_user_ids(team_id: str) -> dict[str, int]:
-    """Return the F3 user ID linked to each Slack account in the workspace.
+def _slack_ids_by_user_id(linked_user_ids: dict[str, int]) -> dict[int, str]:
+    # Sorted, so a user with several Slack accounts is shown by the same one each time.
+    return {user_id: slack_id for slack_id, user_id in sorted(linked_user_ids.items())}
 
-    Reads the database instead of the SLACK_USERS cache: a save replaces the holders the SLT form shows, so an
-    outdated link would remove or swap one.
-    """
-    slack_users = DbManager.find_records(
-        SlackUser, filters=[SlackUser.slack_team_id == team_id, SlackUser.user_id.is_not(None)]
-    )
-    return {su.slack_id: su.user_id for su in slack_users}
+
+def _shown_holders(
+    positions: List[PositionWithAssignmentsData], user_id_to_slack_id: dict[int, str]
+) -> list[tuple[int, str, int]]:
+    """Return the (position ID, Slack ID, F3 user ID) of each holder the SLT form shows."""
+    return [
+        (p.id, user_id_to_slack_id[u.user_id], u.user_id)
+        for p in positions
+        for u in p.users
+        if u.user_id in user_id_to_slack_id
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -165,6 +177,7 @@ def build_config_slt_form(
     region_record: SlackSettings,
     update_view_id: str = None,
     selected_org_id: int = None,
+    opened_with: str = None,
 ):
     if safe_get(body, "actions", 0, "action_id") == actions.SLT_LEVEL_SELECT:
         org_id = safe_convert(safe_get(body, "actions", 0, "selected_option", "value"), int)
@@ -182,7 +195,7 @@ def build_config_slt_form(
 
     aos = ao_service.get_region_aos(region_record.org_id)
 
-    user_id_to_slack_id = {user_id: slack_id for slack_id, user_id in _linked_user_ids(region_record.team_id).items()}
+    user_id_to_slack_id = _slack_ids_by_user_id(get_linked_user_ids(region_record.team_id))
 
     form = PositionViews.build_slt_modal(
         position_assignments=position_assignments,
@@ -192,12 +205,18 @@ def build_config_slt_form(
         user_id_to_slack_id=user_id_to_slack_id,
     )
 
+    metadata = opened_with_metadata(_shown_holders(position_assignments, user_id_to_slack_id))
+    if opened_with:
+        # Slack keeps the admin's selections when it updates an open form, so they still belong to what it opened with.
+        metadata = {FORM_OPENED_WITH: opened_with}
+
     if update_view_id:
         form.update_modal(
             client=client,
             view_id=update_view_id,
             callback_id=actions.CONFIG_SLT_CALLBACK_ID,
             title_text="SLT Members",
+            parent_metadata=metadata,
         )
     else:
         form.post_modal(
@@ -205,6 +224,7 @@ def build_config_slt_form(
             trigger_id=safe_get(body, "trigger_id"),
             callback_id=actions.CONFIG_SLT_CALLBACK_ID,
             title_text="SLT Members",
+            parent_metadata=metadata,
             new_or_add="add",
         )
 
@@ -232,7 +252,10 @@ def build_new_position_form(body: dict, client: WebClient, logger: Logger, conte
         callback_id=actions.NEW_POSITION_CALLBACK_ID,
         title_text="New Position",
         new_or_add="add",
-        parent_metadata={"org_id": selected_org_id},
+        parent_metadata={
+            "org_id": selected_org_id,
+            FORM_OPENED_WITH: _parse_view_private_metadata(body).get(FORM_OPENED_WITH),
+        },
     )
 
 
@@ -260,17 +283,13 @@ def handle_new_position_post(
         region_record,
         update_view_id=safe_get(body, "view", "previous_view_id"),
         selected_org_id=org_id,
+        opened_with=metadata.get(FORM_OPENED_WITH),
     )
 
 
 def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = body["view"]["state"]["values"]
-    linked_user_ids = _linked_user_ids(region_record.team_id)
-    # Slack sends each block back as the form opened with it, whatever the admin selected since.
-    opened_with = {
-        block.get("block_id"): safe_get(block, "element", "initial_users") or []
-        for block in safe_get(body, "view", "blocks") or []
-    }
+    linked_user_ids = get_linked_user_ids(region_record.team_id)
     org_assignments: dict = {}
 
     for key, value in form_data.items():
@@ -287,24 +306,17 @@ def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, contex
             org_assignments[org_id][position_id] = user_ids
 
     service = _build_position_service()
-    shown_user_ids = set(linked_user_ids.values())
+    user_id_to_slack_id = _slack_ids_by_user_id(linked_user_ids)
     for org_id, position_map in org_assignments.items():
-        for position in service.get_positions_with_assignments(org_id, region_record.org_id):
-            if position.id not in position_map:
-                continue
-            holder_ids = [u.user_id for u in position.users]
-            # If a holder was relinked or replaced while the form was open, saving would add someone the admin did not
-            # choose, or keep someone they removed.
-            opened_user_ids = {
-                linked_user_ids.get(u) for u in opened_with.get(f"{actions.SLT_SELECT}{position.id}_{org_id}", [])
-            }
-            if opened_user_ids != shown_user_ids.intersection(holder_ids):
-                logger.warning("slackbot.positions.save_refused reason=form_out_of_date")
-                send_error_response(body, client, FORM_OUT_OF_DATE)
-                return
-            # The save replaces every holder, so keep the ones the form cannot show because they have no Slack account
-            # here.
-            position_map[position.id] += [u for u in holder_ids if u not in shown_user_ids]
+        positions = service.get_positions_with_assignments(org_id, region_record.org_id)
+        if is_form_out_of_date(body, _shown_holders(positions, user_id_to_slack_id)):
+            logger.warning("slackbot.positions.save_refused reason=form_out_of_date")
+            send_error_response(body, client, FORM_OUT_OF_DATE)
+            return
+        # The save replaces every holder, so keep the ones the form cannot show because they have no Slack account here.
+        for position in positions:
+            if position.id in position_map:
+                position_map[position.id] += [u.user_id for u in position.users if u.user_id not in user_id_to_slack_id]
         # A repeated user fails the whole save, such as a kept holder the admin also selected by a new Slack account.
         assignments = [
             {"positionId": pos_id, "userIds": list(dict.fromkeys(uid_list))}
