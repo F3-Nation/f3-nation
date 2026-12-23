@@ -14,6 +14,7 @@ import { UserRole } from "@acme/shared/app/enums";
 
 import { personalUserProcedure, protectedProcedure } from "../../shared";
 import {
+  breakdownAsOf,
   breakdownInputSchema,
   breakdownSchema,
   fetchBreakdown,
@@ -250,7 +251,7 @@ export const meRouter = {
       tags: ["Me"],
       summary: "Get own Beatdown Breakdown",
       description:
-        "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call.",
+        "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year.",
     })
     .input(breakdownInputSchema)
     .output(z.object({ breakdown: breakdownSchema }))
@@ -259,6 +260,7 @@ export const meRouter = {
         ctx.db,
         ctx.session!.id,
         input.year,
+        breakdownAsOf(input.year, input.through),
       );
       return { breakdown };
     }),

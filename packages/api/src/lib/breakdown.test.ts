@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { BreakdownInput, BreakdownOrg, BreakdownPost } from "./breakdown";
 import {
+  BREAKDOWN_DEFAULT_MINUTES,
   BREAKDOWN_MAX_CREW,
   BREAKDOWN_MAX_PLACES,
   BREAKDOWN_MAX_POSTS,
@@ -26,12 +27,18 @@ const post = (
   orgId = 10,
   attendanceType: BreakdownPost["attendanceType"] = "pax",
   paxCount: number | null = null,
+  extra: Partial<BreakdownPost> = {},
 ): BreakdownPost => ({
   eventInstanceId: nextId++,
   date,
   orgId,
   attendanceType,
   paxCount,
+  title: null,
+  startTime: null,
+  endTime: null,
+  location: null,
+  ...extra,
 });
 
 const input = (overrides: Partial<BreakdownInput> = {}): BreakdownInput => ({
@@ -64,6 +71,7 @@ describe("buildBreakdown", () => {
       aos: 0,
       regions: 0,
       paxMet: 0,
+      minutes: 0,
     });
     expect(result.months).toEqual(Array.from({ length: 12 }, () => 0));
     expect(result.weekdays).toEqual(Array.from({ length: 7 }, () => 0));
@@ -116,8 +124,14 @@ describe("buildBreakdown", () => {
   });
 
   it("lists each post oldest first, with where, how and the headcount", () => {
-    const later = post("2024-05-09", 11, "q", 14);
-    const sameDaySecond = post("2024-01-03", 11, "co_q");
+    const later = post("2024-05-09", 11, "q", 14, {
+      title: "  Leg Day  ",
+      startTime: "0530",
+    });
+    const sameDaySecond = post("2024-01-03", 11, "co_q", null, {
+      title: "   ",
+      startTime: "5:30am",
+    });
     const sameDayFirst = post("2024-01-03", 10);
     // Given out of order: the earlier id on a shared date comes first
     sameDayFirst.eventInstanceId = sameDaySecond.eventInstanceId - 1000;
@@ -125,11 +139,53 @@ describe("buildBreakdown", () => {
       input({ posts: [later, sameDaySecond, sameDayFirst] }),
     );
 
+    // A title is trimmed, and a blank one or an unreadable time is null
     expect(result.posts).toEqual([
-      { date: "2024-01-03", orgId: 10, attendanceType: "pax", paxCount: null },
-      { date: "2024-01-03", orgId: 11, attendanceType: "co_q", paxCount: null },
-      { date: "2024-05-09", orgId: 11, attendanceType: "q", paxCount: 14 },
+      {
+        date: "2024-01-03",
+        orgId: 10,
+        attendanceType: "pax",
+        paxCount: null,
+        startTime: null,
+        title: null,
+      },
+      {
+        date: "2024-01-03",
+        orgId: 11,
+        attendanceType: "co_q",
+        paxCount: null,
+        startTime: null,
+        title: null,
+      },
+      {
+        date: "2024-05-09",
+        orgId: 11,
+        attendanceType: "q",
+        paxCount: 14,
+        startTime: "0530",
+        title: "Leg Day",
+      },
     ]);
+  });
+
+  it("adds up the minutes from recorded times, or an hour without them", () => {
+    const timed = (startTime: string | null, endTime: string | null) =>
+      post("2024-03-01", 10, "pax", null, { startTime, endTime });
+    const minutes = (...posts: BreakdownPost[]) =>
+      buildBreakdown(input({ posts })).totals.minutes;
+
+    expect(minutes(timed("0530", "0615"))).toBe(45);
+    expect(minutes(timed("0700", "0800"), timed("0530", "0615"))).toBe(105);
+    expect(minutes(timed("0600", "1000"))).toBe(240);
+    // No times, one time, the end not after the start, over four hours, or
+    // a time that is not HHMM: each counts the default
+    expect(minutes(timed(null, null))).toBe(BREAKDOWN_DEFAULT_MINUTES);
+    expect(minutes(timed("0530", null))).toBe(BREAKDOWN_DEFAULT_MINUTES);
+    expect(minutes(timed("0615", "0530"))).toBe(BREAKDOWN_DEFAULT_MINUTES);
+    expect(minutes(timed("0530", "0530"))).toBe(BREAKDOWN_DEFAULT_MINUTES);
+    expect(minutes(timed("0600", "1001"))).toBe(BREAKDOWN_DEFAULT_MINUTES);
+    expect(minutes(timed("0530", "2460"))).toBe(BREAKDOWN_DEFAULT_MINUTES);
+    expect(minutes(timed("5:30", "6:15"))).toBe(BREAKDOWN_DEFAULT_MINUTES);
   });
 
   it("caps the post list without changing the totals", () => {
@@ -214,6 +270,33 @@ describe("buildBreakdown", () => {
     expect(result.totals.regions).toBe(2);
   });
 
+  it("puts a place where most of his posts there met", () => {
+    const park = { id: 7, latitude: 43.61, longitude: -116.2 };
+    const school = { id: 3, latitude: 43.7, longitude: -116.3 };
+    const at = (location: BreakdownPost["location"], orgId = 11) =>
+      post("2024-02-01", orgId, "pax", null, { location });
+    const result = buildBreakdown(
+      input({
+        posts: [
+          at(park),
+          at(park),
+          at(school),
+          at(null),
+          // 20: one each, so the lower location id; 10: none on record
+          at(park, 20),
+          at(school, 20),
+          at(null, 10),
+        ],
+      }),
+    );
+    const place = (orgId: number) =>
+      result.places.find((each) => each.orgId === orgId);
+
+    expect(place(11)).toMatchObject({ latitude: 43.61, longitude: -116.2 });
+    expect(place(20)).toMatchObject({ latitude: 43.7, longitude: -116.3 });
+    expect(place(10)).toMatchObject({ latitude: null, longitude: null });
+  });
+
   it("breaks a tie between places by the lower org id", () => {
     const result = buildBreakdown(
       input({ posts: [post("2024-01-02", 20), post("2024-01-03", 10)] }),
@@ -238,11 +321,15 @@ describe("buildBreakdown", () => {
       f3Name: `Pax ${index}`,
       avatarUrl: null,
       together: 50 - index,
+      dates: ["2024-01-02"],
     }));
     const result = buildBreakdown(input({ crew, paxMet: 40 }));
 
     expect(result.crew).toHaveLength(BREAKDOWN_MAX_CREW);
-    expect(result.crew[0]?.userId).toBe(1);
+    expect(result.crew[0]).toMatchObject({
+      userId: 1,
+      dates: ["2024-01-02"],
+    });
     expect(result.totals.paxMet).toBe(40);
   });
 

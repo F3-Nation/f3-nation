@@ -14224,7 +14224,7 @@
     },
     "/v1/me/breakdown": {
       "get": {
-        "description": "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call.",
+        "description": "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year.",
         "operationId": "me.breakdown",
         "parameters": [
           {
@@ -14242,6 +14242,18 @@
               "minimum": 2011,
               "type": "integer"
             }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "through",
+            "required": false,
+            "schema": {
+              "description": "Tell the year as it stood at the end of this date (YYYY-MM-DD, within the year asked for) instead of as it stands today. A date later than today is treated as today.",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14257,7 +14269,7 @@
                           "type": "boolean"
                         },
                         "crew": {
-                          "description": "The men he posted with most at non-private workouts, most first; at most 10. Never includes contact details.",
+                          "description": "The men he posted with most at non-private workouts, most first; at most 16. Never includes contact details.",
                           "items": {
                             "properties": {
                               "avatarUrl": {
@@ -14270,6 +14282,15 @@
                                   }
                                 ],
                                 "description": "His avatar."
+                              },
+                              "dates": {
+                                "description": "The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice.",
+                                "items": {
+                                  "description": "A workout both attended, as YYYY-MM-DD.",
+                                  "type": "string"
+                                },
+                                "maxItems": 1000,
+                                "type": "array"
                               },
                               "f3Name": {
                                 "anyOf": [
@@ -14299,22 +14320,45 @@
                               "userId",
                               "f3Name",
                               "avatarUrl",
-                              "together"
+                              "together",
+                              "dates"
                             ],
                             "type": "object"
                           },
-                          "maxItems": 10,
+                          "maxItems": 16,
                           "type": "array"
                         },
                         "home": {
                           "anyOf": [
                             {
                               "properties": {
+                                "latitude": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "Latitude of the location most of his posts here met at; null when none had coordinates."
+                                },
                                 "led": {
                                   "description": "His posts here in the year as the Q or a co-Q.",
                                   "maximum": 9007199254740991,
                                   "minimum": -9007199254740991,
                                   "type": "integer"
+                                },
+                                "longitude": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "That location's longitude."
                                 },
                                 "name": {
                                   "description": "The org's name.",
@@ -14363,7 +14407,9 @@
                                 "regionId",
                                 "regionName",
                                 "posts",
-                                "led"
+                                "led",
+                                "latitude",
+                                "longitude"
                               ],
                               "type": "object"
                             },
@@ -14487,11 +14533,33 @@
                           "description": "Where he posted, most posts first; at most 50.",
                           "items": {
                             "properties": {
+                              "latitude": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Latitude of the location most of his posts here met at; null when none had coordinates."
+                              },
                               "led": {
                                 "description": "His posts here in the year as the Q or a co-Q.",
                                 "maximum": 9007199254740991,
                                 "minimum": -9007199254740991,
                                 "type": "integer"
+                              },
+                              "longitude": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "That location's longitude."
                               },
                               "name": {
                                 "description": "The org's name.",
@@ -14540,7 +14608,9 @@
                               "regionId",
                               "regionName",
                               "posts",
-                              "led"
+                              "led",
+                              "latitude",
+                              "longitude"
                             ],
                             "type": "object"
                           },
@@ -14589,13 +14659,37 @@
                                   }
                                 ],
                                 "description": "The headcount on the backblast, when one was recorded."
+                              },
+                              "startTime": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When it started, as HHMM in the workout's own local time; null when not recorded that way."
+                              },
+                              "title": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "What the workout was called; null when it had no name."
                               }
                             },
                             "required": [
                               "date",
                               "orgId",
                               "attendanceType",
-                              "paxCount"
+                              "paxCount",
+                              "startTime",
+                              "title"
                             ],
                             "type": "object"
                           },
@@ -14663,6 +14757,12 @@
                               "minimum": -9007199254740991,
                               "type": "integer"
                             },
+                            "minutes": {
+                              "description": "Minutes he spent at those workouts: each one's recorded start to end time, or 60 where the times are missing, out of order or more than four hours apart.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
                             "paxMet": {
                               "description": "Different men who attended a non-private workout with him in the year.",
                               "maximum": 9007199254740991,
@@ -14695,7 +14795,8 @@
                             "daysPosted",
                             "aos",
                             "regions",
-                            "paxMet"
+                            "paxMet",
+                            "minutes"
                           ],
                           "type": "object"
                         },
