@@ -14554,6 +14554,53 @@
                           },
                           "type": "array"
                         },
+                        "posts": {
+                          "description": "Each of his posts in the year, oldest first, capped at 1,000. Totals count every post.",
+                          "items": {
+                            "properties": {
+                              "attendanceType": {
+                                "description": "Whether he attended, led, or co-led.",
+                                "enum": [
+                                  "pax",
+                                  "q",
+                                  "co_q"
+                                ],
+                                "type": "string"
+                              },
+                              "date": {
+                                "description": "The date of the workout, YYYY-MM-DD.",
+                                "type": "string"
+                              },
+                              "orgId": {
+                                "description": "The org the workout belongs to; see places.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "paxCount": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "The headcount on the backblast, when one was recorded."
+                              }
+                            },
+                            "required": [
+                              "date",
+                              "orgId",
+                              "attendanceType",
+                              "paxCount"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
                         "previousYear": {
                           "description": "The year before, to set this one against.",
                           "properties": {
@@ -14720,6 +14767,7 @@
                         "months",
                         "weekdays",
                         "postDates",
+                        "posts",
                         "streak",
                         "places",
                         "home",

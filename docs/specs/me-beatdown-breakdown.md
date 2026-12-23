@@ -54,6 +54,12 @@ later than the last date counted.
   January first, `weekdays` holds seven counts with Sunday first, and
   `postDates` lists each date he posted on once, oldest first. Two posts on
   one date are two posts and one date.
+- **AC-3a** — GIVEN his posts in the year WHEN the year is requested THEN
+  `posts` lists each one oldest first with its date, the id of the org it
+  belongs to (the same ids `places` uses), his attendance type and the
+  recorded headcount or null. Two posts on one date are two rows, the event
+  instance created first coming first. The list is capped at 1,000 rows; the
+  totals count every post. A row carries nothing about who else was there.
 - **AC-4** — GIVEN posts at several orgs WHEN the year is requested THEN
   `places` lists each org with its post count and the count he led, most
   posts first with the lower org id first on a tie, capped at 50; `home` is

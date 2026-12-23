@@ -72,6 +72,14 @@ interface BreakdownPlace {
   led: number;
 }
 
+/** One of his posts, as the story draws it. */
+interface BreakdownPostRow {
+  date: string;
+  orgId: number;
+  attendanceType: "pax" | "q" | "co_q";
+  paxCount: number | null;
+}
+
 export interface Breakdown {
   year: number;
   complete: boolean;
@@ -97,6 +105,7 @@ export interface Breakdown {
   months: number[];
   weekdays: number[];
   postDates: string[];
+  posts: BreakdownPostRow[];
   streak: { longestWeeks: number; bestWeekPosts: number };
   places: BreakdownPlace[];
   home: BreakdownPlace | null;
@@ -112,6 +121,8 @@ export interface Breakdown {
 /** How many places and crew members a Breakdown carries at most. */
 export const BREAKDOWN_MAX_PLACES = 50;
 export const BREAKDOWN_MAX_CREW = 10;
+/** More than any man posts in a year; a guard, not a page size. */
+export const BREAKDOWN_MAX_POSTS = 1000;
 
 const DAY_MS = 86_400_000;
 /** Monday, January 5, 1970: the first Monday of the epoch. */
@@ -224,6 +235,20 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
     months,
     weekdays,
     postDates: [...dates].sort(),
+    // Oldest first; the event instance id keeps two posts on one date in a
+    // stable order
+    posts: [...posts]
+      .sort(
+        (a, b) =>
+          a.date.localeCompare(b.date) || a.eventInstanceId - b.eventInstanceId,
+      )
+      .slice(0, BREAKDOWN_MAX_POSTS)
+      .map(({ date, orgId, attendanceType, paxCount }) => ({
+        date,
+        orgId,
+        attendanceType,
+        paxCount,
+      })),
     streak: {
       longestWeeks,
       bestWeekPosts: Math.max(0, ...perWeek.values()),
