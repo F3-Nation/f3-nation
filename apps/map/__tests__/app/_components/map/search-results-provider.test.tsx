@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SparseF3Marker } from "~/utils/types";
@@ -60,6 +60,8 @@ vi.mock("~/utils/store/map", () => ({
   },
 }));
 
+import { MapSearchBox } from "~/app/_components/map/map-searchbox-desktop";
+import { MapSearchBoxMobile } from "~/app/_components/map/map-searchbox-mobile";
 import {
   TextSearchResultsProvider,
   useTextSearchResults,
@@ -194,5 +196,53 @@ describe("TextSearchResultsProvider", () => {
       expect(keys(testId)).toBe("");
     }
     expect(h.calls.some((call) => call.input === "da")).toBe(false);
+  });
+});
+
+describe("search box place lookups", () => {
+  const renderBox = (box: React.ReactNode) =>
+    render(<TextSearchResultsProvider>{box}</TextSearchResultsProvider>);
+  const typeInBox = (value: string) =>
+    fireEvent.change(screen.getByRole("textbox"), { target: { value } });
+  const answer = (input: string) =>
+    act(() => h.calls.find((call) => call.input === input)?.cb([place("p1")]));
+
+  it("spins on desktop only until places for the current text arrive", () => {
+    renderBox(<MapSearchBox />);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    typeInBox("ab");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    typeInBox("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    typeInBox("abcd");
+    answer("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    answer("abcd");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("stops spinning when the search is cleared before places arrive", () => {
+    renderBox(<MapSearchBox />);
+
+    typeInBox("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it.each([
+    ["desktop", <MapSearchBox key="desktop" />],
+    ["mobile", <MapSearchBoxMobile key="mobile" />],
+  ])("requests places once per change from the %s box", (_name, box) => {
+    renderBox(box);
+
+    typeInBox("abc");
+
+    expect(h.calls.map((call) => call.input)).toEqual(["abc"]);
   });
 });

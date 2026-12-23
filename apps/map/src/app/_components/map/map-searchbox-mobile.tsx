@@ -5,18 +5,13 @@ import Image from "next/image";
 import Link from "next/link";
 import { ChevronLeft, XCircle } from "lucide-react";
 
-import {
-  MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS,
-  Z_INDEX,
-} from "@acme/shared/app/constants";
+import { Z_INDEX } from "@acme/shared/app/constants";
 import { cn } from "@acme/ui";
 import { Input } from "@acme/ui/input";
 
 import { useOnKeyPress } from "~/utils/hooks/use-on-key-press";
 import { onClickPlaceRowMap } from "~/utils/on-click-place-row-map";
-import { debouncedPlacesAutocomplete } from "~/utils/place-autocomplete";
 import { appStore } from "~/utils/store/app";
-import { mapStore } from "~/utils/store/map";
 import { searchStore } from "~/utils/store/search";
 import { setSelectedItem } from "~/utils/store/selected-item";
 import { isGeoMapSearchResult } from "~/utils/types";
@@ -141,26 +136,6 @@ export function MapSearchBoxMobile({
                   text: e.target.value,
                   shouldShowResults: true,
                 });
-
-                const value = e.target.value;
-                if (!value) {
-                  searchStore.setState({ placesResults: [] });
-                } else if (value.length >= MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS) {
-                  const center = mapStore.get("center");
-                  const zoom = mapStore.get("zoom");
-                  // Use debounced autocomplete to reduce API calls
-                  debouncedPlacesAutocomplete(
-                    value,
-                    center,
-                    zoom,
-                    (results) => {
-                      // Only update if the input hasn't changed
-                      if (searchStore.get("text") === value) {
-                        searchStore.setState({ placesResults: results });
-                      }
-                    },
-                  );
-                }
               }}
             />
             {/* <WithLove /> */}

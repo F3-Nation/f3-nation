@@ -28,11 +28,13 @@ const TextSearchResultsContext = createContext<{
   combinedResults: (
     F3LocationMapSearchResult | GeoMapSearchResult | F3RegionMapSearchResult
   )[];
+  isLoadingGeoResults: boolean;
 }>({
   f3RegionResults: [],
   f3LocationResults: [],
   geoResults: [],
   combinedResults: [],
+  isLoadingGeoResults: false,
 });
 
 export const TextSearchResultsProvider = ({
@@ -166,10 +168,10 @@ export const TextSearchResultsProvider = ({
     };
   }, [text]);
 
+  const isSearchable = text.length >= MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS;
+  const isLoadingGeoResults = isSearchable && geoState.query !== text;
   const visibleGeoResults =
-    text.length < MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS || geoState.query !== text
-      ? NO_GEO_RESULTS
-      : geoState.results;
+    isSearchable && !isLoadingGeoResults ? geoState.results : NO_GEO_RESULTS;
 
   const combinedResults = useMemo(() => {
     if (text.length < MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS) return [];
@@ -200,6 +202,7 @@ export const TextSearchResultsProvider = ({
         f3LocationResults,
         geoResults: visibleGeoResults,
         combinedResults,
+        isLoadingGeoResults,
       }}
     >
       {children}
@@ -214,6 +217,7 @@ export const useTextSearchResults = (): {
   combinedResults: (
     F3LocationMapSearchResult | GeoMapSearchResult | F3RegionMapSearchResult
   )[];
+  isLoadingGeoResults: boolean;
 } => {
   return useContext(TextSearchResultsContext);
 };

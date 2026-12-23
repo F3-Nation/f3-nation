@@ -7,7 +7,6 @@ import { Search, XCircle } from "lucide-react";
 
 import {
   getSidebarWidth,
-  MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS,
   SIDEBAR_WIDTH,
   Z_INDEX,
 } from "@acme/shared/app/constants";
@@ -22,8 +21,6 @@ import { Spinner } from "@acme/ui/spinner";
 import { orpc, useQuery } from "~/orpc/react";
 import { useOnKeyPress } from "~/utils/hooks/use-on-key-press";
 import { onClickPlaceRowMap } from "~/utils/on-click-place-row-map";
-import { debouncedPlacesAutocomplete } from "~/utils/place-autocomplete";
-import { mapStore } from "~/utils/store/map";
 import { searchStore } from "~/utils/store/search";
 import {
   isF3LocationMapSearchResult,
@@ -51,10 +48,9 @@ export function MapSearchBox({ className, ...rest }: ComponentProps<"div">) {
   const { data: workoutCount } = useQuery(
     orpc.map.location.workoutCount.queryOptions({ input: undefined }),
   );
-  const { combinedResults } = useTextSearchResults();
+  const { combinedResults, isLoadingGeoResults } = useTextSearchResults();
   const [focusedIndex, setFocusedIndex] = useState(0);
   const shouldRedirectOnResult = useRef(false);
-  const [isLoading, setIsLoading] = useState(false);
   const checkboxContainerRef = useRef<HTMLInputElement>(null);
 
   const { ref: inputRef } = useOnKeyPress<HTMLInputElement>({
@@ -135,32 +131,7 @@ export function MapSearchBox({ className, ...rest }: ComponentProps<"div">) {
                 )}
                 onChange={(e) => {
                   shouldRedirectOnResult.current = true;
-                  const value = e.target.value;
-                  searchStore.setState({ text: value });
-
-                  if (!value) {
-                    searchStore.setState({ placesResults: [] });
-                    setIsLoading(false);
-                  } else if (
-                    value.length >= MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS
-                  ) {
-                    setIsLoading(true);
-                    // Use debounced autocomplete to reduce API calls
-                    debouncedPlacesAutocomplete(
-                      value,
-                      mapStore.get("center"),
-                      mapStore.get("zoom"),
-                      (results) => {
-                        setIsLoading(false);
-                        // Only update if the input hasn't changed
-                        if (searchStore.get("text") === value) {
-                          searchStore.setState({ placesResults: results });
-                        }
-                      },
-                    );
-                  } else {
-                    setIsLoading(false);
-                  }
+                  searchStore.setState({ text: e.target.value });
                 }}
                 onSubmit={() => onSubmit()}
               />
@@ -168,7 +139,9 @@ export function MapSearchBox({ className, ...rest }: ComponentProps<"div">) {
                 <Search aria-hidden className="size-4" />
               </div>
               <div className="absolute top-2 right-2 flex flex-row items-center gap-2">
-                {isLoading && <Spinner className="h-4 w-4 border-2" />}
+                {isLoadingGeoResults && (
+                  <Spinner className="h-4 w-4 border-2" />
+                )}
                 {text && (
                   <button
                     onClick={() => {
