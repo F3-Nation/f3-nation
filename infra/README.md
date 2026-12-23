@@ -12,11 +12,20 @@ lists, the plan warns about it and the daily drift run reports it.
 These GCP projects are managed here, each whole: its APIs, IAM, and the
 resources its stack declares. Any other project is not yet managed by tofu.
 
-| Project             | Stack                                                       |
-| ------------------- | ----------------------------------------------------------- |
-| `f3-github`         | [`bootstrap/`](bootstrap/)                                  |
-| `f3-me-app-staging` | [`apps/me/infra/staging/`](../apps/me/infra/staging/)       |
-| `f3-me-app`         | [`apps/me/infra/production/`](../apps/me/infra/production/) |
+| Project              | Stack                                                         |
+| -------------------- | ------------------------------------------------------------- |
+| `f3-github`          | [`bootstrap/`](bootstrap/)                                    |
+| `f3-me-app-staging`  | [`apps/me/infra/staging/`](../apps/me/infra/staging/)         |
+| `f3-me-app`          | [`apps/me/infra/production/`](../apps/me/infra/production/)   |
+| `f3-api-app-staging` | [`apps/api/infra/staging/`](../apps/api/infra/staging/)       |
+| `f3-api-app`         | [`apps/api/infra/production/`](../apps/api/infra/production/) |
+
+`bootstrap/` also adds its own members to the policy of `f3data`, which holds
+the shared Cloud SQL instances: `roles/cloudsql.client` for the runtime
+account of each app stack that connects to one, limited to its own
+environment's instance, and `roles/iam.securityReviewer` for `tofu-plan`, so
+drift runs can read those grants. The rest of `f3data`, including the access
+of services that no stack manages, is not managed here.
 
 ## Layout
 
