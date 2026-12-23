@@ -17,6 +17,7 @@ export function breakdownFixture(
       aos: 7,
       regions: 2,
       paxMet: 143,
+      minutes: 5760,
     },
     lifetime: {
       postsThroughYear: 310,
@@ -30,10 +31,38 @@ export function breakdownFixture(
     weekdays: [0, 20, 5, 30, 4, 22, 15],
     postDates: ["2025-01-01", "2025-01-08", "2025-07-04"],
     posts: [
-      { date: "2025-01-01", orgId: 1, attendanceType: "pax", paxCount: 12 },
-      { date: "2025-01-08", orgId: 1, attendanceType: "q", paxCount: 31 },
-      { date: "2025-07-04", orgId: 2, attendanceType: "co_q", paxCount: null },
-      { date: "2025-07-04", orgId: 3, attendanceType: "pax", paxCount: 9 },
+      {
+        date: "2025-01-01",
+        orgId: 1,
+        attendanceType: "pax",
+        paxCount: 12,
+        startTime: null,
+        title: null,
+      },
+      {
+        date: "2025-01-08",
+        orgId: 1,
+        attendanceType: "q",
+        paxCount: 31,
+        startTime: null,
+        title: null,
+      },
+      {
+        date: "2025-07-04",
+        orgId: 2,
+        attendanceType: "co_q",
+        paxCount: null,
+        startTime: null,
+        title: null,
+      },
+      {
+        date: "2025-07-04",
+        orgId: 3,
+        attendanceType: "pax",
+        paxCount: 9,
+        startTime: null,
+        title: null,
+      },
     ],
     streak: { longestWeeks: 21, bestWeekPosts: 4 },
     places: [
@@ -44,6 +73,8 @@ export function breakdownFixture(
         regionName: "Riverside",
         posts: 43,
         led: 6,
+        latitude: null,
+        longitude: null,
       },
       {
         orgId: 2,
@@ -52,6 +83,8 @@ export function breakdownFixture(
         regionName: "Riverside",
         posts: 20,
         led: 3,
+        latitude: null,
+        longitude: null,
       },
       {
         orgId: 3,
@@ -60,6 +93,8 @@ export function breakdownFixture(
         regionName: "Highlands",
         posts: 12,
         led: 1,
+        latitude: null,
+        longitude: null,
       },
       {
         orgId: 4,
@@ -68,6 +103,8 @@ export function breakdownFixture(
         regionName: null,
         posts: 9,
         led: 1,
+        latitude: null,
+        longitude: null,
       },
       {
         orgId: 5,
@@ -76,6 +113,8 @@ export function breakdownFixture(
         regionName: "Riverside",
         posts: 6,
         led: 1,
+        latitude: null,
+        longitude: null,
       },
       {
         orgId: 6,
@@ -84,6 +123,8 @@ export function breakdownFixture(
         regionName: "Riverside",
         posts: 4,
         led: 0,
+        latitude: null,
+        longitude: null,
       },
       {
         orgId: 7,
@@ -92,6 +133,8 @@ export function breakdownFixture(
         regionName: "Riverside",
         posts: 2,
         led: 0,
+        latitude: null,
+        longitude: null,
       },
     ],
     home: {
@@ -101,6 +144,8 @@ export function breakdownFixture(
       regionName: "Riverside",
       posts: 43,
       led: 6,
+      latitude: null,
+      longitude: null,
     },
     crew: [
       {
@@ -108,9 +153,10 @@ export function breakdownFixture(
         f3Name: "Hammer",
         avatarUrl: "https://example.test/hammer.png",
         together: 51,
+        dates: ["2025-01-01", "2025-01-08"],
       },
-      { userId: 8, f3Name: null, avatarUrl: null, together: 40 },
-      { userId: 9, f3Name: "Chisel", avatarUrl: null, together: 1 },
+      { userId: 8, f3Name: null, avatarUrl: null, together: 40, dates: [] },
+      { userId: 9, f3Name: "Chisel", avatarUrl: null, together: 1, dates: [] },
     ],
     leading: {
       count: 12,
