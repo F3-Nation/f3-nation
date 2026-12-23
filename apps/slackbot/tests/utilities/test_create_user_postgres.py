@@ -14,6 +14,7 @@ from sqlalchemy import event, inspect, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from scripts import update_slack_users
 from tests import postgres_fixture
 from utilities import helper_functions
 
@@ -705,6 +706,75 @@ def test_slack_identity_restore_rehearsal(isolated_postgres, legacy):
         assert not _identity_constraint_exists(engine)
         with connection.begin():
             connection.exec_driver_sql("DROP TABLE pg_temp.slack_users_restore")
+
+
+@pytest.fixture
+def linked_member(isolated_postgres):
+    """One Slack account linked to the first of three F3 users, stored with an address none of them has."""
+    emails = {name: f"{name}@example.invalid" for name in ("first", "second", "third")}
+    with Session(isolated_postgres) as session:
+        users = {name: User(email=email) for name, email in emails.items()}
+        session.add_all(users.values())
+        session.flush()
+        ids = {name: user.id for name, user in users.items()}
+        session.add(
+            SlackUser(
+                slack_id="U_SYNC",
+                slack_team_id="T_SYNC",
+                user_id=ids["first"],
+                user_name="Synthetic",
+                email="stored@example.invalid",
+                is_admin=False,
+                is_owner=False,
+                is_bot=False,
+            )
+        )
+        session.commit()
+
+    def read():
+        return data_model_utils.DbManager.find_first_record(SlackUser, [SlackUser.slack_id == "U_SYNC"])
+
+    def sync(row, name):
+        return update_slack_users._reconcile_linked_email(row, {"profile": {"email": emails[name]}})
+
+    def stored():
+        row = read()
+        return row.user_id, row.email
+
+    return SimpleNamespace(ids=ids, emails=emails, read=read, sync=sync, stored=stored)
+
+
+@pytest.mark.parametrize("older_email", ["first", "second"], ids=["email-only-write", "relink"])
+def test_slower_sync_does_not_replace_a_newer_link(linked_member, older_email):
+    slower, faster = linked_member.read(), linked_member.read()
+    newest = (linked_member.ids["third"], linked_member.emails["third"])
+    linked_member.sync(faster, "third")
+    assert linked_member.stored() == newest
+
+    result = linked_member.sync(slower, older_email)
+
+    assert linked_member.stored() == newest
+    assert (result.user_id, result.email) == (linked_member.ids["first"], "stored@example.invalid")
+
+    linked_member.sync(linked_member.read(), "second")
+    assert linked_member.stored() == (linked_member.ids["second"], linked_member.emails["second"])
+
+
+def test_sync_waits_for_an_uncommitted_newer_link(isolated_postgres, linked_member):
+    slower = linked_member.read()
+    newest = (linked_member.ids["third"], linked_member.emails["third"])
+    with ThreadPoolExecutor(max_workers=1) as executor, Session(isolated_postgres) as session:
+        session.execute(
+            text("UPDATE slack_users SET user_id = :user_id, email = :email"),
+            {"user_id": newest[0], "email": newest[1]},
+        )
+        waiting = executor.submit(linked_member.sync, slower, "second")
+        with pytest.raises(TimeoutError):
+            waiting.result(timeout=0.5)
+        session.commit()
+        waiting.result(timeout=10)
+
+    assert linked_member.stored() == newest
 
 
 @pytest.mark.parametrize("production", [False, True])

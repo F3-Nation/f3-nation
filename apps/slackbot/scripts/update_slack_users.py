@@ -6,7 +6,7 @@ from sqlalchemy import case, select, update
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 from f3_data_models.models import Attendance, EventInstance, Org, Org_x_SlackSpace, SlackSpace, SlackUser, User
-from f3_data_models.utils import DbManager, get_session
+from f3_data_models.utils import DbManager, get_session, session_scope
 from slack_sdk.errors import SlackApiError
 
 from utilities.constants import is_production_deployment
@@ -28,7 +28,8 @@ def _reconcile_linked_email(slack_user: SlackUser, slack_member: dict) -> SlackU
     current link stays and an F3 Nation admin can update the profile separately.
     If the current F3 user already has the new email, only the stored Slack
     email is updated so later syncs do not look the address up again.
-    Attendance is not moved.
+    Attendance is not moved. If another sync changed the row after this one
+    read it, nothing is written and the next sync checks the member again.
     """
     email = get_member_email(safe_get(slack_member, "profile", "email"))
     if not email:
@@ -39,18 +40,22 @@ def _reconcile_linked_email(slack_user: SlackUser, slack_member: dict) -> SlackU
     matched = DbManager.find_first_record(User, filters=[User.email == email])
     if not matched:
         return slack_user
-    if matched.id == slack_user.user_id:
-        DbManager.update_record(SlackUser, slack_user.id, {SlackUser.email: email})
-        slack_user.email = email
-        return slack_user
 
-    DbManager.update_record(
-        SlackUser,
-        slack_user.id,
-        {SlackUser.email: email, SlackUser.user_id: matched.id},
-    )
-    slack_user.email = email
-    slack_user.user_id = matched.id
+    # The check and the write are one statement, so an overlapping sync cannot save a newer email in between.
+    with session_scope() as session:
+        saved_id = session.scalar(
+            update(SlackUser)
+            .where(
+                SlackUser.id == slack_user.id,
+                SlackUser.user_id == slack_user.user_id,
+                SlackUser.email == slack_user.email,
+            )
+            .values(email=email, user_id=matched.id)
+            .returning(SlackUser.id)
+        )
+    if saved_id is not None:
+        slack_user.email = email
+        slack_user.user_id = matched.id
     return slack_user
 
 
