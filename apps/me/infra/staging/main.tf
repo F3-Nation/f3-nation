@@ -58,11 +58,9 @@ module "app" {
     "roles/viewer"               = [local.tofu_plan]
     "roles/iam.securityReviewer" = [local.tofu_plan]
     # Production's deploy job pulls the image staging built.
-    "roles/artifactregistry.reader"        = ["serviceAccount:github-actions-deploy@f3-me-app.iam.gserviceaccount.com"]
-    "roles/artifactregistry.serviceAgent"  = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
-    "roles/containerregistry.ServiceAgent" = ["serviceAccount:service-${local.project_number}@containerregistry.iam.gserviceaccount.com"]
-    "roles/pubsub.serviceAgent"            = ["serviceAccount:service-${local.project_number}@gcp-sa-pubsub.iam.gserviceaccount.com"]
-    "roles/run.serviceAgent"               = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
+    "roles/artifactregistry.reader"       = ["serviceAccount:github-actions-deploy@f3-me-app.iam.gserviceaccount.com"]
+    "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
+    "roles/run.serviceAgent"              = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
   }
   extra_service_accounts = [local.compute_email, google_service_account.gcs_upload.email]
 

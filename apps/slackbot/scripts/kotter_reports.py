@@ -746,7 +746,7 @@ def send_kotter_reports(
         if run_org_id and org.id != run_org_id:
             continue
         try:
-            settings = SlackSettings(**slack.settings)
+            settings = SlackSettings.from_stored(slack.settings)
             config = get_kotter_config(settings)
             if sample_report and config.org_id:
                 config.enabled = True

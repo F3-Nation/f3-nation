@@ -297,3 +297,22 @@ def test_direct_email_request_rejects_placeholder_before_contacting_admins(monke
     target.conversations_open.assert_not_called()
     target.chat_postMessage.assert_not_called()
     client.views_update.assert_called_once()
+
+
+def test_target_region_info_ignores_unknown_settings_keys(monkeypatch):
+    slack_space = SimpleNamespace(
+        team_id="T_UNCACHED",
+        settings={"team_id": "T_UNCACHED", "downrange_channel": "C_DR", "some_future_setting": False},
+    )
+    monkeypatch.setattr(
+        downrange.DbManager, "find_first_record", MagicMock(return_value=SimpleNamespace(slack_space_id=1))
+    )
+    monkeypatch.setattr(downrange.DbManager, "get", MagicMock(return_value=slack_space))
+    monkeypatch.setattr(downrange, "REGION_RECORDS", {})
+    logger = MagicMock()
+
+    team_id, settings = downrange._get_target_region_info(42, logger)
+
+    assert team_id == "T_UNCACHED"
+    assert settings.downrange_channel == "C_DR"
+    logger.warning.assert_not_called()

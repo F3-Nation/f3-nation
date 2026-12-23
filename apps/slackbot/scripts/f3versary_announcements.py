@@ -8,7 +8,7 @@ import os
 import sys
 import traceback
 from collections.abc import Iterable
-from dataclasses import dataclass, fields
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 from time import sleep
@@ -131,9 +131,7 @@ def _load_settings(
     values["team_id"] = slack_space.team_id
     values["db_id"] = values.get("db_id") or slack_space.id
     values["workspace_name"] = values.get("workspace_name") or slack_space.workspace_name
-    known_field_names = {field.name for field in fields(SlackSettings)}
-    known_values = {key: value for key, value in values.items() if key in known_field_names}
-    settings = SlackSettings(**known_values)
+    settings = SlackSettings.from_stored(values)
 
     belongs_to_org = settings.org_id == org.id
     raw_lead_days = settings.f3versary_announcements_lead_days
