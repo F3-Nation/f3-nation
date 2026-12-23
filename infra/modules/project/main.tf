@@ -58,9 +58,11 @@ data "google_secret_manager_secrets" "live" {
 
 }
 
+# Either storage API is enough to create and list buckets: Cloud Run needs
+# only the JSON API (storage-api), so a project may turn the other off.
 data "google_storage_buckets" "live" {
   project = var.project_id
-  count   = contains(local.live_services, "storage.googleapis.com") ? 1 : 0
+  count   = length(setintersection(local.live_services, ["storage.googleapis.com", "storage-api.googleapis.com"])) > 0 ? 1 : 0
 
 }
 
