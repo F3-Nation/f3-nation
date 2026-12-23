@@ -17,6 +17,10 @@ import {
 import { viewFixture } from "../../lib/breakdown/year-fixture";
 import { stubReducedMotion } from "./helpers";
 
+// These tests play whole animations frame by frame on a faked clock, which is
+// slow on a busy CI runner: give each test room.
+vi.setConfig({ testTimeout: 30_000 });
+
 const show = (data: BreakdownView) =>
   render(<CountScene data={data} advance={vi.fn()} hold={vi.fn()} />);
 

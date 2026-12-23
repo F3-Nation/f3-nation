@@ -5,6 +5,10 @@ import { BreakdownStory } from "@/components/breakdown/breakdown-story";
 import type { SceneProps } from "@/components/breakdown/scene";
 import { yearFixture } from "../lib/breakdown/year-fixture";
 
+// These tests play whole animations frame by frame on a faked clock, which is
+// slow on a busy CI runner: give each test room.
+vi.setConfig({ testTimeout: 30_000 });
+
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 
 vi.mock("next/font/google", () => ({
