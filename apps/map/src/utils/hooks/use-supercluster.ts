@@ -46,6 +46,7 @@ export function useSupercluster<T extends GeoJsonProperties>(
 
   return {
     clusters,
+    zoom,
     getChildren,
     getLeaves,
     getClusterExpansionZoom,

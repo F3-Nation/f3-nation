@@ -22,7 +22,8 @@ export const GoogleAnalytics = ({
           function gtag(){dataLayer.push(arguments);}
           gtag('js', new Date());
           gtag('config', ${JSON.stringify(measurementId)}, {
-          page_path: window.location.pathname,
+            page_path: window.location.pathname,
+            page_location: window.location.origin + window.location.pathname,
           });
         `}
       </Script>
