@@ -51,6 +51,7 @@ def _nearby_hc(
     event_org=None,
     event_region_id=400,
     redraw_error=None,
+    region_error=None,
 ):
     """HC (or `action_id`) on event 7 of region 400 from Nearby, read from `region_record`'s workspace, whose bot
     client is returned with region 400's. Its preblast was posted in C_POSTED unless `event_record` is given;
@@ -64,7 +65,9 @@ def _nearby_hc(
     database.get.return_value = SimpleNamespace(org=event_org)
     monkeypatch.setattr(nearby_events, "DbManager", database)
     monkeypatch.setattr(nearby_events, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
-    monkeypatch.setattr(nearby_events, "get_event_region_id", lambda _event_instance_id: event_region_id)
+    monkeypatch.setattr(
+        nearby_events, "get_event_region_id", MagicMock(return_value=event_region_id, side_effect=region_error)
+    )
     modal = MagicMock()
     monkeypatch.setattr(nearby_events, "build_nearby_events_modal", modal)
     target = SlackSettings(team_id=f"T_{event_region_id}", org_id=event_region_id)
@@ -85,6 +88,12 @@ def _nearby_hc(
         preblast_blocks=[{"type": "section", "text": {"type": "mrkdwn", "text": "Preblast with the new HC"}}],
     )
     build_info = MagicMock(return_value=preblast_info, side_effect=redraw_error)
+    # The live event still points at the same post.
+    monkeypatch.setattr(
+        home,
+        "_build_event_instance_service",
+        lambda: SimpleNamespace(get_by_id=lambda _event_instance_id: preblast_info.event_record),
+    )
     monkeypatch.setattr(event_preblast, "build_preblast_info", build_info)
     monkeypatch.setattr(home, "build_preblast_info", build_info)
     reply = MagicMock()
@@ -153,6 +162,17 @@ def test_a_failed_own_region_redraw_from_nearby_is_logged_and_the_modal_still_re
     sent.logger.error.assert_called_once()
     assert "nearby event 7" in sent.logger.error.call_args.args[0]
     assert "RuntimeError: boom" in sent.logger.error.call_args.args[0]
+
+
+def test_a_failed_region_lookup_from_nearby_is_logged_and_the_modal_still_refreshes(monkeypatch):
+    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), region_error=RuntimeError("db down"))
+
+    sent.modal.assert_called_once()
+    sent.client.chat_update.assert_not_called()
+    sent.reply.assert_not_called()
+    sent.logger.error.assert_called_once()
+    assert "Error updating the preblast of nearby event 7" in sent.logger.error.call_args.args[0]
+    assert "RuntimeError: db down" in sent.logger.error.call_args.args[0]
 
 
 @pytest.mark.parametrize(

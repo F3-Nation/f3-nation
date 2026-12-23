@@ -560,7 +560,15 @@ def handle_nearby_events_hc_action(
     # thread. A preblast not yet posted is left alone. A region- or area-level event with no other preblast channel
     # falls back to its own org's channel.
     # The event's region is read now, not from the button: its AO may have moved since the modal was drawn.
-    event_region_id = get_event_region_id(event_instance_id) if announce else None
+    event_region_id = None
+    if announce:
+        try:
+            event_region_id = get_event_region_id(event_instance_id)
+        except Exception as e:
+            logger.error(
+                f"Error updating the preblast of nearby event {event_instance_id}: {type(e).__name__}: {e}",
+                exc_info=True,
+            )
     if event_region_id:
         from features.calendar import home
 
