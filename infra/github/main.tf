@@ -13,6 +13,12 @@ locals {
     taterhead247   = 26818765
   }
 
+  # Reviewer teams by slug => GitHub team ID. Each team needs read access to
+  # the repository to approve a deploy; its members are managed in GitHub.
+  teams = {
+    "deployment-reviewers-api" = 21308851
+  }
+
   environments = {
     "me-staging" = {
       reviewers         = []
@@ -32,6 +38,27 @@ locals {
       variables = {
         WIF_SA        = "github-actions-deploy@f3-me-app.iam.gserviceaccount.com"
         TOFU_APPLY_SA = "tofu-me-production@f3-github.iam.gserviceaccount.com"
+      }
+    }
+    "api-staging" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["api@*"]
+      variables = {
+        WIF_SA        = "github-actions-deploy@f3-api-app-staging.iam.gserviceaccount.com"
+        TOFU_APPLY_SA = "tofu-api-staging@f3-github.iam.gserviceaccount.com"
+      }
+    }
+    "api-production" = {
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-api"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["api@*"]
+      variables = {
+        WIF_SA        = "github-actions-deploy@f3-api-app.iam.gserviceaccount.com"
+        TOFU_APPLY_SA = "tofu-api-production@f3-github.iam.gserviceaccount.com"
       }
     }
     # The daily drift run plans as this environment's account, and reads the
@@ -58,7 +85,7 @@ locals {
   # workflows'. Listing them keeps a new environment from going unnoticed.
   unmanaged_environments = [
     "admin-production", "admin-staging", "analytics-nonprod", "analytics-production",
-    "api-production", "api-staging", "auth-production", "auth-staging",
+    "auth-production", "auth-staging",
     "auth3-production", "auth3-staging", "copilot", "github-pages",
     "map-production", "map-staging", "posthog-production", "region-pages-production", "region-pages-staging",
     "release-plan", "release-please", "slackbot-production", "slackbot-staging",
@@ -72,6 +99,7 @@ module "environments" {
   owner                  = "F3-Nation"
   repository             = local.repository
   users                  = local.users
+  teams                  = local.teams
   environments           = local.environments
   unmanaged_environments = local.unmanaged_environments
 }
