@@ -122,7 +122,8 @@ has two distinct Slack accounts there.
   Slack email that differs from the stored one THEN, without creating an F3 user
   or changing an F3 user's email, it acts on who has that email:
   - Another F3 user: the identity is relinked to them and the stored Slack email
-    is updated. Past attendance does not move.
+    is updated. Past attendance, roles and positions stay with the original
+    user.
   - The linked F3 user: only the stored Slack email is updated.
   - No F3 user: the link and the stored Slack email stay as they are.
   - If another sync changed the link or email first, its result is kept.
@@ -135,6 +136,9 @@ has two distinct Slack accounts there.
   account no longer resolves to the F3 user the form was filled from, or the form
   does not record that user, THEN nothing is saved and the member is asked to
   reopen it.
+- **AC-18** — GIVEN the SLT Members form WHEN it is opened or saved THEN it uses
+  the stored Slack links, not cached ones, and a save keeps every position holder
+  who has no linked Slack account in the workspace.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -157,8 +161,7 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
 - Keeping the original link when a changed Slack email later gets its own F3
   user, such as by joining another workspace with it. The next sync relinks the
   original identity to that user.
-- Checking the age of cached identities when showing names, avatars or the
-  positions form.
+- Checking the age of cached identities when showing names or avatars.
 
 ## 7. Critical-path test cases
 
@@ -175,6 +178,8 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   current, and overlapping syncs.
 - A cached link before and after it is old enough to re-read, a failed re-read,
   and a User Settings form submitted before and after a relink.
+- The SLT Members form with an outdated cached link, and with a holder it cannot
+  show.
 
 ## 8. Observability
 
