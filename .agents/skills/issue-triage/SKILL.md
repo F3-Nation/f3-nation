@@ -157,8 +157,13 @@ the user.
 To write an approved choice, re-read the labels once more, remove a Convergence
 label that isn't the approved one, then add the approved one if it's missing.
 For neither, only remove. If the label changed after you wrote the fields,
-leave it, and propose the Priority that matches it if the one you wrote
-doesn't.
+leave it.
+
+When you finish, the issue's Priority may not match its label: the label
+changed after you wrote the fields, or someone set a Priority after you made
+the proposal and you kept theirs. If it is lower than [Priority](#priority)
+gives for the label, or higher without live harm to justify it, tell the user
+and propose the matching one.
 
 ### Priority
 
@@ -256,7 +261,8 @@ issue no longer qualifies, and a removal when it now does, and report why.
    Convergence label as [Convergence label](#convergence-label) describes, then
    run `bash $S set` with the approved values that still hold. Skip `set` when
    no Type or field value remains (it exits with `nothing to set`); otherwise
-   wait for it to succeed before you touch any label. Then change an approved label with `gh issue edit`, first re-checking it as
+   wait for it to succeed before you touch any label. Then change an approved
+   label with `gh issue edit`, first re-checking it as
    [Good first issue](#good-first-issue) describes. Write an approved
    Convergence choice as [Convergence label](#convergence-label) describes.
    Then run `bash $S get <n>` to confirm the values and labels.
@@ -302,7 +308,9 @@ A run without an issue number follows these steps over the issues
    and `cvg` cells where it changed. Apply the rows with `bash $S apply`,
    leaving out rows whose four values are all empty (a label-only row is an
    error there); skip `apply` when no rows remain, since it exits with
-   `no rows in` on an empty file.
+   `no rows in` on an empty file. If it fails partway and the remaining rows
+   can't be written, still make the label changes below for the rows already
+   `set`, so no issue is left with a new Priority and its old label.
    Once it succeeds, re-check each approved `yes` and `remove` issue as
    [Good first issue](#good-first-issue) describes and skip any whose change
    no longer holds. Add the label to the remaining `yes` issues with
@@ -318,7 +326,8 @@ A run without an issue number follows these steps over the issues
    `bash $S get` on each issue whose label you added or removed. Check that
    `labels` contains each added label and none of the removed ones, and that no
    issue has both Convergence labels. Where the Convergence label changed,
-   check that Priority is the approved value too. List skipped label changes separately,
+   check that Priority is the approved value too, or one someone else set that
+   you kept and told the user about. List skipped label changes separately,
    each with its reason; a skip is not a failed write.
 
 ### Re-prioritizing the backlog
@@ -344,8 +353,10 @@ that already have one. Change nothing but Priority.
    describes, and run `bash $S apply`. When no rows remain, skip `apply`, which
    fails on an empty file, and go on to the next step.
 5. Run `list` again and compare it with `before.jsonl` and the intended values:
-   every issue has the Priority you meant, and no Type, Effort, App or label
-   changed. Report how many issues changed and how many now sit at each
+   every issue you wrote has the Priority you meant, and no Type, Effort, App
+   or label changed. Separately, list the issues you dropped because of a
+   changed Convergence label, with their current label and Priority; they are
+   not failures. Report how many issues changed and how many now sit at each
    Priority.
 6. Show the user only the exceptions: the current Priority, what the rule would
    make it, your pick and why. Write those once the user answers, then
