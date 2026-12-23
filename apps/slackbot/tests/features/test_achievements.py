@@ -539,7 +539,33 @@ def test_config_achievement_list_stays_within_the_section_limit():
 
     text = _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST)
     assert len(text) <= 3000
-    assert "…and" in text
+    assert text.endswith("_…and 9 more_")
+
+
+def test_config_achievement_list_keeps_every_entry_when_it_fits():
+    achievements_list = [
+        SimpleNamespace(name=f"Award {index}", description="Short", specific_org_id=REGION_ID, auto_award=False)
+        for index in range(1, 4)
+    ]
+
+    form = achievements.AchievementViews.build_config_modal(
+        SimpleNamespace(send_achievements=0, achievement_send_option=None, achievement_channel=None), achievements_list
+    )
+
+    text = _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST)
+    assert text.split("\n") == [f"• *Award {index}* (📍 Region, Manual): _Short_" for index in range(1, 4)]
+    assert "…and" not in text
+
+
+def test_config_achievement_list_omits_a_missing_description():
+    form = achievements.AchievementViews.build_config_modal(
+        SimpleNamespace(send_achievements=0, achievement_send_option=None, achievement_channel=None),
+        [SimpleNamespace(name="Ironman", description=None, specific_org_id=REGION_ID, auto_award=False)],
+    )
+
+    assert _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST) == (
+        "• *Ironman* (📍 Region, Manual)"
+    )
 
 
 def test_manage_achievement_list_escapes_user_supplied_text():

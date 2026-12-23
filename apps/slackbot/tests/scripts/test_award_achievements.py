@@ -256,9 +256,14 @@ def test_announcements_escape_achievement_text_and_keep_member_mentions(monkeypa
         for surface in [fallback, *sections, *contexts]:
             assert "<!channel>" not in surface
             assert "<@U999>" not in surface
-        for member in ("U_SYNTHETIC_1", "U_SYNTHETIC_2"):
-            if f"<@{member}>" in fallback:
-                mentioned_members.add(member)
+        intended = {member for member in ("U_SYNTHETIC_1", "U_SYNTHETIC_2") if f"<@{member}>" in fallback}
+        mentioned_members.update(intended)
+        for section in sections:
+            for member in ("U_SYNTHETIC_1", "U_SYNTHETIC_2"):
+                if member in intended:
+                    assert f"<@{member}>" in section
+                else:
+                    assert f"<@{member}>" not in section
 
     if send_option == "send_in_dms_only":
         assert mentioned_members == set()
