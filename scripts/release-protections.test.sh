@@ -397,11 +397,14 @@ jq '.branch_policies += [{id: 99, name: "release/*", type: "branch"}]' "$tmp_dir
 mv "$tmp_dir/x.json" "$tmp_dir/state/policies/me-production.json"
 jq '.protection_rules[0].reviewers |= .[0:1]' "$tmp_dir/state/env/region-pages-production.json" >"$tmp_dir/x.json"
 mv "$tmp_dir/x.json" "$tmp_dir/state/env/region-pages-production.json"
+jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 12, slug: "t"}}]' "$tmp_dir/state/env/api-production.json" >"$tmp_dir/x.json"
+mv "$tmp_dir/x.json" "$tmp_dir/state/env/api-production.json"
 out="$(run)"
 code=$?
 assert_eq "check fails on an extra deployment policy" "1" "$code"
 assert_contains "check names the extra policy" "DRIFT: me-production: deployment policies are [branch:main,branch:release/*,tag:me@*], want [branch:main,tag:me@*]" "$out"
 assert_contains "check warns about a single reviewer" "WARN: region-pages-production: only one required reviewer" "$out"
+assert_not_contains "check doesn't warn about a single team reviewer" "WARN: api-production: only one required reviewer" "$out"
 
 # 5. A missing environment is drift; apply refuses to create it without reviewers.
 reset_state

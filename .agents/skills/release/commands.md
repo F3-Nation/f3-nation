@@ -56,7 +56,8 @@ stops the release before anything changes:
   `<app>-production` environment of each released app whose deploy workflow
   names one (Homepage deploys through `github-pages` and gets no reviewer
   check):
-  `test "$(gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null')" = true && echo "<env> reviewer: true" || echo "<env> reviewer: false"`.
+  `gh api repos/<owner>/<repo>/environments/<env> --jq '.protection_rules[].reviewers[]? | if .type == "Team" then "team:\(.reviewer.slug)" else .reviewer.login end' | while read -r r; do case "$r" in team:*) gh api "orgs/<owner>/teams/${r#team:}/members" --jq '.[].login' ;; *) echo "$r" ;; esac; done | sort -u | grep -qx '<login>' && echo "<env> reviewer: true" || echo "<env> reviewer: false"`.
+  A reviewer team counts through its members.
 - With a migration, the migration login's secret is readable
   (`gcloud secrets versions access latest --secret <MIGRATE_DATABASE_URL_…> --project f3data >/dev/null`).
 - With a stacks-deployed app in a Production plan, its state bucket is

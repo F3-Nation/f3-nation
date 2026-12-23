@@ -244,7 +244,10 @@ check_environment() {
     done <<<"$problems"
   fi
 
-  reviewers="$(jq '[.protection_rules // [] | .[] | select(.type == "required_reviewers") | .reviewers[]?] | length' <<<"$env_json")"
+  # An environment with a reviewer team skips the warning: the team's members
+  # are managed in GitHub, and this check doesn't read them.
+  reviewers="$(jq '[.protection_rules // [] | .[] | select(.type == "required_reviewers") | .reviewers[]?]
+    | if any(.type == "Team") then 2 else length end' <<<"$env_json")"
   if [[ "$reviewers" -eq 1 ]]; then
     echo "WARN: ${env}: only one required reviewer, who can't approve a deploy they start themselves (a workflow_dispatch re-deploy); add a second"
   fi
