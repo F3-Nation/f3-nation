@@ -48,7 +48,8 @@ module "project" {
   # People apply this stack through roles/admin on the organization, granted
   # to gcp.owners@f3nation.com. It covers this project and the state bucket,
   # the bucket's objects and IAM policy included, so neither policy here
-  # names a person.
+  # names a person. No stack declares that grant, so no drift run reports its
+  # loss: give the group access here before removing or narrowing it.
   iam_bindings = {
     # Drift runs read every stack, this one included.
     "roles/viewer"               = [google_service_account.tofu_plan.member]
