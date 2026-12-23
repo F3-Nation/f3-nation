@@ -183,7 +183,8 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   and a User Settings form submitted before and after a relink.
 - The SLT Members and Edit Region forms with an outdated cached link, with a
   person they cannot show, and submitted after a relink or a change of holders or
-  admins, including a relink to someone the form also shows.
+  admins, including a relink to someone the form also shows and one made before a
+  position is added or edited from the SLT Members form.
 
 ## 8. Observability
 
