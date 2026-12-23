@@ -22,12 +22,16 @@ does not return.
 - Key code: [the page](../../apps/me/src/app/[year]/page.tsx),
   [the `/breakdown` forward](../../apps/me/src/app/breakdown/page.tsx),
   [the story and its stage](../../apps/me/src/components/breakdown/breakdown-story.tsx),
+  [the signed-out invitation](../../apps/me/src/components/breakdown/breakdown-invite.tsx),
+  [the proxy rule that lets him reach it](../../apps/me/src/proxy.ts),
   [the scenes and their order](../../apps/me/src/components/breakdown/scenes/index.ts),
   [what a scene is given](../../apps/me/src/components/breakdown/scene.ts),
   [the year laid out for the scenes](../../apps/me/src/lib/breakdown/view.ts),
   [year parsing](../../apps/me/src/lib/breakdown/story.ts).
 - Tests: [page](../../apps/me/__tests__/app/breakdown-page.test.tsx),
   [story](../../apps/me/__tests__/components/breakdown-story.test.tsx),
+  [invitation](../../apps/me/__tests__/components/breakdown-invite.test.tsx),
+  [proxy](../../apps/me/__tests__/proxy.test.ts),
   [layout of the year](../../apps/me/__tests__/lib/breakdown/view.test.ts),
   [year parsing](../../apps/me/__tests__/lib/breakdown/story.test.ts), and
   [one per scene](../../apps/me/__tests__/components/breakdown/).
@@ -57,8 +61,19 @@ year** is this year when today is in December, and last year otherwise. A
   `/<default year>`. The redirect is worked out per request, never at build
   time.
 - **AC-4** — GIVEN a visitor who is not signed in WHEN he opens `/<year>`
-  THEN the existing auth proxy sends him to sign in and returns him to the
-  same address afterwards. This page adds no public route.
+  THEN the auth proxy lets him through and the page shows the title page for
+  that year with a "Sign in" link, which signs him in and returns him to the
+  same address. The page shows him nothing else and does not call the API:
+  `me.breakdown` is only ever called with a session. Every other page still
+  sends a signed-out visitor to sign in.
+- **AC-4a** — GIVEN a link to `/<year>` shared somewhere that previews links
+  WHEN the preview is fetched THEN the page answers with a title naming the
+  year, a description, and a 1200 by 630 card, as Open Graph and Twitter
+  tags with whole addresses. The preview is the same for every man, because
+  whoever fetches it is not signed in. A year listed in
+  `BREAKDOWN_CARD_YEARS` uses `public/breakdown-card-<year>.png`; any other
+  year uses `public/breakdown-card.png`, which has no year on it. Both are
+  drawn from [`apps/me/docs/breakdown-card.html`](../../apps/me/docs/breakdown-card.html).
 - **AC-5** — GIVEN a year with posts WHEN the page is opened THEN a title
   page names the year and the man, and "Let's roll" starts the story. Its
   scenes come in this order: post count; the year as a ring of days; the
@@ -116,17 +131,27 @@ year** is this year when today is in December, and last year otherwise. A
 
 ## 5. Roles & authorization (RBAC)
 
-| Action            | Roles allowed     | Org scope      | Enforced where                     |
-| ----------------- | ----------------- | -------------- | ---------------------------------- |
-| Open `/<year>`    | any signed-in man | his own data   | auth proxy, `requireAuth`, the API |
-| Open `/breakdown` | anyone            | none (forward) | forwards to a guarded address      |
+| Action                          | Roles allowed     | Org scope      | Enforced where                        |
+| ------------------------------- | ----------------- | -------------- | ------------------------------------- |
+| Action                          | Roles allowed     | Org scope      | Enforced where                        |
+| ------------------------------  | ----------------- | -------------- | ------------------------------------- |
+| See his year at `/<year>`       | any signed-in man | his own data   | `getSessionUser` in the page, the API |
+| See the invitation at `/<year>` | anyone            | none           | nothing to guard: it holds no data    |
+| Open `/breakdown`               | anyone            | none (forward) | forwards to `/<year>`                 |
 
-The page holds no data of its own. Everything it shows comes from one call
-made with the caller's own access token, and the API decides whose year it is.
+The page holds no data of its own. Everything it shows a signed-in man comes
+from one call made with his own access token, and the API decides whose year
+it is. `/<year>` is the one address behind sign-in that the auth proxy lets a
+signed-out visitor reach; the page checks the session itself before it asks
+the API for anything, so a mistake in the proxy cannot show a year to someone
+who is not signed in.
 
 ## 6. Out of scope / non-goals
 
-- A picture of the closing card, or a public link to a man's year.
+- A picture of the closing card, a preview that differs from man to man, or
+  a public link to a man's year.
+- Asking search engines to list the page: `robots.txt` still asks every
+  crawler to stay off every path.
 - Weather, sunrise, goals, lineage, and his standing among other men: the
   read does not return them. The start times it does return are not used
   yet.
@@ -140,6 +165,11 @@ made with the caller's own access token, and the API decides whose year it is.
 - A signed-in man opens `/2025`, sees the title page, and "Let's roll" shows
   his post count (AC-1, AC-5).
 - `/2099`, `/2010` and `/nope` are not found, with no API call (AC-2).
+- A signed-out visitor to `/2025` gets the title page and a "Sign in" link
+  back to `/2025`, with no API call; a signed-out visitor to `/profile` is
+  still sent to sign in (AC-4).
+- The page's metadata names the year and points at that year's card, or the
+  card with no year (AC-4a).
 - `/breakdown` forwards to last year in June and this year in December (AC-3).
 - The buttons, arrow keys, space bar, a tap and a swipe each move the story,
   and a scene can hold it (AC-6).

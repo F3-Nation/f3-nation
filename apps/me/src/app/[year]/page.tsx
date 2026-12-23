@@ -5,36 +5,81 @@ import { notFound, redirect } from "next/navigation";
 import { ORPCError } from "@orpc/client";
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 import { ApiUnavailable } from "@acme/ui/api-unavailable";
+import { BreakdownInvite } from "@/components/breakdown/breakdown-invite";
 import { BreakdownStory } from "@/components/breakdown/breakdown-story";
 import { env } from "@/env";
 import { getMyBreakdown, isNotFoundApiError } from "@/lib/api/client";
-import { requireAuth } from "@/lib/auth/server";
+import { getSessionUser } from "@/lib/auth/server";
 import type { Breakdown } from "@/lib/breakdown/story";
 import {
   BREAKDOWN_FIRST_YEAR,
+  breakdownCardFor,
   breakdownYearFromPath,
   sameDayLastYear,
 } from "@/lib/breakdown/story";
 import { logError, logWarn } from "@/lib/logging";
-
-export const metadata: Metadata = {
-  title: "Beatdown Breakdown — F3 Me",
-  description: "Your year of F3, from the workouts you posted at.",
-};
 
 interface PageProps {
   params: Promise<{ year: string }>;
 }
 
 /**
+ * What the link looks like when it is shared. It is the same for everyone:
+ * whoever fetches a preview is not signed in, so it says nothing of any man.
+ */
+export async function generateMetadata({
+  params,
+}: PageProps): Promise<Metadata> {
+  const year = breakdownYearFromPath((await params).year, new Date());
+  if (year === null) return {};
+  const title = `Your ${year} Beatdown Breakdown`;
+  const description =
+    "Every post, every Q and every man you stood beside, one scene at a time. Sign in to F3 Me to see your year.";
+  const card = {
+    url: breakdownCardFor(year),
+    width: 1200,
+    height: 630,
+    alt: "Beatdown Breakdown: your year in the gloom",
+  };
+  return {
+    // A preview needs whole addresses; without a usable one, leave Next's default
+    metadataBase: URL.canParse(env.NEXT_PUBLIC_SITE_URL)
+      ? new URL(env.NEXT_PUBLIC_SITE_URL)
+      : undefined,
+    title: `${title} — F3 Me`,
+    description,
+    openGraph: {
+      type: "website",
+      siteName: "F3 Me",
+      url: `/${year}`,
+      title,
+      description,
+      images: [card],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title,
+      description,
+      images: [card],
+    },
+  };
+}
+
+/**
  * A man's Beatdown Breakdown for a year, at `/<year>`. This is the only
  * top-level dynamic route, so any other unknown address lands here too and
  * gets the not-found page.
+ *
+ * The proxy lets a visitor who is not signed in reach this page, so that a
+ * shared link has a preview and he has somewhere to land. He gets the
+ * invitation to sign in and nothing else: the API is only ever called with a
+ * session.
  */
 export default async function BreakdownPage({ params }: PageProps) {
   const year = breakdownYearFromPath((await params).year, new Date());
   if (year === null) notFound();
-  const session = await requireAuth();
+  const session = await getSessionUser();
+  if (!session) return <BreakdownInvite year={year} />;
   const context = {
     sessionUserId: session.userId,
     apiBaseUrl: env.F3_API_BASE_URL,

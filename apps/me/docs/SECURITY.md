@@ -159,6 +159,10 @@ Public routes:
 - `/api/auth/callback`
 - `/api/auth/logout`
 - `/api/auth/me`
+- `/<year>` (four digits), for a visitor with no session only: the Beatdown
+  Breakdown's sign-in invitation and its link-preview tags. It renders no
+  user data and makes no API call; see
+  [the page spec](../../../docs/specs/me-breakdown-page.md), AC-4.
 - static assets and framework internals
 
 Protected routes require a valid token path. Missing or stale tokens lead to either a middleware refresh or a redirect back to the login page.

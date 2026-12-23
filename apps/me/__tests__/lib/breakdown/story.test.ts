@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  breakdownCardFor,
   breakdownYearFromPath,
   defaultBreakdownYear,
   sameDayLastYear,
@@ -45,5 +46,16 @@ describe("sameDayLastYear", () => {
 
   it("falls back a day from a leap day", () => {
     expect(sameDayLastYear("2024-02-29")).toBe("2023-02-28");
+  });
+});
+
+describe("breakdownCardFor", () => {
+  it("is a year's own card where one was drawn", () => {
+    expect(breakdownCardFor(2026)).toBe("/breakdown-card-2026.png");
+  });
+
+  it("is the card with no year on it otherwise", () => {
+    expect(breakdownCardFor(2025)).toBe("/breakdown-card.png");
+    expect(breakdownCardFor(2027)).toBe("/breakdown-card.png");
   });
 });

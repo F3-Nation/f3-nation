@@ -37,3 +37,17 @@ export function sameDayLastYear(date: string): string {
   const monthDay = date.slice(5) === "02-29" ? "02-28" : date.slice(5);
   return `${Number(date.slice(0, 4)) - 1}-${monthDay}`;
 }
+
+/** Years with a link-preview card of their own in `public/`. */
+const BREAKDOWN_CARD_YEARS: readonly number[] = [2026];
+
+/**
+ * The picture a shared link to a year's Breakdown is previewed with: that
+ * year's own card where one was drawn, and the card with no year on it
+ * otherwise.
+ */
+export function breakdownCardFor(year: number): string {
+  return BREAKDOWN_CARD_YEARS.includes(year)
+    ? `/breakdown-card-${year}.png`
+    : "/breakdown-card.png";
+}

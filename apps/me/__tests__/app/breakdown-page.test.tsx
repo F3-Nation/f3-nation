@@ -5,28 +5,37 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type * as ClientModule from "@/lib/api/client";
 import { yearFixture } from "../lib/breakdown/year-fixture";
 
-const { getMyBreakdown, redirect, notFound, requireAuth, logError, logWarn } =
-  vi.hoisted(() => ({
-    getMyBreakdown: vi.fn(),
-    redirect: vi.fn((url: string) => {
-      throw new Error(`NEXT_REDIRECT ${url}`);
-    }),
-    notFound: vi.fn(() => {
-      throw new Error("NEXT_NOT_FOUND");
-    }),
-    requireAuth: vi.fn(),
-    logError: vi.fn(),
-    logWarn: vi.fn(),
-  }));
+const {
+  getMyBreakdown,
+  redirect,
+  notFound,
+  getSessionUser,
+  logError,
+  logWarn,
+} = vi.hoisted(() => ({
+  getMyBreakdown: vi.fn(),
+  redirect: vi.fn((url: string) => {
+    throw new Error(`NEXT_REDIRECT ${url}`);
+  }),
+  notFound: vi.fn(() => {
+    throw new Error("NEXT_NOT_FOUND");
+  }),
+  getSessionUser: vi.fn(),
+  logError: vi.fn(),
+  logWarn: vi.fn(),
+}));
 
-vi.mock("@/lib/auth/server", () => ({ requireAuth }));
+vi.mock("@/lib/auth/server", () => ({ getSessionUser }));
 vi.mock("@/lib/api/client", async () => {
   const { isNotFoundApiError } =
     await vi.importActual<typeof ClientModule>("@/lib/api/client");
   return { getMyBreakdown, isNotFoundApiError };
 });
 vi.mock("@/env", () => ({
-  env: { F3_API_BASE_URL: "https://api.test/v1" },
+  env: {
+    F3_API_BASE_URL: "https://api.test/v1",
+    NEXT_PUBLIC_SITE_URL: "https://me.test",
+  },
 }));
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("next/navigation", () => ({
@@ -61,7 +70,7 @@ describe("BreakdownPage", () => {
     vi.clearAllMocks();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
-    requireAuth.mockResolvedValue({ userId: 42 });
+    getSessionUser.mockResolvedValue({ userId: 42 });
     getMyBreakdown.mockImplementation((year: number) =>
       Promise.resolve(yearFixture({ year })),
     );
@@ -80,6 +89,28 @@ describe("BreakdownPage", () => {
       screen.getByRole("region", { name: "2025 Beatdown Breakdown" }),
     ).toBeDefined();
     expect(screen.getByRole("button", { name: "Let's roll" })).toBeDefined();
+  });
+
+  it("invites a visitor who is not signed in, and asks the API for nothing", async () => {
+    getSessionUser.mockResolvedValue(null);
+
+    render(await renderPage("2025"));
+
+    expect(
+      screen.getByRole("region", { name: "2025 Beatdown Breakdown" }),
+    ).toBeDefined();
+    expect(
+      screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
+    ).toBe("/api/auth/login?returnTo=%2F2025");
+    expect(screen.queryByRole("button", { name: "Let's roll" })).toBeNull();
+    expect(getMyBreakdown).not.toHaveBeenCalled();
+  });
+
+  it("still finds nothing at a bad year for a visitor who is not signed in", async () => {
+    getSessionUser.mockResolvedValue(null);
+
+    await expect(renderPage("2099")).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(getSessionUser).not.toHaveBeenCalled();
   });
 
   it("fetches last year too, for the comparison", async () => {
@@ -134,7 +165,7 @@ describe("BreakdownPage", () => {
     "is not found for %j, before anything is asked of the API",
     async (segment) => {
       await expect(renderPage(segment)).rejects.toThrow("NEXT_NOT_FOUND");
-      expect(requireAuth).not.toHaveBeenCalled();
+      expect(getSessionUser).not.toHaveBeenCalled();
       expect(getMyBreakdown).not.toHaveBeenCalled();
     },
   );
@@ -247,5 +278,50 @@ describe("BreakdownPage", () => {
       expect.objectContaining({ year: 2025 }),
       err,
     );
+  });
+});
+
+describe("the Breakdown page's link preview", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-23T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function metadataFor(year: string) {
+    const { generateMetadata } = await import("@/app/[year]/page");
+    return generateMetadata({ params: Promise.resolve({ year }) });
+  }
+
+  it("names the year and shows that year's card", async () => {
+    const metadata = await metadataFor("2026");
+
+    expect(metadata.title).toBe("Your 2026 Beatdown Breakdown — F3 Me");
+    expect(String(metadata.metadataBase)).toBe("https://me.test/");
+    expect(metadata.openGraph).toMatchObject({
+      url: "/2026",
+      title: "Your 2026 Beatdown Breakdown",
+      siteName: "F3 Me",
+      images: [{ url: "/breakdown-card-2026.png", width: 1200, height: 630 }],
+    });
+    expect(metadata.twitter).toMatchObject({ card: "summary_large_image" });
+    expect(metadata.description).toContain("Sign in");
+  });
+
+  it("falls back to the card with no year on it", async () => {
+    const metadata = await metadataFor("2019");
+
+    expect(metadata.openGraph).toMatchObject({
+      title: "Your 2019 Beatdown Breakdown",
+      images: [{ url: "/breakdown-card.png" }],
+    });
+  });
+
+  it("says nothing of its own for an address that is not a year", async () => {
+    expect(await metadataFor("2099")).toEqual({});
+    expect(await metadataFor("nope")).toEqual({});
   });
 });
