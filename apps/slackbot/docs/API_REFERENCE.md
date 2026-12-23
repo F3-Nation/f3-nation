@@ -103,7 +103,7 @@ are in [`features/backblast.py`](../features/backblast.py). What each stores is 
 
 - For an existing event, the bot sends `formMetaKeys` to preserve the stored
   date, location and unlisted form fields. A listed form field omitted from
-  `meta` is cleared. An empty list makes no form edits. The API retains the
+  `meta` is cleared. An empty list makes no form metadata edits. The API retains the
   weather reading and recalculates the Gloom Misery Index independently.
 - Weather is best effort: any failed capture call posts the backblast without
   a weather line.
