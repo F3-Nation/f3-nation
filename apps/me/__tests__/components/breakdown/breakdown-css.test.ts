@@ -44,3 +44,17 @@ describe("the Previous and Next buttons on a phone", () => {
     expect(wide).toMatch(/position:\s*static/);
   });
 });
+
+describe("for a man who asks for less motion", () => {
+  // A very short transition is still a transition: a scene that sets a size
+  // and measures it at once would read the old size, so they are off
+  it("turns transitions off instead of shortening them", () => {
+    const reduced =
+      /@media \(prefers-reduced-motion: reduce\) \{\s*\.bb-root \*,[^{]*\{([^}]*)\}/.exec(
+        css,
+      )?.[1];
+
+    expect(reduced).toMatch(/transition:\s*none\s*!important/);
+    expect(reduced).not.toMatch(/transition-duration/);
+  });
+});
