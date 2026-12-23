@@ -3,7 +3,7 @@ import re
 from logging import Logger
 
 import requests
-from f3_data_models.models import Org, Role, Role_x_User_x_Org, SlackUser
+from f3_data_models.models import Org, Role, Role_x_User_x_Org
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
@@ -11,8 +11,28 @@ from features import connect
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_admin_users
-from utilities.helper_functions import get_user, safe_get, upload_files_to_storage
+from utilities.helper_functions import (
+    get_linked_user_ids,
+    get_user,
+    is_form_out_of_date,
+    opened_with_metadata,
+    safe_get,
+    upload_files_to_storage,
+)
 from utilities.slack import actions, orm
+
+FORM_OUT_OF_DATE = (
+    "Your changes weren't saved because this form is out of date. Please reopen Region Info and try again."
+)
+
+
+def _get_shown_admins(region_record: SlackSettings) -> dict[str, int]:
+    """Return the F3 user ID behind each Slack account the form shows as a region admin.
+
+    Admins with no Slack account in the workspace are left out; they are managed in the admin portal.
+    """
+    admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
+    return {slack_user.slack_id: slack_user.user_id for _, slack_user in admin_users if slack_user}
 
 
 def build_region_form(
@@ -29,9 +49,7 @@ def build_region_form(
     if not org_record:
         connect.build_connect_options_form(body, client, logger, context)
     else:
-        # Get current admin users, only those with slack ids
-        admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
-        admin_user_ids = [u[1].slack_id for u in admin_users if safe_get(u[1], "slack_id")]
+        shown_admins = _get_shown_admins(region_record)
 
         if safe_get(org_meta, actions.REGION_DEFAULT_PV_FILTERS):
             full_pv_filter_url = f"https://pax-vault.f3nation.com/stats/region/{org_record.id}?{org_meta[actions.REGION_DEFAULT_PV_FILTERS]}"
@@ -49,7 +67,7 @@ def build_region_form(
                 actions.REGION_TWITTER: org_record.twitter,
                 actions.REGION_FACEBOOK: org_record.facebook,
                 actions.REGION_INSTAGRAM: org_record.instagram,
-                actions.REGION_ADMINS: admin_user_ids,
+                actions.REGION_ADMINS: list(shown_admins),
             }
         )
 
@@ -66,6 +84,7 @@ def build_region_form(
             trigger_id=safe_get(body, "trigger_id"),
             title_text="Edit Region",
             callback_id=actions.REGION_CALLBACK_ID,
+            parent_metadata=opened_with_metadata(shown_admins.items()),
             new_or_add="add",
         )
 
@@ -73,9 +92,18 @@ def build_region_form(
 def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = REGION_FORM.get_selected_values(body)
 
-    admin_users_slack = safe_get(form_data, actions.REGION_ADMINS)
-    admin_users: list[SlackUser] = [get_user(user_id, region_record, client, logger) for user_id in admin_users_slack]
-    admin_user_ids = [u.user_id for u in admin_users]
+    # Without this, saving could make someone an admin who was not one when the form opened, or keep a removed one.
+    shown_admins = _get_shown_admins(region_record)
+    if is_form_out_of_date(body, shown_admins.items()):
+        logger.warning("slackbot.region.save_refused reason=form_out_of_date")
+        send_error_response(body, client, FORM_OUT_OF_DATE)
+        return
+
+    linked_user_ids = get_linked_user_ids(region_record.team_id)
+    admin_user_ids = [
+        linked_user_ids.get(slack_id) or get_user(slack_id, region_record, client, logger).user_id
+        for slack_id in safe_get(form_data, actions.REGION_ADMINS)
+    ]
 
     file = safe_get(form_data, actions.REGION_LOGO, 0)
     if file:
@@ -141,15 +169,13 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
         if user_id
     ]
 
-    # pull existing admin users, only delete those that have slack users (other admins should be managed in maps)
-    existing_admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
-    existing_admin_users_ids = [u[1].user_id for u in existing_admin_users if safe_get(u[1], "user_id")]
+    # Only the admins the form showed; the others have no Slack account here and are managed in the admin portal.
     DbManager.delete_records(
         Role_x_User_x_Org,
         filters=[
             Role_x_User_x_Org.org_id == region_record.org_id,
             Role_x_User_x_Org.role_id == admin_role_id,
-            Role_x_User_x_Org.user_id.in_(existing_admin_users_ids),
+            Role_x_User_x_Org.user_id.in_(list(shown_admins.values())),
         ],
     )
     DbManager.create_or_ignore(Role_x_User_x_Org, admin_records)

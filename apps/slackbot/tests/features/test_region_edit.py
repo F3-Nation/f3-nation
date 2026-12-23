@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from f3_data_models.models import Org
 
 from features import region
+from utilities.helper_functions import opened_with_metadata
 from utilities.slack import actions
 
 LOGO_FILE = {"id": "SYNTHETIC_LOGO", "filetype": "png", "mimetype": "image/png"}
@@ -19,7 +20,9 @@ def _region_form_body():
         actions.REGION_LOGO: {actions.REGION_LOGO: {"type": "file_input", "files": [LOGO_FILE]}},
         actions.REGION_ADMINS: {actions.REGION_ADMINS: {"type": "multi_users_select", "selected_users": []}},
     }
-    return {"user": {"id": "U_SYNTHETIC"}, "view": {"id": "V1", "state": {"values": values}, "blocks": []}}
+    metadata = opened_with_metadata([])
+    view = {"id": "V1", "private_metadata": metadata, "state": {"values": values}, "blocks": []}
+    return {"user": {"id": "U_SYNTHETIC"}, "view": view}
 
 
 def _submit_region_form(monkeypatch, uploaded_urls):
@@ -33,6 +36,7 @@ def _submit_region_form(monkeypatch, uploaded_urls):
     monkeypatch.setattr(region.DbManager, "delete_records", MagicMock())
     monkeypatch.setattr(region.DbManager, "create_or_ignore", MagicMock())
     monkeypatch.setattr(region, "get_admin_users", MagicMock(return_value=[]))
+    monkeypatch.setattr(region, "get_linked_user_ids", MagicMock(return_value={}))
     body = _region_form_body()
     client = MagicMock()
 
