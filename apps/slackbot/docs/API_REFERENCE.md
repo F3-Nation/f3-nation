@@ -87,6 +87,12 @@ refuses an achievement that region can't use, so the bot checks only that the
 workspace has a region. See
 [Awarding an achievement by hand](../../../docs/specs/achievement-awards.md).
 
+Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
+own key. The bot checks that the member is a region admin or Site Q. The API
+checks editor access on the stored host and rejects an inactive workout or a
+host or region mismatch. Send the closure state and optional reason, not the
+schedule or a copy of metadata: unrelated edits must survive the save.
+
 ### Recurring workout end dates
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API

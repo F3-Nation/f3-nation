@@ -7288,6 +7288,100 @@
         ]
       }
     },
+    "/v1/event-instance/id/{id}/closure": {
+      "post": {
+        "description": "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
+        "operationId": "eventInstance.setClosure",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The workout to close or reopen",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "closed": {
+                    "description": "Close the workout when true; clear its exception when false",
+                    "type": "boolean"
+                  },
+                  "expectedOrgId": {
+                    "description": "The host organization when the workout was selected",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "maxLength": 3000,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Optional closing reason; ignored on reopen"
+                  },
+                  "regionId": {
+                    "description": "The region in which the action was requested",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expectedOrgId",
+                  "regionId",
+                  "closed"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "The updated workout",
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Close or reopen a workout without changing its schedule",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
     "/v1/event-instance/id/{id}/weather": {
       "post": {
         "description": "Returns the event's stored weather reading, or looks one up once (National Weather Service, falling back to Open-Meteo) at its location and start time and stores it in `meta.weather`. A stored reading is never replaced. Returns null, storing nothing, when there is nothing to store yet: the event has no location or start time (or an invalid one), the location has no coordinates, the workout hasn't started, or a weather source failed without answering and no other source had a reading. A later call tries again. Waits at most 8 seconds for the weather sources.",
