@@ -2,7 +2,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 
 import { EVENT_CATEGORY_LABEL_MAP, Z_INDEX } from "@acme/shared/app/constants";
@@ -14,7 +14,18 @@ import {
 import { Case } from "@acme/shared/common/enums";
 import { convertCase, safeParseInt } from "@acme/shared/common/functions";
 import { cn } from "@acme/ui";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@acme/ui/alert-dialog";
 import { Button } from "@acme/ui/button";
+import { Checkbox } from "@acme/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -81,6 +92,10 @@ const EventInsertForm = EventInsertSchema.omit({ meta: true }).extend({
   }),
   eventTypeIds: z.number().array().min(1, { error: "Event type is required" }),
   startDate: z.string().min(1, { error: "Start date is required" }),
+  // Null is open-ended; an empty string means the admin opted in but hasn't picked a day.
+  endDate: z.iso
+    .date({ error: "Choose an end date or uncheck Set an end date." })
+    .nullable(),
   dayOfWeek: z.enum(DayOfWeek, {
     error: "Day of week is required",
   }),
@@ -92,6 +107,10 @@ export default function AdminWorkoutsModal({
 }: {
   data: DataType[ModalType.ADMIN_EVENTS];
 }) {
+  return <WorkoutForm key={data.id ?? "new"} data={data} />;
+}
+
+function WorkoutForm({ data }: { data: DataType[ModalType.ADMIN_EVENTS] }) {
   const { data: regionOrgs } = useFetchAllPages({
     path: ["org", "all"],
     queryKey: ["org.all.everyRegion", "adminWorkoutsModal"],
@@ -145,7 +164,6 @@ export default function AdminWorkoutsModal({
   );
   const event = eventResponse?.event;
   const isEditing = !!event;
-  const actionText = isEditing ? "update" : "create";
   const fallbackActionText = isEditing ? "update" : "add";
   const actionTextPast = isEditing ? "updated" : "added";
 
@@ -188,9 +206,14 @@ export default function AdminWorkoutsModal({
     },
   });
 
+  const originalEndDate = useRef<string | null>(null);
+
   // A background refetch hands back a new `event`; keep fields the admin has
   // edited and refresh only the untouched ones.
   useEffect(() => {
+    if (!form.getFieldState("endDate").isDirty) {
+      originalEndDate.current = event?.endDate ?? null;
+    }
     form.reset(
       {
         id: event?.id,
@@ -224,18 +247,26 @@ export default function AdminWorkoutsModal({
         router.refresh();
         setIsSubmitting(false);
       },
-      onError: (err) => {
+      onError: async (err) => {
+        const conflict = err instanceof ORPCError && err.code === "CONFLICT";
+        if (conflict) await invalidateQueries("event");
         toast.error(
-          err instanceof ORPCError && err.code === "UNAUTHORIZED"
-            ? `You are not authorized to ${actionText} this event`
-            : `Failed to ${fallbackActionText} event`,
+          err instanceof ORPCError &&
+            (err.code === "UNAUTHORIZED" || err.code === "BAD_REQUEST")
+            ? err.message
+            : conflict
+              ? "This event changed. Reopen it and try again."
+              : `Failed to ${fallbackActionText} event`,
         );
         setIsSubmitting(false);
       },
     }),
   );
 
-  const onSubmit = async (data: EventInsertFormType) => {
+  const endDateToggleId = useId();
+  const [pendingEndDate, setPendingEndDate] = useState<string | null>(null);
+
+  const onSubmit = (data: EventInsertFormType, confirmedEndDate?: string) => {
     // Validate times
     const eventTypeIds = data.eventTypeIds;
     if (!eventTypeIds.length) {
@@ -279,10 +310,20 @@ export default function AdminWorkoutsModal({
     //   return;
     // }
 
+    if (
+      data.endDate &&
+      data.endDate !== event?.endDate &&
+      data.endDate !== confirmedEndDate
+    ) {
+      setPendingEndDate(data.endDate);
+      return;
+    }
+
     setIsSubmitting(true);
     const { lastAnnualReview: _, ...eventFields } = data;
-    await crupdateEvent.mutateAsync({
+    crupdateEvent.mutate({
       ...eventFields,
+      ...(isEditing && { expectedEndDate: originalEndDate.current }),
       // The form does not edit metadata. Keep the stored value on updates.
       ...(!isEditing && { meta: { mapSeed: false } }),
       // Sent only when confirmed, so saving other fields never writes back a
@@ -316,7 +357,12 @@ export default function AdminWorkoutsModal({
           </div>
         ) : (
           <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+            <form
+              onSubmit={(e) =>
+                void form.handleSubmit((data) => onSubmit(data))(e)
+              }
+              className="space-y-4"
+            >
               <div className="flex flex-wrap">
                 <div className="mb-4 w-1/2 px-2">
                   <FormField
@@ -639,7 +685,9 @@ export default function AdminWorkoutsModal({
                     name="startDate"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Start Date</FormLabel>
+                        <FormLabel className="mb-0 flex h-6 items-center">
+                          Start Date
+                        </FormLabel>
                         <FormControl>
                           <Input
                             placeholder="Start Date"
@@ -660,18 +708,29 @@ export default function AdminWorkoutsModal({
                     name="endDate"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>End Date</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder="End Date"
-                            type="date"
-                            {...field}
-                            value={field.value ?? ""}
-                            onChange={(e) =>
-                              field.onChange(e.target.value || null)
+                        <label
+                          htmlFor={endDateToggleId}
+                          className="mb-0 flex h-6 items-center gap-2 text-sm font-medium"
+                        >
+                          <Checkbox
+                            id={endDateToggleId}
+                            checked={field.value != null}
+                            onCheckedChange={(checked) =>
+                              field.onChange(checked ? "" : null)
                             }
                           />
-                        </FormControl>
+                          Set an end date
+                        </label>
+                        {field.value != null && (
+                          <FormControl>
+                            <Input
+                              aria-label="End Date"
+                              type="date"
+                              {...field}
+                              value={field.value}
+                            />
+                          </FormControl>
+                        )}
                         <FormMessage />
                       </FormItem>
                     )}
@@ -773,7 +832,11 @@ export default function AdminWorkoutsModal({
                     >
                       Cancel
                     </Button>
-                    <Button type="submit" className="w-full">
+                    <Button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="w-full"
+                    >
                       {isSubmitting ? (
                         <div className="flex items-center gap-2">
                           Saving... <Spinner className="size-4" />
@@ -805,6 +868,44 @@ export default function AdminWorkoutsModal({
           </Form>
         )}
       </DialogContent>
+      <AlertDialog
+        open={pendingEndDate !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingEndDate(null);
+        }}
+      >
+        <AlertDialogContent
+          overlayZIndex={Z_INDEX.HOW_TO_JOIN_MODAL + 1}
+          style={{ zIndex: Z_INDEX.HOW_TO_JOIN_MODAL + 2 }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>End recurring workout?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This workout will no longer appear on the national map after{" "}
+              {pendingEndDate &&
+                new Date(pendingEndDate).toLocaleDateString("en-US", {
+                  dateStyle: "long",
+                  timeZone: "UTC",
+                })}
+              .
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isSubmitting}
+              onClick={() => {
+                if (pendingEndDate)
+                  void form.handleSubmit((data) =>
+                    onSubmit(data, pendingEndDate),
+                  )();
+              }}
+            >
+              Confirm end date
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

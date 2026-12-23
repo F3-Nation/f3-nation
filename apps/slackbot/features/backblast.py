@@ -1529,7 +1529,7 @@ COUNT: {count}
             dr_settings = REGION_RECORDS.get(dr_slack_space.team_id)
             if not dr_settings and dr_slack_space.settings:
                 try:
-                    dr_settings = SlackSettings(**dr_slack_space.settings)
+                    dr_settings = SlackSettings.from_stored(dr_slack_space.settings)
                 except Exception:
                     continue
 

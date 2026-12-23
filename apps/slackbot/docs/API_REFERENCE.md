@@ -82,6 +82,23 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
+own key. The bot checks that the member is a region admin or Site Q. The API
+checks editor access on the stored host and rejects an inactive workout or a
+host or region mismatch. Send the closure state and optional reason, not the
+schedule or a copy of metadata: unrelated edits must survive the save.
+
+### Recurring workout end dates
+
+For Add and Edit Series, the bot sends `requireRegionMatch` so the API
+checks the active AOs against the workspace region under lock.
+
+The bot omits an unchanged end date when editing a series. To set or clear
+one, it also sends the original value, including when the date was blank.
+The API checks that value while holding the event row lock. If the dates
+differ, reopen the series to review the current date instead of retrying
+the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
+
 ### Backblasts
 
 The bot saves backblasts through `saveBackblast`. For scheduled events, it

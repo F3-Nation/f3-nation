@@ -4,9 +4,11 @@ import logging
 import os
 import sys
 from copy import copy
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 from google.cloud.logging_v2.handlers import StructuredLogHandler
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import SlackResponse
@@ -15,7 +17,14 @@ from sqlalchemy.exc import OperationalError
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
 from tests.log_privacy import SENSITIVE_MARKERS, SENSITIVE_TEXT, database_error
 from utilities import helper_functions
+from utilities.database import orm
+from utilities.database.orm import SlackSettings
 from utilities.helper_functions import is_deactivated_slack_user, safe_get, usable_invite_link
+
+
+@pytest.fixture(autouse=True)
+def _reset_unknown_settings_key_warnings():
+    orm._warned_unknown_keys.clear()
 
 
 def test_safe_get():
@@ -58,7 +67,6 @@ def test_update_local_region_records_accepts_mapping_and_json(monkeypatch, setti
         ("T_LIST", '[{"team_id":"T_LIST"}]'),
         ("T_MISSING_ID", {"workspace_name": "Malformed"}),
         ("T_MISMATCH", {"team_id": "T_OTHER"}),
-        ("T_BAD_FIELD", {"team_id": "T_BAD_FIELD", "unexpected": True}),
     ],
 )
 def test_update_local_region_records_skips_malformed_settings(monkeypatch, caplog, team_id, settings):
@@ -74,6 +82,66 @@ def test_update_local_region_records_skips_malformed_settings(monkeypatch, caplo
     assert helper_functions.REGION_RECORDS == {}
     assert "Skipping Slack workspace with invalid settings" in caplog.text
     assert "synthetic-token" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": False},
+        '{"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": false}',
+    ],
+)
+def test_update_local_region_records_ignores_unknown_settings_keys(monkeypatch, caplog, settings):
+    monkeypatch.setattr(
+        helper_functions.DbManager,
+        "find_records",
+        lambda *_args, **_kwargs: [SimpleNamespace(team_id="T_NEWER", settings=settings)],
+    )
+    helper_functions.REGION_RECORDS.clear()
+
+    with caplog.at_level(logging.WARNING):
+        helper_functions.update_local_region_records()
+
+    assert helper_functions.REGION_RECORDS["T_NEWER"].editing_locked == 1
+    assert not hasattr(helper_functions.REGION_RECORDS["T_NEWER"], "some_future_setting")
+    assert "Skipping Slack workspace with invalid settings" not in caplog.text
+    unknown = [r for r in caplog.records if r.getMessage() == "slack.settings.unknown_keys"]
+    assert [r.json_fields["unknown_keys"] for r in unknown] == [["some_future_setting"]]
+    assert unknown[0].json_fields["team_id"] == "T_NEWER"
+
+
+def test_parse_stored_settings_ignores_unknown_settings_keys(caplog):
+    slack_space = SimpleNamespace(settings={"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": False})
+
+    with caplog.at_level(logging.WARNING):
+        parsed = helper_functions.parse_stored_settings(slack_space, "T_NEWER")
+
+    assert parsed is not None
+    assert parsed.team_id == "T_NEWER"
+    assert parsed.editing_locked == 1
+    assert "slack.settings.invalid" not in caplog.text
+    assert "slack.settings.unknown_keys" in caplog.text
+
+
+def test_from_stored_warns_once_per_workspace_and_unknown_keys(caplog):
+    settings = {"team_id": "T_NEWER", "editing_locked": 1, "some_future_setting": False}
+
+    with caplog.at_level(logging.WARNING):
+        SlackSettings.from_stored(settings)
+        SlackSettings.from_stored(settings)
+
+    assert [r.getMessage() for r in caplog.records].count("slack.settings.unknown_keys") == 1
+
+
+def test_settings_readers_use_from_stored():
+    slackbot_root = Path(__file__).resolve().parents[2]
+    offenders = []
+    for directory in ("features", "scripts", "utilities"):
+        for path in sorted((slackbot_root / directory).rglob("*.py")):
+            for line_number, line in enumerate(path.read_text().splitlines(), start=1):
+                if "SlackSettings(**" in line.replace("SlackSettings(**settings_starters)", ""):
+                    offenders.append(f"{path.relative_to(slackbot_root)}:{line_number}")
+    assert offenders == [], "Build stored settings with SlackSettings.from_stored: " + ", ".join(offenders)
 
 
 def test_get_region_record_creates_workspace_when_unrelated_settings_are_malformed(monkeypatch):
@@ -1602,3 +1670,27 @@ def test_log_error_event_logs_at_the_requested_level():
     assert record.levelno == logging.WARNING
     assert record.json_fields["event"] == "slack.test.retrying"
     assert SENSITIVE_TEXT not in repr(record.__dict__)
+
+
+@pytest.mark.parametrize("status", [503, None])
+def test_map_refresh_warning_identifies_failed_event_without_request_details(monkeypatch, caplog, status):
+    monkeypatch.setenv("MAP_REVALIDATION_URL", "https://example.invalid/refresh")
+    monkeypatch.setenv("MAP_REVALIDATION_KEY", SENSITIVE_TEXT)
+
+    def fail(**kwargs):
+        if status is None:
+            raise requests.ConnectionError(SENSITIVE_TEXT)
+        response = requests.Response()
+        response.status_code = status
+        response.reason = SENSITIVE_TEXT
+        return response
+
+    monkeypatch.setattr(requests, "post", fail)
+    logger = logging.getLogger("test.map.refresh")
+    with caplog.at_level(logging.WARNING, logger=logger.name):
+        assert not helper_functions.trigger_map_revalidation(
+            logger=logger, action="map.created", map_update_data=helper_functions.MapUpdateData(eventId=42)
+        )
+    reason = "HTTPError" if status else "ConnectionError"
+    assert caplog.messages == [f"slack.map.revalidation_failed event_id=42 reason={reason} status={status}"]
+    assert SENSITIVE_TEXT not in caplog.text

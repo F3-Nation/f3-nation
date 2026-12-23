@@ -5332,6 +5332,18 @@
                     "minItems": 1,
                     "type": "array"
                   },
+                  "expectedEndDate": {
+                    "anyOf": [
+                      {
+                        "format": "date",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "On edits only, end date seen by the editor; null expects an ongoing series. Omit to skip the conflict check."
+                  },
                   "highlight": {
                     "type": "boolean"
                   },
@@ -5452,6 +5464,10 @@
                   },
                   "regionId": {
                     "type": "number"
+                  },
+                  "requireRegionMatch": {
+                    "description": "Require both current and selected AOs to be active in regionId at save time.",
+                    "type": "boolean"
                   },
                   "reviewUtcOffsetMinutes": {
                     "maximum": 840,
@@ -6391,6 +6407,10 @@
                   "isPrivate": {
                     "type": "boolean"
                   },
+                  "keepCanceled": {
+                    "description": "Cancel a cutoff-hidden workout on extension. Requires isActive: false.",
+                    "type": "boolean"
+                  },
                   "locationId": {
                     "anyOf": [
                       {
@@ -7149,6 +7169,100 @@
           }
         },
         "summary": "Get event instance by ID",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/id/{id}/closure": {
+      "post": {
+        "description": "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
+        "operationId": "eventInstance.setClosure",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The workout to close or reopen",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "closed": {
+                    "description": "Close the workout when true; clear its exception when false",
+                    "type": "boolean"
+                  },
+                  "expectedOrgId": {
+                    "description": "The host organization when the workout was selected",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {
+                        "maxLength": 3000,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Optional closing reason; ignored on reopen"
+                  },
+                  "regionId": {
+                    "description": "The region in which the action was requested",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "expectedOrgId",
+                  "regionId",
+                  "closed"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "id": {
+                      "description": "The updated workout",
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Close or reopen a workout without changing its schedule",
         "tags": [
           "event-instance"
         ]
@@ -17239,7 +17353,9 @@
             "required": true,
             "schema": {
               "description": "The unique identifier of the organization",
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
@@ -17308,6 +17424,17 @@
                         "nation"
                       ],
                       "type": "string"
+                    },
+                    "parentId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "ID of the parent organization (for an AO, its region); null for the top of the tree"
                     },
                     "phone": {
                       "anyOf": [
@@ -17447,6 +17574,7 @@
                     "id",
                     "name",
                     "orgType",
+                    "parentId",
                     "email",
                     "phone",
                     "website",

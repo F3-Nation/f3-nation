@@ -111,6 +111,13 @@ release's image and config together, unless a later release added a
 resource: that plan deletes it, so the deploy stops before applying. The stack declares the runtime account
 and its secret grants, so the same apply creates them.
 
+Before the production approval, such an app's `plan-prod` job plans its
+production stack and lists the changes in the run summary. Read that list
+before approving: the production deploy applies only a plan with the same
+changes. If its plan differs, it stops before applying anything and lists the
+difference; re-run `plan-prod`, read its new list, and approve production
+again.
+
 A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
@@ -118,7 +125,9 @@ doesn't have, so choose the tag itself there; each `*-production` environment
 accepts its app's release tags. `deploy-auth3.yml` is the exception: its
 `auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
 from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
-Dockerfile the workflow on `main` names.
+Dockerfile the workflow on `main` names. A tag's own workflow runs its own
+deploy jobs, so a tag cut before an app's deploy had `plan-prod` deploys
+production with no published change list to read or check.
 
 A workflow that pins a runtime service account (`--service-account` in its
 `staging_flags` / `prod_flags`) deploys each revision as that account. The
@@ -196,6 +205,14 @@ What this does not guarantee:
 - **Newest wins.** Serialization stops overlap, not regressions: an older tag
   dispatched after a newer one still deploys last. Re-dispatch the newer tag
   to fix it.
+- **A current `plan-prod` list.** For an app with stacks, `plan-prod` isn't
+  serialized with production deploys, so a run's `plan-prod` may plan before
+  or after an earlier run's production deploy applies. When it plans before,
+  and that earlier deploy changes which resources the second run's plan
+  touches, the second run's production deploy stops: re-run its `plan-prod`
+  and approve again. When it changes only their values, as two releases that
+  each update just the service do, the change lists match and the second
+  deploy applies: a change list names actions and addresses, not values.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
   run shows as cancelled. A production job waiting for approval may hold its

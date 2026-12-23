@@ -331,6 +331,7 @@ public.event_instances.backblast:character varying
 public.event_instances.backblast_rich:jsonb
 public.event_instances.backblast_ts:double precision
 public.event_instances.created:timestamp without time zone
+public.event_instances.deactivated_by_series_end:boolean
 public.event_instances.description:character varying
 public.event_instances.email:character varying
 public.event_instances.end_date:date
@@ -350,6 +351,7 @@ public.event_instances.preblast_rich:jsonb
 public.event_instances.preblast_ts:double precision
 public.event_instances.series_exception:USER-DEFINED
 public.event_instances.series_id:integer
+public.event_instances.series_slot_date:date
 public.event_instances.start_date:date
 public.event_instances.start_time:character varying
 public.event_instances.updated:timestamp without time zone
