@@ -1699,8 +1699,12 @@ def _save_home_state(
         log_error_event(
             logger, "slack.calendar.state_change_failed", error, event_instance_id=event_instance_id, status=status
         )
-        retryable = status is not None and (status in (0, 408, 409) or status >= 500)
-        advice = "Please try again." if retryable else "Contact your region admin if this continues."
+        if status == 409:
+            advice = "Reload Home and check the workout before you try again."
+        elif status is not None and (status in (0, 408) or status >= 500):
+            advice = "Please try again."
+        else:
+            advice = "Contact your region admin if this continues."
         send_error_response(body=body, client=client, error=f"Could not save the workout. {advice}")
         return False
     return True

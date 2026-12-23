@@ -2852,7 +2852,11 @@ def test_home_state_write_refusal_does_not_read_back(home_state_write, submit, s
         ANY, "slack.calendar.state_change_failed", ANY, event_instance_id=7, status=status
     )
     message = home.send_error_response.call_args.kwargs["error"]
-    assert ("Please try again" in message) == (status == 409)
+    if status == 409:
+        assert "Reload Home" in message
+        assert "try again" in message
+    else:
+        assert "try again" not in message
     assert ("Contact your region admin" in message) == (status != 409)
     home_state_write.get.assert_called_once()
     home_state_write.post.assert_called_once()
