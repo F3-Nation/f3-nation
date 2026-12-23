@@ -709,6 +709,16 @@ class HandleEventInstanceEditDeleteTest(unittest.TestCase):
 
     @patch("features.calendar.event_instance.build_event_instance_add_form")
     @patch("features.calendar.event_instance._build_event_instance_service")
+    def test_edit_missing_workout_does_not_open_add_form(self, service, add_form):
+        service.return_value.get_by_id.return_value = None
+        body = {"actions": [{"action_id": "event-instance-edit-delete_3", "selected_option": {"value": "Edit"}}]}
+        with patch("features.calendar.event_instance.send_error_response", create=True) as error:
+            handle_event_instance_edit_delete(body, MagicMock(), MagicMock(), {}, self._region_record())
+            add_form.assert_not_called()
+            error.assert_called_once()
+
+    @patch("features.calendar.event_instance.build_event_instance_add_form")
+    @patch("features.calendar.event_instance._build_event_instance_service")
     def test_edit_fetches_instance_and_opens_form(self, mock_build_service, mock_add_form):
         mock_service = MagicMock()
         mock_build_service.return_value = mock_service

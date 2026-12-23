@@ -2774,6 +2774,7 @@ def test_home_state_write_failure_leaves_home_unchanged(home_state_write, monkey
     elif denial == "read":
         home_state_write.get.side_effect = F3ApiError(503, "Unavailable")
     else:
+        home_state_write.get.return_value["seriesException"] = "closed" if submit is _reopen_home_event else None
         home_state_write.post.side_effect = F3ApiError(503, "Unavailable")
     submit()
     if denial == "write":
@@ -2804,3 +2805,47 @@ def test_home_state_write_unmapped_workspace_cannot_close(home_state_write, monk
     home_state_write.post.assert_not_called()
     home.send_error_response.assert_called_once()
     home.build_home_form.assert_not_called()
+
+
+@pytest.mark.parametrize("submit", [_submit_home_close, _reopen_home_event])
+def test_home_state_write_refusal_does_not_read_back(home_state_write, submit):
+    home_state_write.post.side_effect = F3ApiError(409, "Conflict")
+    submit()
+    home_state_write.get.assert_called_once()
+    home_state_write.post.assert_called_once()
+    home.send_error_response.assert_called_once()
+    home.build_home_form.assert_not_called()
+    home._update_preblast_post.assert_not_called()
+
+
+@pytest.mark.parametrize("submit", [_submit_home_close, _reopen_home_event])
+@pytest.mark.parametrize(
+    "outcome", ["saved", "timeout", "different", "unavailable", "moved", "region", "inactive", "wrong_id"]
+)
+def test_home_state_write_lost_reply_reads_back_without_retrying(home_state_write, submit, outcome, monkeypatch):
+    reopening = submit is _reopen_home_event
+    before = dict(home_state_write.get.return_value, seriesException="closed" if reopening else None)
+    after = dict(before, seriesException=None if reopening else "closed", meta={"series_exception_reason": "Ice"})
+    if outcome == "different":
+        after.update(seriesException="closed", meta={"series_exception_reason": "Later reason"})
+    if outcome == "moved":
+        after["orgId"] = 99
+    if outcome == "region":
+        monkeypatch.setattr(home, "get_event_region_id", MagicMock(side_effect=[1, 1, 2] if reopening else [1, 2]))
+    if outcome == "inactive":
+        after["isActive"] = False
+    if outcome == "wrong_id":
+        after["id"] = 8
+    home_state_write.get.side_effect = [before, F3ApiError(503, "Unavailable") if outcome == "unavailable" else after]
+    home_state_write.post.side_effect = F3ApiError(408 if outcome == "timeout" else 0, "Lost reply")
+    submit()
+    home_state_write.post.assert_called_once()
+    assert home_state_write.get.call_count == 2
+    if outcome in ("saved", "timeout"):
+        home.send_error_response.assert_not_called()
+        home.build_home_form.assert_called_once()
+        assert home._update_preblast_post.call_count == int(reopening)
+    else:
+        assert "could not confirm" in home.send_error_response.call_args.kwargs["error"].lower()
+        home.build_home_form.assert_not_called()
+        home._update_preblast_post.assert_not_called()

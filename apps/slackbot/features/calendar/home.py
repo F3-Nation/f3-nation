@@ -1645,10 +1645,40 @@ def _save_home_state(
         ):
             send_error_response(body=body, client=client, error="This workout is no longer available in your region.")
             return False
-        if reopen:
-            repo.reopen(instance, home_region_id=region_record.org_id)
-        else:
-            repo.close(instance, {"series_exception_reason": reason}, home_region_id=region_record.org_id)
+        try:
+            if reopen:
+                repo.reopen(instance, home_region_id=region_record.org_id)
+            else:
+                repo.close(instance, {"series_exception_reason": reason}, home_region_id=region_record.org_id)
+        except F3ApiError as error:
+            if 400 <= error.status_code < 500 and error.status_code != 408:
+                raise
+            # A lost response can follow a commit. Check current state instead of replaying a stale decision.
+            log_error_event(
+                logger, "slack.calendar.state_change_unconfirmed", error, event_instance_id=event_instance_id
+            )
+            try:
+                saved = repo.get_by_id(event_instance_id)
+                if (
+                    saved is not None
+                    and saved.id == instance.id
+                    and saved.is_active
+                    and saved.org_id == instance.org_id
+                    and get_event_region_id(event_instance_id) == region_record.org_id
+                    and saved.series_exception == (None if reopen else "closed")
+                    and (
+                        reopen or (isinstance(saved.meta, dict) and saved.meta.get("series_exception_reason") == reason)
+                    )
+                ):
+                    return True
+            except (F3ApiError, ValueError) as read_error:
+                log_error_event(
+                    logger, "slack.calendar.state_check_failed", read_error, event_instance_id=event_instance_id
+                )
+            send_error_response(
+                body=body, client=client, error="Could not confirm the change. Reload Home to check the workout."
+            )
+            return False
     except (F3ApiError, ValueError) as error:
         log_error_event(logger, "slack.calendar.state_change_failed", error, event_instance_id=event_instance_id)
         send_error_response(body=body, client=client, error="Could not save the workout. Please try again.")

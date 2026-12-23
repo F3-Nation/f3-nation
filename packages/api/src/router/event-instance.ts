@@ -1220,6 +1220,16 @@ export const eventInstanceRouter = {
       ctx.db.transaction(async (tx) => {
         const event = schema.eventInstances;
         const org = schema.orgs;
+        // AO moves lock the host before upcoming workouts. Lock only the host
+        // in this join, then recheck ownership on the locked workout.
+        const [host] = await tx
+          .select({ id: org.id, orgType: org.orgType, parentId: org.parentId })
+          .from(org)
+          .innerJoin(event, eq(event.orgId, org.id))
+          .where(eq(event.id, input.id))
+          .for("share", { of: org });
+        if (!host)
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
         const [current] = await tx
           .select({
             orgId: event.orgId,
@@ -1230,11 +1240,6 @@ export const eventInstanceRouter = {
           .for("no key update");
         if (!current)
           throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
-        const [host] = await tx
-          .select({ orgType: org.orgType, parentId: org.parentId })
-          .from(org)
-          .where(eq(org.id, current.orgId))
-          .for("share");
         const access = await checkHasRoleOnOrg({
           orgId: current.orgId,
           session: ctx.session,
@@ -1246,13 +1251,14 @@ export const eventInstanceRouter = {
             message: "You cannot edit this workout.",
           });
         const regionId =
-          host?.orgType === "region"
+          host.orgType === "region"
             ? current.orgId
-            : host?.orgType === "ao"
+            : host.orgType === "ao"
               ? host.parentId
               : null;
         if (
           !current.active ||
+          current.orgId !== host.id ||
           current.orgId !== input.expectedOrgId ||
           regionId !== input.regionId
         )

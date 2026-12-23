@@ -1437,6 +1437,92 @@ describe("Event Instance Router", () => {
       expect(await read()).toEqual(before);
     });
 
+    it("refuses a non-region host that is not an AO", async () => {
+      const host = (await createTestNonRegionOrg())!;
+      const event = (await createTestEventInstance(host.id))!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: host.id, orgName: host.name }),
+      );
+      await expect(
+        createTestClient().eventInstance.setClosure({
+          id: event.id,
+          expectedOrgId: host.id,
+          regionId: host.parentId!,
+          closed: true,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const [saved] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, event.id));
+      expect(saved!.seriesException).toBeNull();
+    });
+
+    it.each(["AO move", "workout reassignment", "workout deletion"])(
+      "rejects a concurrent %s after waiting for the lock",
+      async (move) => {
+        const { input, where, read } = await setup();
+        const destination = (await createTestRegion())!;
+        if (move === "workout reassignment") {
+          const newHost = (await createTestAO(destination.id))!;
+          input.expectedOrgId = newHost.id;
+          await mockAuthWithSession(
+            createEditorSession({ orgId: newHost.id, orgName: newHost.name }),
+          );
+        }
+        const client = createTestClient();
+        let closure: Promise<unknown> | undefined;
+        try {
+          await db.transaction(async (tx) => {
+            if (move === "workout deletion") {
+              await tx.delete(schema.eventInstances).where(where);
+            } else if (move === "workout reassignment") {
+              await tx
+                .update(schema.eventInstances)
+                .set({ orgId: input.expectedOrgId })
+                .where(where);
+            } else {
+              await tx
+                .update(schema.orgs)
+                .set({ parentId: destination.id })
+                .where(eq(schema.orgs.id, input.expectedOrgId));
+            }
+            const [blocker] = await tx.execute<{ pid: number }>(
+              sql`select pg_backend_pid() as pid`,
+            );
+            closure = client.eventInstance
+              .setClosure({ ...input, closed: true })
+              .catch((error: unknown) => error);
+            await vi.waitFor(
+              async () => {
+                const waiting = await db.execute(
+                  sql`select 1 from pg_stat_activity where ${blocker!.pid}::int = any(pg_blocking_pids(pid))`,
+                );
+                expect(waiting.length).toBeGreaterThan(0);
+              },
+              { timeout: 3000 },
+            );
+            if (move !== "AO move") return;
+            // An AO move must still be able to lock the upcoming workout while closure waits.
+            await tx
+              .select({ id: schema.eventInstances.id })
+              .from(schema.eventInstances)
+              .where(where)
+              .for("no key update", { noWait: true });
+          });
+        } finally {
+          await closure;
+        }
+        if (move === "workout deletion") {
+          expect(await closure).toMatchObject({ code: "NOT_FOUND" });
+          expect(await read()).toBeUndefined();
+          return;
+        }
+        expect(await closure).toMatchObject({ code: "CONFLICT" });
+        expect((await read()).seriesException).toBeNull();
+      },
+    );
+
     it("stores the reason as an object when metadata is JSON null", async () => {
       const { input, where, read } = await setup();
       await db
