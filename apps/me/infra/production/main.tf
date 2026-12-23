@@ -61,9 +61,11 @@ module "app" {
 
   services = local.services
   project_iam_bindings = {
-    "roles/owner"                         = [local.tofu_apply]
-    "roles/viewer"                        = [local.tofu_plan]
-    "roles/iam.securityReviewer"          = [local.tofu_plan]
+    "roles/owner"                = [local.tofu_apply]
+    "roles/viewer"               = [local.tofu_plan]
+    "roles/iam.securityReviewer" = [local.tofu_plan]
+    # Managers run and debug the app, which takes editor, and manage its
+    # secrets, whose values editor can't read.
     "roles/editor"                        = [local.managers]
     "roles/secretmanager.admin"           = [local.managers]
     "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]

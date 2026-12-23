@@ -61,8 +61,10 @@ module "app" {
     "roles/owner"                = [local.tofu_apply]
     "roles/viewer"               = [local.tofu_plan]
     "roles/iam.securityReviewer" = [local.tofu_plan]
-    "roles/editor"               = [local.managers]
-    "roles/secretmanager.admin"  = [local.managers]
+    # Managers run and debug the app, which takes editor, and manage its
+    # secrets, whose values editor can't read.
+    "roles/editor"              = [local.managers]
+    "roles/secretmanager.admin" = [local.managers]
     # Production's deploy job pulls the image staging built.
     "roles/artifactregistry.reader"       = ["serviceAccount:github-actions-deploy@f3-me-app.iam.gserviceaccount.com"]
     "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
