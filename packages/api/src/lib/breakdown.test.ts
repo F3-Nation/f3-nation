@@ -419,6 +419,24 @@ describe("buildBreakdown", () => {
     expect(first.lifetime).toMatchObject({ yearsIn: 1, isFirstYear: true });
   });
 
+  it("does not count a start date that is still to come", () => {
+    const history = {
+      postsBeforeYear: 0,
+      previousYearPosts: 0,
+      startDate: "2024-09-01",
+      firstPostDate: null,
+      firstPostOrgId: null,
+      firstLedDate: null,
+    };
+    // Told as of the day before he says he started
+    const before = buildBreakdown(input({ today: "2024-08-31", history }));
+    expect(before.lifetime).toMatchObject({ yearsIn: 0, isFirstYear: false });
+
+    // And on the day itself
+    const on = buildBreakdown(input({ today: "2024-09-01", history }));
+    expect(on.lifetime).toMatchObject({ yearsIn: 1, isFirstYear: true });
+  });
+
   it("knows a first year", () => {
     const result = buildBreakdown(
       input({

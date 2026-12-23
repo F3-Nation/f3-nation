@@ -305,6 +305,9 @@ export const breakdownSchema = z.object({
  * Read one man's year and work it out. It does no access check: callers must
  * pass the signed-in user's own id, because the result is his private
  * attendance history.
+ *
+ * The reads share one snapshot, so a backblast saved between two of them
+ * cannot give a year whose parts describe different moments.
  */
 export const fetchBreakdown = async (
   db: AppDb,
@@ -313,11 +316,24 @@ export const fetchBreakdown = async (
   now: Date = new Date(),
 ): Promise<Breakdown> => {
   const today = now.toISOString().slice(0, 10);
+  // Refused before anything is read
   if (year > Number(today.slice(0, 4))) {
     throw new ORPCError("BAD_REQUEST", {
       message: "That year hasn't started yet.",
     });
   }
+  return db.transaction(
+    (tx) => readBreakdown(tx as unknown as AppDb, userId, year, today),
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+};
+
+const readBreakdown = async (
+  db: AppDb,
+  userId: number,
+  year: number,
+  today: string,
+): Promise<Breakdown> => {
   const yearStart = `${year}-01-01`;
   const previousStart = `${year - 1}-01-01`;
   const through = breakdownThroughDate(year, today);

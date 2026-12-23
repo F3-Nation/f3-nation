@@ -91,7 +91,8 @@ later than the last date counted.
   counts the calendar year before. His **start** is the start date on his
   own profile (`users.meta.start_date_override`) when that is a real ISO
   date, and otherwise his first post, as the Slack F3versary announcement
-  has it; a missing, blank or invalid override is ignored.
+  has it; a missing, blank or invalid override is ignored. A start later
+  than the last date counted has not happened yet: he had not started.
   `lifetime.yearsIn` is 1 in the year of his start and rises by one each
   year (0 in a year before it, or if he had neither by the last date
   counted), and `lifetime.isFirstYear` is true only in the year of his

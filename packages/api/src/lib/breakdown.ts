@@ -279,8 +279,13 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
     previous = week;
   }
 
+  // His own start date outranks his first post, but one still to come on the
+  // last date counted has not happened yet: he had not started
   const started = history.startDate ?? history.firstPostDate;
-  const startYear = started ? Number(started.slice(0, 4)) : null;
+  const startYear =
+    started && started <= breakdownThroughDate(year, today)
+      ? Number(started.slice(0, 4))
+      : null;
   const led = qs + coQs;
 
   return {
