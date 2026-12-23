@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 from f3_data_models import utils as data_model_utils
 from f3_data_models.models import Base, SlackUser, User
-from sqlalchemy import event, inspect, select, text
+from sqlalchemy import event, inspect, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -796,6 +796,20 @@ def test_slower_sync_does_not_replace_a_newer_link(linked_member, older_email):
 
     linked_member.sync(linked_member.read(), "second")
     assert linked_member.stored() == (linked_member.ids["second"], linked_member.emails["second"])
+
+
+@pytest.mark.parametrize("changed", ["email", "user_id"])
+def test_sync_writes_nothing_when_only_the_email_or_only_the_link_changed(isolated_postgres, linked_member, changed):
+    slower = linked_member.read()
+    newer_value = {"email": linked_member.emails["first"], "user_id": linked_member.ids["third"]}[changed]
+    with Session(isolated_postgres) as session:
+        session.execute(update(SlackUser).values({changed: newer_value}))
+        session.commit()
+    newer = linked_member.stored()
+
+    linked_member.sync(slower, "second")
+
+    assert linked_member.stored() == newer
 
 
 def test_sync_waits_for_an_uncommitted_newer_link(isolated_postgres, linked_member):
