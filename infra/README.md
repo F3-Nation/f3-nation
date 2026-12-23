@@ -31,7 +31,7 @@ of services that no stack manages, is not managed here.
 
 | Path                                                           | What it owns                                                                                                                                                                                  | Who applies it                                                                         |
 | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [`bootstrap/`](bootstrap/)                                     | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | A project owner, from their own machine                                                |
+| [`bootstrap/`](bootstrap/)                                     | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | An owner, from their own machine                                                       |
 | [`modules/project/`](modules/project/)                         | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
 | [`modules/cloud-run-app/`](modules/cloud-run-app/)             | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
 | [`modules/github-environments/`](modules/github-environments/) | A repository's GitHub Actions environments, their deployment rules and plain variables, and the checks for live ones the config doesn't declare                                               | Used by `github/`                                                                      |
@@ -267,8 +267,9 @@ Then bring the stack back in line before anyone next applies it:
 ## Bootstrapping a new state bucket
 
 The state bucket has to exist before `bootstrap/` can store its own state in
-it. To rebuild the state after the bucket is lost, as a project owner on
-`f3-github`, run the commands below. Everything else
+it. To rebuild the state after the bucket is lost, as a member of
+`gcp.owners@f3nation.com`, whose `roles/admin` on the organization covers
+`f3-github` and its bucket, run the commands below. Everything else
 [`bootstrap/imports.tf`](bootstrap/imports.tf) imports must still exist: the
 `f3-github` project, its Workload Identity pool and provider, the `tofu-plan`
 account and its APIs. An `import` block for something that no longer exists

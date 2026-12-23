@@ -61,10 +61,12 @@ module "project" {
 
   project_id = local.project_id
   services   = local.services
+  # People apply this stack through roles/admin on the organization, granted
+  # to gcp.owners@f3nation.com. It covers this project and the state bucket,
+  # the bucket's objects and IAM policy included, so neither policy here
+  # names a person. No stack declares that grant, so no drift run reports its
+  # loss: give the group access here before removing or narrowing it.
   iam_bindings = {
-    # A group, so more than one person can apply this stack, and changing who
-    # owns the project is a change to the group rather than to this policy.
-    "roles/owner" = ["group:gcp.owners@f3nation.com"]
     # Drift runs read every stack, this one included.
     "roles/viewer"               = [google_service_account.tofu_plan.member]
     "roles/iam.securityReviewer" = [google_service_account.tofu_plan.member]
@@ -130,12 +132,6 @@ resource "google_storage_bucket" "state" {
 }
 
 data "google_iam_policy" "state" {
-  # roles/owner holds no storage permissions, so without this a project owner
-  # could neither run tofu against this state nor repair the policy.
-  binding {
-    role    = "roles/storage.admin"
-    members = ["projectOwner:${local.project_id}"]
-  }
   binding {
     role    = "roles/storage.objectViewer"
     members = [google_service_account.tofu_plan.member]
