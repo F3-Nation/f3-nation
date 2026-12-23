@@ -34,6 +34,8 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     // at all. The defaults preset switches capture_pageview to "history_change",
     // which correctly fires on client-side navigations too.
     defaults: "2026-08-30",
+    // The preset otherwise sends a person event on every localhost page load.
+    internal_or_test_user_hostname: null,
 
     // Error tracking: autocapture unhandled exceptions / unhandled promise
     // rejections as $exception events.

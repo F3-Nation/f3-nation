@@ -57,6 +57,7 @@ describe("instrumentation-client", () => {
       api_host: "https://paduebce.f3nation.com",
       ui_host: "https://us.posthog.com",
       disable_beacon: true,
+      internal_or_test_user_hostname: null,
       defaults: "2026-08-30",
       capture_exceptions: true,
       mask_all_text: true,
