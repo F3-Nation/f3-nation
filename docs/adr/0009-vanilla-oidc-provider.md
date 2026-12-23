@@ -5,12 +5,6 @@
 
 ## Amendments
 
-<!--
-Leave this table empty until something changes this ADR. Add a numbered
-row, strike through (~~like this~~) each sentence below that no longer
-holds, and follow it with "(see [Amendment N](#amendments))".
--->
-
 | #   | Date | Amended by | What changed |
 | --- | ---- | ---------- | ------------ |
 
@@ -56,23 +50,12 @@ on Better Auth with its defaults, and every F3 app signs in through it with
 one client library, `@f3nation/sso` (plus `@f3nation/sso-next` for Next.js).**
 Sign-in is by emailed code only.
 
-### 1. Vanilla Better Auth, defaults unless listed here
+### 1. Vanilla Better Auth, with deviations tracked in the auth spec
 
 The provider runs Better Auth with three plugins: `emailOTP`, `jwt` and
 `oauthProvider` from `@better-auth/oauth-provider`. Everything uses Better
-Auth's defaults except these deviations, each with its reason:
-
-- `jwt` signs with **RS256**. OIDC requires providers to support RS256, and
-  the plugin defaults to EdDSA.
-- `rateLimit.storage: "database"`. Cloud Run runs more than one instance, so
-  the default in-memory limiter doesn't hold.
-- The `user` model is mapped onto the existing `users` table (decision 2).
-- A session `create` hook refuses users whose `users.status` is not `active`,
-  answering 403.
-- The OAuth provider plugin's `signup` option runs F3 onboarding (decision 3).
-- `allowInsecureRedirectUri` accepts `http://localhost` redirect URIs in local
-  development only. The plugin otherwise requires HTTPS for web clients.
-- Better Auth's logger is routed to `@acme/logger`.
+Auth's defaults. Each setting that deviates from them is recorded, with its
+reason, in the auth provider's feature spec in `docs/specs/` as it is built.
 
 There are no custom claims, adapter routes or extra endpoints. Sign-in uses an
 emailed 6-digit code only, with no magic link.
@@ -103,15 +86,13 @@ whose `users.meta` has no `onboarding_completed` timestamp. That covers new
 emails and existing users who never finished, whatever their other columns
 hold, and clearing the timestamp sends someone through onboarding again.
 
-The plugin then sends the user to `/onboarding`. The page requires F3 name and
-home region, and offers first name, last name, phone, emergency contact,
-emergency phone and emergency notes as optional. It saves them to `users` with
-`meta.onboarding_completed` set to the current time, then calls
-`oauth2.continue({ created: true })`, and the plugin finishes the original
-request. Someone who starts at the Map signs in, onboards and lands back on the
-Map page they started from. Who may see emergency details stays a choice made
-in Me. The provider asks for no phone number at sign-in and has no separate
-registration form.
+The plugin then sends the user to `/onboarding`. The page requires first name
+and last name; every other field, including F3 name and home region, is
+optional, so someone new can sign up before their first workout. It saves the
+fields to `users` with `meta.onboarding_completed` set to the current time,
+then calls `oauth2.continue({ created: true })`, and the plugin finishes the
+original request. For example, someone who starts at the Map signs in, onboards and
+lands back on the Map page they started from.
 
 ### 4. Standard endpoints, found through discovery
 
@@ -279,7 +260,7 @@ adopts the service the same way `apps/me/infra` does, and the hand-run
   that hold `offline_access` refresh tokens stay signed in after a web
   sign-out, as OIDC defines.
 - Customization now has to justify itself against this ADR: any setting beyond
-  Better Auth's defaults and the deviations in decision 1 needs an amendment.
+  Better Auth's defaults needs its reason recorded in the auth spec.
 - auth2 stays frozen until Admin and Me move. A security fix to it in that
   window goes out by hand from its last release tag rather than from `main`.
 - Moving `auth.f3nation.com` from the legacy Firebase app takes a short planned
