@@ -1,0 +1,1024 @@
+/*
+ * Bestie: three cards to guess from, then the man himself.
+ *
+ * The two phases sit on top of each other, each filling the stage clear of
+ * the frame's chrome, so one can fade while the other arrives.
+ */
+
+.bb-scene.bb-bestie-scene {
+  padding: 0;
+  /* sized to whichever of the stage's sides is the tight one */
+  --card: min(
+    calc((var(--bb-u) * 100 - 2 * var(--bb-pad)) * 0.47),
+    calc(var(--bb-v) * 20.5)
+  );
+  --face: min(calc(var(--bb-u) * 40), calc(var(--bb-v) * 18.5));
+}
+
+.bb-bestie-scene {
+  .bb-bestie-bg {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(
+        120% 60% at 50% 108%,
+        rgba(255, 122, 61, 0.14),
+        transparent 70%
+      ),
+      linear-gradient(180deg, var(--bb-night) 0%, var(--bb-bg) 58%);
+  }
+
+  /* the room warms up when he's revealed */
+  .bb-bestie-bg::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    background: radial-gradient(
+      95% 52% at 50% 24%,
+      rgba(255, 122, 61, 0.3),
+      rgba(217, 72, 28, 0.08) 55%,
+      transparent 75%
+    );
+    transition: opacity 1.4s ease;
+  }
+
+  .bb-bestie-bg--warm::after {
+    opacity: 1;
+  }
+
+  .bb-bestie-confetti {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .bb-bestie-phase {
+    position: absolute;
+    inset: var(--bb-top) var(--bb-pad) var(--bb-bottom);
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* for a man who posted with nobody */
+  .bb-bestie-nobody {
+    max-width: 28ch;
+    margin-top: 14px;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The guess                                                         */
+  /* ---------------------------------------------------------------- */
+
+  .bb-bestie-guess {
+    transition:
+      opacity 0.3s ease,
+      transform 0.4s var(--bb-ease-out);
+  }
+
+  .bb-bestie-guess--leaving {
+    opacity: 0;
+    transform: scale(0.97);
+    pointer-events: none;
+  }
+
+  /* his face is already on its way up to the reveal */
+  .bb-bestie-guess--leaving .bb-bestie-pick--right .bb-bestie-pick-face {
+    visibility: hidden;
+  }
+
+  .bb-bestie-deal {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(2, var(--card));
+    justify-content: center;
+    align-content: center;
+    gap: calc(var(--card) * 0.09) calc(var(--card) * 0.12);
+  }
+
+  /* a little light on the table */
+  .bb-bestie-deal::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    left: 50%;
+    top: 54%;
+    width: calc(var(--card) * 3);
+    height: calc(var(--card) * 3);
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(255, 122, 61, 0.16),
+      transparent 62%
+    );
+    transform: translate(-50%, -50%);
+    animation: bb-fade 1.4s 0.3s ease both;
+    pointer-events: none;
+  }
+
+  .bb-bestie-pick {
+    --tilt: 0deg;
+    --from-x: 0px;
+    --from-r: 0deg;
+    position: relative;
+    display: block;
+    width: var(--card);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--bb-ink);
+    font: inherit;
+    cursor: pointer;
+    transform: rotate(var(--tilt));
+    transition:
+      transform 0.45s var(--bb-ease-spring),
+      opacity 0.45s ease,
+      filter 0.45s ease;
+    /*
+     * Dealt from below the table; `backwards` so that once it has landed
+     * the card's own transform (and what a pick does to it) is in charge
+     */
+    animation: bb-bestie-deal 0.75s var(--bb-ease-out) backwards;
+    animation-delay: calc(380ms + var(--i, 0) * 140ms);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .bb-bestie-pick:nth-child(1) {
+    --i: 0;
+    --tilt: -1.5deg;
+    --from-r: -24deg;
+    grid-column: 1 / -1;
+    justify-self: center;
+  }
+
+  .bb-bestie-pick:nth-child(2) {
+    --i: 1;
+    --tilt: -3deg;
+    --from-x: calc(var(--card) * 0.5);
+    --from-r: 18deg;
+  }
+
+  .bb-bestie-pick:nth-child(3) {
+    --i: 2;
+    --tilt: 3deg;
+    --from-x: calc(var(--card) * -0.5);
+    --from-r: -16deg;
+  }
+
+  .bb-bestie-pick:focus-visible {
+    outline: none;
+  }
+
+  .bb-bestie-pick:focus-visible .bb-bestie-pick-card {
+    border-color: var(--bb-ember-hot);
+    box-shadow:
+      0 0 0 3px var(--bb-ember-glow),
+      0 14px 30px rgba(0, 0, 0, 0.5);
+  }
+
+  .bb-bestie-pick:active:not(:disabled) {
+    transform: rotate(var(--tilt)) scale(0.96);
+  }
+
+  .bb-bestie-pick:disabled {
+    cursor: default;
+  }
+
+  @media (hover: hover) {
+    .bb-bestie-pick:hover:not(:disabled) .bb-bestie-pick-card {
+      border-color: rgba(255, 179, 71, 0.55);
+    }
+  }
+
+  /* The card itself, which idles on a slow bob until he picks */
+  .bb-bestie-pick-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: calc(var(--card) * 0.06);
+    width: 100%;
+    padding: calc(var(--card) * 0.075) calc(var(--card) * 0.075)
+      calc(var(--card) * 0.07);
+    border: 1px solid var(--bb-line);
+    border-radius: calc(var(--card) * 0.13);
+    background:
+      linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.11),
+        rgba(255, 255, 255, 0.03)
+      ),
+      #0f141c;
+    box-shadow:
+      0 14px 30px rgba(0, 0, 0, 0.5),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition:
+      border-color 0.3s ease,
+      box-shadow 0.4s ease,
+      background 0.4s ease;
+    animation: bb-bestie-bob 3.6s ease-in-out infinite alternate;
+    animation-delay: calc(1300ms + var(--i, 0) * 500ms);
+  }
+
+  .bb-bestie-guess--answered .bb-bestie-pick-card {
+    animation: none;
+  }
+
+  .bb-bestie-pick-face {
+    display: block;
+    width: 100%;
+    border-radius: 50%;
+    box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.14);
+  }
+
+  .bb-bestie-pick-face .bb-face {
+    width: 100%;
+  }
+
+  .bb-bestie-pick-name {
+    max-width: 100%;
+    overflow: hidden;
+    /* every name sits on the same line, whatever size it's set at */
+    height: calc(var(--card) * 0.17);
+    font: 700 calc(var(--card) * 0.17) / calc(var(--card) * 0.17)
+      var(--bb-display);
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-bestie-pick-badge {
+    position: absolute;
+    top: calc(var(--card) * -0.06);
+    right: calc(var(--card) * -0.06);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--card) * 0.24);
+    height: calc(var(--card) * 0.24);
+    border-radius: 50%;
+    background: linear-gradient(
+      180deg,
+      var(--bb-ember-hot),
+      var(--bb-ember) 55%,
+      var(--bb-ember-deep)
+    );
+    color: var(--bb-ember-ink);
+    font-size: calc(var(--card) * 0.16);
+    box-shadow: 0 6px 16px var(--bb-ember-glow);
+    opacity: 0;
+    transform: scale(0.3);
+    transition:
+      opacity 0.2s ease,
+      transform 0.5s var(--bb-ease-spring);
+  }
+
+  .bb-bestie-pick-badge svg {
+    width: 1em;
+    height: 1em;
+  }
+
+  /* Wrong, and the third card once the answer is out */
+  .bb-bestie-pick--out {
+    opacity: 0.32;
+    filter: grayscale(0.7);
+    transform: rotate(var(--tilt)) scale(0.94);
+  }
+
+  .bb-bestie-pick--wrong {
+    opacity: 0.32;
+    filter: grayscale(0.7);
+    transition-delay: 0.35s;
+    animation: bb-bestie-shake 0.5s ease both;
+  }
+
+  /* The one */
+  .bb-bestie-pick--right {
+    z-index: 2;
+    opacity: 1;
+    filter: none;
+    transform: scale(1.07);
+    animation: bb-bestie-light 0.6s var(--bb-ease-spring) both;
+  }
+
+  .bb-bestie-pick--right.bb-bestie-pick--spin {
+    animation: bb-bestie-spin 0.85s var(--bb-ease-out) both;
+  }
+
+  .bb-bestie-pick--right .bb-bestie-pick-card {
+    border-color: var(--bb-ember-hot);
+    background:
+      linear-gradient(180deg, rgba(255, 179, 71, 0.3), rgba(255, 122, 61, 0.1)),
+      #17110c;
+    box-shadow:
+      0 0 0 2px var(--bb-ember),
+      0 0 46px rgba(255, 122, 61, 0.55),
+      0 18px 40px rgba(0, 0, 0, 0.55);
+  }
+
+  .bb-bestie-pick--right .bb-bestie-pick-face {
+    box-shadow: 0 0 0 3px var(--bb-ember-hot);
+  }
+
+  .bb-bestie-pick--right .bb-bestie-pick-badge {
+    opacity: 1;
+    transform: none;
+    transition-delay: 0.25s;
+  }
+
+  .bb-bestie-verdict {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: calc(var(--bb-u) * 11);
+    margin: 0;
+    text-align: center;
+  }
+
+  .bb-bestie-verdict-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--bb-ink-2);
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    animation:
+      bb-fade 0.6s 1.3s both,
+      bb-bestie-breathe 1.8s 1.9s ease-in-out infinite alternate;
+  }
+
+  .bb-bestie-verdict-hint svg {
+    width: 16px;
+    height: 16px;
+    fill: var(--bb-ember);
+  }
+
+  .bb-bestie-verdict-line {
+    max-width: 100%;
+    overflow: hidden;
+    font: 700 calc(var(--bb-u) * 8.2) / 1 var(--bb-display);
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The reveal                                                        */
+  /* ---------------------------------------------------------------- */
+
+  .bb-bestie-reveal {
+    /*
+     * How much later everything under the face arrives: it waits for the
+     * face when that has to fly up from a card
+     */
+    --lag: 0ms;
+    align-items: center;
+    text-align: center;
+  }
+
+  .bb-bestie-reveal--fly {
+    --lag: 300ms;
+  }
+
+  .bb-bestie-eyebrow {
+    align-self: flex-start;
+  }
+
+  /* Up from a card: let the question clear before the answer's furniture shows */
+  .bb-bestie-reveal--fly .bb-bestie-eyebrow {
+    --bb-delay: 280ms;
+  }
+
+  .bb-bestie-reveal--fly .bb-bestie-hero-ring-track {
+    animation: bb-fade 0.5s 0.6s ease both;
+  }
+
+  /*
+   * Everything that waits for the reveal to open (the drum roll comes first
+   * when there was nobody to guess from)
+   */
+  .bb-bestie-reveal:not(.bb-bestie-reveal--open) .bb-bestie-late {
+    opacity: 0 !important;
+    animation: none !important;
+  }
+
+  .bb-bestie-reveal:not(.bb-bestie-reveal--open) .bb-bestie-year-tick {
+    animation: none;
+  }
+
+  .bb-bestie-body {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-evenly;
+    gap: calc(var(--bb-v) * 0.9);
+  }
+
+  .bb-bestie-who,
+  .bb-bestie-told,
+  .bb-bestie-year-block {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+  }
+
+  .bb-bestie-who {
+    position: relative;
+  }
+
+  /* said while the drum rolls, where his name is about to be */
+  .bb-bestie-teaser {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(var(--face) * 1.3);
+    max-width: 22ch;
+    margin: 0 auto;
+    text-wrap: balance;
+  }
+
+  .bb-bestie-hero {
+    position: relative;
+    width: var(--face);
+    height: var(--face);
+    margin: calc(var(--face) * 0.1) 0 calc(var(--face) * 0.12);
+  }
+
+  /* Light thrown out from behind him, turning slowly */
+  .bb-bestie-hero-rays {
+    position: absolute;
+    inset: -34%;
+    border-radius: 50%;
+    overflow: hidden;
+    -webkit-mask-image: radial-gradient(circle, #000 38%, transparent 70%);
+    mask-image: radial-gradient(circle, #000 38%, transparent 70%);
+    animation: bb-fade 1.2s calc(700ms + var(--lag)) ease both;
+  }
+
+  .bb-bestie-hero-rays i {
+    position: absolute;
+    inset: 0;
+    background: repeating-conic-gradient(
+      from 0deg,
+      rgba(255, 160, 80, 0.26) 0deg 6deg,
+      transparent 6deg 20deg
+    );
+    animation: bb-bestie-turn 50s linear infinite;
+  }
+
+  .bb-bestie-hero-face {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+    box-shadow: 0 16px 44px rgba(0, 0, 0, 0.6);
+    will-change: transform;
+  }
+
+  .bb-bestie-hero-face .bb-face {
+    width: 100%;
+  }
+
+  .bb-bestie-hero--drum .bb-bestie-hero-face {
+    opacity: 0;
+  }
+
+  .bb-bestie-hero--pop .bb-bestie-hero-face {
+    animation: bb-bestie-flip 0.75s var(--bb-ease-spring) both;
+  }
+
+  .bb-bestie-hero-ring {
+    position: absolute;
+    z-index: 3;
+    inset: -9%;
+    width: 118%;
+    height: 118%;
+    overflow: visible;
+    transform: rotate(-90deg);
+    pointer-events: none;
+  }
+
+  .bb-bestie-hero-ring circle {
+    fill: none;
+  }
+
+  .bb-bestie-hero-ring-track {
+    stroke: rgba(255, 255, 255, 0.1);
+    stroke-width: 1.2;
+  }
+
+  .bb-bestie-hero-ring-draw {
+    stroke-width: 3.2;
+    stroke-linecap: round;
+    stroke-dasharray: 100;
+    stroke-dashoffset: 100;
+    /* the round end of an undrawn line is a dot: keep it out of sight */
+    opacity: 0;
+    filter: drop-shadow(0 0 5px rgba(255, 122, 61, 0.7));
+  }
+
+  .bb-bestie-reveal--open .bb-bestie-hero-ring-draw {
+    animation: bb-bestie-ring 1.15s calc(500ms + var(--lag)) var(--bb-ease-out)
+      forwards;
+  }
+
+  /* While the drum rolls: the ring ticks round, and the question mark rattles */
+  .bb-bestie-hero--drum .bb-bestie-hero-ring-track {
+    stroke: var(--bb-ember);
+    stroke-width: 2.4;
+    stroke-dasharray: 2 4.25;
+    transform-origin: 50% 50%;
+    animation: bb-bestie-turn 5s linear infinite;
+  }
+
+  .bb-bestie-hero-coin {
+    position: absolute;
+    z-index: 2;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 35%, #2a1a10, #120c08 70%);
+    box-shadow:
+      inset 0 0 0 2px rgba(255, 122, 61, 0.5),
+      0 0 40px var(--bb-ember-glow);
+    font: 700 calc(var(--face) * 0.62) / 1 var(--bb-display);
+    animation: bb-bestie-rattle 1.5s ease-in both;
+  }
+
+  .bb-bestie-hero-coin .bb-fire {
+    padding: 0 0.1em;
+  }
+
+  .bb-bestie-hero-medal {
+    position: absolute;
+    z-index: 4;
+    right: -6%;
+    bottom: -4%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 30%;
+    height: 30%;
+    border: 2px solid var(--bb-bg);
+    border-radius: 50%;
+    background: linear-gradient(160deg, #ffe39a, var(--bb-gold) 45%, #b9831f);
+    color: #2a1c02;
+    font: 700 calc(var(--face) * 0.15) / 1 var(--bb-display);
+    box-shadow: 0 6px 18px rgba(242, 193, 78, 0.35);
+  }
+
+  .bb-bestie-hero-medal small {
+    margin-right: 1px;
+    font-size: 0.62em;
+  }
+
+  .bb-bestie-name {
+    margin: 0;
+    max-width: 100%;
+    overflow: hidden;
+    line-height: 0.95;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .bb-bestie-name--l {
+    font-size: min(calc(var(--bb-u) * 16), calc(var(--bb-v) * 7.6));
+  }
+
+  .bb-bestie-name--m {
+    font-size: min(calc(var(--bb-u) * 13.5), calc(var(--bb-v) * 7));
+  }
+
+  .bb-bestie-name--s {
+    font-size: min(calc(var(--bb-u) * 10.5), calc(var(--bb-v) * 6.4));
+  }
+
+  .bb-bestie-tally {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(var(--bb-u) * 3);
+    margin: 0;
+  }
+
+  .bb-bestie-tally-num {
+    font-size: min(calc(var(--bb-u) * 27), calc(var(--bb-v) * 11.5));
+    /* room for the gradient to reach the bottom of the figures */
+    padding-bottom: 0.04em;
+  }
+
+  .bb-bestie-tally-label {
+    color: var(--bb-ink);
+    font: 700 min(calc(var(--bb-u) * 7.2), calc(var(--bb-v) * 3.5)) / 0.98
+      var(--bb-display);
+    letter-spacing: 0.02em;
+    text-align: left;
+    text-transform: uppercase;
+  }
+
+  .bb-bestie-tally-label span {
+    display: block;
+    color: var(--bb-ink-2);
+  }
+
+  .bb-bestie-share {
+    margin-top: calc(var(--bb-v) * 0.6);
+  }
+
+  /* The year, with a mark on every day they shared */
+  .bb-bestie-year {
+    width: 100%;
+  }
+
+  .bb-bestie-year-track {
+    position: relative;
+    height: min(calc(var(--bb-v) * 4.4), 40px);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.05);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }
+
+  .bb-bestie-year-ticks {
+    position: absolute;
+    inset: 0 6px;
+  }
+
+  /* The days still to come, in a year that isn't over */
+  .bb-bestie-year-ahead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    right: -6px;
+    border-left: 1px dashed rgba(255, 255, 255, 0.22);
+    background: repeating-linear-gradient(
+      -45deg,
+      rgba(255, 255, 255, 0.07) 0 1px,
+      transparent 1px 5px
+    );
+  }
+
+  .bb-bestie-year-tick {
+    position: absolute;
+    top: 18%;
+    bottom: 18%;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: linear-gradient(180deg, var(--bb-ember-hot), var(--bb-ember));
+    box-shadow: 0 0 6px rgba(255, 122, 61, 0.55);
+    animation: bb-bestie-tick 0.45s var(--bb-ease-spring) both;
+  }
+
+  .bb-bestie-year-tick--first {
+    top: 8%;
+    bottom: 8%;
+    background: var(--bb-ink);
+    box-shadow: 0 0 8px rgba(246, 242, 234, 0.8);
+  }
+
+  /* a handful of days: make each one easy to find */
+  .bb-bestie-year--sparse .bb-bestie-year-tick {
+    width: 4px;
+    margin-left: -2px;
+    border-radius: 2px;
+  }
+
+  .bb-bestie-year-months {
+    display: flex;
+    margin-top: 5px;
+    padding: 0 6px;
+  }
+
+  .bb-bestie-year-months span {
+    flex: none;
+    border-left: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--bb-ink-3);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.3;
+    text-align: center;
+  }
+
+  .bb-bestie-year-months span:first-child {
+    border-left-color: transparent;
+  }
+
+  .bb-bestie-year-months .bb-bestie-year-month--ahead {
+    color: rgba(246, 242, 234, 0.24);
+  }
+
+  .bb-bestie-story {
+    margin: calc(var(--bb-v) * 1.2) 0 0;
+    color: var(--bb-ink-2);
+    font-size: 13px;
+    line-height: 1.4;
+    text-wrap: balance;
+  }
+
+  .bb-bestie-story b {
+    color: var(--bb-ink);
+    font-weight: 700;
+  }
+
+  .bb-bestie-story-tail {
+    display: block;
+  }
+
+  .bb-bestie-story i {
+    display: inline-block;
+    width: 3px;
+    height: 0.95em;
+    margin-right: 6px;
+    border-radius: 1.5px;
+    background: var(--bb-ink);
+    box-shadow: 0 0 8px rgba(246, 242, 234, 0.8);
+    vertical-align: -0.12em;
+  }
+
+  /* The next two */
+  .bb-bestie-corner {
+    width: 100%;
+  }
+
+  .bb-bestie-corner-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 calc(var(--bb-v) * 1);
+    color: var(--bb-ink-3);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-bestie-corner-label::before,
+  .bb-bestie-corner-label::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--bb-line);
+  }
+
+  .bb-bestie-corner-row {
+    display: flex;
+    gap: 10px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .bb-bestie-corner-row li {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px 7px 7px;
+    border-radius: 999px;
+    text-align: left;
+  }
+
+  .bb-bestie-corner-row .bb-face {
+    width: min(calc(var(--bb-u) * 10.5), calc(var(--bb-v) * 5.4));
+    box-shadow: 0 0 0 2px var(--bb-silver);
+  }
+
+  .bb-bestie-corner-row li:nth-child(2) .bb-face {
+    box-shadow: 0 0 0 2px var(--bb-bronze);
+  }
+
+  .bb-bestie-corner-row li:only-child {
+    flex: 0 1 auto;
+    margin: 0 auto;
+    padding-right: 16px;
+  }
+
+  .bb-bestie-corner-who {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .bb-bestie-corner-who b {
+    overflow: hidden;
+    font: 700 calc(var(--bb-u) * 5.2) / 1.05 var(--bb-display);
+    letter-spacing: 0.01em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-bestie-corner-who span {
+    color: var(--bb-ink-2);
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  .bb-bestie-closing {
+    margin: 0;
+    color: var(--bb-ink-2);
+    font: 700 calc(var(--bb-u) * 5.4) / 1.1 var(--bb-display);
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+
+@keyframes bb-bestie-deal {
+  from {
+    opacity: 0;
+    transform: translate(var(--from-x), calc(var(--bb-v) * 70))
+      rotate(var(--from-r)) scale(0.8);
+  }
+
+  55% {
+    opacity: 1;
+  }
+}
+
+@keyframes bb-bestie-bob {
+  from {
+    transform: translateY(-3px);
+  }
+
+  to {
+    transform: translateY(3px);
+  }
+}
+
+@keyframes bb-bestie-breathe {
+  to {
+    opacity: 0.45;
+  }
+}
+
+@keyframes bb-bestie-shake {
+  0% {
+    transform: rotate(var(--tilt)) translateX(0);
+  }
+
+  15% {
+    transform: rotate(var(--tilt)) translateX(-9px);
+  }
+
+  35% {
+    transform: rotate(var(--tilt)) translateX(8px);
+  }
+
+  55% {
+    transform: rotate(var(--tilt)) translateX(-6px);
+  }
+
+  75% {
+    transform: rotate(var(--tilt)) translateX(4px);
+  }
+
+  100% {
+    transform: rotate(var(--tilt)) scale(0.94);
+  }
+}
+
+@keyframes bb-bestie-light {
+  0% {
+    transform: rotate(var(--tilt)) scale(1);
+  }
+
+  55% {
+    transform: scale(1.14);
+  }
+
+  100% {
+    transform: scale(1.07);
+  }
+}
+
+@keyframes bb-bestie-spin {
+  0% {
+    transform: perspective(700px) rotate(var(--tilt)) rotateY(0deg) scale(1);
+  }
+
+  55% {
+    transform: perspective(700px) rotateY(200deg) scale(1.16);
+  }
+
+  100% {
+    transform: perspective(700px) rotateY(360deg) scale(1.07);
+  }
+}
+
+@keyframes bb-bestie-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bb-bestie-ring {
+  from {
+    opacity: 0;
+  }
+
+  4% {
+    opacity: 1;
+  }
+
+  to {
+    opacity: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes bb-bestie-flip {
+  from {
+    opacity: 0;
+    transform: perspective(700px) rotateY(-180deg) scale(0.7);
+  }
+}
+
+/* builds, like a drum roll does */
+@keyframes bb-bestie-rattle {
+  0% {
+    opacity: 0;
+    transform: scale(0.7);
+  }
+
+  14% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  30% {
+    transform: rotate(-3deg);
+  }
+
+  42% {
+    transform: rotate(3deg);
+  }
+
+  54% {
+    transform: rotate(-5deg) scale(1.02);
+  }
+
+  64% {
+    transform: rotate(5deg) scale(1.03);
+  }
+
+  73% {
+    transform: rotate(-7deg) scale(1.04);
+  }
+
+  81% {
+    transform: rotate(7deg) scale(1.05);
+  }
+
+  88% {
+    transform: rotate(-8deg) scale(1.06);
+  }
+
+  94% {
+    transform: rotate(8deg) scale(1.07);
+  }
+
+  100% {
+    transform: rotate(0deg) scale(1.1);
+  }
+}
+
+@keyframes bb-bestie-tick {
+  from {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+}
+
+/* Less motion asked for: a picked card changes at once, with no wait */
+@media (prefers-reduced-motion: reduce) {
+  .bb-bestie-scene .bb-bestie-pick--wrong,
+  .bb-bestie-scene .bb-bestie-pick--right .bb-bestie-pick-badge {
+    transition-delay: 0ms;
+  }
+}

@@ -13,7 +13,8 @@ Nation database.
 
 ## 2. Context & links
 
-- App(s) affected: api.
+- App(s) affected: api. The page in me that tells the story has
+  [its own spec](me-breakdown-page.md).
 - Key code: [the procedure and its reads](../../packages/api/src/router/me/breakdown.ts),
   [the arithmetic](../../packages/api/src/lib/breakdown.ts), wired into the
   [me router](../../packages/api/src/router/me/index.ts).

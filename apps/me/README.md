@@ -15,6 +15,12 @@ F3 Nation users need a way to manage their own profile information without requi
 - Control cross-region information sharing preferences
 - Remove themselves from roles and positions
 
+Open `/<year>` (for example `/2026`) for your Beatdown Breakdown, the story of
+your year told one scene at a time; `/breakdown` forwards to the year worth
+showing today. Signed-out visitors to `/<year>` see a title page and a Sign in
+link that returns to that year. Signed-in visitors see only their own
+attendance story. See [the spec](../../docs/specs/me-breakdown-page.md).
+
 ## Tech Stack
 
 | Layer         | Choice                                   |
@@ -58,6 +64,8 @@ apps/me/
 │   │   ├── layout.tsx            # Root layout
 │   │   ├── page.tsx              # Landing page (sign-in)
 │   │   ├── profile/page.tsx      # Profile editor (protected)
+│   │   ├── [year]/               # Beatdown Breakdown for a year, e.g. /2026
+│   │   ├── breakdown/page.tsx    # Forwards to the year worth showing today
 │   │   └── api/
 │   │       ├── auth/             # SSO auth routes
 │   │       └── profile/          # Profile CRUD routes
@@ -66,10 +74,12 @@ apps/me/
 │   │   ├── avatar-upload.tsx     # File upload component
 │   │   ├── region-select.tsx     # Searchable region picker
 │   │   ├── role-list.tsx         # Removable role badges
+│   │   ├── breakdown/            # The Breakdown's stage and animated scenes
 │   │   └── position-list.tsx     # Removable position badges
 │   └── lib/
 │       ├── auth/                 # Auth utilities
 │       ├── api/client.ts         # F3 API client (server-side)
+│       ├── breakdown/            # The year laid out for the scenes, and its trophies
 │       ├── gcs.ts                # GCS upload helper
 │       └── types.ts              # TypeScript interfaces
 ├── __tests__/                    # Test suite
