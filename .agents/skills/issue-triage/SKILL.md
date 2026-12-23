@@ -44,8 +44,8 @@ ask before choosing.
   than leaving it empty.
 - Read the whole issue before deciding: body, labels, parent issue and
   sub-issue count. The title alone misleads. `get`, `list` and `untriaged` cut
-  long bodies and end them with `[truncated]`; read the full text with `gh
-issue view <n> --json body` before deciding.
+  long bodies and end them with `[truncated]`; read the full text with
+  `gh issue view <n> --json body` before deciding.
 
 ## Commands
 
@@ -266,8 +266,8 @@ A run without an issue number follows these steps over the issues
    subagent along with this file; each returns TSV rows. Tell them to leave
    cells empty for values the issue already has, and to run the free-to-take
    query for each possible `good first issue`. In the `gfi` column, put `yes`
-   only for an issue without the label that meets every [Good first
-   issue](#good-first-issue) condition, `keep` for an issue that has the label
+   only for an issue without the label that meets every
+   [Good first issue](#good-first-issue) condition, `keep` for an issue that has the label
    and still meets every condition, and `remove` for an issue that has the
    label but fails one, naming the failed condition in `reason`. In the `cvg`
    column, put the [Convergence label](#convergence-label) to add, or leave it
