@@ -143,6 +143,18 @@ def test_refuses_a_save_after_the_admin_role_moved_with_the_relinked_account(for
     form.assert_refused(["U_BRAVO"])
 
 
+def test_a_relink_during_the_save_does_not_move_the_admin_role(form, monkeypatch):
+    shown = form.open()
+
+    def relink_then_read(_team_id):
+        form.links["U_ALPHA"] = 101
+        return dict(form.links)
+
+    monkeypatch.setattr(region, "get_linked_user_ids", relink_then_read)
+
+    assert form.save(shown) == {100, 200}
+
+
 def test_refuses_a_form_that_does_not_record_who_it_showed(form):
     shown = form.open()
     form.metadata = ""

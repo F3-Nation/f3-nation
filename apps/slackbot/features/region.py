@@ -99,7 +99,8 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
         send_error_response(body, client, FORM_OUT_OF_DATE)
         return
 
-    linked_user_ids = get_linked_user_ids(region_record.team_id)
+    # An admin the form showed keeps the F3 user just checked, even if they are relinked before this read.
+    linked_user_ids = get_linked_user_ids(region_record.team_id) | shown_admins
     admin_user_ids = [
         linked_user_ids.get(slack_id) or get_user(slack_id, region_record, client, logger).user_id
         for slack_id in safe_get(form_data, actions.REGION_ADMINS)
