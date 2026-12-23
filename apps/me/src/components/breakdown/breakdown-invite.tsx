@@ -1,5 +1,9 @@
+"use client";
+
+import { useRef } from "react";
 import { breakdownDisplay } from "./breakdown-font";
 import { BreakdownGate } from "./breakdown-gate";
+import { useStageUnits } from "./stage-units";
 import "./breakdown.css";
 
 /**
@@ -9,9 +13,13 @@ import "./breakdown.css";
  */
 export function BreakdownInvite({ year }: { year: number }) {
   const signIn = `/api/auth/login?returnTo=${encodeURIComponent(`/${year}`)}`;
+  // The title page is sized from the stage, as it is in a man's own story
+  const stage = useRef<HTMLDivElement>(null);
+  useStageUnits(stage);
   return (
     <div className={`bb-root ${breakdownDisplay.variable}`}>
       <div
+        ref={stage}
         className="bb-stage"
         role="region"
         aria-label={`${year} Beatdown Breakdown`}

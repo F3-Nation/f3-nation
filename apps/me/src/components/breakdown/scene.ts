@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { captureException } from "@acme/observability/browser";
 import type { BreakdownView } from "@/lib/breakdown/view";
 
 /**
@@ -10,8 +11,9 @@ import type { BreakdownView } from "@/lib/breakdown/view";
  * Coming back to a scene plays it again from the top.
  *
  * The story puts the scene in a fixed, portrait stage and handles moving
- * between scenes: a tap or click anywhere moves on, except on a button, a
- * link, a field, or anything inside an element marked `data-bb-hold`.
+ * between scenes: a tap or click moves on, or back near the left edge, except
+ * on a button, a link, a field, or anything inside an element marked
+ * `data-bb-hold`. A swipe and the arrow keys are left to such an element too.
  */
 export interface SceneProps {
   /** His year. Never changes while the scene is mounted. */
@@ -41,7 +43,8 @@ export interface SceneTimers {
  * between the two effect runs of React's Strict Mode in development).
  */
 export function useSceneTimers(): SceneTimers {
-  // One list for the life of the scene, made once and never re-rendered on
+  // One list for the life of the scene: state made once and never set, so
+  // registering a teardown or a timer never renders the scene again
   const [scene] = useState(() => {
     const teardowns: (() => void)[] = [];
     const timers: SceneTimers = {
@@ -61,8 +64,9 @@ export function useSceneTimers(): SceneTimers {
       for (const teardown of scene.teardowns.splice(0)) {
         try {
           teardown();
-        } catch {
-          // one failed cleanup shouldn't strand the rest
+        } catch (err) {
+          // one failed cleanup shouldn't strand the rest, but is still heard of
+          captureException(err);
         }
       }
     },

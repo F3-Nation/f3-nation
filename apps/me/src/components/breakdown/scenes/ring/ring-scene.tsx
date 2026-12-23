@@ -2,6 +2,7 @@
 
 import type { CSSProperties } from "react";
 import { useEffect, useMemo, useRef } from "react";
+import { captureException } from "@acme/observability/browser";
 import { ease, fitCanvas, loop, reducedMotion, tween } from "../../motion";
 import type { SceneProps } from "../../scene";
 import { useSceneTimers } from "../../scene";
@@ -124,7 +125,8 @@ export function RingScene({ data }: SceneProps) {
         .then(() => {
           if (!gone) repaint();
         })
-        .catch(() => undefined);
+        // drawn in the fallback face, which is no reason to keep quiet
+        .catch((err: unknown) => captureException(err));
     }
 
     if (reducedMotion()) {

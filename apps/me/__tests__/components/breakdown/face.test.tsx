@@ -1,9 +1,12 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 
 import { biggerPhoto, Face } from "@/components/breakdown/face";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const SLACK = "https://avatars.slack-edge.com/2025-03-31/1_ab_72.jpg";
 const img = () => document.querySelector("img");
@@ -71,6 +74,36 @@ describe("Face", () => {
 
     expect(img()).toBeNull();
     expect(container.querySelector("text")?.textContent).toBe("H");
+  });
+
+  it("falls back when the photo had already failed before it could be told", () => {
+    // sent with the page and broken before React attached `onError`:
+    // loading is over, and there is no picture
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(
+      true,
+    );
+    const { container } = render(
+      <Face person={{ displayName: "Hammer", photoUrl: SLACK }} large={512} />,
+    );
+
+    // the large copy, then the photo as given, each found broken in turn
+    expect(img()).toBeNull();
+    expect(container.querySelector("text")?.textContent).toBe("H");
+  });
+
+  it("keeps a photo that is still loading, or has loaded", () => {
+    render(<Face person={{ displayName: "Hammer", photoUrl: SLACK }} />);
+    expect(img()?.getAttribute("src")).toBe(SLACK);
+    cleanup();
+
+    vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(
+      true,
+    );
+    vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(
+      72,
+    );
+    render(<Face person={{ displayName: "Hammer", photoUrl: SLACK }} />);
+    expect(img()?.getAttribute("src")).toBe(SLACK);
   });
 
   it("asks for a large copy, then the photo as given, then his initial", () => {

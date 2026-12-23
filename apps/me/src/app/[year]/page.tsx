@@ -8,8 +8,8 @@ import { ApiUnavailable } from "@acme/ui/api-unavailable";
 import { BreakdownInvite } from "@/components/breakdown/breakdown-invite";
 import { BreakdownStory } from "@/components/breakdown/breakdown-story";
 import { env } from "@/env";
-import { getMyBreakdown, isNotFoundApiError } from "@/lib/api/client";
-import { getSessionUser } from "@/lib/auth/server";
+import { getMyBreakdown, isProcedureNotFoundError } from "@/lib/api/client";
+import { checkSession } from "@/lib/auth/server";
 import type { Breakdown } from "@/lib/breakdown/story";
 import {
   BREAKDOWN_FIRST_YEAR,
@@ -68,7 +68,7 @@ export async function generateMetadata({
 /**
  * A man's Beatdown Breakdown for a year, at `/<year>`. This is the only
  * top-level dynamic route, so any other unknown address lands here too and
- * gets the not-found page.
+ * gets the not-found page (from the layout, before anything is sent).
  *
  * The proxy lets a visitor who is not signed in reach this page, so that a
  * shared link has a preview and he has somewhere to land. He gets the
@@ -76,12 +76,21 @@ export async function generateMetadata({
  * session.
  */
 export default async function BreakdownPage({ params }: PageProps) {
-  const year = breakdownYearFromPath((await params).year, new Date());
+  const now = new Date();
+  const year = breakdownYearFromPath((await params).year, now);
   if (year === null) notFound();
-  const session = await getSessionUser();
-  if (!session) return <BreakdownInvite year={year} />;
+  const session = await checkSession();
+  if (session.status === "unavailable") {
+    // He may be signed in: an invitation to sign in would send him to the
+    // server that is down, and tell him nothing of the outage
+    logWarn("me.breakdown.session_check_unavailable", { year });
+    return (
+      <BreakdownUnavailable message="F3 sign-in is not responding, so your Breakdown cannot load right now." />
+    );
+  }
+  if (session.status === "signed_out") return <BreakdownInvite year={year} />;
   const context = {
-    sessionUserId: session.userId,
+    sessionUserId: session.user.userId,
     apiBaseUrl: env.F3_API_BASE_URL,
     year,
   };
@@ -90,7 +99,9 @@ export default async function BreakdownPage({ params }: PageProps) {
   try {
     breakdown = await getMyBreakdown(year);
   } catch (err) {
-    if (isNotFoundApiError(err)) {
+    // Only the read's own "no such user". A 404 for the route itself (an API
+    // without this read yet) is a failure to hear of, not a reason to sign in
+    if (isProcedureNotFoundError(err)) {
       logWarn("me.breakdown.user_not_found", context);
       redirect("/?error=user_not_found");
     }
@@ -122,10 +133,24 @@ export default async function BreakdownPage({ params }: PageProps) {
         breakdown.complete ? undefined : sameDayLastYear(breakdown.throughDate),
       );
     } catch (err) {
-      logWarn("me.breakdown.previous_year_failed", { ...context, err });
+      // An outage happens now and then; anything else is a bug to hear of
+      if (
+        isApiUnavailableError(err) &&
+        !(err instanceof ORPCError && err.code === "INTERNAL_SERVER_ERROR")
+      ) {
+        logWarn("me.breakdown.previous_year_failed", { ...context, err });
+      } else {
+        logError("me.breakdown.previous_year_failed", context, err);
+      }
     }
   }
-  return <BreakdownStory breakdown={breakdown} previous={previous} />;
+  return (
+    <BreakdownStory
+      breakdown={breakdown}
+      previous={previous}
+      currentYear={now.getUTCFullYear()}
+    />
+  );
 }
 
 /** A year with no posts recorded: say so plainly, and point somewhere. */
@@ -172,12 +197,16 @@ function NothingOnRecord({ breakdown }: { breakdown: Breakdown }) {
   );
 }
 
-function BreakdownUnavailable() {
+function BreakdownUnavailable({
+  message = "The F3 Nation API is not responding, so your Breakdown cannot load right now.",
+}: {
+  message?: string;
+}) {
   return (
     <div className="flex min-h-[calc(100vh-4rem)] items-center justify-center p-4">
       <ApiUnavailable
         title="F3 Me is temporarily unavailable"
-        message="The F3 Nation API is not responding, so your Breakdown cannot load right now."
+        message={message}
         logo={
           <Image
             src="/f3_logo.png"

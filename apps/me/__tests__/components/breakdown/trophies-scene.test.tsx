@@ -165,7 +165,7 @@ describe("TrophiesScene", () => {
     expect(cells.map((cell) => cell.getAttribute("aria-label"))).toEqual([
       "Iron Streak, gold, earned: 52 weeks in a row without a miss",
       "Every Month, gold, earned: Posted in all 12 months",
-      "Fifty Strong, silver, earned: Past 50 posts, and kept going",
+      "Fifty Strong, silver, earned: 91 posts in 2025",
       "Took the Q, silver, earned: Led 11 beatdowns",
       "Centurion, not earned yet: Post 100 times in a year",
       "Four Corners, not earned yet: Post in 4 different regions",
@@ -323,6 +323,17 @@ describe("TrophiesScene", () => {
     const { container } = show({ ...rookie(), complete: true });
     expect(text(container, ".bb-trophies-line")).toBe(
       "The case is empty. 2026 is wide open.",
+    );
+  });
+
+  it("looks to this year, not one gone by, from an empty year long over", () => {
+    const { container } = show({
+      ...rookie(),
+      complete: true,
+      currentYear: 2028,
+    });
+    expect(text(container, ".bb-trophies-line")).toBe(
+      "The case is empty. 2028 is wide open.",
     );
   });
 

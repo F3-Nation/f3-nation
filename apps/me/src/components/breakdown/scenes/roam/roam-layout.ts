@@ -3,6 +3,8 @@
  * AOs into points on the stage, and finding room for their names.
  */
 
+import { captureException } from "@acme/observability/browser";
+
 export interface Box {
   x: number;
   y: number;
@@ -442,7 +444,9 @@ export function textWidth(
   let loaded = false;
   try {
     loaded = "fonts" in document && document.fonts.check(font);
-  } catch {
+  } catch (err) {
+    // a font string the browser can't read: measure by estimate, and say so
+    captureException(err);
     loaded = false;
   }
   if (!loaded) return estimate + tracking;

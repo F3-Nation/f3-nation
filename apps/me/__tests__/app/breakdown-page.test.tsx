@@ -5,31 +5,25 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type * as ClientModule from "@/lib/api/client";
 import { yearFixture } from "../lib/breakdown/year-fixture";
 
-const {
-  getMyBreakdown,
-  redirect,
-  notFound,
-  getSessionUser,
-  logError,
-  logWarn,
-} = vi.hoisted(() => ({
-  getMyBreakdown: vi.fn(),
-  redirect: vi.fn((url: string) => {
-    throw new Error(`NEXT_REDIRECT ${url}`);
-  }),
-  notFound: vi.fn(() => {
-    throw new Error("NEXT_NOT_FOUND");
-  }),
-  getSessionUser: vi.fn(),
-  logError: vi.fn(),
-  logWarn: vi.fn(),
-}));
+const { getMyBreakdown, redirect, notFound, checkSession, logError, logWarn } =
+  vi.hoisted(() => ({
+    getMyBreakdown: vi.fn(),
+    redirect: vi.fn((url: string) => {
+      throw new Error(`NEXT_REDIRECT ${url}`);
+    }),
+    notFound: vi.fn(() => {
+      throw new Error("NEXT_NOT_FOUND");
+    }),
+    checkSession: vi.fn(),
+    logError: vi.fn(),
+    logWarn: vi.fn(),
+  }));
 
-vi.mock("@/lib/auth/server", () => ({ getSessionUser }));
+vi.mock("@/lib/auth/server", () => ({ checkSession }));
 vi.mock("@/lib/api/client", async () => {
-  const { isNotFoundApiError } =
+  const { isProcedureNotFoundError } =
     await vi.importActual<typeof ClientModule>("@/lib/api/client");
-  return { getMyBreakdown, isNotFoundApiError };
+  return { getMyBreakdown, isProcedureNotFoundError };
 });
 vi.mock("@/env", () => ({
   env: {
@@ -70,7 +64,10 @@ describe("BreakdownPage", () => {
     vi.clearAllMocks();
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
-    getSessionUser.mockResolvedValue({ userId: 42 });
+    checkSession.mockResolvedValue({
+      status: "signed_in",
+      user: { userId: 42 },
+    });
     getMyBreakdown.mockImplementation((year: number) =>
       Promise.resolve(yearFixture({ year })),
     );
@@ -92,7 +89,7 @@ describe("BreakdownPage", () => {
   });
 
   it("invites a visitor who is not signed in, and asks the API for nothing", async () => {
-    getSessionUser.mockResolvedValue(null);
+    checkSession.mockResolvedValue({ status: "signed_out" });
 
     render(await renderPage("2025"));
 
@@ -107,10 +104,35 @@ describe("BreakdownPage", () => {
   });
 
   it("still finds nothing at a bad year for a visitor who is not signed in", async () => {
-    getSessionUser.mockResolvedValue(null);
+    checkSession.mockResolvedValue({ status: "signed_out" });
 
     await expect(renderPage("2099")).rejects.toThrow("NEXT_NOT_FOUND");
-    expect(getSessionUser).not.toHaveBeenCalled();
+    expect(checkSession).not.toHaveBeenCalled();
+  });
+
+  it("reports an outage, not an invitation, when the session cannot be checked", async () => {
+    checkSession.mockResolvedValue({ status: "unavailable" });
+
+    render(await renderPage("2025"));
+
+    expect(
+      screen.getByRole("heading", { name: /temporarily unavailable/i }),
+    ).toBeDefined();
+    expect(screen.getByText(/F3 sign-in is not responding/)).toBeDefined();
+    expect(screen.queryByRole("link", { name: "Sign in" })).toBeNull();
+    expect(getMyBreakdown).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledWith(
+      "me.breakdown.session_check_unavailable",
+      { year: 2025 },
+    );
+  });
+
+  it("tells the story what year it is today, for a year long gone", async () => {
+    const page = (await renderPage("2023")) as React.ReactElement<{
+      currentYear: number;
+    }>;
+
+    expect(page.props.currentYear).toBe(2026);
   });
 
   it("fetches last year too, for the comparison", async () => {
@@ -161,11 +183,46 @@ describe("BreakdownPage", () => {
     expect(logError).not.toHaveBeenCalled();
   });
 
+  it("logs a failed read of last year as an error when it is no outage", async () => {
+    const err = new ORPCError("BAD_REQUEST", { status: 400 });
+    getMyBreakdown
+      .mockResolvedValueOnce(yearFixture())
+      .mockRejectedValueOnce(err);
+
+    render(await renderPage("2025"));
+
+    expect(
+      screen.getByRole("region", { name: "2025 Beatdown Breakdown" }),
+    ).toBeDefined();
+    expect(logError).toHaveBeenCalledWith(
+      "me.breakdown.previous_year_failed",
+      expect.objectContaining({ sessionUserId: 42, year: 2025 }),
+      err,
+    );
+    expect(logWarn).not.toHaveBeenCalled();
+  });
+
+  it("logs a well-formed 500 from last year's read as an error too", async () => {
+    const err = new ORPCError("INTERNAL_SERVER_ERROR", { status: 500 });
+    getMyBreakdown
+      .mockResolvedValueOnce(yearFixture())
+      .mockRejectedValueOnce(err);
+
+    render(await renderPage("2025"));
+
+    expect(logError).toHaveBeenCalledWith(
+      "me.breakdown.previous_year_failed",
+      expect.objectContaining({ year: 2025 }),
+      err,
+    );
+    expect(logWarn).not.toHaveBeenCalled();
+  });
+
   it.each(["2099", "2010", "nope", "profile.php"])(
     "is not found for %j, before anything is asked of the API",
     async (segment) => {
       await expect(renderPage(segment)).rejects.toThrow("NEXT_NOT_FOUND");
-      expect(getSessionUser).not.toHaveBeenCalled();
+      expect(checkSession).not.toHaveBeenCalled();
       expect(getMyBreakdown).not.toHaveBeenCalled();
     },
   );
@@ -268,6 +325,23 @@ describe("BreakdownPage", () => {
     );
   });
 
+  it("does not take a 404 for the route itself for a missing user", async () => {
+    // what the client makes of a bare "Not found" from an API without the read
+    const err = new ORPCError("NOT_FOUND", {
+      status: 404,
+      data: { status: 404, headers: { "content-type": "text/plain" } },
+    });
+    getMyBreakdown.mockRejectedValue(err);
+
+    await expect(renderPage()).rejects.toBe(err);
+    expect(redirect).not.toHaveBeenCalled();
+    expect(logError).toHaveBeenCalledWith(
+      "me.breakdown.load_failed",
+      expect.objectContaining({ year: 2025 }),
+      err,
+    );
+  });
+
   it("throws errors that are not outages", async () => {
     const err = new Error("boom");
     getMyBreakdown.mockRejectedValue(err);
@@ -278,6 +352,39 @@ describe("BreakdownPage", () => {
       expect.objectContaining({ year: 2025 }),
       err,
     );
+  });
+});
+
+describe("the Breakdown year layout", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-06-15T12:00:00Z"));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function layoutFor(year: string) {
+    const { default: BreakdownYearLayout } =
+      await import("@/app/[year]/layout");
+    return BreakdownYearLayout({
+      children: "the page",
+      params: Promise.resolve({ year }),
+    });
+  }
+
+  it.each(["2099", "2010", "nope"])(
+    "is not found for %j, outside the loading screen",
+    async (segment) => {
+      await expect(layoutFor(segment)).rejects.toThrow("NEXT_NOT_FOUND");
+    },
+  );
+
+  it("lets a valid year through to its page", async () => {
+    expect(await layoutFor("2025")).toBe("the page");
+    expect(notFound).not.toHaveBeenCalled();
   });
 });
 

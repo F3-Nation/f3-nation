@@ -136,8 +136,17 @@ export function readMonths(data: BreakdownView): RidgeMonths {
   // A first year starts at his first post: the months before it aren't
   // flat ground, they're before the trailhead.
   const firstActive = months.findIndex((m) => m.posts > 0);
-  const counted = months.filter(
-    (m) => !m.future && (!isFirstYear || m.index >= firstActive),
+  // The month under way, with no post yet and days of it to go, isn't flat
+  const begun = months.filter((m) => !m.future);
+  const latest = begun[begun.length - 1];
+  const open =
+    latest?.posts === 0 &&
+    Number(data.asOf.slice(8, 10)) <
+      new Date(Date.UTC(year, latest.index + 1, 0)).getUTCDate()
+      ? latest
+      : null;
+  const counted = begun.filter(
+    (m) => m !== open && (!isFirstYear || m.index >= firstActive),
   );
   const climbing = counted.filter((m) => m.posts > 0).length;
   const flat = counted.length - climbing;
@@ -171,7 +180,7 @@ export function readMonths(data: BreakdownView): RidgeMonths {
       label: m.label,
       initial: m.label.charAt(0),
       best: m === best,
-      flat: m.posts === 0 && !m.future,
+      flat: m.posts === 0 && !m.future && m !== open,
       future: m.future,
     })),
     range: { near, far, farther, front, summitAt, mistFrom },

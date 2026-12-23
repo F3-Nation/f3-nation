@@ -1,4 +1,5 @@
 import type { BreakdownView, ViewBeatdown } from "@/lib/breakdown/view";
+import { yearAhead } from "@/lib/breakdown/view";
 import { formatDate } from "../../motion";
 
 /** One beatdown he led, as a ticket stub in his set list. */
@@ -43,7 +44,10 @@ export interface LedTelling {
   counted: number;
   /** "About 5 a Q.", or "" when there is too little to average. */
   average: string;
-  /** The AO colour each man in the ranks wears, in the order they came. */
+  /**
+   * The AO colour the men in the ranks wear, in the order they came: one
+   * each, or an even sample of {@link MAX_COLORS} when there are more men.
+   */
   colors: string[];
   /** His first Q ever was this year: when, long and short. */
   vq: { long: string; month: string; day: string; after: string } | null;
@@ -61,6 +65,12 @@ export interface OpenTelling {
   /** He has led in a year before this one. */
   ledBefore: boolean;
 }
+
+/**
+ * The most colours kept for the ranks, well past the figures a stage holds:
+ * a headcount is whatever was typed in, and must not size a list.
+ */
+export const MAX_COLORS = 2000;
 
 /** The set list is a taste of a big year, not a nine-minute scroll. */
 export const MAX_STUBS = 40;
@@ -153,7 +163,9 @@ function buildFacts(data: BreakdownView): LedFacts {
     : null;
 
   const most = Math.max(1, ...q.byMonth);
-  const peak = q.byMonth.indexOf(most);
+  // On a tie no month is the busiest
+  const alone = q.byMonth.filter((qs) => qs === most).length === 1;
+  const peak = alone ? q.byMonth.indexOf(most) : -1;
   const months = q.byMonth.map((qs, index) => ({
     label: data.months[index]?.label ?? "",
     height: Math.round((qs / most) * 100),
@@ -173,15 +185,29 @@ export function ledTelling(data: BreakdownView): LedTelling {
   const q = data.q;
 
   // each man wears the colour of the AO he came out to
-  const colors: string[] = [];
+  const crowds: { men: number; color: string }[] = [];
   let counted = 0;
+  let paxLed = 0;
   for (const beatdown of q.led) {
     const men = menLed(beatdown);
     if (men === null) continue;
     counted++;
-    for (let i = 0; i < men; i++) colors.push(beatdown.color);
+    paxLed += men;
+    crowds.push({ men, color: beatdown.color });
   }
-  const paxLed = colors.length;
+  const colors: string[] = [];
+  const kept = Math.min(paxLed, MAX_COLORS);
+  let crowd = 0;
+  let before = 0;
+  for (let i = 0; i < kept; i++) {
+    // the man this colour stands for, counting through the crowds in order
+    const man = Math.floor((i * paxLed) / kept);
+    while (man >= before + (crowds[crowd]?.men ?? Infinity)) {
+      before += crowds[crowd]!.men;
+      crowd++;
+    }
+    colors.push(crowds[crowd]?.color ?? "");
+  }
   const perQ = counted > 1 ? Math.round(paxLed / counted) : 0;
 
   let vq: LedTelling["vq"] = null;
@@ -233,7 +259,7 @@ export function openTelling(data: BreakdownView): OpenTelling {
   const still = !data.complete && Number(data.asOf.slice(5, 7)) < 12;
   const firstEver = data.q.firstEver;
   return {
-    year: still ? data.year : data.year + 1,
+    year: still ? data.year : yearAhead(data),
     still,
     ledBefore: firstEver !== null && firstEver < `${data.year}-01-01`,
   };

@@ -771,6 +771,32 @@ describe("FinaleScene", () => {
   });
 });
 
+describe("a year that is not over, on the card", () => {
+  it("says 'so far' in the heading, the summary and the share text", () => {
+    const june = viewFixture({ throughDate: "2025-06-30" });
+    show(june);
+
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      "Your year so far, in one card",
+    );
+    expect(screen.getByText("The story so far")).toBeDefined();
+    expect(screen.queryByText("That's a wrap")).toBeNull();
+    const facts = cardFacts(june);
+    expect(facts.summary).toMatch(/^Sandbag's 2025 so far, 45 posts, /);
+    expect(facts.shareText).toMatch(
+      /^Sandbag's 2025 so far in the gloom: 45 posts/,
+    );
+  });
+
+  it("says nothing of the kind once the year is over", () => {
+    const facts = cardFacts(viewFixture());
+
+    expect(facts.summary).toMatch(/^Sandbag's 2025, 91 posts, /);
+    expect(facts.shareText).toMatch(/^Sandbag's 2025 in the gloom: 91 posts/);
+    expect(`${facts.summary} ${facts.shareText}`).not.toContain("so far");
+  });
+});
+
 describe("cardFacts", () => {
   it("names the bestie the rest of the story does, and only a clear one", () => {
     const view = viewFixture();

@@ -102,11 +102,14 @@ export function yearStrip(man: ViewCrewMate, data: BreakdownView): YearStrip {
   };
 }
 
-/** His share of the year's posts, in words. */
-function shareOf(man: ViewCrewMate): string {
-  if (man.share >= 100) return "every one";
+/**
+ * His share of the year's posts, in words. "Every one" goes by the counts:
+ * 199 of 200 rounds to 100, and is not every one.
+ */
+function shareOf(man: ViewCrewMate, posts: number): string {
+  if (man.together >= posts) return "every one";
   if (man.share < 1) return "under 1%";
-  return `${man.share}%`;
+  return `${Math.min(man.share, 99)}%`;
 }
 
 /**
@@ -147,7 +150,7 @@ export function bestiePlan(data: BreakdownView): BestiePlan | null {
       length > 14
         ? `min(calc(var(--bb-u) * ${fitName(man.displayName, 10.5, 84, 6.2)}), calc(var(--bb-v) * 6.4))`
         : null,
-    share: shareOf(man),
+    share: shareOf(man, data.totals.posts),
     firstDate: man.firstTogether ? formatDate(man.firstTogether, "long") : "",
     // Only a first year says anything about the two of them before it
     storyTail: data.isFirstYear

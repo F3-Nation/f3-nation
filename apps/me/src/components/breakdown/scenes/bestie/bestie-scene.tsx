@@ -232,12 +232,15 @@ export function BestieScene({ data, hold }: SceneProps) {
   const pick = (index: number) => {
     if (play.picked !== null || play.phase !== "guess") return;
     const right = index === rightIndex;
-    const ownUp = right ? 0 : OWN_UP;
+    // Less motion asked for: no staging. The right card is lit at once and
+    // the guess doesn't linger to fade; the verdict still gets its beat
+    const still = reducedMotion();
+    const ownUp = right || still ? 0 : OWN_UP;
     setPlay((was) => ({
       ...was,
       picked: index,
       verdict: right ? "right" : "wrong",
-      lit: right,
+      lit: right || still,
     }));
     // first, the way out: whatever else happens, the reveal follows
     later(() => {
@@ -251,7 +254,10 @@ export function BestieScene({ data, hold }: SceneProps) {
         popIn: !from,
         leaving: true,
       }));
-      later(() => setPlay((was) => ({ ...was, showGuess: false })), GUESS_OUT);
+      later(
+        () => setPlay((was) => ({ ...was, showGuess: false })),
+        still ? 0 : GUESS_OUT,
+      );
     }, ownUp + BEAT);
     if (ownUp) {
       later(() => setPlay((was) => ({ ...was, lit: true })), ownUp);

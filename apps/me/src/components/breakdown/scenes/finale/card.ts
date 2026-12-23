@@ -81,8 +81,10 @@ export function cardFacts(data: BreakdownView): CardFacts {
       : null;
 
   const counted = `${posts} ${postsLabel.toLowerCase()}`;
+  // a year still going is never told as if it were final
+  const whose = `${pax.displayName}'s ${year}${data.complete ? "" : " so far"}`;
   const summary = [
-    `${pax.displayName}'s ${year}`,
+    whose,
     counted,
     ...stats.map((stat) => stat.said),
     `home AO ${data.home.name}`,
@@ -100,7 +102,7 @@ export function cardFacts(data: BreakdownView): CardFacts {
     rookie,
     summary,
     shareTitle: `${pax.displayName}'s ${year} Beatdown Breakdown`,
-    shareText: `${pax.displayName}'s ${year} in the gloom: ${[
+    shareText: `${whose} in the gloom: ${[
       counted,
       ...stats.slice(0, 3).map((stat) => stat.said),
     ].join(", ")}.`,

@@ -24,13 +24,15 @@ import {
 import {
   buildStubs,
   ledTelling,
+  MAX_COLORS,
   MAX_STUBS,
   menLed,
   openTelling,
   scaleNote,
   titleOf,
 } from "@/components/breakdown/scenes/led/telling";
-import { viewFixture } from "../../lib/breakdown/year-fixture";
+import { buildBreakdownView } from "@/lib/breakdown/view";
+import { viewFixture, yearFixture } from "../../lib/breakdown/year-fixture";
 import { stubReducedMotion } from "./helpers";
 
 // These tests play whole animations frame by frame on a faked clock, which is
@@ -190,14 +192,36 @@ describe("LedScene, for a man who took the Q", () => {
     );
     const bars = screen.getByRole("img", { name: "Your Qs by month" });
     expect(bars.children).toHaveLength(12);
-    expect(bars.querySelectorAll(".bb-led-bars-peak")).toHaveLength(1);
-    expect(bars.children[0]?.className).toBe("bb-led-bars-peak");
     expect((bars.children[1] as HTMLElement).style.height).toBe("0%");
-    expect(screen.getByText("Most in January")).toBeDefined();
+    // he led once in each of eleven months: none of them is the busiest
+    expect(bars.querySelectorAll(".bb-led-bars-peak")).toHaveLength(0);
+    expect(sceneText()).not.toContain("Most in");
 
     // not his first year of leading: nothing is stamped
     expect(document.querySelector(".bb-led-vq")).toBeNull();
     expect(sceneText()).not.toContain("first Q");
+  });
+
+  it("names his busiest month only when one stands alone", () => {
+    const data = viewFixture();
+    data.q.byMonth = [1, 0, 0, 0, 3, 0, 0, 0, 0, 2, 0, 0];
+    const { unmount } = renderScene(data);
+
+    const bars = screen.getByRole("img", { name: "Your Qs by month" });
+    expect(bars.querySelectorAll(".bb-led-bars-peak")).toHaveLength(1);
+    expect(bars.children[4]?.className).toBe("bb-led-bars-peak");
+    expect(screen.getByText("Most in May")).toBeDefined();
+    unmount();
+
+    // once in January and once in May is a tie, not "Most in January"
+    data.q.byMonth = [1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0];
+    renderScene(data);
+    expect(
+      screen
+        .getByRole("img", { name: "Your Qs by month" })
+        .querySelectorAll(".bb-led-bars-peak"),
+    ).toHaveLength(0);
+    expect(sceneText()).not.toContain("Most in");
   });
 
   it("keeps one Q to the headline and its stub", () => {
@@ -386,6 +410,56 @@ describe("LedScene, for a man who took the Q", () => {
     );
     expect(screen.queryByText("Biggest crowd")).toBeNull();
   });
+
+  it("does not say nobody came where most headcounts are missing", () => {
+    // one Q on record as just him, the rest with no headcount at all
+    renderScene(withHeadcounts((index) => (index === 0 ? 1 : null)));
+
+    expect(tally()).toBeUndefined();
+    expect(
+      screen.getByText(
+        "The headcount wasn't recorded for all of them. You led all the same.",
+      ),
+    ).toBeDefined();
+    expect(sceneText()).not.toContain("Nobody else made it out");
+  });
+});
+
+describe("LedScene, with less motion", () => {
+  const view = () => document.querySelector<HTMLElement>(".bb-led-set-view");
+
+  it("lets him scroll a set list too long to fit, since it will not roll", () => {
+    stubLayout({ width: 390, height: 350, scroll: 1400 });
+    renderScene(viewFixture());
+
+    expect(
+      document.querySelector<HTMLElement>(".bb-led-set-track")?.dataset.run,
+    ).toBeUndefined();
+    // his to drag and to reach by keyboard, and the story leaves both alone
+    expect(view()?.tabIndex).toBe(0);
+    expect(view()?.hasAttribute("data-bb-hold")).toBe(true);
+    expect(view()?.getAttribute("role")).toBe("group");
+    expect(view()?.getAttribute("aria-label")).toBe(
+      "Your Qs, scroll sideways for more",
+    );
+  });
+
+  it("leaves a set list that fits, or one that rolls, out of the tab order", () => {
+    stubLayout({ width: 390, height: 350, scroll: 300 });
+    const { unmount } = renderScene(viewFixture());
+    expect(view()?.hasAttribute("tabindex")).toBe(false);
+    expect(view()?.hasAttribute("data-bb-hold")).toBe(false);
+    unmount();
+
+    stubReducedMotion(false);
+    stubLayout({ width: 390, height: 350, scroll: 1400 });
+    renderScene(viewFixture());
+    expect(
+      document.querySelector<HTMLElement>(".bb-led-set-track")?.dataset.run,
+    ).toBe("true");
+    expect(view()?.hasAttribute("tabindex")).toBe(false);
+    expect(view()?.hasAttribute("data-bb-hold")).toBe(false);
+  });
 });
 
 describe("LedScene, for a man who did not", () => {
@@ -427,6 +501,22 @@ describe("LedScene, for a man who did not", () => {
     expect(document.querySelector(".bb-led-open .bb-lede")?.textContent).toBe(
       "Every man leads. 2026 has a Q with your name on it.",
     );
+  });
+
+  it("never points a man reading an old year at a year already gone", () => {
+    // 2023, opened in 2026
+    const old = buildBreakdownView(
+      yearFixture({ year: 2023, leadEvery: 0 }),
+      null,
+      2026,
+    );
+    expect(openTelling(old)).toMatchObject({ year: 2026, still: false });
+    renderScene(old);
+
+    expect(document.querySelector(".bb-led-open .bb-lede")?.textContent).toBe(
+      "Every man leads. 2026 has a Q with your name on it.",
+    );
+    expect(sceneText()).not.toContain("2024");
   });
 });
 
@@ -654,6 +744,30 @@ describe("what the scene tells", () => {
     expect(told.colors[16]).toBe(data.q.led[1]?.color);
   });
 
+  it("adds up a headcount of any size without a list as long", () => {
+    // whatever was typed in on the backblast, up to the API's limit
+    const data = withHeadcounts((index) => (index === 0 ? 2_147_483_647 : 3));
+    const told = ledTelling(data);
+
+    expect(told.paxLed).toBe(2_147_483_646 + 10 * 2);
+    expect(told.colors).toHaveLength(MAX_COLORS);
+    // nearly every man came to the first Q, and the sample says so
+    expect(told.colors[0]).toBe(data.q.led[0]?.color);
+    expect(told.colors[MAX_COLORS - 2]).toBe(data.q.led[0]?.color);
+  });
+
+  it("samples a big crowd's colours evenly, in the order the men came", () => {
+    const data = withHeadcounts((index) => (index < 2 ? 3001 : null));
+    const told = ledTelling(data);
+
+    // 3,000 men at each of two Qs: half the sample wears each colour
+    expect(told.paxLed).toBe(6000);
+    expect(told.colors).toHaveLength(MAX_COLORS);
+    expect(told.colors[MAX_COLORS / 2 - 1]).toBe(data.q.led[0]?.color);
+    expect(told.colors[MAX_COLORS / 2]).toBe(data.q.led[1]?.color);
+    expect(data.q.led[0]?.color).not.toBe(data.q.led[1]?.color);
+  });
+
   it("keeps every stub of an ordinary year, oldest first", () => {
     const data = viewFixture();
     const all = buildStubs(data.q.led, data.q.biggest);
@@ -706,6 +820,23 @@ describe("the ranks", () => {
     i < 50 ? "#ff7a3d" : "#7fd0ff",
   );
   const muster = { led: true, total: 107, colors, seed: 42 };
+
+  it("colours the ranks from a sample when there are more men than colours", () => {
+    // 100,000 men, and a colour for every 50,000 of them
+    const formation = formUp(ground, {
+      led: true,
+      total: 100_000,
+      colors: ["#ff7a3d", "#7fd0ff"],
+      seed: 42,
+    });
+    const worn = formation.figures.map((figure) => figure.color);
+    const half = Math.ceil(50_000 / formation.per);
+
+    expect(formation.per).toBeGreaterThan(1);
+    expect(worn.slice(0, half).every((c) => c === "#ff7a3d")).toBe(true);
+    expect(worn.slice(half).every((c) => c === "#7fd0ff")).toBe(true);
+    expect(worn.length).toBeGreaterThan(half);
+  });
 
   it("shuffles the same way for the same man", () => {
     const a = seeded(7);

@@ -375,6 +375,45 @@ describe("readMonths", () => {
     ]);
   });
 
+  it("does not call the month just begun flat before he has posted in it", () => {
+    // a post in every month through August, opened on September 1
+    const data = viewFixture({ throughDate: "2025-09-01" });
+    expect(data.months[8]).toMatchObject({ posts: 0, future: false });
+    const months = readMonths(data);
+
+    expect(months.lede).toBe("Not one flat month so far.");
+    expect(months.marks[8]).toMatchObject({ flat: false, future: false });
+  });
+
+  it("counts an empty month once it has run out, or the year is over", () => {
+    const through = (posts: number[], throughDate: string) =>
+      readMonths(withMonths(viewFixture({ throughDate }), posts));
+    const noSeptember = [8, 7, 8, 7, 8, 7, 8, 8, 0, 0, 0, 0];
+
+    // the last day of an empty September: it is flat now
+    const gone = through(noSeptember, "2025-09-30");
+    expect(gone.lede).toBe("8 months of climbing, 1 on the flat.");
+    expect(gone.marks[8]?.flat).toBe(true);
+    // an empty month earlier in a year still going is flat all the same
+    const earlier = through([8, 7, 0, 7, 8, 7, 8, 8, 0, 0, 0, 0], "2025-09-01");
+    expect(earlier.lede).toBe("7 months of climbing, 1 on the flat.");
+    expect(earlier.marks.map((m) => m.flat).slice(0, 9)).toEqual([
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    // and an empty December in a finished year is a month missed
+    expect(
+      through([8, 7, 8, 7, 8, 7, 8, 8, 7, 8, 7, 0], "2025-12-31").lede,
+    ).toBe("11 months of climbing, 1 on the flat.");
+  });
+
   it("starts a first year at his first post", () => {
     const rookie = {
       ...withMonths(

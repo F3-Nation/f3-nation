@@ -30,7 +30,15 @@ import { stubReducedMotion } from "./helpers";
 // slow on a busy CI runner: give each test room.
 vi.setConfig({ testTimeout: 30_000 });
 
-beforeEach(() => stubReducedMotion());
+const { captureException } = vi.hoisted(() => ({
+  captureException: vi.fn(),
+}));
+vi.mock("@acme/observability/browser", () => ({ captureException }));
+
+beforeEach(() => {
+  captureException.mockClear();
+  stubReducedMotion();
+});
 
 afterEach(() => {
   cleanup();
@@ -341,7 +349,7 @@ describe("RingScene", () => {
     );
     // four weeks off
     expect(lede(without({}, 103, 130))).toBe(
-      "The shape of 2025: More lit than dark. That's not luck. That's a habit.",
+      "The shape of 2025: More weeks on than off. That's not luck. That's a habit.",
     );
     // a long dark stretch in the middle
     expect(lede(without({}, 100, 199))).toBe(
@@ -358,6 +366,95 @@ describe("RingScene", () => {
     // a few posts, all of them late
     expect(lede(without({ every: 80 }, 0, 89))).toBe(
       "A few good mornings: Quiet until June. And then you came back. Showing up again is the hard part.",
+    );
+  });
+
+  it("reports a display face that will not load, and draws all the same", async () => {
+    const failed = new Error("font load failed");
+    Object.defineProperty(document, "fonts", {
+      configurable: true,
+      value: { load: () => Promise.reject(failed) },
+    });
+    try {
+      const { container } = show(viewFixture());
+      await Promise.resolve();
+      await Promise.resolve();
+
+      expect(captureException).toHaveBeenCalledTimes(1);
+      expect(captureException).toHaveBeenCalledWith(failed);
+      expect(heading()).toBe("Barely a gap");
+      expect(container.querySelector(".bb-ring-hub")).not.toBeNull();
+    } finally {
+      Reflect.deleteProperty(document, "fonts");
+    }
+  });
+
+  it("does not count the week under way against a man yet to post in it", () => {
+    // a post in every week, opened on a Monday before that week's first
+    const monday = viewFixture({ throughDate: "2025-06-30" });
+    expect(monday.weeks.filter((week) => !week.future).at(-1)?.posts).toBe(0);
+    const { container } = show(monday);
+
+    expect(`${heading()}: ${ledeOf(container)}`).toBe(
+      "Not one week off: Not one empty week. The hand went looking for a gap and came back with nothing.",
+    );
+    expect(hubOf(container).slice(0, 3)).toEqual([
+      "Posted in",
+      String(monday.totals.activeWeeks),
+      `of ${monday.totals.totalWeeks - 1} weeks`,
+    ]);
+    // the shorter count is not read as a late start
+    expect(hubOf(container)).toHaveLength(3);
+  });
+
+  it("counts the last week once it has run out without a post", () => {
+    // through a Sunday, with nothing since the Sunday before
+    const data = without({ throughDate: "2025-06-29" }, 173, 179);
+    const { container } = show(data);
+
+    expect(`${heading()}: ${ledeOf(container)}`).toBe(
+      "Barely a gap: One week off so far. We'll allow it.",
+    );
+    expect(hubOf(container)[2]).toBe(`of ${data.totals.totalWeeks} weeks`);
+  });
+
+  it("says a gap is 'so far' in a year that is not over", () => {
+    const { container } = show(
+      without({ throughDate: "2025-06-29" }, 103, 109),
+    );
+
+    expect(ledeOf(container)).toBe("One week off so far. We'll allow it.");
+  });
+
+  it("dates a best week that began in December from January 1", () => {
+    const data = viewFixture();
+    const facts = (bestWeekStart: string) =>
+      buildRing({
+        ...data,
+        streak: { ...data.streak, bestWeekPosts: 3, bestWeekStart },
+      }).facts.find((fact) => fact.label === "posts in a week");
+
+    // 2025's first week starts on Monday, December 30
+    expect(facts("2024-12-30")?.note).toBe("week of Jan 1");
+    expect(facts("2025-03-03")?.note).toBe("week of Mar 3");
+  });
+
+  it("does not call two posts on his one day posting once", () => {
+    const year = yearFixture({ throughDate: "2025-01-02" });
+    const only = year.posts[0]!;
+    year.posts = [only, { ...only, orgId: 2 }];
+    year.totals.posts = 2;
+    const ring = buildRing(buildBreakdownView(year));
+
+    expect(ring.spokes).toHaveLength(1);
+    expect(ring.summary).toMatch(/^You showed up 1 morning\./);
+    expect(ring.summary).not.toContain("posted once");
+    expect(ring.hub).toMatchObject({ isDate: false, label: "Showed up" });
+    // one post is still told as one
+    year.posts = [only];
+    year.totals.posts = 1;
+    expect(buildRing(buildBreakdownView(year)).summary).toMatch(
+      /^You posted once, on January 2 at The Depot\./,
     );
   });
 

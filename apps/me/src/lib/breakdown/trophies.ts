@@ -42,7 +42,10 @@ const TIER_ORDER: Record<TrophyTier, number> = {
  */
 export function buildTrophies(data: BreakdownView): Trophy[] {
   const { totals, streak, year, q } = data;
-  const monthsSoFar = data.months.filter((month) => !month.future);
+  const begun = data.months.filter((month) => !month.future);
+  // The month under way counts once he has posted in it, never against him
+  const monthsSoFar =
+    !data.complete && begun.at(-1)?.posts === 0 ? begun.slice(0, -1) : begun;
   // Half a year at least, so January alone doesn't win it
   const everyMonth =
     monthsSoFar.length >= 6 && monthsSoFar.every((month) => month.posts > 0);
@@ -74,7 +77,7 @@ export function buildTrophies(data: BreakdownView): Trophy[] {
       tier: "silver",
       detail:
         totals.posts >= 50
-          ? "Past 50 posts, and kept going"
+          ? `${totals.posts} posts in ${year}`
           : "Post 50 times in a year",
     },
     {

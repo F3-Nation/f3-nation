@@ -5,10 +5,6 @@ import { BreakdownStory } from "@/components/breakdown/breakdown-story";
 import type { SceneProps } from "@/components/breakdown/scene";
 import { yearFixture } from "../lib/breakdown/year-fixture";
 
-// These tests play whole animations frame by frame on a faked clock, which is
-// slow on a busy CI runner: give each test room.
-vi.setConfig({ testTimeout: 30_000 });
-
 const { push } = vi.hoisted(() => ({ push: vi.fn() }));
 
 vi.mock("next/font/google", () => ({
@@ -38,6 +34,7 @@ vi.mock("@/components/breakdown/scenes", () => {
       <p>
         {data.versus ? `against ${data.versus.previousYear}` : "no last year"}
       </p>
+      <p>{`today it is ${data.currentYear}`}</p>
     </section>
   );
   const Two = ({ advance, hold }: SceneProps) => (
@@ -109,13 +106,13 @@ function swipe(dx: number, dy = 0, target: Element = stage()) {
 }
 
 function start() {
-  render(<BreakdownStory breakdown={breakdown} />);
+  render(<BreakdownStory breakdown={breakdown} currentYear={2026} />);
   press("Let's roll");
 }
 
 describe("BreakdownStory", () => {
   it("opens on a title page that names the man and the year", () => {
-    render(<BreakdownStory breakdown={breakdown} />);
+    render(<BreakdownStory breakdown={breakdown} currentYear={2026} />);
 
     expect(stage()).toBeDefined();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
@@ -130,7 +127,7 @@ describe("BreakdownStory", () => {
   });
 
   it("does not move from the title page on a tap or a key", () => {
-    render(<BreakdownStory breakdown={breakdown} />);
+    render(<BreakdownStory breakdown={breakdown} currentYear={2026} />);
 
     tap(0.8);
     key("ArrowRight");
@@ -161,6 +158,7 @@ describe("BreakdownStory", () => {
       <BreakdownStory
         breakdown={breakdown}
         previous={yearFixture({ year: 2024, every: 5 })}
+        currentYear={2026}
         initialScene="count"
       />,
     );
@@ -168,8 +166,21 @@ describe("BreakdownStory", () => {
     expect(screen.getByText("against 2024")).toBeDefined();
   });
 
+  it("hands the scenes the year it is today", () => {
+    render(<BreakdownStory breakdown={breakdown} currentYear={2028} />);
+    press("Let's roll");
+
+    expect(screen.getByText("today it is 2028")).toBeDefined();
+  });
+
   it("can open straight at a scene, past the title page", () => {
-    render(<BreakdownStory breakdown={breakdown} initialScene="finale" />);
+    render(
+      <BreakdownStory
+        breakdown={breakdown}
+        currentYear={2026}
+        initialScene="finale"
+      />,
+    );
 
     expect(heading()).toBe("Three");
     expect(step()).toBe(3);
@@ -226,13 +237,60 @@ describe("BreakdownStory", () => {
   });
 
   it("leaves on Escape, from the title page too", () => {
-    render(<BreakdownStory breakdown={breakdown} />);
+    render(<BreakdownStory breakdown={breakdown} currentYear={2026} />);
     key("Escape");
     expect(push).toHaveBeenCalledWith("/profile");
 
     press("Let's roll");
     key("Escape");
     expect(push).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a key alone that something else has already dealt with", () => {
+    start();
+
+    // the changelog dialog closes itself on Escape, and says it has
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      bubbles: true,
+      cancelable: true,
+    });
+    escape.preventDefault();
+    document.dispatchEvent(escape);
+    expect(push).not.toHaveBeenCalled();
+
+    const arrow = new KeyboardEvent("keydown", {
+      key: "ArrowRight",
+      bubbles: true,
+      cancelable: true,
+    });
+    arrow.preventDefault();
+    document.dispatchEvent(arrow);
+    expect(step()).toBe(1);
+  });
+
+  it("leaves the keys to an open dialog, and to a part of a scene that scrolls", () => {
+    start();
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    const inside = document.createElement("button");
+    dialog.append(inside);
+    document.body.append(dialog);
+
+    fireEvent.keyDown(inside, { key: "ArrowRight" });
+    fireEvent.keyDown(inside, { key: "Escape" });
+    expect(step()).toBe(1);
+    expect(push).not.toHaveBeenCalled();
+    dialog.remove();
+
+    press("Next");
+    // the arrows scroll a held part; they don't also change the scene
+    fireEvent.keyDown(screen.getByText("Draggable"), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByText("Draggable"), { key: "ArrowLeft" });
+    expect(step()).toBe(2);
+    // Escape still leaves from there
+    fireEvent.keyDown(screen.getByText("Draggable"), { key: "Escape" });
+    expect(push).toHaveBeenCalledWith("/profile");
   });
 
   it("moves on with a tap on the right and back with one on the left edge", () => {
@@ -271,6 +329,10 @@ describe("BreakdownStory", () => {
     expect(step()).toBe(2);
 
     swipe(-120, 0, screen.getByText("Draggable"));
+    expect(step()).toBe(2);
+    // nor is a swipe that starts on anything a tap is left to
+    swipe(-120, 0, screen.getByRole("button", { name: "Let go" }));
+    swipe(-120, 0, screen.getByRole("textbox", { name: "Goal" }));
     expect(step()).toBe(2);
 
     swipe(120);
@@ -337,7 +399,9 @@ describe("BreakdownStory", () => {
       .spyOn(HTMLElement.prototype, "getBoundingClientRect")
       .mockReturnValue({ width: 400, height: 800 } as DOMRect);
 
-    const { unmount } = render(<BreakdownStory breakdown={breakdown} />);
+    const { unmount } = render(
+      <BreakdownStory breakdown={breakdown} currentYear={2026} />,
+    );
     expect(stage().style.getPropertyValue("--bb-u")).toBe("4px");
     expect(stage().style.getPropertyValue("--bb-v")).toBe("8px");
 

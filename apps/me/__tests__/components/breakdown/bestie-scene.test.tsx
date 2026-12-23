@@ -272,11 +272,22 @@ describe("bestiePlan", () => {
   });
 
   it("says his share in words at either end", () => {
-    const shared = (share: number) =>
-      bestiePlan(withCrew([mate(0, 9, { share })]))?.share;
-    expect(shared(100)).toBe("every one");
-    expect(shared(0)).toBe("under 1%");
-    expect(shared(38)).toBe("38%");
+    const year = viewFixture();
+    year.totals.posts = 200;
+    const shared = (together: number, share: number) =>
+      bestiePlan(withCrew([mate(0, together, { share })], [], year))?.share;
+    expect(shared(200, 100)).toBe("every one");
+    expect(shared(1, 0)).toBe("under 1%");
+    expect(shared(76, 38)).toBe("38%");
+  });
+
+  it("goes by the counts, not a share rounded up, to say every one", () => {
+    const year = viewFixture();
+    year.totals.posts = 200;
+    // 199 of 200 rounds to 100%, and is still one short
+    expect(
+      bestiePlan(withCrew([mate(0, 199, { share: 100 })], [], year))?.share,
+    ).toBe("99%");
   });
 
   it("only speaks of a rookie year in one", () => {
@@ -525,6 +536,7 @@ describe("BestieScene", () => {
   });
 
   it("owns up to a wrong guess before the reveal", () => {
+    stubReducedMotion(false);
     const { hold, container } = show(viewFixture());
 
     fireEvent.click(card("Chisel"));
@@ -550,6 +562,27 @@ describe("BestieScene", () => {
     expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
       "Hammer",
     );
+    tick(2000);
+    expect(hold).toHaveBeenLastCalledWith(false);
+  });
+
+  it("skips the staging of a wrong guess for a man who asked for less motion", () => {
+    const { hold, container } = show(viewFixture());
+
+    fireEvent.click(card("Chisel"));
+    // the right card is lit at once, with no beat before it
+    expect(verdict(container)).toBe("It's Hammer.");
+    expect(card("Hammer").className).toContain("bb-bestie-pick--right");
+    expect(screen.queryByText("Your bestie")).toBeNull();
+
+    // the verdict still gets its moment to be read
+    tick(1299);
+    expect(screen.queryByText("Your bestie")).toBeNull();
+    tick(1);
+    expect(screen.getByText("Your bestie")).toBeDefined();
+    // and the guess does not linger to fade under the reveal
+    tick(1);
+    expect(container.querySelector(".bb-bestie-verdict")).toBeNull();
     expect(hold).toHaveBeenLastCalledWith(false);
   });
 
@@ -618,7 +651,7 @@ describe("BestieScene", () => {
       mate(1, 1),
     ];
     const { container } = show(
-      withCrew(top, [], viewFixture({ postsBefore: 0, every: 180 })),
+      withCrew(top, [], viewFixture({ postsBefore: 0, every: 200 })),
     );
     tick(0);
 

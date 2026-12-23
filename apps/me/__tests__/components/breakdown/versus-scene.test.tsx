@@ -349,6 +349,66 @@ describe("the tale of the tape", () => {
   });
 });
 
+describe("a year held against one with nothing by the same day", () => {
+  it("is still a fight, against zero, and not a missing tape", () => {
+    // he first posted last October, and this is March
+    const story = fight(
+      live({
+        posts: [0, 12],
+        qs: [0, 0],
+        aos: [0, 2],
+        activeWeeks: [0, 9],
+        paxMet: [0, 20],
+        hours: [0, 9],
+      }),
+    );
+
+    expect(story.rows.map((row) => row.chip)).toEqual([
+      "new",
+      "even",
+      "new",
+      "new",
+      "new",
+      "new",
+    ]);
+    expect(story.rows[0]).toMatchObject({ previous: 0, prevW: 0, curW: 1 });
+    expect(story.verdict.head).toBe("2025 is ahead,");
+  });
+});
+
+describe("a story from years back", () => {
+  // a finished 2025, opened in 2028
+  const old = (data: BreakdownView): BreakdownView => ({
+    ...data,
+    currentYear: 2028,
+  });
+
+  it("never sets the rematch, or the gloom, in a year already gone", () => {
+    const lost = fight(old(against({ posts: [120, 91], hours: [90, 70] })));
+    expect(lost.verdict.tail).toBe("Rematch in 2028.");
+    expect(lost.swing.rest).toBe(" The gloom will be there in 2028 too.");
+    expect(fight(old(against({}))).verdict.tail).toBe("Rematch in 2028.");
+  });
+
+  it("looks ahead from today for a rookie and for a veteran", () => {
+    const rookie = solo(old(viewFixture({ postsBefore: 0 })));
+    expect(rookie.nextYear).toBe(2028);
+    expect(rookie.closing).toBe(
+      "91 posts as a rookie. 2028 you has a real fight coming.",
+    );
+    expect(solo(old(viewFixture({ postsBefore: 0, every: 2 }))).closing).toBe(
+      "182 posts as a rookie. 2028 you has his work cut out.",
+    );
+    expect(solo(old(viewFixture({ previousYearPosts: 0 }))).nextYear).toBe(
+      2028,
+    );
+
+    scene(old(viewFixture({ postsBefore: 0 })));
+    expect(screen.getByText("Coming in 2028")).toBeDefined();
+    expect(screen.queryByText(/2026/)).toBeNull();
+  });
+});
+
 describe("with nobody in the other corner", () => {
   it("tells a rookie's year from his first day", () => {
     const data = viewFixture({ postsBefore: 0 });
@@ -616,6 +676,26 @@ describe("VersusScene", () => {
     // the belt is on last year's corner, and only as "ahead"
     expect(screen.getByText("Ahead").className).toContain("--prev");
     expect(screen.getByText("45 posts kept you in the ring.")).toBeDefined();
+  });
+
+  it("names both days when a leap day is held against February 28", () => {
+    const leapDay = against(
+      { posts: [10, 15] },
+      viewFixture({ year: 2028, throughDate: "2028-02-29" }),
+    );
+    expect(fight(leapDay)).toMatchObject({
+      through: "February 29",
+      previousThrough: "February 28",
+    });
+    scene(leapDay);
+
+    expect(screen.getByText(/counted through/).textContent).toBe(
+      "2028 counted through February 29, 2027 through February 28",
+    );
+    expect(
+      screen.getByText("Posts: 10 by February 28 in 2027, 15 so far in 2028."),
+    ).toBeDefined();
+    expect(screen.queryByText(/Both years/)).toBeNull();
   });
 
   it("gives a rookie his own telling", () => {
