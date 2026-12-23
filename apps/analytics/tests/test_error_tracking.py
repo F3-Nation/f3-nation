@@ -4,8 +4,10 @@ import io
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
@@ -259,6 +261,177 @@ def test_install_is_a_noop_outside_cloud_run(monkeypatch, client):
     monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "local")
     assert install_error_tracking() is False
     assert client == []
+
+
+def test_unknown_product_is_omitted_from_the_report_and_fingerprint(monkeypatch, client):
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    assert install_error_tracking() is True
+    unknown = "unlisted-test-product"
+    report_logged_error(
+        event="analytics.etl.cli_failed",
+        error=RuntimeError("row"),
+        detail="runtime_error",
+        product=unknown,
+    )
+    assert len(client[0].calls) == 1
+    _event_name, kwargs = client[0].calls[0]
+    props = kwargs["properties"]
+    assert "product" not in props
+    assert unknown not in str(kwargs)
+    assert unknown not in props["$exception_fingerprint"]
+
+
+_CHILD = """
+import sys
+import threading
+import time
+
+from analytics.error_tracking import install_error_tracking, report_logged_error
+
+install_error_tracking()
+from analytics import error_tracking
+
+if sys.argv[1] == "hold":
+    ready = threading.Event()
+
+    def hold_queue_lock() -> None:
+        client = error_tracking._client
+        assert client is not None
+        client._lanes[0].queue.mutex.acquire()
+        ready.set()
+        time.sleep(60)
+
+    threading.Thread(target=hold_queue_lock, daemon=True).start()
+    if not ready.wait(5):
+        raise SystemExit(2)
+else:
+    report_logged_error(
+        event="analytics.etl.cli_failed",
+        error=RuntimeError("row"),
+        detail="runtime_error",
+        product="analytics",
+    )
+
+print("READY", flush=True)
+if sys.argv[1] == "exit":
+    raise SystemExit(0)
+time.sleep(30)
+raise SystemExit(3)
+"""
+
+
+class _CaptureServer(ThreadingHTTPServer):
+    bodies: list[bytes]
+
+
+class _CaptureHandler(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        body = self.rfile.read(length)
+        server = self.server
+        assert isinstance(server, _CaptureServer)
+        server.bodies.append(body)
+        payload = b'{"results":{}}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, _format: str, *_args: object) -> None:
+        return
+
+
+def _start_capture_server() -> tuple[_CaptureServer, list[bytes]]:
+    server = _CaptureServer(("127.0.0.1", 0), _CaptureHandler)
+    server.bodies = []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, server.bodies
+
+
+def _child_env(port: int) -> dict[str, str]:
+    env = os.environ.copy()
+    env["POSTHOG_KEY"] = "phc_test"
+    env["POSTHOG_HOST"] = f"http://127.0.0.1:{port}"
+    env["ANALYTICS_ENVIRONMENT"] = "nonprod"
+    return env
+
+
+def _wait_ready(child: subprocess.Popen[str]) -> None:
+    assert child.stdout is not None
+    line = child.stdout.readline()
+    assert line.strip() == "READY", child.stderr.read() if child.stderr is not None else line
+
+
+def test_sigterm_exits_when_the_posthog_queue_lock_is_held() -> None:
+    server, _bodies = _start_capture_server()
+    child = subprocess.Popen(
+        [sys.executable, "-c", _CHILD, "hold"],
+        env=_child_env(server.server_address[1]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        _wait_ready(child)
+        child.send_signal(signal.SIGTERM)
+        try:
+            code = child.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            pytest.fail("SIGTERM shutdown stayed blocked on the PostHog queue lock")
+        assert code == 128 + signal.SIGTERM
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=2)
+        server.shutdown()
+        server.server_close()
+
+
+def test_sigterm_still_flushes_when_the_queue_lock_is_free() -> None:
+    server, bodies = _start_capture_server()
+    child = subprocess.Popen(
+        [sys.executable, "-c", _CHILD, "term"],
+        env=_child_env(server.server_address[1]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        _wait_ready(child)
+        child.send_signal(signal.SIGTERM)
+        code = child.wait(timeout=8)
+        assert code == 128 + signal.SIGTERM
+        assert any(b"analytics.etl.cli_failed" in body for body in bodies)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=2)
+        server.shutdown()
+        server.server_close()
+
+
+def test_normal_exit_still_flushes_queued_reports() -> None:
+    server, bodies = _start_capture_server()
+    child = subprocess.Popen(
+        [sys.executable, "-c", _CHILD, "exit"],
+        env=_child_env(server.server_address[1]),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        code = child.wait(timeout=8)
+        assert code == 0, child.stderr.read() if child.stderr is not None else code
+        assert any(b"analytics.etl.cli_failed" in body for body in bodies)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=2)
+        server.shutdown()
+        server.server_close()
 
 
 def test_report_sends_the_event_and_type_not_the_message(monkeypatch, client):

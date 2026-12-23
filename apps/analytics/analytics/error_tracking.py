@@ -1,7 +1,7 @@
 """Forward analytics ERROR logs to PostHog error tracking.
 
 A silent no-op unless ``POSTHOG_KEY`` is set and ``ANALYTICS_ENVIRONMENT`` is
-``production`` or ``nonprod``. A client that fails to start logs one warning
+``production`` or ``nonprod``. If the client fails to start, the ETL tries to log a warning
 with the exception type and leaves reporting off. The payload is the log event name, the
 exception type, the category ``JsonLogger`` already prints, and the product
 when it is one of the published products. Exception messages, SQL, row data,
@@ -156,8 +156,26 @@ def flush_error_tracking() -> None:
         return
 
 
+def _drop_exit_flushes() -> None:
+    """SIGTERM already spent the flush budget. A later exit flush can block forever.
+
+    ``Posthog.flush`` reads the queue size before its timeout starts. If another
+    thread holds that queue lock, the read never returns. ``SystemExit`` runs
+    atexit, including this module's flush and the SDK's own exit hook, so those
+    hooks have to come off before the process exits.
+    """
+    atexit.unregister(flush_error_tracking)
+    client = _client
+    if client is None:
+        return
+    for name in ("_atexit", "_atexit_metrics_autocapture", "_atexit_spans"):
+        hook = getattr(client, name, None)
+        if callable(hook):
+            atexit.unregister(hook)
+
+
 def _install_sigterm_flush() -> None:
-    """Cloud Run stops a job with SIGTERM, which does not run atexit."""
+    """Cloud Run stops a job with SIGTERM. Bound that shutdown, including atexit."""
     previous = signal.getsignal(signal.SIGTERM)
 
     def handler(signum: int, frame: FrameType | None) -> None:
@@ -185,6 +203,9 @@ def _install_sigterm_flush() -> None:
             return
         if previous is signal.SIG_IGN:
             return
+        # Raising SystemExit runs atexit. A second flush on this thread can
+        # wait on the same queue lock the daemon flush already gave up on.
+        _drop_exit_flushes()
         # The ETL is PID 1 in its container, where the kernel drops a SIGTERM
         # that has the default action, so re-sending the signal would not stop it.
         raise SystemExit(128 + signum)
