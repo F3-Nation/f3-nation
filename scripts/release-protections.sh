@@ -244,12 +244,21 @@ check_environment() {
     done <<<"$problems"
   fi
 
-  # An environment with a reviewer team skips the warning: the team's members
-  # are managed in GitHub, and this check doesn't read them.
-  reviewers="$(jq '[.protection_rules // [] | .[] | select(.type == "required_reviewers") | .reviewers[]?]
-    | if any(.type == "Team") then 2 else length end' <<<"$env_json")"
-  if [[ "$reviewers" -eq 1 ]]; then
-    echo "WARN: ${env}: only one required reviewer, who can't approve a deploy they start themselves (a workflow_dispatch re-deploy); add a second"
+  # Count the people who can approve: user reviewers plus each reviewer
+  # team's members, once each.
+  local approvers team members
+  approvers="$(jq -r '.protection_rules // [] | .[] | select(.type == "required_reviewers")
+    | .reviewers[]? | select(.type == "User") | .reviewer.login' <<<"$env_json")"
+  for team in $(jq -r '.protection_rules // [] | .[] | select(.type == "required_reviewers")
+    | .reviewers[]? | select(.type == "Team") | .reviewer.slug' <<<"$env_json"); do
+    if ! members="$(gh api --paginate "orgs/${repo%%/*}/teams/${team}/members" --jq '.[].login')"; then
+      echo "ERROR: ${env}: couldn't read the members of reviewer team ${team}" >&2
+      exit 1
+    fi
+    approvers+=$'\n'"${members}"
+  done
+  if [[ "$(sort -u <<<"$approvers" | grep -c .)" -eq 1 ]]; then
+    echo "WARN: ${env}: only one person can approve, who can't approve a deploy they start themselves (a workflow_dispatch re-deploy); add a second"
   fi
 
   if [[ "$(jq -r '.deployment_branch_policy.custom_branch_policies // false' <<<"$env_json")" == "true" ]]; then

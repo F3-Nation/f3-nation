@@ -46,7 +46,8 @@ trap 'if [[ -n "$tmp_dir" ]]; then rm -rf "$tmp_dir"; fi' EXIT
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/release-protections-test.XXXXXX")" || exit 1
 
 # State layout under $STUB_STATE: rulesets/<id>.json, env/<name>.json,
-# policies/<name>.json ({branch_policies: [...]}), repo-secrets,
+# policies/<name>.json ({branch_policies: [...]}), teams/<slug> (one member
+# login per line; a team without a file fails its lookup), repo-secrets,
 # org-secrets and env-secrets/<name> (one secret name per line), writes.log
 # (one line per write call), fail-env (an environment whose read fails with
 # HTTP 500) and fail-secrets (a secrets path whose listing fails with HTTP 403).
@@ -97,6 +98,14 @@ case "$method $path" in
     jq --argjson id "$id" '. + {id: $id}' <<<"$input" >"$state/rulesets/${id}.json"
     ;;
   "PUT rulesets/"*) jq --argjson id "${path#rulesets/}" '. + {id: $id}' <<<"$input" >"$state/rulesets/${path#rulesets/}.json" ;;
+  "GET orgs/acme/teams/"*"/members")
+    team="${path#orgs/acme/teams/}"; team="${team%/members}"
+    if [[ ! -f "$state/teams/${team}" ]]; then
+      echo "HTTP 404: Not Found" >&2
+      exit 1
+    fi
+    jq -R -s '[split("\n")[] | select(. != "") | {login: .}]' "$state/teams/${team}"
+    ;;
   "GET environments") jq -s '{environments: [.[] | {name}]}' "$state"/env/*.json ;;
   "GET environments/"*"/secrets")
     env="${path#environments/}"; env="${env%/secrets}"
@@ -136,14 +145,15 @@ case "$method $path" in
   "PUT environments/"*)
     env="${path#environments/}"
     echo "$input" >"$state/put-${env}.json"
-    jq --arg name "$env" '{
+    slugs="$(jq -c '[.protection_rules[]?.reviewers[]? | select(.type == "Team") | {key: (.reviewer.id | tostring), value: .reviewer.slug}] | from_entries' "$state/env/${env}.json" 2>/dev/null || echo '{}')"
+    jq --arg name "$env" --argjson slugs "$slugs" '{
       name: $name,
       can_admins_bypass: .can_admins_bypass,
       deployment_branch_policy: .deployment_branch_policy,
       protection_rules: (
         (if (.reviewers // []) | length > 0
           then [{type: "required_reviewers", prevent_self_review: .prevent_self_review,
-                 reviewers: [.reviewers[] | {type, reviewer: {id}}]}]
+                 reviewers: [.reviewers[] | {type, reviewer: ({id} + (if .type == "Team" then {slug: $slugs[(.id | tostring)]} else {} end))}]}]
           else [] end)
         + (if (.wait_timer // 0) > 0 then [{type: "wait_timer", wait_timer: .wait_timer}] else [] end)
       )
@@ -173,7 +183,9 @@ environments() {
 # cases that need it elsewhere add it.
 reset_state() {
   rm -rf "$tmp_dir/state"
-  mkdir -p "$tmp_dir/state/rulesets" "$tmp_dir/state/env" "$tmp_dir/state/policies" "$tmp_dir/state/env-secrets"
+  mkdir -p "$tmp_dir/state/rulesets" "$tmp_dir/state/env" "$tmp_dir/state/policies" "$tmp_dir/state/env-secrets" "$tmp_dir/state/teams"
+  printf 'a\nb\n' >"$tmp_dir/state/teams/t"
+  printf 'solo\n' >"$tmp_dir/state/teams/one"
   : >"$tmp_dir/state/writes.log"
   printf 'RELEASE_PLEASE_APP_ID\n' >"$tmp_dir/state/repo-secrets"
   : >"$tmp_dir/state/org-secrets"
@@ -399,12 +411,24 @@ jq '.protection_rules[0].reviewers |= .[0:1]' "$tmp_dir/state/env/region-pages-p
 mv "$tmp_dir/x.json" "$tmp_dir/state/env/region-pages-production.json"
 jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 12, slug: "t"}}]' "$tmp_dir/state/env/api-production.json" >"$tmp_dir/x.json"
 mv "$tmp_dir/x.json" "$tmp_dir/state/env/api-production.json"
+jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 13, slug: "one"}}]' "$tmp_dir/state/env/auth-production.json" >"$tmp_dir/x.json"
+mv "$tmp_dir/x.json" "$tmp_dir/state/env/auth-production.json"
 out="$(run)"
 code=$?
 assert_eq "check fails on an extra deployment policy" "1" "$code"
 assert_contains "check names the extra policy" "DRIFT: me-production: deployment policies are [branch:main,branch:release/*,tag:me@*], want [branch:main,tag:me@*]" "$out"
-assert_contains "check warns about a single reviewer" "WARN: region-pages-production: only one required reviewer" "$out"
-assert_not_contains "check doesn't warn about a single team reviewer" "WARN: api-production: only one required reviewer" "$out"
+assert_contains "check warns about a single reviewer" "WARN: region-pages-production: only one person can approve" "$out"
+assert_not_contains "check counts a reviewer team's members" "WARN: api-production: only one" "$out"
+assert_contains "check warns about a reviewer team of one" "WARN: auth-production: only one person can approve" "$out"
+
+# A reviewer team whose members can't be read stops the check.
+reset_state
+jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 14, slug: "gone"}}]' "$tmp_dir/state/env/api-production.json" >"$tmp_dir/x.json"
+mv "$tmp_dir/x.json" "$tmp_dir/state/env/api-production.json"
+out="$(run)"
+code=$?
+assert_eq "check fails when a reviewer team can't be read" "1" "$code"
+assert_contains "check names the team it couldn't read" "ERROR: api-production: couldn't read the members of reviewer team gone" "$out"
 
 # 5. A missing environment is drift; apply refuses to create it without reviewers.
 reset_state
