@@ -48,8 +48,8 @@ _REGION_RECORDS_REFRESH_LOCK = threading.RLock()
 _SLACK_USERS_REFRESH_LOCK = threading.RLock()
 
 # The scheduled job and the other bot instances change these tables from processes that cannot reach this cache, so
-# each instance re-reads what it holds once it is this old. Short enough that a relink soon takes effect everywhere,
-# long enough that resolving every PAX in a backblast stays in memory.
+# each instance re-reads settings and F3 user links once they are this old. Short enough that a relink soon takes
+# effect everywhere, long enough that resolving every PAX in a backblast stays in memory.
 CACHE_MAX_AGE_SECONDS = 5 * 60
 _region_records_checked_at: float | None = None
 _SLACK_USERS_CHECKED_AT: Dict[tuple[str, str], float] = {}

@@ -114,7 +114,7 @@ The boolean flag controls whether a loading modal appears before the handler run
 - Entrypoint: `scripts/hourly_runner.py` - runs all scheduled tasks
 - Separate Docker image (see `scripts/Dockerfile`) with heavy deps (Playwright, pandas, plotting libs)
 - Deployed as Cloud Run Job
-- Never calls the bot: each instance re-reads its caches as they age
+- Never calls the bot: each instance re-reads workspace settings and F3 user links as its cached copies age
 
 **Key scripts**:
 
