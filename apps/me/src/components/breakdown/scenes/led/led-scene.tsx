@@ -123,7 +123,21 @@ export function LedScene({ data }: SceneProps) {
     if (view && track instanceof HTMLElement) {
       const measure = () => {
         const once = track.scrollWidth / (track.dataset.run ? 2 : 1);
-        if (!reducedMotion() && once > view.clientWidth + 1) {
+        // With less motion the row stays still, so it is his to scroll: by
+        // a drag, which must not change the scene, or by the arrow keys
+        const over = once > view.clientWidth + 1;
+        if (over && reducedMotion()) {
+          view.tabIndex = 0;
+          view.setAttribute("role", "group");
+          view.setAttribute("aria-label", "Your Qs, scroll sideways for more");
+          view.dataset.bbHold = "";
+        } else {
+          view.removeAttribute("tabindex");
+          view.removeAttribute("role");
+          view.removeAttribute("aria-label");
+          delete view.dataset.bbHold;
+        }
+        if (over && !reducedMotion()) {
           const seconds = Math.max(16, Math.round(once / 30));
           track.style.animationDuration = `${seconds}s`;
           track.dataset.run = "true";
@@ -302,9 +316,11 @@ export function LedScene({ data }: SceneProps) {
             </div>
           ) : (
             <p className="bb-lede bb-led-solo bb-fade">
-              {tell.counted > 0
-                ? "Nobody else made it out. You led anyway."
-                : "The headcount wasn't recorded. You led all the same."}
+              {tell.counted === 0
+                ? "The headcount wasn't recorded. You led all the same."
+                : tell.counted === tell.count
+                  ? "Nobody else made it out. You led anyway."
+                  : "The headcount wasn't recorded for all of them. You led all the same."}
             </p>
           )}
 

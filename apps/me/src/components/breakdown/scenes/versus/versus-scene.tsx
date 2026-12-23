@@ -163,7 +163,16 @@ function Fight({ story, pax }: { story: FightStory; pax: ViewPerson }) {
         </p>
         {story.through ? (
           <p className="bb-note bb-versus-through" style={after}>
-            Both years counted through <b>{story.through}</b>
+            {story.previousThrough ? (
+              <>
+                {story.year} counted through <b>{story.through}</b>,{" "}
+                {story.previousYear} through <b>{story.previousThrough}</b>
+              </>
+            ) : (
+              <>
+                Both years counted through <b>{story.through}</b>
+              </>
+            )}
           </p>
         ) : null}
       </div>

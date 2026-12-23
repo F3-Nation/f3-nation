@@ -3,6 +3,8 @@ import type {
   ViewVersus,
   ViewVersusRow,
 } from "@/lib/breakdown/view";
+import { sameDayLastYear } from "@/lib/breakdown/story";
+import { yearAhead } from "@/lib/breakdown/view";
 import { formatDate, plural } from "../../motion";
 
 /** When the first row of the tape comes in, and how far apart they are. */
@@ -58,8 +60,13 @@ export interface FightStory {
   /** When the verdict lands, ms after the scene comes in. */
   verdictDelay: number;
   swing: Swing;
-  /** "December 23" when both years are counted through that day; or null. */
+  /** "December 23" when this year is counted through that day; or null. */
   through: string | null;
+  /**
+   * The day last year is counted through when it is not that same one:
+   * "February 28" on a leap day. Null otherwise.
+   */
+  previousThrough: string | null;
 }
 
 interface Tick {
@@ -173,7 +180,7 @@ function describeSwing(data: BreakdownView, versus: ViewVersus): Swing {
       tag: null,
       lead: `${plural(data.totals.posts, "post")} kept you in the ring.`,
       rest: data.complete
-        ? ` The gloom will be there in ${data.year + 1} too.`
+        ? ` The gloom will be there in ${yearAhead(data)} too.`
         : " The gloom will still be there in January.",
     };
   }
@@ -225,6 +232,12 @@ function buildFight(data: BreakdownView, versus: ViewVersus): FightStory {
   const prev = versus.previousYear;
   // a year still going is only ahead or behind: nothing is settled yet
   const live = !data.complete;
+  const ahead = yearAhead(data);
+  const through = versus.throughSameDay ? formatDate(data.asOf, "long") : null;
+  const lastThrough = versus.throughSameDay
+    ? formatDate(sameDayLastYear(data.asOf), "long")
+    : null;
+  const previousThrough = lastThrough === through ? null : lastThrough;
   let wins = 0;
   let losses = 0;
   const rows = versus.rows.map((row, i): TapeRow => {
@@ -252,7 +265,7 @@ function buildFight(data: BreakdownView, versus: ViewVersus): FightStory {
       tone: delta.tone,
       delay: ROW_START + i * ROW_STEP,
       said: versus.throughSameDay
-        ? `${row.label}: ${count(row.previous)} by this day in ${prev}, ${count(row.current)} so far in ${year}.`
+        ? `${row.label}: ${count(row.previous)} by ${previousThrough ?? "this day"} in ${prev}, ${count(row.current)} so far in ${year}.`
         : `${row.label}: ${count(row.previous)} in ${prev}, ${count(row.current)} in ${year}.`,
     };
   });
@@ -283,14 +296,14 @@ function buildFight(data: BreakdownView, versus: ViewVersus): FightStory {
       : {
           kind: "loss",
           head: `${prev} you still holds the belt.`,
-          tail: `Rematch in ${year + 1}.`,
+          tail: `Rematch in ${ahead}.`,
           belt: "Champ",
         };
   } else {
     verdict = {
       kind: "draw",
       head: "Dead even.",
-      tail: live ? "Still anyone's fight." : `Rematch in ${year + 1}.`,
+      tail: live ? "Still anyone's fight." : `Rematch in ${ahead}.`,
       belt: null,
     };
   }
@@ -304,7 +317,8 @@ function buildFight(data: BreakdownView, versus: ViewVersus): FightStory {
     // once the last row has been called
     verdictDelay: ROW_START + Math.max(rows.length - 1, 0) * ROW_STEP + 1200,
     swing: describeSwing(data, versus),
-    through: versus.throughSameDay ? formatDate(data.asOf, "long") : null,
+    through,
+    previousThrough,
   };
 }
 
@@ -358,9 +372,9 @@ function buildRookie(data: BreakdownView): SoloStory {
   } else if (totals.posts < 30) {
     closing = `${posts} in your first year. That's a habit taking hold.`;
   } else if (totals.posts < 100) {
-    closing = `${posts} as a rookie. ${year + 1} you has a real fight coming.`;
+    closing = `${posts} as a rookie. ${yearAhead(data)} you has a real fight coming.`;
   } else {
-    closing = `${posts} as a rookie. ${year + 1} you has his work cut out.`;
+    closing = `${posts} as a rookie. ${yearAhead(data)} you has his work cut out.`;
   }
 
   const startDate = formatDate(first, "weekday");
@@ -368,7 +382,7 @@ function buildRookie(data: BreakdownView): SoloStory {
     variant: "rookie",
     year,
     previousYear: year - 1,
-    nextYear: year + 1,
+    nextYear: yearAhead(data),
     titleLead: "Rookie",
     titleFire: "season",
     emptyCaption: `No ${year - 1} you to fight`,
@@ -482,7 +496,7 @@ function buildLifetime(data: BreakdownView): SoloStory {
     variant: "lifetime",
     year,
     previousYear: year - 1,
-    nextYear: year + 1,
+    nextYear: yearAhead(data),
     // each year of his is a round of the same fight
     titleLead: round ? "Round" : "Still in the",
     titleFire: round ? count(data.yearsIn) : "gloom",

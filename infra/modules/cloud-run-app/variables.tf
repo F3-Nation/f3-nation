@@ -143,3 +143,25 @@ variable "artifact_readers" {
   type        = set(string)
   default     = []
 }
+
+variable "cloudsql_instances" {
+  description = "Cloud SQL connection names (project:region:instance) the service connects to through its /cloudsql socket. The runtime account also needs roles/cloudsql.client on the instance's project, which this module doesn't grant: for f3data, add the account to cloudsql_clients in infra/bootstrap/main.tf."
+  type        = set(string)
+  default     = []
+}
+
+variable "liveness_probe" {
+  description = "An HTTP liveness check: Cloud Run restarts an instance after failure_threshold failed GETs of path in a row. Null for none."
+  type = object({
+    path              = string
+    period_seconds    = number
+    timeout_seconds   = number
+    failure_threshold = number
+  })
+  default = null
+
+  validation {
+    condition     = var.liveness_probe == null || try(var.liveness_probe.timeout_seconds <= var.liveness_probe.period_seconds, false)
+    error_message = "liveness_probe.timeout_seconds must not exceed period_seconds."
+  }
+}

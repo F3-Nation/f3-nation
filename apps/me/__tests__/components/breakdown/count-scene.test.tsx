@@ -162,6 +162,15 @@ describe("CountScene", () => {
     );
   });
 
+  it("counts the rest from his real number of AOs, past where the list stops", () => {
+    const data = viewFixture();
+    // the list of AOs is capped; the total is not
+    data.totals.aos = 60;
+    show(data);
+
+    expect(legend().at(-1)).toBe("+57 more");
+  });
+
   it("keeps the canvas and the pit away from a screen reader", () => {
     const { container } = show(viewFixture());
     expect(container.querySelector("canvas")?.getAttribute("aria-hidden")).toBe(
@@ -508,7 +517,15 @@ describe("fitLegend", () => {
     expect(fitLegend(tight, 3)).toBe(1);
     expect(shown(tight)).toBe(1);
     expect(more(tight)?.textContent).toBe("+2 more");
-    expect(tight.classList.contains("bb-count-legend--alone")).toBe(false);
+    // one name and the count of the rest still run over: it is cut short
+    expect(tight.classList.contains("bb-count-legend--alone")).toBe(true);
+  });
+
+  it("leaves the last name whole when it fits beside the count of the rest", () => {
+    const list = legendList(3, 250);
+    expect(fitLegend(list, 3)).toBe(1);
+    expect(more(list)?.textContent).toBe("+2 more");
+    expect(list.classList.contains("bb-count-legend--alone")).toBe(false);
   });
 
   it("brings names back when there is room again", () => {
@@ -516,9 +533,11 @@ describe("fitLegend", () => {
     const list = legendList(3, 0);
     Object.defineProperty(list, "clientWidth", { get: () => room });
     expect(fitLegend(list, 3)).toBe(1);
+    expect(list.classList.contains("bb-count-legend--alone")).toBe(true);
     room = 400;
     expect(fitLegend(list, 3)).toBe(3);
     expect(more(list)?.hidden).toBe(true);
+    expect(list.classList.contains("bb-count-legend--alone")).toBe(false);
   });
 
   it("lets a name that stands alone be cut short", () => {

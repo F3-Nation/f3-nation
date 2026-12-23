@@ -183,12 +183,28 @@ export function widestCos(from: number, to: number): number {
   return Math.max(Math.abs(Math.cos(from)), Math.abs(Math.cos(to)));
 }
 
+/** This week has no post yet, and days of it to go: not a week off. */
+function weekStillOpen(data: BreakdownView): boolean {
+  if (data.complete) return false;
+  const elapsed = data.weeks.filter((week) => !week.future);
+  const thisWeek = elapsed[elapsed.length - 1];
+  const weekEnds =
+    (data.weeks[elapsed.length]?.firstDayOfYear ?? data.daysInYear) - 1;
+  return thisWeek?.posts === 0 && data.daysElapsed - 1 < weekEnds;
+}
+
+/** The weeks of the year he could have posted in by now. */
+function weeksSoFar(data: BreakdownView): number {
+  return data.totals.totalWeeks - (weekStillOpen(data) ? 1 : 0);
+}
+
 /** Weeks the middle counts out of: all so far, or since his first post. */
 function weeksCounted(data: BreakdownView): number {
   const { totals, posts } = data;
   const first = posts[0];
-  if (!data.isFirstYear || !first) return totals.totalWeeks;
-  return Math.max(totals.totalWeeks - first.week, totals.activeWeeks, 1);
+  const soFar = weeksSoFar(data);
+  if (!data.isFirstYear || !first) return soFar;
+  return Math.max(soFar - first.week, totals.activeWeeks, 1);
 }
 
 /**
@@ -201,11 +217,9 @@ function weeksRunning(
   if (data.complete) return null;
   const elapsed = data.weeks.filter((week) => !week.future);
   let end = elapsed.length - 1;
-  const thisWeek = elapsed[end];
-  if (!thisWeek) return null;
+  if (end < 0) return null;
   // No post yet this week, with days of it to go: last week's run stands
-  const weekEnds = (data.weeks[end + 1]?.firstDayOfYear ?? data.daysInYear) - 1;
-  if (thisWeek.posts === 0 && data.daysElapsed - 1 < weekEnds) end--;
+  if (weekStillOpen(data)) end--;
   let first = end;
   while (first >= 0 && (elapsed[first]?.posts ?? 0) > 0) first--;
   const start = elapsed[first + 1];
@@ -270,7 +284,12 @@ function words(
 
   const of = weeksCounted(data);
   const missed = of - totals.activeWeeks;
-  const span = of < totals.totalWeeks ? "since day one" : "all year";
+  const span =
+    of < weeksSoFar(data)
+      ? "since day one"
+      : data.complete
+        ? "all year"
+        : "so far";
   if (missed <= 0) {
     return {
       title: "Not one week off",
@@ -312,7 +331,7 @@ function words(
   if (totals.activeWeeks / of >= 0.7) {
     return {
       title,
-      ledeLead: "More lit than dark.",
+      ledeLead: "More weeks on than off.",
       ledeRest: "That's not luck. That's a habit.",
     };
   }
@@ -359,7 +378,8 @@ export function buildRing(data: BreakdownView): RingModel {
 
   const rookie = data.isFirstYear;
   const first = posts[0];
-  const one = lit === 1 && first !== undefined;
+  // two posts on his one day are not "once"
+  const one = totals.posts === 1 && first !== undefined;
 
   // ---- the middle of the dial ----
   const countDays: number[] = [];
@@ -395,7 +415,7 @@ export function buildRing(data: BreakdownView): RingModel {
     const of = weeksCounted(data);
     hub.label = "Posted in";
     hub.of = `of ${of} ${of === 1 ? "week" : "weeks"}`;
-    if (of < totals.totalWeeks) hub.note = "since day one";
+    if (of < weeksSoFar(data)) hub.note = "since day one";
   }
   if (!one) hub.value = String(countTo);
 
@@ -457,8 +477,13 @@ export function buildRing(data: BreakdownView): RingModel {
     facts.push({
       value: String(streak.bestWeekPosts),
       label: "posts in a week",
+      // the week's Monday can fall in the December before
       note: streak.bestWeekStart
-        ? `week of ${formatDate(streak.bestWeekStart)}`
+        ? `week of ${formatDate(
+            streak.bestWeekStart < `${data.year}-01-01`
+              ? `${data.year}-01-01`
+              : streak.bestWeekStart,
+          )}`
         : "",
       alive: false,
     });

@@ -30,7 +30,7 @@ export function CountScene({ data }: SceneProps) {
   const facts = factsOf(data);
   const legend = legendOf(data);
   // a man with one post has one AO: there are no more to count
-  const aos = n > 1 ? data.aos.length : 0;
+  const aos = n > 1 ? data.totals.aos : 0;
   const more = aos - legend.length;
   const legendLabel = `One ember for every post, coloured by AO: ${legend
     .map((ao) => (ao.posts === null ? ao.name : `${ao.name} ${ao.posts}`))

@@ -31,6 +31,7 @@ src/
 │   ├── globals.css         — Tailwind CSS + CSS variables
 │   ├── profile/page.tsx    — Profile editor (server component)
 │   ├── [year]/page.tsx     — Beatdown Breakdown for a year, e.g. /2026 (server component)
+│   ├── [year]/layout.tsx   — 404s an address that names no year, ahead of the loading screen
 │   ├── breakdown/page.tsx  — Forwards to the year worth showing today
 │   └── api/
 │       ├── auth/           — OAuth login/callback/me/logout routes
@@ -50,7 +51,7 @@ src/
     │   ├── constants.ts    — Cookie names, TTLs
     │   ├── oauth.ts        — AuthClient wrapper (@f3nation/sso)
     │   ├── tokens.ts       — Access token parsing/expiry helpers
-    │   ├── server.ts       — getSessionUser(), requireAuth(), requireAccessToken()
+    │   ├── server.ts       — getSessionUser(), checkSession(), requireAuth()
     │   └── AuthProvider.tsx — Client-side auth context
     ├── api/client.ts       — Server-side F3 API client
     ├── breakdown/story.ts  — Breakdown year parsing and defaults

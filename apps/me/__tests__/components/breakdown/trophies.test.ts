@@ -41,11 +41,19 @@ const withQ = (q: Partial<BreakdownView["q"]>): BreakdownView => {
   const view = bare();
   return { ...view, q: { ...view.q, ...q } };
 };
-/** Posts in each of the first `posted` months, of `elapsed` gone by. */
-const withMonths = (elapsed: number, posted: number): BreakdownView => {
+/**
+ * Posts in each of the first `posted` months, of `elapsed` begun. The year
+ * is over when all twelve have, unless the test says December is under way.
+ */
+const withMonths = (
+  elapsed: number,
+  posted: number,
+  complete = elapsed === 12,
+): BreakdownView => {
   const view = bare();
   return {
     ...view,
+    complete,
     months: view.months.map((month, index) => ({
       ...month,
       posts: index < posted ? 3 : 0,
@@ -182,7 +190,7 @@ describe("buildTrophies", () => {
       "Posted in 4 regions",
       "Led your first beatdown",
       "Led 14 beatdowns",
-      "Past 50 posts, and kept going",
+      "140 posts in 2025",
       "Posted at 11 AOs",
       "6 posts in a single week",
       "Posted with 180 different men",
@@ -219,7 +227,7 @@ describe("buildTrophies", () => {
     expect(trophy(withTotals({ posts: 50 }), "fifty")).toMatchObject({
       earned: true,
       tier: "silver",
-      detail: "Past 50 posts, and kept going",
+      detail: "50 posts in 2025",
     });
   });
 
@@ -259,7 +267,26 @@ describe("buildTrophies", () => {
       detail: "Posted in all 6 months",
     });
     expect(trophy(withMonths(5, 5), "every-month").earned).toBe(false);
-    expect(trophy(withMonths(7, 6), "every-month").earned).toBe(false);
+  });
+
+  it("never counts the month under way against him before he posts in it", () => {
+    // eleven months posted, and December just begun
+    expect(trophy(withMonths(12, 11, false), "every-month")).toMatchObject({
+      earned: true,
+      detail: "Posted in all 11 months",
+    });
+    expect(trophy(withMonths(7, 6), "every-month")).toMatchObject({
+      earned: true,
+      detail: "Posted in all 6 months",
+    });
+    // the month under way is no help toward the six
+    expect(trophy(withMonths(6, 5), "every-month").earned).toBe(false);
+    // a finished year with an empty December is a month missed
+    expect(trophy(withMonths(12, 11, true), "every-month").earned).toBe(false);
+    // and so is an earlier month, with the year still going
+    const gap = withMonths(8, 8);
+    gap.months[3]!.posts = 0;
+    expect(trophy(gap, "every-month").earned).toBe(false);
   });
 
   it("gives Road Warrior at 5 AOs, and in silver at 10", () => {
@@ -508,6 +535,10 @@ describe("layCase", () => {
       layCase(some(earned), 2025, complete).line;
 
     expect(line(0)).toBe("The case is empty. 2026 is wide open.");
+    // a year long gone: the year after it is over too, so it names this one
+    expect(layCase(some(0), 2023, true, 2026).line).toBe(
+      "The case is empty. 2026 is wide open.",
+    );
     expect(line(0, false)).toBe(
       "The case is empty. The rest of 2025 is wide open.",
     );

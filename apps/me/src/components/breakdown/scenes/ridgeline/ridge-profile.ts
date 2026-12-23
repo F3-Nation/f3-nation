@@ -97,7 +97,8 @@ function through(ys: readonly number[]): (x: number) => number {
 /**
  * @param values One height per month, each 0 to 1
  * @param random From {@link seeded}
- * @returns Heights from 0 to 1; with a summit, 1 is the top of it
+ * @returns Heights from 0 to 1; with a summit, its top is the highest of
+ *     them, and is 1 only when the values reach that high
  */
 export function ridgeProfile(
   values: readonly number[],

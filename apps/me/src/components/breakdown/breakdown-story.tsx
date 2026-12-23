@@ -11,6 +11,7 @@ import { BreakdownGate } from "./breakdown-gate";
 import { Face } from "./face";
 import type { SceneId } from "./scenes";
 import { scenesFor } from "./scenes";
+import { useStageUnits } from "./stage-units";
 import "./breakdown.css";
 
 /** A sideways drag this long, in pixels, is a swipe and not a tap. */
@@ -40,20 +41,24 @@ const Chevron = ({ back = false }: { back?: boolean }) => (
  *
  * @param breakdown A year with at least one post
  * @param previous The year before, for the comparison scene, or null
+ * @param currentYear The year it is today, worked out on the server so the
+ *   first render in the browser agrees with it
  * @param initialScene Open straight at this scene, past the title page
  */
 export function BreakdownStory({
   breakdown,
   previous = null,
+  currentYear,
   initialScene,
 }: {
   breakdown: Breakdown;
   previous?: Breakdown | null;
+  currentYear: number;
   initialScene?: SceneId;
 }) {
   const data = useMemo(
-    () => buildBreakdownView(breakdown, previous),
-    [breakdown, previous],
+    () => buildBreakdownView(breakdown, previous, currentYear),
+    [breakdown, previous, currentYear],
   );
   const scenes = useMemo(() => scenesFor(data), [data]);
 
@@ -87,34 +92,24 @@ export function BreakdownStory({
     if (at > 0) go(at - 1);
   }, [at, go]);
 
-  // Scenes size themselves from the stage, not the window: --bb-u and --bb-v
-  // are 1% of its width and height, in pixels.
-  useEffect(() => {
-    const el = stage.current;
-    if (!el) return;
-    const measure = () => {
-      const rect = el.getBoundingClientRect();
-      el.style.setProperty("--bb-u", `${rect.width / 100}px`);
-      el.style.setProperty("--bb-v", `${rect.height / 100}px`);
-    };
-    measure();
-    if (typeof ResizeObserver !== "function") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  // Scenes size themselves from the stage, not the window
+  useStageUnits(stage);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      // something else has dealt with it: a dialog closing on Escape, say
+      if (event.defaultPrevented) return;
       if (event.altKey || event.ctrlKey || event.metaKey) return;
       // a key pressed with nothing focused can arrive from the document
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("input, textarea, select")) return;
+      if (target?.closest("input, textarea, select, [role='dialog']")) return;
       if (event.key === "Escape") {
         router.push("/profile");
         return;
       }
       if (!started) return;
+      // a part of a scene that scrolls keeps the keys that scroll it
+      if (target?.closest("[data-bb-hold]")) return;
       if (event.key === "ArrowRight" || event.key === " ") {
         // a focused button takes the space bar for itself
         if (event.key === " " && target?.closest("button, a")) return;
@@ -153,7 +148,7 @@ export function BreakdownStory({
     touchStart.current = null;
     const touch = event.changedTouches[0];
     if (!from || !touch || !started) return;
-    if ((event.target as HTMLElement).closest("[data-bb-hold]")) return;
+    if ((event.target as HTMLElement).closest(OWN_TAPS)) return;
     const dx = touch.clientX - from.x;
     const dy = touch.clientY - from.y;
     if (Math.abs(dx) < SWIPE_PX || Math.abs(dx) < Math.abs(dy) * 1.5) return;

@@ -7,6 +7,38 @@ import { labeledPinIds, pickLabeledPins } from "~/utils/label-collisions";
 const PX = 360 / (256 * 2 ** 12);
 
 describe("pickLabeledPins", () => {
+  it("shows one label at a shared point, preferring more days then the lower id", () => {
+    const point = { lat: 33, lng: -80 };
+    const pins = [
+      { ...point, id: 1, segments: 1 },
+      { ...point, id: 3, segments: 2 },
+      { ...point, id: 2, segments: 2 },
+    ];
+    expect([...pickLabeledPins(pins, 14)]).toEqual([2]);
+  });
+
+  it("reserves distinct pins but permits subpixel overlap across the map seam", () => {
+    const pins = [
+      { id: 1, lat: 0, lng: 180 - PX / 4, segments: 1 },
+      { id: 2, lat: 0, lng: -180 + PX / 4, segments: 1 },
+    ] as const;
+    expect([...pickLabeledPins(pins, 12)]).toEqual([1]);
+    expect([...pickLabeledPins(pins, 13)]).toEqual([]);
+    expect([
+      ...pickLabeledPins([{ ...pins[0], lat: PX * 2 }, pins[1]], 12),
+    ]).toEqual([]);
+  });
+
+  it("keeps a long label off a nearby pin until both labels fit", () => {
+    const pins = [
+      { id: 1, lat: 33, lng: -80, segments: 6 },
+      { id: 2, lat: 33, lng: -80 + 35 * PX, segments: 1 },
+    ];
+    expect([...pickLabeledPins(pins, 12)]).toEqual([2]);
+    expect([...pickLabeledPins(pins, 13)]).toEqual([2]);
+    expect([...pickLabeledPins(pins, 14)]).toEqual([1, 2]);
+  });
+
   it("labels pins whose labels don't touch", () => {
     const labeled = pickLabeledPins(
       [
@@ -22,24 +54,36 @@ describe("pickLabeledPins", () => {
     const labeled = pickLabeledPins(
       [
         { id: 1, lat: 35.2, lng: -80.8, segments: 3 },
-        { id: 2, lat: 35.2, lng: -80.8 + 30 * PX, segments: 3 },
+        { id: 2, lat: 35.2, lng: -80.8 + 60 * PX, segments: 3 },
       ],
       12,
     );
     expect([...labeled]).toEqual([1]);
   });
 
+  it("keeps both pins plain when neither label fits", () => {
+    expect([
+      ...pickLabeledPins(
+        [
+          { id: 1, lat: 35.2, lng: -80.8, segments: 3 },
+          { id: 2, lat: 35.2, lng: -80.8 + 30 * PX, segments: 3 },
+        ],
+        12,
+      ),
+    ]).toEqual([]);
+  });
+
   it("labels both once zoomed in far enough", () => {
     const pins = [
       { id: 1, lat: 35.2, lng: -80.8, segments: 3 },
-      { id: 2, lat: 35.2, lng: -80.8 + 30 * PX, segments: 3 },
+      { id: 2, lat: 35.2, lng: -80.8 + 60 * PX, segments: 3 },
     ];
     expect(pickLabeledPins(pins, 12).size).toBe(1);
     expect(pickLabeledPins(pins, 14).size).toBe(2);
   });
 
   it("prefers the pin with more workout days, then the lower id", () => {
-    const near = -80.8 + 10 * PX;
+    const near = -80.8 + 66 * PX;
     expect([
       ...pickLabeledPins(
         [
@@ -52,7 +96,7 @@ describe("pickLabeledPins", () => {
     expect([
       ...pickLabeledPins(
         [
-          { id: 9, lat: 35.2, lng: near, segments: 2 },
+          { id: 9, lat: 35.2, lng: -80.8 + 45 * PX, segments: 2 },
           { id: 3, lat: 35.2, lng: -80.8, segments: 2 },
         ],
         12,
@@ -139,7 +183,7 @@ describe("pickLabeledPins", () => {
       ],
       12,
     );
-    expect([...labeled]).toEqual([1]);
+    expect([...labeled]).toEqual([]);
   });
 
   it("ignores labels stacked vertically far enough apart", () => {
@@ -190,7 +234,7 @@ describe("labeledPinIds", () => {
     const labeled = labeledPinIds({
       clusters: [
         point(1, -80.8),
-        point(2, -80.8 + 30 * PX),
+        point(2, -80.8 + 53 * PX),
         // Far from the pins, so only the cluster check can leave it out.
         {
           id: 99,

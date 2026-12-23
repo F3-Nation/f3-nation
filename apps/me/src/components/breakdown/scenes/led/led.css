@@ -671,6 +671,11 @@
     .bb-led-set-track[data-run] {
       animation: none;
     }
+
+    /* The row doesn't roll, so it scrolls */
+    .bb-led-set-view {
+      overflow-x: auto;
+    }
   }
 }
 

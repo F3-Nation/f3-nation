@@ -296,6 +296,30 @@ describe("API client (oRPC)", () => {
     expect(isNotFoundApiError({ status: 404 })).toBe(true);
   });
 
+  it("isProcedureNotFoundError is true for the procedure's own 404, not a 404 for the route", async () => {
+    const { ORPCError } = await import("@orpc/client");
+    const { isProcedureNotFoundError } = await import("@/lib/api/client");
+
+    expect(
+      isProcedureNotFoundError(
+        new ORPCError("NOT_FOUND", { status: 404, message: "User not found" }),
+      ),
+    ).toBe(true);
+    expect(isProcedureNotFoundError({ code: "NOT_FOUND" })).toBe(true);
+    // a bare "Not found": the client keeps the response it could not decode
+    expect(
+      isProcedureNotFoundError(
+        new ORPCError("NOT_FOUND", {
+          status: 404,
+          data: { status: 404, headers: {} },
+        }),
+      ),
+    ).toBe(false);
+    expect(isProcedureNotFoundError({ code: "BAD_REQUEST", status: 400 })).toBe(
+      false,
+    );
+  });
+
   it("isNotFoundApiError returns false for non-api-like errors", async () => {
     const { isNotFoundApiError } = await import("@/lib/api/client");
     expect(isNotFoundApiError("not-an-object")).toBe(false);

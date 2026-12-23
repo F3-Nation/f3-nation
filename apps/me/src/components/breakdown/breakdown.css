@@ -164,23 +164,20 @@
   font-size: 20px;
 }
 
-/* Beside the stage, where there's room for them */
+/*
+ * Previous and Next. With no room beside the stage they are out of sight but
+ * still there: a screen reader's own gestures take the taps and swipes the
+ * stage listens for, so these are its way through the story.
+ */
 .bb-side {
-  display: none;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  width: 44px;
-  height: 44px;
+  position: absolute;
+  width: 1px;
+  height: 1px;
   padding: 0;
-  border: 1px solid var(--bb-line);
-  border-radius: 50%;
-  background: var(--bb-surface);
-  color: var(--bb-ink);
-  cursor: pointer;
-  transition:
-    background 0.2s,
-    opacity 0.2s;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .bb-side:hover:not(:disabled) {
@@ -192,9 +189,26 @@
   cursor: default;
 }
 
+/* Beside the stage, where there's room for them */
 @media (min-width: 760px) and (min-height: 600px) {
   .bb-side {
+    position: static;
     display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--bb-line);
+    border-radius: 50%;
+    overflow: visible;
+    clip-path: none;
+    background: var(--bb-surface);
+    color: var(--bb-ink);
+    cursor: pointer;
+    transition:
+      background 0.2s,
+      opacity 0.2s;
   }
 }
 

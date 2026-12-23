@@ -254,7 +254,13 @@ export const meRouter = {
         "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year.",
     })
     .input(breakdownInputSchema)
-    .output(z.object({ breakdown: breakdownSchema }))
+    .output(
+      z.object({
+        breakdown: breakdownSchema.describe(
+          "The authenticated user's Beatdown Breakdown for the year asked for.",
+        ),
+      }),
+    )
     .handler(async ({ context: ctx, input }) => {
       const breakdown = await fetchBreakdown(
         ctx.db,

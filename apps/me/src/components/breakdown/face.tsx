@@ -1,7 +1,7 @@
 "use client";
 
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ViewPerson } from "@/lib/breakdown/view";
 
 /** A dark tint that is always the same for the same man. */
@@ -55,6 +55,15 @@ export function Face({
   const candidates =
     given === null ? [] : large ? [biggerPhoto(given, large), given] : [given];
   const src = candidates.find((url) => !failed.includes(url)) ?? null;
+  // A photo sent with the page can fail before `onError` is attached, and
+  // that error is not fired again: look at how the image stands on mount
+  const img = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const el = img.current;
+    if (src && el?.complete && el.naturalWidth === 0) {
+      setFailed((urls) => (urls.includes(src) ? urls : [...urls, src]));
+    }
+  }, [src]);
   return (
     <span
       className={className ? `bb-face ${className}` : "bb-face"}
@@ -65,6 +74,7 @@ export function Face({
         // next/image would refuse without a remote pattern for each
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={img}
           src={src}
           alt=""
           draggable={false}

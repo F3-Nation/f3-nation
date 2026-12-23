@@ -23,6 +23,11 @@ export interface BreakdownView {
   daysElapsed: number;
   /** 365 or 366. */
   daysInYear: number;
+  /**
+   * The year it is today, which can be years past {@link year}: what is still
+   * to come is never a year already gone.
+   */
+  currentYear: number;
 
   pax: ViewPerson;
   isFirstYear: boolean;
@@ -54,7 +59,11 @@ export interface BreakdownView {
 
   crew: ViewCrew;
   q: ViewQ;
-  /** This year against last. Null without posts last year. */
+  /**
+   * This year against last. Null when last year has no posts to compare or
+   * could not be read. A man who posted last year, but not yet by the same
+   * day of it, is compared against zero.
+   */
   versus: ViewVersus | null;
 }
 
@@ -395,6 +404,20 @@ function hash(text: string): number {
 
 const hoursOf = (minutes: number): number => Math.round(minutes / 60);
 
+/** A man's F3 name as recorded, or "A PAX" when it is missing or blank. */
+function nameOf(f3Name: string | null | undefined): string {
+  // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing -- a blank name must fall back too
+  return f3Name?.trim() || "A PAX";
+}
+
+/**
+ * The next year still to come for this story: the year after the one shown,
+ * or this year when the story is of a year further back.
+ */
+export function yearAhead(data: BreakdownView): number {
+  return Math.max(data.year + 1, data.currentYear);
+}
+
 /**
  * This year against last. For a year still going, `previous` is last year
  * as it stood on the same day, so the two are always like for like.
@@ -404,10 +427,10 @@ function versus(
   activeWeeks: number,
   previous: Breakdown | null,
 ): ViewVersus | null {
-  if (!previous || previous.totals.posts === 0) return null;
+  if (!previous) return null;
   return {
     previousYear: previous.year,
-    throughSameDay: !previous.complete,
+    throughSameDay: !breakdown.complete,
     rows: [
       {
         key: "posts",
@@ -454,10 +477,13 @@ function versus(
  * @param breakdown A year with at least one post
  * @param previous The year before, when he posted in it and it loaded: as
  *   it stood on the same day when this year is not over
+ * @param currentYear The year it is today. Left out, it is the soonest it
+ *   can be: the year shown while that is still going, the next once it is over
  */
 export function buildBreakdownView(
   breakdown: Breakdown,
   previous: Breakdown | null = null,
+  currentYear?: number,
 ): BreakdownView {
   const { year, totals } = breakdown;
   const yearStart = utc(`${year}-01-01`);
@@ -694,7 +720,7 @@ export function buildBreakdownView(
   // The men he posted with most, and the one above the rest
   const mates: ViewCrewMate[] = breakdown.crew.map((mate) => ({
     key: `user-${mate.userId}`,
-    displayName: mate.f3Name?.trim() ? mate.f3Name.trim() : "A PAX",
+    displayName: nameOf(mate.f3Name),
     photoUrl: mate.avatarUrl,
     together: mate.together,
     share: totals.posts ? Math.round((mate.together / totals.posts) * 100) : 0,
@@ -720,8 +746,12 @@ export function buildBreakdownView(
     complete: breakdown.complete,
     daysElapsed: asOfDay + 1,
     daysInYear,
+    currentYear: Math.max(
+      currentYear ?? (breakdown.complete ? year + 1 : year),
+      year,
+    ),
     pax: {
-      displayName: breakdown.user.f3Name?.trim() ?? "A PAX",
+      displayName: nameOf(breakdown.user.f3Name),
       photoUrl: breakdown.user.avatarUrl,
     },
     isFirstYear: breakdown.lifetime.isFirstYear,

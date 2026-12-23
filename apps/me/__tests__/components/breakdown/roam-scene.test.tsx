@@ -41,7 +41,15 @@ import { stubReducedMotion } from "./helpers";
 // slow on a busy CI runner: give each test room.
 vi.setConfig({ testTimeout: 30_000 });
 
-beforeEach(() => stubReducedMotion());
+const { captureException } = vi.hoisted(() => ({
+  captureException: vi.fn(),
+}));
+vi.mock("@acme/observability/browser", () => ({ captureException }));
+
+beforeEach(() => {
+  captureException.mockClear();
+  stubReducedMotion();
+});
 
 afterEach(() => {
   cleanup();
@@ -612,10 +620,14 @@ describe("roam layout", () => {
       expect(textWidth("QUARRY", font, 10, 1)).toBeCloseTo(6 * 4.7 + 6);
       fonts(() => false);
       expect(textWidth("QUARRY", font, 10, 0)).toBeCloseTo(28.2);
+      // a font string the browser can't read: the estimate, and a report
+      const bad = new Error("bad font");
       fonts(() => {
-        throw new Error("bad font");
+        throw bad;
       });
+      expect(captureException).not.toHaveBeenCalled();
       expect(textWidth("QUARRY", font, 10, 0)).toBeCloseTo(28.2);
+      expect(captureException).toHaveBeenCalledWith(bad);
     });
 
     it("measures on a canvas once the face has loaded", () => {
@@ -722,6 +734,15 @@ describe("roam model", () => {
     );
     expect(nameless.regionLine).toBe("");
     expect(nameless.chips).toEqual([]);
+
+    // one region on record, and one AO with none: not "all" in Riverside
+    const mixed = buildRoam(
+      roamed(
+        flags.map((flag, i) => (i === 2 ? { ...flag, region: null } : flag)),
+      ),
+    );
+    expect(mixed.regionLine).toBe("");
+    expect(mixed.chips.map((chip) => chip.label)).toEqual(["Riverside"]);
 
     const many = (count: number) =>
       buildRoam(

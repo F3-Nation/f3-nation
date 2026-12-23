@@ -20,6 +20,7 @@ does not return.
   ([spec](me-beatdown-breakdown.md)). This page must ship after that read is
   released.
 - Key code: [the page](../../apps/me/src/app/[year]/page.tsx),
+  [the layout that turns away a bad year](../../apps/me/src/app/[year]/layout.tsx),
   [the `/breakdown` forward](../../apps/me/src/app/breakdown/page.tsx),
   [the story and its stage](../../apps/me/src/components/breakdown/breakdown-story.tsx),
   [the signed-out invitation](../../apps/me/src/components/breakdown/breakdown-invite.tsx),
@@ -57,20 +58,27 @@ year** is this year when today is in December, and last year otherwise. A
 - **AC-2** — GIVEN an address whose first segment is not a valid year (a
   future year, a year before 2011, or anything that is not four digits) WHEN
   it is opened THEN the not-found page is shown and the API is not called.
-- **AC-3** — GIVEN any visitor WHEN he opens `/breakdown` THEN he is sent to
-  `/<default year>`. The redirect is worked out per request, never at build
-  time.
+  The year is checked in the route's layout, outside its loading screen, so
+  the answer is a 404 and not a 200 that turns into the not-found page.
+- **AC-3** — GIVEN a signed-in man WHEN he opens `/breakdown` THEN he is sent
+  to `/<default year>`. The redirect is worked out per request, never at
+  build time. A visitor who is not signed in is sent to sign in first, as on
+  any page but `/<year>`.
 - **AC-4** — GIVEN a visitor who is not signed in WHEN he opens `/<year>`
   THEN the auth proxy lets him through and the page shows the title page for
   that year with a "Sign in" link, which signs him in and returns him to the
   same address. The page shows him nothing else and does not call the API:
   `me.breakdown` is only ever called with a session. Every other page still
-  sends a signed-out visitor to sign in.
+  sends a signed-out visitor to sign in. GIVEN a session that cannot be
+  checked, because the sign-in server's keys cannot be fetched, THEN the page
+  shows the "temporarily unavailable" screen and not the invitation: he may
+  well be signed in, and signing in again would not work.
 - **AC-4a** — GIVEN a link to `/<year>` shared somewhere that previews links
   WHEN the preview is fetched THEN the page answers with a title naming the
   year, a description, and a 1200 by 630 card, as Open Graph and Twitter
-  tags with whole addresses. The preview is the same for every man, because
-  whoever fetches it is not signed in. A year listed in
+  tags with whole addresses. The preview is identical for every session and
+  contains no personal data: it is built from the year in the address alone,
+  before any session is read. A year listed in
   `BREAKDOWN_CARD_YEARS` uses `public/breakdown-card-<year>.png`; any other
   year uses `public/breakdown-card.png`, which has no year on it. Both are
   drawn from [`apps/me/docs/breakdown-card.html`](../../apps/me/docs/breakdown-card.html).
@@ -89,8 +97,14 @@ year** is this year when today is in December, and last year otherwise. A
   THEN it moves on one scene; a tap on the left edge of the stage, a swipe
   right, the left arrow key or the Previous button goes back one; both stop
   at the first and last scene. A tap on a button, link or field inside a
-  scene is left to the scene. A key pressed with Alt, Control or Meta held
-  does nothing. Escape, or the close button, leaves for his profile.
+  scene is left to the scene, and so is a swipe that starts on one. A key
+  pressed with Alt, Control or Meta held does nothing, nor does a key that
+  something else has already handled or that is pressed inside a dialog (the
+  changelog, say). Escape, or the close button, leaves for his profile.
+  A scene can hold the story: until it lets go, none of these moves on (going
+  back still works) and the Next button is disabled. The bestie scene does so
+  when it opens with a guess from three men, until he has guessed and the
+  answer has been shown.
 - **AC-7** — GIVEN the closing card WHEN it is shown THEN it offers Share,
   which opens the device's share sheet with the page's address or, where
   there is none, copies the address and says so, and a link back to his
@@ -98,15 +112,21 @@ year** is this year when today is in December, and last year otherwise. A
   shared is this page's, which shows each man only his own year.
 - **AC-8** — GIVEN a year that is not over WHEN the story is shown THEN it
   says so where it matters: days and months still to come are drawn as not
-  yet lived, and counts read as "so far".
+  yet lived, and counts read as "so far", on the closing card and in the
+  text it shares too. A week or month that has begun but has no post yet is
+  not counted against him while there are days of it to go. GIVEN a year that
+  is over WHEN a scene looks ahead ("Rematch in", a Q with his name on it)
+  THEN it names the year after, or this year when the story is of a year
+  further back: never a year already gone.
 - **AC-8a** — GIVEN a man who posted in the year before WHEN the story is
   loaded THEN the page also reads that year for the comparison scene: all of
   it when the year shown is over, and as it stood on the same day (February
-  28 for a leap day) when it is not, so the two are like for like. If that
-  second read fails the story is told without the comparison and the failure
-  is logged; it is never an error page. A man in his first year, and a
-  veteran whose last year could not be read, each get their own telling of
-  that scene.
+  28 for a leap day, and the scene then names both days) when it is not, so
+  the two are like for like. A man who posted last year, but not yet by that
+  day of it, is compared against zero. If that second read fails the story
+  is told without the comparison and the failure is logged; it is never an
+  error page. A man in his first year, and a veteran whose last year could
+  not be read, each get their own telling of that scene.
 - **AC-8b** — GIVEN the trophies scene WHEN it is shown THEN every trophy is
   worked out in the page from the numbers the read returns, and none
   depends on weather, sunrise or who brought whom.
@@ -121,27 +141,30 @@ year** is this year when today is in December, and last year otherwise. A
   read returns them.
 - **AC-11** — GIVEN the API cannot be reached, times out or answers 5xx WHEN
   the page is opened THEN the shared "temporarily unavailable" screen is
-  shown. A 404 for the caller sends him to sign in again with
-  `error=user_not_found`. Any other failure is thrown to the error boundary.
+  shown. The read's own "user not found" sends him to sign in again with
+  `error=user_not_found`. Any other failure is thrown to the error boundary,
+  a 404 for the route itself included (an API that does not have the read).
 - **AC-12** — GIVEN a screen reader WHEN a scene is shown THEN what a canvas
   or animation draws is also said in text, the story's position is exposed
-  as a progress bar, and a scene change is announced politely. GIVEN a
+  as a progress bar, and a scene change is announced politely. The Previous
+  and Next buttons are always there for a screen reader: on a screen with no
+  room beside the stage they are out of sight, never removed. GIVEN a
   visitor who prefers reduced motion THEN every scene appears in its
-  finished state at once, with no confetti.
+  finished state at once, with no confetti, and a row that would have rolled
+  by can be scrolled instead, by touch or by keyboard.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                          | Roles allowed     | Org scope      | Enforced where                        |
-| ------------------------------- | ----------------- | -------------- | ------------------------------------- |
-| Action                          | Roles allowed     | Org scope      | Enforced where                        |
-| ------------------------------  | ----------------- | -------------- | ------------------------------------- |
-| See his year at `/<year>`       | any signed-in man | his own data   | `getSessionUser` in the page, the API |
-| See the invitation at `/<year>` | anyone            | none           | nothing to guard: it holds no data    |
-| Open `/breakdown`               | anyone            | none (forward) | forwards to `/<year>`                 |
+| Action                          | Roles allowed     | Org scope      | Enforced where                                |
+| ------------------------------- | ----------------- | -------------- | --------------------------------------------- |
+| See his year at `/<year>`       | any signed-in man | his own data   | `checkSession` in the page, the API           |
+| See the invitation at `/<year>` | anyone            | none           | nothing to guard: it holds no data            |
+| Open `/breakdown`               | any signed-in man | none (forward) | the auth proxy; it only forwards to `/<year>` |
 
 The page holds no data of its own. Everything it shows a signed-in man comes
-from one call made with his own access token, and the API decides whose year
-it is. `/<year>` is the one address behind sign-in that the auth proxy lets a
+from `me.breakdown`, called with his own access token for the year shown and,
+for the comparison, the year before. The API decides whose year it is.
+`/<year>` is the one address behind sign-in that the auth proxy lets a
 signed-out visitor reach; the page checks the session itself before it asks
 the API for anything, so a mistake in the proxy cannot show a year to someone
 who is not signed in.
@@ -170,7 +193,8 @@ who is not signed in.
   still sent to sign in (AC-4).
 - The page's metadata names the year and points at that year's card, or the
   card with no year (AC-4a).
-- `/breakdown` forwards to last year in June and this year in December (AC-3).
+- `/breakdown` forwards a signed-in man to last year in June and this year in
+  December (AC-3).
 - The buttons, arrow keys, space bar, a tap and a swipe each move the story,
   and a scene can hold it (AC-6).
 - A year still going is compared with last year through the same day, and a
@@ -182,7 +206,11 @@ who is not signed in.
 
 - `me.breakdown.api_unavailable` (warn; error for a well-formed 500),
   `me.breakdown.user_not_found` (warn), `me.breakdown.load_failed` (error)
-  and `me.breakdown.previous_year_failed` (warn, when the year before could
-  not be read for the comparison), each with the session user id, API base
-  URL and year.
+  and `me.breakdown.previous_year_failed` (when the year before could not be
+  read for the comparison: warn for an outage, error for a well-formed 500
+  or anything else), each with the session user id, API base URL and year.
+- `me.breakdown.session_check_unavailable` (warn, with the year), when the
+  session could not be checked and the outage screen was shown.
+- In the browser, a scene's cleanup that throws and a display face that
+  fails to load are reported to error tracking; neither stops the story.
 - No new analytics events.

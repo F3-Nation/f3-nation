@@ -31,7 +31,7 @@ export interface Muster {
   led: boolean;
   /** Men to stand in the ranks. Not used when he didn't lead. */
   total: number;
-  /** A colour for each of them, in order. */
+  /** Their colours in order: one each, or an even sample of a big crowd. */
   colors: readonly string[];
   /** The same shuffle every time for the same man. */
   seed: number;
@@ -178,8 +178,13 @@ export function formUp(ground: Ground, muster: Muster): Formation {
           stream * Math.pow(index / Math.max(1, count - 1), 0.85) +
           random() * 140,
         color:
-          (muster.led
-            ? muster.colors[Math.min(muster.colors.length - 1, index * per)]
+          (muster.led && total > 0
+            ? muster.colors[
+                Math.min(
+                  muster.colors.length - 1,
+                  Math.floor((index * per * muster.colors.length) / total),
+                )
+              ]
             : undefined) ?? INK,
         dist,
         shade: 1,

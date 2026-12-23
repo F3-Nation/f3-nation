@@ -309,12 +309,16 @@ export function FinaleScene({ data }: SceneProps) {
       <span className="bb-finale-glow" aria-hidden="true" />
 
       <header className="bb-finale-head">
-        <p className="bb-eyebrow bb-rise">That&apos;s a wrap</p>
+        <p className="bb-eyebrow bb-rise">
+          {data.complete ? "That's a wrap" : "The story so far"}
+        </p>
         <h2
           className="bb-title bb-finale-head-title bb-rise"
           style={{ "--i": 1 } as CSSProperties}
         >
-          Your year, in one card
+          {data.complete
+            ? "Your year, in one card"
+            : "Your year so far, in one card"}
         </h2>
       </header>
 

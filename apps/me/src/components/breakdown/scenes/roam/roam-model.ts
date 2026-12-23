@@ -197,10 +197,11 @@ export function buildRoam(data: BreakdownView): RoamPlan {
 
   const regions = Math.max(data.totals.regions, map.regions.length);
   const only = map.regions[0];
+  // "All" only when every AO of his has a region on record
   const regionLine =
     regions >= 2
       ? `${COUNT_WORDS[regions] ?? regions} regions.`
-      : only
+      : only && data.aos.every((ao) => ao.regionLabel !== null)
         ? `All in ${only.label}.`
         : "";
   // Past the limit the last chip's place goes to the count of the rest

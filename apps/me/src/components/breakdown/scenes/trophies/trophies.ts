@@ -50,10 +50,11 @@ function lineFor(
   total: number,
   year: number,
   complete: boolean,
+  ahead: number,
 ): string {
   if (earned === 0) {
     return complete
-      ? `The case is empty. ${year + 1} is wide open.`
+      ? `The case is empty. ${ahead} is wide open.`
       : `The case is empty. The rest of ${year} is wide open.`;
   }
   if (earned >= total) return "Clean sweep. You need a bigger case.";
@@ -67,11 +68,14 @@ function lineFor(
 /**
  * Set the trophies out in the case: when each medal drops, what is said
  * about it, and the order the caption walks them in.
+ * @param ahead The next year still to come, for a finished year with an
+ *     empty case: the year after it unless that one has gone by too
  */
 export function layCase(
   trophies: Trophy[],
   year: number,
   complete = true,
+  ahead = year + 1,
 ): TrophyCase {
   const total = trophies.length;
   const earned = trophies.filter((trophy) => trophy.earned).length;
@@ -129,7 +133,7 @@ export function layCase(
     tiers,
     earned,
     total,
-    line: lineFor(earned, total, year, complete),
+    line: lineFor(earned, total, year, complete, ahead),
     countLabel: `${earned} of ${total} ${total === 1 ? "trophy" : "trophies"} earned`,
     tiersLabel: tiers.map((tier) => `${tier.count} ${tier.tier}`).join(", "),
     done: last ? last.delay + DROP : 1100,

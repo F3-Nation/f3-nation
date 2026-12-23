@@ -30,10 +30,13 @@ import {
   uniqueId,
 } from "../../__tests__/test-utils";
 import { router } from "../../index";
+import { BREAKDOWN_MAX_CREW } from "../../lib/breakdown";
 import {
   BREAKDOWN_FIRST_YEAR,
   breakdownAsOf,
+  breakdownInputSchema,
   fetchBreakdown,
+  startDateOverride,
 } from "./breakdown";
 
 const YEAR = 2024;
@@ -60,6 +63,7 @@ describe("me.breakdown", () => {
   const createdUserIds: number[] = [];
   const createdOrgIds: number[] = [];
   const createdEventInstanceIds: number[] = [];
+  const createdSeriesIds: number[] = [];
   const createdLocationIds: number[] = [];
 
   let him: { id: number; email: string; f3Name: string | null };
@@ -117,6 +121,22 @@ describe("me.breakdown", () => {
       .returning();
     createdEventInstanceIds.push(instance!.id);
     return instance!.id;
+  };
+
+  const createSeries = async (orgId: number, isPrivate: boolean) => {
+    const [series] = await db
+      .insert(schema.events)
+      .values({
+        name: `Breakdown series ${uniqueId()}`,
+        orgId,
+        startDate: "2024-01-01",
+        isActive: true,
+        highlight: false,
+        isPrivate,
+      })
+      .returning();
+    createdSeriesIds.push(series!.id);
+    return series!.id;
   };
 
   const attend = (
@@ -227,6 +247,11 @@ describe("me.breakdown", () => {
         .delete(schema.eventInstances)
         .where(inArray(schema.eventInstances.id, createdEventInstanceIds));
     }
+    if (createdSeriesIds.length > 0) {
+      await db
+        .delete(schema.events)
+        .where(inArray(schema.events.id, createdSeriesIds));
+    }
     if (createdLocationIds.length > 0) {
       await db
         .delete(schema.locations)
@@ -266,7 +291,7 @@ describe("me.breakdown", () => {
         "2024-06-15",
         "2024-09-01",
       ]);
-      // The two June workouts share a date; the one created first is first
+      // The two June workouts share a date; the lower instance id is first
       expect(result.posts).toEqual([
         {
           date: "2024-01-01",
@@ -368,6 +393,114 @@ describe("me.breakdown", () => {
       expect(result.previousYear).toEqual({ posts: 2 });
     });
 
+    it("names where he first posted even when he was not there this year", async () => {
+      const elsewhere = await createOrg("ao", regionId);
+      const mover = await createUser("Breakdown Mover");
+      await attend(await createWorkout(elsewhere.id, "2023-04-01"), mover.id);
+      await attend(await createWorkout(homeAoId, "2024-04-13"), mover.id);
+
+      const result = await fetchBreakdown(db, mover.id, YEAR, AFTER);
+
+      expect(result.places.map((place) => place.orgId)).toEqual([homeAoId]);
+      expect(result.lifetime).toMatchObject({
+        firstPostDate: "2023-04-01",
+        firstPostAoName: elsewhere.name,
+        yearsIn: 2,
+      });
+    });
+
+    it("counts his years from the start date on his profile", async () => {
+      // He started long before his region recorded anything here
+      const veteran = await createUser("Breakdown Veteran");
+      await db
+        .update(schema.users)
+        .set({ meta: { start_date_override: "2015-03-07", other: "kept" } })
+        .where(eq(schema.users.id, veteran.id));
+      const workout = await createWorkout(homeAoId, "2024-05-04");
+      await attend(workout, veteran.id);
+
+      const result = await fetchBreakdown(db, veteran.id, YEAR, AFTER);
+
+      expect(result.lifetime).toMatchObject({
+        firstPostDate: "2024-05-04",
+        yearsIn: 10,
+        isFirstYear: false,
+      });
+      // His meta is read for that date only and never handed back
+      expect(result.user).toEqual({
+        id: veteran.id,
+        f3Name: "Breakdown Veteran",
+        avatarUrl: null,
+      });
+    });
+
+    it("takes a start date only when it is a real date", () => {
+      expect(startDateOverride({ start_date_override: "2015-03-07" })).toBe(
+        "2015-03-07",
+      );
+      for (const meta of [
+        null,
+        "2015-03-07",
+        {},
+        { start_date_override: "" },
+        { start_date_override: "March 2015" },
+        { start_date_override: "2015-02-30" },
+        { start_date_override: 2015 },
+      ]) {
+        expect(startDateOverride(meta)).toBeNull();
+      }
+    });
+
+    it("leaves out a first post and first lead still to come", async () => {
+      const late = await createUser("Breakdown Late");
+      const workout = await createWorkout(homeAoId, "2024-06-20");
+      await attend(workout, late.id, "co_q");
+
+      const before = await fetchBreakdown(
+        db,
+        late.id,
+        YEAR,
+        new Date("2024-03-01T00:00:00Z"),
+      );
+      expect(before.lifetime).toEqual({
+        postsThroughYear: 0,
+        firstPostDate: null,
+        firstPostAoName: null,
+        yearsIn: 0,
+        isFirstYear: false,
+      });
+      expect(before.leading.firstEverDate).toBeNull();
+
+      const after = await fetchBreakdown(db, late.id, YEAR, AFTER);
+      expect(after.lifetime).toMatchObject({
+        firstPostDate: "2024-06-20",
+        yearsIn: 1,
+        isFirstYear: true,
+      });
+      expect(after.leading).toMatchObject({
+        firstEverDate: "2024-06-20",
+        firstThisYear: true,
+      });
+    });
+
+    it("finds the region of a workout held by a region, and none above the nation", async () => {
+      const nation = await getOrCreateF3NationOrg();
+      const loose = await createOrg("ao", nation.id);
+      const roamer = await createUser("Breakdown Roamer");
+      for (const day of ["2024-07-06", "2024-07-13"]) {
+        await attend(await createWorkout(regionId, day), roamer.id);
+      }
+      await attend(await createWorkout(loose.id, "2024-07-20"), roamer.id);
+
+      const result = await fetchBreakdown(db, roamer.id, YEAR, AFTER);
+
+      expect(result.places).toMatchObject([
+        { orgId: regionId, regionId, regionName, posts: 2 },
+        { orgId: loose.id, regionId: null, regionName: null, posts: 1 },
+      ]);
+      expect(result.totals.regions).toBe(1);
+    });
+
     it("does not count a workout dated after today", async () => {
       const midYear = new Date("2024-03-01T12:00:00Z");
       const result = await fetchBreakdown(db, him.id, YEAR, midYear);
@@ -424,12 +557,106 @@ describe("me.breakdown", () => {
       expect(result.totals.paxMet).toBe(2);
     });
 
+    it("counts every man he met while listing only the first few", async () => {
+      const host = await createUser("Breakdown Host");
+      const workout = await createWorkout(homeAoId, "2024-08-03");
+      await attend(workout, host.id);
+      const men: number[] = [];
+      for (let i = 0; i < BREAKDOWN_MAX_CREW + 2; i++) {
+        men.push((await createUser(`Breakdown Crowd ${i}`)).id);
+      }
+      // Attached highest id first, so the order can only come from the rule
+      for (const id of [...men].reverse()) await attend(workout, id);
+
+      const result = await fetchBreakdown(db, host.id, YEAR, AFTER);
+
+      expect(result.totals.paxMet).toBe(BREAKDOWN_MAX_CREW + 2);
+      // All tied on one workout: the lower user ids, lowest first
+      expect(result.crew.map((man) => man.userId)).toEqual(
+        men.slice(0, BREAKDOWN_MAX_CREW),
+      );
+    });
+
+    it("lists the days he shared with a man oldest first", async () => {
+      const host = await createUser("Breakdown Regular");
+      const friend = await createUser("Breakdown Friend");
+      // The later workout is created first
+      for (const day of ["2024-10-12", "2024-10-05"]) {
+        const workout = await createWorkout(homeAoId, day);
+        await attend(workout, host.id);
+        await attend(workout, friend.id);
+      }
+
+      const result = await fetchBreakdown(db, host.id, YEAR, AFTER);
+
+      expect(result.crew.map((man) => man.dates)).toEqual([
+        ["2024-10-05", "2024-10-12"],
+      ]);
+    });
+
     it("says nothing of who was at a private workout", async () => {
       const result = await fetchBreakdown(db, him.id, YEAR, AFTER);
 
       expect(result.crew.map((member) => member.userId)).not.toContain(
         stranger.id,
       );
+    });
+
+    it("says nothing of who was at a workout whose series is private", async () => {
+      // Making a series private leaves its older instances reading as open
+      const man = await createUser("Breakdown Series Man");
+      const hidden = await createUser("Breakdown Hidden");
+      const seen = await createUser("Breakdown Seen");
+      const closed = await createWorkout(homeAoId, "2024-03-02", {
+        seriesId: await createSeries(homeAoId, true),
+      });
+      await attend(closed, man.id);
+      await attend(closed, hidden.id);
+      const open = await createWorkout(homeAoId, "2024-03-09", {
+        seriesId: await createSeries(homeAoId, false),
+      });
+      await attend(open, man.id);
+      await attend(open, seen.id);
+
+      const result = await fetchBreakdown(db, man.id, YEAR, AFTER);
+
+      // Both are his posts; only the open series says who was there
+      expect(result.totals.posts).toBe(2);
+      expect(result.totals.paxMet).toBe(1);
+      expect(result.crew).toEqual([
+        {
+          userId: seen.id,
+          f3Name: "Breakdown Seen",
+          avatarUrl: null,
+          together: 1,
+          dates: ["2024-03-09"],
+        },
+      ]);
+    });
+
+    it("leaves out a man who only planned to come", async () => {
+      const man = await createUser("Breakdown Planner Host");
+      const noShow = await createUser("Breakdown No Show");
+      const cameAnyway = await createUser("Breakdown Came Anyway");
+      const workout = await createWorkout(homeAoId, "2024-04-06");
+      await attend(workout, man.id);
+      await attend(workout, noShow.id, "pax", true);
+      // An HC and the post that followed it are one workout together
+      await attend(workout, cameAnyway.id, "pax", true);
+      await attend(workout, cameAnyway.id);
+
+      const result = await fetchBreakdown(db, man.id, YEAR, AFTER);
+
+      expect(result.totals.paxMet).toBe(1);
+      expect(result.crew).toEqual([
+        {
+          userId: cameAnyway.id,
+          f3Name: "Breakdown Came Anyway",
+          avatarUrl: null,
+          together: 1,
+          dates: ["2024-04-06"],
+        },
+      ]);
     });
 
     it("gives no contact details for anyone", async () => {
@@ -455,7 +682,7 @@ describe("me.breakdown", () => {
       });
       expect(mine.breakdown.totals.posts).toBe(5);
 
-      // Another man asking gets his own, which holds one post
+      // Another man asking gets his own posts, not the first man's
       await mockAuthWithSession(makeTestSession(stranger.id, stranger.email));
       const theirs = await createClient().me.breakdown({ year: YEAR });
       expect(theirs.breakdown.user.id).toBe(stranger.id);
@@ -525,6 +752,30 @@ describe("me.breakdown", () => {
       ]);
     });
 
+    it("tells an ended year through its last day as the whole year", async () => {
+      const result = await createClient().me.breakdown({
+        year: YEAR,
+        through: "2024-12-31",
+      });
+
+      expect(result.breakdown).toMatchObject({
+        complete: true,
+        throughDate: "2024-12-31",
+        totals: { posts: 5 },
+      });
+    });
+
+    it("reads the year from a query string, and only a whole year", async () => {
+      // A REST request carries the year as text
+      expect(breakdownInputSchema.parse({ year: "2024" })).toEqual({
+        year: 2024,
+      });
+      expect(() => breakdownInputSchema.parse({ year: "" })).toThrow();
+      await expect(
+        createClient().me.breakdown({ year: 2024.5 }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
     it("refuses an as-of date outside the year, or one that is no date", async () => {
       for (const through of ["2023-12-31", "2024-02-30", "2024-13-01"]) {
         await expect(
@@ -545,17 +796,31 @@ describe("me.breakdown", () => {
       expect(breakdownAsOf(2024, "2024-03-01", now).toISOString()).toBe(
         "2024-03-01T00:00:00.000Z",
       );
+      // The last day of a year that has ended is the whole year
+      const later = new Date("2025-03-01T12:00:00Z");
+      expect(breakdownAsOf(2024, "2024-12-31", later)).toBe(later);
+      expect(breakdownAsOf(2024, "2024-12-30", later).toISOString()).toBe(
+        "2024-12-30T00:00:00.000Z",
+      );
     });
 
     it("tells the current year while it is still running", async () => {
-      const thisYear = new Date().getUTCFullYear();
-      const result = await createClient().me.breakdown({ year: thisYear });
+      // Only the date is frozen, so the database's own timers keep working
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2024-06-15T12:00:00Z"),
+      });
+      try {
+        const result = await createClient().me.breakdown({ year: 2024 });
 
-      expect(result.breakdown.year).toBe(thisYear);
-      expect(result.breakdown.complete).toBe(false);
-      expect(result.breakdown.throughDate).toBe(
-        new Date().toISOString().slice(0, 10),
-      );
+        expect(result.breakdown).toMatchObject({
+          year: 2024,
+          complete: false,
+          throughDate: "2024-06-15",
+        });
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 });

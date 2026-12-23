@@ -43,16 +43,19 @@ const DataProvidedClusteredMarkers = ({ geojson }: MarkersProps) => {
   // const [width] = useWindowSize();
 
   const map = useMap();
-  const zoom = mapStore.use.zoom();
-  const { clusters, getLeaves } = useSupercluster(geojson, superclusterOptions);
+  const { clusters, getLeaves, zoom } = useSupercluster(
+    geojson,
+    superclusterOptions,
+  );
   const { filteredLocationMarkers } = useFilteredMapResults();
   const selectedLocationId = selectedItemStore.use.locationId();
   const panelLocationId = selectedItemStore.use.panelLocationId();
   const { isTouchDevice } = useTouchDevice();
 
-  // Pins whose day label fits without covering another label. The rest stay
-  // plain pins until the map is zoomed in far enough.
+  // The selected label takes priority. Other labels avoid placed labels
+  // and leave room for plain pins at distinct pixels.
   const labeledPins = useMemo(() => {
+    if (zoom == null) return new Set<number>();
     return labeledPinIds({
       clusters,
       modifiedLocationMarkers,

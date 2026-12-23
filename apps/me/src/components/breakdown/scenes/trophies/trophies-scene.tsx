@@ -9,6 +9,7 @@ import { celebrate } from "./confetti";
 import { TrophyIcon } from "./icons";
 import type { TrophyTier } from "@/lib/breakdown/trophies";
 import { buildTrophies } from "@/lib/breakdown/trophies";
+import { yearAhead } from "@/lib/breakdown/view";
 import { LAND, layCase } from "./trophies";
 import "./trophies.css";
 
@@ -66,7 +67,7 @@ export function TrophiesScene({ data }: SceneProps) {
   const { cleanup, later } = useSceneTimers();
   // His year doesn't change while the scene is up: lay the case out once
   const [shelf] = useState(() =>
-    layCase(buildTrophies(data), data.year, data.complete),
+    layCase(buildTrophies(data), data.year, data.complete, yearAhead(data)),
   );
   /** The medal whose caption is up, or -1 before the first. */
   const [active, setActive] = useState(-1);

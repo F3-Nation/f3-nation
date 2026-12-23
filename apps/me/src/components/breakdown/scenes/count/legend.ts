@@ -53,8 +53,12 @@ export function fitLegend(list: HTMLElement, aos: number): number {
       more.textContent = `+${left} more`;
     }
     // the last name standing may be cut short; the rest never are
-    list.classList.toggle("bb-count-legend--alone", count === 1 && left <= 0);
-    if (count <= 1 || list.scrollWidth <= list.clientWidth + 1) return count;
+    list.classList.remove("bb-count-legend--alone");
+    const over = list.scrollWidth > list.clientWidth + 1;
+    if (count <= 1 || !over) {
+      list.classList.toggle("bb-count-legend--alone", over);
+      return count;
+    }
     count--;
   }
 }

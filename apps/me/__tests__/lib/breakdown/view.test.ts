@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { AO_COLORS, buildBreakdownView, dayOfYear } from "@/lib/breakdown/view";
+import {
+  AO_COLORS,
+  buildBreakdownView,
+  dayOfYear,
+  yearAhead,
+} from "@/lib/breakdown/view";
 import { viewFixture, yearFixture } from "./year-fixture";
 
 describe("dayOfYear", () => {
@@ -286,6 +291,92 @@ describe("buildBreakdownView", () => {
     expect(view.totals.hours).toBe(Math.round(breakdown.totals.minutes / 60));
     expect(view.q.led[0]!.title).toMatch(/^Beatdown \d+$/);
     expect(view.posts.find((post) => !post.wasQ)!.title).toBeNull();
+  });
+
+  it("routes the AOs by first visit, not by rank", () => {
+    const year = yearFixture();
+    // Quarry, his lowest-ranked AO, becomes the first one he got to
+    year.posts = [
+      { ...year.posts[0]!, date: "2025-01-01", orgId: 4 },
+      ...year.posts,
+    ];
+
+    expect(buildBreakdownView(year).map.route.map((stop) => stop.name)).toEqual(
+      ["Quarry", "The Depot", "Ironworks", "Summit"],
+    );
+  });
+
+  it("counts a day with two posts, in the first one's AO", () => {
+    const year = yearFixture();
+    const first = year.posts[0]!;
+    year.posts = [first, { ...first, orgId: 2 }, ...year.posts.slice(1)];
+    const view = buildBreakdownView(year);
+
+    expect(view.totals.doubleDays).toBe(1);
+    expect(view.days[1]).toMatchObject({ posts: 2, aoKey: "org-1" });
+  });
+
+  it.each([null, "", "   "])(
+    "calls a man whose own F3 name is %j A PAX",
+    (f3Name) => {
+      expect(buildBreakdownView(yearFixture({ f3Name })).pax.displayName).toBe(
+        "A PAX",
+      );
+    },
+  );
+
+  it("trims the name he does have", () => {
+    expect(
+      buildBreakdownView(yearFixture({ f3Name: " Sandbag " })).pax.displayName,
+    ).toBe("Sandbag");
+  });
+
+  it("holds a year still going against zero when last year had nothing by that day", () => {
+    const going = yearFixture({ year: 2026, throughDate: "2026-03-10" });
+    // he first posted last October: the read is good, the count is none
+    const last = yearFixture({ year: 2025, throughDate: "2025-03-10" });
+    last.totals.posts = 0;
+    last.postDates = [];
+
+    const versus = buildBreakdownView(going, last).versus;
+
+    expect(versus).toMatchObject({ previousYear: 2025, throughSameDay: true });
+    expect(versus!.rows[0]).toMatchObject({
+      key: "posts",
+      current: going.totals.posts,
+      previous: 0,
+    });
+    expect(versus!.rows[3]).toMatchObject({ key: "activeWeeks", previous: 0 });
+  });
+
+  it("reads last year through the same day only while this year is going", () => {
+    const going = yearFixture({ year: 2026, throughDate: "2026-06-30" });
+    const over = yearFixture({ year: 2026 });
+    const lastToDate = yearFixture({ year: 2025, throughDate: "2025-06-30" });
+
+    // whatever last year's read says of itself, it is this year that decides
+    expect(
+      buildBreakdownView(going, { ...lastToDate, complete: true }).versus!
+        .throughSameDay,
+    ).toBe(true);
+    expect(
+      buildBreakdownView(over, { ...lastToDate, complete: false }).versus!
+        .throughSameDay,
+    ).toBe(false);
+  });
+
+  it("knows what year it is today, and never one before the year shown", () => {
+    const old = yearFixture({ year: 2023 });
+    const going = yearFixture({ year: 2026, throughDate: "2026-06-30" });
+
+    expect(buildBreakdownView(old, null, 2026).currentYear).toBe(2026);
+    expect(yearAhead(buildBreakdownView(old, null, 2026))).toBe(2026);
+    expect(yearAhead(buildBreakdownView(old, null, 2024))).toBe(2024);
+    expect(yearAhead(buildBreakdownView(going, null, 2026))).toBe(2027);
+    // left out, it is the soonest it can be
+    expect(buildBreakdownView(old).currentYear).toBe(2024);
+    expect(buildBreakdownView(going).currentYear).toBe(2026);
+    expect(buildBreakdownView(old, null, 2020).currentYear).toBe(2023);
   });
 
   it("has no comparison without last year", () => {

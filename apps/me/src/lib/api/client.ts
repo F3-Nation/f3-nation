@@ -176,6 +176,24 @@ export function isNotFoundApiError(err: unknown): boolean {
 }
 
 /**
+ * A 404 the procedure itself answered with (the caller is not a user the API
+ * knows), and not a 404 for a route this API does not have, as when the API
+ * deployed is older than this app. The client builds that second kind from
+ * the bare response, which it keeps in `data`.
+ */
+export function isProcedureNotFoundError(err: unknown): boolean {
+  if (!isNotFoundApiError(err)) return false;
+  if (!(err instanceof ORPCError)) return true;
+  const data: unknown = err.data;
+  return !(
+    typeof data === "object" &&
+    data !== null &&
+    "status" in data &&
+    "headers" in data
+  );
+}
+
+/**
  * Get the authenticated user's full profile (user fields + roles + positions).
  */
 export async function getMyProfile() {

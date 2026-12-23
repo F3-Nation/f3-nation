@@ -10,7 +10,10 @@ vi.mock("next/font/google", () => ({
   Barlow_Condensed: () => ({ variable: "font-bb-display" }),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("BreakdownInvite", () => {
   it("shows the title page for the year and the way to sign in", () => {
@@ -31,6 +34,20 @@ describe("BreakdownInvite", () => {
     expect(
       screen.getByRole("link", { name: "Sign in" }).getAttribute("href"),
     ).toBe("/api/auth/login?returnTo=%2F2019");
+  });
+
+  it("sizes the title page from its stage, as the story does", () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      width: 320,
+      height: 560,
+    } as DOMRect);
+    render(<BreakdownInvite year={2026} />);
+
+    const stage = screen.getByRole("region", {
+      name: "2026 Beatdown Breakdown",
+    });
+    expect(stage.style.getPropertyValue("--bb-u")).toBe("3.2px");
+    expect(stage.style.getPropertyValue("--bb-v")).toBe("5.6px");
   });
 
   it("names no one and offers no way into a story", () => {
