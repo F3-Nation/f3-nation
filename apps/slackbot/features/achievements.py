@@ -274,12 +274,18 @@ def deactivate_achievement(achievement_id: int) -> dict:
 
 def award_achievement(achievement_id: int, org_id: int, user_ids: List[int], earned_on: str) -> dict:
     """Awards the achievement to F3 users through the API as the bot, for the period containing ``earned_on``
-    (YYYY-MM-DD), and returns what the API sent: who was newly awarded and who already held it."""
-    return get_f3_api_client().post(
+    (YYYY-MM-DD), and returns what the API sent: who was newly awarded and who already held it. A reply
+    without both lists raises ``F3ApiError`` with status 0, like a lost one: the awards may be saved."""
+    result = get_f3_api_client().post(
         f"{ACHIEVEMENT_PATH}/id/{achievement_id}/award",
         json={"orgId": org_id, "userIds": user_ids, "earnedOn": earned_on},
         timeout_seconds=AWARD_TIMEOUT_SECONDS,
     )
+    if not isinstance(result, dict) or not all(
+        isinstance(result.get(key), list) for key in ("awardedUserIds", "alreadyAwardedUserIds")
+    ):
+        raise F3ApiError(0, "Unexpected response from achievement award")
+    return result
 
 
 def _api_fields(
@@ -1240,7 +1246,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
             achievement_id, region_record.org_id, [pax.user_id for pax in achievement_slack_user_list], earned_on
         )
     except F3ApiError as error:
-        # A lost response (status 0) or a server error can come after the awards were saved.
+        # A lost or unreadable response (status 0) or a server error can come after the awards were saved.
         if error.status_code == 0 or error.status_code >= 500:
             log_error_event(
                 logger,

@@ -510,6 +510,10 @@ def test_deactivate_achievement_deletes_by_id(monkeypatch):
     api.delete.assert_called_once_with("/v1/achievement/id/5")
 
 
+# The fixture below replaces award_achievement; this is the real one.
+AWARD_ACHIEVEMENT = achievements.award_achievement
+
+
 @pytest.fixture
 def award_bot(monkeypatch):
     """Drives the real tag handler with a raw payload; the API call and the reads are patched."""
@@ -711,3 +715,18 @@ def test_award_achievement_posts_to_the_award_endpoint_as_the_bot(monkeypatch):
         json={"orgId": REGION_ID, "userIds": [101], "earnedOn": "2026-04-15"},
         timeout_seconds=20.0,
     )
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [None, "", "<html>", [], {}, {"awardedUserIds": [101]}, {"awardedUserIds": None, "alreadyAwardedUserIds": []}],
+)
+def test_an_unreadable_award_reply_is_an_unknown_outcome(award_bot, monkeypatch, reply):
+    api = MagicMock()
+    api.post.return_value = reply
+    monkeypatch.setattr(achievements, "get_f3_api_client", lambda: api)
+    award_bot.award.side_effect = AWARD_ACHIEVEMENT
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    assert "slackbot.achievement.award_unconfirmed" in award_bot.logger.log.call_args.args[2]
