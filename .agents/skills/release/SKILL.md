@@ -211,7 +211,7 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
    [`commands.md`](commands.md):
    - `{{ACCESS_CHECK_BLOCK}}`: [The access check](commands.md#the-access-check).
    - `{{SECRETS_AND_VARIABLES_CHECK}}`: [Secrets and variables the deploys read](commands.md#secrets-and-variables-the-deploys-read),
-     one block per released app's environment.
+     one block per released app's environment, plus one for `tofu-plan` when a released app is deployed by its stacks.
    - `{{QUIET_WINDOW_BLOCK}}`: [Migrating under live traffic](commands.md#migrating-under-live-traffic).
    - `{{STACK_DIR}}`, `{{STACK_STATE_PREFIX}}` and `{{STACK_KEY}}`: the
      app's Production stack directory (`apps/<app>/infra/production`), the
