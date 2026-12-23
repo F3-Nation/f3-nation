@@ -82,6 +82,12 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
+own key. The bot checks that the member is a region admin or Site Q. The API
+checks editor access on the stored host and rejects an inactive workout or a
+host or region mismatch. Send the closure state and optional reason, not the
+schedule or a copy of metadata: unrelated edits must survive the save.
+
 ### Recurring workout end dates
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API

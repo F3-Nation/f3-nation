@@ -192,10 +192,9 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
      issue. Interactive: run both checks while drafting, and say in the
      summary what either found.
 
-   Production's own plan runs only after its deploy is approved, so before
-   approving a stacks-deployed app the Release lead reads the change list
-   the same release's Staging deploy applied, from the stack built from the
-   same modules.
+   Before approving a stacks-deployed app, the Release lead reads the change
+   list its run's `plan-prod` job published from Production's own plan; the
+   deploy applies only that list.
 
    A step that runs a script over production data follows
    [Long-running scripts](commands.md#long-running-scripts).
@@ -215,16 +214,15 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
    [`commands.md`](commands.md):
    - `{{ACCESS_CHECK_BLOCK}}`: [The access check](commands.md#the-access-check).
    - `{{SECRETS_AND_VARIABLES_CHECK}}`: [Secrets and variables the deploys read](commands.md#secrets-and-variables-the-deploys-read),
-     one block per released app's environment.
+     one block per released app's environment, plus one for `tofu-plan` when a released app is deployed by its stacks.
    - `{{QUIET_WINDOW_BLOCK}}`: [Migrating under live traffic](commands.md#migrating-under-live-traffic).
    - `{{STACK_DIR}}`, `{{STACK_STATE_PREFIX}}` and `{{STACK_KEY}}`: the
      app's Production stack directory (`apps/<app>/infra/production`), the
      `prefix` in that stack's `versions.tf` `backend "gcs"` block
      (`apps/<app>/production`), and its `key` in the `drift` job of
-     `.github/workflows/infra.yml` (`<app>_production`).
-     `{{STAGING_STACK_DIR}}` is the app's Staging stack directory
-     (`apps/<app>/infra/staging`); delete its bullet for an app not deployed
-     by its stacks.
+     `.github/workflows/infra.yml` (`<app>_production`). Delete the
+     "Before approving" and "If the deploy stops" bullets for an app not
+     deployed by its stacks.
    - `{{BACKUP_BLOCK}}`: the row backup in
      [Database blocks](commands.md#database-blocks), plus a "Later" item
      that deletes the file. `{{QUIET_WINDOW_BLOCK}}` repeats it in full where

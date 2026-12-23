@@ -355,8 +355,8 @@ as `secrets.NAME` and variables as `vars.NAME`. Leave out:
 
 - `GITHUB_TOKEN`, which GitHub gives every run;
 - a name read with a fallback (`${{ vars.NAME || 'false' }}`);
-- a name only a step the app doesn't run reads (`TOFU_APPLY_SA` is read only
-  when the workflow passes `infra_stack`);
+- a name only a step the app doesn't run reads (`TOFU_APPLY_SA` and
+  `TOFU_PLAN_SA` are read only when the workflow passes `infra_stack`);
 - the names a reusable workflow declares under `on.workflow_call.secrets`:
   check the caller's `secrets.NAME` that feeds each one instead.
 

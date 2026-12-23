@@ -226,7 +226,7 @@ def test_joined_means_a_slack_user_in_this_workspace(monkeypatch):
 
 
 def test_a_failing_region_does_not_stop_the_next_one(monkeypatch):
-    broken = SimpleNamespace(team_id="T0", settings={"team_id": "T0", "not_a_setting": 1})
+    broken = SimpleNamespace(team_id="T0", settings={"not_a_team_id": "T0"})
 
     dm = run(monkeypatch, [fng_created_days_ago(3)], spaces=[broken, space()])
 

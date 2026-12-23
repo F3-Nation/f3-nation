@@ -77,7 +77,7 @@ jobs:
       github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The tofu-plan environment deploys only from main, and the tofu-plan
+    # This job runs only from main (see its condition), and the tofu-plan
     # account trusts only this environment's jobs.
     environment: tofu-plan
     permissions:
