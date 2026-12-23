@@ -2,8 +2,10 @@
  * Beatdown Breakdown: one man's year, worked out from his attendance.
  *
  * This file is the arithmetic only. It takes rows already read from the
- * database and has no I/O, so every rule in
- * docs/specs/me-beatdown-breakdown.md can be tested without one.
+ * database and has no I/O, so the counting rules in
+ * docs/specs/me-beatdown-breakdown.md are tested without one. What the reads
+ * themselves leave out (planned, cancelled, excluded and private workouts)
+ * is in ../router/me/breakdown.ts and tested against the database.
  */
 
 /** A workout he attended, as actual (not planned) attendance. */
