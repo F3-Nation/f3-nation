@@ -295,7 +295,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 ### Step 4: Test
 
-<!-- scripts/check-filed-plans.sh finds the link by "Staging test plan, #<n>"; change both together. Delete this item when no test plan was drafted (SKILL.md step 7). -->
+<!-- scripts/check-filed-plans.sh finds the link by "Staging test plan, #<n>"; change both together. Delete this item when no test plan was drafted. -->
 
 - [ ] **Work through the Staging test plan, #{{TEST_PLAN_ISSUE}},** with any volunteers who claimed sections there. Owner: Release lead
   - **Watch:** keep the app error logs streaming. Post any new error not on the [known-noise list](#known-noise-ignore-these) in `#monorepo` with the time and what you were doing. {{ANYTHING_ELSE_TO_WATCH}}
