@@ -220,6 +220,8 @@ describe("Personal operations authentication", () => {
       client.me.deleteRole({ roleId, orgId }),
     deletePosition: (client: ReturnType<typeof clientFor>) =>
       client.me.deletePosition({ positionId, orgId }),
+    breakdown: (client: ReturnType<typeof clientFor>) =>
+      client.me.breakdown({ year: 2024 }),
   };
 
   it("resolves a key with a role from the database but denies personal access", async () => {
