@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.6](https://github.com/F3-Nation/f3-nation/compare/pkg-ui@0.3.5...pkg-ui@0.3.6) (2026-12-23)
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+
 ## [0.3.5](https://github.com/F3-Nation/f3-nation/compare/pkg-ui@0.3.4...pkg-ui@0.3.5) (2026-12-21)
 
 
