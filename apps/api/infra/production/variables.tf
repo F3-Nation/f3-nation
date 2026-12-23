@@ -9,7 +9,7 @@ variable "release" {
 }
 
 variable "placeholder_image" {
-  description = "Only for this environment's first apply, before its repository holds a release image; see the module's variable."
+  description = "Set for this environment's first apply, before its repository holds a release image, and by every release's pre-approval plan (release-apply.sh --plan-only), so keep it declared; see the module's variable."
   type        = string
   default     = null
 }

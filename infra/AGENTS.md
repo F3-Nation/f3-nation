@@ -45,7 +45,10 @@ These rules apply to files under `infra/` and to each app's stacks under
   `placeholder_image` set while its repository holds no release image yet
   and `release` set to the app's newest tag, then adds its secrets' values
   before its first release. The drift run reports the stack as an error
-  until that release's apply records a tag that has the stack.
+  until that release's apply records a tag that has the stack. For an app
+  that sets `cloudsql_instances`, add each environment's runtime account to
+  `cloudsql_clients` in `bootstrap/main.tf`; an owner applies that after the
+  account exists and before the service first runs as it.
 - When an app stack stops mounting a secret (`env_secrets`), add it to the
   stack's `retained_secrets` in the same change, so earlier revisions that
   mount it can still start. Remove it from that list only with the secret

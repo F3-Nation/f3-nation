@@ -145,7 +145,7 @@ variable "artifact_readers" {
 }
 
 variable "cloudsql_instances" {
-  description = "Cloud SQL connection names (project:region:instance) the service connects to through its /cloudsql socket. Granting the runtime account roles/cloudsql.client on each instance's project is up to whoever owns that project."
+  description = "Cloud SQL connection names (project:region:instance) the service connects to through its /cloudsql socket. The runtime account also needs roles/cloudsql.client on the instance's project, which this module doesn't grant: for f3data, add the account to cloudsql_clients in infra/bootstrap/main.tf."
   type        = set(string)
   default     = []
 }

@@ -21,9 +21,11 @@ resources its stack declares. Any other project is not yet managed by tofu.
 | `f3-api-app`         | [`apps/api/infra/production/`](../apps/api/infra/production/) |
 
 `bootstrap/` also adds its own members to the policy of `f3data`, which holds
-the shared Cloud SQL instances: `roles/cloudsql.client` for each app runtime
-account that connects to them, limited to its own environment's instance, and read access for `tofu-plan`. The rest of
-`f3data` is not managed here.
+the shared Cloud SQL instances: `roles/cloudsql.client` for the runtime
+account of each app stack that connects to one, limited to its own
+environment's instance, and `roles/iam.securityReviewer` for `tofu-plan`, so
+drift runs can read those grants. The rest of `f3data`, including the access
+of services that no stack manages, is not managed here.
 
 ## Layout
 
