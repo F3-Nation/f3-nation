@@ -34,9 +34,8 @@ has two distinct Slack accounts there.
   within a scheduled run.
 - As a release owner, I can reconcile unambiguous duplicate account records
   without discarding user links or integration data.
-- As a member who changes Slack email, my later Slack attendance is recorded
-  against the F3 user that email already identifies. The Slackbot does
-  not change an F3 user email.
+- As a member whose new Slack email belongs to another F3 user, my later Slack
+  attendance is recorded for that user.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
@@ -48,10 +47,8 @@ has two distinct Slack accounts there.
   and return the same committed Slack identity and F3 user. Different pairs
   with the same case-insensitive email also resolve one F3 user.
 - **AC-3** — GIVEN an existing linked pair WHEN creation repeats with changed or
-  missing profile data THEN its integration fields are preserved, without
-  creating another F3 user first. Creation itself does not change the
-  established F3 user link. A production hourly Slack user sync may change that
-  link only as AC-15 describes.
+  missing profile data THEN its established F3-user link and integration fields
+  are preserved, without creating another F3 user first.
 - **AC-4** — GIVEN an unlinked identity WHEN it is resolved THEN linkage and any
   new identity/user creation commit together while existing integration data is
   retained. In production, a profile email or stored non-bot member email is
@@ -59,8 +56,8 @@ has two distinct Slack accounts there.
   placeholders are not matching evidence. Without an email, the workspace
   identity remains unlinked, preserves its display profile, and creates no F3
   user. A later email can link that same identity. Established links remain
-  unchanged except for the production hourly Slack user email reconcile in
-  AC-15. Nonproduction resolution preserves synthetic profile handling.
+  unchanged except as AC-15 describes. Nonproduction resolution preserves
+  synthetic profile handling.
 - **AC-5** — GIVEN caller workspace context WHEN a Slack payload omits its team
   THEN that context supplies the workspace; explicit context takes precedence.
   If neither source supplies a workspace, creation fails before database work.
@@ -120,24 +117,24 @@ has two distinct Slack accounts there.
   an F3 account link. Import and sync
   preserve unlinked identities without inventing placeholder F3 users.
 
-- **AC-15** — GIVEN a production hourly Slack user sync and an existing linked
-  pair WHEN the member's current Slack email is a usable address and differs
-  from the stored Slack email THEN: if another F3 user already has that email,
-  the Slack identity is relinked to that F3 user, the stored Slack email is
-  updated, and historical attendance stays on the previous F3 user; if no
-  other F3 user has that email, the established link and every F3 user
-  email stay unchanged. If the current F3 user already has that email, the
-  stored Slack email is updated and the link stays the same. The sync does
-  not create an F3 user and does not change an F3 user email. A missing or
-  placeholder Slack email changes neither the link nor the stored Slack email.
-  The sync compares the current Slack email even when the stored Slack update
-  timestamp is already current. Nonproduction sync does not use Slack emails.
-- **AC-16** — GIVEN a production Slack user sync WHEN a live Slackbot instance
-  handles the hourly completion callback THEN that instance reloads its
-  Slack user cache so later interactions on that instance use the stored
-  F3 user link. Other running instances keep their previous cache until they
-  restart. GIVEN an in-process admin Slack user refresh WHEN it finishes THEN
-  that instance reloads its Slack user cache.
+- **AC-15** — GIVEN a linked identity, even one whose stored Slack update
+  timestamp is already current, WHEN a production Slack user sync finds a usable
+  Slack email that differs from the stored one THEN, without creating an F3 user
+  or changing an F3 user's email, it acts on who has that email:
+  - Another F3 user: the identity is relinked to them and the stored Slack email
+    is updated. Past attendance does not move.
+  - The linked F3 user: only the stored Slack email is updated.
+  - No F3 user: the link and the stored Slack email stay as they are.
+  - If another sync changed the link or email first, its result is kept.
+- **AC-16** — GIVEN a running Slackbot instance WHEN it resolves a linked
+  identity it last read more than five minutes ago THEN it re-reads that row
+  first, so a relink reaches every instance without a restart. Cached workspace
+  settings reload at the same age. If a read fails, the cached data is used for
+  another five minutes. No public route forces a reload.
+- **AC-17** — GIVEN an open User Settings form WHEN it is submitted and the Slack
+  account no longer resolves to the F3 user the form was filled from, or the form
+  does not record that user, THEN nothing is saved and the member is asked to
+  reopen it.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -157,11 +154,11 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
 - Removing nonduplicate system-account rows.
 - Changing profile privacy, API contracts or authorization policies.
 - Exactly-once delivery across scheduled job executions or network retries.
-- Preventing a later hourly relink after identity creation matches a changed
-  Slack email to a newly created F3 user. A member who changes Slack email
-  and later joins another workspace, or signs up with that email, can receive
-  a new F3 user; the next sync then moves the original workspace identity
-  onto that F3 user.
+- Keeping the original link when a changed Slack email later gets its own F3
+  user, such as by joining another workspace with it. The next sync relinks the
+  original identity to that user.
+- Checking the age of cached identities when showing names, avatars or the
+  positions form.
 
 ## 7. Critical-path test cases
 
@@ -174,11 +171,10 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
 - Real query execution and stubbed delivery for duplicate and distinct account
   matches, with deterministic ordering and preserved event-type behavior.
 - Existing nonproduction privacy regressions and repeated import behavior.
-- Production hourly sync relink when the new Slack email belongs to another
-  F3 user, including a linked row whose Slack update timestamp is already
-  current. A new email with no matching F3 user leaves the link unchanged.
-  A new email that already belongs to the current F3 user updates the stored
-  Slack email only.
+- Each AC-15 outcome, including a row whose Slack update timestamp is already
+  current, and overlapping syncs.
+- A cached link before and after it is old enough to re-read, a failed re-read,
+  and a User Settings form submitted before and after a relink.
 
 ## 8. Observability
 
@@ -190,6 +186,8 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   logging locally. Each completed workspace-region sync pass emits a summary
   counting identities created or linked and Slack accounts relinked after an
   email change; Slack API failures emit the sync failure event.
+- A failed cache re-read logs `slack.cache.refresh_failed`, and a refused
+  out-of-date User Settings form logs a warning. Neither includes identifiers.
 - Identity changes do not add profile data, credentials or personal identifiers
   to logs or public review artifacts.
 - Existing delivery eligibility and error handling remain observable through
