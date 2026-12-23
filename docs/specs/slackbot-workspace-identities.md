@@ -136,11 +136,12 @@ has two distinct Slack accounts there.
   account no longer resolves to the F3 user the form was filled from, or the form
   does not record that user, THEN nothing is saved and the member is asked to
   reopen it.
-- **AC-18** — GIVEN the SLT Members form WHEN it is opened or saved THEN it uses
-  the stored Slack links, not cached ones, and a save keeps every position holder
-  who has no linked Slack account in the workspace. If a holder it opened with was
-  relinked, or the holders changed, nothing is saved and the admin is asked to
-  reopen it.
+- **AC-18** — GIVEN the SLT Members or Edit Region form WHEN it is opened or saved
+  THEN it uses the stored Slack links, not cached ones, and a save keeps every
+  position holder or region admin who has no linked Slack account in the
+  workspace. If anyone it showed was relinked, if the people it would show have
+  changed, or if it does not record who it showed, nothing is saved and the user
+  is asked to reopen it.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -180,8 +181,9 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   current, and overlapping syncs.
 - A cached link before and after it is old enough to re-read, a failed re-read,
   and a User Settings form submitted before and after a relink.
-- The SLT Members form with an outdated cached link, with a holder it cannot
-  show, and submitted after a relink or a change of holders.
+- The SLT Members and Edit Region forms with an outdated cached link, with a
+  person they cannot show, and submitted after a relink or a change of holders or
+  admins, including a relink to someone the form also shows.
 
 ## 8. Observability
 
@@ -194,8 +196,8 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   counting identities created or linked and Slack accounts relinked after an
   email change; Slack API failures emit the sync failure event.
 - A failed cache re-read logs `slack.cache.refresh_failed`, and a refused
-  out-of-date User Settings or SLT Members form logs a warning. None includes
-  identifiers.
+  out-of-date User Settings, SLT Members or Edit Region form logs a warning. None
+  includes identifiers.
 - Identity changes do not add profile data, credentials or personal identifiers
   to logs or public review artifacts.
 - Existing delivery eligibility and error handling remain observable through
