@@ -30,3 +30,9 @@ variable "buckets" {
   type        = set(string)
   default     = []
 }
+
+variable "log_metrics" {
+  description = "Names of every user-defined log-based metric the project may hold. The plan warns while the project has any other. Checked while logging.googleapis.com is enabled."
+  type        = set(string)
+  default     = []
+}
