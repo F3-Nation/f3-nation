@@ -295,15 +295,14 @@ A run without an issue number follows these steps over the issues
    issues with `gh issue edit --remove-label`. A `keep` row changes no label.
    Write each approved `cvg` choice as [Convergence label](#convergence-label)
    describes, including on rows left out of `apply`.
-5. Then confirm. For field rows, re-run `untriaged` with step 1's field filter
+5. Then confirm. For field rows, re-run `untriaged` with the same field filter
    and drop the process-tracking issues again. Only two groups should remain,
    listed separately: issues the user held back, and issues whose App stayed
    empty because `options` had no entry for their app. For labels, run
-   `bash $S get` on the issues whose label step 4 added or removed and check
-   that each one's `labels` includes the label (or no longer does, for a
-   removal), and that no issue has both Convergence labels. List the label
-   changes step 4 skipped separately, each with its reason; a skip is not a
-   failed write.
+   `bash $S get` on each issue whose label you added or removed. Check that
+   `labels` contains each added label and none of the removed ones, and that no
+   issue has both Convergence labels. List skipped label changes separately,
+   each with its reason; a skip is not a failed write.
 
 ### Re-prioritizing the backlog
 
@@ -331,5 +330,5 @@ that already have one. Change nothing but Priority.
    changed. Report how many issues changed and how many now sit at each
    Priority.
 6. Show the user only the exceptions: the current Priority, what the rule would
-   make it, your pick and why. Write those once the user answers, then repeat
-   the check in step 5 for them.
+   make it, your pick and why. Write those once the user answers, then
+   compare them with `before.jsonl` and the intended values too.
