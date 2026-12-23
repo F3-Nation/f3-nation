@@ -45,6 +45,10 @@ module "project" {
 
   project_id = local.project_id
   services   = local.services
+  # People apply this stack through roles/admin on the organization, granted
+  # to gcp.owners@f3nation.com. It covers this project and the state bucket,
+  # the bucket's objects and IAM policy included, so neither policy here
+  # names a person.
   iam_bindings = {
     # Drift runs read every stack, this one included.
     "roles/viewer"               = [google_service_account.tofu_plan.member]
