@@ -264,7 +264,8 @@ deploy behind reviewed code and a second person:
   only from its app's release tags (`api@*` for `api-production`) or `main`,
   where `workflow_dispatch` re-deploys run. Admins can't bypass it, and a
   required reviewer can't approve a deploy they started, so give each one at
-  least two reviewers.
+  least two people who can approve: two reviewers, or a reviewer team with at
+  least two members.
 
 The ruleset and environment settings live in GitHub.
 [`scripts/release-protections.sh`](../scripts/release-protections.sh) checks

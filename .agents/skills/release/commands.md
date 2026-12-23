@@ -55,7 +55,8 @@ stops the release before anything changes:
 - For a Production plan, the Release lead is a required reviewer of the
   production environment of each released app: `<app>-production`, or
   `github-pages` for Homepage:
-  `test "$(gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null')" = true && echo "<env> reviewer: true" || echo "<env> reviewer: false"`.
+  `approvers="$(set -eo pipefail; gh api repos/<owner>/<repo>/environments/<env> --jq '.protection_rules[].reviewers[]? | if .type == "Team" then "team:\(.reviewer.slug)" else .reviewer.login end' | while read -r r; do case "$r" in (team:*) gh api --paginate "orgs/<owner>/teams/${r#team:}/members" --jq '.[].login' || exit ;; (*) echo "$r" ;; esac; done | sort -u)" && { grep -qx '<login>' <<<"$approvers" && echo "<env> reviewer: true" || echo "<env> reviewer: false"; } || echo "<env> reviewer: false (lookup failed)"`.
+  A reviewer team counts through its members.
 - With a migration, the migration login's secret is readable
   (`gcloud secrets versions access latest --secret <MIGRATE_DATABASE_URL_…> --project f3data >/dev/null`).
 - With a stacks-deployed app in a Production plan, its state bucket is

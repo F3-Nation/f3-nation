@@ -42,6 +42,7 @@ const mockMe = {
   deletePosition: vi.fn(),
   deleteRole: vi.fn(),
   users: vi.fn(),
+  breakdown: vi.fn(),
 };
 
 vi.mock("@orpc/client", async (importOriginal) => ({
@@ -209,6 +210,28 @@ describe("API client (oRPC)", () => {
     expect(regions[0]?.name).toBe("Charlotte");
   });
 
+  it("getMyBreakdown asks me.breakdown() for the year and returns it", async () => {
+    const breakdown = { year: 2025, totals: { posts: 3 } };
+    mockMe.breakdown.mockResolvedValue({ breakdown });
+
+    const { getMyBreakdown } = await import("@/lib/api/client");
+    await expect(getMyBreakdown(2025)).resolves.toEqual(breakdown);
+
+    expect(mockMe.breakdown).toHaveBeenCalledWith({ year: 2025 });
+  });
+
+  it("getMyBreakdown passes on a date to tell the year through", async () => {
+    mockMe.breakdown.mockResolvedValue({ breakdown: { year: 2024 } });
+
+    const { getMyBreakdown } = await import("@/lib/api/client");
+    await getMyBreakdown(2024, "2024-06-15");
+
+    expect(mockMe.breakdown).toHaveBeenCalledWith({
+      year: 2024,
+      through: "2024-06-15",
+    });
+  });
+
   it("throws when the access token cookie is missing", async () => {
     mockCookieStore.get.mockReturnValue(undefined);
 
@@ -271,6 +294,30 @@ describe("API client (oRPC)", () => {
   it("isNotFoundApiError returns true for status-based 404 errors", async () => {
     const { isNotFoundApiError } = await import("@/lib/api/client");
     expect(isNotFoundApiError({ status: 404 })).toBe(true);
+  });
+
+  it("isProcedureNotFoundError is true for the procedure's own 404, not a 404 for the route", async () => {
+    const { ORPCError } = await import("@orpc/client");
+    const { isProcedureNotFoundError } = await import("@/lib/api/client");
+
+    expect(
+      isProcedureNotFoundError(
+        new ORPCError("NOT_FOUND", { status: 404, message: "User not found" }),
+      ),
+    ).toBe(true);
+    expect(isProcedureNotFoundError({ code: "NOT_FOUND" })).toBe(true);
+    // a bare "Not found": the client keeps the response it could not decode
+    expect(
+      isProcedureNotFoundError(
+        new ORPCError("NOT_FOUND", {
+          status: 404,
+          data: { status: 404, headers: {} },
+        }),
+      ),
+    ).toBe(false);
+    expect(isProcedureNotFoundError({ code: "BAD_REQUEST", status: 400 })).toBe(
+      false,
+    );
   });
 
   it("isNotFoundApiError returns false for non-api-like errors", async () => {

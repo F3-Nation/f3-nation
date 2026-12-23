@@ -12,6 +12,12 @@ import { env } from "@/env";
 import { logDebug, logWarn } from "@/lib/logging";
 
 const PUBLIC_PATHS = ["/", "/api/auth/login", "/api/auth/callback", "/health"];
+/**
+ * A Breakdown address, `/<year>`. It is the one page behind sign-in that a
+ * visitor without a session is let through to: the page shows him an
+ * invitation to sign in, which is also what gives a shared link its preview.
+ */
+const BREAKDOWN_PATH_PATTERN = /^\/\d{4}\/?$/;
 const STATIC_ASSET_PATTERN =
   /\.(?:css|js|mjs|map|txt|xml|json|png|jpe?g|gif|webp|svg|ico|bmp|avif|woff2?|ttf|otf|eot|mp4|webm|mp3|wav|ogg|pdf)$/i;
 
@@ -149,6 +155,7 @@ export async function proxy(request: NextRequest) {
   }
 
   const redirectUrl = new URL("/", request.url);
+  redirectUrl.searchParams.set("redirect", pathname + search);
   const clearCookieOpts = {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -167,8 +174,11 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  redirectUrl.searchParams.set("redirect", pathname + search);
-  const response = NextResponse.redirect(redirectUrl);
+  // No session to be had. A Breakdown address answers for itself; every other
+  // page sends him to sign in.
+  const response = BREAKDOWN_PATH_PATTERN.test(pathname)
+    ? NextResponse.next()
+    : NextResponse.redirect(redirectUrl);
   response.cookies.set(ACCESS_TOKEN_COOKIE_NAME, "", {
     ...clearCookieOpts,
   });

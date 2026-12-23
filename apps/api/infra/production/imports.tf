@@ -78,3 +78,11 @@ locals {
     "TEST_DATABASE_URL",
   ])
 }
+
+# The counters scripts/monitoring/setup-prod-alerts.sh created before this
+# stack declared them.
+import {
+  for_each = toset(["app_error_count", "cloudrun_platform_failure_count", "error_pipeline_failure_count"])
+  to       = module.app.module.alert_metrics[0].google_logging_metric.this[each.value]
+  id       = "${local.project_id} ${each.value}"
+}

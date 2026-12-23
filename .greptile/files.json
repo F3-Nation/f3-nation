@@ -145,6 +145,19 @@
       "scope": ["packages/ui/**"]
     },
     {
+      "path": "docs/specs/me-beatdown-breakdown.md",
+      "description": "Feature spec: a signed-in man's own year in review from actual attendance; what counts as a post, self-only access and what is shown of other men.",
+      "scope": [
+        "packages/api/src/router/me/**",
+        "packages/api/src/lib/breakdown*"
+      ]
+    },
+    {
+      "path": "docs/specs/me-breakdown-page.md",
+      "description": "Feature spec: the F3 Me page at /<year> that tells a signed-in man the story of his year from me.breakdown; which scenes show, navigation, empty and outage states.",
+      "scope": ["apps/me/**"]
+    },
+    {
       "path": "docs/specs/admin-position-org-level.md",
       "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
       "scope": ["apps/admin/**", "packages/api/**"]

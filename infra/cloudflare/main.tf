@@ -19,6 +19,18 @@ locals {
       proxied = false
       comment = "For GCP\\F3 Me Staging\\Cloud Run"
     }
+    "api.f3nation.com" = {
+      type    = "CNAME"
+      content = "ghs.googlehosted.com"
+      proxied = false
+      comment = "Points to GCP\\API\\Cloud Run"
+    }
+    "staging.api.f3nation.com" = {
+      type    = "CNAME"
+      content = "ghs.googlehosted.com"
+      proxied = false
+      comment = "Points to GCP\\F3 API\\Cloud Run\\f3-nation-api-staging"
+    }
   }
 }
 

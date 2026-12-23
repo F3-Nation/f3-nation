@@ -222,7 +222,7 @@ desired_policies() {
 }
 
 check_environment() {
-  local env="$1" pattern="$2" env_json status=0 problems reviewers
+  local env="$1" pattern="$2" env_json status=0 problems
   env_json="$(get_environment "$env")" || status=$?
   if [[ "$status" -eq 3 ]]; then
     drift "${env}: environment does not exist"
@@ -246,9 +246,25 @@ check_environment() {
     done <<<"$problems"
   fi
 
-  reviewers="$(jq '[.protection_rules // [] | .[] | select(.type == "required_reviewers") | .reviewers[]?] | length' <<<"$env_json")"
-  if [[ "$reviewers" -eq 1 ]]; then
-    echo "WARN: ${env}: only one required reviewer, who can't approve a deploy they start themselves (a workflow_dispatch re-deploy); add a second"
+  # Count the people who can approve: user reviewers plus each reviewer
+  # team's members, once each.
+  local approvers team members
+  approvers="$(jq -r '.protection_rules // [] | .[] | select(.type == "required_reviewers")
+    | .reviewers[]? | select(.type == "User") | .reviewer.login' <<<"$env_json")"
+  for team in $(jq -r '.protection_rules // [] | .[] | select(.type == "required_reviewers")
+    | .reviewers[]? | select(.type == "Team") | .reviewer.slug' <<<"$env_json"); do
+    if ! members="$(gh api --paginate "orgs/${repo%%/*}/teams/${team}/members" --jq '.[].login')"; then
+      echo "ERROR: ${env}: couldn't read the members of reviewer team ${team}" >&2
+      exit 1
+    fi
+    approvers+=$'\n'"${members}"
+  done
+  local approver_count
+  approver_count="$(sort -u <<<"$approvers" | grep -c . || true)"
+  if [[ "$approver_count" -eq 0 && "$problems" != *"no required reviewers"* ]]; then
+    drift "${env}: its reviewer teams have no members, so nobody can approve a deploy"
+  elif [[ "$approver_count" -eq 1 ]]; then
+    echo "WARN: ${env}: only one person can approve, who can't approve a deploy they start themselves (a workflow_dispatch re-deploy); add a second"
   fi
 
   if [[ "$(jq -r '.deployment_branch_policy.custom_branch_policies // false' <<<"$env_json")" == "true" ]]; then
