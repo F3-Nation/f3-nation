@@ -79,7 +79,8 @@ has a region picker.
 - Calling the API on behalf of the admin who submits the mapping.
 - Confirming a successful mapping in Slack.
 - Resuming a mapping by itself when the bot stops between two calls. The form
-  shows which events moved, and submitting the mapping again finishes it.
+  shows how many of the channel's events each AO has, and submitting the
+  mapping again finishes it.
 - Ordering two mappings of the same channel submitted at the same time. When
   they need several calls each, the channel's events can end up split between
   the two AOs. The form shows the split, and submitting one of the mappings
