@@ -141,6 +141,11 @@ from the backup afterwards. The Slack app setup itself is in the
 
 ## Planned Co-Q edits
 
+An HC through `attendance.createPlanned` does not grant leadership. To set
+`co_q`, the caller must already be a planned Q or Co-Q on that event or
+have editor access to its org. A delegated leader can act only within the
+key's scope. Only an editor can turn another member's Q into a Co-Q.
+
 Preblast saves send explicit Co-Q additions and removals through
 `attendance.adjustCoQs`, relative to the Co-Q baseline stored in the modal's
 private metadata; a submission without a baseline uses

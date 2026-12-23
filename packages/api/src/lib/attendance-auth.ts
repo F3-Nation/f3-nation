@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 
-import { eq, schema } from "@acme/db";
+import { and, eq, inArray, schema } from "@acme/db";
 
 import { isOrgInDelegationScope } from "../acting-user";
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
@@ -92,4 +92,73 @@ export async function assertSelfOrEditorOnEventOrg({
   }
 
   return { orgId };
+}
+
+// Lock the caller's existing leadership before inserting: a new Co-Q cannot
+// authorize itself. Only editors may replace a different Q, so return the
+// leader's row id for the target check when authority comes from attendance.
+export async function assertCanAssignCoQ(
+  db: Pick<Context["db"], "select" | "execute">,
+  session: Context["session"],
+  {
+    eventInstanceId,
+    isPlanned,
+    userId,
+  }: { eventInstanceId: number; isPlanned: boolean; userId: number },
+) {
+  const [event] = await db
+    .select({ orgId: schema.eventInstances.orgId })
+    .from(schema.eventInstances)
+    .where(
+      and(
+        eq(schema.eventInstances.id, eventInstanceId),
+        eq(schema.eventInstances.isActive, true),
+      ),
+    )
+    .for("no key update");
+  if (!event)
+    throw new ORPCError("NOT_FOUND", { message: "Event instance not found" });
+  const { orgId } = event;
+  const { success } = await checkHasRoleOnOrg({
+    session,
+    orgId,
+    db,
+    roleName: "editor",
+  });
+  let leaderAttendanceId: number | undefined;
+
+  if (
+    !success &&
+    session &&
+    (!session.apiKey || (await isOrgInDelegationScope({ session, db }, orgId)))
+  ) {
+    const [leader] = await db
+      .select({ id: schema.attendance.id })
+      .from(schema.attendance)
+      .where(
+        and(
+          eq(schema.attendance.eventInstanceId, eventInstanceId),
+          eq(schema.attendance.isPlanned, isPlanned),
+          eq(schema.attendance.userId, Number(session.id)),
+          inArray(schema.attendance.attendanceType, ["q", "co_q"]),
+        ),
+      )
+      .for("no key update");
+    leaderAttendanceId = leader?.id;
+  }
+  if (!success && leaderAttendanceId === undefined)
+    throw new ORPCError("UNAUTHORIZED", {
+      message: "You are not authorized to assign a Co-Q",
+    });
+
+  const [target] = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(and(eq(schema.users.id, userId), eq(schema.users.status, "active")))
+    .for("share");
+  if (!target)
+    throw new ORPCError("NOT_FOUND", {
+      message: "The Co-Q is missing or inactive",
+    });
+  return leaderAttendanceId;
 }

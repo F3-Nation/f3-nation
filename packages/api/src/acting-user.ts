@@ -138,7 +138,7 @@ export const resolveDelegatedSession = async ({
  * the acting user's own attendance on an event.
  */
 export const isOrgInDelegationScope = async (
-  ctx: Context,
+  ctx: { session: Context["session"]; db: Pick<Context["db"], "execute"> },
   orgId: number,
 ): Promise<boolean> => {
   const delegation = ctx.session?.delegation;

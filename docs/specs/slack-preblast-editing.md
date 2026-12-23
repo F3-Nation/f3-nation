@@ -86,15 +86,23 @@ attendance while respecting Slack's presentation limits.
   roster is stale THEN planned attendance determines the action. Qs and
   Co-Qs stay on the roster. An editor opened before a repost refreshes the
   saved post rather than restoring controls on the previous message.
+- **AC-16** — GIVEN a request to set `co_q` through `createPlanned` or
+  `updateAttendanceTypes` WHEN the caller lacks editor access THEN only an
+  existing Q or Co-Q on that event's matching roster (planned or actual)
+  may assign the role. They cannot replace another Q. A delegated leader
+  must also be in scope. Permission failures return `UNAUTHORIZED`; a missing
+  or inactive event or assignee returns `NOT_FOUND` for an authorized caller.
+  Neither changes attendance. HC, Un-HC and taking an open Q remain self-service.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                                            | Allowed                                                              | Explicitly denied                                  |
-| ------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------- |
-| Adjust planned Co-Qs (`attendance.adjustCoQs`)    | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
-| Replace Q and Co-Qs (`attendance.assignQAndCoQs`) | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
+| Action                                                      | Allowed                                                              | Explicitly denied                                                                            |
+| ----------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Adjust planned Co-Qs (`attendance.adjustCoQs`)              | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs                                           |
+| Replace Q and Co-Qs (`attendance.assignQAndCoQs`)           | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs                                           |
+| Set one Co-Q via `createPlanned` or `updateAttendanceTypes` | Event org editors; Qs and Co-Qs on the same event and roster         | Other members, including self-assignments; leaders replacing another Q without editor access |
 
-Under the event lock, both operations compare the event's current org with
+Under the event lock, the two bulk operations compare the event's current org with
 its initially authorized org. They do not re-read the caller's role grants.
 Slack membership alone does not grant event-editing rights.
 
