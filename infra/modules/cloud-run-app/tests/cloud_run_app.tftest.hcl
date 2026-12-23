@@ -195,3 +195,64 @@ run "rejects_a_retained_secret_that_isnt_declared" {
 
   expect_failures = [var.retained_secrets]
 }
+
+run "mounts_no_cloud_sql_and_no_liveness_probe_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(google_cloud_run_v2_service.this.template[0].volumes) == 0 && length(google_cloud_run_v2_service.this.template[0].containers[0].volume_mounts) == 0
+    error_message = "A service with no Cloud SQL instances mounts no /cloudsql volume."
+  }
+
+  assert {
+    condition     = length(google_cloud_run_v2_service.this.template[0].containers[0].liveness_probe) == 0
+    error_message = "A service with no liveness probe set gets none."
+  }
+}
+
+run "mounts_the_cloud_sql_instances" {
+  command = plan
+
+  variables {
+    cloudsql_instances = ["db:us-central1:b", "db:us-central1:a"]
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.this.template[0].volumes[0].cloud_sql_instance[0].instances == toset(["db:us-central1:a", "db:us-central1:b"])
+    error_message = "The service connects to every listed instance."
+  }
+
+  assert {
+    condition     = google_cloud_run_v2_service.this.template[0].containers[0].volume_mounts[0].name == google_cloud_run_v2_service.this.template[0].volumes[0].name && google_cloud_run_v2_service.this.template[0].containers[0].volume_mounts[0].mount_path == "/cloudsql"
+    error_message = "The container mounts the instances' sockets at /cloudsql."
+  }
+}
+
+run "sets_the_liveness_probe" {
+  command = plan
+
+  variables {
+    liveness_probe = { path = "/live", period_seconds = 15, timeout_seconds = 5, failure_threshold = 6 }
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_service.this.template[0].containers[0].liveness_probe[0].http_get[0].path == "/live" &&
+      google_cloud_run_v2_service.this.template[0].containers[0].liveness_probe[0].http_get[0].port == 8080 &&
+      google_cloud_run_v2_service.this.template[0].containers[0].liveness_probe[0].period_seconds == 15 &&
+      google_cloud_run_v2_service.this.template[0].containers[0].liveness_probe[0].timeout_seconds == 5 &&
+      google_cloud_run_v2_service.this.template[0].containers[0].liveness_probe[0].failure_threshold == 6
+    )
+    error_message = "The service restarts an instance whose liveness path fails as configured."
+  }
+}
+
+run "rejects_a_liveness_timeout_longer_than_its_period" {
+  command = plan
+
+  variables {
+    liveness_probe = { path = "/live", period_seconds = 5, timeout_seconds = 10, failure_threshold = 3 }
+  }
+
+  expect_failures = [var.liveness_probe]
+}

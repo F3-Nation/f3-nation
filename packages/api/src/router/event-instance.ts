@@ -1294,7 +1294,7 @@ export const eventInstanceRouter = {
         locationId: dbIdSchema
           .nullish()
           .describe(
-            "The event's location. Omit to leave it unchanged; null clears it.",
+            "Omit to keep the location or send null to clear it. An existing event with `formMetaKeys` always keeps its location.",
           ),
         eventTypeId: dbIdSchema
           .optional()
@@ -1328,7 +1328,14 @@ export const eventInstanceRouter = {
         meta: z
           .record(z.string(), z.unknown())
           .describe(
-            "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+            "Replaces the event's `meta`, except that for an existing event with `formMetaKeys` only the listed keys change. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+          ),
+        formMetaKeys: z
+          .array(z.string())
+          .max(MAX_FILTER_IDS)
+          .optional()
+          .describe(
+            "For an existing event, keep its date and location and update only these metadata keys. Listed keys absent from meta are cleared. Ignored on creation.",
           ),
         qUserId: dbIdSchema.describe("The Q"),
         coQUserIds: z
