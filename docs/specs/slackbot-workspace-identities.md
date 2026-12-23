@@ -142,17 +142,22 @@ has two distinct Slack accounts there.
   workspace. If anyone it showed was relinked, if the people it would show have
   changed, or if it does not record who it showed, nothing is saved and the user
   is asked to reopen it.
+- **AC-19** — GIVEN an SLT Members or Edit Region save, or a position being added,
+  edited or deleted, WHEN the submitting Slack account is not linked in the
+  database to a current region admin THEN nothing is saved and the user is told
+  why.
 
 ## 5. Roles & authorization (RBAC)
 
 This feature adds no API endpoint or procedure tier and grants no permission.
 Existing Slack interaction authorization and F3-user matching continue to apply.
 
-| Action                                              | Allowed                                                    | Explicitly denied                                                  |
-| --------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| Resolve an identity for an interaction              | Existing authorized bot flow with workspace context        | Creation with no workspace context                                 |
-| Import/synchronize workspace members                | Existing authorized production bot flow                    | Profile enumeration/import outside production                      |
-| Reconcile shared data or apply its schema migration | Human-approved release owner using the migration procedure | Member requests, normal bot requests and read-only database access |
+| Action                                                             | Allowed                                                           | Explicitly denied                                                  |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Resolve an identity for an interaction                             | Existing authorized bot flow with workspace context               | Creation with no workspace context                                 |
+| Import/synchronize workspace members                               | Existing authorized production bot flow                           | Profile enumeration/import outside production                      |
+| Save SLT Members or Edit Region, or add, edit or delete a position | Slack account linked to a region admin when the save is submitted | Anyone else, including an admin relinked while the form was open   |
+| Reconcile shared data or apply its schema migration                | Human-approved release owner using the migration procedure        | Member requests, normal bot requests and read-only database access |
 
 ## 6. Out of scope / non-goals
 
@@ -185,6 +190,8 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   person they cannot show, and submitted after a relink or a change of holders or
   admins, including a relink to someone the form also shows and one made before a
   position is added or edited from the SLT Members form.
+- Each AC-19 action submitted after its editor is relinked from a region admin to
+  someone who is not one.
 
 ## 8. Observability
 
@@ -197,8 +204,9 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   counting identities created or linked and Slack accounts relinked after an
   email change; Slack API failures emit the sync failure event.
 - A failed cache re-read logs `slack.cache.refresh_failed`, and a refused
-  out-of-date User Settings, SLT Members or Edit Region form logs a warning. None
-  includes identifiers.
+  out-of-date User Settings, SLT Members or Edit Region form logs a warning, as
+  does a save refused because its editor is not a region admin. None includes
+  identifiers.
 - Identity changes do not add profile data, credentials or personal identifiers
   to logs or public review artifacts.
 - Existing delivery eligibility and error handling remain observable through
