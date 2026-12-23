@@ -31,8 +31,8 @@
       "scope": [
         "apps/auth/**",
         "packages/auth/**",
-        "packages/sso/**",
-        "packages/sso-next/**",
+        "packages/sso-old/**",
+        "packages/sso-next-old/**",
         "apps/api/**",
         "apps/*/src/proxy.ts",
         "apps/*/src/app/api/**",

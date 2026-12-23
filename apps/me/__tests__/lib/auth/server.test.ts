@@ -16,8 +16,8 @@ vi.mock("next/navigation", () => ({
   redirect: redirectMock,
 }));
 
-vi.mock("@f3nation/sso-next", async () => {
-  const actual = await vi.importActual("@f3nation/sso-next");
+vi.mock("@f3nation/sso-next-old", async () => {
+  const actual = await vi.importActual("@f3nation/sso-next-old");
   return { ...actual, verifyAccessToken: verifyAccessTokenMock };
 });
 

@@ -1,15 +1,17 @@
-# @f3nation/sso-next
+# @f3nation/sso-next-old
+
+> This package is kept only until Admin and Me move to `@f3nation/sso`. It is then deleted, so don't add new consumers.
 
 Next.js adapter for F3 SSO.
 
 This package is the **single entry point** for F3 SSO in Next.js apps.
-It wraps the framework-agnostic `@f3nation/sso` core and re-exports its
+It wraps the framework-agnostic `@f3nation/sso-old` core and re-exports its
 public API so apps only need one dependency.
 
 ## Installation
 
 ```bash
-pnpm add @f3nation/sso-next --filter your-app
+pnpm add @f3nation/sso-next-old --filter your-app
 ```
 
 ## Includes
@@ -26,7 +28,7 @@ Adapter:
 - `SSO_COOKIE_NAMES` (F3 platform defaults)
 - `ACCESS_TOKEN_COOKIE_NAME` / `REFRESH_TOKEN_COOKIE_NAME` / `OAUTH_CSRF_COOKIE_NAME` / `OAUTH_CODE_VERIFIER_COOKIE_NAME`
 
-Re-exported from `@f3nation/sso`:
+Re-exported from `@f3nation/sso-old`:
 
 - `verifyAccessToken`
 - `isSafeReturnPath` / `sanitizeReturnPath`
@@ -43,7 +45,7 @@ Re-exported from `@f3nation/sso`:
 
 ```ts
 // src/lib/auth/oauth.ts
-import { createSsoAdapter } from "@f3nation/sso-next";
+import { createSsoAdapter } from "@f3nation/sso-next-old";
 import { env } from "@/env";
 
 export const sso = createSsoAdapter(() => ({
@@ -58,7 +60,7 @@ export const sso = createSsoAdapter(() => ({
 
 ```ts
 import type { NextRequest } from "next/server";
-import { handleLoginRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next";
+import { handleLoginRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next-old";
 import { sso } from "@/lib/auth/oauth";
 
 export async function GET(request: NextRequest) {
@@ -75,7 +77,7 @@ export async function GET(request: NextRequest) {
 
 ```ts
 import type { NextRequest } from "next/server";
-import { handleCallbackRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next";
+import { handleCallbackRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next-old";
 import { env } from "@/env";
 import { sso } from "@/lib/auth/oauth";
 
@@ -97,7 +99,7 @@ export async function GET(request: NextRequest) {
 
 ```ts
 import { cookies } from "next/headers";
-import { handleLogoutRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next";
+import { handleLogoutRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next-old";
 import { sso } from "@/lib/auth/oauth";
 
 export async function POST() {

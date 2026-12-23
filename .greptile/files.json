@@ -83,8 +83,8 @@
       "scope": [
         "apps/auth/**",
         "packages/auth/**",
-        "packages/sso/**",
-        "packages/sso-next/**",
+        "packages/sso-old/**",
+        "packages/sso-next-old/**",
         "apps/*/src/proxy.ts",
         "packages/api/src/shared.ts"
       ]
@@ -130,14 +130,14 @@
       "scope": ["packages/db/**"]
     },
     {
-      "path": "packages/sso-next/AGENTS.md",
-      "description": "Conventions for packages/sso-next/.",
-      "scope": ["packages/sso-next/**"]
+      "path": "packages/sso-next-old/AGENTS.md",
+      "description": "Conventions for packages/sso-next-old/.",
+      "scope": ["packages/sso-next-old/**"]
     },
     {
-      "path": "packages/sso/AGENTS.md",
-      "description": "Conventions for packages/sso/.",
-      "scope": ["packages/sso/**"]
+      "path": "packages/sso-old/AGENTS.md",
+      "description": "Conventions for packages/sso-old/.",
+      "scope": ["packages/sso-old/**"]
     },
     {
       "path": "packages/ui/AGENTS.md",

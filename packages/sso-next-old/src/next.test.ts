@@ -8,7 +8,10 @@ import {
   handleLogoutRoute,
 } from "./next";
 import type { SsoAdapter } from "./next";
-import { createOAuthLoginFlowArtifacts, parseOAuthState } from "@f3nation/sso";
+import {
+  createOAuthLoginFlowArtifacts,
+  parseOAuthState,
+} from "@f3nation/sso-old";
 
 // ---------------------------------------------------------------------------
 // Helpers

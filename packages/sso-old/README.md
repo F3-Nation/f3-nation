@@ -1,4 +1,6 @@
-# @f3nation/sso
+# @f3nation/sso-old
+
+> This package is kept only until Admin and Me move to `@f3nation/sso`. It is then deleted, so don't add new consumers.
 
 The official TypeScript client for F3 Nation's OAuth 2.0 / OpenID Connect auth server. Zero runtime dependencies — uses the Fetch API.
 
@@ -59,7 +61,7 @@ The F3 Nation auth server implements the **OAuth 2.0 Authorization Code** flow w
 **Monorepo apps** (inside the f3-nation workspace):
 
 ```bash
-pnpm add @f3nation/sso --filter your-app
+pnpm add @f3nation/sso-old --filter your-app
 ```
 
 Or add to your app's `package.json`:
@@ -67,7 +69,7 @@ Or add to your app's `package.json`:
 ```json
 {
   "dependencies": {
-    "@f3nation/sso": "workspace:*"
+    "@f3nation/sso-old": "workspace:*"
   }
 }
 ```
@@ -77,19 +79,19 @@ Then run `pnpm install`.
 If you use Next.js route helpers, install the adapter package as well:
 
 ```bash
-pnpm add @f3nation/sso-next --filter your-app
+pnpm add @f3nation/sso-next-old --filter your-app
 ```
 
 **External apps** (outside the monorepo):
 
-Copy `packages/sso/src/index.ts` into your project — it's a single file with zero dependencies. Then import `AuthClient` from wherever you placed it.
+Copy `packages/sso-old/src/index.ts` into your project — it's a single file with zero dependencies. Then import `AuthClient` from wherever you placed it.
 
 ---
 
 ## Quick Start
 
 ```typescript
-import { AuthClient } from "@f3nation/sso";
+import { AuthClient } from "@f3nation/sso-old";
 
 // 1. Create the client (server-side only — contains client_secret)
 const auth = new AuthClient({
@@ -174,7 +176,7 @@ OAUTH_REDIRECT_URI=http://localhost:3000/api/auth/callback
 Create `src/lib/auth.ts`:
 
 ```typescript
-import { AuthClient } from "@f3nation/sso";
+import { AuthClient } from "@f3nation/sso-old";
 
 export const auth = new AuthClient({
   clientId: process.env.OAUTH_CLIENT_ID!,
@@ -484,7 +486,7 @@ The auth server supports two methods:
 
 ```typescript
 import crypto from "node:crypto";
-import { AuthClient } from "@f3nation/sso";
+import { AuthClient } from "@f3nation/sso-old";
 
 const auth = new AuthClient({/* ... */});
 
@@ -748,7 +750,7 @@ class AuthError extends Error {
 All async methods throw `AuthError` on failure. Catch it to handle specific error codes:
 
 ```typescript
-import { AuthClient, AuthError } from "@f3nation/sso";
+import { AuthClient, AuthError } from "@f3nation/sso-old";
 
 try {
   const tokens = await auth.exchangeCodeForToken({ code });
@@ -844,10 +846,10 @@ The auth server rotates refresh tokens on every use. If you detect an `invalid_g
 Access tokens are RS256 JWTs. The F3 API validates them by fetching the public key from the JWKS endpoint (`/.well-known/jwks.json`). If you need to validate tokens in your own API, fetch the JWKS and verify the JWT signature — don't just decode it.
 
 For Next.js client apps that consume F3 SSO directly, use the shared helpers in
-`@f3nation/sso` instead of duplicating JWKS verification logic:
+`@f3nation/sso-old` instead of duplicating JWKS verification logic:
 
 ```ts
-import { verifyJwtPayload } from "@f3nation/sso";
+import { verifyJwtPayload } from "@f3nation/sso-old";
 
 const payload = await verifyJwtPayload(accessToken, {
   authServerUrl: process.env.AUTH_PROVIDER_URL!,
@@ -876,7 +878,7 @@ This helper should still be called from server-only code (route handlers,
 middleware, server components), not client components.
 
 ```ts
-import { verifyAccessToken } from "@f3nation/sso";
+import { verifyAccessToken } from "@f3nation/sso-old";
 ```
 
 Example call site:
