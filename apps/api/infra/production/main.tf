@@ -88,8 +88,10 @@ module "app" {
   }
 
   services = local.services
+  # People who own every F3 project get it from the organization's policy,
+  # so only the apply account is an owner here.
   project_iam_bindings = {
-    "roles/owner"                          = ["group:gcp.owners@f3nation.com", local.tofu_apply]
+    "roles/owner"                          = [local.tofu_apply]
     "roles/viewer"                         = [local.tofu_plan]
     "roles/iam.securityReviewer"           = [local.tofu_plan]
     "roles/editor"                         = [local.managers]
