@@ -57,6 +57,7 @@ from utilities.database.orm import SlackSettings
 from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     current_date_cst,
+    escape_mrkdwn,
     get_user,
     safe_convert,
     safe_get,
@@ -422,8 +423,8 @@ class AchievementViews:
             for a in achievements:
                 scope = "🌐 Global" if a.specific_org_id is None else "📍 Region"
                 mode = "Auto" if a.auto_award else "Manual"
-                description = f": _{a.description}_" if a.description else ""
-                achievement_lines.append(f"• *{a.name}* ({scope}, {mode}){description}")
+                description = f": _{escape_mrkdwn(a.description)}_" if a.description else ""
+                achievement_lines.append(f"• *{escape_mrkdwn(a.name)}* ({scope}, {mode}){description}")
             achievement_list_text = "\n".join(achievement_lines)
         else:
             achievement_list_text = "_No achievements configured_"
@@ -803,7 +804,7 @@ class AchievementViews:
                 mode = "🤖 Auto" if achievement.auto_award else "👤 Manual"
                 blocks.append(
                     SectionBlock(
-                        text=MarkdownTextObject(text=f"*{achievement.name}*\n{mode}"),
+                        text=MarkdownTextObject(text=f"*{escape_mrkdwn(achievement.name)}*\n{mode}"),
                         block_id=f"{ACHIEVEMENT_MANAGE_OVERFLOW}_{achievement.id}",
                         accessory=OverflowMenuElement(
                             options=[
@@ -1226,7 +1227,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
 
     service = AchievementService()
     achievement_info = service.get_achievement(achievement_id)
-    achievement_name = achievement_info.name
+    achievement_name = escape_mrkdwn(achievement_info.name)
 
     # Figure out which period this achievement falls into for the year (week, month, quarter, etc.) based on the achievement date # noqa
     achievement_year = achievement_date.year
@@ -1252,7 +1253,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         )
 
     if region_record.send_achievements:
-        achievement_description = achievement_info.description
+        achievement_description = escape_mrkdwn(achievement_info.description) if achievement_info.description else None
         achievement_image_url = achievement_info.image_url
 
         if region_record.achievement_channel and region_record.achievement_send_option == "post_individually":

@@ -187,14 +187,24 @@ def test_award_achievements_reports_no_failure_when_every_post_succeeds(monkeypa
     clients["T2"].chat_postMessage.assert_called_once()
 
 
-def _post_one_workspace(monkeypatch, send_option, client, dry_run=False, channel="C-T1", known_achievement=True):
+def _post_one_workspace(
+    monkeypatch,
+    send_option,
+    client,
+    dry_run=False,
+    channel="C-T1",
+    known_achievement=True,
+    name="Ironman",
+    description=None,
+    image_url=None,
+):
     """Run `post_achievements` for achievement 7 awarded to users 1 and 2 in workspace T1."""
     candidates = [
         award_achievements.CandidateAward(achievement_id=7, user_id=user_id, award_year=2026, award_period=1, metric=5)
         for user_id in (1, 2)
     ]
     users = [SimpleNamespace(id=user_id, home_region_id=10, f3_name="Synthetic Member Name") for user_id in (1, 2)]
-    achievement = SimpleNamespace(id=7, name="Ironman", description=None, image_url=None)
+    achievement = SimpleNamespace(id=7, name=name, description=description, image_url=image_url)
     slack_users = [
         SimpleNamespace(user_id=user_id, slack_team_id="T1", slack_id=f"U_SYNTHETIC_{user_id}", user_name=None)
         for user_id in (1, 2)
@@ -211,6 +221,60 @@ def _post_one_workspace(monkeypatch, send_option, client, dry_run=False, channel
     session.execute.return_value.all.return_value = [(10, space)]
     monkeypatch.setattr(award_achievements, "slack_client_for_team", lambda team_id, **kwargs: client)
     return award_achievements.post_achievements(session, candidates, dry_run=dry_run)
+
+
+def _mrkdwn_texts(blocks):
+    texts = []
+    for block in blocks or []:
+        if block["type"] == "section":
+            texts.append(block["text"]["text"])
+        elif block["type"] == "context":
+            texts.extend(element["text"] for element in block["elements"])
+    return texts
+
+
+@pytest.mark.parametrize("send_option", ["post_individually", "post_summary", "send_in_dms_only"])
+def test_announcements_escape_achievement_text_and_keep_member_mentions(monkeypatch, send_option):
+    client = MagicMock()
+
+    _post_one_workspace(
+        monkeypatch,
+        send_option,
+        client,
+        name="<!channel> test",
+        description="<@U999> & friends",
+        image_url="https://example.test/badge.png",
+    )
+
+    calls = client.chat_postMessage.call_args_list
+    assert calls
+    texts = [call.kwargs["text"] for call in calls]
+    for call in calls:
+        texts.extend(_mrkdwn_texts(call.kwargs.get("blocks")))
+    for text in texts:
+        assert "<!channel>" not in text
+        assert "<@U999>" not in text
+
+    sections = [
+        block["text"]["text"]
+        for call in calls
+        for block in call.kwargs.get("blocks") or []
+        if block["type"] == "section"
+    ]
+    assert sections and all("&lt;!channel&gt; test" in text for text in sections)
+    assert any("&lt;@U999&gt; &amp; friends" in text for text in texts)
+
+    mentions = " ".join(texts)
+    if send_option == "send_in_dms_only":
+        assert "<@U_SYNTHETIC_1>" not in mentions
+    else:
+        assert "<@U_SYNTHETIC_1>" in mentions
+        assert "<@U_SYNTHETIC_2>" in mentions
+
+    alt_texts = [
+        block["alt_text"] for call in calls for block in call.kwargs.get("blocks") or [] if block["type"] == "image"
+    ]
+    assert alt_texts and set(alt_texts) == {"<!channel> test"}
 
 
 def _assert_no_member_identity(caplog, capsys):
