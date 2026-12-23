@@ -14251,7 +14251,7 @@
             "required": false,
             "schema": {
               "description": "Tell the year as it stood at the end of this date (YYYY-MM-DD, within the year asked for) instead of as it stands today. A date later than today is treated as today.",
-              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "format": "date",
               "type": "string"
             }
           }
@@ -14265,7 +14265,7 @@
                     "breakdown": {
                       "properties": {
                         "complete": {
-                          "description": "Whether the numbers are final: the year is over (UTC) and no earlier `through` date was asked for.",
+                          "description": "Whether the whole year was counted because it is over (UTC); false when `through` stops at an earlier date. Backblasts saved or edited later can still change the numbers.",
                           "type": "boolean"
                         },
                         "crew": {
@@ -14451,7 +14451,7 @@
                                   "type": "null"
                                 }
                               ],
-                              "description": "The first time he ever led, as YYYY-MM-DD; null if never."
+                              "description": "The first time he led, as YYYY-MM-DD; null if he had not by the last date counted."
                             },
                             "firstThisYear": {
                               "description": "Whether the first time he ever led was in this year.",
@@ -14490,10 +14490,10 @@
                                   "type": "null"
                                 }
                               ],
-                              "description": "His first post ever, as YYYY-MM-DD; null if he has none."
+                              "description": "His first post, as YYYY-MM-DD; null if he had none by the last date counted."
                             },
                             "isFirstYear": {
-                              "description": "Whether his first post ever was in this year.",
+                              "description": "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none.",
                               "type": "boolean"
                             },
                             "postsThroughYear": {
@@ -14503,7 +14503,7 @@
                               "type": "integer"
                             },
                             "yearsIn": {
-                              "description": "Which year of his this was: 1 in the year of his first post, 0 if he has never posted.",
+                              "description": "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted.",
                               "maximum": 9007199254740991,
                               "minimum": -9007199254740991,
                               "type": "integer"
@@ -14642,7 +14642,7 @@
                                 "type": "string"
                               },
                               "orgId": {
-                                "description": "The org the workout belongs to; see places.",
+                                "description": "The org the workout belongs to; described in places unless it falls past that list's cap.",
                                 "maximum": 9007199254740991,
                                 "minimum": -9007199254740991,
                                 "type": "integer"

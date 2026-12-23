@@ -33,7 +33,8 @@ Nation database.
 ## 4. Acceptance criteria (testable, non-contradictory)
 
 Definitions used below. "Today" is the current date in UTC. The **last date
-counted** for a year is December 31 of that year, or today if that is sooner.
+counted** for a year is the earliest of December 31 of that year, today, and
+the `through` date when one is given.
 A **post** is one attendance record of the caller where the attendance is
 actual (not planned), the event instance is active, its `meta` does not set
 `exclude_from_pax_vault` to true, and its start date is in the year and no
@@ -59,7 +60,8 @@ later than the last date counted.
   recorded headcount or null, the start time as `HHMM` (null when it is not
   recorded that way) and the event's name with surrounding spaces removed
   (null when blank). Two posts on one date are two rows, the one with the
-  lower event instance id coming first. The list is capped at 1,000 rows; the totals
+  lower event instance id coming first. An org id is described in `places`
+  unless it falls past that list's cap. The list is capped at 1,000 rows; the totals
   count every post. A row carries nothing about who else was there.
 - **AC-3b** — GIVEN his posts in the year WHEN the year is requested THEN
   `totals.minutes` adds up, for each post, the minutes from its start time
@@ -85,13 +87,19 @@ later than the last date counted.
 - **AC-7** — GIVEN his whole history WHEN the year is requested THEN
   `lifetime.postsThroughYear` counts every post up to the last date counted,
   `lifetime.firstPostDate` and `firstPostAoName` describe his first post
-  ever, `lifetime.yearsIn` is 1 in the year of that first post and rises by
-  one each year (0 if he has never posted), `lifetime.isFirstYear` is true
-  only in that year, and `previousYear.posts` counts the calendar year
-  before.
+  (null if he had none by the last date counted), and `previousYear.posts`
+  counts the calendar year before. His **start** is the start date on his
+  own profile (`users.meta.start_date_override`) when that is a real ISO
+  date, and otherwise his first post, as the Slack F3versary announcement
+  has it; a missing, blank or invalid override is ignored.
+  `lifetime.yearsIn` is 1 in the year of his start and rises by one each
+  year (0 in a year before it, or if he had neither by the last date
+  counted), and `lifetime.isFirstYear` is true only in the year of his
+  start. The override changes nothing else and is not returned.
 - **AC-8** — GIVEN posts where he was Q or co-Q WHEN the year is requested
   THEN `leading.count` is their count in the year, `leading.firstEverDate`
-  is the first date he ever led, `leading.firstThisYear` is true only when
+  is the first date he led, or null if he had not led by the last date
+  counted, `leading.firstThisYear` is true only when
   that date falls in the year, and `leading.biggestPaxCount` is the largest
   recorded headcount among the workouts he led in the year, or null when none
   recorded one.
@@ -105,14 +113,18 @@ later than the last date counted.
   dates as the count, up to 1,000), and nothing else: no email, phone or
   other contact detail of any man appears anywhere in the response. The
   dates are of workouts the caller attended himself.
-- **AC-10** — GIVEN a year that has not ended WHEN it is requested THEN
-  `complete` is false and `throughDate` is today; GIVEN a year that has
-  ended THEN `complete` is true and `throughDate` is its December 31.
+- **AC-10** — GIVEN no `through` date and a year that has not ended WHEN it is
+  requested THEN `complete` is false and `throughDate` is today; GIVEN no
+  `through` date and a year that has ended THEN `complete` is true and
+  `throughDate` is its December 31. `complete` says the whole year was
+  counted, not that it can no longer change: a backblast saved or edited
+  later still changes the numbers.
 - **AC-10a** — GIVEN a `through` date inside the year and before today WHEN
   the year is requested THEN every number is as it stood at the end of that
   date: `complete` is false, `throughDate` is that date and nothing dated
   after it is counted, the lifetime numbers included. A `through` date of
-  today or later is treated as today. A `through` that is not a real
+  today or later is treated as today, and so is December 31 of a year that
+  has ended: that is the whole year, so `complete` is true. A `through` that is not a real
   `YYYY-MM-DD` date in the year asked for is `BAD_REQUEST`.
 - **AC-11** — GIVEN a year after the current one, a year before 2011, or a
   missing or non-integer year WHEN it is requested THEN the response is
@@ -128,11 +140,11 @@ later than the last date counted.
 The procedure is a `personalUserProcedure`: it acts on `ctx.session.id` and
 on nothing the caller supplies.
 
-| Action                    | Allowed                                                                                                                                                      | Explicitly denied                                                                                                                                                                                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read a year in review     | Any signed-in user (a user session or an Auth access token), for himself only, whatever his roles.                                                           | Anonymous callers (`UNAUTHORIZED`). API keys acting as themselves, with or without roles, including a key whose owner is the man in question (`UNAUTHORIZED`). An API key acting for a user: the procedure has not opted in to delegated calls. The development mock session. |
-| Read another man's year   | Nobody. Admins, nation admins and editors included: there is no parameter that names another user.                                                           | Everyone.                                                                                                                                                                                                                                                                     |
-| See who a man posted with | The man himself, as part of his own year, limited to the F3 name and avatar of men at workouts he attended that are neither private nor of a private series. | Any view of who attended a private workout; any contact detail.                                                                                                                                                                                                               |
+| Action                    | Allowed                                                                                                                                                                                                                        | Explicitly denied                                                                                                                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read a year in review     | Any signed-in user (a user session or an Auth access token), for himself only, whatever his roles.                                                                                                                             | Anonymous callers (`UNAUTHORIZED`). API keys acting as themselves, with or without roles, including a key whose owner is the man in question (`UNAUTHORIZED`). An API key acting for a user: the procedure has not opted in to delegated calls. The development mock session. |
+| Read another man's year   | Nobody. Admins, nation admins and editors included: there is no parameter that names another user.                                                                                                                             | Everyone.                                                                                                                                                                                                                                                                     |
+| See who a man posted with | The man himself, as part of his own year, limited to the user id, F3 name and avatar of men at workouts he attended that are neither private nor of a private series, how many of those workouts they shared, and their dates. | Any view of who attended a private workout; any contact detail.                                                                                                                                                                                                               |
 
 ## 6. Out of scope / non-goals
 
