@@ -548,11 +548,8 @@ def test_manage_achievement_list_escapes_user_supplied_text():
     assert form.blocks[1].text.text == "*&lt;!channel&gt;*\n🤖 Auto"
 
 
-@pytest.mark.parametrize("send_option", ["post_individually", "post_summary", "send_in_dms_only"])
-def test_tag_announcements_escape_achievement_text_and_keep_pax_mentions(monkeypatch, send_option):
-    achievement = SimpleNamespace(
-        name="<!channel> test", description="<@U2> & friends", image_url=None, auto_cadence=None
-    )
+def _tag_achievement(monkeypatch, send_option, *, name, description):
+    achievement = SimpleNamespace(name=name, description=description, image_url=None, auto_cadence=None)
 
     class FakeService:
         def get_achievement(self, achievement_id):
@@ -590,6 +587,12 @@ def test_tag_announcements_escape_achievement_text_and_keep_pax_mentions(monkeyp
     }
 
     achievements.handle_tag_achievement(body, client, MagicMock(), {}, region_record)
+    return client
+
+
+@pytest.mark.parametrize("send_option", ["post_individually", "post_summary", "send_in_dms_only"])
+def test_tag_announcements_escape_achievement_text_and_keep_pax_mentions(monkeypatch, send_option):
+    client = _tag_achievement(monkeypatch, send_option, name="<!channel> test", description="<@U2> & friends")
 
     client.chat_postMessage.assert_called_once()
     message = client.chat_postMessage.call_args.kwargs
@@ -602,3 +605,18 @@ def test_tag_announcements_escape_achievement_text_and_keep_pax_mentions(monkeyp
     else:
         assert message["channel"] == "C-ACH"
         assert "<@U1>" in message["text"]
+
+
+@pytest.mark.parametrize(
+    ("send_option", "expected"),
+    [
+        ("post_individually", "🏆 *Ironman*\n\nEarned by <@U1>!"),
+        ("post_summary", "🏆 *Ironman*\nEarned by <@U1>"),
+        ("send_in_dms_only", "🎉 Congratulations! You've earned an achievement!\n\n🏆 *Ironman*"),
+    ],
+)
+def test_tag_announcements_omit_a_missing_description(monkeypatch, send_option, expected):
+    client = _tag_achievement(monkeypatch, send_option, name="Ironman", description=None)
+
+    client.chat_postMessage.assert_called_once()
+    assert client.chat_postMessage.call_args.kwargs["text"] == expected
