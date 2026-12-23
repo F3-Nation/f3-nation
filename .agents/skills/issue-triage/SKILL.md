@@ -281,6 +281,9 @@ A run without an issue number follows these steps over the issues
    In the `cvg` column, put the [Convergence label](#convergence-label) the
    issue should have when that differs from what it has now, `neither` when
    the one it has should go, and nothing when its label should stay as it is.
+   When the `cvg` column changes the label, also fill in the Priority that
+   [Priority](#priority) gives for the new label, even if the issue already
+   has a different one, and name the old value in `reason`.
 3. Combine the rows into `<scratch>/proposals.tsv` with the header
    `# number	type	priority	effort	app	gfi	cvg	title	reason` and show it to
    the user as a table, grouped by App. `apply` ignores `gfi` and the columns
@@ -301,7 +304,8 @@ A run without an issue number follows these steps over the issues
    empty because `options` had no entry for their app. For labels, run
    `bash $S get` on each issue whose label you added or removed. Check that
    `labels` contains each added label and none of the removed ones, and that no
-   issue has both Convergence labels. List skipped label changes separately,
+   issue has both Convergence labels. Where the Convergence label changed,
+   check that Priority is the approved value too. List skipped label changes separately,
    each with its reason; a skip is not a failed write.
 
 ### Re-prioritizing the backlog
