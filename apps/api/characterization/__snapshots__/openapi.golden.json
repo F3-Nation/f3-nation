@@ -6632,6 +6632,14 @@
                     ],
                     "description": "Total FNGs"
                   },
+                  "formMetaKeys": {
+                    "description": "For an existing event, keep its date and location and update only these metadata keys. Listed keys absent from meta are cleared. Ignored on creation.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 1000,
+                    "type": "array"
+                  },
                   "locationId": {
                     "anyOf": [
                       {
@@ -6643,11 +6651,11 @@
                         "type": "null"
                       }
                     ],
-                    "description": "The event's location. Omit to leave it unchanged; null clears it."
+                    "description": "Omit to keep the location or send null to clear it. An existing event with `formMetaKeys` always keeps its location."
                   },
                   "meta": {
                     "additionalProperties": {},
-                    "description": "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+                    "description": "Replaces the event's `meta`, except that for an existing event with `formMetaKeys` only the listed keys change. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
                     "propertyNames": {
                       "type": "string"
                     },
