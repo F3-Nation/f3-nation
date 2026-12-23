@@ -89,4 +89,5 @@ has a region picker.
 - `slack.paxminer_mapping.reassign_refused` (warning) and
   `slack.paxminer_mapping.reassign_outcome_unknown` (error): a call failed,
   with the AO and event type ids, how many events were already reassigned, the
-  total, the HTTP status (0 for no answer) and the cause's type.
+  total, the HTTP status (0 for no answer) and the cause's type. A refusal also
+  records the API's reason.

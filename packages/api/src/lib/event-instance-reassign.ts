@@ -23,8 +23,9 @@ export async function reassignEventInstances(
     const db = tx as unknown as Context["db"];
 
     // Deactivating an AO locks it before its events. Taking the locks in the
-    // same order keeps the two from deadlocking, and holding them keeps every
-    // check below true until the write commits.
+    // same order keeps the two from deadlocking. Holding them keeps the AO
+    // active, the event type usable and the events in their current orgs until
+    // the write commits.
     const [ao] = await tx
       .select({ orgType: schema.orgs.orgType, isActive: schema.orgs.isActive })
       .from(schema.orgs)

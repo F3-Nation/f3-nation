@@ -55,7 +55,8 @@ with its own key and no acting user. The key needs `strava_credentials` on F3
 Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
 the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
 authorize URL. Those two calls wait 20 seconds so they outlast the API's
-Strava request. Other calls keep `F3_API_TIMEOUT_SECONDS`.
+Strava request. A call that passes no timeout of its own keeps
+`F3_API_TIMEOUT_SECONDS`.
 
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of

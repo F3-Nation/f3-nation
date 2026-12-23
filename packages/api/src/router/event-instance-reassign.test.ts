@@ -14,7 +14,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
-import { eq, schema } from "@acme/db";
+import { eq, inArray, schema, sql } from "@acme/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   cleanup,
@@ -327,6 +327,119 @@ describe("Event Instance reassign", () => {
         { eventInstanceIds: Array.from({ length: 1001 }, () => s.unmapped.id) },
         "BAD_REQUEST",
       );
+    });
+  });
+
+  describe("when something changes while it waits for a lock", () => {
+    /** Waits until some session is blocked on a lock held by `blockerPid`. */
+    const waitForLockWait = async (blockerPid: number, timeoutMs = 5_000) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const rows = await db.execute(
+          sql`SELECT 1 FROM pg_stat_activity WHERE ${blockerPid}::int = ANY(pg_blocking_pids(pid))`,
+        );
+        if (rows.length > 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error(`No session waited on a lock held by ${blockerPid}`);
+    };
+
+    type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+    /**
+     * Makes `change` in an open transaction, starts the reassign, and commits
+     * once the reassign is waiting on it. Returns the reassign's outcome.
+     */
+    const reassignDuring = async (
+      s: Awaited<ReturnType<typeof setup>>,
+      change: (tx: Tx) => Promise<unknown>,
+      whileWaiting?: (tx: Tx) => Promise<void>,
+    ) => {
+      let outcome: Promise<unknown> | undefined;
+      await db.transaction(async (tx) => {
+        const [row] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        await change(tx);
+        outcome = client()
+          .reassign({
+            eventInstanceIds: [s.unmapped.id, s.mapped.id],
+            aoId: s.target.id,
+            eventTypeId: s.newType.id,
+          })
+          .catch((error: unknown) => error);
+        await waitForLockWait(row!.pid);
+        await whileWaiting?.(tx);
+      });
+      return outcome;
+    };
+
+    it("refuses an AO that was deactivated, without holding the events meanwhile", async () => {
+      const s = await setup();
+      const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];
+      await editorOf(s.region);
+
+      const outcome = await reassignDuring(
+        s,
+        (tx) =>
+          tx
+            .update(schema.orgs)
+            .set({ isActive: false })
+            .where(eq(schema.orgs.id, s.target.id)),
+        async (tx) => {
+          const free = await tx
+            .select({ id: schema.eventInstances.id })
+            .from(schema.eventInstances)
+            .where(
+              inArray(schema.eventInstances.id, [s.unmapped.id, s.mapped.id]),
+            )
+            .for("update", { skipLocked: true });
+          expect(free).toHaveLength(2);
+        },
+      );
+
+      expect(outcome).toMatchObject({ code: "BAD_REQUEST" });
+      expect([await stored(s.unmapped.id), await stored(s.mapped.id)]).toEqual(
+        before,
+      );
+    });
+
+    it("refuses an event type that was deactivated", async () => {
+      const s = await setup();
+      const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];
+      await editorOf(s.region);
+
+      const outcome = await reassignDuring(s, (tx) =>
+        tx
+          .update(schema.eventTypes)
+          .set({ isActive: false })
+          .where(eq(schema.eventTypes.id, s.newType.id)),
+      );
+
+      expect(outcome).toMatchObject({ code: "BAD_REQUEST" });
+      expect([await stored(s.unmapped.id), await stored(s.mapped.id)]).toEqual(
+        before,
+      );
+    });
+
+    it("refuses an event that was moved to an org the caller can't edit", async () => {
+      const s = await setup();
+      const farAo = await createOrg("ao", (await createRegion()).id);
+      const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];
+      await editorOf(s.region);
+
+      const outcome = await reassignDuring(s, (tx) =>
+        tx
+          .update(schema.eventInstances)
+          .set({ orgId: farAo.id })
+          .where(eq(schema.eventInstances.id, s.mapped.id)),
+      );
+
+      expect(outcome).toMatchObject({ code: "UNAUTHORIZED" });
+      expect([await stored(s.unmapped.id), await stored(s.mapped.id)]).toEqual([
+        before[0],
+        { ...before[1], orgId: farAo.id },
+      ]);
     });
   });
 

@@ -54,16 +54,17 @@ def bot(monkeypatch):
     monkeypatch.setattr(paxminer_mapping, "get_f3_api_client", lambda: api)
     monkeypatch.setattr(paxminer_mapping, "_imported_event_instance_ids", event_ids)
     client = MagicMock()
+    logger = MagicMock()
 
     def submit(body: dict):
-        paxminer_mapping.handle_paxminer_mapping_post(body, client, MagicMock(), {}, SimpleNamespace(org_id=7))
+        paxminer_mapping.handle_paxminer_mapping_post(body, client, logger, {}, SimpleNamespace(org_id=7))
 
     def told() -> str:
         assert client.chat_postMessage.call_count == 1
         assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
         return client.chat_postMessage.call_args.kwargs["text"]
 
-    return SimpleNamespace(api=api, event_ids=event_ids, client=client, submit=submit, told=told)
+    return SimpleNamespace(api=api, event_ids=event_ids, client=client, logger=logger, submit=submit, told=told)
 
 
 def _sent_ids(bot) -> list[list[int]]:
@@ -117,6 +118,9 @@ def test_a_refused_mapping_says_nothing_moved_and_why(bot):
     message = bot.told()
     assert "None of the 2 events were reassigned" in message
     assert "The AO is not active" in message
+    logged = bot.logger.warning.call_args
+    assert logged.args == ("slack.paxminer_mapping.reassign_refused",)
+    assert logged.kwargs["extra"]["json_fields"]["reason"] == "The AO is not active"
 
 
 def test_a_later_refusal_stops_and_reports_what_moved(bot):
@@ -144,16 +148,17 @@ def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
     assert "couldn't confirm" in message
     assert "submit the same mapping again" in message
     assert "upstream detail" not in message
+    logged = bot.logger.error.call_args
+    assert logged.args == ("slack.paxminer_mapping.reassign_outcome_unknown",)
+    assert "reason" not in logged.kwargs["extra"]["json_fields"]
 
 
-def test_the_form_offers_only_active_event_types(monkeypatch):
+def _event_type_element(monkeypatch, *event_types) -> dict:
+    """The form's event type picker, built for a region with these (id, name, is_active) event types."""
     region = SimpleNamespace(
         id=7,
         name="Region",
-        event_types=[
-            SimpleNamespace(id=1, name="Bootcamp", is_active=True),
-            SimpleNamespace(id=2, name="Retired", is_active=False),
-        ],
+        event_types=[SimpleNamespace(id=i, name=name, is_active=active) for i, name, active in event_types],
     )
     monkeypatch.setattr(paxminer_mapping.DbManager, "get", lambda *args, **kwargs: region)
     monkeypatch.setattr(
@@ -168,5 +173,16 @@ def test_the_form_offers_only_active_event_types(monkeypatch):
 
     view = client.views_update.call_args.kwargs["view"]
     blocks = view["blocks"] if isinstance(view, dict) else json.loads(view)["blocks"]
-    event_type_block = next(b for b in blocks if b.get("block_id") == paxminer_mapping.PAXMINER_EVENT_TYPE)
-    assert [option["value"] for option in event_type_block["element"]["options"]] == ["1"]
+    return next(b for b in blocks if b.get("block_id") == paxminer_mapping.PAXMINER_EVENT_TYPE)["element"]
+
+
+def test_the_form_offers_only_active_event_types(monkeypatch):
+    element = _event_type_element(monkeypatch, (3, "Run", True), (1, "Bootcamp", True), (2, "Retired", False))
+
+    assert [option["value"] for option in element["options"]] == ["3", "1"]
+
+
+def test_the_form_opens_when_bootcamp_is_inactive(monkeypatch):
+    element = _event_type_element(monkeypatch, (1, "Bootcamp", False), (3, "Run", True))
+
+    assert [option["value"] for option in element["options"]] == ["3"]

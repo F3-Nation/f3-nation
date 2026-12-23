@@ -105,7 +105,6 @@ def build_paxminer_mapping_form(
 
         org_record = DbManager.get(Org, (initial_org or region_record.org_id), joinedloads=[Org.event_types])
         event_type_options = [Option(label=et.name, value=str(et.id)) for et in org_record.event_types if et.is_active]
-        intial_event_type = next(et for et in event_type_options if et.label == "Bootcamp")
         initial_region = {"text": org_record.name, "value": str(org_record.id)}
         current_mapping_text = get_paxminer_mapping_text(initial_channel)
         ao_records: List[Org] = DbManager.find_records(
@@ -126,7 +125,6 @@ def build_paxminer_mapping_form(
         form.set_initial_values(
             {
                 PAXMINER_REGION: initial_region,
-                PAXMINER_EVENT_TYPE: intial_event_type,
                 PAXMINER_ORIGINATING_CHANNEL: initial_channel,
                 PAXMINER_CURRENT_MAPPING: current_mapping_text,
             }
@@ -233,13 +231,17 @@ def _is_refusal(error: F3ApiError) -> bool:
     return 400 <= error.status_code < 500
 
 
+def _refusal_reason(error: F3ApiError) -> str:
+    reason, _, _ = describe_refusal(error, {}, "The F3 Nation API refused the change.")
+    return reason.rstrip(".")
+
+
 def _reassign_failed_message(error: F3ApiError, reassigned: int, total: int) -> str:
     """What the user is told when a batch failed after `reassigned` of the `total` events were moved."""
     done = f"{reassigned} of {total}" if reassigned else f"None of the {total}"
     if _is_refusal(error):
-        reason, _, _ = describe_refusal(error, {}, "The F3 Nation API refused the change.")
         return (
-            f"{done} events were reassigned. {reason.rstrip('.')}. "
+            f"{done} events were reassigned. {_refusal_reason(error)}. "
             "Once that is fixed, submit the same mapping again to finish."
         )
     confirmed = f"{done} events were reassigned, but we" if reassigned else "We"
@@ -276,6 +278,8 @@ def handle_paxminer_mapping_post(
                             "total": total,
                             "status": error.status_code,
                             "cause": type(error.__cause__).__name__ if error.__cause__ else None,
+                            # The API's refusal messages for this call hold no personal data.
+                            **({"reason": _refusal_reason(error)[:200]} if refused else {}),
                         }
                     },
                 )
