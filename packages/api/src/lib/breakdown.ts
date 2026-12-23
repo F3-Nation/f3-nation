@@ -1,0 +1,242 @@
+/**
+ * Beatdown Breakdown: one man's year, worked out from his attendance.
+ *
+ * This file is the arithmetic only. It takes rows already read from the
+ * database and has no I/O, so every rule in
+ * docs/specs/me-beatdown-breakdown.md can be tested without one.
+ */
+
+/** A workout he attended, as actual (not planned) attendance. */
+export interface BreakdownPost {
+  eventInstanceId: number;
+  /** The event's start date, `YYYY-MM-DD`. */
+  date: string;
+  /** The org the event belongs to: an AO, or sometimes a region. */
+  orgId: number;
+  attendanceType: "pax" | "q" | "co_q";
+  /** The headcount recorded on the backblast, when one was. */
+  paxCount: number | null;
+}
+
+/** An org he posted at, with the region it sits under. */
+export interface BreakdownOrg {
+  id: number;
+  name: string;
+  regionId: number | null;
+  regionName: string | null;
+}
+
+/** What is known about him from before, and up to, the year. */
+interface BreakdownHistory {
+  /** Posts on dates before January 1 of the year. */
+  postsBeforeYear: number;
+  /** Posts in the calendar year before this one. */
+  previousYearPosts: number;
+  /** His first post ever, up to the end of the year. */
+  firstPostDate: string | null;
+  firstPostOrgId: number | null;
+  /** The first time he led (Q or co-Q) ever, up to the end of the year. */
+  firstLedDate: string | null;
+}
+
+export interface BreakdownCrewMember {
+  userId: number;
+  f3Name: string | null;
+  avatarUrl: string | null;
+  /** Workouts in the year both men attended. */
+  together: number;
+}
+
+export interface BreakdownInput {
+  year: number;
+  /** Today, `YYYY-MM-DD` in UTC. */
+  today: string;
+  user: { id: number; f3Name: string | null; avatarUrl: string | null };
+  /** His posts in the year, any order. One per event instance. */
+  posts: BreakdownPost[];
+  orgs: Map<number, BreakdownOrg>;
+  history: BreakdownHistory;
+  /** The men he posted with most, most first. */
+  crew: BreakdownCrewMember[];
+  /** How many different men he posted with. */
+  paxMet: number;
+}
+
+interface BreakdownPlace {
+  orgId: number;
+  name: string;
+  regionId: number | null;
+  regionName: string | null;
+  posts: number;
+  /** Posts here where he was the Q or a co-Q. */
+  led: number;
+}
+
+export interface Breakdown {
+  year: number;
+  complete: boolean;
+  throughDate: string;
+  user: { id: number; f3Name: string | null; avatarUrl: string | null };
+  totals: {
+    posts: number;
+    qs: number;
+    coQs: number;
+    daysPosted: number;
+    aos: number;
+    regions: number;
+    paxMet: number;
+  };
+  lifetime: {
+    postsThroughYear: number;
+    firstPostDate: string | null;
+    firstPostAoName: string | null;
+    yearsIn: number;
+    isFirstYear: boolean;
+  };
+  previousYear: { posts: number };
+  months: number[];
+  weekdays: number[];
+  postDates: string[];
+  streak: { longestWeeks: number; bestWeekPosts: number };
+  places: BreakdownPlace[];
+  home: BreakdownPlace | null;
+  crew: BreakdownCrewMember[];
+  leading: {
+    count: number;
+    firstEverDate: string | null;
+    firstThisYear: boolean;
+    biggestPaxCount: number | null;
+  };
+}
+
+/** How many places and crew members a Breakdown carries at most. */
+export const BREAKDOWN_MAX_PLACES = 50;
+export const BREAKDOWN_MAX_CREW = 10;
+
+const DAY_MS = 86_400_000;
+/** Monday, January 5, 1970: the first Monday of the epoch. */
+const FIRST_MONDAY_MS = 4 * DAY_MS;
+
+const utcMs = (date: string): number => Date.parse(`${date}T00:00:00Z`);
+
+/** Which Monday-to-Sunday week a date is in, counted from the epoch. */
+export const weekIndex = (date: string): number =>
+  Math.floor((utcMs(date) - FIRST_MONDAY_MS) / (7 * DAY_MS));
+
+/** The last date of the year that has happened yet, `YYYY-MM-DD`. */
+export const breakdownThroughDate = (year: number, today: string): string => {
+  const yearEnd = `${year}-12-31`;
+  return today < yearEnd ? today : yearEnd;
+};
+
+export const buildBreakdown = (input: BreakdownInput): Breakdown => {
+  const { year, today, posts, orgs, history } = input;
+  const yearEnd = `${year}-12-31`;
+
+  const months = Array.from({ length: 12 }, () => 0);
+  const weekdays = Array.from({ length: 7 }, () => 0);
+  const dates = new Set<string>();
+  const perWeek = new Map<number, number>();
+  const perOrg = new Map<number, { posts: number; led: number }>();
+  let qs = 0;
+  let coQs = 0;
+  let biggestPaxCount: number | null = null;
+
+  for (const post of posts) {
+    const day = new Date(utcMs(post.date));
+    months[day.getUTCMonth()]!++;
+    weekdays[day.getUTCDay()]!++;
+    dates.add(post.date);
+    const week = weekIndex(post.date);
+    perWeek.set(week, (perWeek.get(week) ?? 0) + 1);
+
+    const led = post.attendanceType !== "pax";
+    if (post.attendanceType === "q") qs++;
+    if (post.attendanceType === "co_q") coQs++;
+    if (led && post.paxCount !== null) {
+      biggestPaxCount = Math.max(biggestPaxCount ?? 0, post.paxCount);
+    }
+    const tally = perOrg.get(post.orgId) ?? { posts: 0, led: 0 };
+    tally.posts++;
+    if (led) tally.led++;
+    perOrg.set(post.orgId, tally);
+  }
+
+  // Most posts first; the lower org id breaks a tie so the order is stable
+  const places: BreakdownPlace[] = [...perOrg.entries()]
+    .map(([orgId, tally]) => {
+      const org = orgs.get(orgId);
+      return {
+        orgId,
+        name: org?.name ?? "",
+        regionId: org?.regionId ?? null,
+        regionName: org?.regionName ?? null,
+        posts: tally.posts,
+        led: tally.led,
+      };
+    })
+    .sort((a, b) => b.posts - a.posts || a.orgId - b.orgId);
+
+  const regions = new Set(
+    places.map((place) => place.regionId).filter((id) => id !== null),
+  );
+
+  // The longest run of back-to-back weeks with at least one post
+  let longestWeeks = 0;
+  let run = 0;
+  let previous: number | null = null;
+  for (const week of [...perWeek.keys()].sort((a, b) => a - b)) {
+    run = previous !== null && week === previous + 1 ? run + 1 : 1;
+    longestWeeks = Math.max(longestWeeks, run);
+    previous = week;
+  }
+
+  const firstPostYear = history.firstPostDate
+    ? Number(history.firstPostDate.slice(0, 4))
+    : null;
+  const led = qs + coQs;
+
+  return {
+    year,
+    complete: today > yearEnd,
+    throughDate: breakdownThroughDate(year, today),
+    user: input.user,
+    totals: {
+      posts: posts.length,
+      qs,
+      coQs,
+      daysPosted: dates.size,
+      aos: places.length,
+      regions: regions.size,
+      paxMet: input.paxMet,
+    },
+    lifetime: {
+      postsThroughYear: history.postsBeforeYear + posts.length,
+      firstPostDate: history.firstPostDate,
+      firstPostAoName:
+        history.firstPostOrgId === null
+          ? null
+          : (orgs.get(history.firstPostOrgId)?.name ?? null),
+      yearsIn: firstPostYear === null ? 0 : year - firstPostYear + 1,
+      isFirstYear: firstPostYear === year,
+    },
+    previousYear: { posts: history.previousYearPosts },
+    months,
+    weekdays,
+    postDates: [...dates].sort(),
+    streak: {
+      longestWeeks,
+      bestWeekPosts: Math.max(0, ...perWeek.values()),
+    },
+    places: places.slice(0, BREAKDOWN_MAX_PLACES),
+    home: places[0] ?? null,
+    crew: input.crew.slice(0, BREAKDOWN_MAX_CREW),
+    leading: {
+      count: led,
+      firstEverDate: history.firstLedDate,
+      firstThisYear:
+        led > 0 && history.firstLedDate?.slice(0, 4) === String(year),
+      biggestPaxCount,
+    },
+  };
+};

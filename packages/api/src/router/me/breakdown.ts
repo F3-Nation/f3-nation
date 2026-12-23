@@ -1,0 +1,410 @@
+import { ORPCError } from "@orpc/server";
+import { z } from "zod";
+
+import {
+  aliasedTable,
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  lte,
+  ne,
+  schema,
+  sql,
+} from "@acme/db";
+import type { SQL } from "@acme/db";
+import type { AppDb } from "@acme/db/client";
+
+import { getAncestorIdsByOrg } from "../../check-has-role-on-org";
+import {
+  BREAKDOWN_MAX_CREW,
+  BREAKDOWN_MAX_PLACES,
+  breakdownThroughDate,
+  buildBreakdown,
+} from "../../lib/breakdown";
+import type {
+  Breakdown,
+  BreakdownCrewMember,
+  BreakdownOrg,
+  BreakdownPost,
+} from "../../lib/breakdown";
+
+/**
+ * Beatdown Breakdown: the signed-in man's own year, in one call.
+ * The rules are in docs/specs/me-beatdown-breakdown.md.
+ */
+
+/** F3 began in 2011: there is nothing to tell before it. */
+export const BREAKDOWN_FIRST_YEAR = 2011;
+
+export const breakdownInputSchema = z.object({
+  year: z.coerce
+    .number()
+    .int()
+    .min(BREAKDOWN_FIRST_YEAR)
+    .describe(
+      "The calendar year to tell, from 2011 up to the current year (UTC).",
+    ),
+});
+
+const date = (what: string) => z.string().describe(`${what}, as YYYY-MM-DD.`);
+
+const placeSchema = z.object({
+  orgId: z.number().int().describe("The org he posted at: an AO, or a region."),
+  name: z.string().describe("The org's name."),
+  regionId: z
+    .number()
+    .int()
+    .nullable()
+    .describe("The region the org sits under, or is; null when it has none."),
+  regionName: z.string().nullable().describe("That region's name."),
+  posts: z.number().int().describe("His posts here in the year."),
+  led: z
+    .number()
+    .int()
+    .describe("His posts here in the year as the Q or a co-Q."),
+});
+
+export const breakdownSchema = z.object({
+  year: z.number().int().describe("The year this is the story of."),
+  complete: z
+    .boolean()
+    .describe("Whether the year is over (UTC), so the numbers are final."),
+  throughDate: date(
+    "The last date counted: December 31 of the year, or today if sooner",
+  ),
+  user: z
+    .object({
+      id: z.number().int().describe("The caller's user id."),
+      f3Name: z.string().nullable().describe("His F3 name."),
+      avatarUrl: z.string().nullable().describe("His avatar, when he has one."),
+    })
+    .describe("The caller: a Breakdown is only ever his own."),
+  totals: z
+    .object({
+      posts: z.number().int().describe("Workouts he attended in the year."),
+      qs: z.number().int().describe("Of those, the ones he was the Q of."),
+      coQs: z.number().int().describe("Of those, the ones he co-Q'd."),
+      daysPosted: z
+        .number()
+        .int()
+        .describe("Different dates in the year he posted on."),
+      aos: z.number().int().describe("Different orgs he posted at."),
+      regions: z.number().int().describe("Different regions those sit under."),
+      paxMet: z
+        .number()
+        .int()
+        .describe(
+          "Different men who attended a non-private workout with him in the year.",
+        ),
+    })
+    .describe("His headline numbers for the year."),
+  lifetime: z
+    .object({
+      postsThroughYear: z
+        .number()
+        .int()
+        .describe("All his posts ever, up to the last date counted."),
+      firstPostDate: date("His first post ever")
+        .nullable()
+        .describe("His first post ever, as YYYY-MM-DD; null if he has none."),
+      firstPostAoName: z
+        .string()
+        .nullable()
+        .describe("The name of the org that first post was at."),
+      yearsIn: z
+        .number()
+        .int()
+        .describe(
+          "Which year of his this was: 1 in the year of his first post, 0 if he has never posted.",
+        ),
+      isFirstYear: z
+        .boolean()
+        .describe("Whether his first post ever was in this year."),
+    })
+    .describe("Where the year sits in all his time in F3."),
+  previousYear: z
+    .object({
+      posts: z.number().int().describe("His posts in the year before."),
+    })
+    .describe("The year before, to set this one against."),
+  months: z
+    .array(z.number().int())
+    .length(12)
+    .describe("His posts in each month, January first."),
+  weekdays: z
+    .array(z.number().int())
+    .length(7)
+    .describe("His posts on each day of the week, Sunday first."),
+  postDates: z
+    .array(z.string())
+    .describe("Every date he posted on, YYYY-MM-DD, oldest first, no repeats."),
+  streak: z
+    .object({
+      longestWeeks: z
+        .number()
+        .int()
+        .describe(
+          "His longest run of back-to-back Monday-to-Sunday weeks with a post.",
+        ),
+      bestWeekPosts: z.number().int().describe("The most posts in one week."),
+    })
+    .describe("How steadily he posted."),
+  places: z
+    .array(placeSchema)
+    .max(BREAKDOWN_MAX_PLACES)
+    .describe("Where he posted, most posts first; at most 50."),
+  home: placeSchema
+    .nullable()
+    .describe("Where he posted most; null in a year with no posts."),
+  crew: z
+    .array(
+      z.object({
+        userId: z.number().int().describe("The other man's user id."),
+        f3Name: z.string().nullable().describe("His F3 name."),
+        avatarUrl: z.string().nullable().describe("His avatar."),
+        together: z
+          .number()
+          .int()
+          .describe("Non-private workouts in the year both attended."),
+      }),
+    )
+    .max(BREAKDOWN_MAX_CREW)
+    .describe(
+      "The men he posted with most at non-private workouts, most first; at most 10. Never includes contact details.",
+    ),
+  leading: z
+    .object({
+      count: z.number().int().describe("Posts in the year as Q or co-Q."),
+      firstEverDate: date("The first time he ever led")
+        .nullable()
+        .describe("The first time he ever led, as YYYY-MM-DD; null if never."),
+      firstThisYear: z
+        .boolean()
+        .describe("Whether the first time he ever led was in this year."),
+      biggestPaxCount: z
+        .number()
+        .int()
+        .nullable()
+        .describe(
+          "The largest recorded headcount at a workout he led in the year; null when none was recorded.",
+        ),
+    })
+    .describe("His year as a leader."),
+}) satisfies z.ZodType<Breakdown>;
+
+/**
+ * Read one man's year and work it out. Only ever called with the caller's
+ * own user id: there is no way to ask for another man's.
+ */
+export const fetchBreakdown = async (
+  db: AppDb,
+  userId: number,
+  year: number,
+  now: Date = new Date(),
+): Promise<Breakdown> => {
+  const today = now.toISOString().slice(0, 10);
+  if (year > Number(today.slice(0, 4))) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: "That year hasn't started yet.",
+    });
+  }
+  const yearStart = `${year}-01-01`;
+  const previousStart = `${year - 1}-01-01`;
+  const through = breakdownThroughDate(year, today);
+
+  const [user] = await db
+    .select({
+      id: schema.users.id,
+      f3Name: schema.users.f3Name,
+      avatarUrl: schema.users.avatarUrl,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId));
+  if (!user) {
+    throw new ORPCError("NOT_FOUND", { message: "User not found" });
+  }
+
+  const attendance = schema.attendance;
+  const instance = schema.eventInstances;
+  // A post: actual attendance at a live event, counted unless the event was
+  // kept out of the stats on purpose. All up to the last date that has
+  // happened, so a backblast dated ahead by mistake doesn't count early.
+  const hisPosts = and(
+    eq(attendance.userId, userId),
+    eq(attendance.isPlanned, false),
+    eq(instance.isActive, true),
+    sql`(${instance.meta} ->> 'exclude_from_pax_vault') IS DISTINCT FROM 'true'`,
+    lte(instance.startDate, through),
+  );
+
+  const hisPostsInYear = and(hisPosts, gte(instance.startDate, yearStart));
+
+  const yearRows = await db
+    .select({
+      eventInstanceId: instance.id,
+      date: instance.startDate,
+      orgId: instance.orgId,
+      attendanceType: attendance.attendanceType,
+      paxCount: instance.paxCount,
+    })
+    .from(attendance)
+    .innerJoin(instance, eq(instance.id, attendance.eventInstanceId))
+    .where(hisPostsInYear);
+
+  const [history] = await db
+    .select({
+      postsBeforeYear: sql<number>`count(*) filter (where ${instance.startDate} < ${yearStart})::int`,
+      previousYearPosts: sql<number>`count(*) filter (where ${instance.startDate} >= ${previousStart} and ${instance.startDate} < ${yearStart})::int`,
+      firstLedDate: sql<
+        string | null
+      >`min(${instance.startDate}) filter (where ${attendance.attendanceType} <> 'pax')::text`,
+    })
+    .from(attendance)
+    .innerJoin(instance, eq(instance.id, attendance.eventInstanceId))
+    .where(hisPosts);
+
+  const [first] = await db
+    .select({ date: instance.startDate, orgId: instance.orgId })
+    .from(attendance)
+    .innerJoin(instance, eq(instance.id, attendance.eventInstanceId))
+    .where(hisPosts)
+    .orderBy(asc(instance.startDate), asc(instance.id))
+    .limit(1);
+
+  const posts: BreakdownPost[] = yearRows;
+
+  const orgIds = [...new Set(posts.map((post) => post.orgId))];
+  if (first && !orgIds.includes(first.orgId)) orgIds.push(first.orgId);
+  const orgs = await fetchOrgsWithRegion(db, orgIds);
+
+  // Who he posted with is only told from workouts that aren't private
+  const { crew, paxMet } = await fetchCrew(
+    db,
+    userId,
+    and(hisPostsInYear, eq(instance.isPrivate, false)),
+  );
+
+  return buildBreakdown({
+    year,
+    today,
+    user,
+    posts,
+    orgs,
+    history: {
+      postsBeforeYear: history?.postsBeforeYear ?? 0,
+      previousYearPosts: history?.previousYearPosts ?? 0,
+      firstPostDate: first?.date ?? null,
+      firstPostOrgId: first?.orgId ?? null,
+      firstLedDate: history?.firstLedDate ?? null,
+    },
+    crew,
+    paxMet,
+  });
+};
+
+/**
+ * Each org's name and the region it sits under. The region is found by
+ * walking up the tree however deep it is: an AO's parent is usually its
+ * region, but an event can also belong to a region itself.
+ */
+const fetchOrgsWithRegion = async (
+  db: AppDb,
+  orgIds: number[],
+): Promise<Map<number, BreakdownOrg>> => {
+  const result = new Map<number, BreakdownOrg>();
+  if (orgIds.length === 0) return result;
+
+  const ancestorsByOrg = await getAncestorIdsByOrg(db, orgIds);
+  const allIds = new Set<number>(orgIds);
+  for (const ancestors of ancestorsByOrg.values()) {
+    for (const id of ancestors) allIds.add(id);
+  }
+  const rows = await db
+    .select({
+      id: schema.orgs.id,
+      name: schema.orgs.name,
+      orgType: schema.orgs.orgType,
+    })
+    .from(schema.orgs)
+    .where(inArray(schema.orgs.id, [...allIds]));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+
+  for (const orgId of orgIds) {
+    const org = byId.get(orgId);
+    if (!org) continue;
+    // The org and its ancestors hold at most one region in a sound tree;
+    // the lowest id keeps the answer the same if one ever holds two
+    const region = [...(ancestorsByOrg.get(orgId) ?? [])]
+      .sort((a, b) => a - b)
+      .map((id) => byId.get(id))
+      .find((candidate) => candidate?.orgType === "region");
+    result.set(orgId, {
+      id: org.id,
+      name: org.name,
+      regionId: region?.id ?? null,
+      regionName: region?.name ?? null,
+    });
+  }
+  return result;
+};
+
+/**
+ * The men at his open workouts in the year, and how many of them there were.
+ * One self-join, so the list of his workouts never travels as bind parameters.
+ */
+const fetchCrew = async (
+  db: AppDb,
+  userId: number,
+  hisOpenPostsInYear: SQL | undefined,
+): Promise<{ crew: BreakdownCrewMember[]; paxMet: number }> => {
+  const other = aliasedTable(schema.attendance, "other_attendance");
+  const together = sql<number>`count(*)::int`;
+  const others = await db
+    .select({ userId: other.userId, together })
+    .from(schema.attendance)
+    .innerJoin(
+      schema.eventInstances,
+      eq(schema.eventInstances.id, schema.attendance.eventInstanceId),
+    )
+    .innerJoin(
+      other,
+      and(
+        eq(other.eventInstanceId, schema.attendance.eventInstanceId),
+        eq(other.isPlanned, false),
+        ne(other.userId, userId),
+      ),
+    )
+    .where(hisOpenPostsInYear)
+    .groupBy(other.userId)
+    .orderBy(desc(together), asc(other.userId));
+
+  const top = others.slice(0, BREAKDOWN_MAX_CREW);
+  if (top.length === 0) return { crew: [], paxMet: 0 };
+  const names = await db
+    .select({
+      id: schema.users.id,
+      f3Name: schema.users.f3Name,
+      avatarUrl: schema.users.avatarUrl,
+    })
+    .from(schema.users)
+    .where(
+      inArray(
+        schema.users.id,
+        top.map((member) => member.userId),
+      ),
+    );
+  const byId = new Map(names.map((name) => [name.id, name]));
+
+  return {
+    paxMet: others.length,
+    crew: top.map((member) => ({
+      userId: member.userId,
+      f3Name: byId.get(member.userId)?.f3Name ?? null,
+      avatarUrl: byId.get(member.userId)?.avatarUrl ?? null,
+      together: member.together,
+    })),
+  };
+};

@@ -1,0 +1,310 @@
+import { describe, expect, it } from "vitest";
+
+import type { BreakdownInput, BreakdownOrg, BreakdownPost } from "./breakdown";
+import {
+  BREAKDOWN_MAX_CREW,
+  BREAKDOWN_MAX_PLACES,
+  breakdownThroughDate,
+  buildBreakdown,
+  weekIndex,
+} from "./breakdown";
+
+const orgs = new Map<number, BreakdownOrg>([
+  [
+    10,
+    { id: 10, name: "The Mothership", regionId: 1, regionName: "Home Region" },
+  ],
+  [11, { id: 11, name: "The Forge", regionId: 1, regionName: "Home Region" }],
+  [20, { id: 20, name: "The Yard", regionId: 2, regionName: "Elsewhere" }],
+  [30, { id: 30, name: "Loose", regionId: null, regionName: null }],
+]);
+
+let nextId = 1;
+const post = (
+  date: string,
+  orgId = 10,
+  attendanceType: BreakdownPost["attendanceType"] = "pax",
+  paxCount: number | null = null,
+): BreakdownPost => ({
+  eventInstanceId: nextId++,
+  date,
+  orgId,
+  attendanceType,
+  paxCount,
+});
+
+const input = (overrides: Partial<BreakdownInput> = {}): BreakdownInput => ({
+  year: 2024,
+  today: "2025-02-01",
+  user: { id: 7, f3Name: "Test Pax", avatarUrl: null },
+  posts: [],
+  orgs,
+  history: {
+    postsBeforeYear: 0,
+    previousYearPosts: 0,
+    firstPostDate: null,
+    firstPostOrgId: null,
+    firstLedDate: null,
+  },
+  crew: [],
+  paxMet: 0,
+  ...overrides,
+});
+
+describe("buildBreakdown", () => {
+  it("tells an empty year without inventing anything", () => {
+    const result = buildBreakdown(input());
+
+    expect(result.totals).toEqual({
+      posts: 0,
+      qs: 0,
+      coQs: 0,
+      daysPosted: 0,
+      aos: 0,
+      regions: 0,
+      paxMet: 0,
+    });
+    expect(result.months).toEqual(Array.from({ length: 12 }, () => 0));
+    expect(result.weekdays).toEqual(Array.from({ length: 7 }, () => 0));
+    expect(result.postDates).toEqual([]);
+    expect(result.streak).toEqual({ longestWeeks: 0, bestWeekPosts: 0 });
+    expect(result.places).toEqual([]);
+    expect(result.home).toBeNull();
+    expect(result.lifetime).toMatchObject({ yearsIn: 0, isFirstYear: false });
+    expect(result.leading).toEqual({
+      count: 0,
+      firstEverDate: null,
+      firstThisYear: false,
+      biggestPaxCount: null,
+    });
+  });
+
+  it("counts posts by month and by weekday, Sunday first", () => {
+    const result = buildBreakdown(
+      input({
+        posts: [
+          post("2024-01-01"), // a Monday
+          post("2024-01-06"), // a Saturday
+          post("2024-12-29"), // a Sunday
+        ],
+      }),
+    );
+
+    expect(result.months[0]).toBe(2);
+    expect(result.months[11]).toBe(1);
+    expect(result.weekdays).toEqual([1, 1, 0, 0, 0, 0, 1]);
+  });
+
+  it("counts two workouts on one date as two posts and one day", () => {
+    const result = buildBreakdown(
+      input({ posts: [post("2024-03-02", 10), post("2024-03-02", 11)] }),
+    );
+
+    expect(result.totals.posts).toBe(2);
+    expect(result.totals.daysPosted).toBe(1);
+    expect(result.postDates).toEqual(["2024-03-02"]);
+  });
+
+  it("returns post dates oldest first", () => {
+    const result = buildBreakdown(
+      input({ posts: [post("2024-05-09"), post("2024-01-03")] }),
+    );
+
+    expect(result.postDates).toEqual(["2024-01-03", "2024-05-09"]);
+  });
+
+  it("tells a Q from a co-Q and counts both as leading", () => {
+    const result = buildBreakdown(
+      input({
+        posts: [
+          post("2024-02-01", 10, "q", 12),
+          post("2024-02-08", 10, "co_q", 31),
+          post("2024-02-15", 10, "pax", 99),
+        ],
+        history: {
+          postsBeforeYear: 40,
+          previousYearPosts: 30,
+          firstPostDate: "2022-06-04",
+          firstPostOrgId: 11,
+          firstLedDate: "2023-04-01",
+        },
+      }),
+    );
+
+    expect(result.totals).toMatchObject({ posts: 3, qs: 1, coQs: 1 });
+    expect(result.leading).toEqual({
+      count: 2,
+      firstEverDate: "2023-04-01",
+      firstThisYear: false,
+      // The 99 was a workout he only attended
+      biggestPaxCount: 31,
+    });
+    expect(result.places[0]).toMatchObject({ posts: 3, led: 2 });
+  });
+
+  it("marks the year he first led", () => {
+    const result = buildBreakdown(
+      input({
+        posts: [post("2024-09-07", 10, "q")],
+        history: {
+          postsBeforeYear: 5,
+          previousYearPosts: 5,
+          firstPostDate: "2023-01-07",
+          firstPostOrgId: 10,
+          firstLedDate: "2024-09-07",
+        },
+      }),
+    );
+
+    expect(result.leading.firstThisYear).toBe(true);
+    expect(result.leading.biggestPaxCount).toBeNull();
+  });
+
+  it("ranks places by posts and names the first his home", () => {
+    const result = buildBreakdown(
+      input({
+        posts: [
+          post("2024-01-02", 20),
+          post("2024-01-03", 11),
+          post("2024-01-04", 11),
+          post("2024-01-05", 30),
+        ],
+      }),
+    );
+
+    expect(result.places.map((place) => place.orgId)).toEqual([11, 20, 30]);
+    expect(result.home).toMatchObject({
+      orgId: 11,
+      name: "The Forge",
+      regionId: 1,
+      regionName: "Home Region",
+      posts: 2,
+    });
+    expect(result.totals.aos).toBe(3);
+    // The org with no region adds none
+    expect(result.totals.regions).toBe(2);
+  });
+
+  it("breaks a tie between places by the lower org id", () => {
+    const result = buildBreakdown(
+      input({ posts: [post("2024-01-02", 20), post("2024-01-03", 10)] }),
+    );
+
+    expect(result.places.map((place) => place.orgId)).toEqual([10, 20]);
+  });
+
+  it("caps the places it returns but still counts them all", () => {
+    const many = Array.from({ length: BREAKDOWN_MAX_PLACES + 5 }, (_, index) =>
+      post("2024-06-01", 1000 + index),
+    );
+    const result = buildBreakdown(input({ posts: many }));
+
+    expect(result.places).toHaveLength(BREAKDOWN_MAX_PLACES);
+    expect(result.totals.aos).toBe(BREAKDOWN_MAX_PLACES + 5);
+  });
+
+  it("caps the crew it returns", () => {
+    const crew = Array.from({ length: BREAKDOWN_MAX_CREW + 3 }, (_, index) => ({
+      userId: index + 1,
+      f3Name: `Pax ${index}`,
+      avatarUrl: null,
+      together: 50 - index,
+    }));
+    const result = buildBreakdown(input({ crew, paxMet: 40 }));
+
+    expect(result.crew).toHaveLength(BREAKDOWN_MAX_CREW);
+    expect(result.crew[0]?.userId).toBe(1);
+    expect(result.totals.paxMet).toBe(40);
+  });
+
+  it("finds the longest run of back-to-back weeks and the best week", () => {
+    const result = buildBreakdown(
+      input({
+        posts: [
+          // Three weeks running, Monday to Sunday
+          post("2024-01-01"),
+          post("2024-01-14"), // the Sunday that ends the second week
+          post("2024-01-15"),
+          // A gap, then two weeks with three posts in the first
+          post("2024-03-04"),
+          post("2024-03-06"),
+          post("2024-03-08"),
+          post("2024-03-11"),
+        ],
+      }),
+    );
+
+    expect(result.streak).toEqual({ longestWeeks: 3, bestWeekPosts: 3 });
+  });
+
+  it("puts Sunday in the week that began the Monday before", () => {
+    expect(weekIndex("2024-01-07")).toBe(weekIndex("2024-01-01"));
+    expect(weekIndex("2024-01-08")).toBe(weekIndex("2024-01-01") + 1);
+  });
+
+  it("places the year in his time in F3", () => {
+    const result = buildBreakdown(
+      input({
+        posts: [post("2024-04-01"), post("2024-04-02")],
+        history: {
+          postsBeforeYear: 120,
+          previousYearPosts: 80,
+          firstPostDate: "2022-11-05",
+          firstPostOrgId: 11,
+          firstLedDate: null,
+        },
+      }),
+    );
+
+    expect(result.lifetime).toEqual({
+      postsThroughYear: 122,
+      firstPostDate: "2022-11-05",
+      firstPostAoName: "The Forge",
+      yearsIn: 3,
+      isFirstYear: false,
+    });
+    expect(result.previousYear).toEqual({ posts: 80 });
+  });
+
+  it("knows a first year", () => {
+    const result = buildBreakdown(
+      input({
+        posts: [post("2024-08-10", 20)],
+        history: {
+          postsBeforeYear: 0,
+          previousYearPosts: 0,
+          firstPostDate: "2024-08-10",
+          firstPostOrgId: 20,
+          firstLedDate: null,
+        },
+      }),
+    );
+
+    expect(result.lifetime).toMatchObject({
+      yearsIn: 1,
+      isFirstYear: true,
+      firstPostAoName: "The Yard",
+    });
+  });
+
+  it("says whether the year is over, and through which date it counted", () => {
+    const during = buildBreakdown(input({ today: "2024-07-04" }));
+    expect(during.complete).toBe(false);
+    expect(during.throughDate).toBe("2024-07-04");
+
+    const lastDay = buildBreakdown(input({ today: "2024-12-31" }));
+    expect(lastDay.complete).toBe(false);
+    expect(lastDay.throughDate).toBe("2024-12-31");
+
+    const after = buildBreakdown(input({ today: "2025-01-01" }));
+    expect(after.complete).toBe(true);
+    expect(after.throughDate).toBe("2024-12-31");
+  });
+});
+
+describe("breakdownThroughDate", () => {
+  it("is today inside the year and December 31 after it", () => {
+    expect(breakdownThroughDate(2024, "2024-02-29")).toBe("2024-02-29");
+    expect(breakdownThroughDate(2024, "2026-05-01")).toBe("2024-12-31");
+  });
+});
