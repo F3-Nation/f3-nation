@@ -50,6 +50,12 @@ variable "extra_service_accounts" {
   default     = []
 }
 
+variable "alert_metrics" {
+  description = "Declare the log-based counters the production alert policies read (modules/log-metrics). Set in production stacks only: infra/monitoring alerts on production projects."
+  type        = bool
+  default     = false
+}
+
 variable "secrets" {
   description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read the secrets env_secrets and retained_secrets name. Values are added outside tofu so they never reach state."
   type        = map(set(string))

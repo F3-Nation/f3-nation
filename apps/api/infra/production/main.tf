@@ -76,6 +76,9 @@ module "app" {
     failure_threshold = 6
   }
 
+  # The counters infra/monitoring's production alert policies read.
+  alert_metrics = true
+
   services = local.services
   project_iam_bindings = {
     "roles/owner"                = [local.tofu_apply]
