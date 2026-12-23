@@ -1,4 +1,4 @@
-import { type PlaceDetails } from "~/map-constants";
+import type { PlaceDetails } from "~/map-constants";
 import { getGoogleApiKey } from "./runtime-config";
 
 // Cache for place details (placeId -> details)

@@ -1,4 +1,4 @@
-import { type PlaceResult } from "~/map-constants";
+import type { PlaceResult } from "~/map-constants";
 import { createRef } from "react";
 
 import { ZustandStore } from "@acme/shared/common/classes";

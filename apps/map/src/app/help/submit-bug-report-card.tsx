@@ -1,6 +1,7 @@
 "use client";
 
-import { type FeedbackSchema, FeedbackType } from "~/map-constants";
+import { FeedbackType } from "~/map-constants";
+import type { FeedbackSchema } from "~/map-constants";
 import * as React from "react";
 
 import { feedbackSchema } from "@acme/shared/app/constants";
