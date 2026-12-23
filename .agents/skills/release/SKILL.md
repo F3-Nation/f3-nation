@@ -218,7 +218,8 @@ The prompt says when a run is unattended. Otherwise treat it as interactive.
      `prefix` in that stack's `versions.tf` `backend "gcs"` block
      (`apps/<app>/production`), and its `key` in the `drift` job of
      `.github/workflows/infra.yml` (`<app>_production`). Delete the
-     "Before approving" bullet for an app not deployed by its stacks.
+     "Before approving" and "If the deploy stops" bullets for an app not
+     deployed by its stacks.
    - `{{BACKUP_BLOCK}}`: the row backup in
      [Database blocks](commands.md#database-blocks), plus a "Later" item
      that deletes the file. `{{QUIET_WINDOW_BLOCK}}` repeats it in full where

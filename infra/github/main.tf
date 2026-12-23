@@ -38,7 +38,9 @@ locals {
     # "F3 Nation Tofu Plan" app's private key and the Cloudflare read token
     # from secrets set by hand (infra/README.md). Each release of an app
     # deployed by its stacks plans its production stack here before the
-    # production approval, so the app's release tags may deploy too.
+    # production approval, so the app's release tags may deploy too. The
+    # release-tags ruleset (scripts/release-protections.sh) lets only org
+    # admins and Release Please create those tags.
     "tofu-plan" = {
       reviewers         = []
       can_admins_bypass = true

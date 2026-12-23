@@ -167,7 +167,7 @@ run
 assert_eq "plan-only plans and lists, and never applies" "0 init;plan;show;" "$status $calls"
 assert_eq "plan-only writes the change list" "update module.app.google_cloud_run_v2_service.this" "$(cat "$tmp_dir/list")"
 assert_contains "plan-only lists the changes in the summary" "update module.app.google_cloud_run_v2_service.this" "$summary"
-assert_contains "plan-only says nothing was applied" "before approval" "$summary"
+assert_contains "plan-only says nothing was applied" "Not applied:" "$summary"
 logged="$(cat "$tmp_dir/bin/calls.log")"
 assert_contains "plan-only takes no state lock" "plan -lock=false -input=false" "$logged"
 assert_contains "plan-only plans with a placeholder image" "-var placeholder_image=" "$logged"
@@ -216,6 +216,15 @@ printf '%s\n' "create module.app.google_cloud_run_v2_service.this" >"$tmp_dir/pu
 run
 assert_eq "a different action on a published address stops before applying" "1 init;plan;show;" "$status $calls"
 
+# The placeholder image always lists the service's update; a retry with the
+# same image after a partial apply plans none.
+printf '%s\n' "$update_line" "update module.app.google_project_iam_member.m" >"$tmp_dir/published"
+run none '{"resource_changes":[{"address":"module.app.google_project_iam_member.m","change":{"actions":["update"]}}]}'
+assert_eq "a published service update the plan lacks still applies" "0 init;plan;show;apply;" "$status $calls"
+printf '%s\n' "update module.app.google_project_iam_member.m" >"$tmp_dir/published"
+run none '{"resource_changes":[{"address":"module.app.google_cloud_run_v2_service.this","change":{"actions":["update"]}},{"address":"module.app.google_project_iam_member.m","change":{"actions":["update"]}}]}'
+assert_eq "an unpublished service update stops before applying" "1 init;plan;show;" "$status $calls"
+
 : >"$tmp_dir/published"
 run none '{}'
 assert_eq "an empty plan matching an empty published list applies" "0 init;plan;show;apply;" "$status $calls"
@@ -228,6 +237,12 @@ assert_contains "a missing published list is reported" "the published change lis
 opts=(--published)
 run
 assert_eq "--published without a file is a usage error" "2 " "$status $calls"
+opts=(--published "")
+run
+assert_eq "--published with an empty file name is a usage error" "2 " "$status $calls"
+opts=(--plan-only "")
+run
+assert_eq "--plan-only with an empty file name is a usage error" "2 " "$status $calls"
 opts=(--plan-only "$tmp_dir/list" --published "$tmp_dir/published")
 run
 assert_eq "--plan-only and --published together are a usage error" "2 " "$status $calls"

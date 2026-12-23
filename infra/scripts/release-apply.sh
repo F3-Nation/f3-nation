@@ -11,13 +11,14 @@
 # plan takes no state lock, which the plan account can't write, and sets a
 # placeholder image: the release's image reaches the Production registry only
 # after approval. The change list names each change's action and address, not
-# the image, and each deploy run builds the image anew, so both plans list the
-# service as an update.
+# the image, so a new image and the placeholder both list the service's update.
 #
 # --published <file> applies only when the plan's change list equals the one
 # in <file>, as --plan-only wrote it before approval. Any difference stops the
 # deploy, since the approver didn't read it; re-running the plan job publishes
-# a new list and asks for a new approval.
+# a new list and asks for a new approval. The one exception is a published
+# update of the Cloud Run service that the plan lacks: the placeholder always
+# lists it, and a retry with an image the service already runs plans none.
 #
 # The repository is public, and so are run logs and summaries: the output
 # lists only each change's action and address and each error's summary and
@@ -97,7 +98,7 @@ if ! tofu -chdir="${dir}" init -no-color -input=false -lockfile=readonly >/dev/n
 fi
 
 if [[ -n "${plan_only}" ]]; then
-  # Any image will do; the var description in modules/cloud-run-app names this one.
+  # Any image will do; this is the one the module's var description names.
   tofu -chdir="${dir}" plan -lock=false -input=false -json -var "release=${release}" \
     -var "placeholder_image=us-docker.pkg.dev/cloudrun/container/hello" -out=tfplan >"${log}" 2>&1 || fail plan
 else
@@ -127,8 +128,9 @@ changes="$(bash "${here}/plan-summary.sh" "${dir}" tfplan)" || {
 sorted() { LC_ALL=C sort <<<"$1" | sed '/^$/d'; }
 
 if [[ -n "${published}" ]]; then
-  unpublished="$(comm -23 <(sorted "${changes}") <(sorted "${approved}"))"
-  unplanned="$(comm -13 <(sorted "${changes}") <(sorted "${approved}"))"
+  unpublished="$(LC_ALL=C comm -23 <(sorted "${changes}") <(sorted "${approved}"))"
+  unplanned="$(LC_ALL=C comm -13 <(sorted "${changes}") <(sorted "${approved}") |
+    grep -Ev '^update [^ ]*google_cloud_run_v2_service\.' || true)"
   if [[ -n "${unpublished}${unplanned}" ]]; then
     {
       echo "### ${dir}: the plan differs from the change list published before approval"
@@ -153,7 +155,10 @@ if grep -Eq '^([a-z]+,)*delete(,[a-z]+)* ' <<<"${resource_changes}"; then
 fi
 
 if [[ -n "${plan_only}" ]]; then
-  printf '%s' "${changes}" >"${plan_only}" || exit 1
+  printf '%s' "${changes}" >"${plan_only}" || {
+    echo '{"@level":"error","diagnostic":{"summary":"the change list couldn'"'"'t be written"}}' >"${log}"
+    fail "writing the change list"
+  }
   echo "Not applied: the deploy applies it after approval." | tee -a "${summary}"
   exit 0
 fi

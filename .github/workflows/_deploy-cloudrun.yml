@@ -353,6 +353,21 @@ jobs:
           ref: ${{ needs.ci-gate.outputs.sha }}
           persist-credentials: false
 
+      # The scripts come from the workflow's own commit, not the release's, so
+      # a release tagged before a script change can still be redeployed.
+      - name: Check out the deploy scripts
+        if: inputs.infra_stack != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .deploy-scripts
+          sparse-checkout: infra/scripts
+          persist-credentials: false
+
+      - name: Use the workflow's deploy scripts
+        if: inputs.infra_stack != ''
+        run: rm -rf infra/scripts && cp -R .deploy-scripts/infra/scripts infra/scripts
+
       - name: Read the OpenTofu version
         if: inputs.infra_stack != ''
         id: tofu
@@ -461,6 +476,19 @@ jobs:
           ref: ${{ needs.ci-gate.outputs.sha }}
           persist-credentials: false
 
+      # The scripts come from the workflow's own commit, not the release's, so
+      # a release tagged before a script change can still be redeployed.
+      - name: Check out the deploy scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .deploy-scripts
+          sparse-checkout: infra/scripts
+          persist-credentials: false
+
+      - name: Use the workflow's deploy scripts
+        run: rm -rf infra/scripts && cp -R .deploy-scripts/infra/scripts infra/scripts
+
       - name: Read the OpenTofu version
         id: tofu
         run: echo "version=$(cat infra/.opentofu-version)" >>"$GITHUB_OUTPUT"
@@ -535,6 +563,21 @@ jobs:
         with:
           ref: ${{ needs.ci-gate.outputs.sha }}
           persist-credentials: false
+
+      # The scripts come from the workflow's own commit, not the release's, so
+      # a release tagged before a script change can still be redeployed.
+      - name: Check out the deploy scripts
+        if: inputs.infra_stack != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .deploy-scripts
+          sparse-checkout: infra/scripts
+          persist-credentials: false
+
+      - name: Use the workflow's deploy scripts
+        if: inputs.infra_stack != ''
+        run: rm -rf infra/scripts && cp -R .deploy-scripts/infra/scripts infra/scripts
 
       - name: Read the OpenTofu version
         if: inputs.infra_stack != ''

@@ -88,9 +88,11 @@ code reach each environment together:
   deployment, copies the image to production's registry, then applies
   `apps/<app>/infra/production`.
 
-Each job applies the stack at the release commit with
+Each deploy job applies the stack at the release commit with
 [`scripts/release-apply.sh`](scripts/release-apply.sh), as the environment's
-`TOFU_APPLY_SA`, and lists the changes in the run summary. The stack runs the
+`TOFU_APPLY_SA`, and lists the changes in the run summary. Every job runs the
+`infra/scripts` of the deploy workflow's own commit, so a release tagged
+before a script change can still be redeployed. The stack runs the
 image tagged with the release's version, by the digest the tag points to, so
 the image and its settings start together in one new revision, in either
 direction: deploying an earlier release gets that release's settings with
@@ -101,10 +103,12 @@ serving.
 
 The plan-prod plan takes no state lock and sets a placeholder image, since
 the release's image reaches production's registry only after approval. A
-change list names each change's action and address, not the image, and each
-run builds the image anew, so both plans list the service as `update`. The production deploy applies only a plan whose change list equals
-the published one, and otherwise stops before applying anything and lists
-the difference. To deploy the new plan, re-run the plan-prod job: GitHub
+change list names each change's action and address, not the image, so the
+placeholder lists the service's `update` as a new image does. The production
+deploy applies only a plan whose change list equals the published one, and
+otherwise stops before applying anything and lists the difference. The one
+exception is a published service `update` its plan lacks, as when a retry
+after a partial apply deploys the image the service already runs. To deploy the new plan, re-run the plan-prod job: GitHub
 re-runs the production deploy after it, and that waits for a new approval.
 
 A release whose plan deletes or replaces a resource fails before applying
