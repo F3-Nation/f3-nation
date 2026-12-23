@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import type { Viewport } from "next";
+import { appVersion } from "@/lib/app-version";
 
 export const viewport: Viewport = {
   themeColor: "#e01f1f",
@@ -16,6 +17,9 @@ export const metadata: Metadata = {
   icons: {
     icon: "/favicon.ico",
     apple: "/f3_logo.png",
+  },
+  other: {
+    version: appVersion,
   },
 };
 
