@@ -15,16 +15,19 @@ mock_provider "google" {
 
 mock_provider "external" {
   mock_data "external" {
-    defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
+    # Each external program reads its own key: enabled-services.sh prints
+    # services, log-metrics.sh prints metrics.
+    defaults = { result = { services = "iam.googleapis.com,logging.googleapis.com,run.googleapis.com,secretmanager.googleapis.com", metrics = "app_error_count" } }
   }
 }
 
 variables {
   project_id       = "p"
-  services         = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"]
+  services         = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"]
   iam_bindings     = { "roles/owner" = ["user:a@example.com"] }
   service_accounts = ["app@p.iam.gserviceaccount.com"]
   secrets          = ["oauth-client-secret"]
+  log_metrics      = ["app_error_count"]
 }
 
 run "passes_when_everything_live_is_declared" {
@@ -38,7 +41,7 @@ run "passes_when_everything_live_is_declared" {
   }
 
   assert {
-    condition     = toset(keys(google_project_service.this)) == toset(["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"])
+    condition     = toset(keys(google_project_service.this)) == toset(["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"])
     error_message = "Every declared API should be managed."
   }
 
@@ -60,7 +63,7 @@ run "warns_on_an_enabled_api_not_declared" {
   command = plan
 
   variables {
-    services = ["iam.googleapis.com", "run.googleapis.com"]
+    services = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com"]
   }
 
   expect_failures = [check.untracked_apis]
@@ -85,6 +88,36 @@ run "passes_when_a_declared_resource_is_already_gone" {
     service_accounts = ["app@p.iam.gserviceaccount.com", "retired@p.iam.gserviceaccount.com"]
     secrets          = ["oauth-client-secret", "retired-secret"]
     buckets          = ["retired-bucket"]
+    log_metrics      = ["app_error_count", "retired_count"]
+  }
+}
+
+run "warns_on_a_log_metric_not_declared" {
+  command = plan
+
+  variables {
+    log_metrics = []
+  }
+
+  expect_failures = [check.untracked_log_metrics]
+}
+
+run "skips_the_log_metric_check_without_the_logging_api" {
+  command = plan
+
+  override_data {
+    target = data.external.enabled_services
+    values = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
+  }
+
+  variables {
+    services    = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"]
+    log_metrics = []
+  }
+
+  assert {
+    condition     = length(data.external.log_metrics) == 0
+    error_message = "Log metrics can't be listed while the Logging API is disabled, so the check must not try."
   }
 }
 
@@ -155,11 +188,11 @@ run "warns_on_a_bucket_not_declared" {
 
   override_data {
     target = data.external.enabled_services
-    values = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage.googleapis.com" } }
+    values = { result = { services = "iam.googleapis.com,logging.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage.googleapis.com" } }
   }
 
   variables {
-    services = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"]
+    services = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"]
   }
 
   override_data {
