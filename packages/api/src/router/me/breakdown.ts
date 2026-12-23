@@ -21,6 +21,7 @@ import { getAncestorIdsByOrg } from "../../check-has-role-on-org";
 import {
   BREAKDOWN_MAX_CREW,
   BREAKDOWN_MAX_PLACES,
+  BREAKDOWN_MAX_POSTS,
   breakdownThroughDate,
   buildBreakdown,
 } from "../../lib/breakdown";
@@ -47,7 +48,37 @@ export const breakdownInputSchema = z.object({
     .describe(
       "The calendar year to tell, from 2011 up to the current year (UTC).",
     ),
+  through: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .describe(
+      "Tell the year as it stood at the end of this date (YYYY-MM-DD, within the year asked for) instead of as it stands today. A date later than today is treated as today.",
+    ),
 });
+
+/**
+ * The moment to tell a year as of: now, or the end of an earlier date in
+ * that year when one is asked for.
+ * @throws {ORPCError} BAD_REQUEST when the date is not a day of that year
+ */
+export const breakdownAsOf = (
+  year: number,
+  through: string | undefined,
+  now: Date = new Date(),
+): Date => {
+  if (through === undefined) return now;
+  const asOf = new Date(`${through}T00:00:00Z`);
+  const real =
+    !Number.isNaN(asOf.getTime()) &&
+    asOf.toISOString().slice(0, 10) === through;
+  if (!real || !through.startsWith(`${year}-`)) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: "`through` must be a date in the year asked for.",
+    });
+  }
+  return through < now.toISOString().slice(0, 10) ? asOf : now;
+};
 
 const date = (what: string) => z.string().describe(`${what}, as YYYY-MM-DD.`);
 
@@ -65,6 +96,13 @@ const placeSchema = z.object({
     .number()
     .int()
     .describe("His posts here in the year as the Q or a co-Q."),
+  latitude: z
+    .number()
+    .nullable()
+    .describe(
+      "Latitude of the location most of his posts here met at; null when none had coordinates.",
+    ),
+  longitude: z.number().nullable().describe("That location's longitude."),
 });
 
 export const breakdownSchema = z.object({
@@ -98,6 +136,12 @@ export const breakdownSchema = z.object({
         .int()
         .describe(
           "Different men who attended a non-private workout with him in the year.",
+        ),
+      minutes: z
+        .number()
+        .int()
+        .describe(
+          "Minutes he spent at those workouts: each one's recorded start to end time, or 60 where the times are missing, out of order or more than four hours apart.",
         ),
     })
     .describe("His headline numbers for the year."),
@@ -157,6 +201,16 @@ export const breakdownSchema = z.object({
           .int()
           .nullable()
           .describe("The headcount on the backblast, when one was recorded."),
+        startTime: z
+          .string()
+          .nullable()
+          .describe(
+            "When it started, as HHMM in the workout's own local time; null when not recorded that way.",
+          ),
+        title: z
+          .string()
+          .nullable()
+          .describe("What the workout was called; null when it had no name."),
       }),
     )
     .describe(
@@ -190,11 +244,17 @@ export const breakdownSchema = z.object({
           .number()
           .int()
           .describe("Non-private workouts in the year both attended."),
+        dates: z
+          .array(date("A workout both attended"))
+          .max(BREAKDOWN_MAX_POSTS)
+          .describe(
+            "The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice.",
+          ),
       }),
     )
     .max(BREAKDOWN_MAX_CREW)
     .describe(
-      "The men he posted with most at non-private workouts, most first; at most 10. Never includes contact details.",
+      "The men he posted with most at non-private workouts, most first; at most 16. Never includes contact details.",
     ),
   leading: z
     .object({
@@ -270,9 +330,16 @@ export const fetchBreakdown = async (
       orgId: instance.orgId,
       attendanceType: attendance.attendanceType,
       paxCount: instance.paxCount,
+      title: instance.name,
+      startTime: instance.startTime,
+      endTime: instance.endTime,
+      locationId: instance.locationId,
+      latitude: schema.locations.latitude,
+      longitude: schema.locations.longitude,
     })
     .from(attendance)
     .innerJoin(instance, eq(instance.id, attendance.eventInstanceId))
+    .leftJoin(schema.locations, eq(schema.locations.id, instance.locationId))
     .where(hisPostsInYear);
 
   const [history] = await db
@@ -295,7 +362,15 @@ export const fetchBreakdown = async (
     .orderBy(asc(instance.startDate), asc(instance.id))
     .limit(1);
 
-  const posts: BreakdownPost[] = yearRows;
+  const posts: BreakdownPost[] = yearRows.map(
+    ({ locationId, latitude, longitude, ...post }) => ({
+      ...post,
+      location:
+        locationId !== null && latitude !== null && longitude !== null
+          ? { id: locationId, latitude, longitude }
+          : null,
+    }),
+  );
 
   const orgIds = [...new Set(posts.map((post) => post.orgId))];
   if (first && !orgIds.includes(first.orgId)) orgIds.push(first.orgId);
@@ -419,6 +494,41 @@ const fetchCrew = async (
     );
   const byId = new Map(names.map((name) => [name.id, name]));
 
+  // The days he shared with each of them, from the same workouts counted
+  // above, so a man's dates always number his count.
+  const shared = await db
+    .select({
+      userId: other.userId,
+      date: schema.eventInstances.startDate,
+    })
+    .from(schema.attendance)
+    .innerJoin(
+      schema.eventInstances,
+      eq(schema.eventInstances.id, schema.attendance.eventInstanceId),
+    )
+    .innerJoin(
+      other,
+      and(
+        eq(other.eventInstanceId, schema.attendance.eventInstanceId),
+        eq(other.isPlanned, false),
+        inArray(
+          other.userId,
+          top.map((member) => member.userId),
+        ),
+      ),
+    )
+    .where(hisOpenPostsInYear)
+    .orderBy(
+      asc(schema.eventInstances.startDate),
+      asc(schema.eventInstances.id),
+    );
+  const datesById = new Map<number, string[]>();
+  for (const row of shared) {
+    const dates = datesById.get(row.userId) ?? [];
+    dates.push(row.date);
+    datesById.set(row.userId, dates);
+  }
+
   return {
     paxMet: others.length,
     crew: top.map((member) => ({
@@ -426,6 +536,7 @@ const fetchCrew = async (
       f3Name: byId.get(member.userId)?.f3Name ?? null,
       avatarUrl: byId.get(member.userId)?.avatarUrl ?? null,
       together: member.together,
+      dates: (datesById.get(member.userId) ?? []).slice(0, BREAKDOWN_MAX_POSTS),
     })),
   };
 };

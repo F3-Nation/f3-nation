@@ -16,6 +16,13 @@ export interface BreakdownPost {
   attendanceType: "pax" | "q" | "co_q";
   /** The headcount recorded on the backblast, when one was. */
   paxCount: number | null;
+  /** What the event was called, usually the backblast's title. */
+  title: string | null;
+  /** The event's start and end time as recorded, usually `HHMM`. */
+  startTime: string | null;
+  endTime: string | null;
+  /** Where it met, when the event has a location with coordinates. */
+  location: { id: number; latitude: number; longitude: number } | null;
 }
 
 /** An org he posted at, with the region it sits under. */
@@ -45,6 +52,8 @@ export interface BreakdownCrewMember {
   avatarUrl: string | null;
   /** Workouts in the year both men attended. */
   together: number;
+  /** The date of each of those workouts, oldest first: one per workout. */
+  dates: string[];
 }
 
 export interface BreakdownInput {
@@ -70,6 +79,9 @@ interface BreakdownPlace {
   posts: number;
   /** Posts here where he was the Q or a co-Q. */
   led: number;
+  /** Where most of his posts here met, when any had coordinates. */
+  latitude: number | null;
+  longitude: number | null;
 }
 
 /** One of his posts, as the story draws it. */
@@ -78,6 +90,9 @@ interface BreakdownPostRow {
   orgId: number;
   attendanceType: "pax" | "q" | "co_q";
   paxCount: number | null;
+  /** When it started, `HHMM` in the workout's own local time. */
+  startTime: string | null;
+  title: string | null;
 }
 
 export interface Breakdown {
@@ -93,6 +108,7 @@ export interface Breakdown {
     aos: number;
     regions: number;
     paxMet: number;
+    minutes: number;
   };
   lifetime: {
     postsThroughYear: number;
@@ -120,9 +136,13 @@ export interface Breakdown {
 
 /** How many places and crew members a Breakdown carries at most. */
 export const BREAKDOWN_MAX_PLACES = 50;
-export const BREAKDOWN_MAX_CREW = 10;
+export const BREAKDOWN_MAX_CREW = 16;
 /** More than any man posts in a year; a guard, not a page size. */
 export const BREAKDOWN_MAX_POSTS = 1000;
+/** A post with no usable start and end time is counted as this long. */
+export const BREAKDOWN_DEFAULT_MINUTES = 60;
+/** A recorded length past this is taken for a typo, not a workout. */
+const BREAKDOWN_LONGEST_MINUTES = 240;
 
 const DAY_MS = 86_400_000;
 /** Monday, January 5, 1970: the first Monday of the epoch. */
@@ -133,6 +153,24 @@ const utcMs = (date: string): number => Date.parse(`${date}T00:00:00Z`);
 /** Which Monday-to-Sunday week a date is in, counted from the epoch. */
 export const weekIndex = (date: string): number =>
   Math.floor((utcMs(date) - FIRST_MONDAY_MS) / (7 * DAY_MS));
+
+/** Minutes past midnight for a time recorded as `HHMM`, or null. */
+const clockMinutes = (time: string | null): number | null => {
+  if (time === null || !/^\d{4}$/.test(time)) return null;
+  const hours = Number(time.slice(0, 2));
+  const minutes = Number(time.slice(2));
+  return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
+};
+
+/** How long a post lasted, from its recorded times or the default. */
+const postMinutes = (post: BreakdownPost): number => {
+  const start = clockMinutes(post.startTime);
+  const end = clockMinutes(post.endTime);
+  const length = start !== null && end !== null ? end - start : 0;
+  return length > 0 && length <= BREAKDOWN_LONGEST_MINUTES
+    ? length
+    : BREAKDOWN_DEFAULT_MINUTES;
+};
 
 /** The last date of the year that has happened yet, `YYYY-MM-DD`. */
 export const breakdownThroughDate = (year: number, today: string): string => {
@@ -148,7 +186,18 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
   const weekdays = Array.from({ length: 7 }, () => 0);
   const dates = new Set<string>();
   const perWeek = new Map<number, number>();
-  const perOrg = new Map<number, { posts: number; led: number }>();
+  const perOrg = new Map<
+    number,
+    {
+      posts: number;
+      led: number;
+      locations: Map<
+        number,
+        { posts: number; latitude: number; longitude: number }
+      >;
+    }
+  >();
+  let minutes = 0;
   let qs = 0;
   let coQs = 0;
   let biggestPaxCount: number | null = null;
@@ -167,9 +216,23 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
     if (led && post.paxCount !== null) {
       biggestPaxCount = Math.max(biggestPaxCount ?? 0, post.paxCount);
     }
-    const tally = perOrg.get(post.orgId) ?? { posts: 0, led: 0 };
+    minutes += postMinutes(post);
+    const tally = perOrg.get(post.orgId) ?? {
+      posts: 0,
+      led: 0,
+      locations: new Map<
+        number,
+        { posts: number; latitude: number; longitude: number }
+      >(),
+    };
     tally.posts++;
     if (led) tally.led++;
+    if (post.location) {
+      const { id, latitude, longitude } = post.location;
+      const spot = tally.locations.get(id) ?? { posts: 0, latitude, longitude };
+      spot.posts++;
+      tally.locations.set(id, spot);
+    }
     perOrg.set(post.orgId, tally);
   }
 
@@ -177,6 +240,10 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
   const places: BreakdownPlace[] = [...perOrg.entries()]
     .map(([orgId, tally]) => {
       const org = orgs.get(orgId);
+      // Where most of his posts here met; the lower location id on a tie
+      const [spot] = [...tally.locations.entries()].sort(
+        ([aId, a], [bId, b]) => b.posts - a.posts || aId - bId,
+      );
       return {
         orgId,
         name: org?.name ?? "",
@@ -184,6 +251,8 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
         regionName: org?.regionName ?? null,
         posts: tally.posts,
         led: tally.led,
+        latitude: spot?.[1].latitude ?? null,
+        longitude: spot?.[1].longitude ?? null,
       };
     })
     .sort((a, b) => b.posts - a.posts || a.orgId - b.orgId);
@@ -220,6 +289,7 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
       aos: places.length,
       regions: regions.size,
       paxMet: input.paxMet,
+      minutes,
     },
     lifetime: {
       postsThroughYear: history.postsBeforeYear + posts.length,
@@ -243,11 +313,14 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
           a.date.localeCompare(b.date) || a.eventInstanceId - b.eventInstanceId,
       )
       .slice(0, BREAKDOWN_MAX_POSTS)
-      .map(({ date, orgId, attendanceType, paxCount }) => ({
-        date,
-        orgId,
-        attendanceType,
-        paxCount,
+      .map((post) => ({
+        date: post.date,
+        orgId: post.orgId,
+        attendanceType: post.attendanceType,
+        paxCount: post.paxCount,
+        startTime:
+          clockMinutes(post.startTime) === null ? null : post.startTime,
+        title: post.title?.trim() ? post.title.trim() : null,
       })),
     streak: {
       longestWeeks,

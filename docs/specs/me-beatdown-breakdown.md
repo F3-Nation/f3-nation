@@ -57,14 +57,23 @@ later than the last date counted.
 - **AC-3a** — GIVEN his posts in the year WHEN the year is requested THEN
   `posts` lists each one oldest first with its date, the id of the org it
   belongs to (the same ids `places` uses), his attendance type and the
-  recorded headcount or null. Two posts on one date are two rows, the event
-  instance created first coming first. The list is capped at 1,000 rows; the
-  totals count every post. A row carries nothing about who else was there.
+  recorded headcount or null, the start time as `HHMM` (null when it is not
+  recorded that way) and the event's name with surrounding spaces removed
+  (null when blank). Two posts on one date are two rows, the event instance
+  created first coming first. The list is capped at 1,000 rows; the totals
+  count every post. A row carries nothing about who else was there.
+- **AC-3b** — GIVEN his posts in the year WHEN the year is requested THEN
+  `totals.minutes` adds up, for each post, the minutes from its start time
+  to its end time when both are recorded as `HHMM`, the end is later than the
+  start and they are no more than 240 minutes apart, and 60 minutes for any
+  other post.
 - **AC-4** — GIVEN posts at several orgs WHEN the year is requested THEN
   `places` lists each org with its post count and the count he led, most
   posts first with the lower org id first on a tie, capped at 50; `home` is
   the first of them, or null in a year with no posts; `totals.aos` counts all
-  of them even past the cap.
+  of them even past the cap. A place carries the latitude and longitude of
+  the location most of his posts there met at, the lower location id on a
+  tie, or nulls when none of them had a location with coordinates.
 - **AC-5** — GIVEN an org at any depth below a region, or an event instance
   that belongs to a region itself WHEN the year is requested THEN that place
   carries the id and name of the region, and `totals.regions` counts the
@@ -89,14 +98,22 @@ later than the last date counted.
   recorded one.
 - **AC-9** — GIVEN other men with actual attendance at the same event
   instances as his posts in the year, private event instances left out WHEN
-  the year is requested THEN `crew` lists up to 10 of them by how many such
+  the year is requested THEN `crew` lists up to 16 of them by how many such
   workouts they shared, most first with the lower user id first on a tie, and
   `totals.paxMet` counts all of them. A crew entry holds a user id, F3 name,
-  avatar and the shared count, and nothing else: no email, phone or other
-  contact detail of any man appears anywhere in the response.
+  avatar, the shared count and the date of each shared workout oldest first
+  (one entry per workout, so as many dates as the count), and nothing else:
+  no email, phone or other contact detail of any man appears anywhere in the
+  response. The dates are of workouts the caller attended himself.
 - **AC-10** — GIVEN a year that has not ended WHEN it is requested THEN
   `complete` is false and `throughDate` is today; GIVEN a year that has
   ended THEN `complete` is true and `throughDate` is its December 31.
+- **AC-10a** — GIVEN a `through` date inside the year and before today WHEN
+  the year is requested THEN every number is as it stood at the end of that
+  date: `complete` is false, `throughDate` is that date and nothing dated
+  after it is counted, the lifetime numbers included. A `through` date of
+  today or later is treated as today. A `through` that is not a real
+  `YYYY-MM-DD` date in the year asked for is `BAD_REQUEST`.
 - **AC-11** — GIVEN a year after the current one, a year before 2011, or a
   missing or non-integer year WHEN it is requested THEN the response is
   `BAD_REQUEST` and nothing is read.
@@ -122,7 +139,8 @@ on nothing the caller supplies.
 - The page in the me app that tells the story, and its copy and artwork.
 - A shareable image or public link to a man's year.
 - Goals for the year ahead.
-- Weather, miles, or anything else not derived from attendance.
+- Weather, sunrise, miles, or anything else not held in the database. The
+  coordinates and start times returned let a client work those out itself.
 - Reading from the PAX Vault Parquet datasets. The numbers here come from
   the operational database at request time; a precomputed source can replace
   the reads later without changing the response.
@@ -136,6 +154,8 @@ on nothing the caller supplies.
   are not counted (AC-2).
 - An anonymous caller and an API key are refused (section 5).
 - A private workout counts as a post and reveals no one who was there (AC-9).
+- A year asked for through an earlier date holds only what had happened by
+  then (AC-10a).
 
 ## 8. Observability
 

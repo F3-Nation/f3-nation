@@ -30,7 +30,11 @@ import {
   uniqueId,
 } from "../../__tests__/test-utils";
 import { router } from "../../index";
-import { BREAKDOWN_FIRST_YEAR, fetchBreakdown } from "./breakdown";
+import {
+  BREAKDOWN_FIRST_YEAR,
+  breakdownAsOf,
+  fetchBreakdown,
+} from "./breakdown";
 
 const YEAR = 2024;
 /** A day well after the year, so the year is complete. */
@@ -56,6 +60,7 @@ describe("me.breakdown", () => {
   const createdUserIds: number[] = [];
   const createdOrgIds: number[] = [];
   const createdEventInstanceIds: number[] = [];
+  const createdLocationIds: number[] = [];
 
   let him: { id: number; email: string; f3Name: string | null };
   let buddy: { id: number; f3Name: string | null };
@@ -153,12 +158,33 @@ describe("me.breakdown", () => {
     const lastYear = await createWorkout(awayAoId, "2023-11-11");
     await attend(lastYear, him.id);
 
-    // The year: three at home (one as Q, with a headcount), one away
-    const jan = await createWorkout(homeAoId, "2024-01-01");
+    const [park] = await db
+      .insert(schema.locations)
+      .values({
+        orgId: regionId,
+        name: `Breakdown park ${uniqueId()}`,
+        isActive: true,
+        latitude: 43.61,
+        longitude: -116.2,
+      })
+      .returning();
+    createdLocationIds.push(park!.id);
+
+    // The year: three at home (one as Q, with a headcount), one away. The
+    // two in January met at the park; one has its times on record.
+    const jan = await createWorkout(homeAoId, "2024-01-01", {
+      name: "New Year Burner",
+      locationId: park!.id,
+    });
     await attend(jan, him.id);
     await attend(jan, buddy.id);
     await attend(jan, acquaintance.id);
-    const janQ = await createWorkout(homeAoId, "2024-01-08", { paxCount: 14 });
+    const janQ = await createWorkout(homeAoId, "2024-01-08", {
+      paxCount: 14,
+      locationId: park!.id,
+      startTime: "0530",
+      endTime: "0615",
+    });
     await attend(janQ, him.id, "q");
     await attend(janQ, buddy.id);
     const june = await createWorkout(homeAoId, "2024-06-15");
@@ -201,6 +227,11 @@ describe("me.breakdown", () => {
         .delete(schema.eventInstances)
         .where(inArray(schema.eventInstances.id, createdEventInstanceIds));
     }
+    if (createdLocationIds.length > 0) {
+      await db
+        .delete(schema.locations)
+        .where(inArray(schema.locations.id, createdLocationIds));
+    }
     for (const userId of createdUserIds.splice(0).reverse()) {
       try {
         await cleanup.user(userId);
@@ -242,32 +273,44 @@ describe("me.breakdown", () => {
           orgId: homeAoId,
           attendanceType: "pax",
           paxCount: null,
+          startTime: null,
+          title: "New Year Burner",
         },
         {
           date: "2024-01-08",
           orgId: homeAoId,
           attendanceType: "q",
           paxCount: 14,
+          startTime: "0530",
+          title: expect.stringMatching(/^Breakdown workout /) as string,
         },
         {
           date: "2024-06-15",
           orgId: homeAoId,
           attendanceType: "co_q",
           paxCount: null,
+          startTime: null,
+          title: expect.stringMatching(/^Breakdown workout /) as string,
         },
         {
           date: "2024-06-15",
           orgId: awayAoId,
           attendanceType: "pax",
           paxCount: null,
+          startTime: null,
+          title: expect.stringMatching(/^Breakdown workout /) as string,
         },
         {
           date: "2024-09-01",
           orgId: homeAoId,
           attendanceType: "pax",
           paxCount: null,
+          startTime: null,
+          title: expect.stringMatching(/^Breakdown workout /) as string,
         },
       ]);
+      // 45 minutes on record for one; an hour assumed for the other four
+      expect(result.totals.minutes).toBe(285);
       expect(result.months[0]).toBe(2);
       expect(result.months[5]).toBe(2);
       expect(result.months[8]).toBe(1);
@@ -297,12 +340,17 @@ describe("me.breakdown", () => {
         regionName,
         posts: 4,
         led: 2,
+        latitude: 43.61,
+        longitude: -116.2,
       });
       expect(result.places).toHaveLength(2);
+      // No location on record for the away post
       expect(result.places[1]).toMatchObject({
         orgId: awayAoId,
         regionId: otherRegionId,
         posts: 1,
+        latitude: null,
+        longitude: null,
       });
       expect(result.totals).toMatchObject({ aos: 2, regions: 2 });
     });
@@ -363,12 +411,14 @@ describe("me.breakdown", () => {
           f3Name: buddy.f3Name,
           avatarUrl: null,
           together: 2,
+          dates: ["2024-01-01", "2024-01-08"],
         },
         {
           userId: acquaintance.id,
           f3Name: "Breakdown Acquaintance",
           avatarUrl: null,
           together: 1,
+          dates: ["2024-01-01"],
         },
       ]);
       expect(result.totals.paxMet).toBe(2);
@@ -454,6 +504,47 @@ describe("me.breakdown", () => {
       await expect(
         createClient().me.breakdown({ year: BREAKDOWN_FIRST_YEAR - 1 }),
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
+    it("tells a year as it stood on an earlier date", async () => {
+      const whole = await createClient().me.breakdown({ year: YEAR });
+      const byMarch = await createClient().me.breakdown({
+        year: YEAR,
+        through: "2024-03-01",
+      });
+
+      expect(whole.breakdown.totals.posts).toBe(5);
+      expect(byMarch.breakdown).toMatchObject({
+        complete: false,
+        throughDate: "2024-03-01",
+        totals: { posts: 2, qs: 1, paxMet: 2, minutes: 105 },
+      });
+      expect(byMarch.breakdown.crew.map((man) => man.dates)).toEqual([
+        ["2024-01-01", "2024-01-08"],
+        ["2024-01-01"],
+      ]);
+    });
+
+    it("refuses an as-of date outside the year, or one that is no date", async () => {
+      for (const through of ["2023-12-31", "2024-02-30", "2024-13-01"]) {
+        await expect(
+          createClient().me.breakdown({ year: YEAR, through }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
+      await expect(
+        createClient().me.breakdown({ year: YEAR, through: "March 1" }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    });
+
+    it("treats an as-of date still to come as today", () => {
+      const now = new Date("2024-06-15T09:30:00Z");
+
+      expect(breakdownAsOf(2024, undefined, now)).toBe(now);
+      expect(breakdownAsOf(2024, "2024-06-15", now)).toBe(now);
+      expect(breakdownAsOf(2024, "2024-12-31", now)).toBe(now);
+      expect(breakdownAsOf(2024, "2024-03-01", now).toISOString()).toBe(
+        "2024-03-01T00:00:00.000Z",
+      );
     });
 
     it("tells the current year while it is still running", async () => {
