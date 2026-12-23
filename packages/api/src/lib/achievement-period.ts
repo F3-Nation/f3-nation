@@ -32,8 +32,10 @@ const periodOf = (
  * The year and period a hand-given award counts toward, from the date it was
  * earned (YYYY-MM-DD). The year is always the calendar year, even when a weekly
  * award's ISO week belongs to the neighboring year: 2025-12-29 is 2025 week 1.
- * Both values are part of the award's key, so a different convention would let
- * a user hold the same award twice.
+ * Both values are part of the award's key, so changing how they are computed
+ * would let a user be given an award they already hold for the same period. A
+ * lifetime award is keyed to its calendar year, so it can be given again in
+ * another year.
  */
 export const getAwardPeriod = (
   cadence: AchievementCadence | null,

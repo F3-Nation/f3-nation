@@ -58,6 +58,7 @@ from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     escape_mrkdwn,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
     update_local_region_records,
@@ -238,7 +239,9 @@ class AchievementService:
 # F3 API calls
 # =============================================================================
 ACHIEVEMENT_PATH = "/v1/achievement"
-UNLINKED_WORKSPACE = "This workspace isn't linked to a region, so the achievement can't be saved."
+UNLINKED_WORKSPACE = "This workspace isn't linked to a region, so it can't save or award achievements."
+# Longer than the client's default: an award that times out leaves its outcome unknown.
+AWARD_TIMEOUT_SECONDS = 20.0
 NOT_REGION_ACHIEVEMENT = "This achievement isn't one of your region's achievements."
 
 
@@ -271,6 +274,7 @@ def award_achievement(achievement_id: int, org_id: int, user_ids: List[int], ear
     return get_f3_api_client().post(
         f"{ACHIEVEMENT_PATH}/id/{achievement_id}/award",
         json={"orgId": org_id, "userIds": user_ids, "earnedOn": earned_on},
+        timeout_seconds=AWARD_TIMEOUT_SECONDS,
     )
 
 
@@ -1242,6 +1246,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         pax for pax in achievement_slack_user_list if pax.user_id in result["awardedUserIds"]
     ]
 
+    announcements: List[tuple[str, str]] = []  # (channel, text)
     if region_record.send_achievements and achievement_slack_user_list:
         achievement_description = achievement_info.description
         achievement_image_url = achievement_info.image_url
@@ -1255,14 +1260,14 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
                 msg += f"\n\nEarned by {user_tag}!"
                 if achievement_image_url:
                     msg += f"\n{achievement_image_url}"
-                client.chat_postMessage(channel=region_record.achievement_channel, text=msg)
+                announcements.append((region_record.achievement_channel, msg))
         elif region_record.achievement_channel and region_record.achievement_send_option == "post_summary":
             earners = ", ".join(f"<@{pax.slack_id}>" for pax in achievement_slack_user_list)
             desc = f": {achievement_description}" if achievement_description else ""
             msg = f"🏆 *{achievement_name}*{desc}\nEarned by {earners}"
             if achievement_image_url:
                 msg += f"\n{achievement_image_url}"
-            client.chat_postMessage(channel=region_record.achievement_channel, text=msg)
+            announcements.append((region_record.achievement_channel, msg))
         elif region_record.achievement_send_option == "send_in_dms_only":
             for pax in achievement_slack_user_list:
                 msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement_name}*"
@@ -1270,12 +1275,35 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
                     msg += f"\n_{achievement_description}_"
                 if achievement_image_url:
                     msg += f"\n{achievement_image_url}"
-                client.chat_postMessage(channel=pax.slack_id, text=msg)
+                announcements.append((pax.slack_id, msg))
 
+    # The awards are already saved, so a failed post must not read as a failed award: submitting again
+    # would find everyone already awarded and announce nobody.
+    announcement_failed = False
+    for channel, text in announcements:
+        try:
+            client.chat_postMessage(channel=channel, text=text)
+        except Exception as error:
+            announcement_failed = True
+            log_error_event(
+                logger,
+                "slackbot.achievement.announce_failed",
+                error,
+                org_id=region_record.org_id,
+                achievement_id=achievement_id,
+            )
+
+    notices = []
+    if announcement_failed:
+        notices.append(
+            f"The *{escape_mrkdwn(achievement_name)}* awards were saved, but some announcements couldn't be sent. "
+            "There's no need to award them again."
+        )
     if already_awarded:
         holders = ", ".join(f"<@{pax.slack_id}>" for pax in already_awarded)
-        client.chat_postMessage(
-            channel=safe_get(body, "user", "id"),
-            text=f"*{escape_mrkdwn(achievement_name)}* wasn't awarded again to PAX who already had it "
-            f"for that period: {holders}",
+        notices.append(
+            f"*{escape_mrkdwn(achievement_name)}* wasn't awarded again to PAX who already had it "
+            f"for that period: {holders}"
         )
+    if notices:
+        client.chat_postMessage(channel=safe_get(body, "user", "id"), text="\n\n".join(notices))

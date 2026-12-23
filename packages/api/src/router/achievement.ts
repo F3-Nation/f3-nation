@@ -20,6 +20,7 @@ const DESCRIPTION_MAX = 500;
 const FILTER_IDS_MAX = 100;
 const FILTER_CLAUSES_MAX = 20;
 const AWARD_USERS_MAX = 500;
+const EARNED_ON_MIN = "2000-01-01";
 
 const idSchema = z.number().int().min(1).max(2147483647);
 const idListSchema = z.array(idSchema).max(FILTER_IDS_MAX);
@@ -385,7 +386,7 @@ const crupdateInputSchema = z.object({
   autoFilters: autoFiltersSchema.optional(),
 });
 
-/** Today's date (YYYY-MM-DD) in US Central time, which award dates use. */
+/** Today's date (YYYY-MM-DD) in US Central time, the date stored on an award given by hand. */
 const todayCentral = () =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Chicago",
@@ -652,11 +653,16 @@ export const achievementRouter = {
           .array(idSchema)
           .min(1)
           .max(AWARD_USERS_MAX)
-          .describe("Users to award, from any region; repeats are ignored"),
+          .describe(
+            "Active users to award, from any region; repeats are ignored",
+          ),
         earnedOn: z.iso
           .date()
+          .refine((date) => date >= EARNED_ON_MIN, {
+            error: `Must be ${EARNED_ON_MIN} or later`,
+          })
           .describe(
-            "Date the achievement was earned (YYYY-MM-DD), which sets the period",
+            `Date the achievement was earned (YYYY-MM-DD), ${EARNED_ON_MIN} or later, which sets the period`,
           ),
       }),
     )
@@ -679,7 +685,8 @@ export const achievementRouter = {
       }
       await ctx.assertPermissionsOnOrg(org.id);
 
-      // Sorted, so two calls naming the same users lock them in the same order.
+      // Sorted, so two calls awarding the same users insert in the same order
+      // and can't deadlock on the award key.
       const userIds = [...new Set(input.userIds)].sort((a, b) => a - b);
 
       // The region, achievement and users stay locked until the awards are
@@ -719,16 +726,23 @@ export const achievementRouter = {
           throw badRequest("This region can't award this achievement");
         }
 
-        const found = await tx
+        const activeUsers = await tx
           .select({ id: schema.users.id })
           .from(schema.users)
-          .where(inArray(schema.users.id, userIds))
+          .where(
+            and(
+              inArray(schema.users.id, userIds),
+              eq(schema.users.status, "active"),
+            ),
+          )
           .orderBy(asc(schema.users.id))
-          .for("key share");
-        if (found.length !== userIds.length) {
-          throw new ORPCError("NOT_FOUND", {
-            message: "One or more users were not found",
-          });
+          .for("share");
+        const activeIds = new Set(activeUsers.map((user) => user.id));
+        const refused = userIds.filter((id) => !activeIds.has(id));
+        if (refused.length > 0) {
+          throw badRequest(
+            `Every awarded user must be active; refused user ids: ${refused.join(", ")}`,
+          );
         }
 
         const period = getAwardPeriod(achievement.autoCadence, input.earnedOn);

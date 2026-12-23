@@ -1314,7 +1314,7 @@ describe("Achievement Router", () => {
         .achievement.award({
           id: row.id,
           orgId: region.id,
-          userIds: [first!, second!],
+          userIds: [second!, first!],
           earnedOn: "2026-04-15",
         })
         .finally(() => vi.useRealTimers());
@@ -1543,17 +1543,28 @@ describe("Achievement Router", () => {
       await expectRefused("NOT_FOUND", { id: row.id, orgId: 2147483000 });
     });
 
-    it("awards nobody when one user doesn't exist", async () => {
+    it("awards nobody and names the refused ids when a user is missing or inactive", async () => {
       const region = await createOrg("region");
       const row = await insertAchievement({ specificOrgId: region.id });
-      const [userId] = await createUsers(1);
+      const [active, inactive] = await createUsers(2);
+      await db
+        .update(schema.users)
+        .set({ status: "inactive" })
+        .where(eq(schema.users.id, inactive!));
       await editorOf(region);
 
-      await expectRefused("NOT_FOUND", {
-        id: row.id,
-        orgId: region.id,
-        userIds: [userId!, 2147483000],
+      await expect(
+        createTestClient().achievement.award({
+          id: row.id,
+          orgId: region.id,
+          userIds: [2147483000, active!, inactive!],
+          earnedOn: "2026-08-01",
+        }),
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: `Every awarded user must be active; refused user ids: ${inactive}, 2147483000`,
       });
+      expect(await readAwards(row.id)).toEqual([]);
     });
 
     it.each([
@@ -1563,6 +1574,7 @@ describe("Achievement Router", () => {
         { userIds: Array.from({ length: 501 }, (_, i) => i + 1) },
       ],
       ["a date that isn't on the calendar", { earnedOn: "2026-02-30" }],
+      ["a date before 2000", { earnedOn: "0026-04-15" }],
     ])("rejects %s", async (_, override) => {
       const region = await createOrg("region");
       const row = await insertAchievement({ specificOrgId: region.id });
@@ -1581,7 +1593,7 @@ describe("Achievement Router", () => {
       expect(await readAwards(row.id)).toEqual([]);
     });
 
-    it.each(["achievement", "region"] as const)(
+    it.each(["achievement", "region", "user"] as const)(
       "refuses when a deactivation of the %s commits while the award waits",
       async (target) => {
         const region = await createOrg("region");
@@ -1604,6 +1616,11 @@ describe("Achievement Router", () => {
               .update(schema.achievements)
               .set({ isActive: false })
               .where(eq(schema.achievements.id, row.id));
+          } else if (target === "user") {
+            await tx
+              .update(schema.users)
+              .set({ status: "inactive" })
+              .where(inArray(schema.users.id, userIds));
           } else {
             await tx
               .update(schema.orgs)

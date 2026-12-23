@@ -24,8 +24,8 @@ Achievements are not live: the screens open only for the regions listed in
   - [`apps/slackbot/features/achievements.py`](../../apps/slackbot/features/achievements.py):
     `handle_tag_achievement`
 - Storage: one `achievements_x_users` row per award, keyed by achievement, user,
-  `award_year` and `award_period`. `date_awarded` is the day the award was
-  given, in US Central time, not the day it was earned.
+  `award_year` and `award_period`. For an award given by hand, `date_awarded`
+  is the day it was given, in US Central time, not the day it was earned.
 
 ### Award periods
 
@@ -45,10 +45,10 @@ Two results of this table are easy to misread as errors in the data:
 - A weekly award around New Year keeps its calendar year even when its ISO week
   belongs to the neighboring year. December 29, 2025 is 2025 week 1, the same
   period as early January 2025.
-- A lifetime award given by hand is keyed to a calendar year, while the
-  automatic award job
+- A lifetime award given by hand is keyed to a calendar year, so the same PAX
+  can be given it again with a date in another year. The automatic award job
   ([`award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py))
-  stores lifetime as year -1, period -1. The two don't block each other.
+  stores lifetime as year -1, period -1, so the two don't block each other.
 
 ## 3. User stories
 
@@ -66,7 +66,7 @@ Two results of this table are easy to misread as errors in the data:
   unchanged, and only the new awards are announced.
 - **AC-3** — GIVEN at least one PAX already held the award WHEN the form is
   submitted THEN the person who submitted it gets a direct message naming them.
-- **AC-4** — GIVEN one of the users doesn't exist WHEN the award is requested
+- **AC-4** — GIVEN one of the users doesn't exist or is inactive WHEN the award is requested
   THEN nobody is awarded.
 - **AC-5** — GIVEN the achievement is deleted or belongs to another region WHEN
   the award is requested THEN it is refused, nobody is awarded or announced,
@@ -75,16 +75,20 @@ Two results of this table are easy to misread as errors in the data:
   same moment THEN each PAX gets it once, and only one of the two requests
   reports it as new.
 
+- **AC-7** — GIVEN the awards are saved WHEN a Slack announcement fails THEN the
+  other announcements still go out, and the person who submitted is told the
+  awards were saved but some announcements weren't sent.
+
 ## 5. Roles & authorization (RBAC)
 
 | Action                             | Allowed                                                                                   | Explicitly denied                                         |
 | ---------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
 | Call `achievement.award`           | Callers with the Manage entities permission on the awarding region                        | Callers with it only on another region; signed-in PAX     |
-| Award a region's own achievement   | That region                                                                               | Every other region                                        |
+| Award a region's own achievement   | That region, while active                                                                 | Every other region; that region while inactive            |
 | Award a nation-wide achievement    | Any active region                                                                         | Inactive regions and orgs that aren't regions             |
 | Submit `/tag-achievement` in Slack | Anyone in the workspace of a region in the alpha list; the bot calls the API with its key | Everyone in other workspaces; workspaces without a region |
 
-The PAX can be from any region, so a region can award a visitor.
+The PAX must be active but can be from any region, so a region can award a visitor.
 
 ## 6. Out of scope / non-goals
 
@@ -102,3 +106,5 @@ The PAX can be from any region, so a region can award a visitor.
 
 - `slackbot.achievement.award_refused` (warning): the API turned an award down;
   carries the error code, org id and achievement id.
+- `slackbot.achievement.announce_failed` (error): an award was saved but one of
+  its announcements wasn't sent; carries the org id and achievement id.

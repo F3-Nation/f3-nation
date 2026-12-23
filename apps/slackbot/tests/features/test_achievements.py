@@ -572,7 +572,7 @@ def test_tagging_announces_every_new_award_and_sends_no_notice(award_bot, send_o
     messages = award_bot.submit(send_option)
 
     assert [channel for channel, _ in messages] == channels
-    assert all("Iron <PAX>" in text for _, text in messages)
+    assert all("*Iron" in text for _, text in messages)
 
 
 @pytest.mark.parametrize(
@@ -631,6 +631,30 @@ def test_a_refused_award_shows_a_reason_and_announces_nothing(award_bot, detail,
 
     assert award_bot.submit() == []
     assert award_bot.send_error.call_args.args[2] == shown
+    logged = award_bot.logger.warning.call_args.args[0]
+    assert "slackbot.achievement.award_refused" in logged
+    assert "code=BAD_REQUEST" in logged and f"org_id={REGION_ID}" in logged and "achievement_id=5" in logged
+
+
+def test_a_failed_announcement_does_not_stop_the_others_or_look_like_a_failed_award(award_bot):
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None, None]
+
+    messages = award_bot.submit("send_in_dms_only")
+
+    assert [channel for channel, _ in messages] == ["U1", "U2", "UADMIN"]
+    assert "saved" in messages[-1][1] and "couldn't be sent" in messages[-1][1]
+    award_bot.logger.log.assert_called_once()
+    award_bot.send_error.assert_not_called()
+
+
+def test_a_failed_announcement_still_tells_the_submitter_who_already_had_it(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None]
+
+    (_, _), (channel, notice) = award_bot.submit("post_summary")
+
+    assert channel == "UADMIN"
+    assert "couldn't be sent" in notice and "<@U1>" in notice
 
 
 def test_other_award_failures_go_to_the_shared_error_handler(award_bot):
@@ -650,4 +674,5 @@ def test_award_achievement_posts_to_the_award_endpoint_as_the_bot(monkeypatch):
     api.post.assert_called_once_with(
         "/v1/achievement/id/5/award",
         json={"orgId": REGION_ID, "userIds": [101], "earnedOn": "2026-04-15"},
+        timeout_seconds=20.0,
     )

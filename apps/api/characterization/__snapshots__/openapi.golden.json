@@ -2749,7 +2749,7 @@
               "schema": {
                 "properties": {
                   "earnedOn": {
-                    "description": "Date the achievement was earned (YYYY-MM-DD), which sets the period",
+                    "description": "Date the achievement was earned (YYYY-MM-DD), 2000-01-01 or later, which sets the period",
                     "format": "date",
                     "type": "string"
                   },
@@ -2760,7 +2760,7 @@
                     "type": "integer"
                   },
                   "userIds": {
-                    "description": "Users to award, from any region; repeats are ignored",
+                    "description": "Active users to award, from any region; repeats are ignored",
                     "items": {
                       "maximum": 2147483647,
                       "minimum": 1,
