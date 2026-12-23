@@ -12,6 +12,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, join } from "node:path";
 import process from "node:process";
 
@@ -49,42 +50,36 @@ function read(path) {
   return cache.get(path);
 }
 
-// The lines with comments blanked: a line that is only a comment (`#`, `//` or
-// `--`; in JS/TS `//` or a line starting with `*`), and in JS/TS each block
-// comment that opens at the start of a line or JSX expression, up to its
-// closing marker. A block comment that opens after code is not recognized,
-// because a glob in a string looks the same. Text inside string literals is
-// still checked, and a template literal's lines are never read as comments.
-// Template literals are tracked by counting backticks, not by parsing.
-function blankComments(lines, isJs) {
-  if (!isJs) {
-    return lines.map((line) => (/^\s*(#|\/\/|--)/.test(line) ? "" : line));
-  }
-  let inBlock = false;
-  let inTemplate = false;
-  const code = (text) => {
-    const backticks = text.replace(/\\./g, "").split("`").length - 1;
-    if (backticks % 2 === 1) inTemplate = !inTemplate;
-    return text;
-  };
-  return lines.map((line) => {
-    if (inTemplate) return code(line);
-    let rest = line;
-    for (;;) {
-      if (!inBlock) {
-        if (/^\s*(\/\/|\*(?!.*\*\/|\/))/.test(rest)) return "";
-        // A `*` line that closes a comment opened after code: skip to its end.
-        const open = /^\s*(?:\{?\s*\/\*|(?=\*))/.exec(rest);
-        if (!open) return code(rest);
-        rest = rest.slice(open[0].length);
-        inBlock = true;
-      }
-      const end = rest.indexOf("*/");
-      if (end === -1) return "";
-      rest = rest.slice(end + 2);
-      inBlock = false;
+const require = createRequire(import.meta.url);
+
+// JS/TS with each comment replaced by spaces, keeping line breaks. TypeScript's
+// parser decides what is a comment, so a comment marker inside a string,
+// template literal or regular expression hides nothing. Text inside string
+// literals is still checked.
+function stripJsComments(path, text) {
+  if (!/\/[/*]/.test(text)) return text;
+  const ts = require("typescript");
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  let out = "";
+  const visit = (node) => {
+    // JSDoc nodes repeat text that is also the next token's leading trivia.
+    if (ts.isJSDoc(node)) return;
+    const children = node.getChildren(source);
+    if (children.length > 0) {
+      children.forEach(visit);
+      return;
     }
-  });
+    // Between a token's full start and its start is only space and comments.
+    const start = node.getStart(source);
+    out += text.slice(node.getFullStart(), start).replace(/[^\r\n]/g, " ");
+    out += text.slice(start, node.getEnd());
+  };
+  visit(source);
+  // Text the walk missed would go unchecked, so stop instead.
+  if (out.length !== text.length) {
+    throw new Error(`${path}: could not separate comments from code`);
+  }
+  return out;
 }
 
 const isJsPath = (path) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
@@ -147,12 +142,13 @@ function stripSqlComments(sql) {
 }
 
 // The file's text with comments blanked, so line numbers still match: every
-// comment in SQL, those `blankComments` recognizes elsewhere.
+// comment in SQL and JS/TS, comment-only lines (`#`, `//` or `--`) elsewhere.
 function codeText(path) {
   const text = read(path);
   if (text === null) return null;
   if (path.endsWith(".sql")) return stripSqlComments(text);
-  return blankComments(text.split("\n"), isJsPath(path)).join("\n");
+  if (isJsPath(path)) return stripJsComments(path, text);
+  return text.replace(/^[^\S\n]*(#|\/\/|--).*$/gm, "");
 }
 
 // Yields [lineNumber, line] for each line whose code matches `pattern`.

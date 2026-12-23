@@ -177,6 +177,12 @@ expect "code after a star line closes a comment fails" 1 "apps/auth/src/code.ts"
 expect "comment marker in a template literal hides nothing" 1 "packages/api/src/r.ts" $'const text = `\n/*\n`;\nconst flag = z.coerce.boolean();' "r.ts:4"
 expect "escaped backtick doesn't end a template literal" 1 "packages/api/src/r.ts" $'const text = `a \\` b\n/*\n`;\nconst flag = z.coerce.boolean();' "r.ts:4"
 expect "comment after a template literal passes" 0 "packages/api/src/r.ts" $'const text = `\na\n`;\n/*\nz.coerce.boolean()\n*/'
+expect "backtick in a string doesn't start a template literal" 1 "packages/api/src/r.ts" $'const tick = "`";\nconst text = `\n/*\n`;\nconst flag = z.coerce.boolean();' "r.ts:5"
+expect "comment markers in a regular expression hide nothing" 1 "packages/api/src/r.ts" $'const re = /[`"/*]/;\nconst flag = z.coerce.boolean();' "r.ts:2"
+expect "multi-line comment opened after code passes" 0 "packages/api/src/r.ts" $'const a = 1; /* never\nz.coerce.boolean() */'
+expect "trailing line comment passes" 0 "packages/api/src/r.ts" 'const a = 1; // not z.coerce.boolean()'
+expect "code in a template literal substitution fails" 1 "packages/api/src/r.ts" 'const a = `// ${z.coerce.boolean()}`;' "r.ts:1"
+expect "code after JSX text with a comment marker fails" 1 "apps/region-pages/src/a.tsx" $'const a = <p>\n/*\n</p>;\nconst b = <div dangerouslySetInnerHTML={x} />;' "a.tsx:4"
 expect "glob in a string hides nothing" 1 "apps/auth/src/code.ts" $'const g = "src/**/*.ts";\nconst c = Math.random();' "code.ts:2"
 expect "short node tag fails" 1 "apps/x/Dockerfile" "FROM node:24-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24 differs"
 expect "untagged node image fails" 1 "apps/x/Dockerfile" "FROM node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag (none) differs"
