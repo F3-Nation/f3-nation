@@ -3,6 +3,8 @@ import json
 from logging import Logger
 from typing import List
 
+from f3_data_models.models import SlackUser
+from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from application.ao import AoData
@@ -12,7 +14,7 @@ from application.position.service import PositionService
 from infrastructure.api_client.ao_repository import get_api_ao_repository
 from infrastructure.api_client.position_repository import get_api_position_repository
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import SLACK_USERS, get_user, safe_convert, safe_get
+from utilities.helper_functions import get_user, safe_convert, safe_get
 from utilities.slack import actions, forms, orm
 
 # ---------------------------------------------------------------------------
@@ -133,12 +135,16 @@ class PositionViews:
 # ---------------------------------------------------------------------------
 
 
-def _user_id_to_slack_id_map(team_id: str) -> dict:
-    from utilities.helper_functions import ensure_slack_users_loaded
+def _linked_user_ids(team_id: str) -> dict[str, int]:
+    """Return the F3 user ID linked to each Slack account in the workspace.
 
-    ensure_slack_users_loaded()
-    # list() copies the view in one step; listener threads add and remove SLACK_USERS entries concurrently
-    return {su.user_id: su.slack_id for su in list(SLACK_USERS.values()) if su.slack_team_id == team_id}
+    Reads the database instead of the SLACK_USERS cache: a save replaces the holders the SLT form shows, so an
+    outdated link would remove or swap one.
+    """
+    slack_users = DbManager.find_records(
+        SlackUser, filters=[SlackUser.slack_team_id == team_id, SlackUser.user_id.is_not(None)]
+    )
+    return {su.slack_id: su.user_id for su in slack_users}
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +177,7 @@ def build_config_slt_form(
 
     aos = ao_service.get_region_aos(region_record.org_id)
 
-    user_id_to_slack_id = _user_id_to_slack_id_map(region_record.team_id)
+    user_id_to_slack_id = {user_id: slack_id for slack_id, user_id in _linked_user_ids(region_record.team_id).items()}
 
     form = PositionViews.build_slt_modal(
         position_assignments=position_assignments,
@@ -254,6 +260,7 @@ def handle_new_position_post(
 
 def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = body["view"]["state"]["values"]
+    linked_user_ids = _linked_user_ids(region_record.team_id)
     org_assignments: dict = {}
 
     for key, value in form_data.items():
@@ -261,16 +268,26 @@ def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, contex
             position_id, org_id = map(int, key.replace(actions.SLT_SELECT, "").split("_"))
             org_id = org_id if org_id != 0 else region_record.org_id
             slack_user_ids = value[key].get("selected_users", [])
-            users = [get_user(u, region_record, client, logger) for u in slack_user_ids]
-            user_ids = [u.user_id for u in users if u]
+            user_ids = [
+                linked_user_ids.get(u) or get_user(u, region_record, client, logger).user_id for u in slack_user_ids
+            ]
 
             if org_id not in org_assignments:
                 org_assignments[org_id] = {}
             org_assignments[org_id][position_id] = user_ids
 
     service = _build_position_service()
+    shown_user_ids = set(linked_user_ids.values())
     for org_id, position_map in org_assignments.items():
-        assignments = [{"positionId": pos_id, "userIds": uid_list} for pos_id, uid_list in position_map.items()]
+        # The save replaces every holder, so keep the ones the form cannot show because they have no Slack account here.
+        for position in service.get_positions_with_assignments(org_id, region_record.org_id):
+            if position.id in position_map:
+                position_map[position.id] += [u.user_id for u in position.users if u.user_id not in shown_user_ids]
+        # A repeated user fails the whole save, such as a kept holder the admin also selected by a new Slack account.
+        assignments = [
+            {"positionId": pos_id, "userIds": list(dict.fromkeys(uid_list))}
+            for pos_id, uid_list in position_map.items()
+        ]
         service.update_org_assignments(org_id=org_id, assignments=assignments)
 
 

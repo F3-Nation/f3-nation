@@ -233,9 +233,7 @@ def test_nonproduction_known_user_preserves_link_without_slack_lookup(monkeypatc
     assert result.user_id == 77
 
 
-def test_nonproduction_get_user_preloads_complete_cache_for_positions(monkeypatch):
-    from features import positions
-
+def test_nonproduction_get_user_preloads_complete_cache(monkeypatch):
     first = SimpleNamespace(slack_id="U_FIRST", user_id=78, slack_team_id="T_CACHE")
     second = SimpleNamespace(slack_id="U_SECOND", user_id=79, slack_team_id="T_CACHE")
     session = _use_fake_nonproduction_db(monkeypatch, {"record": first})
@@ -253,7 +251,7 @@ def test_nonproduction_get_user_preloads_complete_cache_for_positions(monkeypatc
     )
 
     assert result is first
-    assert positions._user_id_to_slack_id_map("T_CACHE") == {78: "U_FIRST", 79: "U_SECOND"}
+    assert helper_functions.SLACK_USERS == {("T_CACHE", "U_FIRST"): first, ("T_CACHE", "U_SECOND"): second}
     assert session.lookup_count == 0
 
 
@@ -832,8 +830,6 @@ def test_names_and_avatars_are_workspace_scoped_with_raw_id_fallback(return_urls
 
 
 def test_refresh_retains_pairs_and_deterministically_selects_legacy_duplicates(monkeypatch):
-    from features import positions
-
     cache = helper_functions.SLACK_USERS
     rows = [
         SimpleNamespace(id=4, slack_team_id="T_FIRST", slack_id="USHARED", user_id=11, slack_updated=None),
@@ -843,10 +839,8 @@ def test_refresh_retains_pairs_and_deterministically_selects_legacy_duplicates(m
     ]
     monkeypatch.setattr(helper_functions.DbManager, "find_records", lambda *_a, **_k: rows)
     helper_functions.update_local_slack_users()
-    assert helper_functions.SLACK_USERS is cache is positions.SLACK_USERS
+    assert helper_functions.SLACK_USERS is cache
     assert cache == {("T_FIRST", "USHARED"): rows[2], ("T_SECOND", "USHARED"): rows[3]}
-    assert positions._user_id_to_slack_id_map("T_FIRST") == {13: "USHARED"}
-    assert positions._user_id_to_slack_id_map("T_SECOND") == {22: "USHARED"}
     helper_functions.update_local_slack_users(rows[0])
     assert cache[("T_FIRST", "USHARED")] is rows[0]
     assert cache[("T_SECOND", "USHARED")] is rows[3]
@@ -1317,7 +1311,7 @@ def test_ensure_region_records_loaded_coalesces_concurrent_cold_starts(monkeypat
     assert list(helper_functions.REGION_RECORDS.keys()) == ["T_CONC"]
 
 
-def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name, extra_cache_modules=()):
+def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name):
     """Start four threads on an empty cache whose first DB load blocks, and return the query count."""
     import threading
     import time
@@ -1334,10 +1328,7 @@ def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name, extra_cache
         release_query.wait(timeout=5)
         return [row]
 
-    cache = {}
-    monkeypatch.setattr(helper_functions, cache_name, cache)
-    for module in extra_cache_modules:
-        monkeypatch.setattr(module, cache_name, cache)
+    monkeypatch.setattr(helper_functions, cache_name, {})
     monkeypatch.setattr(helper_functions.DbManager, "find_records", slow_find_records)
 
     results = []
@@ -1389,23 +1380,6 @@ def test_get_region_record_cold_cache_runs_one_slack_space_query_for_concurrent_
 
     assert calls == 1
     assert [(r.team_id, r.workspace_name) for r in results] == [("T_CONC", "Concurrent")] * 4
-
-
-def test_positions_user_map_loads_an_empty_slack_user_cache(monkeypatch):
-    from features import positions
-
-    row = SimpleNamespace(id=1, slack_team_id="T_POS", slack_id="U_POS", user_id=42, slack_updated=1)
-
-    calls, results = _run_cold_cache_threads(
-        monkeypatch,
-        row,
-        lambda: positions._user_id_to_slack_id_map("T_POS"),
-        cache_name="SLACK_USERS",
-        extra_cache_modules=(positions,),
-    )
-
-    assert calls == 1
-    assert results == [{42: "U_POS"}] * 4
 
 
 @pytest.mark.parametrize(

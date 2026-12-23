@@ -1,6 +1,7 @@
 import os
 import sys
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
@@ -10,7 +11,6 @@ from application.position.service import PositionService
 from features.positions import (
     PositionViews,
     _build_position_service,
-    _user_id_to_slack_id_map,
     build_config_slt_form,
     build_position_list_form,
     handle_config_slt_post,
@@ -252,10 +252,10 @@ class PositionViewsBuildListModalTest(unittest.TestCase):
 class BuildConfigSltFormTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions._build_ao_service")
-    @patch("features.positions._user_id_to_slack_id_map", return_value={})
+    @patch("features.positions._linked_user_ids", return_value={})
     @patch("features.positions.PositionViews.build_slt_modal")
     def test_build_config_slt_form_posts_modal(
-        self, mock_build_modal, mock_uid_map, mock_build_ao_service, mock_build_service
+        self, mock_build_modal, mock_linked_user_ids, mock_build_ao_service, mock_build_service
     ):
         mock_service = MagicMock()
         mock_build_service.return_value = mock_service
@@ -276,10 +276,10 @@ class BuildConfigSltFormTest(unittest.TestCase):
 
     @patch("features.positions._build_position_service")
     @patch("features.positions._build_ao_service")
-    @patch("features.positions._user_id_to_slack_id_map", return_value={})
+    @patch("features.positions._linked_user_ids", return_value={})
     @patch("features.positions.PositionViews.build_slt_modal")
     def test_build_config_slt_form_updates_on_level_change(
-        self, mock_build_modal, mock_uid_map, mock_build_ao_service, mock_build_service
+        self, mock_build_modal, mock_linked_user_ids, mock_build_ao_service, mock_build_service
     ):
         mock_service = MagicMock()
         mock_build_service.return_value = mock_service
@@ -301,6 +301,7 @@ class BuildConfigSltFormTest(unittest.TestCase):
         mock_build_modal.return_value.update_modal.assert_called_once()
 
 
+@patch("features.positions._linked_user_ids", new=MagicMock(return_value={}))
 class HandleConfigSltPostTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions.get_user")
@@ -337,6 +338,93 @@ class HandleConfigSltPostTest(unittest.TestCase):
 
         call_args = mock_service.update_org_assignments.call_args
         self.assertEqual(call_args.kwargs["org_id"], 10)
+
+
+class SltFormHoldersTest(unittest.TestCase):
+    """Open the SLT form and save it, with the Slack links and the current holders each test sets."""
+
+    PRESIDENT, TREASURER = 1, 2
+
+    def setUp(self):
+        self.links = {"U_ALPHA": 100, "U_BRAVO": 200}
+        self.holders = {self.PRESIDENT: [100], self.TREASURER: [200]}
+        self.resolved = {}
+        self.service = MagicMock()
+        self.service.get_positions_with_assignments.side_effect = lambda *_args: [
+            _make_position_with_users(id=position_id, users=[UserAssignmentData(user_id=u) for u in user_ids])
+            for position_id, user_ids in self.holders.items()
+        ]
+        for target, replacement in (
+            ("features.positions._build_position_service", lambda: self.service),
+            ("features.positions._build_ao_service", MagicMock()),
+            ("features.positions.DbManager.find_records", self._find_links),
+            ("features.positions.get_user", self._resolve),
+        ):
+            patcher = patch(target, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _find_links(self, _model, filters):
+        return [SimpleNamespace(slack_id=slack_id, user_id=user_id) for slack_id, user_id in self.links.items()]
+
+    def _resolve(self, slack_user_id, *_args):
+        return SimpleNamespace(user_id=self.resolved[slack_user_id])
+
+    def _open(self):
+        client = MagicMock()
+        build_config_slt_form({"trigger_id": "T1"}, client, MagicMock(), {}, _make_region_record())
+        blocks = {b.get("block_id"): b for b in client.views_push.call_args.kwargs["view"]["blocks"]}
+        return {
+            position_id: blocks[f"{actions.SLT_SELECT}{position_id}_10"]["element"].get("initial_users", [])
+            for position_id in self.holders
+        }
+
+    def _save(self, selected):
+        values = {
+            f"{actions.SLT_SELECT}{position_id}_10": {
+                f"{actions.SLT_SELECT}{position_id}_10": {"selected_users": users}
+            }
+            for position_id, users in selected.items()
+        }
+        handle_config_slt_post(
+            {"view": {"state": {"values": values}}}, MagicMock(), MagicMock(), {}, _make_region_record()
+        )
+        call = self.service.update_org_assignments.call_args.kwargs
+        self.assertEqual(call["org_id"], 10)
+        return {a["positionId"]: a["userIds"] for a in call["assignments"]}
+
+    def test_shows_and_keeps_a_relinked_holder_whose_cached_link_is_outdated(self):
+        self.links["U_ALPHA"] = 101
+        self.holders[self.PRESIDENT] = [101]
+        self.resolved["U_ALPHA"] = 100
+
+        shown = self._open()
+
+        self.assertEqual(shown, {self.PRESIDENT: ["U_ALPHA"], self.TREASURER: ["U_BRAVO"]})
+        self.assertEqual(self._save(shown), self.holders)
+
+    def test_saving_keeps_a_holder_with_no_slack_account_in_the_workspace(self):
+        self.holders[self.PRESIDENT] = [100, 999]
+
+        shown = self._open()
+
+        self.assertEqual(shown[self.PRESIDENT], ["U_ALPHA"])
+        self.assertEqual(self._save(shown), self.holders)
+
+    def test_an_admin_can_still_replace_the_holders_the_form_shows(self):
+        self.holders[self.PRESIDENT] = [100, 999]
+
+        saved = self._save({self.PRESIDENT: ["U_BRAVO"], self.TREASURER: []})
+
+        self.assertEqual(saved, {self.PRESIDENT: [200, 999], self.TREASURER: []})
+
+    def test_a_kept_holder_who_is_also_selected_is_saved_once(self):
+        self.holders[self.PRESIDENT] = [999]
+        self.resolved["U_NEW"] = 999
+
+        saved = self._save({self.PRESIDENT: ["U_NEW"], self.TREASURER: ["U_BRAVO"]})
+
+        self.assertEqual(saved, self.holders)
 
 
 class HandleNewPositionPostTest(unittest.TestCase):
@@ -450,25 +538,3 @@ class BuildPositionServiceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class UserIdToSlackIdMapTest(unittest.TestCase):
-    def test_survives_slack_users_changing_during_iteration(self):
-        users: dict = {}
-
-        class MutatingUser:
-            def __init__(self, user_id, slack_id):
-                self.user_id = user_id
-                self.slack_id = slack_id
-
-            @property
-            def slack_team_id(self):
-                users.setdefault("U_NEW", MagicMock(user_id=99, slack_id="U_NEW", slack_team_id="T_OTHER"))
-                return "T123"
-
-        users["U1"] = MutatingUser(1, "U1")
-        with (
-            patch("features.positions.SLACK_USERS", users),
-            patch("utilities.helper_functions.ensure_slack_users_loaded"),
-        ):
-            self.assertEqual(_user_id_to_slack_id_map("T123"), {1: "U1"})

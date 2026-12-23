@@ -14,6 +14,7 @@ from sqlalchemy import event, inspect, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from features import positions
 from scripts import update_slack_users
 from tests import postgres_fixture
 from utilities import helper_functions
@@ -851,6 +852,18 @@ def test_failed_commit_rolls_back_all_identity_writes_and_cache(isolated_postgre
     with Session(isolated_postgres) as session:
         assert session.scalars(select(User)).all() == []
         assert session.scalars(select(SlackUser)).all() == []
+
+
+def test_positions_form_reads_only_the_workspaces_linked_accounts(isolated_postgres, monkeypatch):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    linked = helper_functions.create_user(
+        {"id": "U_LINKED", "profile": {"email": "linked@example.invalid"}}, team_id="T_FIRST"
+    )
+    unlinked = helper_functions.create_user({"id": "U_UNLINKED", "profile": {}}, team_id="T_FIRST")
+    helper_functions.create_user({"id": "U_OTHER", "profile": {"email": "other@example.invalid"}}, team_id="T_SECOND")
+    assert unlinked.user_id is None
+
+    assert positions._linked_user_ids("T_FIRST") == {"U_LINKED": linked.user_id}
 
 
 def test_nonproduction_same_slack_account_has_independent_workspace_links(isolated_postgres):
