@@ -19,7 +19,7 @@ These rules apply to files under `infra/` and to each app's stacks under
   them. Use `*_iam_member` only on a resource another stack or project owns.
 - Grant people access only through Google security groups, never `user:`
   members: an app's stacks grant `group:gcp.managers.<app>@f3nation.com`.
-  Owners hold `roles/owner` on the organization through
+  Owners get their access from organization-level roles granted to
   `gcp.owners@f3nation.com`, so an app stack's `roles/owner` lists only its
   apply account. The repository is public, and a Workspace admin manages who
   is in each group. A stack that names a new group lists creating it under
