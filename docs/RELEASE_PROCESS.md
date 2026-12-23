@@ -205,9 +205,10 @@ What this does not guarantee:
 - **Newest wins.** Serialization stops overlap, not regressions: an older tag
   dispatched after a newer one still deploys last. Re-dispatch the newer tag
   to fix it.
-- **A current `plan-prod` list.** For an app with stacks, each run's
-  `plan-prod` plans before any production deploy queued ahead of it applies.
-  When the earlier deploy changes which resources the second run's plan
+- **A current `plan-prod` list.** For an app with stacks, `plan-prod` isn't
+  serialized with production deploys, so a run's `plan-prod` may plan before
+  or after an earlier run's production deploy applies. When it plans before,
+  and that earlier deploy changes which resources the second run's plan
   touches, the second run's production deploy stops: re-run its `plan-prod`
   and approve again. When it changes only their values, as two releases that
   each update just the service do, the change lists match and the second

@@ -116,8 +116,10 @@ anything. An owner reviews that plan and applies it by hand from the release
 tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
 the failed deploy job (in production, the plan-prod job, which runs the same
 check); the stack then plans no deletes, so the re-run
-applies. In production that check runs before the deploy copies the image,
-so the owner first copies the release image from staging's registry to
+applies. In production that check runs alongside the staging deploy and
+before the production deploy copies the image, so the owner first waits for
+staging to succeed (finishing its own recovery if it stopped the same way),
+then copies the release image from staging's registry to
 production's, as the deploy job's promotion step does (`docker pull`,
 `docker tag`, `docker push`): the stack looks the image up there. Production's job needs staging's, so when staging stops here,
 production deploys only once that re-run passes. A plan that deletes or
