@@ -14,6 +14,7 @@ import { db } from "~/lib/db";
 import { getJWKS, signAccessToken, signIdToken } from "~/lib/jwt";
 import { logError, logWarn } from "~/lib/logging";
 import { idTokenScopeOrNull } from "~/lib/oauth-scope";
+import { parseUtcTimestamp } from "~/lib/utc-timestamp";
 
 function generateOpaqueToken(): string {
   return crypto.randomBytes(32).toString("base64url");
@@ -118,7 +119,8 @@ export async function exchangeAuthorizationCode(params: {
     .returning();
 
   if (!authCode) return reject("code_not_found");
-  if (new Date(authCode.expiresAt) < new Date()) return reject("code_expired");
+  if (parseUtcTimestamp(authCode.expiresAt) < new Date())
+    return reject("code_expired");
   if (authCode.clientId !== params.clientId) return reject("client_mismatch");
   if (authCode.redirectUri !== params.redirectUri)
     return reject("redirect_uri_mismatch");

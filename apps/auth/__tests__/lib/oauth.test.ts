@@ -1,6 +1,6 @@
 import crypto from "crypto";
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 
 import {
   isValidRedirectUri,
@@ -305,6 +305,59 @@ describe("exchangeAuthorizationCode", () => {
     });
 
     expect(result).toEqual({ error: "invalid_grant" });
+  });
+
+  describe("when the host is not in UTC", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    // The database returns expires_at in UTC with a space and no offset.
+    function mockStoredCode(expiresInMs: number) {
+      dbMock.delete.mockReturnValueOnce(
+        chain([
+          {
+            code: "code-1",
+            clientId: PUBLIC_CLIENT.id,
+            userId: 1,
+            redirectUri: "https://example.com/callback",
+            scopes: "openid profile email",
+            codeChallenge: "challenge",
+            codeChallengeMethod: "S256",
+            expiresAt: new Date(Date.now() + expiresInMs)
+              .toISOString()
+              .replace("T", " ")
+              .replace("Z", ""),
+            createdAt: "",
+          },
+        ]),
+      );
+      mockGetClientResult(PUBLIC_CLIENT);
+    }
+
+    it.each([
+      ["accepts a fresh code ahead of UTC", "Asia/Kolkata", 60_000, false],
+      ["rejects an expired code behind UTC", "America/New_York", -60_000, true],
+    ])("%s", async (_name, timeZone, expiresInMs, expired) => {
+      vi.stubEnv("TZ", timeZone);
+      expect(new Date().getTimezoneOffset()).not.toBe(0);
+      mockStoredCode(expiresInMs);
+
+      await exchangeAuthorizationCode({
+        code: "code-1",
+        clientId: PUBLIC_CLIENT.id,
+        redirectUri: "https://example.com/callback",
+      });
+
+      // Without a verifier, a fresh code gets past the expiry check and stops
+      // at PKCE.
+      expect(logWarn).toHaveBeenCalledWith(
+        "auth.oauth.token_rejected",
+        expect.objectContaining({
+          reason: expired ? "code_expired" : "missing_code_verifier",
+        }),
+      );
+    });
   });
 
   it("rejects a code issued to a different client", async () => {
