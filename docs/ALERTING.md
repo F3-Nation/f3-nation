@@ -250,6 +250,11 @@ anyone who can read Monitoring data in `f3nation-monitoring` (the viewers in
 that file, and anyone with an inherited organization role) read that
 project's metrics, including log-metric event labels.
 
+`f3data`'s own metrics scope also holds these projects, for `f3data`'s own
+alert policies, so anyone who can read Monitoring data in `f3data` can read
+their metrics too. Check who holds monitoring roles on `f3data` before
+granting one.
+
 ### Metrics
 
 Each production project has three counters. They count log lines; they are

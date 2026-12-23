@@ -50,7 +50,9 @@ locals {
     "iamcredentials.googleapis.com",
   ]))
 
-  # Every production project the alerts watch. Each needs the three counters.
+  # Every production project the alerts watch. Each needs the counters in
+  # modules/log-metrics. docs/ALERTING.md lists the same projects with what
+  # runs in each: change both together.
   # f3-slackbot logs far more errors than the others, so the repeated-error
   # alert gives it a higher threshold.
   slackbot_project = "f3-slackbot"
@@ -71,8 +73,9 @@ module "project" {
   project_id = local.project_id
   services   = local.services
   # People apply this stack through roles/admin on the organization, granted
-  # to gcp.owners@f3nation.com, so no binding here names a person. The
-  # project holds no service agent bindings.
+  # to gcp.owners@f3nation.com, so no binding here names a person. The policy
+  # is authoritative: a service agent binding Google adds to this project goes
+  # here, or the next apply removes it.
   iam_bindings = {
     # Drift runs read the scope, the Slack channel and the policies.
     "roles/viewer"               = [local.tofu_plan, local.managers]
