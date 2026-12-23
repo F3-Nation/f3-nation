@@ -387,7 +387,7 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.TOFU_APPLY_SA }}
 
-      # The stack's untracked-API check lists APIs through gcloud.
+      # The stack's untracked-resource checks list APIs and log-based metrics through gcloud.
       - name: Set up Cloud SDK (infra)
         if: inputs.infra_stack != ''
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
@@ -505,7 +505,7 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.TOFU_PLAN_SA }}
 
-      # The stack's untracked-API check lists APIs through gcloud.
+      # The stack's untracked-resource checks list APIs and log-based metrics through gcloud.
       - name: Set up Cloud SDK (infra)
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
