@@ -33,14 +33,18 @@ remain closed until reopened.
   time WHEN it is edited THEN its current exception is preserved.
 - **AC-4** — GIVEN a closed instance WHEN it is edited to another time THEN the
   payload still contains `seriesException: "closed"`.
-- **AC-5** — GIVEN a closed series instance WHEN it is reopened THEN its
+- **AC-5** — GIVEN a closed series instance WHEN the calendar editor reopens it THEN its
   exception is `different-time` when its time differs from the parent, and
   `null` when it matches.
 - **AC-6** — GIVEN the parent series cannot be fetched or has no start time
-  WHEN an instance is edited or reopened THEN the current exception is preserved.
+  WHEN the calendar editor edits or reopens it THEN the current exception is preserved.
 - **AC-7** — GIVEN any full event-instance crupdate used by calendar editing,
   preblast-safe updates, or posted-preblast persistence THEN the payload sends
   `seriesException`, including a `null` value.
+- **AC-8** — Calendar Home reopens a workout by clearing its exception without
+  changing its start time or consulting the series. Closing from Home stores
+  the optional reason and preserves unrelated metadata. A failed API write
+  shows an error without refreshing Home or the preblast.
 
 ## 5. Roles & authorization (RBAC)
 

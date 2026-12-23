@@ -252,6 +252,13 @@ def _build_state_change_payload(
     return payload
 
 
+def _home_state_payload(instance: EventInstanceData) -> dict:
+    # Omitting type and tag fields preserves all associations, including multiple types.
+    if not instance.org_id or instance.start_date is None:
+        raise ValueError("Missing event organization or date")
+    return {"id": instance.id, "orgId": instance.org_id, "startDate": instance.start_date.isoformat()}
+
+
 class ApiEventInstanceRepository:
     """Fetches and mutates event instances via the F3 Nation REST API."""
 
@@ -409,15 +416,22 @@ class ApiEventInstanceRepository:
         raw = result.get("eventInstance") or result.get("result") or result
         return _parse_instance(raw)
 
-    def close(self, instance: EventInstanceData, meta: dict) -> None:
-        """Mark an instance as closed via a full crupdate POST."""
+    def close(self, instance: EventInstanceData, meta: dict, *, from_home: bool = False) -> None:
+        if from_home:
+            self._client.post(
+                "/v1/event-instance", json={**_home_state_payload(instance), "seriesException": "closed", "meta": meta}
+            )
+            return
         self._client.post(
             "/v1/event-instance",
             json=_build_state_change_payload(instance, series_exception="closed", meta=meta),
         )
 
-    def reopen(self, instance: EventInstanceData) -> None:
-        """Recompute the time exception when reopening a series instance."""
+    def reopen(self, instance: EventInstanceData, *, from_home: bool = False) -> None:
+        if from_home:
+            # Calendar Home clears the exception even when the workout time differs from its series.
+            self._client.post("/v1/event-instance", json={**_home_state_payload(instance), "seriesException": None})
+            return
         exception = None
         if instance.series_id is not None:
             exception = instance.series_exception
