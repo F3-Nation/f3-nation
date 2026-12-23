@@ -144,7 +144,9 @@ describe("initErrorReporting", () => {
     expect(options).toMatchObject({
       capture_exceptions: true,
       api_host: "https://paduebce.f3nation.com",
+      disable_beacon: true,
       defaults: "2026-08-30",
+      internal_or_test_user_hostname: null,
       autocapture: false,
       capture_pageview: false,
       capture_pageleave: false,

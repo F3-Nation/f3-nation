@@ -21,6 +21,11 @@ function environmentFromHostname(hostname: string): string {
 if (env.NEXT_PUBLIC_POSTHOG_KEY) {
   posthog.init(env.NEXT_PUBLIC_POSTHOG_KEY, {
     api_host: "https://paduebce.f3nation.com",
+    // The proxy doesn't serve the PostHog app, which the toolbar signs in to.
+    ui_host: "https://us.posthog.com",
+    // This host shares .f3nation.com with the login cookies. sendBeacon would
+    // send them to PostHog's proxy; fetch does not.
+    disable_beacon: true,
 
     // PostHog's current recommended Next.js setup. Without this, capture_pageview
     // falls back to its legacy default (true), which only fires a pageview on

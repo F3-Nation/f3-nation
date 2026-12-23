@@ -55,6 +55,8 @@ describe("instrumentation-client", () => {
     expect(key).toBe("phc_test");
     expect(options).toMatchObject({
       api_host: "https://paduebce.f3nation.com",
+      ui_host: "https://us.posthog.com",
+      disable_beacon: true,
       defaults: "2026-08-30",
       capture_exceptions: true,
       mask_all_text: true,

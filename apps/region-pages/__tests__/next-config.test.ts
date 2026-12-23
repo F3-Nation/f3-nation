@@ -8,6 +8,7 @@ import type { NextConfig } from "next";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
+import { POSTHOG_BROWSER_HOST } from "@acme/observability/browser";
 import type { NextConfigLike } from "@acme/security-headers/testing";
 import { nextSecurityHeaderProblems } from "@acme/security-headers/testing";
 
@@ -57,7 +58,6 @@ it("lets the PostHog error reporter load its scripts and send events", async () 
       .find(([key]) => key === name)
       ?.slice(1) ?? [];
 
-  const host = "https://paduebce.f3nation.com";
-  expect(directive("connect-src")).toContain(host);
-  expect(directive("script-src")).toContain(host);
+  expect(directive("connect-src")).toContain(POSTHOG_BROWSER_HOST);
+  expect(directive("script-src")).toContain(POSTHOG_BROWSER_HOST);
 });
