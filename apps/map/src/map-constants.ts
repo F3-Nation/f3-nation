@@ -1,7 +1,6 @@
 import type { z } from "zod";
 import type { feedbackSchema } from "@acme/shared/app/constants";
 
-export const SHORT_DAY_ORDER = ["Su", "M", "Tu", "W", "Th", "F", "Sa"] as const;
 export const DEFAULT_ZOOM = 2.9;
 export const CLOSE_ZOOM = 13;
 export const COUNTRY_ZOOM = 5; // below 5 it is red
