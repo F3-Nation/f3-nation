@@ -12,9 +12,9 @@ from application.position.service import PositionService
 from infrastructure.api_client.ao_repository import get_api_ao_repository
 from infrastructure.api_client.position_repository import get_api_position_repository
 from utilities.builders import send_error_response
+from utilities.constants import FORM_OPENED_WITH
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
-    FORM_OPENED_WITH,
     _parse_view_private_metadata,
     get_linked_user_ids,
     get_user,

@@ -492,9 +492,6 @@ def _parse_view_private_metadata(body: dict) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-FORM_OPENED_WITH = "opened_with"
-
-
 def get_linked_user_ids(team_id: str) -> dict[str, int]:
     """Return the F3 user ID linked to each Slack account in the workspace.
 
@@ -513,7 +510,7 @@ def opened_with_metadata(shown: Iterable[tuple]) -> dict[str, str]:
     Each entry of `shown` holds a Slack ID and the F3 user ID it stood for. They are hashed because Slack limits
     private_metadata to 3,000 characters.
     """
-    return {FORM_OPENED_WITH: hashlib.sha256(json.dumps(sorted(shown)).encode("utf-8")).hexdigest()}
+    return {constants.FORM_OPENED_WITH: hashlib.sha256(json.dumps(sorted(shown)).encode("utf-8")).hexdigest()}
 
 
 def is_form_out_of_date(body: dict, shown: Iterable[tuple]) -> bool:
@@ -521,8 +518,8 @@ def is_form_out_of_date(body: dict, shown: Iterable[tuple]) -> bool:
 
     The form submits Slack IDs only, so after a relink its selections stand for people the admin did not see.
     """
-    opened_with = safe_get(_parse_view_private_metadata(body), FORM_OPENED_WITH)
-    return opened_with != opened_with_metadata(shown)[FORM_OPENED_WITH]
+    opened_with = safe_get(_parse_view_private_metadata(body), constants.FORM_OPENED_WITH)
+    return opened_with != opened_with_metadata(shown)[constants.FORM_OPENED_WITH]
 
 
 def get_member_email(value) -> str | None:
