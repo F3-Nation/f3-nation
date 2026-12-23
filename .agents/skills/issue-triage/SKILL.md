@@ -310,7 +310,9 @@ A run without an issue number follows these steps over the issues
    error there); skip `apply` when no rows remain, since it exits with
    `no rows in` on an empty file. If it fails partway and the remaining rows
    can't be written, still make the label changes below for the rows already
-   `set`, so no issue is left with a new Priority and its old label.
+   `set` and the label-only rows, so no issue is left with a new Priority and
+   its old label. Keep a list of the unwritten rows for the next step: those
+   you gave `apply` that have no `set` line.
    Once it succeeds, re-check each approved `yes` and `remove` issue as
    [Good first issue](#good-first-issue) describes and skip any whose change
    no longer holds. Add the label to the remaining `yes` issues with
@@ -318,11 +320,15 @@ A run without an issue number follows these steps over the issues
    issues with `gh issue edit --remove-label`. A `keep` row changes no label.
    Write each approved `cvg` choice as [Convergence label](#convergence-label)
    describes, including on rows left out of `apply`.
-5. Then confirm. For field rows, re-run `untriaged` with the same field filter
-   and drop the process-tracking issues again. Only three groups should remain,
-   listed separately: issues the user held back, issues whose App stayed empty
-   because `options` had no entry for their app, and issues whose Priority you
-   skipped because their Convergence label changed. For labels, run
+5. Then confirm. If `apply` failed partway, run `bash $S get` on each unwritten
+   row and list those issues first, as approved but not written, with their
+   current values. They are neither done nor held back: retry them, or ask the
+   user whether to leave them. For the other field rows, re-run `untriaged`
+   with the same field filter and drop the process-tracking issues again. Apart
+   from unwritten rows, only three groups should remain, listed separately:
+   issues the user held back, issues whose App stayed empty because `options`
+   had no entry for their app, and issues whose Priority you skipped because
+   their Convergence label changed. For labels, run
    `bash $S get` on each issue whose label you added or removed. Check that
    `labels` contains each added label and none of the removed ones, and that no
    issue has both Convergence labels. Where the Convergence label changed,
@@ -356,8 +362,9 @@ that already have one. Change nothing but Priority.
    every issue you wrote has the Priority you meant, and no Type, Effort, App
    or label changed. Separately, list the issues you dropped because of a
    changed Convergence label, with their current label and Priority; they are
-   not failures. Report how many issues changed and how many now sit at each
-   Priority.
+   not failures. If `apply` failed partway, also list the issues with no `set`
+   line as not written, and retry them or ask the user whether to leave them.
+   Report how many issues changed and how many now sit at each Priority.
 6. Show the user only the exceptions: the current Priority, what the rule would
    make it, your pick and why. Write those once the user answers, then
    compare them with `before.jsonl` and the intended values too.
