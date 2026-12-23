@@ -7,11 +7,13 @@ Endpoints used:
   GET    /v1/event-instance                 - list (filter by regionOrgId, aoOrgId, startDate)
   GET    /v1/event-instance/id/{id}         - single
   POST   /v1/event-instance                 - create or update (crupdate)
+  POST   /v1/event-instance/id/{id}/closure - close or reopen without sending the schedule
   DELETE /v1/event-instance/id/{id}         - hard delete
 
 Note: DELETE on event-instance is a HARD delete (unlike most other domains which soft-delete).
-Close and reopen are implemented via crupdate POST using the existing instance details plus the
-updated seriesException value.
+With a Home region, close and reopen use the closure endpoint to preserve concurrent schedule
+edits. Without one, they resend the instance details through crupdate. Before that write,
+reopen compares the workout and series times when both are available.
 """
 
 from __future__ import annotations
@@ -312,6 +314,8 @@ class ApiEventInstanceRepository:
             result = self._client.get(f"/v1/event-instance/id/{instance_id}")
         except F3ApiNotFoundError:
             return None
+        if result is None:
+            return None
         raw = result.get("eventInstance") or result.get("result") or result
         return _parse_instance(raw) if raw else None
 
@@ -409,15 +413,31 @@ class ApiEventInstanceRepository:
         raw = result.get("eventInstance") or result.get("result") or result
         return _parse_instance(raw)
 
-    def close(self, instance: EventInstanceData, meta: dict) -> None:
-        """Mark an instance as closed via a full crupdate POST."""
+    def close(self, instance: EventInstanceData, meta: dict, *, home_region_id: int | None = None) -> None:
+        if home_region_id is not None:
+            self._client.post(
+                f"/v1/event-instance/id/{instance.id}/closure",
+                json={
+                    "expectedOrgId": instance.org_id,
+                    "regionId": home_region_id,
+                    "closed": True,
+                    "reason": meta["series_exception_reason"],
+                },
+            )
+            return
         self._client.post(
             "/v1/event-instance",
             json=_build_state_change_payload(instance, series_exception="closed", meta=meta),
         )
 
-    def reopen(self, instance: EventInstanceData) -> None:
-        """Recompute the time exception when reopening a series instance."""
+    def reopen(self, instance: EventInstanceData, *, home_region_id: int | None = None) -> None:
+        if home_region_id is not None:
+            # Calendar Home clears the exception even when the workout time differs from its series.
+            self._client.post(
+                f"/v1/event-instance/id/{instance.id}/closure",
+                json={"expectedOrgId": instance.org_id, "regionId": home_region_id, "closed": False},
+            )
+            return
         exception = None
         if instance.series_id is not None:
             exception = instance.series_exception
