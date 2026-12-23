@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 
-import { asc, eq, inArray, schema } from "@acme/db";
+import { and, asc, eq, inArray, schema } from "@acme/db";
 
 import {
   checkHasRoleOnAllOrgs,
@@ -85,14 +85,21 @@ export async function reassignEventInstances(
       .from(schema.eventTypes)
       .where(eq(schema.eventTypes.id, input.eventTypeId))
       .for("share");
-    // An AO that changes regions takes its event types along. Locking the
-    // type's owner keeps the type in the region while the source orgs are
-    // checked and the events are written.
+    // An AO that changes regions takes its event types along. Locking an AO
+    // that owns the type keeps the type in the region while the source orgs
+    // are checked and the events are written. A region that owns it needs no
+    // lock, since the locked AO can't leave it, and locking it would deadlock
+    // with an AO move, which updates the region's AO count after locking events.
     if (eventType?.ownerId != null) {
       await tx
         .select({ id: schema.orgs.id })
         .from(schema.orgs)
-        .where(eq(schema.orgs.id, eventType.ownerId))
+        .where(
+          and(
+            eq(schema.orgs.id, eventType.ownerId),
+            eq(schema.orgs.orgType, "ao"),
+          ),
+        )
         .for("share");
     }
     await assertTypeUsable();

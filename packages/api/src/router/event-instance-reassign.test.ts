@@ -55,6 +55,14 @@ describe("Event Instance reassign", () => {
     for (const id of createdEventTypeIds.splice(0)) {
       await db.delete(schema.eventTypes).where(eq(schema.eventTypes.id, id));
     }
+    if (createdOrgIds.length > 0) {
+      await db
+        .delete(schema.events)
+        .where(inArray(schema.events.orgId, createdOrgIds));
+      await db
+        .delete(schema.locations)
+        .where(inArray(schema.locations.orgId, createdOrgIds));
+    }
     for (const id of createdOrgIds.splice(0).reverse()) {
       await cleanup.org(id);
     }
@@ -331,14 +339,14 @@ describe("Event Instance reassign", () => {
   });
 
   describe("when something changes while it waits for a lock", () => {
-    /** Waits until some session is blocked on a lock held by `blockerPid`. */
+    /** Waits until some session is blocked on a lock held by `blockerPid`, and returns its pid. */
     const waitForLockWait = async (blockerPid: number, timeoutMs = 5_000) => {
       const deadline = Date.now() + timeoutMs;
       while (Date.now() < deadline) {
-        const rows = await db.execute(
-          sql`SELECT 1 FROM pg_stat_activity WHERE ${blockerPid}::int = ANY(pg_blocking_pids(pid))`,
+        const [waiting] = await db.execute<{ pid: number }>(
+          sql`SELECT pid FROM pg_stat_activity WHERE ${blockerPid}::int = ANY(pg_blocking_pids(pid))`,
         );
-        if (rows.length > 0) return;
+        if (waiting) return waiting.pid;
         await new Promise((resolve) => setTimeout(resolve, 25));
       }
       throw new Error(`No session waited on a lock held by ${blockerPid}`);
@@ -505,6 +513,94 @@ describe("Event Instance reassign", () => {
       );
 
       expect(outcome).toEqual({ reassignedCount: 2 });
+    });
+
+    it("doesn't deadlock with an AO move that holds one of the events", async () => {
+      // Created first, so cleanup deletes it after the AO that moves into it.
+      const newRegion = await createRegion();
+      const s = await setup();
+      const nation = await getOrCreateF3NationOrg();
+      const [location] = await db
+        .insert(schema.locations)
+        .values({
+          name: `Test Location ${uniqueId()}`,
+          orgId: s.region.id,
+          isActive: true,
+        })
+        .returning();
+      const [series] = await db
+        .insert(schema.events)
+        .values({
+          name: `Test Series ${uniqueId()}`,
+          orgId: s.otherAo.id,
+          locationId: location!.id,
+          dayOfWeek: "monday",
+          startTime: "0530",
+          recurrencePattern: "weekly",
+          recurrenceInterval: 1,
+          startDate: "2026-01-05",
+          isActive: true,
+          highlight: false,
+          isPrivate: false,
+        })
+        .returning();
+      // Only an upcoming workout of the AO's series is locked by its move.
+      await db
+        .update(schema.eventInstances)
+        .set({
+          seriesId: series!.id,
+          locationId: location!.id,
+          startDate: "2999-01-07",
+        })
+        .where(eq(schema.eventInstances.id, s.mapped.id));
+      await editorOf({ id: nation.id, name: nation.name });
+
+      let move: Promise<unknown> | undefined;
+      let reassign: Promise<unknown> | undefined;
+      await db.transaction(async (tx) => {
+        const [row] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        // Holds the move at its last step, updating the old region's AO
+        // count, when it already holds the workout.
+        await tx
+          .select({ id: schema.orgs.id })
+          .from(schema.orgs)
+          .where(eq(schema.orgs.id, s.region.id))
+          .for("share");
+        move = createTestClient()
+          .org.crupdate({
+            id: s.otherAo.id,
+            name: s.otherAo.name,
+            orgType: "ao",
+            parentId: newRegion.id,
+            isActive: true,
+            email: null,
+            phone: null,
+            description: null,
+            website: null,
+            twitter: null,
+            facebook: null,
+            instagram: null,
+          })
+          .catch((error: unknown) => error);
+        const movePid = await waitForLockWait(row!.pid);
+        reassign = client()
+          .reassign({
+            eventInstanceIds: [s.mapped.id],
+            aoId: s.target.id,
+            eventTypeId: s.newType.id,
+          })
+          .catch((error: unknown) => error);
+        await waitForLockWait(movePid);
+      });
+
+      expect(await move).toMatchObject({ org: { parentId: newRegion.id } });
+      expect(await reassign).toEqual({ reassignedCount: 1 });
+      expect(await stored(s.mapped.id)).toMatchObject({
+        orgId: s.target.id,
+        eventTypeIds: [s.newType.id],
+      });
     });
 
     it("refuses another region's event type without waiting for its lock", async () => {
