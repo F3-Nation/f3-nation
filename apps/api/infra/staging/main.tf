@@ -24,34 +24,18 @@ locals {
   # fails the plan, so an API enabled later goes in services' second set, where
   # the apply enables it.
   adopted_services = toset([
-    "analyticshub.googleapis.com",
-    "appoptimize.googleapis.com",
     "artifactregistry.googleapis.com",
-    "bigquery.googleapis.com",
-    "bigqueryconnection.googleapis.com",
-    "bigquerydatapolicy.googleapis.com",
-    "bigquerydatatransfer.googleapis.com",
-    "bigquerymigration.googleapis.com",
-    "bigqueryreservation.googleapis.com",
-    "bigquerystorage.googleapis.com",
-    "cloudapis.googleapis.com",
     "cloudtrace.googleapis.com",
-    "containerregistry.googleapis.com",
-    "dataform.googleapis.com",
-    "dataplex.googleapis.com",
-    "datastore.googleapis.com",
     "logging.googleapis.com",
     "monitoring.googleapis.com",
-    "pubsub.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
-    "servicemanagement.googleapis.com",
     "serviceusage.googleapis.com",
-    "sql-component.googleapis.com",
     "sqladmin.googleapis.com",
+    # Cloud Run depends on these two.
     "storage-api.googleapis.com",
     "storage-component.googleapis.com",
-    "storage.googleapis.com",
+    # Cloud Logging depends on this one.
     "telemetry.googleapis.com",
   ])
   services = setunion(local.adopted_services, toset([
