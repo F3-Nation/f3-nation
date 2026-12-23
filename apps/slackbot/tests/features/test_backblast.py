@@ -1047,12 +1047,23 @@ def test_edit_writes_only_newly_uploaded_photos(submission_body, posting_context
         posting_context,
         region_record,
         edit=True,
-        attachments={"files": ["old"], "file_ids": ["F_OLD"]},
+        attachments={actions.BACKBLAST_FILE: ["old"], "files": ["old"], "file_ids": ["F_OLD"]},
     )
 
     expected = {"files": ["new"], "file_ids": ["F_NEW"]} if upload == "saved" else {}
     assert set(fields["formMetaKeys"]) == set(expected)
     assert fields["meta"] == expected
+
+
+def test_custom_fields_cannot_edit_photos_or_cross_posts(submission_body, posting_context, region_record):
+    for name, value in (("files", "text"), ("file_ids", None), ("downrange_posts", "text")):
+        region_record.custom_fields[name] = {"name": name, "type": "Text", "enabled": True}
+        action = actions.CUSTOM_FIELD_PREFIX + name
+        submission_body["view"]["state"]["values"][action] = {action: {"type": "plain_text_input", "value": value}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert fields["formMetaKeys"] == []
 
 
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):

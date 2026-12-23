@@ -102,8 +102,9 @@ are in [`features/backblast.py`](../features/backblast.py). What each stores is 
 [Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
 
 - For an existing event, the bot sends `formMetaKeys` to preserve the stored
-  date, location and metadata outside the form. A listed key omitted from
-  `meta` clears that field; an empty list makes no form metadata edits.
+  date, location and unlisted form fields. A listed form field omitted from
+  `meta` is cleared. An empty list makes no form edits. The API retains the
+  weather reading and recalculates the Gloom Misery Index independently.
 - Weather is best effort: any failed capture call posts the backblast without
   a weather line.
 - A save that fails is either refused or of unknown outcome. A 4xx is a

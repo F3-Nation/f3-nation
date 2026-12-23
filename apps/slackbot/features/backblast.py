@@ -1312,6 +1312,10 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             for action in submitted.intersection(backblast_data)
             if action.startswith(actions.CUSTOM_FIELD_PREFIX)
         )
+        # Regional custom inputs can share names with metadata managed separately.
+        keys.discard("downrange_posts")
+        if not uploaded_photo:
+            keys.difference_update(("files", "file_ids"))
         save_fields["formMetaKeys"] = sorted(keys)
     if event_type:
         save_fields["eventTypeId"] = event_type
