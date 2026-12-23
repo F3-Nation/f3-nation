@@ -237,7 +237,9 @@ not yet in tofu gets them from
 which reads the same definitions. When a production stack starts setting
 `alert_metrics`, import the project's existing counters in its `imports.tf`
 and remove the project from the script's list in the same change; the
-script's test fails while a project is in both or neither.
+script's test fails while a project is in both or neither. The alerts see a
+new production project once it is in `other_production_projects` in
+[`monitoring/main.tf`](monitoring/main.tf) and an owner applies that stack.
 
 ## IAM is authoritative
 
@@ -285,7 +287,8 @@ Then bring the stack back in line before anyone next applies it:
 
 - A setting or grant on a resource tofu manages is reverted by the next apply.
   Change the config to match, or decide to let the apply put it back.
-- A new API, account, secret or bucket shows up as a warning, and in the
+- A new API, account, secret, bucket or log-based metric shows up as a
+  warning, and in the
   drift issue. Import it with an `import` block, or delete it.
 
 ## Bootstrapping a new state bucket

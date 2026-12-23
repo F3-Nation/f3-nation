@@ -97,3 +97,38 @@ run "one_line_alerts_page_once_per_30_minutes" {
     error_message = "A platform failure is critical; a quiet error pipeline is an error."
   }
 }
+
+run "policies_are_enabled_and_count_per_series" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for p in concat([google_monitoring_alert_policy.repeated_app_error], values(google_monitoring_alert_policy.one_line)) :
+      p.enabled == true && alltrue([
+        for c in p.conditions :
+        c.condition_threshold[0].comparison == "COMPARISON_GT" &&
+        c.condition_threshold[0].duration == "60s" &&
+        c.condition_threshold[0].aggregations[0].per_series_aligner == "ALIGN_SUM" &&
+        contains(c.condition_threshold[0].aggregations[0].group_by_fields, "resource.label.project_id")
+      ])
+    ])
+    error_message = "Every policy is enabled, and every condition sums each project's series and pages above its threshold."
+  }
+
+  assert {
+    condition = alltrue([
+      for c in google_monitoring_alert_policy.repeated_app_error.conditions :
+      length(c.condition_threshold[0].aggregations[0].group_by_fields) == 4 &&
+      contains(c.condition_threshold[0].aggregations[0].group_by_fields, "metric.label.message_event")
+    ])
+    error_message = "Repeated errors are counted per project, service or job, event and message event."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in google_monitoring_alert_policy.one_line :
+      length(p.alert_strategy[0].notification_prompts) == 1 && contains(p.alert_strategy[0].notification_prompts, "OPENED")
+    ])
+    error_message = "A one-line alert notifies only when its incident opens."
+  }
+}

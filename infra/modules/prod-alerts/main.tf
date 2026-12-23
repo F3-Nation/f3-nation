@@ -47,9 +47,8 @@ resource "google_monitoring_monitored_project" "production" {
 }
 
 # Only the console can create a Slack channel, since connecting it runs
-# Slack's OAuth, so a Slack workspace admin created this one and the stack
-# adopted it. To connect another Slack channel, create it the same way, then
-# import it here. The API reads back the bot token masked, so state never
+# Slack's OAuth, so the channel is connected there and imported in
+# infra/monitoring/imports.tf. The API reads back the bot token masked, so state never
 # holds it; ignoring it keeps an apply from removing the token the console
 # stored.
 resource "google_monitoring_notification_channel" "prod_alerts" {
@@ -73,6 +72,10 @@ resource "google_monitoring_alert_policy" "repeated_app_error" {
   enabled               = true
   severity              = "ERROR"
   notification_channels = [google_monitoring_notification_channel.prod_alerts.name]
+
+  # A policy names counters that live in the watched projects, so it waits
+  # for the metrics scope to include them.
+  depends_on = [google_monitoring_monitored_project.production]
 
   alert_strategy {
     auto_close = "1800s"
@@ -173,6 +176,10 @@ resource "google_monitoring_alert_policy" "one_line" {
   enabled               = true
   severity              = each.value.severity
   notification_channels = [google_monitoring_notification_channel.prod_alerts.name]
+
+  # A policy names counters that live in the watched projects, so it waits
+  # for the metrics scope to include them.
+  depends_on = [google_monitoring_monitored_project.production]
 
   alert_strategy {
     auto_close           = "1800s"

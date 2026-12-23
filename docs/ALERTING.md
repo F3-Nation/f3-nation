@@ -243,10 +243,12 @@ projects are:
 | `f3-region-pages-app` | Region pages              |
 | `f3data`              | Analytics jobs            |
 
-Staging, preview, and sandbox projects are not members. Adding a project to
-the scope lets everyone with `roles/viewer` on `f3nation-monitoring` (the
-`gcp.managers.monitoring@f3nation.com` group and the `tofu-plan` account)
-read that project's metrics, including log-metric event labels.
+The list is `slackbot_project` and `other_production_projects` in
+[`infra/monitoring/main.tf`](../infra/monitoring/main.tf). Staging, preview,
+and sandbox projects are not members. Adding a project to the scope lets
+anyone who can read Monitoring data in `f3nation-monitoring` (the viewers in
+that file, and anyone with an inherited organization role) read that
+project's metrics, including log-metric event labels.
 
 ### Metrics
 
@@ -299,7 +301,7 @@ the change merges.
 | Production Cloud Run platform failure | One matching platform line                                                                                           | 30 minutes |
 | Production error pipeline down        | One `console.error` from `@acme/observability` when a PostHog export fails                                           | 30 minutes |
 
-Monitoring accepts only greater-than and less-than comparisons. The files use
+Monitoring accepts only greater-than and less-than comparisons. The module uses
 `COMPARISON_GT` with 29, 4, and 0. For these integer counters that is 30 lines,
 5 lines, and one line.
 
@@ -310,17 +312,17 @@ project `f3-slackbot` exactly, not every project whose id starts with that
 prefix.
 
 The platform and pipeline policies sum matches over 30 minutes
-(`alignmentPeriod` 1800s, `ALIGN_SUM`). They notify only when an incident
-opens (`notificationPrompts` is `OPENED`) and do not send a close message.
-Missing data does not close the incident (`evaluationMissingData` is
-`EVALUATION_MISSING_DATA_NO_OP`). `autoClose` of 1800s closes it 30 minutes
+(`alignment_period` 1800s, `ALIGN_SUM`). They notify only when an incident
+opens (`notification_prompts` is `OPENED`) and do not send a close message.
+Missing data does not close the incident (`evaluation_missing_data` is
+`EVALUATION_MISSING_DATA_NO_OP`). `auto_close` of 1800s closes it 30 minutes
 after the series stops reporting. The 30-minute sum can keep that series
 non-empty for up to another 30 minutes after the last matching line, so an
 incident can stay open longer than 30 minutes. The repeated-error policy
 stays on `EVALUATION_MISSING_DATA_INACTIVE`: its 10-minute window is the
 rule, and treating missing data as a no-op would hold those incidents for
-the extra 30-minute `autoClose`. Every condition has a `duration` of 60s,
-because Cloud Monitoring applies `evaluationMissingData` only when the
+the extra 30-minute `auto_close`. Every condition has a `duration` of 60s,
+because Cloud Monitoring applies `evaluation_missing_data` only when the
 duration is at least 60 seconds. An incident therefore opens about a minute
 after the count first crosses its threshold. This is not a notification cooldown: after
 the incident closes, a new match opens a new incident and pages again. A
@@ -332,7 +334,10 @@ those alerts cannot see the other projects.
 A GCP owner runs this from a machine that is already logged in to gcloud,
 after changing a counter or adding a production project not yet in OpenTofu.
 It creates or updates the counters in each project it lists. Running it again
-updates the same counters.
+updates the same counters. A new production project also goes into
+`other_production_projects` in
+[`infra/monitoring/main.tf`](../infra/monitoring/main.tf); the alerts see it
+once an owner applies that stack.
 
 ```bash
 scripts/monitoring/setup-prod-alerts.sh --dry-run
@@ -350,8 +355,9 @@ runs Slack's OAuth. A Slack workspace admin does this once:
 2. Go to Alerting → Edit notification channels → Slack.
 3. Approve the Google Cloud Monitoring Slack app and choose `#prod-alerts`.
 
-`infra/monitoring` then adopts the channel with an `import` block, so its
-settings are tracked like the rest. The Slack token stays out of OpenTofu
+Then set the new channel's id in the `import` block in
+[`infra/monitoring/imports.tf`](../infra/monitoring/imports.tf), so the stack
+adopts it and tracks its settings like the rest. The Slack token stays out of OpenTofu
 state: the API returns it masked.
 
 Do not point a webhook notification channel at a Slack incoming webhook.

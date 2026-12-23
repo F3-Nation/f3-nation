@@ -49,7 +49,10 @@ assert_not_contains() {
 # --- project guard, no cloud calls ---
 
 project_list="$(production_project_ids)"
-assert_eq "six production projects not yet in tofu" "6" "$(printf '%s\n' "$project_list" | grep -c .)"
+if [ -z "$project_list" ]; then
+  echo "FAIL: the script lists no production project"
+  failures=$((failures + 1))
+fi
 
 while IFS= read -r project; do
   [ -n "$project" ] || continue
@@ -85,8 +88,11 @@ for main in "${repo_root}"/apps/*/infra/production/main.tf; do
 "
   fi
 done
-assert_eq "infra/monitoring watches eight projects" "8" "$(grep -c . <<<"$watched")"
-assert_eq "stacks that declare the counters are api and me" "$(printf 'f3-api-app\nf3-me-app')" "$(grep . <<<"$in_stacks" | sort)"
+# An empty parse would make the comparison below pass on nothing.
+if ! grep -q . <<<"$watched" || ! grep -q . <<<"$in_stacks"; then
+  echo "FAIL: read no watched projects from infra/monitoring/main.tf or no alert_metrics stacks"
+  failures=$((failures + 1))
+fi
 assert_eq "the script and the stacks together cover every watched project, once each" \
   "$watched" "$(printf '%s\n%s' "$project_list" "$in_stacks" | grep . | sort)"
 
