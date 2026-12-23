@@ -90,6 +90,10 @@ city X" to "this workout, this address, this time" in a few interactions.
   result THEN the map pans/zooms to that area and no location panel opens.
 - **AC-7** — GIVEN search results are navigable by keyboard THEN ArrowUp/Down
   move focus and Enter activates the focused result.
+- **AC-27** — GIVEN the desktop search box is focused WHEN the user types 3+
+  characters THEN a spinner shows until the Places lookup for that text
+  finishes, including when it finds nothing or fails. Repeating an earlier
+  search shows the spinner again. Picking a result with Enter hides it.
 - **AC-20** — GIVEN AO or workout (event) search results THEN each result
   uses that result's own AO logo; a missing or empty logo uses the pin's
   logo only when the AO names match. Otherwise, or when neither has a

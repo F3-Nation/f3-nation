@@ -14,6 +14,7 @@ describe("debouncedPlacesAutocomplete", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    vi.restoreAllMocks();
   });
 
   it("returns and caches [] when the API omits suggestions", async () => {
@@ -35,5 +36,22 @@ describe("debouncedPlacesAutocomplete", () => {
     expect(callback).toHaveBeenCalledTimes(2);
     expect(callback).toHaveBeenLastCalledWith([]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["the request fails", () => Promise.reject(new Error("offline"))],
+    [
+      "Google answers with an error",
+      () => Promise.resolve({ ok: false, status: 500 }),
+    ],
+  ])("calls back with [] when %s", async (reason, respond) => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.stubGlobal("fetch", vi.fn(respond));
+    const callback = vi.fn();
+
+    debouncedPlacesAutocomplete(reason, { lat: 0, lng: 0 }, 10, callback);
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(callback).toHaveBeenCalledExactlyOnceWith([]);
   });
 });

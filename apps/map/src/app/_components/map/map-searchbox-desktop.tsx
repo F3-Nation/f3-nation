@@ -139,7 +139,7 @@ export function MapSearchBox({ className, ...rest }: ComponentProps<"div">) {
                 <Search aria-hidden className="size-4" />
               </div>
               <div className="absolute top-2 right-2 flex flex-row items-center gap-2">
-                {isLoadingGeoResults && (
+                {isFocused && isLoadingGeoResults && (
                   <Spinner className="h-4 w-4 border-2" />
                 )}
                 {text && (

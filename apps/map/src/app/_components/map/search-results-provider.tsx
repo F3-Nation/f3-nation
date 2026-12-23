@@ -80,7 +80,10 @@ export const TextSearchResultsProvider = ({
   const [geoState, setGeoState] = useState<{
     query: string;
     results: GeoMapSearchResult[];
-  }>({ query: "", results: NO_GEO_RESULTS });
+    // False once the text changes: a repeated query starts a new lookup, so
+    // matching text alone doesn't mean the current lookup has finished.
+    isCurrent: boolean;
+  }>({ query: "", results: NO_GEO_RESULTS, isCurrent: false });
 
   const f3RegionResults = useMemo(() => {
     if (text.length < MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS) return [];
@@ -137,6 +140,7 @@ export const TextSearchResultsProvider = ({
         if (!active) return;
         setGeoState({
           query: text,
+          isCurrent: true,
           results: results.flatMap(({ placePrediction }) =>
             placePrediction
               ? [
@@ -165,13 +169,17 @@ export const TextSearchResultsProvider = ({
     return () => {
       active = false;
       cleanup();
+      setGeoState((previous) => ({ ...previous, isCurrent: false }));
     };
   }, [text]);
 
   const isSearchable = text.length >= MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS;
-  const isLoadingGeoResults = isSearchable && geoState.query !== text;
-  const visibleGeoResults =
-    isSearchable && !isLoadingGeoResults ? geoState.results : NO_GEO_RESULTS;
+  const hasGeoResultsForText = isSearchable && geoState.query === text;
+  const isLoadingGeoResults =
+    isSearchable && !(hasGeoResultsForText && geoState.isCurrent);
+  const visibleGeoResults = hasGeoResultsForText
+    ? geoState.results
+    : NO_GEO_RESULTS;
 
   const combinedResults = useMemo(() => {
     if (text.length < MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS) return [];
