@@ -30,9 +30,13 @@ key only when `NEXT_PUBLIC_ORG_MAP_API_KEY` is set at build time. The main ones:
 - `GET /v1/org-chart` — the Map's directory: orgs with active locations
   (`fetchOrgChart`)
 - `GET /v1/org-chart/:id` — one org's detail (`fetchOrgById`)
-- `GET /v1/org-chart/leadership` — the Table view: every active non-AO org,
-  with or without locations, and its position and role holders
-  (`fetchLeadership`)
+- `GET /v1/org-chart/leadership` — the Table view: every active org, Nation
+  to region, with or without locations, every position those orgs can hold
+  (for the Position filter and open positions), and the position and role
+  holders (`fetchLeadership`)
+- `GET /v1/org-chart/leadership/aos?regionIds=…` — the same for the AOs of
+  the regions checked in the Table, fetched only once a region is checked
+  (`fetchLeadershipAos`)
 
 The API base resolves from `NEXT_PUBLIC_API_URL` (falling back to localhost in dev, else
 `https://api.f3nation.com`). See the repo-root

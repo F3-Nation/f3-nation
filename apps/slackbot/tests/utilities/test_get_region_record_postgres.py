@@ -14,7 +14,7 @@ from tests.utilities.slack_tokens.test_refresh_postgres import (
     _seed,
     encryption_key,  # noqa: F401  (autouse fixture)
 )
-from utilities import helper_functions
+from utilities import bot_logger, helper_functions
 from utilities.database.orm import SlackSettings
 
 pytestmark = postgres_fixture.requires_postgres
@@ -99,11 +99,29 @@ def test_get_region_record_keeps_settings_configured_elsewhere(isolated_postgres
     assert stored["org_id"] == 77 and stored["canvas_channel"] == "C_CANVAS"
 
 
+def test_get_region_record_ignores_unknown_settings_keys(isolated_postgres):
+    # A newer release saved a setting this build doesn't define.
+    _seed(isolated_postgres, expires_in=None, refresh_token=None)
+    stored = {"team_id": TEAM_ID, "org_id": 77, "unexpected_key": True}
+    with Session(isolated_postgres) as session:
+        session.execute(
+            text("UPDATE slack_spaces SET settings = CAST(:s AS json) WHERE team_id = :t"),
+            {"s": json.dumps(stored), "t": TEAM_ID},
+        )
+        session.commit()
+    helper_functions.REGION_RECORDS["T_OTHER"] = SlackSettings(team_id="T_OTHER")
+
+    record = helper_functions.get_region_record(TEAM_ID, {}, {}, _slack_client(), MagicMock())
+
+    assert record.org_id == 77
+    assert json.loads(_space_rows(isolated_postgres)[0][2]) == stored
+
+
 @pytest.mark.parametrize(
     "stored, error_type",
     [
         ({"team_id": "T_OTHER", "org_id": 5}, "team_id_mismatch"),
-        ({"team_id": TEAM_ID, "unexpected_key": True}, "TypeError"),
+        ([{"team_id": TEAM_ID}], "not_an_object"),
     ],
 )
 def test_get_region_record_leaves_unreadable_settings_for_repair(isolated_postgres, caplog, stored, error_type):
@@ -123,3 +141,34 @@ def test_get_region_record_leaves_unreadable_settings_for_repair(isolated_postgr
     assert json.loads(_space_rows(isolated_postgres)[0][2]) == stored
     [event] = [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.settings.invalid"]
     assert event.json_fields == {"event": "slack.settings.invalid", "team_id": TEAM_ID, "error_type": error_type}
+
+
+def _bot_log_client():
+    client = MagicMock()
+    client.conversations_create.return_value = {"channel": {"id": "C_LOGS"}}
+    return client
+
+
+def test_post_bot_log_keeps_other_saved_settings(isolated_postgres, monkeypatch):
+    _seed(isolated_postgres, expires_in=None, refresh_token=None)
+    stored = {"team_id": TEAM_ID, "editing_locked": 1, "org_id": 7}
+    with Session(isolated_postgres) as session:
+        session.execute(
+            text("UPDATE slack_spaces SET settings = CAST(:s AS json) WHERE team_id = :t"),
+            {"s": json.dumps(stored), "t": TEAM_ID},
+        )
+        session.commit()
+    monkeypatch.setattr(helper_functions, "update_local_region_records", MagicMock())
+
+    bot_logger.post_bot_log(_bot_log_client(), SlackSettings(team_id=TEAM_ID), "Event edited", MagicMock())
+
+    assert json.loads(_space_rows(isolated_postgres)[0][2]) == {**stored, "bot_log_channel": "C_LOGS"}
+
+
+def test_post_bot_log_saves_channel_when_settings_are_null(isolated_postgres, monkeypatch):
+    _seed(isolated_postgres, expires_in=None, refresh_token=None)
+    monkeypatch.setattr(helper_functions, "update_local_region_records", MagicMock())
+
+    bot_logger.post_bot_log(_bot_log_client(), SlackSettings(team_id=TEAM_ID), "Event edited", MagicMock())
+
+    assert json.loads(_space_rows(isolated_postgres)[0][2]) == {"bot_log_channel": "C_LOGS"}

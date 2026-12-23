@@ -37,17 +37,23 @@ def _captured(**overrides):
     return record
 
 
-def test_weather_lines_show_conditions_and_gmi_below_freezing():
-    assert weather.weather_lines(_captured(), pax_count=5) == [
+def test_weather_lines_show_conditions_and_gloom_index_below_freezing():
+    assert weather.weather_lines(_captured(), pax_count=5, show_gloom_index=True) == [
         '*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip',
-        "*GMI*: 🥶 9 (feels like 4° below freezing + 5 PAX)",
+        "*GLOOM MISERY INDEX*: 🥶 9",
+    ]
+
+
+def test_weather_lines_leave_out_the_gloom_index_when_not_shown():
+    assert weather.weather_lines(_captured(), pax_count=5, show_gloom_index=False) == [
+        '*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip',
     ]
 
 
 def test_weather_lines_plain_text_drops_mrkdwn_bold():
-    assert weather.weather_lines(_captured(), pax_count=5, bold=False) == [
+    assert weather.weather_lines(_captured(), pax_count=5, show_gloom_index=True, bold=False) == [
         'WEATHER: 🌨️ 28°F, Light Snow, 0.02" precip',
-        "GMI: 🥶 9 (feels like 4° below freezing + 5 PAX)",
+        "GLOOM MISERY INDEX: 🥶 9",
     ]
 
 
@@ -71,39 +77,45 @@ def test_weather_lines_plain_text_drops_mrkdwn_bold():
     ],
 )
 def test_weather_line_emoji_follows_description(description, emoji):
-    line = weather.weather_lines(_captured(temperature_f=50, description=description), pax_count=3)[0]
+    line = weather.weather_lines(
+        _captured(temperature_f=50, description=description), pax_count=3, show_gloom_index=True
+    )[0]
     assert line.startswith(f"*WEATHER*: {emoji} 50°F")
 
 
 def test_weather_lines_hide_zero_precipitation_and_missing_description():
     record = _captured(temperature_f=45.4, description=None, precipitation_last_hour_in=0)
-    assert weather.weather_lines(record, pax_count=3) == ["*WEATHER*: 🌡️ 45°F"]
+    assert weather.weather_lines(record, pax_count=3, show_gloom_index=True) == ["*WEATHER*: 🌡️ 45°F"]
 
 
 def test_weather_lines_omit_gmi_at_freezing():
-    assert weather.weather_lines(_captured(temperature_f=32, description="Clear"), pax_count=8) == [
-        '*WEATHER*: ☀️ 32°F, Clear, 0.02" precip'
-    ]
+    assert weather.weather_lines(
+        _captured(temperature_f=32, description="Clear"), pax_count=8, show_gloom_index=True
+    ) == ['*WEATHER*: ☀️ 32°F, Clear, 0.02" precip']
 
 
 def test_weather_lines_show_feels_like_and_base_gmi_on_it():
-    assert weather.weather_lines(_captured(feels_like_f=19.4), pax_count=5) == [
+    assert weather.weather_lines(_captured(feels_like_f=19.4), pax_count=5, show_gloom_index=True) == [
         '*WEATHER*: 🌨️ 28°F (feels like 19°F), Light Snow, 0.02" precip',
-        "*GMI*: 🥶 18 (feels like 13° below freezing + 5 PAX)",
+        "*GLOOM MISERY INDEX*: 🥶 18",
     ]
 
 
 def test_gmi_applies_when_only_the_feels_like_is_below_freezing():
-    lines = weather.weather_lines(_captured(temperature_f=35, description="Breezy", feels_like_f=27), pax_count=4)
+    lines = weather.weather_lines(
+        _captured(temperature_f=35, description="Breezy", feels_like_f=27), pax_count=4, show_gloom_index=True
+    )
     assert lines == [
         '*WEATHER*: 💨 35°F (feels like 27°F), Breezy, 0.02" precip',
-        "*GMI*: 🥶 9 (feels like 5° below freezing + 4 PAX)",
+        "*GLOOM MISERY INDEX*: 🥶 9",
     ]
 
 
 def test_gmi_is_skipped_when_the_feels_like_is_above_freezing():
     record = _captured(temperature_f=31, description="Clear", feels_like_f=33)
-    assert weather.weather_lines(record, pax_count=4) == ['*WEATHER*: ☀️ 31°F (feels like 33°F), Clear, 0.02" precip']
+    assert weather.weather_lines(record, pax_count=4, show_gloom_index=True) == [
+        '*WEATHER*: ☀️ 31°F (feels like 33°F), Clear, 0.02" precip'
+    ]
 
 
 @pytest.mark.parametrize(
@@ -122,10 +134,14 @@ def test_feels_like_falls_back_to_air_temperature(record, expected):
 
 @pytest.mark.parametrize("record", [None, {"status": "unavailable"}])
 def test_weather_lines_empty_without_a_capture(record):
-    assert weather.weather_lines(record, pax_count=3) == []
+    assert weather.weather_lines(record, pax_count=3, show_gloom_index=True) == []
 
 
 def test_weather_lines_escape_description_for_mrkdwn_only():
     record = _captured(temperature_f=50, description="Rain <!channel> & Wind")
-    assert weather.weather_lines(record, pax_count=3)[0].endswith('Rain &lt;!channel&gt; &amp; Wind, 0.02" precip')
-    assert weather.weather_lines(record, pax_count=3, bold=False)[0].endswith('Rain <!channel> & Wind, 0.02" precip')
+    assert weather.weather_lines(record, pax_count=3, show_gloom_index=True)[0].endswith(
+        'Rain &lt;!channel&gt; &amp; Wind, 0.02" precip'
+    )
+    assert weather.weather_lines(record, pax_count=3, show_gloom_index=True, bold=False)[0].endswith(
+        'Rain <!channel> & Wind, 0.02" precip'
+    )

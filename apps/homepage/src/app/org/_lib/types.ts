@@ -14,6 +14,17 @@ export interface Org {
   orgType: OrgType;
 }
 
+/**
+ * A position an org can hold (from the leadership endpoint). `orgType` null
+ * means any level; `orgId` null means every org at that level can hold it.
+ */
+export interface PositionDef {
+  id: number;
+  name: string;
+  orgType: OrgType | null;
+  orgId: number | null;
+}
+
 // Shape of one item returned by GET /v1/org-chart
 export interface OrgChartItem {
   orgId: number;
@@ -34,6 +45,8 @@ export interface OrgDetail {
   id: number;
   name: string | null;
   orgType: OrgType;
+  /** The parent org (an AO's region); missing from APIs older than it. */
+  parentId?: number | null;
   email: string | null;
   phone: string | null;
   website: string | null;

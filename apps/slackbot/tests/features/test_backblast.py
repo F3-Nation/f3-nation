@@ -57,6 +57,7 @@ def region_record():
         backblast_destination_channel=None,
         strava_enabled=False,
         backblast_weather_enabled=None,
+        backblast_gloom_index_enabled=None,
     )
 
 
@@ -641,6 +642,8 @@ def test_downrange_cross_post_continues_after_a_client_lookup_error(
 
 
 def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submission_body, posting_context, monkeypatch):
+    region_record.backblast_gloom_index_enabled = True
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
     downrange_client = MagicMock()
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
 
@@ -653,11 +656,14 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         meta={"weather": dict(CAPTURED_WEATHER), "gloom_misery_index": 6},
     )
 
+    # The home region's own post carries both lines, so the cross-posts below must drop them.
+    posted = _posted_text(posting_context)
+    assert "*WEATHER*" in posted and "*GLOOM MISERY INDEX*" in posted
     assert downrange_client.chat_postMessage.call_count == 2
     for call in downrange_client.chat_postMessage.call_args_list:
         text = json.dumps(call.kwargs["blocks"])
         assert "weather" not in text.lower()
-        assert "gloom_misery_index" not in text and "GMI" not in text
+        assert "gloom_misery_index" not in text and "GLOOM" not in text
 
 
 def test_downrange_posts_are_recorded_through_the_single_key_write(
@@ -860,11 +866,11 @@ def _post_scheduled_backblast(
     region_record,
     *,
     meta=None,
-    photo_metadata=None,
     edit=False,
     send="Send now",
     logger=None,
     saves=True,
+    attachments=None,
 ):
     """Submit a backblast for a scheduled event with one Slack PAX, and return the fields saved.
 
@@ -883,7 +889,7 @@ def _post_scheduled_backblast(
         actions.BACKBLAST_EDIT_CALLBACK_ID if edit else actions.BACKBLAST_CALLBACK_ID
     )
     submission_body["view"]["private_metadata"] = json.dumps(
-        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456", **(photo_metadata or {})}
+        {"event_instance_id": 42, "channel_id": "C_TEST", "message_ts": "123.456", **(attachments or {})}
     )
     values = submission_body["view"]["state"]["values"]
     for action in (actions.BACKBLAST_EVENT_TYPE, actions.BACKBLAST_AO, actions.BACKBLAST_DATE):
@@ -917,22 +923,33 @@ def _posted_text(posting_context):
 
 def test_first_backblast_shows_the_weather_the_api_captured(submission_body, posting_context, region_record):
     logger = MagicMock()
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
 
     posting_context.capture_weather.assert_called_once_with(42, 7, logger)
     posted = _posted_text(posting_context)
-    assert (
-        '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GMI*: 🥶 5 (feels like 4° below freezing + 1 PAX)'
-        in posted
-    )
-    assert (
-        'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGMI: 🥶 5 (feels like 4° below freezing + 1 PAX)\n'
-        in fields["backblast"]
-    )
+    assert '*COUNT*: 1\n*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip\n*GLOOM MISERY INDEX*: 🥶 5' in posted
+    assert 'COUNT: 1\nWEATHER: 🌨️ 28°F, Light Snow, 0.02" precip\nGLOOM MISERY INDEX: 🥶 5\n' in fields["backblast"]
     # The API keeps the reading and works out the GMI itself.
     assert "weather" not in fields["meta"] and "gloom_misery_index" not in fields["meta"]
+
+
+@pytest.mark.parametrize("gloom_index_enabled", [None, False], ids=["unset", "off"])
+def test_weather_without_the_gloom_index_by_default(
+    submission_body, posting_context, region_record, gloom_index_enabled
+):
+    region_record.backblast_gloom_index_enabled = gloom_index_enabled
+    posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    posted = _posted_text(posting_context)
+    assert '*WEATHER*: 🌨️ 28°F, Light Snow, 0.02" precip' in posted
+    assert "GLOOM" not in posted
+    assert 'WEATHER: 🌨️ 28°F, Light Snow, 0.02" precip' in fields["backblast"]
+    assert "GLOOM" not in fields["backblast"]
 
 
 def test_save_and_send_later_shows_weather(submission_body, posting_context, region_record):
@@ -948,12 +965,13 @@ def test_edit_shows_the_gmi_for_the_new_count(submission_body, posting_context, 
     submission_body["view"]["state"]["values"][actions.BACKBLAST_COUNT] = {
         actions.BACKBLAST_COUNT: {"type": "number_input", "value": "6"}
     }
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
 
     assert fields["paxCount"] == 6
-    assert "*GMI*: 🥶 10 (feels like 4° below freezing + 6 PAX)" in _posted_text(posting_context)
+    assert "*GLOOM MISERY INDEX*: 🥶 10" in _posted_text(posting_context)
 
 
 @pytest.mark.parametrize("reading", [None, {"status": "unavailable"}], ids=["none", "unavailable"])
@@ -968,14 +986,15 @@ def test_no_weather_lines_without_a_captured_reading(submission_body, posting_co
 
 def test_weather_setting_off_hides_lines(submission_body, posting_context, region_record):
     region_record.backblast_weather_enabled = False
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
     posting_context.capture_weather.assert_called_once()
-    assert "WEATHER" not in fields["backblast"] and "GMI" not in fields["backblast"]
+    assert "WEATHER" not in fields["backblast"] and "GLOOM" not in fields["backblast"]
     posted = _posted_text(posting_context)
-    assert "WEATHER" not in posted and "GMI" not in posted
+    assert "WEATHER" not in posted and "GLOOM" not in posted
 
 
 def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
@@ -983,22 +1002,88 @@ def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
 ):
     # A limit the header alone fits under but the weather lines would push it past.
     monkeypatch.setattr("features.backblast.SLACK_SECTION_TEXT_LIMIT", 150)
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = dict(CAPTURED_WEATHER)
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
     posted = _posted_text(posting_context)
-    assert "WEATHER" not in posted and "GMI" not in posted
+    assert "WEATHER" not in posted and "GLOOM" not in posted
     assert "*COUNT*: 1" in posted
     assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
 def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
+    region_record.backblast_gloom_index_enabled = True
     posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
-    assert "GMI: 🥶 8 (feels like 7° below freezing + 1 PAX)" in fields["backblast"]
+    assert "GLOOM MISERY INDEX: 🥶 8\n" in fields["backblast"]
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_scheduled_save_marks_submitted_custom_fields_including_clears(
+    submission_body, posting_context, region_record, send
+):
+    region_record.custom_fields = {
+        name: {"name": name, "type": "Text", "enabled": True} for name in ("Notes", "Route", "Not shown")
+    }
+    values = submission_body["view"]["state"]["values"]
+    for name, value in (("Notes", "Hills"), ("Route", None)):
+        action = actions.CUSTOM_FIELD_PREFIX + name
+        values[action] = {action: {"type": "plain_text_input", "value": value}}
+    values[actions.BACKBLAST_OPTIONS] = {actions.BACKBLAST_OPTIONS: {"type": "checkboxes", "selected_options": []}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send=send)
+
+    assert fields["meta"] == {"Notes": "Hills"}
+    assert set(fields["formMetaKeys"]) == {"Notes", "Route", "exclude_from_pax_vault"}
+
+
+def test_field_disabled_while_the_modal_is_open_keeps_its_stored_value(submission_body, posting_context, region_record):
+    region_record.custom_fields = {"Route": {"name": "Route", "type": "Text", "enabled": False}}
+    action = actions.CUSTOM_FIELD_PREFIX + "Route"
+    submission_body["view"]["state"]["values"][action] = {action: {"type": "plain_text_input", "value": "River loop"}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    # Listing the key without a value would tell the API to clear it.
+    assert "Route" not in fields["formMetaKeys"]
+
+
+@pytest.mark.parametrize("upload", ["none", "failed", "saved"])
+def test_edit_writes_only_newly_uploaded_photos(submission_body, posting_context, region_record, upload):
+    if upload != "none":
+        submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+            actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+        }
+        posting_context.upload_files.return_value = (
+            (["new"], [], ["F_NEW"], [], []) if upload == "saved" else ([], [], ["F_NEW"], [], [{"id": "F_NEW"}])
+        )
+
+    fields = _post_scheduled_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        edit=True,
+        attachments={actions.BACKBLAST_FILE: ["old"], "files": ["old"], "file_ids": ["F_OLD"]},
+    )
+
+    expected = {"files": ["new"], "file_ids": ["F_NEW"]} if upload == "saved" else {}
+    assert set(fields["formMetaKeys"]) == set(expected)
+    assert fields["meta"] == expected
+
+
+def test_custom_fields_cannot_edit_photos_or_cross_posts(submission_body, posting_context, region_record):
+    for name, value in (("files", "text"), ("file_ids", None), ("downrange_posts", "text")):
+        region_record.custom_fields[name] = {"name": name, "type": "Text", "enabled": True}
+        action = actions.CUSTOM_FIELD_PREFIX + name
+        submission_body["view"]["state"]["values"][action] = {action: {"type": "plain_text_input", "value": value}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert fields["formMetaKeys"] == []
 
 
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):
@@ -1274,6 +1359,58 @@ def test_a_failed_weather_call_posts_without_weather(monkeypatch):
     )
 
 
+def test_regular_save_sends_only_the_selected_keys_even_when_empty(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+    for keys in ([], ["Notes", "Route"]):
+        backblast.save_backblast(
+            {"eventInstanceId": 42, "formMetaKeys": keys, "meta": {"Notes": "Hills", "unrelated": "old"}}
+        )
+        sent = api.post.call_args.kwargs["json"]
+        assert sent["formMetaKeys"] == keys
+        assert sent["meta"] == ({"Notes": "Hills"} if keys else {})
+
+
+def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+    fields = {
+        "eventInstanceId": 42,
+        "startDate": "2026-10-05",
+        "locationId": 7,
+        "meta": {
+            "Region notes": "stale",
+            "downrange_posts": [],
+            "backblast_fngs": "New PAX",
+            "files": ["photo"],
+            "file_ids": ["F1"],
+        },
+    }
+
+    backblast.save_backblast(fields)
+
+    sent = api.post.call_args.kwargs["json"]
+    assert "locationId" not in sent
+    assert set(sent["formMetaKeys"]) == {
+        "exclude_from_pax_vault",
+        "backblast_fngs",
+        "backblast_untaggable_pax",
+        "files",
+        "file_ids",
+    }
+    assert sent["meta"] == {"backblast_fngs": "New PAX", "files": ["photo"], "file_ids": ["F1"]}
+
+
+def test_other_region_save_without_photos_does_not_list_them(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+
+    backblast.save_backblast({"eventInstanceId": 42, "meta": {"backblast_fngs": "New PAX"}})
+
+    # Listing a photo key without a value would tell the API to clear the stored photos.
+    assert not {"files", "file_ids"} & set(api.post.call_args.kwargs["json"]["formMetaKeys"])
+
+
 def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):
     api = MagicMock()
     api.post.return_value = {"eventInstanceId": 42, "meta": {}}
@@ -1513,15 +1650,15 @@ def test_edit_reports_which_copy_failed_and_keeps_the_matching_photo(
     backblast_photo.objects.update({"42.jpg": b"old photo", "42_low_res.png": b"old preview"})
     backblast_photo.failed_writes.add("42_low_res.png" if thumbnail_only else "42.jpg")
 
-    fields = _post_scheduled_backblast(
-        submission_body, posting_context, region_record, edit=True, photo_metadata=previous
-    )
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True, attachments=previous)
 
     [message] = _dm_texts(posting_context)
     update = posting_context.client.chat_update.call_args.kwargs
     images = [block["image_url"] for block in update["blocks"] if block["type"] == "image"]
-    assert fields["meta"]["files"] == [full]
+    payload = update["metadata"]["event_payload"]
+    assert payload[actions.BACKBLAST_FILE] == [full]
     if thumbnail_only:
+        assert fields["meta"]["files"] == [full]
         assert backblast_photo.objects["42.jpg"] == b"new photo"
         assert fields["meta"]["file_ids"] == ["F_NEW"]
         assert images == []
@@ -1530,7 +1667,9 @@ def test_edit_reports_which_copy_failed_and_keeps_the_matching_photo(
         )
     else:
         assert backblast_photo.objects["42.jpg"] == b"old photo"
-        assert fields["meta"]["file_ids"] == ["F_OLD"]
+        assert "files" not in fields["meta"] and "file_ids" not in fields["meta"]
+        assert "files" not in fields["formMetaKeys"] and "file_ids" not in fields["formMetaKeys"]
+        assert payload["file_ids"] == ["F_OLD"]
         assert images == [thumb]
         assert message == "Your backblast was saved, but this image couldn't be saved: workout.jpg."
 
@@ -1575,8 +1714,10 @@ def test_failed_replacement_retries_rejected_preview_on_the_same_message(
     payload = retry["metadata"]["event_payload"]
     [button] = [e for e in retry["blocks"][-1]["elements"] if e["action_id"] == actions.BACKBLAST_EDIT_BUTTON]
     assert json.loads(button["value"]) == payload
-    assert fields["meta"]["files"] == payload[actions.BACKBLAST_FILE] == [full]
-    assert fields["meta"]["file_ids"] == payload["file_ids"] == ["F_OLD"]
+    assert payload[actions.BACKBLAST_FILE] == [full]
+    assert payload["file_ids"] == ["F_OLD"]
+    assert "files" not in fields["meta"] and "file_ids" not in fields["meta"]
+    assert "files" not in fields["formMetaKeys"] and "file_ids" not in fields["formMetaKeys"]
     assert not payload[actions.BACKBLAST_FILE + "_low_rez"]
     assert fields["backblastRich"] == retry["blocks"][:-1]
     client.chat_postMessage.assert_called_once()
@@ -1618,7 +1759,7 @@ def test_failed_replacement_still_reposts_when_the_original_message_is_gone(
     client = posting_context.client
     client.chat_update.side_effect = SlackApiError("gone", response={"error": "message_not_found"})
 
-    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True, photo_metadata=previous)
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True, attachments=previous)
 
     client.chat_update.assert_called_once()
     assert [call.kwargs["channel"] for call in client.chat_postMessage.call_args_list] == ["C_TEST", "U_TEST"]
@@ -1662,13 +1803,15 @@ def test_invalid_photo_mime_cannot_overwrite_the_previous_photo_or_report_two_ou
     backblast_photo.failed_writes.add("42_low_res.png")
     previous = {"files": ["https://cdn.example/event_instance_images/42.jpg"], "file_ids": ["F_OLD"]}
 
-    fields = _post_scheduled_backblast(
-        submission_body, posting_context, region_record, edit=True, photo_metadata=previous
-    )
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True, attachments=previous)
 
     assert _dm_texts(posting_context) == ["Your backblast was saved, but this image couldn't be saved: workout.jpg."]
     assert backblast_photo.objects == {"42.jpg": b"old photo"}
-    assert fields["meta"] == previous
+    assert fields["meta"] == {}
+    assert "files" not in fields["formMetaKeys"] and "file_ids" not in fields["formMetaKeys"]
+    payload = posting_context.client.chat_update.call_args.kwargs["metadata"]["event_payload"]
+    assert payload[actions.BACKBLAST_FILE] == previous["files"]
+    assert payload["file_ids"] == previous["file_ids"]
 
 
 def test_rejected_photo_warning_does_not_interrupt_unscheduled_post(

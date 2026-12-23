@@ -12,6 +12,8 @@
 #
 # Seeded 2026-10-07 from prod's public+auth tables (including legacy tables no migration
 # creates, e.g. auth.user) plus everything the repo's migrations create at head.
+audit.review_activity_boundary.since:timestamp with time zone
+audit.review_activity_boundary.singleton:boolean
 auth.better_auth_account.access_token:text
 auth.better_auth_account.access_token_expires_at:timestamp without time zone
 auth.better_auth_account.account_id:text
@@ -329,6 +331,7 @@ public.event_instances.backblast:character varying
 public.event_instances.backblast_rich:jsonb
 public.event_instances.backblast_ts:double precision
 public.event_instances.created:timestamp without time zone
+public.event_instances.deactivated_by_series_end:boolean
 public.event_instances.description:character varying
 public.event_instances.email:character varying
 public.event_instances.end_date:date
@@ -348,6 +351,7 @@ public.event_instances.preblast_rich:jsonb
 public.event_instances.preblast_ts:double precision
 public.event_instances.series_exception:USER-DEFINED
 public.event_instances.series_id:integer
+public.event_instances.series_slot_date:date
 public.event_instances.start_date:date
 public.event_instances.start_time:character varying
 public.event_instances.updated:timestamp without time zone

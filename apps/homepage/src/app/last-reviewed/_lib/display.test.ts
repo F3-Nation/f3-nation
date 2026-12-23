@@ -5,7 +5,7 @@ import {
   adminBaseUrl,
   adminHref,
   formatReviewDate,
-  headingText,
+  deadlineMessage,
   localDateString,
   orgOptionLabel,
   typeLabel,
@@ -24,7 +24,6 @@ function row(overrides: Partial<DueRow>): DueRow {
     ownerOrgId: null,
     ownerOrgName: null,
     lastAnnualReview: null,
-    inInactiveBranch: false,
     isPrivate: false,
     ...overrides,
   };
@@ -41,17 +40,17 @@ describe("formatReviewDate", () => {
   });
 });
 
-describe("headingText", () => {
+describe("deadlineMessage", () => {
   it("reads in the future tense up to and on the deactivation date", () => {
     const text =
-      "Not reviewed since January 1, 2026: due for deactivation on March 1, 2027";
-    expect(headingText("2026-01-01", "2027-03-01", "2026-12-09")).toBe(text);
-    expect(headingText("2026-01-01", "2027-03-01", "2027-03-01")).toBe(text);
+      "Unreviewed items will be deactivated. SectorQs make the final decision.";
+    expect(deadlineMessage("2027-03-01", "2026-12-09")).toBe(text);
+    expect(deadlineMessage("2027-03-01", "2027-03-01")).toBe(text);
   });
 
   it("reads in the past tense once the deactivation date has passed", () => {
-    expect(headingText("2026-01-01", "2027-03-01", "2027-03-02")).toBe(
-      "Not reviewed since January 1, 2026: were due for deactivation on March 1, 2027",
+    expect(deadlineMessage("2027-03-01", "2027-03-02")).toBe(
+      "The review deadline has passed. SectorQs make the final decision.",
     );
   });
 });
@@ -102,22 +101,77 @@ describe("adminBaseUrl", () => {
 describe("adminHref", () => {
   const base = "https://admin.f3nation.com";
 
-  it("sends each org to its org type's admin list page", () => {
-    expect(adminHref(row({ orgType: "ao" }), base)).toBe(`${base}/aos`);
-    expect(adminHref(row({ orgType: "region" }), base)).toBe(`${base}/regions`);
-    expect(adminHref(row({ orgType: "area" }), base)).toBe(`${base}/areas`);
-    expect(adminHref(row({ orgType: "sector" }), base)).toBe(`${base}/sectors`);
-    expect(adminHref(row({ orgType: "nation" }), base)).toBe(
-      `${base}/the-nation`,
-    );
+  it("opens each org on its org type's admin list page", () => {
+    const open = (orgType: DueRow["orgType"]) =>
+      adminHref(row({ id: 7, name: "Boone", orgType }), base);
+    expect(open("ao")).toBe(`${base}/aos?id=7&search=Boone`);
+    expect(open("region")).toBe(`${base}/regions?id=7&search=Boone`);
+    expect(open("area")).toBe(`${base}/areas?id=7&search=Boone`);
+    expect(open("sector")).toBe(`${base}/sectors?id=7&search=Boone`);
+    expect(open("nation")).toBe(`${base}/the-nation?id=7&search=Boone`);
   });
 
-  it("sends a location to the locations list and an event to the workouts list", () => {
+  it("opens a location on the locations list and an event on the workouts list", () => {
     expect(
-      adminHref(row({ entityType: "location", orgType: null }), base),
-    ).toBe(`${base}/locations`);
-    expect(adminHref(row({ entityType: "event", orgType: null }), base)).toBe(
-      `${base}/workouts`,
+      adminHref(
+        row({
+          entityType: "location",
+          id: 49303,
+          name: "Legends parking lot",
+          orgType: null,
+        }),
+        base,
+      ),
+    ).toBe(`${base}/locations?id=49303&search=Legends+parking+lot`);
+    expect(
+      adminHref(
+        row({
+          entityType: "event",
+          id: 33049,
+          name: "Homestead",
+          orgType: null,
+        }),
+        base,
+      ),
+    ).toBe(`${base}/workouts?id=33049&search=Homestead`);
+  });
+
+  it("keeps an AO and an event of the same name on their own pages", () => {
+    const ao = adminHref(
+      row({ id: 1, name: "Homestead", orgType: "ao" }),
+      base,
+    );
+    const event = adminHref(
+      row({ entityType: "event", id: 2, name: "Homestead", orgType: null }),
+      base,
+    );
+    expect(new URL(ao).pathname).toBe("/aos");
+    expect(new URL(event).pathname).toBe("/workouts");
+  });
+
+  it("encodes a name so it reads back unchanged", () => {
+    const name = "Bee's Nest & Hive #2 / 100%";
+    const href = adminHref(
+      row({ entityType: "event", id: 5, name, orgType: null }),
+      base,
+    );
+    const params = new URL(href).searchParams;
+    expect(params.get("search")).toBe(name);
+    expect(params.get("id")).toBe("5");
+  });
+
+  it("links a row with a blank name by id alone", () => {
+    expect(
+      adminHref(
+        row({ entityType: "location", id: 52584, name: " ", orgType: null }),
+        base,
+      ),
+    ).toBe(`${base}/locations?id=52584`);
+  });
+
+  it("sends an org with no type to the admin home page", () => {
+    expect(adminHref(row({ entityType: "org", orgType: null }), base)).toBe(
+      `${base}/`,
     );
   });
 

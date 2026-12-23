@@ -5,10 +5,11 @@
 ## 1. Summary
 
 Org editors and admins manage other users through the `user` API and the admin
-app's user editor. This spec says who may edit another user's profile and who
-may read their PII. Both follow the user's **home region**. Holding a role on an
-org gives that org's admins no access to the user's profile or PII, because any
-org admin can grant any user a role on their org.
+app's user editor. Permission to edit another user's profile or read their PII
+follows the user's **home region**. A role on another org grants its admins
+neither permission, because admins can give anyone a role on their org.
+Slack workspace and member IDs are non-PII identifiers available to anyone
+who can look up the user by ID.
 
 Terms used below:
 
@@ -35,6 +36,8 @@ Terms used below:
   that I can staff it.
 - As a user, I want my contact details visible only to the people who run my
   home region so that taking a role elsewhere does not share them.
+- As an integration, I want a user's Slack workspace and member IDs so that I
+  can mention them in the right workspace.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
@@ -74,6 +77,25 @@ Terms used below:
   fails with `ACTING_USER_NOT_ALLOWED`; GIVEN a key calling as itself or one
   whose act-for-users grant is on a region, THEN the call fails with
   `UNAUTHORIZED`. In all refused cases nothing is written.
+- **AC-11** — GIVEN an authorized `user.byId` request WHEN `includeSlackIds`
+  is omitted or false THEN the response omits `user.slackUsers` and the
+  lookup does not read `slack_users`.
+- **AC-12** — GIVEN an existing user WHEN `includeSlackIds` is true THEN one
+  additional query selects only the linked workspace and member IDs for that
+  user. `user.slackUsers` lists every qualifying `{ slackTeamId, slackUserId }`
+  pair in ascending order by team ID then member ID, including distinct accounts
+  in one workspace and accounts in workspaces without a region mapping.
+- **AC-13** — GIVEN `includeSlackIds=true` WHEN a row is marked as a bot or
+  its member ID is `USLACKBOT` THEN it is excluded. An existing user with no
+  qualifying accounts has `slackUsers: []`.
+- **AC-14** — GIVEN `includeSlackIds=true` WHEN the user is missing THEN
+  `user` is `null` and the lookup does not read `slack_users`.
+- **AC-15** — GIVEN an authorized caller WHEN they request Slack IDs across
+  regions THEN the same IDs are returned regardless of `includePii` and
+  profile editor status. AC-5 still governs the user's PII.
+- **AC-16** — GIVEN an authorized caller WHEN they supply `includeSlackIds`
+  THEN REST accepts `true`, `1`, `false` and `0`, RPC accepts native booleans,
+  and an invalid value fails with `BAD_REQUEST`.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -90,6 +112,7 @@ caller's own row (AC-10).
 | Edit your own profile (`me.updateProfile`); a changed home region must be an active region with active ancestors | The signed-in user; an API key acting for that user whose act-for-users grant is on F3 Nation                                                                                                                                                  | Any other API key, including one whose act-for-users grant is on a region                                                               |
 | Set a user's home region                                                                                         | A profile editor who is also an editor or admin of the new region; an admin of the user's current home region or an org above it, for any active region with active ancestors ([home-region corrections](admin-user-home-region.md)); the user | A profile editor with no role over the new region who is not an admin of the current one                                                |
 | Read a user's PII (`user.byId`, `user.byEmail`, `crupdate` response)                                             | Profile editors of that user                                                                                                                                                                                                                   | Everyone else, including admins of an org the user holds a role on                                                                      |
+| Read linked Slack IDs (`user.byId`)                                                                              | Users and API keys with an editor or admin role on any org, regardless of the target's home region                                                                                                                                             | Anonymous callers, users without either role and keys without either grant (`UNAUTHORIZED`)                                             |
 | Read PII in `user.byOrgs`                                                                                        | An admin of every requested org, for users homed in those orgs or below them, and for every matched user when the nation is requested                                                                                                          | Editors; an admin of only some of the requested orgs; any caller, for users matched only through a role, unless the nation is requested |
 | Read PII in `user.all`                                                                                           | Nation admins                                                                                                                                                                                                                                  | Everyone else                                                                                                                           |
 | Grant or remove a user's role on an org                                                                          | Admins of that org or an org above it, whatever the user's home region                                                                                                                                                                         | Editors; admins of orgs that are neither that org nor above it                                                                          |
@@ -107,6 +130,8 @@ caller's own row (AC-10).
   PII comes back, and a later email change is refused.
 - A region editor edits the profile and phone of a user homed in their region.
 - A nation admin edits a user with no home region; a region admin cannot.
+- An editor requests both Slack IDs and PII for a user homed in an unrelated
+  region. The response includes the linked IDs and withholds PII.
 
 ## 8. Observability
 

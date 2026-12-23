@@ -66,7 +66,7 @@ def send_fng_reminders(force: bool = False):
 
 
 def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetime) -> int:
-    settings = SlackSettings(**space.settings)
+    settings = SlackSettings.from_stored(space.settings)
     interval = fng_reminder_days(settings)
     if not interval:
         return 0

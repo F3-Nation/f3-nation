@@ -1,8 +1,8 @@
 # ---------- Stage 1: Prune monorepo ----------
 # Node 25+ images no longer bundle Corepack; install it so pnpm comes from
 # the root packageManager pin (version and hash).
-ARG COREPACK_VERSION=0.36.0
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS builder
+ARG COREPACK_VERSION=0.37.0
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 ENV TURBO_TELEMETRY_DISABLED=1
 ENV PNPM_HOME="/pnpm"
@@ -21,7 +21,7 @@ RUN pnpm install --frozen-lockfile --ignore-scripts --filter=f3-nation && \
     node_modules/.bin/turbo prune f3-api --docker
 
 # ---------- Stage 2: Install + bundle ----------
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS installer
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS installer
 
 ENV PNPM_HOME="/pnpm"
 ENV PATH="$PNPM_HOME:$PATH"
@@ -65,7 +65,7 @@ RUN cp -r apps/api/dist /bundle && \
 # Boots the bundle in the runner's layout and checks /health,
 # /docs/openapi.json, /favicon.ico and SIGTERM shutdown. BuildKit only builds
 # stages the target depends on, so the runner copies this stage's marker file.
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS smoke
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS smoke
 WORKDIR /app
 COPY --from=installer /bundle ./dist
 COPY --from=installer /app/apps/api/public ./public
@@ -73,7 +73,7 @@ COPY --from=installer /app/apps/api/scripts/smoke.mjs ./smoke.mjs
 RUN SKIP_ENV_VALIDATION=1 NODE_ENV=production node smoke.mjs && touch /tmp/smoke-ok
 
 # ---------- Stage 4: Production runner ----------
-FROM node:26.13.1-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runner
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runner
 
 RUN apk add --no-cache libc6-compat openssl && apk update
 WORKDIR /app

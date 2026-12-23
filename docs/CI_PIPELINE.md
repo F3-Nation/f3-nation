@@ -52,6 +52,8 @@ tag push (e.g. map@1.2.3) → deploy-<app>.yml → _deploy-cloudrun.yml
        │                  CI checks matched by check-regexp on its SHA
        ├─ build ········· container image built once, pushed to Artifact Registry
        ├─ deploy-staging  Cloud Run (staging project) [+ cache revalidate]
+       ├─ plan-prod ····· apps with stacks only: publishes the prod plan's
+       │                  change list before the prod approval
        └─ deploy-prod ··· needs staging success; Cloud Run (prod project)
 ```
 
@@ -232,8 +234,12 @@ that app's thin `deploy-<app>.yml` caller into the shared
    Registry.
 3. **`deploy-staging`** — Cloud Run in the staging project; optional
    post-deploy cache revalidation.
-4. **`deploy-prod`** — requires staging success, then Cloud Run in the prod
-   project.
+4. **`plan-prod`** — only for an app deployed by its OpenTofu stacks: plans
+   the production stack with no approval and publishes its change list in the
+   run summary
+   ([`infra/README.md` § App stacks and releases](../infra/README.md#app-stacks-and-releases)).
+5. **`deploy-prod`** — requires staging success (and `plan-prod`'s, for an app
+   with stacks), then Cloud Run in the prod project.
 
 Deploy gates match emitted check-run names across workflows on the tagged
 commit. Keep those names distinct from the CI checks matched by `check-regexp`,
@@ -334,8 +340,7 @@ These do not exist yet and are documented for future reference:
   while the published snapshot matches `main`'s schema: when `main` drops a
   table the snapshot still lists, "Build seeded database dump" fails with
   "The snapshot predates the removal of …" until a newer snapshot is
-  published and the pin in `packages/db/src/f3-dev-snapshot.sha256` is
-  updated (see "Publishing a snapshot" in `docs/STAGING_REFRESH.md`).
+  published (see "Publishing a snapshot" in `docs/STAGING_REFRESH.md`).
 - **`e2e-blocking`** — a deliberately small Playwright suite (the
   critical-path cases from each feature spec in [`docs/specs/`](specs/), plus an
   RBAC matrix) running against the preview environment, with traces/video on

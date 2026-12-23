@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useReducer, useState } from "react";
 import { Badge } from "@acme/ui/badge";
 
 import { captureException } from "@acme/observability/browser";
@@ -12,7 +12,7 @@ import {
   adminBaseUrl,
   adminHref,
   formatReviewDate,
-  headingText,
+  deadlineMessage,
   localDateString,
   orgOptionLabel,
   typeLabel,
@@ -20,6 +20,7 @@ import {
 import { PAGE_SIZE } from "../_lib/types";
 import { DEFAULT_VIEW, viewStateQuery } from "../_lib/url-state";
 import { useViewState } from "../_lib/use-view-state";
+import { ReviewDashboard } from "./review-dashboard";
 import { OrgPicker } from "./org-picker";
 
 const COLUMNS: { key: SortKey; label: string }[] = [
@@ -31,7 +32,7 @@ const COLUMNS: { key: SortKey; label: string }[] = [
 
 /** A finished request, tagged with the view it was for. */
 type Loaded =
-  | { query: string; status: "ok"; data: DueRowsResponse }
+  | { query: string; status: "ok"; data: DueRowsResponse; stale?: boolean }
   // `rejected`: the API refused the request (a 4xx other than a rate limit),
   // so retrying won't help.
   | { query: string; status: "error"; rejected: boolean };
@@ -60,7 +61,7 @@ function filterKey(view: ViewState): string {
 interface Answer {
   filter: string;
   data: DueRowsResponse;
-  /** The viewer's local date when the answer arrived, for the heading's tense. */
+  /** The viewer's local date when the answer arrived, for the deadline's tense. */
   today: string;
 }
 
@@ -70,8 +71,9 @@ export function LastReviewedPage() {
   // view but fetch nothing.
   const view = urlView ?? DEFAULT_VIEW;
   const query = urlView ? viewStateQuery(urlView) : null;
+  const [revision, refreshList] = useReducer((n: number) => n + 1, 0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  // The heading keeps the last good answer while another view loads or after
+  // The deadline keeps the last good answer while another view loads or after
   // one fails. The page bar keeps it only while the filter is unchanged, since
   // another filter's total would count the wrong rows.
   const [lastAnswer, setLastAnswer] = useState<Answer | null>(null);
@@ -100,13 +102,17 @@ export function LastReviewedPage() {
         if (status !== 429) captureException(err);
         const rejected =
           status != null && status >= 400 && status < 500 && status !== 429;
-        setLoaded({ query, status: "error", rejected });
+        setLoaded((previous) =>
+          previous?.query === query && previous.status === "ok"
+            ? { ...previous, stale: true }
+            : { query, status: "error", rejected },
+        );
       },
     );
     return () => controller.abort();
     // `query` changes exactly when `urlView` does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query]);
+  }, [query, revision]);
 
   const current = query != null && loaded?.query === query ? loaded : null;
   const data = current?.status === "ok" ? current.data : null;
@@ -188,150 +194,221 @@ export function LastReviewedPage() {
   const base = adminBaseUrl();
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-3xl font-extrabold tracking-tight text-foreground">
-        {lastAnswer
-          ? headingText(
-              lastAnswer.data.thresholdDate,
+    <div className="space-y-4 sm:space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-[1.7rem] font-extrabold tracking-tight sm:text-4xl">
+            Annual data review
+          </h1>
+          {lastAnswer && (
+            <p className="mt-1 text-sm text-slate-600">
+              {lastAnswer.data.thresholdDate.slice(0, 4)} review cycle
+            </p>
+          )}
+        </div>
+        <div className="flex min-w-0 flex-wrap items-end justify-between gap-3 max-sm:w-full">
+          <OrgPicker selectedLabel={selectedLabel} onPick={pickOrg} />
+          <label className="flex items-center gap-2 self-end py-2.5 text-sm">
+            <input
+              type="checkbox"
+              checked={view.includeDescendants}
+              disabled={view.orgId == null}
+              onChange={(e) => update({ includeDescendants: e.target.checked })}
+            />
+            Include sub-orgs
+          </label>
+          <a
+            href="#records"
+            className="rounded-lg bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800"
+          >
+            View records due <span aria-hidden="true">↓</span>
+          </a>
+        </div>
+      </div>
+      {lastAnswer && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-l-4 border-red-200 border-l-red-600 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
+          <div className="flex items-center gap-3">
+            <svg
+              width="26"
+              height="26"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="5" width="18" height="16" rx="3" />
+              <path d="M7 3v4m10-4v4M3 10h18m-12 5 2 2 4-4" />
+            </svg>
+            <div className="flex flex-wrap items-center gap-x-4">
+              <span>Review deadline</span>
+              <time
+                className="text-xl font-extrabold tracking-tight sm:border-l sm:border-red-200 sm:pl-4 sm:text-2xl"
+                dateTime={lastAnswer.data.deactivationDate}
+              >
+                {formatReviewDate(lastAnswer.data.deactivationDate)}
+              </time>
+            </div>
+          </div>
+          <p className="lg:ml-auto">
+            {deadlineMessage(
               lastAnswer.data.deactivationDate,
               lastAnswer.today,
-            )
-          : "Rows due for annual review"}
-      </h1>
-
-      <div className="flex flex-wrap items-end gap-6">
-        <OrgPicker selectedLabel={selectedLabel} onPick={pickOrg} />
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={view.includeDescendants}
-            disabled={view.orgId == null}
-            onChange={(e) => update({ includeDescendants: e.target.checked })}
-          />
-          Include sub-orgs
-        </label>
-        <label className="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            checked={view.hideInactiveBranches}
-            onChange={(e) => update({ hideInactiveBranches: e.target.checked })}
-          />
-          Hide inactive branches
-        </label>
-      </div>
-
-      <div className="overflow-x-auto rounded-md border">
-        <table className="w-full text-left text-sm">
-          <thead className="text-xs tracking-widest text-muted-foreground uppercase">
-            <tr>
-              {COLUMNS.map(({ key, label }) => {
-                const active = view.sortBy === key;
-                return (
-                  <th
-                    key={key}
-                    scope="col"
-                    className="px-4 py-2"
-                    aria-sort={
-                      active
-                        ? view.sortDir === "asc"
-                          ? "ascending"
-                          : "descending"
-                        : "none"
-                    }
-                  >
-                    <button
-                      type="button"
-                      className="uppercase hover:text-foreground"
-                      onClick={() => sortBy(key)}
+            )}
+          </p>
+        </div>
+      )}
+      {urlView && (
+        <ReviewDashboard
+          cycle={lastAnswer?.data}
+          refreshList={refreshList}
+          key={`${orgId}:${view.includeDescendants}`}
+          orgId={orgId}
+          includeDescendants={view.includeDescendants}
+        />
+      )}
+      <section
+        id="records"
+        tabIndex={-1}
+        className="scroll-mt-3 space-y-3 rounded-xl border bg-white p-4 sm:p-6"
+      >
+        <h2 className="text-lg font-bold tracking-tight">
+          Records due{" "}
+          {pageData && (
+            <span className="ml-1 text-red-700">
+              {pageData.total.toLocaleString("en-US")}
+            </span>
+          )}
+        </h2>
+        {lastAnswer && (
+          <p className="text-sm text-slate-600">
+            These records need a review date of{" "}
+            {formatReviewDate(lastAnswer.data.thresholdDate)} or later.
+          </p>
+        )}
+        <div className="overflow-x-auto rounded-md sm:border">
+          <table className="w-full text-left text-sm max-sm:block">
+            <thead className="bg-slate-50 text-xs text-slate-600 uppercase max-sm:block sm:tracking-widest">
+              <tr className="max-sm:flex max-sm:flex-wrap max-sm:justify-between">
+                {COLUMNS.map(({ key, label }) => {
+                  const active = view.sortBy === key;
+                  return (
+                    <th
+                      key={key}
+                      scope="col"
+                      className="px-1 py-2 max-sm:text-[10px] sm:px-4"
+                      aria-sort={
+                        active
+                          ? view.sortDir === "asc"
+                            ? "ascending"
+                            : "descending"
+                          : "none"
+                      }
                     >
-                      {label}
-                    </button>
-                    {active && (
-                      <span aria-hidden="true">
-                        {view.sortDir === "asc" ? " ▲" : " ▼"}
-                      </span>
+                      <button
+                        type="button"
+                        className="uppercase hover:text-foreground"
+                        onClick={() => sortBy(key)}
+                      >
+                        {label}
+                      </button>
+                      {active && (
+                        <span aria-hidden="true">
+                          {view.sortDir === "asc" ? " ▲" : " ▼"}
+                        </span>
+                      )}
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody className="max-sm:block">
+              {data?.rows.map((r) => (
+                <tr
+                  key={`${r.entityType}-${r.id}`}
+                  className="border-t max-sm:grid max-sm:grid-cols-[1fr_auto] max-sm:items-center max-sm:gap-2 max-sm:py-3 max-sm:text-xs max-sm:text-slate-600 max-sm:**:wrap-anywhere"
+                >
+                  <th
+                    scope="row"
+                    className="text-sm font-normal sm:px-4 sm:py-2"
+                  >
+                    <a
+                      href={adminHref(r, base)}
+                      className="font-semibold text-slate-900 underline-offset-2 hover:underline"
+                    >
+                      {r.name}
+                    </a>
+                    {r.isPrivate && (
+                      <Badge variant="outline" className="ml-2">
+                        Private
+                      </Badge>
                     )}
                   </th>
-                );
-              })}
-            </tr>
-          </thead>
-          <tbody>
-            {data?.rows.map((r) => (
-              <tr key={`${r.entityType}-${r.id}`} className="border-t">
-                <th scope="row" className="px-4 py-2 font-normal">
-                  <a
-                    href={adminHref(r, base)}
-                    className="text-primary underline-offset-2 hover:underline"
-                  >
-                    {r.name}
-                  </a>
-                  {r.isPrivate && (
-                    <Badge variant="outline" className="ml-2">
-                      Private
-                    </Badge>
-                  )}
-                  {r.inInactiveBranch && (
-                    <Badge variant="secondary" className="ml-2">
-                      Inactive branch
-                    </Badge>
-                  )}
-                </th>
-                <td className="px-4 py-2">{typeLabel(r)}</td>
-                <td className="px-4 py-2">{r.ownerOrgName ?? "—"}</td>
-                <td className="px-4 py-2 whitespace-nowrap">
-                  {formatReviewDate(r.lastAnnualReview)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!current && (
-          <p className="px-4 py-6 text-muted-foreground">Loading…</p>
-        )}
-        {current?.status === "error" && (
-          <p role="alert" className="px-4 py-6 text-destructive">
-            {current.rejected
-              ? "This view couldn't be loaded. Clear the filters or reload the page."
-              : "Couldn't load the list. Try again later."}
-          </p>
-        )}
-        {data?.total === 0 && (
-          <p className="px-4 py-6 text-muted-foreground">
-            {orgMissing
-              ? "No public org has this id."
-              : "Nothing here is due for review."}
-          </p>
-        )}
-      </div>
+                  <td className="max-sm:justify-self-end max-sm:rounded-sm max-sm:bg-slate-100 max-sm:px-2 max-sm:py-0.5 max-sm:font-semibold sm:px-4 sm:py-2">
+                    {typeLabel(r)}
+                  </td>
+                  <td className="sm:px-4 sm:py-2">{r.ownerOrgName ?? "—"}</td>
+                  <td className="whitespace-nowrap max-sm:text-right sm:px-4 sm:py-2">
+                    {formatReviewDate(r.lastAnnualReview)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!current && (
+            <p className="px-4 py-6 text-muted-foreground">Loading…</p>
+          )}
+          {current?.status === "ok" && current.stale && (
+            <p role="alert" className="px-4 py-6 text-destructive">
+              List refresh failed. Showing the last available rows for this
+              view.
+            </p>
+          )}
+          {current?.status === "error" && (
+            <p role="alert" className="px-4 py-6 text-destructive">
+              {current.rejected
+                ? "This view couldn't be loaded. Clear the filters or reload the page."
+                : "Couldn't load the list. Try again later."}
+            </p>
+          )}
+          {data?.total === 0 && (
+            <p className="px-4 py-6 text-muted-foreground">
+              {orgMissing
+                ? "No public org has this id."
+                : "Nothing here is due for review."}
+            </p>
+          )}
+        </div>
 
-      {pageData && (
-        <nav
-          aria-label="Pages"
-          className="flex items-center justify-between gap-4 text-sm"
-        >
-          <button
-            type="button"
-            className="rounded-md border px-3 py-1 disabled:opacity-50"
-            disabled={view.page <= 1}
-            onClick={() => setView({ ...view, page: view.page - 1 })}
+        {pageData && (
+          <nav
+            aria-label="Pages"
+            className="flex items-center justify-between gap-2 text-center text-xs sm:text-sm"
           >
-            Previous
-          </button>
-          <span>
-            Page {view.page} of {pageCount} · {pageData.total}{" "}
-            {pageData.total === 1 ? "row" : "rows"}
-          </span>
-          <button
-            type="button"
-            className="rounded-md border px-3 py-1 disabled:opacity-50"
-            disabled={view.page >= pageCount}
-            onClick={() => setView({ ...view, page: view.page + 1 })}
-          >
-            Next
-          </button>
-        </nav>
-      )}
+            <button
+              type="button"
+              className="rounded-md border px-3 py-1 disabled:opacity-50"
+              disabled={view.page <= 1}
+              onClick={() => setView({ ...view, page: view.page - 1 })}
+            >
+              Previous
+            </button>
+            <span>
+              Page {view.page} of {pageCount} · {pageData.total}{" "}
+              {pageData.total === 1 ? "row" : "rows"}
+            </span>
+            <button
+              type="button"
+              className="rounded-md border px-3 py-1 disabled:opacity-50"
+              disabled={view.page >= pageCount}
+              onClick={() => setView({ ...view, page: view.page + 1 })}
+            >
+              Next
+            </button>
+          </nav>
+        )}
+      </section>
     </div>
   );
 }

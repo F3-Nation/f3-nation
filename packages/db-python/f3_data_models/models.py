@@ -14,6 +14,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     Float,
@@ -43,6 +44,11 @@ ts_notz = Annotated[datetime, DateTime(timezone=False)]
 text = Annotated[str, TEXT]
 intpk = Annotated[int, mapped_column(Integer, primary_key=True, autoincrement=True)]
 dt_create = Annotated[datetime, mapped_column(DateTime, server_default=func.timezone("utc", func.now()))]
+# A new org, location or event counts as reviewed on the UTC day it is created.
+date_reviewed = Annotated[
+    Optional[date],
+    mapped_column(Date, server_default=sql_text("(timezone('utc'::text, now()))::date")),
+]
 dt_update = Annotated[
     datetime,
     mapped_column(
@@ -556,7 +562,7 @@ class Org(Base):
         twitter (Optional[str]): The organization's Twitter handle.
         facebook (Optional[str]): The organization's Facebook page.
         instagram (Optional[str]): The organization's Instagram handle.
-        last_annual_review (Optional[date]): The date of the last annual review.
+        last_annual_review (Optional[date]): The date of the last annual review; defaults to the UTC day the org is created.
         meta (Optional[Dict[str, Any]]): Additional metadata for the organization.
         ao_count (int): The number of AOs associated with the organization. Defaults to 0, will be updated by triggers.
         created (datetime): The timestamp when the record was created.
@@ -586,7 +592,7 @@ class Org(Base):
     twitter: Mapped[Optional[str]]
     facebook: Mapped[Optional[str]]
     instagram: Mapped[Optional[str]]
-    last_annual_review: Mapped[Optional[date]]
+    last_annual_review: Mapped[date_reviewed]
     meta: Mapped[Optional[Dict[str, Any]]]
     ao_count: Mapped[Optional[int]] = mapped_column(Integer, default=0, nullable=True)
     created: Mapped[dt_create]
@@ -797,7 +803,7 @@ class Location(Base):
         address_zip (Optional[str]): The ZIP code of the location.
         address_country (Optional[str]): The country of the location.
         meta (Optional[Dict[str, Any]]): Additional metadata for the location.
-        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed; defaults to the UTC day the row is created.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
     """  # noqa: E501
@@ -819,7 +825,7 @@ class Location(Base):
     address_zip: Mapped[Optional[str]]
     address_country: Mapped[Optional[str]]
     meta: Mapped[Optional[Dict[str, Any]]]
-    last_annual_review: Mapped[Optional[date]]
+    last_annual_review: Mapped[date_reviewed]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
 
@@ -857,7 +863,7 @@ class Event(Base):
         fng_count (Optional[int]): The number of first-time participants.
         is_private (bool): Whether the event is private (won't be shown on maps, etc.). Default is False.
         meta (Optional[Dict[str, Any]]): Additional metadata for the event.
-        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed.
+        last_annual_review (Optional[date]): The date of the most recent annual review, or None if it has never been reviewed; defaults to the UTC day the row is created.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
 
@@ -890,7 +896,7 @@ class Event(Base):
     index_within_interval: Mapped[Optional[int]]
     is_private: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
     meta: Mapped[Optional[Dict[str, Any]]]
-    last_annual_review: Mapped[Optional[date]]
+    last_annual_review: Mapped[date_reviewed]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
 
@@ -974,6 +980,8 @@ class EventInstance(Base):
     location_id: Mapped[Optional[int]] = mapped_column(ForeignKey("locations.id"))
     series_id: Mapped[Optional[int]] = mapped_column(ForeignKey("events.id", onupdate="CASCADE"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    series_slot_date: Mapped[Optional[date]]
+    deactivated_by_series_end: Mapped[bool] = mapped_column(Boolean, default=False)
     highlight: Mapped[bool] = mapped_column(Boolean, default=False)
     start_date: Mapped[date]
     end_date: Mapped[Optional[date]]

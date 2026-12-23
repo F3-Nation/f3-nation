@@ -6,6 +6,7 @@
 import posthog from "posthog-js";
 
 import { env } from "~/env";
+import { createApiUnavailableReportFilter } from "~/lib/api-unavailable-reports";
 
 // map has no client-exposed channel env var (the channel lives server-side as
 // F3_CHANNEL), so derive it from the hostname — the same approach the removed
@@ -32,6 +33,10 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     // Error tracking: autocapture unhandled exceptions / unhandled promise
     // rejections as $exception events.
     capture_exceptions: true,
+    // One phone losing its connection can throw hundreds of "Could not reach
+    // the F3 Nation API" errors a minute; send at most one per cause per
+    // minute, and none while the page is hidden or offline.
+    before_send: createApiUnavailableReportFilter(),
 
     // Privacy: never send raw on-page text with autocaptured events.
     mask_all_text: true,

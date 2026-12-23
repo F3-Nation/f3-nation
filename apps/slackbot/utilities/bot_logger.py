@@ -25,6 +25,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from utilities.database.orm import SlackSettings
+from utilities.database.settings import settings_patch
 
 
 def _find_or_create_log_channel(client: WebClient, logger: Logger) -> str | None:
@@ -90,7 +91,7 @@ def _persist_channel(region_record: SlackSettings, channel_id: str, logger: Logg
         DbManager.update_records(
             cls=SlackSpace,
             filters=[SlackSpace.team_id == region_record.team_id],
-            fields={SlackSpace.settings: region_record.__dict__},
+            fields={SlackSpace.settings: settings_patch(region_record, ["bot_log_channel"])},
         )
         update_local_region_records()
         logger.info(f"bot_logger: persisted bot_log_channel={channel_id} for team {region_record.team_id}")

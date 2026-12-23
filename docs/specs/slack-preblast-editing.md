@@ -1,0 +1,128 @@
+# Slack preblast editing
+
+> Human designer: Chubbs (@michaeldpotter)
+
+## 1. Summary
+
+Preblast editors preserve location identities, draft text and unrelated live
+attendance while respecting Slack's presentation limits.
+
+## 2. Context & links
+
+- Apps affected: Slackbot and API.
+- [Selector serialization](../../apps/slackbot/utilities/slack/sdk_orm.py)
+- [Preblast handlers](../../apps/slackbot/features/calendar/event_preblast.py)
+- [Attendance operations](../../packages/api/src/router/attendance.ts)
+
+## 3. User stories
+
+- As an editor, I want long names to display without blocking the form.
+- As an editor, I want failed refreshes and attendance saves to preserve my
+  draft and other members' attendance decisions.
+
+## 4. Acceptance criteria
+
+- **AC-1** — GIVEN a selector label longer than 75 characters WHEN the shared
+  selector helper serializes it THEN it shows the first 74 characters and an
+  ellipsis. This includes location labels. Stored names and option IDs are
+  unchanged, and initial selections match by ID.
+- **AC-2** — GIVEN an initial form load fails for a reason other than a missing
+  target view WHEN recovery runs THEN it shows generic retry guidance, with private-message fallback if the error view
+  cannot be delivered. Diagnostics exclude raw exceptions and Slack bodies.
+- **AC-3** — GIVEN an active editor refresh fails for a reason other than a
+  missing target view WHEN recovery runs THEN it preserves the inputs and attempts private guidance, without replacing the
+  editor with an error view.
+- **AC-4** — GIVEN Slack reports that the target of `views.update` does not
+  exist WHEN the form update fails THEN it logs a sanitized warning without
+  attempting a recovery view or private message. Other failures use recovery.
+- **AC-5** — GIVEN an editor has an opening Co-Q baseline WHEN it refreshes
+  THEN it keeps that baseline for the same event, without copying another
+  event's baseline. Building a baseline omits Co-Qs without a workspace
+  Slack account.
+- **AC-6** — GIVEN a baseline-backed picker is unchanged WHEN submitted THEN
+  it writes no attendance. Changed selections send only explicit additions
+  and removals, cancelling changes that resolve to the same F3 user.
+- **AC-7** — GIVEN explicit Co-Q deltas WHEN the API saves them THEN it changes
+  planned attendance transactionally: removals demote current Co-Qs to PAX,
+  additions preserve current Q, and unrelated rows are not rewritten,
+  including a concurrent unrelated step-down. A successful delta save updates
+  the event timestamp for calendar-image regeneration.
+- **AC-8** — GIVEN missing or inactive added users, overlapping add/remove IDs,
+  or a delta list exceeding 100 IDs WHEN submitted THEN the API rejects the
+  request without partial attendance changes.
+- **AC-9** — GIVEN concurrent roster edits or cascading event deletion WHEN
+  writes overlap THEN both roster operations lock the event row before
+  attendance, serializing roster writers and matching deletion's lock order.
+- **AC-10** — GIVEN the event moves or disappears after initial authorization
+  WHEN a roster operation acquires its event lock THEN it returns `CONFLICT`
+  without partial attendance changes. A matching authorized event stays
+  locked through the timestamp update and commit.
+- **AC-11** — GIVEN a submission carries no Co-Q baseline WHEN saved THEN it
+  uses full-roster assignment for the picker selection, keeping the current Q.
+- **AC-12** — GIVEN a delta save fails WHEN the editor receives guidance THEN
+  it names only attempted additions and removals in bounded member-detail
+  sections, separate from the short alert. An added account reported
+  missing or inactive gets account-correction guidance rather than a retry
+  that cannot fix that condition.
+- **AC-13** — GIVEN an existing preblast WHEN its replacement is posted and
+  saved THEN the bot verifies the previous message belongs to the event and
+  replaces its entire content with a link to its immediate replacement.
+  The thread and planned attendance remain intact. A failed post or save
+  leaves the previous message untouched. A post already gone from its recorded
+  channel needs no edit. If the bot cannot verify or edit the old message,
+  the submitter sees a warning and the old roster and buttons may remain visible.
+  The bot may join the workspace's configured public, unshared preblast channel
+  to verify a post. An AO channel alone does not grant permission to join.
+  A failed Home redraw can replace only the post it tried to update. If another
+  post won the race, Home retires its redundant copy and refreshes the winner.
+  If Home cannot verify where to announce an HC, it warns the member privately.
+  Overlapping saves retire consecutive posts. A late attendance refresh checks
+  the saved destination after writing and retries once if the post moved.
+- **AC-14** — GIVEN a superseded message WHEN someone tries to HC, take Q,
+  edit the event or fill the backblast from it THEN the bot redirects them
+  privately without acting. If the current post cannot be verified, the bot
+  asks them to use the calendar instead.
+- **AC-15** — GIVEN an HC/Un-HC tap on the current post WHEN the displayed
+  roster is stale THEN planned attendance determines the action. Qs and
+  Co-Qs stay on the roster. An editor opened before a repost refreshes the
+  saved post rather than restoring controls on the previous message.
+
+## 5. Roles & authorization (RBAC)
+
+| Action                                            | Allowed                                                              | Explicitly denied                                  |
+| ------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------- |
+| Adjust planned Co-Qs (`attendance.adjustCoQs`)    | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
+| Replace Q and Co-Qs (`attendance.assignQAndCoQs`) | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
+
+Under the event lock, both operations compare the event's current org with
+its initially authorized org. They do not re-read the caller's role grants.
+Slack membership alone does not grant event-editing rights.
+
+## 6. Out of scope / non-goals
+
+Changing intended full-roster assignments, schema, location names, or label
+collision-disambiguation policy.
+
+## 7. Critical-path test cases
+
+- [Repost tests](../../apps/slackbot/tests/features/calendar/test_preblast_leaders.py)
+  check successive replacements, attendance and failure handling.
+- [View and handler tests](../../apps/slackbot/tests/features/calendar/test_preblast_views.py)
+  exercise serialization, failure recovery, metadata, raw picker state and
+  save-after-step-down behavior.
+- [Attendance API tests](../../packages/api/src/router/attendance.test.ts)
+  verify persisted roles and timestamps, cross-org refusal, interleaved
+  step-downs, roster serialization and cascading event deletion.
+- [Wire tests](../../apps/api/characterization/wire/attendance-type-writes.char.test.ts)
+  verify the REST contract.
+
+## 8. Observability
+
+- `slack.preblast.form_build_failed`: form construction or delivery fails for
+  a reason other than a missing target view.
+- `slack.preblast.recovery_failed`: the error view cannot be delivered.
+- `slack.preblast.notification_failed`: private failure guidance cannot be sent.
+- `slack.preblast.view_gone`: the target view no longer exists at update time;
+  recorded at warning level without recovery notifications.
+- `api.attendance.coqs_adjust_failed`: an unexpected delta write failure is
+  logged before returning a generic server error.

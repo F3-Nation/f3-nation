@@ -55,14 +55,9 @@ resource "google_service_account_iam_policy" "deploy" {
   policy_data        = data.google_iam_policy.deploy.policy_data
 }
 
-# A new revision runs as the runtime account, so the deploy account must be
-# able to act as it.
-data "google_iam_policy" "runtime" {
-  binding {
-    role    = "roles/iam.serviceAccountUser"
-    members = [google_service_account.deploy.member]
-  }
-}
+# Keep direct grants on the runtime account empty. The stack applier must
+# have permission to act as this account when it deploys revisions.
+data "google_iam_policy" "runtime" {}
 
 resource "google_service_account_iam_policy" "runtime" {
   service_account_id = google_service_account.runtime.name
@@ -199,12 +194,33 @@ resource "google_cloud_run_v2_service" "this" {
         startup_cpu_boost = true
       }
 
+      dynamic "volume_mounts" {
+        for_each = length(var.cloudsql_instances) > 0 ? [1] : []
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
+      }
+
       startup_probe {
         period_seconds    = 240
         timeout_seconds   = 240
         failure_threshold = 1
         tcp_socket {
           port = 8080
+        }
+      }
+
+      dynamic "liveness_probe" {
+        for_each = var.liveness_probe == null ? [] : [var.liveness_probe]
+        content {
+          period_seconds    = liveness_probe.value.period_seconds
+          timeout_seconds   = liveness_probe.value.timeout_seconds
+          failure_threshold = liveness_probe.value.failure_threshold
+          http_get {
+            path = liveness_probe.value.path
+            port = 8080
+          }
         }
       }
 
@@ -228,6 +244,16 @@ resource "google_cloud_run_v2_service" "this" {
               version = "latest"
             }
           }
+        }
+      }
+    }
+
+    dynamic "volumes" {
+      for_each = length(var.cloudsql_instances) > 0 ? [1] : []
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = sort(tolist(var.cloudsql_instances))
         }
       }
     }

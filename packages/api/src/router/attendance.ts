@@ -373,6 +373,42 @@ const refuseSecondPlannedQ =
     });
   };
 
+// The event row serializes roster writers; lock it before attendance to match cascading deletion.
+async function lockPlannedRoster(
+  db: Pick<AppDb, "select">,
+  eventInstanceId: number,
+  authorizedOrgId: number,
+): Promise<void> {
+  // NO KEY UPDATE leaves foreign-key checks free to take KEY SHARE.
+  const [event] = await db
+    .select({ orgId: schema.eventInstances.orgId })
+    .from(schema.eventInstances)
+    .where(eq(schema.eventInstances.id, eventInstanceId))
+    .for("no key update");
+  if (event?.orgId !== authorizedOrgId) {
+    throw new ORPCError("CONFLICT", {
+      message:
+        "Event ownership changed while saving attendance; reopen the form and try again",
+    });
+  }
+}
+
+async function finishRosterEdit(
+  db: Pick<AppDb, "update">,
+  eventInstanceId: number,
+  authorizedOrgId: number,
+): Promise<void> {
+  await db
+    .update(schema.eventInstances)
+    .set({ updated: new Date().toISOString() })
+    .where(
+      and(
+        eq(schema.eventInstances.id, eventInstanceId),
+        eq(schema.eventInstances.orgId, authorizedOrgId),
+      ),
+    );
+}
+
 /**
  * Attendance Router
  * Manages attendance records for event instances.
@@ -641,6 +677,17 @@ export const attendanceRouter = {
       z.object({
         eventInstanceId: z.coerce.number(),
         userId: z.coerce.number(),
+        expectedType: attendanceTypeSchema
+          .optional()
+          .describe("Only remove attendance still matching this role"),
+      }),
+    )
+    .output(
+      z.object({
+        success: z.boolean().describe("True when the request completed"),
+        deletedCount: z
+          .number()
+          .describe("Number of matching planned records removed"),
       }),
     )
     .route({
@@ -666,6 +713,9 @@ export const attendanceRouter = {
             eq(schema.attendance.eventInstanceId, input.eventInstanceId),
             eq(schema.attendance.userId, input.userId),
             eq(schema.attendance.isPlanned, true),
+            input.expectedType
+              ? eq(schema.attendance.attendanceType, input.expectedType)
+              : undefined,
           ),
         )
         .returning({ id: schema.attendance.id });
@@ -867,6 +917,130 @@ export const attendanceRouter = {
       return { success: true };
     }),
 
+  adjustCoQs: protectedProcedure
+    .input(
+      z
+        .object({
+          eventInstanceId: z.coerce.number().int().min(1).max(2147483647),
+          addUserIds: z
+            .array(z.coerce.number().int().min(1).max(2147483647))
+            .max(100),
+          removeUserIds: z
+            .array(z.coerce.number().int().min(1).max(2147483647))
+            .max(100),
+        })
+        .refine(
+          (input) =>
+            !input.addUserIds.some((id) => input.removeUserIds.includes(id)),
+          {
+            error: "A user cannot be both added and removed",
+          },
+        ),
+    )
+    .route({
+      method: "PATCH",
+      path: "/co-qs",
+      tags: ["attendance"],
+      summary: "Adjust planned Co-Qs",
+      description:
+        "Apply explicit planned Co-Q additions and removals without replacing the Q or unrelated attendance",
+    })
+    .output(
+      z.object({
+        success: z.boolean().describe("Always true; a failure throws an error"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const { orgId: authorizedOrgId } = await assertEditorOnEventOrg({
+        ctx,
+        eventInstanceId: input.eventInstanceId,
+      });
+      return ctx.db
+        .transaction(async (tx) => {
+          await lockPlannedRoster(tx, input.eventInstanceId, authorizedOrgId);
+          const additions = [...new Set(input.addUserIds)].sort(
+            (a, b) => a - b,
+          );
+          if (additions.length) {
+            const users = await tx
+              .select({ id: schema.users.id })
+              .from(schema.users)
+              .where(
+                and(
+                  inArray(schema.users.id, additions),
+                  eq(schema.users.status, "active"),
+                ),
+              )
+              .orderBy(asc(schema.users.id))
+              .for("share");
+            if (users.length !== additions.length) {
+              throw new ORPCError("NOT_FOUND", {
+                message: "An added user is missing or inactive",
+              });
+            }
+          }
+          const removed = new Set(input.removeUserIds);
+          const affected = [...new Set([...additions, ...removed])].sort(
+            (a, b) => a - b,
+          );
+          for (const userId of affected) {
+            if (removed.has(userId)) {
+              await tx
+                .update(schema.attendance)
+                .set({ attendanceType: "pax" })
+                .where(
+                  and(
+                    eq(
+                      schema.attendance.eventInstanceId,
+                      input.eventInstanceId,
+                    ),
+                    eq(schema.attendance.userId, userId),
+                    eq(schema.attendance.isPlanned, true),
+                    eq(schema.attendance.attendanceType, "co_q"),
+                  ),
+                );
+            } else {
+              // Check the current role in the write; a concurrent Q must never be demoted.
+              await tx
+                .insert(schema.attendance)
+                .values({
+                  eventInstanceId: input.eventInstanceId,
+                  userId,
+                  isPlanned: true,
+                  attendanceType: "co_q",
+                })
+                .onConflictDoUpdate({
+                  target: [
+                    schema.attendance.userId,
+                    schema.attendance.isPlanned,
+                    schema.attendance.eventInstanceId,
+                  ],
+                  set: { attendanceType: "co_q" },
+                  setWhere: ne(schema.attendance.attendanceType, "q"),
+                });
+            }
+          }
+          await finishRosterEdit(tx, input.eventInstanceId, authorizedOrgId);
+          return { success: true };
+        })
+        .catch((error: unknown) => {
+          if (error instanceof ORPCError) throw error;
+          if (isForeignKeyViolationError(error)) {
+            throw new ORPCError("CONFLICT", {
+              message: "Attendance references a missing event or user",
+            });
+          }
+          logError(
+            "api.attendance.coqs_adjust_failed",
+            { eventInstanceId: input.eventInstanceId },
+            error,
+          );
+          throw new ORPCError("INTERNAL_SERVER_ERROR", {
+            message: "Failed to adjust Co-Qs",
+          });
+        });
+    }),
+
   /**
    * Assign Q and Co-Qs for an event instance
    * Replaces existing Q/Co-Q assignments with the provided users.
@@ -896,16 +1070,15 @@ export const attendanceRouter = {
     .handler(async ({ context: ctx, input }) => {
       const { eventInstanceId, qUserId, coQUserIds } = input;
 
-      await assertEditorOnEventOrg({
+      const { orgId: authorizedOrgId } = await assertEditorOnEventOrg({
         ctx,
         eventInstanceId,
         message: "You are not authorized to assign Q and Co-Qs",
       });
 
       const assigned = ctx.db.transaction(async (tx) => {
-        // Lock every existing planned record for this event up front, in id
-        // order, so a concurrent call for the same event waits here instead
-        // of locking the same rows in another order and deadlocking
+        await lockPlannedRoster(tx, eventInstanceId, authorizedOrgId);
+        // Keep the replacement roster stable until all assignments are written.
         const existingAttendance = await tx
           .select({
             id: schema.attendance.id,
@@ -958,11 +1131,7 @@ export const attendanceRouter = {
           });
         }
 
-        // Update event instance timestamp to trigger calendar refresh
-        await tx
-          .update(schema.eventInstances)
-          .set({ updated: new Date().toISOString() })
-          .where(eq(schema.eventInstances.id, eventInstanceId));
+        await finishRosterEdit(tx, eventInstanceId, authorizedOrgId);
 
         return { success: true };
       });

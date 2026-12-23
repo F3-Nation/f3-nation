@@ -1087,13 +1087,14 @@ export const mapLocationRouter = os.router({
 
       return { count: result?.count };
     }),
-  regionCount: protectedProcedure
+  regionCount: publicReadProcedure
     .route({
       method: "GET",
       path: "/region-count",
       tags: ["map.location"],
       summary: "Get region count",
-      description: "Get the total count of active F3 regions",
+      description:
+        "Get the total count of active F3 regions. Unless the caller is signed in or uses an API key with a role, regions under an inactive parent organization are not counted",
     })
     .output(
       z.object({
@@ -1104,12 +1105,19 @@ export const mapLocationRouter = os.router({
       }),
     )
     .handler(async ({ context: ctx }) => {
+      if (!ctx.session?.user) void logIfOrgTreeExceedsMaxDepth(ctx.db);
       const regionOrg = aliasedTable(schema.orgs, "region_org");
       const [result] = await ctx.db
         .select({ count: count() })
         .from(regionOrg)
         .where(
-          and(eq(regionOrg.isActive, true), eq(regionOrg.orgType, "region")),
+          and(
+            eq(regionOrg.isActive, true),
+            eq(regionOrg.orgType, "region"),
+            !ctx.session?.user
+              ? ancestorOrgsAreActive(regionOrg.id)
+              : undefined,
+          ),
         );
 
       return { count: result?.count };

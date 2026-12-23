@@ -1,5 +1,31 @@
 # Changelog
 
+## [2.6.2](https://github.com/F3-Nation/f3-nation/compare/me@2.6.1...me@2.6.2) (2026-12-21)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.2.0
+    * @acme/shared bumped to 0.11.0
+    * @acme/ui bumped to 0.3.5
+
+## [2.6.1](https://github.com/F3-Nation/f3-nation/compare/me@2.6.0...me@2.6.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **infra,me:** declare the credentials API the IAM API enables in me's projects ([#2138](https://github.com/F3-Nation/f3-nation/issues/2138)) ([92b881f](https://github.com/F3-Nation/f3-nation/commit/92b881fcef85235d0833fc958eaa817239f2e9e5))
+* **infra,me:** keep the storage APIs Cloud Run depends on ([#2171](https://github.com/F3-Nation/f3-nation/issues/2171)) ([0666604](https://github.com/F3-Nation/f3-nation/commit/06666044a37c5198f037bd666ef03002bba4d86a))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.1.0
+
 ## [2.6.0](https://github.com/F3-Nation/f3-nation/compare/me@2.5.1...me@2.6.0) (2026-12-12)
 
 

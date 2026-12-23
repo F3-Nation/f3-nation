@@ -1511,6 +1511,40 @@ describe("Attendance Router", () => {
   });
 
   describe("removePlanned", () => {
+    it.each(["q", "co_q", "pax"] as const)(
+      "guards Un-HC against a role change to %s",
+      async (attendanceType) => {
+        await mockAuthWithSession(await createAdminSession());
+        const { ao } = await createTestAO();
+        if (!ao) throw new Error("Missing AO");
+        const event = await createTestEventInstance(ao.id);
+        const user = await createTestUser();
+        if (!event || !user) throw new Error("Missing fixture");
+        const [row] = await db
+          .insert(schema.attendance)
+          .values({
+            eventInstanceId: event.id,
+            userId: user.id,
+            isPlanned: true,
+            attendanceType,
+          })
+          .returning();
+        if (!row) throw new Error("Missing attendance");
+        createdAttendanceIds.push(row.id);
+        const result = await createTestClient().attendance.removePlanned({
+          eventInstanceId: event.id,
+          userId: user.id,
+          expectedType: "pax",
+        });
+        expect(result.deletedCount).toBe(attendanceType === "pax" ? 1 : 0);
+        expect(
+          await db
+            .select()
+            .from(schema.attendance)
+            .where(eq(schema.attendance.id, row.id)),
+        ).toEqual(attendanceType === "pax" ? [] : [row]);
+      },
+    );
     it("should remove planned attendance", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
@@ -2019,6 +2053,611 @@ describe("Attendance Router", () => {
           attendanceType: "q",
         }),
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+  });
+
+  describe("roster transaction interleavings", () => {
+    const withLockedAttendance = async (
+      id: number,
+      run: (pid: number, release: () => void) => Promise<void>,
+    ) => {
+      let ready!: () => void;
+      let release!: () => void;
+      let pid = 0;
+      const locked = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const holder = db.transaction(async (tx) => {
+        const [backend] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        pid = backend!.pid;
+        await tx
+          .select()
+          .from(schema.attendance)
+          .where(eq(schema.attendance.id, id))
+          .for("update");
+        ready();
+        await released;
+      });
+      try {
+        await Promise.race([locked, holder]);
+        await run(pid, release);
+      } finally {
+        release();
+        await holder;
+      }
+    };
+    const withPendingEventChange = async (
+      eventId: number,
+      destinationOrgId: number | undefined,
+      run: (pid: number, release: () => void) => Promise<void>,
+    ) => {
+      let ready!: () => void;
+      let release!: () => void;
+      let pid = 0;
+      const locked = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const holder = db.transaction(async (tx) => {
+        const [backend] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        pid = backend!.pid;
+        await tx
+          .select()
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, eventId))
+          .for("update");
+        ready();
+        await released;
+        if (destinationOrgId === undefined) {
+          await tx
+            .delete(schema.eventInstances)
+            .where(eq(schema.eventInstances.id, eventId));
+        } else {
+          await tx
+            .update(schema.eventInstances)
+            .set({ orgId: destinationOrgId })
+            .where(eq(schema.eventInstances.id, eventId));
+        }
+      });
+      try {
+        await Promise.race([locked, holder]);
+        await run(pid, release);
+      } finally {
+        release();
+        await holder;
+      }
+    };
+    const waitForBlockedBy = async (pid: number) => {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const [blocked] = await db.execute<{ count: number }>(sql`
+          SELECT count(*)::int AS count FROM pg_stat_activity
+          WHERE datname=current_database() AND ${pid} = ANY(pg_blocking_pids(pid))`);
+        if (blocked && blocked.count > 0) return;
+        if (Date.now() > deadline)
+          throw new Error("Roster call did not block on the event owner");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+
+    const waitForBlocked = async (minimum: number) => {
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const [blocked] = await db.execute<{
+          count: number;
+        }>(sql`SELECT count(*)::int AS count FROM pg_stat_activity
+          WHERE datname=current_database() AND cardinality(pg_blocking_pids(pid)) > 0`);
+        if (blocked && blocked.count >= minimum) return;
+        if (Date.now() > deadline)
+          throw new Error("Roster call did not reach its blocked write");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    };
+
+    it("serializes delta and full-roster calls whose row orders disagree", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO");
+      const event = await createTestEventInstance(ao.id);
+      const first = await createTestUser();
+      const second = await createTestUser();
+      if (!event || !first || !second) throw new Error("missing fixture");
+      const secondRow = await createAttendanceOfType(
+        event.id,
+        second.id,
+        "co_q",
+      );
+      const firstRow = await createAttendanceOfType(event.id, first.id, "co_q");
+      expect(first.id).toBeLessThan(second.id);
+      expect(secondRow.id).toBeLessThan(firstRow.id);
+      await withLockedAttendance(firstRow.id, async (_pid, release) => {
+        const client = createTestClient();
+        const delta = client.attendance
+          .adjustCoQs({
+            eventInstanceId: event.id,
+            addUserIds: [],
+            removeUserIds: [first.id, second.id],
+          })
+          .then(
+            (value) => ({ value }),
+            (error: unknown) => ({ error }),
+          );
+        let roster: Promise<unknown> | undefined;
+        try {
+          await waitForBlocked(1);
+          roster = client.attendance
+            .assignQAndCoQs({
+              eventInstanceId: event.id,
+              coQUserIds: [second.id],
+            })
+            .then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+          await waitForBlocked(2);
+          release();
+          expect(await delta).toEqual({ value: { success: true } });
+          expect(await roster).toEqual({ value: { success: true } });
+        } finally {
+          release();
+          await delta;
+          if (roster) await roster;
+        }
+      });
+      expect(await getAttendanceType(firstRow.id)).toBe("pax");
+      expect(await getAttendanceType(secondRow.id)).toBe("co_q");
+    });
+
+    it.each(["delta", "roster"] as const)(
+      "rolls back %s writes after an event moves out of the authorized org",
+      async (kind) => {
+        const { ao: source } = await createTestAO();
+        const { ao: destination } = await createTestAO();
+        if (!source || !destination) throw new Error("missing AO");
+        const event = await createTestEventInstance(source.id);
+        const user = await createTestUser();
+        if (!event || !user) throw new Error("missing fixture");
+        const row = await createAttendanceOfType(event.id, user.id, "co_q");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: source.id, orgName: source.name }),
+        );
+        await withPendingEventChange(
+          event.id,
+          destination.id,
+          async (pid, release) => {
+            const client = createTestClient();
+            const call =
+              kind === "delta"
+                ? client.attendance.adjustCoQs({
+                    eventInstanceId: event.id,
+                    addUserIds: [],
+                    removeUserIds: [user.id],
+                  })
+                : client.attendance.assignQAndCoQs({
+                    eventInstanceId: event.id,
+                    coQUserIds: [],
+                  });
+            const pending = call.then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+            try {
+              await waitForBlockedBy(pid);
+              release();
+              expect(await pending).toMatchObject({
+                error: { code: "CONFLICT" },
+              });
+            } finally {
+              release();
+              await pending;
+            }
+          },
+        );
+        expect(await getAttendanceType(row.id)).toBe("co_q");
+        const [moved] = await db
+          .select({ orgId: schema.eventInstances.orgId })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, event.id));
+        expect(moved?.orgId).toBe(destination.id);
+      },
+    );
+    describe("roster saves racing cascading event deletion", () => {
+      it.each(["delta", "roster"] as const)(
+        "finishes %s before a later cascading deletion",
+        async (kind) => {
+          await mockAuthWithSession(await createAdminSession());
+          const { ao } = await createTestAO();
+          if (!ao) throw new Error("missing AO");
+          const event = await createTestEventInstance(ao.id);
+          const user = await createTestUser();
+          if (!event || !user) throw new Error("missing fixture");
+          const row = await createAttendanceOfType(event.id, user.id, "co_q");
+          await withLockedAttendance(row.id, async (_pid, release) => {
+            const client = createTestClient();
+            const pending = (
+              kind === "delta"
+                ? client.attendance.adjustCoQs({
+                    eventInstanceId: event.id,
+                    addUserIds: [],
+                    removeUserIds: [user.id],
+                  })
+                : client.attendance.assignQAndCoQs({
+                    eventInstanceId: event.id,
+                    coQUserIds: [],
+                  })
+            ).then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+            let deleted: Promise<unknown> | undefined;
+            try {
+              await waitForBlocked(1);
+              deleted = db
+                .delete(schema.eventInstances)
+                .where(eq(schema.eventInstances.id, event.id))
+                .returning({ id: schema.eventInstances.id })
+                .then(
+                  (value) => ({ value }),
+                  (error: unknown) => ({ error }),
+                );
+              await waitForBlocked(2);
+              release();
+              expect(await pending).toEqual({ value: { success: true } });
+              expect(await deleted).toEqual({ value: [{ id: event.id }] });
+            } finally {
+              release();
+              await pending;
+              if (deleted) await deleted;
+            }
+          });
+          expect(await getAttendanceType(row.id)).toBeUndefined();
+        },
+      );
+
+      it.each(["delta", "roster"] as const)(
+        "refuses %s without aborting the deletion",
+        async (kind) => {
+          await mockAuthWithSession(await createAdminSession());
+          const { ao } = await createTestAO();
+          if (!ao) throw new Error("missing AO");
+          const event = await createTestEventInstance(ao.id);
+          const user = await createTestUser();
+          if (!event || !user) throw new Error("missing fixture");
+          const row = await createAttendanceOfType(event.id, user.id, "co_q");
+          await withPendingEventChange(
+            event.id,
+            undefined,
+            async (pid, release) => {
+              const client = createTestClient();
+              const pending = (
+                kind === "delta"
+                  ? client.attendance.adjustCoQs({
+                      eventInstanceId: event.id,
+                      addUserIds: [],
+                      removeUserIds: [user.id],
+                    })
+                  : client.attendance.assignQAndCoQs({
+                      eventInstanceId: event.id,
+                      coQUserIds: [],
+                    })
+              ).then(
+                (value) => ({ value }),
+                (error: unknown) => ({ error }),
+              );
+              try {
+                await waitForBlockedBy(pid);
+                release();
+                expect(await pending).toMatchObject({
+                  error: { code: "CONFLICT" },
+                });
+              } finally {
+                release();
+                await pending;
+              }
+            },
+          );
+          expect(await getAttendanceType(row.id)).toBeUndefined();
+          expect(
+            await db
+              .select({ id: schema.eventInstances.id })
+              .from(schema.eventInstances)
+              .where(eq(schema.eventInstances.id, event.id)),
+          ).toEqual([]);
+        },
+      );
+    });
+  });
+
+  describe("adjustCoQs", () => {
+    it("moves the event timestamp when adding a planned Co-Q", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO");
+      const event = await createTestEventInstance(ao.id);
+      const user = await createTestUser();
+      if (!event || !user) throw new Error("missing fixture");
+      const readUpdated = async () => {
+        const [row] = await db
+          .select({ updated: schema.eventInstances.updated })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, event.id));
+        return row!.updated;
+      };
+      const before = await readUpdated();
+      await createTestClient().attendance.adjustCoQs({
+        eventInstanceId: event.id,
+        addUserIds: [user.id],
+        removeUserIds: [],
+      });
+      expect(await readUpdated()).not.toEqual(before);
+    });
+
+    it("changes only explicit planned Co-Qs and preserves Q and unrelated records", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO fixture");
+      const event = await createTestEventInstance(ao.id);
+      if (!event) throw new Error("missing event fixture");
+      const users = await Promise.all([
+        createTestUser(),
+        createTestUser(),
+        createTestUser(),
+        createTestUser(),
+      ]);
+      const [q, removed, added, unrelated] = users;
+      if (!q || !removed || !added || !unrelated)
+        throw new Error("missing user fixture");
+      const qRow = await createAttendanceOfType(event.id, q.id, "q");
+      const removedRow = await createAttendanceOfType(
+        event.id,
+        removed.id,
+        "co_q",
+      );
+      const unrelatedRow = await createAttendanceOfType(
+        event.id,
+        unrelated.id,
+        "pax",
+      );
+      const actual = await createAttendanceOfType(
+        event.id,
+        removed.id,
+        "co_q",
+        false,
+      );
+      const result = await createTestClient().attendance.adjustCoQs({
+        eventInstanceId: event.id,
+        addUserIds: [q.id, added.id, added.id],
+        removeUserIds: [removed.id],
+      });
+      expect(result).toEqual({ success: true });
+      expect(await getAttendanceType(qRow.id)).toBe("q");
+      expect(await getAttendanceType(removedRow.id)).toBe("pax");
+      expect(await getAttendanceType(unrelatedRow.id)).toBe("pax");
+      expect(await getAttendanceType(actual.id)).toBe("co_q");
+      await createTestClient().attendance.adjustCoQs({
+        eventInstanceId: event.id,
+        addUserIds: [],
+        removeUserIds: [q.id, unrelated.id],
+      });
+      expect(await getAttendanceType(qRow.id)).toBe("q");
+      expect(await getAttendanceType(unrelatedRow.id)).toBe("pax");
+
+      const rows = await db
+        .select()
+        .from(schema.attendance)
+        .where(
+          and(
+            eq(schema.attendance.eventInstanceId, event.id),
+            eq(schema.attendance.userId, added.id),
+            eq(schema.attendance.isPlanned, true),
+          ),
+        );
+      expect(rows.map((row) => row.attendanceType)).toEqual(["co_q"]);
+    });
+
+    it("preserves an unrelated step-down committed while the delta waits on another row", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO");
+      const event = await createTestEventInstance(ao.id);
+      const q = await createTestUser();
+      const unrelated = await createTestUser();
+      const added = await createTestUser();
+      if (!event || !q || !unrelated || !added)
+        throw new Error("missing fixture");
+      const qRow = await createAttendanceOfType(event.id, q.id, "q");
+      const coqRow = await createAttendanceOfType(
+        event.id,
+        unrelated.id,
+        "co_q",
+      );
+      let ready!: () => void;
+      let release!: () => void;
+      let holderPid = 0;
+      const locked = new Promise<void>((resolve) => {
+        ready = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const holder = db.transaction(async (tx) => {
+        const [pid] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        holderPid = pid!.pid;
+        await tx
+          .select()
+          .from(schema.attendance)
+          .where(eq(schema.attendance.id, qRow.id))
+          .for("update");
+        ready();
+        await released;
+      });
+      let pending: Promise<unknown> | undefined;
+      try {
+        await Promise.race([locked, holder]);
+        pending = createTestClient().attendance.adjustCoQs({
+          eventInstanceId: event.id,
+          addUserIds: [q.id, added.id],
+          removeUserIds: [],
+        });
+        const deadline = Date.now() + 5000;
+        for (;;) {
+          const [blocked] = await db.execute<{
+            count: number;
+          }>(sql`SELECT count(*)::int AS count FROM pg_stat_activity
+            WHERE ${holderPid} = ANY(pg_blocking_pids(pid))`);
+          if (blocked && blocked.count > 0) break;
+          if (Date.now() > deadline)
+            throw new Error("Delta did not reach its locked write");
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        await createTestClient().attendance.removeQ({
+          eventInstanceId: event.id,
+          userId: unrelated.id,
+        });
+        release();
+        await holder;
+        await pending;
+        expect(await getAttendanceType(coqRow.id)).toBe("pax");
+        expect(await getAttendanceType(qRow.id)).toBe("q");
+        const rows = await db
+          .select()
+          .from(schema.attendance)
+          .where(
+            and(
+              eq(schema.attendance.eventInstanceId, event.id),
+              eq(schema.attendance.userId, added.id),
+              eq(schema.attendance.isPlanned, true),
+            ),
+          );
+        expect(rows.map((row) => row.attendanceType)).toEqual(["co_q"]);
+      } finally {
+        release();
+        await holder;
+        if (pending) await pending;
+      }
+    });
+
+    it("allows an event editor and rejects invalid deltas atomically", async () => {
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO");
+      const event = await createTestEventInstance(ao.id);
+      const user = await createTestUser();
+      const inactive = await createTestUser();
+      if (!event || !user || !inactive) throw new Error("missing fixture");
+      const row = await createAttendanceOfType(event.id, user.id, "co_q");
+      await mockAuthWithSession(
+        createEditorSession({ orgId: ao.id, orgName: ao.name }),
+      );
+      const client = createTestClient();
+      await expect(
+        client.attendance.adjustCoQs({
+          eventInstanceId: event.id,
+          addUserIds: [user.id],
+          removeUserIds: [user.id],
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await getAttendanceType(row.id)).toBe("co_q");
+      await db
+        .update(schema.users)
+        .set({ status: "inactive" })
+        .where(eq(schema.users.id, inactive.id));
+      await expect(
+        client.attendance.adjustCoQs({
+          eventInstanceId: event.id,
+          addUserIds: [inactive.id],
+          removeUserIds: [user.id],
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await getAttendanceType(row.id)).toBe("co_q");
+      await client.attendance.adjustCoQs({
+        eventInstanceId: event.id,
+        addUserIds: [],
+        removeUserIds: [user.id],
+      });
+      expect(await getAttendanceType(row.id)).toBe("pax");
+    });
+
+    it("rejects missing users without partially removing an existing Co-Q", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { ao } = await createTestAO();
+      if (!ao) throw new Error("missing AO");
+      const event = await createTestEventInstance(ao.id);
+      const user = await createTestUser();
+      if (!event || !user) throw new Error("missing fixture");
+      const row = await createAttendanceOfType(event.id, user.id, "co_q");
+      await expect(
+        createTestClient().attendance.adjustCoQs({
+          eventInstanceId: event.id,
+          addUserIds: [2147483647],
+          removeUserIds: [user.id],
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(await getAttendanceType(row.id)).toBe("co_q");
+    });
+
+    it.each([
+      [
+        Object.assign(new Error("synthetic FK failure"), { code: "23503" }),
+        "CONFLICT",
+      ],
+      [new Error("synthetic database failure"), "INTERNAL_SERVER_ERROR"],
+    ] as const)(
+      "maps a transaction failure to %s / %s",
+      async (error, code) => {
+        await mockAuthWithSession(await createAdminSession());
+        const { ao } = await createTestAO();
+        if (!ao) throw new Error("missing AO");
+        const event = await createTestEventInstance(ao.id);
+        if (!event) throw new Error("missing event");
+        if (!globalThis.db)
+          throw new Error("Database fixture was not initialized");
+        const transaction = vi
+          .spyOn(globalThis.db, "transaction")
+          .mockRejectedValueOnce(error);
+        try {
+          await expect(
+            createTestClient().attendance.adjustCoQs({
+              eventInstanceId: event.id,
+              addUserIds: [],
+              removeUserIds: [],
+            }),
+          ).rejects.toMatchObject({ code });
+        } finally {
+          transaction.mockRestore();
+        }
+      },
+    );
+
+    it("refuses a cross-org editor without changing attendance", async () => {
+      const { ao } = await createTestAO();
+      const { ao: other } = await createTestAO();
+      if (!ao || !other) throw new Error("missing AO fixture");
+      const event = await createTestEventInstance(ao.id);
+      const user = await createTestUser();
+      if (!event || !user) throw new Error("missing fixture");
+      const row = await createAttendanceOfType(event.id, user.id, "co_q");
+      await mockAuthWithSession(
+        createEditorSession({ orgId: other.id, orgName: other.name }),
+      );
+      await expect(
+        createTestClient().attendance.adjustCoQs({
+          eventInstanceId: event.id,
+          addUserIds: [],
+          removeUserIds: [user.id],
+        }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      expect(await getAttendanceType(row.id)).toBe("co_q");
     });
   });
 

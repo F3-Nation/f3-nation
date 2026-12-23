@@ -10,6 +10,7 @@ import {
   vi,
 } from "vitest";
 
+import type * as Env from "@acme/env";
 import { eq, schema, sql } from "@acme/db";
 import {
   cleanup,
@@ -28,7 +29,7 @@ import { waitForEventRegionNotificationTasks } from "./event";
 // Keep cache invalidation real while replacing external HTTP delivery.
 vi.unmock("../lib/revalidate-map");
 vi.mock("@acme/env", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@acme/env")>();
+  const actual = await importOriginal<typeof Env>();
   return {
     ...actual,
     env: {
@@ -395,6 +396,7 @@ describe("event mutation map cache", () => {
       expect({ ...saved, updated: instance.updated }).toEqual({
         ...instance,
         isActive: false,
+        deactivatedBySeriesEnd: true,
       });
     }
     for (const instance of [past, otherInstance]) {

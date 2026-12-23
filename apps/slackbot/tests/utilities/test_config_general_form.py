@@ -21,3 +21,18 @@ def test_automated_preblast_choices_include_sending_only_when_no_one_has_the_q()
         ("no_q_only", "Send only if no Q"),
         ("disable", "Disable"),
     ]
+
+
+def test_default_channel_destination_labels_are_spelled_correctly():
+    blocks_by_id = {
+        block.get("block_id"): block for block in forms.CONFIG_GENERAL_FORM.as_form_field() if block.get("block_id")
+    }
+
+    assert (
+        blocks_by_id[actions.CONFIG_DEFAULT_PREBLAST_DESTINATION]["label"]["text"]
+        == "Default Slack channel destination for preblasts"
+    )
+    assert (
+        blocks_by_id[actions.CONFIG_DEFAULT_DESTINATION]["label"]["text"]
+        == "Default Slack channel destination for backblasts"
+    )

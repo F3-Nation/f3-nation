@@ -74,7 +74,7 @@ The PR is purely mechanical (version + changelog). Review the changelog entries 
 
 When the release PR merges, [`release-please.yml`](../.github/workflows/release-please.yml) starts [`release-plan.yml`](../.github/workflows/release-plan.yml), which runs the [`release`](../.agents/skills/release/SKILL.md) skill unattended with Claude Code. It files the Staging release plan and, when the release ships an app, the Staging test plan, linked to each other. The plans can appear before the Staging deploys finish, so the release plan's first step checks that they succeeded. A run that ends without those plans, linked, fails and comments on the release PR with a link to it. Run **Release Plan** again from the Actions page: it plans only the latest merged release PR, never refiles a plan that release already has, and files a missing release plan or link. It doesn't file a test plan for a release plan that already exists; have an agent run the skill for that. After the Staging go/no-go, have an agent run the same skill for the Production release plan; nothing files that one automatically. The skill works only from a merged release PR, never an open one, which is only a running changelog.
 
-Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. Each release plan gets one step per PR in the release whose section lists steps, or whose body predates the section and asks for some. The step links the PR for the Release lead to follow; the plan never copies the steps themselves.
+Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. Each release plan gets one step per PR in the release whose section lists steps, or whose body predates the section and asks for some. A plan drafted interactively rebuilds those steps as checked commands in the plan itself. An unattended run, which nobody checks while it drafts, links the PR as one step for the Release lead to check against its diff.
 
 The workflow runs in the `release-plan` environment, which accepts runs from `main` alone. It authenticates to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation): the job exchanges its GitHub OIDC token for a short-lived token that acts as a Claude Console service account, so the workflow reads no stored Claude credential. The federation rule is set up on the Console's [Workload identity](https://platform.claude.com/settings/workload-identity-federation) page and acts as a service account (the Console's Service accounts page) that is a member of the workflow's workspace. The rule, organization, service account and workspace IDs are the `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` variables on the `release-plan` environment. The rule accepts only the subject `repo:F3-Nation/f3-nation:environment:release-plan`, so only a run in that environment, and therefore only from `main`, gets a token; renaming the repository or the environment means updating that subject in the Console. The service account belongs to a workspace with a spend limit that nothing else uses, so the limit caps only this workflow. When a run can't sign in, the Claude step fails and the run shows a warning; start from that step's log. If the token exchange reached the Console, the Authentication events tab on the Workload identity page also shows the rejected exchange and its reason. A failure before the exchange, such as a job that got no GitHub OIDC token, leaves no event there. What the run may do is set in [`release-plan.yml`](../.github/workflows/release-plan.yml): its `--allowedTools` list and each job's `permissions:`.
 
@@ -111,6 +111,13 @@ release's image and config together, unless a later release added a
 resource: that plan deletes it, so the deploy stops before applying. The stack declares the runtime account
 and its secret grants, so the same apply creates them.
 
+Before the production approval, such an app's `plan-prod` job plans its
+production stack and lists the changes in the run summary. Read that list
+before approving: the production deploy applies only a plan with the same
+changes. If its plan differs, it stops before applying anything and lists the
+difference; re-run `plan-prod`, read its new list, and approve production
+again.
+
 A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
@@ -118,7 +125,9 @@ doesn't have, so choose the tag itself there; each `*-production` environment
 accepts its app's release tags. `deploy-auth3.yml` is the exception: its
 `auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
 from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
-Dockerfile the workflow on `main` names.
+Dockerfile the workflow on `main` names. A tag's own workflow runs its own
+deploy jobs, so a tag cut before an app's deploy had `plan-prod` deploys
+production with no published change list to read or check.
 
 A workflow that pins a runtime service account (`--service-account` in its
 `staging_flags` / `prod_flags`) deploys each revision as that account. The
@@ -164,17 +173,14 @@ the upload. With only one set, or when PostHog rejects the upload, the build
 fails and nothing deploys. See
 [Map source maps](../apps/map/README.md#source-maps).
 
-The [API deploy workflow](../.github/workflows/deploy-api.yml) configures an
-HTTP liveness probe on `/live`, independently of the TCP startup probe.
-Its [database recovery contract](specs/api-database-recovery.md) distinguishes
-the restart signal from `/health` dependency status. A traffic-shift rollback
-retains the selected revision's probe configuration and is the preferred rollback.
-The API workflow always configures `/live`; it cannot redeploy an image without
-that route safely. An authorized operator redeploying such an image must use a
-separate manual deployment, preserving the service's other settings and passing
-`gcloud run deploy f3-api --image=<pinned-image> --liveness-probe=""` with the
-correct project and region. The empty value clears the service's existing liveness
-probe; otherwise the missing route repeatedly restarts the image.
+The [API's stacks](../apps/api/infra/) configure an HTTP liveness probe on
+`/live`, independently of the TCP startup probe. Its
+[database recovery contract](specs/api-database-recovery.md) distinguishes the
+restart signal from `/health` dependency status. Roll the API back by shifting
+traffic to an earlier revision, which keeps that revision's image and probe
+configuration. First confirm that the revision's runtime account can still read
+every secret it mounts: a revision that can't starts no new instances. A release applies its own commit's stack, so a release older
+than the stacks can't be redeployed.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes
 directly to GitHub Pages. Its emitted check names must stay distinct from the CI
@@ -196,6 +202,14 @@ What this does not guarantee:
 - **Newest wins.** Serialization stops overlap, not regressions: an older tag
   dispatched after a newer one still deploys last. Re-dispatch the newer tag
   to fix it.
+- **A current `plan-prod` list.** For an app with stacks, `plan-prod` isn't
+  serialized with production deploys, so a run's `plan-prod` may plan before
+  or after an earlier run's production deploy applies. When it plans before,
+  and that earlier deploy changes which resources the second run's plan
+  touches, the second run's production deploy stops: re-run its `plan-prod`
+  and approve again. When it changes only their values, as two releases that
+  each update just the service do, the change lists match and the second
+  deploy applies: a change list names actions and addresses, not values.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
   run shows as cancelled. A production job waiting for approval may hold its

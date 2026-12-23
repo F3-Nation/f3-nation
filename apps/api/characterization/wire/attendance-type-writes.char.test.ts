@@ -127,6 +127,69 @@ describe.runIf(target.sharesDatabase)(
       }
     });
 
+    it("saves consecutive Slack posts and guards a planned DELETE by role", async () => {
+      const eventInstanceId = await createInstance("repost");
+      await createPlannedAttendance(eventInstanceId);
+      for (const [channelId, ts, previousTs, previousChannel] of [
+        ["CONE", "1700000000.000100", null, null],
+        ["CTWO", "1700000001.000200", 1700000000.0001, "CONE"],
+      ] as const) {
+        const response = await send("POST", "/v1/slack/preblast", {
+          eventInstanceId,
+          channelId,
+          ts,
+        });
+        expect(await response.json()).toEqual({ previousTs, previousChannel });
+      }
+      const url = `/v1/attendance/event-instance/${eventInstanceId}/user/${userId}`;
+      const guarded = await send("DELETE", url, { expectedType: "q" });
+      expect(await guarded.json()).toEqual({ success: true, deletedCount: 0 });
+      expect(await storedTypes(eventInstanceId, true)).toEqual(["pax"]);
+      const removed = await send("DELETE", url, { expectedType: "pax" });
+      expect(await removed.json()).toEqual({ success: true, deletedCount: 1 });
+      expect(await storedTypes(eventInstanceId, true)).toEqual([]);
+    });
+
+    it("PATCH Co-Q deltas accepts numeric-string IDs and changes only planned attendance", async () => {
+      const instanceId = await createInstance("coq delta");
+      await createPlannedAttendance(instanceId);
+      const res = await send("PATCH", "/v1/attendance/co-qs", {
+        eventInstanceId: String(instanceId),
+        addUserIds: [String(userId)],
+        removeUserIds: [],
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ success: true });
+      expect(await storedTypes(instanceId, true)).toEqual(["co_q"]);
+      expect(await storedTypes(instanceId, false)).toEqual([]);
+      const noAuth = await target.invoke(
+        req("/v1/attendance/co-qs", {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": "10.98.1.1",
+          },
+          body: JSON.stringify({
+            eventInstanceId: instanceId,
+            addUserIds: [],
+            removeUserIds: [userId],
+          }),
+        }),
+      );
+      expect(noAuth.status).toBe(401);
+      expect(await noAuth.json()).toMatchObject({ code: "UNAUTHORIZED" });
+      expect(await storedTypes(instanceId, true)).toEqual(["co_q"]);
+
+      const invalid = await send("PATCH", "/v1/attendance/co-qs", {
+        eventInstanceId: instanceId,
+        addUserIds: [0],
+        removeUserIds: [userId],
+      });
+      expect(invalid.status).toBe(400);
+      expect(await invalid.json()).toMatchObject({ code: "BAD_REQUEST" });
+      expect(await storedTypes(instanceId, true)).toEqual(["co_q"]);
+    });
+
     it.each([
       ["POST /v1/attendance", "/v1/attendance", true],
       ["POST /v1/attendance/actual", "/v1/attendance/actual", false],

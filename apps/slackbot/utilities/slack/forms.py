@@ -444,14 +444,21 @@ CONFIG_GENERAL_FORM = orm.BlockView(
             action=actions.CONFIG_BACKBLAST_WEATHER,
             optional=False,
             element=orm.RadioButtonsElement(
-                initial_value="yes",
-                options=orm.as_selector_options(names=["Yes", "No"], values=["yes", "no"]),
+                initial_value=constants.BACKBLAST_WEATHER_ONLY,
+                options=orm.as_selector_options(
+                    names=["Yes, with the Gloom Misery Index", "Yes, without the Gloom Misery Index", "No"],
+                    values=[
+                        constants.BACKBLAST_WEATHER_WITH_GLOOM_INDEX,
+                        constants.BACKBLAST_WEATHER_ONLY,
+                        constants.BACKBLAST_WEATHER_OFF,
+                    ],
+                ),
             ),
-            hint="Adds the temperature, conditions and precipitation at the workout's start time, plus the Gloom Misery Index (GMI) below freezing. Weather is recorded either way.",  # noqa: E501
+            hint="Adds the temperature, conditions and precipitation at the workout's start time. The Gloom Misery Index is shown only below freezing. Weather is recorded either way.",  # noqa: E501
         ),
         orm.DividerBlock(),
         orm.InputBlock(
-            label="Default Slack channel desination for preblasts",
+            label="Default Slack channel destination for preblasts",
             action=actions.CONFIG_DEFAULT_PREBLAST_DESTINATION,
             optional=False,
             element=orm.RadioButtonsElement(
@@ -479,7 +486,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
         ),
         orm.DividerBlock(),
         orm.InputBlock(
-            label="Default Slack channel desination for backblasts",
+            label="Default Slack channel destination for backblasts",
             action=actions.CONFIG_DEFAULT_DESTINATION,
             optional=False,
             element=orm.RadioButtonsElement(

@@ -61,6 +61,25 @@ describe("instrumentation-client", () => {
     });
   });
 
+  it("throttles API-unavailable exceptions before they are sent", async () => {
+    await loadWith({ NEXT_PUBLIC_POSTHOG_KEY: "phc_test" });
+
+    const [, options] = init.mock.calls[0] as [
+      string,
+      { before_send: (event: unknown) => unknown },
+    ];
+    const event = {
+      event: "$exception",
+      properties: {
+        $exception_list: [
+          { type: "Error", value: "Could not reach the F3 Nation API" },
+        ],
+      },
+    };
+    expect(options.before_send(event)).toBe(event);
+    expect(options.before_send(event)).toBeNull();
+  });
+
   it("enables session recording only on an explicit 'true' flag", async () => {
     await loadWith({
       NEXT_PUBLIC_POSTHOG_KEY: "phc_test",

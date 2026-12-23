@@ -7,11 +7,13 @@ Endpoints used:
   GET    /v1/event-instance                 - list (filter by regionOrgId, aoOrgId, startDate)
   GET    /v1/event-instance/id/{id}         - single
   POST   /v1/event-instance                 - create or update (crupdate)
+  POST   /v1/event-instance/id/{id}/closure - close or reopen without sending the schedule
   DELETE /v1/event-instance/id/{id}         - hard delete
 
 Note: DELETE on event-instance is a HARD delete (unlike most other domains which soft-delete).
-Close and reopen are implemented via crupdate POST using the existing instance details plus the
-updated seriesException value.
+With a Home region, close and reopen use the closure endpoint to preserve concurrent schedule
+edits. Without one, they resend the instance details through crupdate. Before that write,
+reopen compares the workout and series times when both are available.
 """
 
 from __future__ import annotations
@@ -144,7 +146,7 @@ def _build_crupdate_payload(
     location_id: int | None,
     event_type_id: int,
     event_tag_id: int | None,
-    is_active: bool,
+    is_active: bool | None,
     is_private: bool,
     meta: dict | None,
     highlight: bool,
@@ -160,12 +162,13 @@ def _build_crupdate_payload(
         "startDate": start_date.strftime("%Y-%m-%d"),
         "startTime": start_time,
         "endTime": end_time,
-        "isActive": is_active,
         "isPrivate": is_private,
         "highlight": highlight,
         "eventTypeId": event_type_id,
         "seriesException": series_exception,
     }
+    if is_active is not None:
+        payload["isActive"] = is_active
     payload["eventTagId"] = event_tag_id
     if description is not None:
         payload["description"] = description
@@ -239,13 +242,12 @@ def _build_state_change_payload(
         location_id=instance.location_id,
         event_type_id=instance.event_type_ids[0],
         event_tag_id=instance.event_tag_ids[0] if instance.event_tag_ids else None,
-        is_active=instance.is_active,
+        is_active=None,
         is_private=instance.is_private,
         meta=instance.meta if meta is None else meta,
         highlight=instance.highlight,
         preblast_rich=instance.preblast_rich,
         preblast=instance.preblast,
-        preblast_ts=instance.preblast_ts,
     )
     payload["id"] = instance.id
     payload["seriesException"] = series_exception
@@ -311,6 +313,8 @@ class ApiEventInstanceRepository:
         try:
             result = self._client.get(f"/v1/event-instance/id/{instance_id}")
         except F3ApiNotFoundError:
+            return None
+        if result is None:
             return None
         raw = result.get("eventInstance") or result.get("result") or result
         return _parse_instance(raw) if raw else None
@@ -409,15 +413,31 @@ class ApiEventInstanceRepository:
         raw = result.get("eventInstance") or result.get("result") or result
         return _parse_instance(raw)
 
-    def close(self, instance: EventInstanceData, meta: dict) -> None:
-        """Mark an instance as closed via a full crupdate POST."""
+    def close(self, instance: EventInstanceData, meta: dict, *, home_region_id: int | None = None) -> None:
+        if home_region_id is not None:
+            self._client.post(
+                f"/v1/event-instance/id/{instance.id}/closure",
+                json={
+                    "expectedOrgId": instance.org_id,
+                    "regionId": home_region_id,
+                    "closed": True,
+                    "reason": meta["series_exception_reason"],
+                },
+            )
+            return
         self._client.post(
             "/v1/event-instance",
             json=_build_state_change_payload(instance, series_exception="closed", meta=meta),
         )
 
-    def reopen(self, instance: EventInstanceData) -> None:
-        """Recompute the time exception when reopening a series instance."""
+    def reopen(self, instance: EventInstanceData, *, home_region_id: int | None = None) -> None:
+        if home_region_id is not None:
+            # Calendar Home clears the exception even when the workout time differs from its series.
+            self._client.post(
+                f"/v1/event-instance/id/{instance.id}/closure",
+                json={"expectedOrgId": instance.org_id, "regionId": home_region_id, "closed": False},
+            )
+            return
         exception = None
         if instance.series_id is not None:
             exception = instance.series_exception
@@ -476,13 +496,12 @@ class ApiEventInstanceRepository:
             location_id=resolved_location_id,
             event_type_id=existing.event_type_ids[0],
             event_tag_id=tag_ids[0] if tag_ids else None,
-            is_active=existing.is_active,
+            is_active=None,
             is_private=existing.is_private,
             meta=_merged_meta(existing.meta, meta_updates),
             highlight=existing.highlight,
             preblast_rich=preblast_rich if preblast_rich is not None else existing.preblast_rich,
             preblast=preblast if preblast is not None else existing.preblast,
-            preblast_ts=existing.preblast_ts,
             series_exception=self._series_exception_for_update(existing, start_time),
         )
         payload["id"] = instance_id
@@ -511,39 +530,25 @@ class ApiEventInstanceRepository:
         preblast_ts: int | float,
         preblast_post_channel_id: str,
         existing_instance: EventInstanceData | None = None,
+        expected: tuple[float, str | None] | None = None,
     ) -> EventInstanceData:
         existing = _resolve_and_validate_existing(self, instance_id, existing_instance)
-        payload = _build_crupdate_payload(
-            name=existing.name or "",
-            org_id=existing.org_id,
-            start_date=_require_start_date(existing),
-            start_time=existing.start_time or "",
-            end_time=existing.end_time or "",
-            description=existing.description,
-            location_id=existing.location_id,
-            event_type_id=existing.event_type_ids[0],
-            event_tag_id=existing.event_tag_ids[0] if existing.event_tag_ids else None,
-            is_active=existing.is_active,
-            is_private=existing.is_private,
-            meta=_merged_meta(existing.meta, {PREBLAST_POST_CHANNEL_META_KEY: preblast_post_channel_id}),
-            highlight=existing.highlight,
-            preblast_rich=existing.preblast_rich,
-            preblast=existing.preblast,
-            preblast_ts=preblast_ts,
-            series_exception=existing.series_exception,
-        )
-        payload["id"] = instance_id
-        # eventTypeId alone would replace every saved type with the first one.
-        payload["eventTypeIds"] = list(existing.event_type_ids)
-        result = self._client.post("/v1/event-instance", json=payload)
-        fallback = existing.model_copy(
+        payload: dict[str, Any] = {
+            "eventInstanceId": instance_id,
+            "channelId": preblast_post_channel_id,
+            "ts": f"{preblast_ts:.6f}",
+        }
+        if expected is not None:
+            payload["expected"] = {"ts": f"{expected[0]:.6f}", "channel": expected[1]}
+        result = self._client.post("/v1/slack/preblast", json=payload)
+        return existing.model_copy(
             update={
-                "meta": payload.get("meta"),
+                "meta": _merged_meta(existing.meta, {PREBLAST_POST_CHANNEL_META_KEY: preblast_post_channel_id}),
                 "preblast_ts": preblast_ts,
-                "series_exception": payload["seriesException"],
+                "previous_preblast_ts": result["previousTs"],
+                "previous_preblast_channel": result["previousChannel"],
             }
         )
-        return _parse_mutation_response(result, fallback)
 
 
 # ---------------------------------------------------------------------------

@@ -36,6 +36,10 @@ import { AOSFilter } from "../_components/ao-filter";
 import { MobileFilterSheet } from "../_components/mobile-filter-sheet";
 import { RegionFilter } from "../_components/region-filter";
 import { ResetFilter } from "../_components/reset-filter";
+import {
+  useLinkedSearch,
+  useOpenLinkedRow,
+} from "../_components/use-list-deep-link";
 
 type Org = RouterOutputs["org"]["all"]["orgs"][number];
 
@@ -48,7 +52,8 @@ export const WorkoutsTable = () => {
     "active",
   ]);
   const [onlyMine, setOnlyMine] = useState(true);
-  const [searchTerm, setSearchTerm] = useState("");
+  const linkedSearch = useLinkedSearch();
+  const [searchTerm, setSearchTerm] = useState(linkedSearch);
   const { data: workouts } = useQuery(
     orpc.map.event.all.queryOptions({
       input: {
@@ -62,6 +67,10 @@ export const WorkoutsTable = () => {
         onlyMine: onlyMine || undefined,
       },
     }),
+  );
+  useOpenLinkedRow(
+    (id) => openModal(ModalType.ADMIN_EVENTS, { id }),
+    workouts !== undefined,
   );
 
   const handleResetFilters = () => {
@@ -265,6 +274,13 @@ const columns: TableOptions<MdTableFeatures, WorkoutEvent>["columns"] = [
         </div>
       );
     },
+  },
+  {
+    accessorKey: "lastAnnualReview",
+    accessorFn: (row) => formatDateOrEmpty(row.lastAnnualReview),
+    meta: { name: "Last Annual Review" },
+    header: Header,
+    cell: Cell,
   },
   {
     accessorKey: "created",
