@@ -114,6 +114,19 @@ else
   failures=$((failures + 1))
 fi
 
+# Nor is a link to an ignored file inside the checkout, whose first line the
+# shebang message would otherwise print.
+ignored_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
+make_baseline "$ignored_dir"
+ln -s ../.env "$ignored_dir/scripts/link.sh"
+if output="$(node "$checker" "$ignored_dir" 2>&1)" && [[ "$output" != *SECRET* ]]; then
+  echo "ok: link to an ignored file is not followed"
+else
+  echo "FAIL: link to an ignored file is not followed"
+  echo "$output"
+  failures=$((failures + 1))
+fi
+
 # Nor is a tracked file under a symlinked directory that leads outside.
 dirlink_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
 make_baseline "$dirlink_dir"
@@ -155,6 +168,13 @@ expect "comment marker in a dollar quote hides nothing" 1 "packages/db/drizzle/0
 expect "comment marker in a tagged dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT $a$/* $$ $a$;\nCREATE INDEX CONCURRENTLY i ON t (c);' "0002_y.sql:2"
 expect "comment in a dollar-quoted body passes" 0 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\n-- no INDEX CONCURRENTLY here\nEND $$;'
 expect "escaped quote in an E string hides nothing" 1 "packages/db/drizzle/0002_y.sql" "SELECT E'\\'/*'; CREATE INDEX CONCURRENTLY i ON t (c);" "CONCURRENTLY"
+expect "CONCURRENTLY in an executed string fails" 1 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\nEXECUTE \'CREATE INDEX CONCURRENTLY i ON t (c)\';\nEND $$;' "0002_y.sql:2"
+expect "block comment line without a star passes" 0 "apps/auth/src/code.ts" $'/*\nMath.random is not used here\n*/\nexport {};'
+expect "multi-line JSX comment passes" 0 "apps/region-pages/src/a.tsx" $'<div>\n  {/* Never use\n  dangerouslySetInnerHTML here. */}\n</div>'
+expect "code after a multi-line comment closes fails" 1 "apps/auth/src/code.ts" $'/* a\nb */ const c = Math.random();' "code.ts:2"
+expect "code on the line after a block comment fails" 1 "apps/auth/src/code.ts" $'/* a\nb */\nconst c = Math.random();' "code.ts:3"
+expect "code after a star line closes a comment fails" 1 "apps/auth/src/code.ts" $'const a = 1; /* a\n * b */ const c = Math.random();' "code.ts:2"
+expect "glob in a string hides nothing" 1 "apps/auth/src/code.ts" $'const g = "src/**/*.ts";\nconst c = Math.random();' "code.ts:2"
 expect "short node tag fails" 1 "apps/x/Dockerfile" "FROM node:24-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24 differs"
 expect "untagged node image fails" 1 "apps/x/Dockerfile" "FROM node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag (none) differs"
 expect "commented logger import in a client module passes" 0 "apps/web/src/a.tsx" $'"use client";\n// import { logError } from "~/lib/logging";\nexport {};'

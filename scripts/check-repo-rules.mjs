@@ -12,7 +12,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, realpathSync, statSync } from "node:fs";
-import { basename, join, sep } from "node:path";
+import { basename, join } from "node:path";
 import process from "node:process";
 
 const root = process.argv[2] ?? process.cwd();
@@ -31,11 +31,12 @@ function read(path) {
   if (!cache.has(path)) {
     let text = null;
     try {
-      // A tracked symlink, or a directory on its path, can point outside the
-      // checkout, and some messages quote the line they flag, so a file whose
-      // real path leaves the checkout is never read.
+      // A symlink, or a symlinked directory on the path, can lead to an ignored
+      // file or outside the checkout, and some messages quote the line they
+      // flag, so links are never followed. A link's target is still checked
+      // under its own path when git lists it.
       const real = realpathSync(join(root, path));
-      if (real.startsWith(realRoot + sep) && statSync(real).isFile()) {
+      if (real === join(realRoot, path) && statSync(real).isFile()) {
         text = readFileSync(real, "utf8");
       }
     } catch (err) {
@@ -48,19 +49,34 @@ function read(path) {
   return cache.get(path);
 }
 
-// Returns the part of a line to check: empty for a line that is only a
-// comment (`#`, `//` or SQL's `--`; in JS/TS `//` or a block-comment line),
-// and in JS/TS the code after a leading `/* ... */`. Text inside string
-// literals is still checked.
-function codeOf(line, isJs) {
-  if (!isJs) return /^\s*(#|\/\/|--)/.test(line) ? "" : line;
-  const trimmed = line.trimStart();
-  if (trimmed.startsWith("//")) return "";
-  if (trimmed.startsWith("/*") || trimmed.startsWith("*")) {
-    const end = trimmed.indexOf("*/");
-    return end === -1 ? "" : trimmed.slice(end + 2);
+// The lines with comments blanked: a line that is only a comment (`#`, `//` or
+// `--`; in JS/TS `//` or a line starting with `*`), and in JS/TS each block
+// comment that opens at the start of a line or JSX expression, up to its
+// closing marker. A block comment that opens after code is not recognized,
+// because a glob in a string looks the same. Text inside string literals is
+// still checked.
+function blankComments(lines, isJs) {
+  if (!isJs) {
+    return lines.map((line) => (/^\s*(#|\/\/|--)/.test(line) ? "" : line));
   }
-  return line;
+  let inBlock = false;
+  return lines.map((line) => {
+    let rest = line;
+    for (;;) {
+      if (!inBlock) {
+        if (/^\s*(\/\/|\*(?!.*\*\/|\/))/.test(rest)) return "";
+        // A `*` line that closes a comment opened after code: skip to its end.
+        const open = /^\s*(?:\{?\s*\/\*|(?=\*))/.exec(rest);
+        if (!open) return rest;
+        rest = rest.slice(open[0].length);
+        inBlock = true;
+      }
+      const end = rest.indexOf("*/");
+      if (end === -1) return "";
+      rest = rest.slice(end + 2);
+      inBlock = false;
+    }
+  });
 }
 
 const isJsPath = (path) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
@@ -69,7 +85,8 @@ const isJsPath = (path) => /\.(ts|tsx|js|jsx|mjs|cjs)$/.test(path);
 // Postgres block comments nest. Quoted text is copied as is, so a comment
 // marker inside a string or quoted name doesn't start a comment. A
 // dollar-quoted body is usually a function's SQL, so its comments are blanked
-// too, but separately: one left open in the body ends with the body.
+// too, but separately: one left open in the body ends with the body. String
+// contents stay checked, because EXECUTE can run them.
 function stripSqlComments(sql) {
   // A quote right after a lone `E` starts a string with backslash escapes; a
   // `$` inside a name doesn't start a dollar quote.
@@ -122,26 +139,21 @@ function stripSqlComments(sql) {
 }
 
 // The file's text with comments blanked, so line numbers still match: every
-// comment in SQL, comment-only lines elsewhere.
+// comment in SQL, those `blankComments` recognizes elsewhere.
 function codeText(path) {
   const text = read(path);
   if (text === null) return null;
   if (path.endsWith(".sql")) return stripSqlComments(text);
-  const isJs = isJsPath(path);
-  return text
-    .split("\n")
-    .map((line) => codeOf(line, isJs))
-    .join("\n");
+  return blankComments(text.split("\n"), isJsPath(path)).join("\n");
 }
 
 // Yields [lineNumber, line] for each line whose code matches `pattern`.
 function* matchingLines(path, pattern) {
-  const text = read(path);
-  if (text === null) return;
-  const isJs = isJsPath(path);
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    if (pattern.test(codeOf(lines[i], isJs))) yield [i + 1, lines[i].trim()];
+  const code = codeText(path);
+  if (code === null) return;
+  const lines = read(path).split("\n");
+  for (const [i, line] of code.split("\n").entries()) {
+    if (pattern.test(line)) yield [i + 1, lines[i].trim()];
   }
 }
 
