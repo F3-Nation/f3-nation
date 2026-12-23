@@ -373,7 +373,7 @@ def handle_approve_connection(
         _notify_admin_request_unverified(body, logger)
         return
     try:
-        region_record = SlackSettings(**workspace_settings)
+        region_record = SlackSettings.from_stored(workspace_settings)
     except (TypeError, ValueError):
         logger.warning("Unable to parse requester workspace settings for connection approval.")
         _notify_admin_request_unverified(body, logger)

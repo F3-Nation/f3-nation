@@ -135,10 +135,17 @@ def test_workspace_lookup_fetches_token_from_slack_space_by_validated_team(monke
     assert database_lookup.call_args.args[0] is connect.SlackSpace
 
 
-def test_approve_uses_requester_workspace_client_without_admin_context(monkeypatch):
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"team_id": "TREQUESTER", "org_id": 7},
+        {"team_id": "TREQUESTER", "org_id": 7, "some_future_setting": False},
+    ],
+)
+def test_approve_uses_requester_workspace_client_without_admin_context(monkeypatch, settings):
     requester_space = SimpleNamespace(
         bot_token="current-db-token",
-        settings={"team_id": "TREQUESTER", "org_id": 7},
+        settings=settings,
         id=12,
     )
     monkeypatch.setattr(
@@ -191,11 +198,12 @@ def test_approve_uses_requester_workspace_client_without_admin_context(monkeypat
     assert client_factory.return_value.chat_postMessage.call_args.kwargs["channel"] == "U_REQUESTER"
 
 
-def test_approve_rejects_unexpected_workspace_settings_before_database_writes(monkeypatch):
+def test_approve_rejects_unparseable_workspace_settings_before_database_writes(monkeypatch):
     requester_space = SimpleNamespace(
         bot_token="current-db-token",
-        settings={"team_id": "TREQUESTER", "unexpected_stale_field": True},
+        settings={"team_id": "TREQUESTER"},
     )
+    monkeypatch.setattr(connect.SlackSettings, "from_stored", MagicMock(side_effect=TypeError("bad settings")))
     find_first_record = MagicMock(return_value=requester_space)
     create_record = MagicMock()
     update_records = MagicMock()
@@ -239,10 +247,6 @@ def test_approve_rejects_unexpected_workspace_settings_before_database_writes(mo
         (
             SimpleNamespace(bot_token="requester-token", settings={"team_id": "TOTHER"}),
             "Unable to resolve requester workspace settings for connection approval.",
-        ),
-        (
-            SimpleNamespace(bot_token="requester-token", settings={"team_id": "TREQUESTER", "unexpected": True}),
-            "Unable to parse requester workspace settings for connection approval.",
         ),
     ],
 )

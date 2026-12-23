@@ -23,7 +23,7 @@ vi.mock("../logger", async (importOriginal) => ({
   logWarn: vi.fn(),
 }));
 
-import { eq, schema } from "@acme/db";
+import { eq, schema, sql } from "@acme/db";
 import type { AttendanceType, SeriesException } from "@acme/shared/app/enums";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { logWarn } from "../logger";
@@ -1346,6 +1346,217 @@ describe("Event Instance Router", () => {
 
       expect(result).not.toBeNull();
       expect(result?.seriesException).toBe("closed");
+    });
+  });
+
+  describe("setClosure", () => {
+    const setup = async () => {
+      const region = (await createTestRegion())!;
+      const ao = (await createTestAO(region.id))!;
+      const event = (await createTestEventInstance(ao.id, {
+        startDate: "2027-01-04",
+      }))!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: ao.id, orgName: ao.name }),
+      );
+      const input = { id: event.id, expectedOrgId: ao.id, regionId: region.id };
+      const where = eq(schema.eventInstances.id, event.id);
+      const read = async () =>
+        (await db.select().from(schema.eventInstances).where(where))[0]!;
+      return { input, where, read };
+    };
+
+    it.each([true, false])(
+      "preserves edits between lookup and save when closed=%s",
+      async (closed) => {
+        const { input, where, read } = await setup();
+        await db
+          .update(schema.eventInstances)
+          .set({
+            startDate: "2027-01-05",
+            startTime: "0600",
+            name: "Moved workout",
+            seriesException: closed ? "different-time" : "closed",
+            meta: {
+              preblast_post_channel_id: "C_NEW",
+              series_exception_reason: "Earlier",
+            },
+          })
+          .where(where);
+        const result = await createTestClient().eventInstance.setClosure({
+          ...input,
+          closed,
+          reason: closed ? "Ice" : undefined,
+        });
+        expect(result).toEqual({ id: input.id });
+        expect(await read()).toMatchObject({
+          startDate: "2027-01-05",
+          startTime: "0600",
+          name: "Moved workout",
+          seriesException: closed ? "closed" : null,
+          meta: {
+            preblast_post_channel_id: "C_NEW",
+            series_exception_reason: closed ? "Ice" : "Earlier",
+          },
+        });
+      },
+    );
+
+    it.each([
+      "wrong host",
+      "wrong region",
+      "inactive",
+      "other editor",
+      "missing",
+    ])("rejects %s without changing the workout", async (scenario) => {
+      const { input, where, read } = await setup();
+      const other = (await createTestRegion())!;
+      if (scenario === "other editor")
+        await mockAuthWithSession(
+          createEditorSession({ orgId: other.id, orgName: other.name }),
+        );
+      if (scenario === "wrong host") input.expectedOrgId = other.id;
+      if (scenario === "wrong region") input.regionId = other.id;
+      if (scenario === "inactive")
+        await db
+          .update(schema.eventInstances)
+          .set({ isActive: false })
+          .where(where);
+      if (scenario === "missing") input.id = 2147483647;
+      const before = await read();
+      await expect(
+        createTestClient().eventInstance.setClosure({ ...input, closed: true }),
+      ).rejects.toMatchObject({
+        code:
+          scenario === "other editor"
+            ? "UNAUTHORIZED"
+            : scenario === "missing"
+              ? "NOT_FOUND"
+              : "CONFLICT",
+      });
+      expect(await read()).toEqual(before);
+    });
+
+    it("refuses a non-region host that is not an AO", async () => {
+      const host = (await createTestNonRegionOrg())!;
+      const event = (await createTestEventInstance(host.id))!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: host.id, orgName: host.name }),
+      );
+      await expect(
+        createTestClient().eventInstance.setClosure({
+          id: event.id,
+          expectedOrgId: host.id,
+          regionId: host.parentId!,
+          closed: true,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const [saved] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, event.id));
+      expect(saved!.seriesException).toBeNull();
+    });
+
+    it.each(["AO move", "workout reassignment", "workout deletion"])(
+      "rejects a concurrent %s after waiting for the lock",
+      async (move) => {
+        const { input, where, read } = await setup();
+        const destination = (await createTestRegion())!;
+        if (move === "workout reassignment") {
+          const newHost = (await createTestAO(destination.id))!;
+          input.expectedOrgId = newHost.id;
+          await mockAuthWithSession(
+            createEditorSession({ orgId: newHost.id, orgName: newHost.name }),
+          );
+        }
+        const client = createTestClient();
+        let closure: Promise<unknown> | undefined;
+        try {
+          await db.transaction(async (tx) => {
+            if (move === "workout deletion") {
+              await tx.delete(schema.eventInstances).where(where);
+            } else if (move === "workout reassignment") {
+              await tx
+                .update(schema.eventInstances)
+                .set({ orgId: input.expectedOrgId })
+                .where(where);
+            } else {
+              await tx
+                .update(schema.orgs)
+                .set({ parentId: destination.id })
+                .where(eq(schema.orgs.id, input.expectedOrgId));
+            }
+            const [blocker] = await tx.execute<{ pid: number }>(
+              sql`select pg_backend_pid() as pid`,
+            );
+            closure = client.eventInstance
+              .setClosure({ ...input, closed: true })
+              .catch((error: unknown) => error);
+            await vi.waitFor(
+              async () => {
+                const waiting = await db.execute(
+                  sql`select 1 from pg_stat_activity where ${blocker!.pid}::int = any(pg_blocking_pids(pid))`,
+                );
+                expect(waiting.length).toBeGreaterThan(0);
+              },
+              { timeout: 3000 },
+            );
+            if (move !== "AO move") return;
+            // An AO move must still be able to lock the upcoming workout while closure waits.
+            await tx
+              .select({ id: schema.eventInstances.id })
+              .from(schema.eventInstances)
+              .where(where)
+              .for("no key update", { noWait: true });
+          });
+        } finally {
+          await closure;
+        }
+        if (move === "workout deletion") {
+          expect(await closure).toMatchObject({ code: "NOT_FOUND" });
+          expect(await read()).toBeUndefined();
+          return;
+        }
+        expect(await closure).toMatchObject({ code: "CONFLICT" });
+        expect((await read()).seriesException).toBeNull();
+      },
+    );
+
+    it("stores the reason as an object when metadata is JSON null", async () => {
+      const { input, where, read } = await setup();
+      await db
+        .update(schema.eventInstances)
+        .set({ meta: sql`'null'::jsonb` })
+        .where(where);
+      await createTestClient().eventInstance.setClosure({
+        ...input,
+        closed: true,
+        reason: "Ice",
+      });
+      expect((await read()).meta).toEqual({ series_exception_reason: "Ice" });
+    });
+
+    it("closes a region workout without a reason", async () => {
+      const region = (await createTestRegion())!;
+      const event = (await createTestEventInstance(region.id))!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: region.id, orgName: region.name }),
+      );
+      await createTestClient().eventInstance.setClosure({
+        id: event.id,
+        expectedOrgId: region.id,
+        regionId: region.id,
+        closed: true,
+      });
+      const [saved] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, event.id));
+      expect(saved).toMatchObject({
+        seriesException: "closed",
+        meta: { series_exception_reason: null },
+      });
     });
   });
 
