@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from application.position import PositionData, PositionWithAssignmentsData, UserAssignmentData
 from application.position.service import PositionService
 from features.positions import (
+    FORM_OUT_OF_DATE,
     PositionViews,
     _build_position_service,
     build_config_slt_form,
@@ -373,25 +374,33 @@ class SltFormHoldersTest(unittest.TestCase):
     def _open(self):
         client = MagicMock()
         build_config_slt_form({"trigger_id": "T1"}, client, MagicMock(), {}, _make_region_record())
-        blocks = {b.get("block_id"): b for b in client.views_push.call_args.kwargs["view"]["blocks"]}
+        self.blocks = client.views_push.call_args.kwargs["view"]["blocks"]
+        blocks = {b.get("block_id"): b for b in self.blocks}
         return {
             position_id: blocks[f"{actions.SLT_SELECT}{position_id}_10"]["element"].get("initial_users", [])
             for position_id in self.holders
         }
 
+    def _submit(self, selected):
+        keys = {position_id: f"{actions.SLT_SELECT}{position_id}_10" for position_id in selected}
+        values = {keys[position_id]: {keys[position_id]: {"selected_users": u}} for position_id, u in selected.items()}
+        body = {"view": {"blocks": self.blocks, "state": {"values": values}}}
+        self.logger = MagicMock()
+        with patch("features.positions.send_error_response") as self.send_error:
+            handle_config_slt_post(body, MagicMock(), self.logger, {}, _make_region_record())
+
     def _save(self, selected):
-        values = {
-            f"{actions.SLT_SELECT}{position_id}_10": {
-                f"{actions.SLT_SELECT}{position_id}_10": {"selected_users": users}
-            }
-            for position_id, users in selected.items()
-        }
-        handle_config_slt_post(
-            {"view": {"state": {"values": values}}}, MagicMock(), MagicMock(), {}, _make_region_record()
-        )
+        self._submit(selected)
+        self.send_error.assert_not_called()
         call = self.service.update_org_assignments.call_args.kwargs
         self.assertEqual(call["org_id"], 10)
         return {a["positionId"]: a["userIds"] for a in call["assignments"]}
+
+    def _assert_refused(self, selected):
+        self._submit(selected)
+        self.service.update_org_assignments.assert_not_called()
+        self.assertEqual(self.send_error.call_args.args[2], FORM_OUT_OF_DATE)
+        self.logger.warning.assert_called_once_with("slackbot.positions.save_refused reason=form_out_of_date")
 
     def test_shows_and_keeps_a_relinked_holder_whose_cached_link_is_outdated(self):
         self.links["U_ALPHA"] = 101
@@ -413,6 +422,7 @@ class SltFormHoldersTest(unittest.TestCase):
 
     def test_an_admin_can_still_replace_the_holders_the_form_shows(self):
         self.holders[self.PRESIDENT] = [100, 999]
+        self._open()
 
         saved = self._save({self.PRESIDENT: ["U_BRAVO"], self.TREASURER: []})
 
@@ -421,10 +431,38 @@ class SltFormHoldersTest(unittest.TestCase):
     def test_a_kept_holder_who_is_also_selected_is_saved_once(self):
         self.holders[self.PRESIDENT] = [999]
         self.resolved["U_NEW"] = 999
+        self._open()
 
         saved = self._save({self.PRESIDENT: ["U_NEW"], self.TREASURER: ["U_BRAVO"]})
 
         self.assertEqual(saved, self.holders)
+
+    def test_refuses_a_save_after_a_holder_was_relinked_while_the_form_was_open(self):
+        for selected in (["U_ALPHA"], []):
+            with self.subTest(selected=selected):
+                self.links["U_ALPHA"] = 100
+                self._open()
+                self.links["U_ALPHA"] = 101
+
+                self._assert_refused({self.PRESIDENT: selected, self.TREASURER: ["U_BRAVO"]})
+
+    def test_refuses_a_save_after_the_holders_changed_while_the_form_was_open(self):
+        for holders in ([200], [], [100, 200]):
+            with self.subTest(holders=holders):
+                self.holders[self.PRESIDENT] = [100]
+                shown = self._open()
+                self.holders[self.PRESIDENT] = holders
+
+                self._assert_refused(shown)
+
+    def test_someone_relinked_while_the_form_was_open_can_be_added(self):
+        self.holders[self.PRESIDENT] = []
+        self._open()
+        self.links["U_ALPHA"] = 101
+
+        saved = self._save({self.PRESIDENT: ["U_ALPHA"], self.TREASURER: ["U_BRAVO"]})
+
+        self.assertEqual(saved, {self.PRESIDENT: [101], self.TREASURER: [200]})
 
 
 class HandleNewPositionPostTest(unittest.TestCase):

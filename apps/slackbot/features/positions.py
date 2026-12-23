@@ -13,9 +13,14 @@ from application.position import PositionData, PositionWithAssignmentsData
 from application.position.service import PositionService
 from infrastructure.api_client.ao_repository import get_api_ao_repository
 from infrastructure.api_client.position_repository import get_api_position_repository
+from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import get_user, safe_convert, safe_get
 from utilities.slack import actions, forms, orm
+
+FORM_OUT_OF_DATE = (
+    "Your changes weren't saved because this form is out of date. Please reopen SLT Settings and try again."
+)
 
 # ---------------------------------------------------------------------------
 # Composition root
@@ -261,6 +266,11 @@ def handle_new_position_post(
 def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     form_data = body["view"]["state"]["values"]
     linked_user_ids = _linked_user_ids(region_record.team_id)
+    # Slack sends each block back as the form opened with it, whatever the admin selected since.
+    opened_with = {
+        block.get("block_id"): safe_get(block, "element", "initial_users") or []
+        for block in safe_get(body, "view", "blocks") or []
+    }
     org_assignments: dict = {}
 
     for key, value in form_data.items():
@@ -279,10 +289,22 @@ def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, contex
     service = _build_position_service()
     shown_user_ids = set(linked_user_ids.values())
     for org_id, position_map in org_assignments.items():
-        # The save replaces every holder, so keep the ones the form cannot show because they have no Slack account here.
         for position in service.get_positions_with_assignments(org_id, region_record.org_id):
-            if position.id in position_map:
-                position_map[position.id] += [u.user_id for u in position.users if u.user_id not in shown_user_ids]
+            if position.id not in position_map:
+                continue
+            holder_ids = [u.user_id for u in position.users]
+            # If a holder was relinked or replaced while the form was open, saving would add someone the admin did not
+            # choose, or keep someone they removed.
+            opened_user_ids = {
+                linked_user_ids.get(u) for u in opened_with.get(f"{actions.SLT_SELECT}{position.id}_{org_id}", [])
+            }
+            if opened_user_ids != shown_user_ids.intersection(holder_ids):
+                logger.warning("slackbot.positions.save_refused reason=form_out_of_date")
+                send_error_response(body, client, FORM_OUT_OF_DATE)
+                return
+            # The save replaces every holder, so keep the ones the form cannot show because they have no Slack account
+            # here.
+            position_map[position.id] += [u for u in holder_ids if u not in shown_user_ids]
         # A repeated user fails the whole save, such as a kept holder the admin also selected by a new Slack account.
         assignments = [
             {"positionId": pos_id, "userIds": list(dict.fromkeys(uid_list))}
