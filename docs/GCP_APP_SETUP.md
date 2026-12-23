@@ -467,7 +467,7 @@ In the Firebase Console for each project → **App Hosting** → select the back
 - [ ] Prod SA created, IAM roles granted (including cross-project AR read on staging), WIF binding to the production environment added
 - [ ] Cloud SQL IAM granted to deploy/runtime SAs if the app uses Cloud SQL
 - [ ] Storage bucket IAM granted to runtime SAs if the app uses Cloud Storage buckets or volume mounts (folder-scoped for public image uploads)
-- [ ] GitHub environments added to `infra/github` and applied: staging limited to `main` and release tags, prod reviewer set, `WIF_SA` (and, for an app with stacks, `TOFU_APPLY_SA`) set on each environment
+- [ ] GitHub environments added to `infra/github` and applied: staging limited to `main` and release tags, prod reviewer set, `WIF_SA` (and, for an app with stacks, `TOFU_APPLY_SA`) set on each environment, and for an app with stacks its release tag pattern added to the `tofu-plan` environment's `tags`
 - [ ] Cloud Run env vars pushed for staging and prod
 - [ ] Custom domains mapped, and their DNS records added to `infra/cloudflare` and applied
 - [ ] Firebase App Hosting disconnected (if applicable)

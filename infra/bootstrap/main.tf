@@ -153,8 +153,8 @@ resource "google_storage_bucket_iam_policy" "state" {
   policy_data = data.google_iam_policy.state.policy_data
 }
 
-# Read-only account the daily drift run plans as. Only jobs in the tofu-plan
-# GitHub environment, which deploys only from main, can act as it.
+# Read-only account the daily drift run and each release's plan-prod job plan
+# as. Only jobs in the tofu-plan GitHub environment can act as it.
 resource "google_service_account" "tofu_plan" {
   project      = local.project_id
   account_id   = "tofu-plan"

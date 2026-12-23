@@ -155,7 +155,7 @@ f3-me uses **tag-based deployment** via GitHub Actions and GCP Cloud Run. This i
 6. The **same image** (no rebuild) deploys to **production**
 
 ```text
-PR → main → tag me@1.2.3 → [CI passes] → build image → deploy staging → [approve] → deploy prod
+PR → main → tag me@1.2.3 → [CI passes] → build image → deploy staging + plan prod → [read the plan, approve] → deploy prod
 ```
 
 ### GCP Projects
@@ -203,6 +203,7 @@ Go to **Actions** → **Deploy f3-me** → click the running workflow. You'll se
 - **ci-check** — waits for CI to pass on this commit
 - **build** — builds the Docker image and pushes to Artifact Registry
 - **deploy-staging** — deploys to staging Cloud Run
+- **plan-prod** — plans the production stack and lists its changes in the run summary
 
 Once staging is done, verify at [staging.me.f3nation.com](https://staging.me.f3nation.com).
 
@@ -210,10 +211,11 @@ Once staging is done, verify at [staging.me.f3nation.com](https://staging.me.f3n
 
 Once you're satisfied with staging:
 
-1. In the same workflow run, the **deploy-prod** job shows **"Waiting for review"**
-2. Click **Review deployments**
-3. Check the **me-production** environment
-4. Click **Approve and deploy**
+1. In the run summary, read the change list **plan-prod** published for `apps/me/infra/production`. Don't approve if it lists a change you can't explain. If the deploy later stops because its plan differs from that list, follow [`infra/README.md` § App stacks and releases](../../infra/README.md#app-stacks-and-releases).
+2. In the same workflow run, the **deploy-prod** job shows **"Waiting for review"**
+3. Click **Review deployments**
+4. Check the **me-production** environment
+5. Click **Approve and deploy**
 
 The same container image (no rebuild) deploys to production.
 
