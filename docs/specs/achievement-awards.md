@@ -79,6 +79,10 @@ Two results of this table are easy to misread as errors in the data:
   other announcements still go out, and the person who submitted is told the
   awards were saved but some announcements weren't sent.
 
+- **AC-8** — GIVEN the API's answer to an award is lost or is a server error
+  THEN the person who submitted is told the awards may have been saved, that
+  submitting again is safe, and that awards already saved won't be announced.
+
 ## 5. Roles & authorization (RBAC)
 
 | Action                             | Allowed                                                                                   | Explicitly denied                                         |
@@ -106,6 +110,9 @@ The PAX must be active but can be from any region, so a region can award a visit
 
 - `slackbot.achievement.award_refused` (warning): the API turned an award down;
   carries the error code, org id and achievement id.
+- `slackbot.achievement.award_unconfirmed` (error): the API's answer was lost or
+  was a server error, so the awards may or may not be saved; carries the status,
+  org id and achievement id.
 - `slackbot.achievement.announce_failed` (error): an award was saved but one of
   its announcements wasn't sent; carries the org id and achievement id.
 - `slackbot.achievement.notice_failed` (error): the message telling the person

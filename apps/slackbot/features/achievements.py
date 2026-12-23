@@ -251,6 +251,10 @@ class AchievementRefused(Exception):
 
 ACHIEVEMENT_SAVE_REFUSED = "The achievement couldn't be saved. Check its name, image URL and auto-award settings."
 ACHIEVEMENT_AWARD_REFUSED = "The achievement couldn't be awarded. Reopen the form and try again."
+ACHIEVEMENT_AWARD_UNCONFIRMED = (
+    "We couldn't confirm whether the awards were saved. Submitting the form again is safe: nobody is awarded twice, "
+    "and you'll be told who already has the achievement. Awards that were already saved won't be announced."
+)
 ACHIEVEMENT_HIDDEN_FILTER_REFUSED = (
     "This achievement has a filter that isn't shown here and can no longer be saved. "
     "Change it through the API, then try again."
@@ -1218,7 +1222,12 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
 
     achievement_data = legacy_forms.ACHIEVEMENT_FORM.get_selected_values(body)
     achievement_pax_list = safe_get(achievement_data, legacy_actions.ACHIEVEMENT_PAX)
-    achievement_slack_user_list = [get_user(pax, region_record, client, logger) for pax in achievement_pax_list]
+    # Two Slack accounts can belong to one PAX, who is awarded and announced once.
+    unique_pax = {}
+    for slack_id in achievement_pax_list:
+        pax = get_user(slack_id, region_record, client, logger)
+        unique_pax.setdefault(pax.user_id, pax)
+    achievement_slack_user_list = list(unique_pax.values())
     achievement_id = safe_convert(safe_get(achievement_data, legacy_actions.ACHIEVEMENT_SELECT), int)
     earned_on = safe_get(achievement_data, legacy_actions.ACHIEVEMENT_DATE)
 
@@ -1231,6 +1240,18 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
             achievement_id, region_record.org_id, [pax.user_id for pax in achievement_slack_user_list], earned_on
         )
     except F3ApiError as error:
+        # A lost response (status 0) or a server error can come after the awards were saved.
+        if error.status_code == 0 or error.status_code >= 500:
+            log_error_event(
+                logger,
+                "slackbot.achievement.award_unconfirmed",
+                error,
+                status=error.status_code,
+                org_id=region_record.org_id,
+                achievement_id=achievement_id,
+            )
+            send_error_response(body, client, ACHIEVEMENT_AWARD_UNCONFIRMED)
+            return
         if error.status_code != 400:
             raise
         message, summary = _refusal(error, ACHIEVEMENT_AWARD_REFUSED)

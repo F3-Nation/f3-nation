@@ -669,11 +669,35 @@ def test_a_failed_notice_to_the_submitter_does_not_look_like_a_failed_award(awar
 
 
 def test_other_award_failures_go_to_the_shared_error_handler(award_bot):
-    award_bot.award.side_effect = F3ApiError(500, "{}")
+    award_bot.award.side_effect = F3ApiError(403, "{}")
 
     with pytest.raises(F3ApiError):
         award_bot.submit()
     award_bot.client.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [0, 500, 504])
+def test_an_award_with_an_unknown_outcome_is_not_called_a_failure(award_bot, status):
+    award_bot.award.side_effect = F3ApiError(status, "synthetic")
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "slackbot.achievement.award_unconfirmed" in logged and f"status={status}" in logged
+
+
+@pytest.mark.parametrize("already", [False, True])
+def test_two_slack_accounts_for_one_pax_count_once(award_bot, monkeypatch, already):
+    monkeypatch.setattr(achievements, "get_user", lambda slack_id, *_: SimpleNamespace(slack_id=slack_id, user_id=101))
+    award_bot.award.return_value = {
+        "awardedUserIds": [] if already else [101],
+        "alreadyAwardedUserIds": [101] if already else [],
+    }
+
+    ((_, text),) = award_bot.submit()
+
+    assert award_bot.award.call_args.args[2] == [101]
+    assert "<@U1>" in text and "<@U2>" not in text
 
 
 def test_award_achievement_posts_to_the_award_endpoint_as_the_bot(monkeypatch):
