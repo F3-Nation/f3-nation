@@ -3941,7 +3941,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`.",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -4642,7 +4642,7 @@
     },
     "/v1/attendance/{attendanceId}/types": {
       "patch": {
-        "description": "Set the type of an existing attendance record.",
+        "description": "Set the type of an existing attendance record. Assigning `co_q` requires a Q or Co-Q on the event's same planned or actual roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.updateAttendanceTypes",
         "parameters": [
           {

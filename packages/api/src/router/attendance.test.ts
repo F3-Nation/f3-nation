@@ -614,6 +614,280 @@ describe("Attendance Router", () => {
       }
     });
   });
+  describe("Co-Q assignments", () => {
+    afterEach(cleanupFixtures);
+
+    it.each([
+      ["member", "UNAUTHORIZED"],
+      ["admin", "NOT_FOUND"],
+    ] as const)(
+      "checks the %s before rejecting an inactive event",
+      async (role, code) => {
+        const { eventInstance, user } = (await plannedSignupFixture())!;
+        await db
+          .update(schema.eventInstances)
+          .set({ isActive: false })
+          .where(eq(schema.eventInstances.id, eventInstance.id));
+        if (role === "admin")
+          await mockAuthWithSession(await createAdminSession());
+        await expect(
+          createTestClient().attendance.createPlanned({
+            eventInstanceId: eventInstance.id,
+            userId: user.id,
+            attendanceType: "co_q",
+          }),
+        ).rejects.toMatchObject({ code });
+        expect(
+          await db
+            .select()
+            .from(schema.attendance)
+            .where(eq(schema.attendance.eventInstanceId, eventInstance.id)),
+        ).toEqual([]);
+      },
+    );
+
+    it("returns NOT_FOUND when the event no longer exists", async () => {
+      const { eventInstance, user } = (await plannedSignupFixture())!;
+      await db
+        .delete(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, eventInstance.id));
+      await expect(
+        createTestClient().attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "co_q",
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(
+        await db
+          .select()
+          .from(schema.attendance)
+          .where(eq(schema.attendance.eventInstanceId, eventInstance.id)),
+      ).toEqual([]);
+    });
+
+    it("refuses a member creating their own Co-Q attendance", async () => {
+      const { eventInstance, user } = (await plannedSignupFixture())!;
+      await expect(
+        createTestClient().attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "co_q",
+        }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      expect(
+        await db
+          .select()
+          .from(schema.attendance)
+          .where(eq(schema.attendance.eventInstanceId, eventInstance.id)),
+      ).toEqual([]);
+    });
+
+    describe.each(["create", "update planned", "update actual"] as const)(
+      "%s",
+      (method) => {
+        const isPlanned = method !== "update actual";
+        const assign = (
+          eventInstanceId: number,
+          userId: number,
+          attendanceId: number,
+        ) => {
+          const { attendance } = createTestClient();
+          return method === "create"
+            ? attendance.createPlanned({
+                eventInstanceId,
+                userId,
+                attendanceType: "co_q",
+              })
+            : attendance.updateAttendanceTypes({
+                attendanceId,
+                attendanceType: "co_q",
+              });
+        };
+
+        it.each(["q", "co_q", "editor"] as const)(
+          "lets the %s assign another member",
+          async (role) => {
+            const { eventInstance, user } = (await plannedSignupFixture())!;
+            const target = (await createTestUser())!;
+            if (role === "editor") {
+              await mockAuthWithSession(
+                createEditorSession({
+                  orgId: eventInstance.orgId,
+                  orgName: "Test AO",
+                }),
+              );
+            } else {
+              await createAttendanceOfType(
+                eventInstance.id,
+                user.id,
+                role,
+                isPlanned,
+              );
+            }
+            const row = await createAttendanceOfType(
+              eventInstance.id,
+              target.id,
+              "pax",
+              isPlanned,
+            );
+            await assign(eventInstance.id, target.id, row.id);
+            expect(await getAttendanceType(row.id)).toBe("co_q");
+          },
+        );
+
+        it("lets the Q change their own role", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "q",
+            isPlanned,
+          );
+          await assign(eventInstance.id, user.id, row.id);
+          expect(await getAttendanceType(row.id)).toBe("co_q");
+        });
+
+        it("refuses self-promotion even for a leader on another event or roster", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          const other = (await createTestEventInstance(eventInstance.orgId))!;
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "pax",
+            isPlanned,
+          );
+          await createAttendanceOfType(other.id, user.id, "co_q", isPlanned);
+          await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "q",
+            !isPlanned,
+          );
+          await expect(
+            assign(eventInstance.id, user.id, row.id),
+          ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+          expect(await getAttendanceType(row.id)).toBe("pax");
+        });
+
+        it("does not count someone else's Q as the caller's authority", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          const q = (await createTestUser())!;
+          const leader = await createAttendanceOfType(
+            eventInstance.id,
+            q.id,
+            "q",
+            isPlanned,
+          );
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "pax",
+            isPlanned,
+          );
+          await expect(
+            assign(eventInstance.id, user.id, row.id),
+          ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+          expect(await getAttendanceType(row.id)).toBe("pax");
+          expect(await getAttendanceType(leader.id)).toBe("q");
+        });
+
+        it("rejects editors of a different org", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          const { ao } = await createTestAO();
+          await mockAuthWithSession(
+            createEditorSession({ orgId: ao!.id, orgName: ao!.name }),
+          );
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "pax",
+            isPlanned,
+          );
+          await expect(
+            assign(eventInstance.id, user.id, row.id),
+          ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+          expect(await getAttendanceType(row.id)).toBe("pax");
+        });
+
+        it("refuses to assign an inactive member", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "q",
+            isPlanned,
+          );
+          const target = (await createTestUser())!;
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            target.id,
+            "pax",
+            isPlanned,
+          );
+          await db
+            .update(schema.users)
+            .set({ status: "inactive" })
+            .where(eq(schema.users.id, target.id));
+          await expect(
+            assign(eventInstance.id, target.id, row.id),
+          ).rejects.toMatchObject({ code: "NOT_FOUND" });
+          expect(await getAttendanceType(row.id)).toBe("pax");
+        });
+
+        it("lets an editor who is also a Co-Q demote another Q", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          const session = createEditorSession({
+            orgId: eventInstance.orgId,
+            orgName: "Test AO",
+          });
+          if (!session.user) throw new Error("missing editor user");
+          await mockAuthWithSession({
+            ...session,
+            id: user.id,
+            user: { ...session.user, id: String(user.id) },
+          });
+          await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "co_q",
+            isPlanned,
+          );
+          const target = (await createTestUser())!;
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            target.id,
+            "q",
+            isPlanned,
+          );
+          await assign(eventInstance.id, target.id, row.id);
+          expect(await getAttendanceType(row.id)).toBe("co_q");
+        });
+
+        it("does not let a Co-Q demote another Q", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "co_q",
+            isPlanned,
+          );
+          const target = (await createTestUser())!;
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            target.id,
+            "q",
+            isPlanned,
+          );
+          await expect(
+            assign(eventInstance.id, target.id, row.id),
+          ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+          expect(await getAttendanceType(row.id)).toBe("q");
+        });
+      },
+    );
+  });
+
   describe("createPlanned", () => {
     it("should create planned attendance for a user", async () => {
       const session = await createAdminSession();
@@ -2163,6 +2437,44 @@ describe("Attendance Router", () => {
       }
     };
 
+    it("rechecks a leader losing their role during a Co-Q assignment", async () => {
+      const { eventInstance, user } = (await plannedSignupFixture())!;
+      const member = (await createTestUser())!;
+      const leader = await createAttendanceOfType(
+        eventInstance.id,
+        user.id,
+        "co_q",
+      );
+      const target = await createAttendanceOfType(
+        eventInstance.id,
+        member.id,
+        "pax",
+      );
+      const { pending } = await db.transaction(async (tx) => {
+        const [backend] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        await tx
+          .update(schema.attendance)
+          .set({ attendanceType: "pax" })
+          .where(eq(schema.attendance.id, leader.id));
+        const pending = createTestClient()
+          .attendance.updateAttendanceTypes({
+            attendanceId: target.id,
+            attendanceType: "co_q",
+          })
+          .then(
+            (value) => ({ value }),
+            (error: unknown) => ({ error }),
+          );
+        await Promise.race([waitForBlockedBy(backend!.pid), pending]);
+        return { pending };
+      });
+      expect(await pending).toMatchObject({ error: { code: "UNAUTHORIZED" } });
+      expect(await getAttendanceType(leader.id)).toBe("pax");
+      expect(await getAttendanceType(target.id)).toBe("pax");
+    });
+
     it("serializes delta and full-roster calls whose row orders disagree", async () => {
       await mockAuthWithSession(await createAdminSession());
       const { ao } = await createTestAO();
@@ -2215,6 +2527,44 @@ describe("Attendance Router", () => {
       });
       expect(await getAttendanceType(firstRow.id)).toBe("pax");
       expect(await getAttendanceType(secondRow.id)).toBe("co_q");
+    });
+
+    it("rechecks Co-Q editor rights after an event moves to another org", async () => {
+      const { ao: source } = await createTestAO();
+      const { ao: destination } = await createTestAO();
+      if (!source || !destination) throw new Error("missing AO");
+      const event = (await createTestEventInstance(source.id))!;
+      const user = (await createTestUser())!;
+      const row = await createAttendanceOfType(event.id, user.id, "pax");
+      await mockAuthWithSession(
+        createEditorSession({ orgId: source.id, orgName: source.name }),
+      );
+      await withPendingEventChange(
+        event.id,
+        destination.id,
+        async (pid, release) => {
+          const pending = createTestClient()
+            .attendance.updateAttendanceTypes({
+              attendanceId: row.id,
+              attendanceType: "co_q",
+            })
+            .then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+          try {
+            await Promise.race([waitForBlockedBy(pid), pending]);
+            release();
+            expect(await pending).toMatchObject({
+              error: { code: "UNAUTHORIZED" },
+            });
+          } finally {
+            release();
+            await pending;
+          }
+        },
+      );
+      expect(await getAttendanceType(row.id)).toBe("pax");
     });
 
     it.each(["delta", "roster"] as const)(
