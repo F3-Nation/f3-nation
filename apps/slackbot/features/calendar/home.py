@@ -1628,6 +1628,9 @@ def _save_home_state(
     reopen: bool,
     reason: str | None = None,
 ) -> bool:
+    if region_record.org_id is None:
+        send_error_response(body=body, client=client, error="This workspace is not connected to a region.")
+        return False
     if not _is_home_admin(user_id, region_record):
         send_error_response(body=body, client=client, error="Only a region admin or Site Q can change this workout.")
         return False
@@ -1643,11 +1646,9 @@ def _save_home_state(
             send_error_response(body=body, client=client, error="This workout is no longer available in your region.")
             return False
         if reopen:
-            repo.reopen(instance, from_home=True)
+            repo.reopen(instance, home_region_id=region_record.org_id)
         else:
-            meta = dict(instance.meta or {})
-            meta["series_exception_reason"] = reason
-            repo.close(instance, meta, from_home=True)
+            repo.close(instance, {"series_exception_reason": reason}, home_region_id=region_record.org_id)
     except (F3ApiError, ValueError) as error:
         log_error_event(logger, "slack.calendar.state_change_failed", error, event_instance_id=event_instance_id)
         send_error_response(body=body, client=client, error="Could not save the workout. Please try again.")

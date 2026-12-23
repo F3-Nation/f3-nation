@@ -2701,7 +2701,7 @@ def home_state_write(monkeypatch):
     return http
 
 
-def _submit_home_close(reason="Ice"):
+def _submit_home_close(reason="Ice", region_id=1):
     field = home.event_instance.EVENT_CLOSE_REASON
     body = {
         "type": "view_submission",
@@ -2714,20 +2714,21 @@ def _submit_home_close(reason="Ice"):
             "state": {"values": {field: {field: {"type": "plain_text_input", "value": reason}}}},
         },
     }
-    home.handle_event_instance_close(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1, team_id="T_TEST"))
+    home.handle_event_instance_close(
+        body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=region_id, team_id="T_TEST")
+    )
 
 
 def test_home_state_write_close(home_state_write):
     _submit_home_close()
     home_state_write.get.assert_called_once_with("/v1/event-instance/id/7")
     home_state_write.post.assert_called_once_with(
-        "/v1/event-instance",
+        "/v1/event-instance/id/7/closure",
         json={
-            "id": 7,
-            "orgId": 12,
-            "startDate": "2027-01-04",
-            "seriesException": "closed",
-            "meta": {"keep": True, "series_exception_reason": "Ice"},
+            "expectedOrgId": 12,
+            "regionId": 1,
+            "closed": True,
+            "reason": "Ice",
         },
     )
     assert home.build_home_form.call_args.kwargs["update_view_id"] == "V_HOME"
@@ -2744,12 +2745,11 @@ def test_home_state_write_reopen_clears_exception_without_rewriting_schedule(hom
     _reopen_home_event()
     home_state_write.get.assert_called_once_with("/v1/event-instance/id/7")
     home_state_write.post.assert_called_once_with(
-        "/v1/event-instance",
+        "/v1/event-instance/id/7/closure",
         json={
-            "id": 7,
-            "orgId": 12,
-            "startDate": "2027-01-04",
-            "seriesException": None,
+            "expectedOrgId": 12,
+            "regionId": 1,
+            "closed": False,
         },
     )
     assert home.build_home_form.call_args.kwargs["update_view_id"] == "V_HOME"
@@ -2770,7 +2770,7 @@ def test_home_state_write_failure_leaves_home_unchanged(home_state_write, monkey
     elif denial == "wrong_id":
         home_state_write.get.return_value["id"] = 8
     elif denial == "missing":
-        home_state_write.get.return_value = {}
+        home_state_write.get.return_value = None
     elif denial == "read":
         home_state_write.get.side_effect = F3ApiError(503, "Unavailable")
     else:
@@ -2781,6 +2781,10 @@ def test_home_state_write_failure_leaves_home_unchanged(home_state_write, monkey
     else:
         home_state_write.post.assert_not_called()
     home.send_error_response.assert_called_once()
+    if denial == "missing":
+        assert (
+            home.send_error_response.call_args.kwargs["error"] == "This workout is no longer available in your region."
+        )
     home.build_home_form.assert_not_called()
     home._update_preblast_post.assert_not_called()
 
@@ -2789,4 +2793,14 @@ def test_home_state_write_site_q_can_close_without_reusing_an_old_reason(home_st
     monkeypatch.setattr(home, "get_admin_users", lambda *_a: [])
     monkeypatch.setattr(home, "get_aoq_users", lambda *_a: [SimpleNamespace(id=42)])
     _submit_home_close(None)
-    assert home_state_write.post.call_args.kwargs["json"]["meta"] == {"keep": True, "series_exception_reason": None}
+    assert home_state_write.post.call_args.kwargs["json"]["reason"] is None
+
+
+def test_home_state_write_unmapped_workspace_cannot_close(home_state_write, monkeypatch):
+    monkeypatch.setattr(home.constants, "ALL_USERS_ARE_ADMINS", True)
+    monkeypatch.setattr(home, "get_event_region_id", lambda *_a: None)
+    _submit_home_close(region_id=None)
+    home_state_write.get.assert_not_called()
+    home_state_write.post.assert_not_called()
+    home.send_error_response.assert_called_once()
+    home.build_home_form.assert_not_called()

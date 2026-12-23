@@ -45,21 +45,24 @@ remain closed until reopened.
   changing its start time or consulting the series. Closing from Home stores
   the optional reason and preserves unrelated metadata. A failed API write
   shows an error without refreshing Home or the preblast.
+- **AC-9** — Calendar Home changes only the exception and, on close, the reason.
+  A change to the date or unrelated metadata between lookup and save survives
+  both actions. The API rejects inactive workouts and changes of host or region.
 
 ## 5. Roles & authorization (RBAC)
 
-Existing Slackbot authorization remains unchanged. Users who are already
-authorized by the existing calendar/preblast handlers can perform these
-actions; unauthenticated or otherwise unauthorized users remain denied by the
-existing routing and role checks.
+Calendar Home requires a workspace region and rechecks the member's region
+admin or Site Q access at save time. The API checks the bot key for editor
+access on the workout's stored host.
 
-| Action                                     | Allowed                            | Explicitly denied                               |
-| ------------------------------------------ | ---------------------------------- | ----------------------------------------------- |
-| Edit, reopen, or persist an event instance | Existing authorized Slackbot users | Users denied by existing Slackbot authorization |
+| Action                                                   | Allowed                                           | Explicitly denied                               |
+| -------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------- |
+| Close or reopen from Home                                | Region admins and Site Qs in the workspace region | Other members and other regions                 |
+| Edit, reopen in the editor, or persist an event instance | Existing authorized Slackbot users                | Users denied by existing Slackbot authorization |
 
 ## 6. Out of scope / non-goals
 
-- Changing API/server behavior or Slackbot authorization.
+- Changing who can manage a workout in Slackbot.
 - Changing the parent series itself.
 
 ## 7. Critical-path test cases
@@ -70,4 +73,5 @@ existing routing and role checks.
 
 ## 8. Observability
 
-- No new events or metrics; existing Slackbot logging is unchanged.
+- Calendar Home logs `slack.calendar.state_change_failed` with the workout ID
+  on API errors, without recording the closure reason.
