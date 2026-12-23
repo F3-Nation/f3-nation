@@ -148,10 +148,17 @@ whether the first release needs the issue, give your best guess and mark it
 _unsure_. If an existing label looks wrong, say so, and change it only when the
 user agrees.
 
-To write an approved choice, re-read the issue's labels with `get`, remove a
-Convergence label that isn't the approved one, then add the approved one if
-it's missing. For neither, only remove. If someone has changed the Convergence
-label since you proposed it, leave it and tell the user.
+Priority follows this label, so check the label before writing either one.
+Right before writing fields, re-read the issue's labels with `get`. If someone
+has changed the Convergence label since you made the proposal, write neither
+the label nor the Priority, even when you proposed no label change, and tell
+the user.
+
+To write an approved choice, re-read the labels once more, remove a Convergence
+label that isn't the approved one, then add the approved one if it's missing.
+For neither, only remove. If the label changed after you wrote the fields,
+leave it, and propose the Priority that matches it if the one you wrote
+doesn't.
 
 ### Priority
 
@@ -245,10 +252,11 @@ issue no longer qualifies, and a removal when it now does, and report why.
    short table: value, then a one-line reason. Always add a Convergence label
    row (`cvg 1.0`, `cvg future` or neither). Add a `good first issue` row when
    the issue qualifies, or when it carries the label but doesn't.
-3. On approval (or straight away if asked to set them), run `bash $S set`
-   with the approved values, skipping it when no Type or field value was
-   approved (it exits with `nothing to set`). Only after `set` succeeds,
-   change an approved label with `gh issue edit`, first re-checking it as
+3. On approval (or straight away if asked to set them), check for a changed
+   Convergence label as [Convergence label](#convergence-label) describes, then
+   run `bash $S set` with the approved values that still hold. Skip `set` when
+   no Type or field value remains (it exits with `nothing to set`); otherwise
+   wait for it to succeed before you touch any label. Then change an approved label with `gh issue edit`, first re-checking it as
    [Good first issue](#good-first-issue) describes. Write an approved
    Convergence choice as [Convergence label](#convergence-label) describes.
    Then run `bash $S get <n>` to confirm the values and labels.
@@ -263,13 +271,14 @@ A run without an issue number follows these steps over the issues
    about one field, keep only the issues missing it, e.g.
    `jq -c 'select(.priority == null)' <scratch>/untriaged.jsonl > <scratch>/todo.jsonl`
    (for App, `select(.app == [])`), and work from that file.
-   Drop the issues that track a process instead of work to do: release plans,
-   Staging test plans and Renovate's Dependency Dashboard. They stay without
-   values, so tell the user how many you dropped.
    When the user asks which issues are good first issues, or asks to review
    the Convergence labels, work from every open issue instead, since
    `untriaged` leaves out issues that have all four values:
    `bash $S list > <scratch>/open.jsonl`.
+   Whichever file you work from, first drop the issues that track a process
+   instead of work to do: release plans, Staging test plans and Renovate's
+   Dependency Dashboard. They get no values or labels, so tell the user how
+   many you dropped.
 2. For more than about 20 issues, split the file and give each part to a
    subagent along with this file; each returns TSV rows. Tell them to leave
    cells empty for values the issue already has, and to run the free-to-take
@@ -288,9 +297,12 @@ A run without an issue number follows these steps over the issues
    `# number	type	priority	effort	app	gfi	cvg	title	reason` and show it to
    the user as a table, grouped by App. `apply` ignores `gfi` and the columns
    after it.
-4. Apply the approved rows with `bash $S apply`, leaving out rows whose four
-   values are all empty (a label-only row is an error there); skip `apply`
-   when no rows remain, since it exits with `no rows in` on an empty file.
+4. Check the approved rows for a changed Convergence label as
+   [Convergence label](#convergence-label) describes, and clear the Priority
+   and `cvg` cells where it changed. Apply the rows with `bash $S apply`,
+   leaving out rows whose four values are all empty (a label-only row is an
+   error there); skip `apply` when no rows remain, since it exits with
+   `no rows in` on an empty file.
    Once it succeeds, re-check each approved `yes` and `remove` issue as
    [Good first issue](#good-first-issue) describes and skip any whose change
    no longer holds. Add the label to the remaining `yes` issues with
@@ -299,9 +311,10 @@ A run without an issue number follows these steps over the issues
    Write each approved `cvg` choice as [Convergence label](#convergence-label)
    describes, including on rows left out of `apply`.
 5. Then confirm. For field rows, re-run `untriaged` with the same field filter
-   and drop the process-tracking issues again. Only two groups should remain,
-   listed separately: issues the user held back, and issues whose App stayed
-   empty because `options` had no entry for their app. For labels, run
+   and drop the process-tracking issues again. Only three groups should remain,
+   listed separately: issues the user held back, issues whose App stayed empty
+   because `options` had no entry for their app, and issues whose Priority you
+   skipped because their Convergence label changed. For labels, run
    `bash $S get` on each issue whose label you added or removed. Check that
    `labels` contains each added label and none of the removed ones, and that no
    issue has both Convergence labels. Where the Convergence label changed,
@@ -326,9 +339,10 @@ that already have one. Change nothing but Priority.
    in full before deciding it is an exception.
 4. Write the rest. If the user asked for the change outright, apply it without
    showing every row; otherwise propose it first. Put only the issues whose
-   Priority changes in the file, with the other value cells empty, and run
-   `bash $S apply`. When no rows remain, skip `apply`, which fails on an empty
-   file, and go on to the next step.
+   Priority changes in the file, with the other value cells empty. Drop any
+   whose Convergence label changed, as [Convergence label](#convergence-label)
+   describes, and run `bash $S apply`. When no rows remain, skip `apply`, which
+   fails on an empty file, and go on to the next step.
 5. Run `list` again and compare it with `before.jsonl` and the intended values:
    every issue has the Priority you meant, and no Type, Effort, App or label
    changed. Report how many issues changed and how many now sit at each
