@@ -173,17 +173,14 @@ the upload. With only one set, or when PostHog rejects the upload, the build
 fails and nothing deploys. See
 [Map source maps](../apps/map/README.md#source-maps).
 
-The [API deploy workflow](../.github/workflows/deploy-api.yml) configures an
-HTTP liveness probe on `/live`, independently of the TCP startup probe.
-Its [database recovery contract](specs/api-database-recovery.md) distinguishes
-the restart signal from `/health` dependency status. A traffic-shift rollback
-retains the selected revision's probe configuration and is the preferred rollback.
-The API workflow always configures `/live`; it cannot redeploy an image without
-that route safely. An authorized operator redeploying such an image must use a
-separate manual deployment, preserving the service's other settings and passing
-`gcloud run deploy f3-api --image=<pinned-image> --liveness-probe=""` with the
-correct project and region. The empty value clears the service's existing liveness
-probe; otherwise the missing route repeatedly restarts the image.
+The [API's stacks](../apps/api/infra/) configure an HTTP liveness probe on
+`/live`, independently of the TCP startup probe. Its
+[database recovery contract](specs/api-database-recovery.md) distinguishes the
+restart signal from `/health` dependency status. Roll the API back by shifting
+traffic to an earlier revision, which keeps that revision's image and probe
+configuration. First confirm that the revision's runtime account can still read
+every secret it mounts: a revision that can't starts no new instances. A release applies its own commit's stack, so a release older
+than the stacks can't be redeployed.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) builds the
 static site, then its `deploy` job waits for a required reviewer of the

@@ -29,7 +29,7 @@ const labels = {
   ao: "AOs",
   location: "Locations",
   event: "Workouts",
-  other: "Other orgs",
+  other: "Area & Above",
 } as const;
 
 function percent(n: number, total: number) {
@@ -40,7 +40,11 @@ function completion(n: number, total: number) {
   return total ? `${(Math.floor((1000 * n) / total) / 10).toFixed(1)}%` : "—";
 }
 
-function Progress({ groups, asOf }: ReviewProgress) {
+function Progress({
+  groups,
+  asOf,
+  filtered,
+}: ReviewProgress & { filtered: boolean }) {
   const [byType, setByType] = useState(false);
   const total = groups.reduce((sum, g) => sum + g.total, 0);
   const qualifying = groups.reduce((sum, g) => sum + g.qualifying, 0);
@@ -68,7 +72,7 @@ function Progress({ groups, asOf }: ReviewProgress) {
       <time className={caption} dateTime={asOf}>
         {timestamp.format(new Date(asOf))}
       </time>
-      {byType ? (
+      {byType && filtered && total === 0 ? null : byType ? (
         <ul
           className="my-4 space-y-2.5"
           aria-label="Meets requirement out of total active by type"
@@ -77,6 +81,7 @@ function Progress({ groups, asOf }: ReviewProgress) {
             const group = groups.find((g) => g.type === type);
             const n = group?.qualifying ?? 0;
             const size = group?.total ?? 0;
+            if (filtered && size === 0) return null;
             const ratio = completion(n, size);
             return (
               <li key={type}>
@@ -427,7 +432,7 @@ export function ReviewDashboard({
           </p>
         )}
         {progress ? (
-          <Progress {...progress} />
+          <Progress {...progress} filtered={orgId != null} />
         ) : (
           <>
             <h2 id="progress" className={heading}>

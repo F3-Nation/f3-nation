@@ -54,7 +54,7 @@ locals {
       reviewers         = []
       can_admins_bypass = true
       branches          = ["main"]
-      tags              = ["me@*"]
+      tags              = ["me@*", "api@*"]
       variables = {
         TOFU_PLAN_SA = "tofu-plan@f3-github.iam.gserviceaccount.com"
         GH_APP_ID    = "6144110"

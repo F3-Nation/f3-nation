@@ -97,6 +97,12 @@ jobs:
               dir: apps/me/infra/production,
               released: true,
             }
+          - { key: api_staging, dir: apps/api/infra/staging, released: true }
+          - {
+              key: api_production,
+              dir: apps/api/infra/production,
+              released: true,
+            }
           - { key: github, dir: infra/github, released: false }
           - { key: cloudflare, dir: infra/cloudflare, released: false }
     outputs:
@@ -104,6 +110,8 @@ jobs:
       bootstrap: ${{ steps.plan.outputs.bootstrap }}
       me_staging: ${{ steps.plan.outputs.me_staging }}
       me_production: ${{ steps.plan.outputs.me_production }}
+      api_staging: ${{ steps.plan.outputs.api_staging }}
+      api_production: ${{ steps.plan.outputs.api_production }}
       github: ${{ steps.plan.outputs.github }}
       cloudflare: ${{ steps.plan.outputs.cloudflare }}
     steps:
@@ -184,7 +192,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           # Every root in the drift job's matrix, so one that died before
           # reporting a result still shows in the issue.
-          ROOTS: '["bootstrap", "me_staging", "me_production", "github", "cloudflare"]'
+          ROOTS: '["bootstrap", "me_staging", "me_production", "api_staging", "api_production", "github", "cloudflare"]'
           RESULTS: ${{ toJSON(needs.drift.outputs) }}
           JOB_RESULT: ${{ needs.drift.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
