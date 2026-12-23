@@ -6655,7 +6655,7 @@
                   },
                   "meta": {
                     "additionalProperties": {},
-                    "description": "Replaces the event's `meta` unless `formMetaKeys` is supplied. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+                    "description": "Replaces the event's `meta`, except that for an existing event with `formMetaKeys` only the listed keys change. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
                     "propertyNames": {
                       "type": "string"
                     },

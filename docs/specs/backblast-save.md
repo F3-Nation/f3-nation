@@ -44,7 +44,8 @@ rules.
 - For an existing event with `formMetaKeys`, the API starts with the metadata
   on the locked event. It sets listed keys present in `meta` and clears listed
   keys absent from it. An empty list preserves all unrelated metadata.
-  A form without regional custom inputs cannot overwrite those fields.
+  Slack lists only the fields its submitted form showed, so a custom field
+  the form didn't show keeps its stored value.
   On creation or without the list, the save uses the supplied `meta` instead.
   In all cases the API keeps the stored weather reading and computes
   `gloom_misery_index` from it and the PAX count.
@@ -88,7 +89,7 @@ rules.
 - **AC-6a — Concurrent edits:** GIVEN an existing event changed after Slack
   read it, WHEN a backblast save succeeds, THEN the newer date, location and
   metadata outside the submitted form survive alongside the form edits and
-  attendance, including when the form comes from another region.
+  attendance.
 - **AC-7 — Slack, unscheduled:** GIVEN an unscheduled backblast posted to a
   channel, WHEN it is posted, THEN the message has no Edit button, and WHEN it
   saves, THEN the message gets an Edit button that carries the new event's id.

@@ -1032,6 +1032,17 @@ def test_scheduled_save_marks_submitted_custom_fields_including_clears(
     assert set(fields["formMetaKeys"]) == {"Notes", "Route", "exclude_from_pax_vault"}
 
 
+def test_field_disabled_while_the_modal_is_open_keeps_its_stored_value(submission_body, posting_context, region_record):
+    region_record.custom_fields = {"Route": {"name": "Route", "type": "Text", "enabled": False}}
+    action = actions.CUSTOM_FIELD_PREFIX + "Route"
+    submission_body["view"]["state"]["values"][action] = {action: {"type": "plain_text_input", "value": "River loop"}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    # Listing the key without a value would tell the API to clear it.
+    assert "Route" not in fields["formMetaKeys"]
+
+
 @pytest.mark.parametrize("upload", ["none", "failed", "saved"])
 def test_edit_writes_only_newly_uploaded_photos(submission_body, posting_context, region_record, upload):
     if upload != "none":
@@ -1379,6 +1390,16 @@ def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch
         "file_ids",
     }
     assert sent["meta"] == {"backblast_fngs": "New PAX", "files": ["photo"], "file_ids": ["F1"]}
+
+
+def test_other_region_save_without_photos_does_not_list_them(monkeypatch):
+    api = MagicMock()
+    monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
+
+    backblast.save_backblast({"eventInstanceId": 42, "meta": {"backblast_fngs": "New PAX"}})
+
+    # Listing a photo key without a value would tell the API to clear the stored photos.
+    assert not {"files", "file_ids"} & set(api.post.call_args.kwargs["json"]["formMetaKeys"])
 
 
 def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):

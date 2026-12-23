@@ -1233,7 +1233,7 @@ export const eventInstanceRouter = {
         meta: z
           .record(z.string(), z.unknown())
           .describe(
-            "Replaces the event's `meta` unless `formMetaKeys` is supplied. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+            "Replaces the event's `meta`, except that for an existing event with `formMetaKeys` only the listed keys change. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
           ),
         formMetaKeys: z
           .array(z.string())
