@@ -30,6 +30,8 @@ src/
 │   ├── page.tsx            — Landing page (redirects if authed)
 │   ├── globals.css         — Tailwind CSS + CSS variables
 │   ├── profile/page.tsx    — Profile editor (server component)
+│   ├── [year]/page.tsx     — Beatdown Breakdown for a year, e.g. /2026 (server component)
+│   ├── breakdown/page.tsx  — Forwards to the year worth showing today
 │   └── api/
 │       ├── auth/           — OAuth login/callback/me/logout routes
 │       └── profile/        — Profile CRUD (GET/PATCH, avatar, roles, positions)
@@ -39,6 +41,7 @@ src/
 │   ├── region-select.tsx   — Searchable region dropdown
 │   ├── role-list.tsx       — Role badges with remove buttons
 │   ├── position-list.tsx   — Position badges with remove buttons
+│   ├── breakdown/          — The Breakdown story shell and its scenes (client)
 │   ├── navbar.tsx          — Top navigation bar
 │   └── auth-card.tsx       — Sign-in card for landing page
 └── lib/
@@ -49,6 +52,7 @@ src/
     │   ├── server.ts       — getSessionUser(), requireAuth(), requireAccessToken()
     │   └── AuthProvider.tsx — Client-side auth context
     ├── api/client.ts       — Server-side F3 API client
+    ├── breakdown/story.ts  — Which Breakdown scenes apply, year parsing, wording
     ├── gcs.ts              — Google Cloud Storage upload helper
     └── types.ts            — TypeScript interfaces
 ```
@@ -63,6 +67,7 @@ src/
 
 - `client.me.profile()` — Load authenticated user's profile (user fields + roles + positions)
 - `client.me.regions()` — List active regions for the region picker
+- `client.me.breakdown({ year })` — The user's own year in review ([spec](../../docs/specs/me-breakdown-page.md))
 - `client.me.updateProfile(payload)` — Update user profile fields
 - `client.me.removeRole({ roleId })` — Remove a role from the user
 - `client.me.removePosition({ orgId, positionId })` — Remove a position from the user

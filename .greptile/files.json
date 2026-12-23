@@ -153,6 +153,11 @@
       ]
     },
     {
+      "path": "docs/specs/me-breakdown-page.md",
+      "description": "Feature spec: the F3 Me page at /<year> that tells a signed-in man the story of his year from me.breakdown; which scenes show, navigation, empty and outage states.",
+      "scope": ["apps/me/**"]
+    },
+    {
       "path": "docs/specs/admin-position-org-level.md",
       "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
       "scope": ["apps/admin/**", "packages/api/**"]

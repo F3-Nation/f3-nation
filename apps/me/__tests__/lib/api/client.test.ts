@@ -42,6 +42,7 @@ const mockMe = {
   deletePosition: vi.fn(),
   deleteRole: vi.fn(),
   users: vi.fn(),
+  breakdown: vi.fn(),
 };
 
 vi.mock("@orpc/client", async (importOriginal) => ({
@@ -207,6 +208,16 @@ describe("API client (oRPC)", () => {
     expect(mockMe.regions).toHaveBeenCalledOnce();
     expect(regions).toHaveLength(1);
     expect(regions[0]?.name).toBe("Charlotte");
+  });
+
+  it("getMyBreakdown asks me.breakdown() for the year and returns it", async () => {
+    const breakdown = { year: 2025, totals: { posts: 3 } };
+    mockMe.breakdown.mockResolvedValue({ breakdown });
+
+    const { getMyBreakdown } = await import("@/lib/api/client");
+    await expect(getMyBreakdown(2025)).resolves.toEqual(breakdown);
+
+    expect(mockMe.breakdown).toHaveBeenCalledWith({ year: 2025 });
   });
 
   it("throws when the access token cookie is missing", async () => {

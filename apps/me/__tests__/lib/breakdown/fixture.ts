@@ -1,0 +1,117 @@
+import type { Breakdown } from "@/lib/breakdown/story";
+
+/** A full year for a man with history: every scene has something to say. */
+export function breakdownFixture(
+  overrides: Partial<Breakdown> = {},
+): Breakdown {
+  return {
+    year: 2025,
+    complete: true,
+    throughDate: "2025-12-31",
+    user: { id: 42, f3Name: "Sandbag", avatarUrl: null },
+    totals: {
+      posts: 96,
+      qs: 10,
+      coQs: 2,
+      daysPosted: 94,
+      aos: 7,
+      regions: 2,
+      paxMet: 143,
+    },
+    lifetime: {
+      postsThroughYear: 310,
+      firstPostDate: "2021-03-04",
+      firstPostAoName: "The Depot",
+      yearsIn: 5,
+      isFirstYear: false,
+    },
+    previousYear: { posts: 80 },
+    months: [8, 7, 9, 8, 6, 5, 12, 9, 8, 9, 8, 7],
+    weekdays: [0, 20, 5, 30, 4, 22, 15],
+    postDates: ["2025-01-01"],
+    streak: { longestWeeks: 21, bestWeekPosts: 4 },
+    places: [
+      {
+        orgId: 1,
+        name: "The Depot",
+        regionId: 10,
+        regionName: "Riverside",
+        posts: 43,
+        led: 6,
+      },
+      {
+        orgId: 2,
+        name: "Ironworks",
+        regionId: 10,
+        regionName: "Riverside",
+        posts: 20,
+        led: 3,
+      },
+      {
+        orgId: 3,
+        name: "Summit",
+        regionId: 11,
+        regionName: "Highlands",
+        posts: 12,
+        led: 1,
+      },
+      {
+        orgId: 4,
+        name: "",
+        regionId: null,
+        regionName: null,
+        posts: 9,
+        led: 1,
+      },
+      {
+        orgId: 5,
+        name: "Quarry",
+        regionId: 10,
+        regionName: "Riverside",
+        posts: 6,
+        led: 1,
+      },
+      {
+        orgId: 6,
+        name: "Foundry",
+        regionId: 10,
+        regionName: "Riverside",
+        posts: 4,
+        led: 0,
+      },
+      {
+        orgId: 7,
+        name: "Trailhead",
+        regionId: 10,
+        regionName: "Riverside",
+        posts: 2,
+        led: 0,
+      },
+    ],
+    home: {
+      orgId: 1,
+      name: "The Depot",
+      regionId: 10,
+      regionName: "Riverside",
+      posts: 43,
+      led: 6,
+    },
+    crew: [
+      {
+        userId: 7,
+        f3Name: "Hammer",
+        avatarUrl: "https://example.test/hammer.png",
+        together: 51,
+      },
+      { userId: 8, f3Name: null, avatarUrl: null, together: 40 },
+      { userId: 9, f3Name: "Chisel", avatarUrl: null, together: 1 },
+    ],
+    leading: {
+      count: 12,
+      firstEverDate: "2022-06-01",
+      firstThisYear: false,
+      biggestPaxCount: 31,
+    },
+    ...overrides,
+  };
+}

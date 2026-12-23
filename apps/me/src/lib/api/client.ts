@@ -205,6 +205,16 @@ export async function getRegions() {
 }
 
 /**
+ * The authenticated user's year in review: what he did in `year`, from
+ * recorded attendance.
+ */
+export async function getMyBreakdown(year: number) {
+  const client = await getApiClient();
+  const result = await client.me.breakdown({ year });
+  return result.breakdown;
+}
+
+/**
  * Remove the authenticated user from a position assignment.
  */
 export async function deleteMyPosition(orgId: number, positionId: number) {
