@@ -414,12 +414,16 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 <!-- OPTIONAL (Production, only when Homepage is in the release): -->
 
-- **Homepage misbehaves:** post it in `#monorepo` first. If rolling back makes sense, the Release lead re-deploys, from `main`, the tag of the Homepage run that last published before this release's own. Runs can publish out of tag order and an older tag may never have published, so go by when each successful run finished, which is when its `deploy` job published. A `push` run lists its tag as the branch; a `workflow_dispatch` run lists `main`, and its run page shows the `tag` input. A `github-pages` reviewer other than the Release lead approves its `deploy` job. If a newer Homepage deploy replaces the rollback while it waits, its run ends cancelled: start it again.
+- **Homepage misbehaves:** post it in `#monorepo` first. If rolling back makes sense, the Release lead re-deploys, from `main`, the tag that last published before this release's. Runs can publish out of tag order and an older tag may never have published, so go by GitHub Pages' own record: the block lists each successful `github-pages` deployment by the time it succeeded, newest first. A deploy started from `main` lists `main`; its tag is the `homepage@` tag on its commit. A `github-pages` reviewer other than the Release lead approves the rollback's `deploy` job. If a newer Homepage deploy replaces the rollback while it waits, its run ends cancelled: start it again.
 
   ```bash
-  gh run list --repo F3-Nation/f3-nation --workflow deploy-homepage.yml --status success --limit 10 \
-    --json databaseId,event,headBranch,updatedAt --jq 'sort_by(.updatedAt) | reverse | .[] | [.updatedAt, .event, .headBranch, .databaseId] | @tsv'
-  TAG=paste-the-tag-of-the-run-that-last-published-before-this-release
+  gh api 'repos/F3-Nation/f3-nation/deployments?environment=github-pages&per_page=30' --jq '.[] | [.id, .ref, .sha] | @tsv' |
+    while IFS=$'\t' read -r id ref sha; do
+      at=$(gh api "repos/F3-Nation/f3-nation/deployments/$id/statuses" --jq '[.[] | select(.state == "success")][0].created_at // empty')
+      [ -n "$at" ] && printf '%s\t%s\t%s\n' "$at" "$ref" "$sha"
+    done | sort -r | head -6
+  git fetch --tags origin && git tag --points-at paste-the-sha-of-a-main-row 'homepage@*'
+  TAG=paste-the-tag-that-last-published-before-this-release
   gh workflow run deploy-homepage.yml --repo F3-Nation/f3-nation --ref main -f tag="$TAG"
   ```
 
