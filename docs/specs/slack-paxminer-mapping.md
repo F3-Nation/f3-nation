@@ -85,6 +85,9 @@ has a region picker.
   they need several calls each, the channel's events can end up split between
   the two AOs. The form shows the split, and submitting one of the mappings
   again settles it.
+- Canceling a call the bot stopped waiting for. The API can still finish it, so
+  it can replace a mapping submitted after it. The form shows which AO has the
+  events, and submitting the wanted mapping again settles it.
 
 ## 7. Critical-path test cases
 

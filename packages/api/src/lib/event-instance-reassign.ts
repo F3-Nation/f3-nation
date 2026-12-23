@@ -71,11 +71,31 @@ export async function reassignEventInstances(
       throw new ORPCError("BAD_REQUEST", { message: "The AO is not active" });
     }
 
-    await tx
-      .select({ id: schema.eventTypes.id })
+    const assertTypeUsable = async () =>
+      assertEventTypeUsable(
+        db,
+        input.eventTypeId,
+        await regionScopeOrgIds(db, input.aoId),
+      );
+    // Checked before locking, so a type from another region is refused without
+    // blocking that region's edits to it, and again once it can't change.
+    await assertTypeUsable();
+    const [eventType] = await tx
+      .select({ ownerId: schema.eventTypes.specificOrgId })
       .from(schema.eventTypes)
       .where(eq(schema.eventTypes.id, input.eventTypeId))
       .for("share");
+    // An AO that changes regions takes its event types along. Locking the
+    // type's owner keeps the type in the region while the source orgs are
+    // checked and the events are written.
+    if (eventType?.ownerId != null) {
+      await tx
+        .select({ id: schema.orgs.id })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, eventType.ownerId))
+        .for("share");
+    }
+    await assertTypeUsable();
 
     const listed = tx
       .select({ orgId: schema.eventInstances.orgId })
@@ -93,13 +113,6 @@ export async function reassignEventInstances(
       });
     }
     await assertCanEditSources(ctx, db, instances);
-    // Checked last, so it sees the region's AOs as they are once the wait for
-    // the events is over: an AO that left the region took its event types along.
-    await assertEventTypeUsable(
-      db,
-      input.eventTypeId,
-      await regionScopeOrgIds(db, input.aoId),
-    );
 
     await tx
       .update(schema.eventInstances)

@@ -480,6 +480,61 @@ describe("Event Instance reassign", () => {
       );
     });
 
+    it("keeps the AO that owns the event type in its region while waiting for the events", async () => {
+      const s = await setup();
+      const sibling = await createOrg("ao", s.region.id);
+      const siblingType = await createEventType({ specificOrgId: sibling.id });
+      await editorOf(s.region);
+
+      const outcome = await reassignDuring(
+        { ...s, newType: siblingType },
+        (tx) =>
+          tx
+            .select({ id: schema.eventInstances.id })
+            .from(schema.eventInstances)
+            .where(eq(schema.eventInstances.id, s.mapped.id))
+            .for("update"),
+        async (tx) => {
+          const movable = await tx
+            .select({ id: schema.orgs.id })
+            .from(schema.orgs)
+            .where(eq(schema.orgs.id, sibling.id))
+            .for("no key update", { skipLocked: true });
+          expect(movable).toEqual([]);
+        },
+      );
+
+      expect(outcome).toEqual({ reassignedCount: 2 });
+    });
+
+    it("refuses another region's event type without waiting for its lock", async () => {
+      const s = await setup();
+      const foreign = await createEventType({
+        specificOrgId: (await createRegion()).id,
+      });
+      await editorOf(s.region);
+
+      const outcome = await db.transaction(async (tx) => {
+        await tx
+          .select({ id: schema.eventTypes.id })
+          .from(schema.eventTypes)
+          .where(eq(schema.eventTypes.id, foreign.id))
+          .for("update");
+        return Promise.race([
+          client()
+            .reassign({
+              eventInstanceIds: [s.unmapped.id],
+              aoId: s.target.id,
+              eventTypeId: foreign.id,
+            })
+            .catch((error: unknown) => error),
+          new Promise((resolve) => setTimeout(resolve, 3_000, "still waiting")),
+        ]);
+      });
+
+      expect(outcome).toMatchObject({ code: "BAD_REQUEST" });
+    });
+
     it("refuses an event that was moved to an org the caller can't edit", async () => {
       const s = await setup();
       const farAo = await createOrg("ao", (await createRegion()).id);
