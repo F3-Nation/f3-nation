@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 
-import { and, asc, eq, inArray, schema } from "@acme/db";
+import { and, asc, eq, inArray, schema, sql } from "@acme/db";
 
 import {
   checkHasRoleOnAllOrgs,
@@ -9,21 +9,27 @@ import {
 import type { Context } from "../shared";
 import { assertEventTypeUsable, regionScopeOrgIds } from "./backblast";
 
-async function assertCanEditSources(
+/**
+ * How long each lock wait may take. A longer one fails the call, so a busy
+ * event doesn't keep the AO and the event type locked.
+ */
+const REASSIGN_LOCK_TIMEOUT = "5s";
+
+async function assertCanEditAll(
   ctx: Context,
   db: Context["db"],
-  instances: { orgId: number }[],
+  orgIds: number[],
 ): Promise<void> {
-  const canEditSources = await checkHasRoleOnAllOrgs({
-    orgIds: instances.map(({ orgId }) => orgId),
+  const canEditAll = await checkHasRoleOnAllOrgs({
+    orgIds,
     session: ctx.session,
     db,
     roleName: "editor",
   });
-  if (!canEditSources) {
+  if (!canEditAll) {
     throw new ORPCError("UNAUTHORIZED", {
       message:
-        "You are not authorized to update every one of these event instances",
+        "You are not authorized to move every one of these event instances to this AO",
     });
   }
 }
@@ -40,6 +46,9 @@ export async function reassignEventInstances(
 
   return ctx.db.transaction(async (tx) => {
     const db = tx as unknown as Context["db"];
+    await tx.execute(
+      sql.raw(`SET LOCAL lock_timeout = '${REASSIGN_LOCK_TIMEOUT}'`),
+    );
 
     // Deactivating an AO locks it before its events. Taking the locks in the
     // same order keeps the two from deadlocking. Holding them keeps the AO
@@ -112,14 +121,24 @@ export async function reassignEventInstances(
       .$dynamic();
     // Checked before locking, so a caller who can't edit these events never
     // blocks writes to them, and again after, in case one moved meanwhile.
-    await assertCanEditSources(ctx, db, await listed);
+    await assertCanEditAll(
+      ctx,
+      db,
+      (await listed).map(({ orgId }) => orgId),
+    );
     const instances = await listed.for("no key update");
     if (instances.length !== ids.length) {
       throw new ORPCError("NOT_FOUND", {
         message: `${ids.length - instances.length} of the event instances were not found`,
       });
     }
-    await assertCanEditSources(ctx, db, instances);
+    // The AO is checked again with them, in one query: regions can move between
+    // two queries, so separate checks could pass for a caller who never had
+    // access to both at once.
+    await assertCanEditAll(ctx, db, [
+      input.aoId,
+      ...instances.map(({ orgId }) => orgId),
+    ]);
 
     await tx
       .update(schema.eventInstances)

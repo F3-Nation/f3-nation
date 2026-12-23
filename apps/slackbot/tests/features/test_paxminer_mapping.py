@@ -147,6 +147,7 @@ def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
     assert "1000 of 1500 events were reassigned" in message
     assert "couldn't confirm" in message
     assert "submit the same mapping again" in message
+    assert "nobody has mapped this channel again since" in message
     assert "upstream detail" not in message
     logged = bot.logger.error.call_args
     assert logged.args == ("slack.paxminer_mapping.reassign_outcome_unknown",)

@@ -69,7 +69,7 @@ describe("Event Instance reassign", () => {
   });
 
   const createOrg = async (
-    orgType: "ao" | "region",
+    orgType: "ao" | "region" | "area",
     parentId: number,
     isActive = true,
   ) => {
@@ -630,6 +630,85 @@ describe("Event Instance reassign", () => {
 
       expect(outcome).toMatchObject({ code: "BAD_REQUEST" });
     });
+
+    it("refuses when the caller never edits the events and the AO at the same time", async () => {
+      const nation = await getOrCreateF3NationOrg();
+      const callersArea = await createOrg("area", nation.id);
+      const otherArea = await createOrg("area", nation.id);
+      const s = await setup();
+      const targetRegion = await createOrg("region", callersArea.id);
+      const target = await createOrg("ao", targetRegion.id);
+      await db
+        .update(schema.orgs)
+        .set({ parentId: otherArea.id })
+        .where(eq(schema.orgs.id, s.region.id));
+      const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];
+      await editorOf(callersArea);
+
+      // The AO leaves the caller's area as the events enter it, after the AO
+      // was checked and before the events are.
+      const outcome = await reassignDuring(
+        { ...s, target, newType: s.oldTypeA },
+        async (tx) => {
+          await tx
+            .select({ id: schema.eventTypes.id })
+            .from(schema.eventTypes)
+            .where(eq(schema.eventTypes.id, s.oldTypeA.id))
+            .for("update");
+          await tx
+            .update(schema.orgs)
+            .set({ parentId: otherArea.id })
+            .where(eq(schema.orgs.id, targetRegion.id));
+          await tx
+            .update(schema.orgs)
+            .set({ parentId: callersArea.id })
+            .where(eq(schema.orgs.id, s.region.id));
+        },
+      );
+
+      expect(outcome).toMatchObject({ code: "UNAUTHORIZED" });
+      expect([await stored(s.unmapped.id), await stored(s.mapped.id)]).toEqual(
+        before,
+      );
+    });
+
+    it("gives up on a busy event and frees the event type", async () => {
+      const s = await setup();
+      const before = [await stored(s.unmapped.id), await stored(s.mapped.id)];
+      await editorOf(s.region);
+
+      const outcome = await db.transaction(async (tx) => {
+        await tx
+          .select({ id: schema.eventInstances.id })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, s.mapped.id))
+          .for("update");
+        const settled = await Promise.race([
+          client()
+            .reassign({
+              eventInstanceIds: [s.unmapped.id, s.mapped.id],
+              aoId: s.target.id,
+              eventTypeId: s.newType.id,
+            })
+            .catch((error: unknown) => error),
+          new Promise((resolve) =>
+            setTimeout(resolve, 10_000, "still waiting"),
+          ),
+        ]);
+        const free = await tx
+          .select({ id: schema.eventTypes.id })
+          .from(schema.eventTypes)
+          .where(eq(schema.eventTypes.id, s.newType.id))
+          .for("update", { skipLocked: true });
+        expect(free).toHaveLength(1);
+        return settled;
+      });
+
+      expect(outcome).toBeInstanceOf(Error);
+      expect([await stored(s.unmapped.id), await stored(s.mapped.id)]).toEqual(
+        before,
+      );
+    }, 20_000);
 
     it("refuses an event that was moved to an org the caller can't edit", async () => {
       const s = await setup();

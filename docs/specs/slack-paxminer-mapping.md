@@ -56,14 +56,19 @@ reads it: the API takes event instance ids and knows nothing about the channel.
   the API's reason, and that submitting the mapping again finishes it.
 - **AC-8 — Slack, unknown outcome:** GIVEN the API doesn't answer or answers
   with a server error, THEN the admin is told the result couldn't be confirmed
-  and that submitting the mapping again is safe.
+  and that submitting the mapping again is safe if nobody has mapped the
+  channel again since.
 - **AC-9 — Slack, form:** GIVEN the form, WHEN it lists event types, THEN it
   offers only active ones.
+- **AC-10 — Busy event:** GIVEN another change is holding one of the event
+  instances, WHEN a call has waited for it longer than the endpoint's lock
+  timeout, THEN the call fails and none of its event instances changes.
 
 ## 5. Roles & authorization (RBAC)
 
 The endpoint is an `editorProcedure`, checked against each event instance's
-stored org and the target AO. The Slack app calls as itself with its API key.
+stored org and the target AO. The caller must be able to edit all of them at
+the same moment. The Slack app calls as itself with its API key.
 The bot shows the form from its region settings menu, which it offers only to
 region admins. An admin may map to an AO in another region, because the form
 has a region picker.
