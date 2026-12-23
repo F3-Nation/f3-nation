@@ -698,6 +698,8 @@
     animation-duration: 0.01ms !important;
     animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Off, not merely short: a scene that sets a size and measures it at once
+       (the closing card fitting his name) would read the size before it */
+    transition: none !important;
   }
 }
