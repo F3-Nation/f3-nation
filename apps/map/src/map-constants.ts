@@ -3,7 +3,7 @@ import type { feedbackSchema } from "@acme/shared/app/constants";
 
 export const DEFAULT_ZOOM = 2.9;
 export const CLOSE_ZOOM = 13;
-export const COUNTRY_ZOOM = 5; // below 5 it is red
+export const COUNTRY_ZOOM = 5;
 export const SELECTED_ITEM_DEBOUNCE_TIME_MS = 100;
 export const MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS = 3;
 export type FeedbackSchema = z.infer<typeof feedbackSchema>;
