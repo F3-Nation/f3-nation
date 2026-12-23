@@ -1188,6 +1188,101 @@ export const eventInstanceRouter = {
       return result;
     }),
 
+  setClosure: editorProcedure
+    .input(
+      z.object({
+        id: dbIdSchema.describe("The workout to close or reopen"),
+        expectedOrgId: dbIdSchema.describe(
+          "The host organization when the workout was selected",
+        ),
+        regionId: dbIdSchema.describe(
+          "The region in which the action was requested",
+        ),
+        closed: z
+          .boolean()
+          .describe(
+            "Close the workout when true; clear its exception when false",
+          ),
+        reason: z
+          .string()
+          .max(3000)
+          .nullish()
+          .describe("Optional closing reason; ignored on reopen"),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/closure",
+      tags: ["event-instance"],
+      summary: "Close or reopen a workout without changing its schedule",
+      description:
+        "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
+    })
+    .output(z.object({ id: dbIdSchema.describe("The updated workout") }))
+    .handler(async ({ context: ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        const event = schema.eventInstances;
+        const org = schema.orgs;
+        // AO moves lock the host before upcoming workouts. Lock only the host
+        // in this join, then recheck ownership on the locked workout.
+        const [host] = await tx
+          .select({ id: org.id, orgType: org.orgType, parentId: org.parentId })
+          .from(org)
+          .innerJoin(event, eq(event.orgId, org.id))
+          .where(eq(event.id, input.id))
+          .for("share", { of: org });
+        if (!host)
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        const [current] = await tx
+          .select({
+            orgId: event.orgId,
+            active: event.isActive,
+          })
+          .from(event)
+          .where(eq(event.id, input.id))
+          .for("no key update");
+        if (!current)
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        const access = await checkHasRoleOnOrg({
+          orgId: current.orgId,
+          session: ctx.session,
+          db: tx,
+          roleName: "editor",
+        });
+        if (!access.success)
+          throw new ORPCError("UNAUTHORIZED", {
+            message: "You cannot edit this workout.",
+          });
+        const regionId =
+          host.orgType === "region"
+            ? current.orgId
+            : host.orgType === "ao"
+              ? host.parentId
+              : null;
+        if (
+          !current.active ||
+          current.orgId !== host.id ||
+          current.orgId !== input.expectedOrgId ||
+          regionId !== input.regionId
+        )
+          throw new ORPCError("CONFLICT", {
+            message: "Workout changed. Reload before saving.",
+          });
+
+        await tx
+          .update(event)
+          .set({
+            seriesException: input.closed ? "closed" : null,
+            meta: input.closed
+              ? sql`(case when jsonb_typeof(${event.meta}) = 'object' then ${event.meta} else '{}'::jsonb end)
+                  || jsonb_build_object('series_exception_reason', ${input.reason ?? null}::text)`
+              : undefined,
+          })
+          .where(eq(event.id, input.id));
+        return { id: input.id };
+      }),
+    ),
+
   saveBackblast: editorProcedure
     .input(
       z.object({
