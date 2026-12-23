@@ -3,6 +3,7 @@ import React from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { appVersion } from "@/lib/app-version";
 import HomePage from "./page";
 
 vi.mock("next/image", () => ({
@@ -38,5 +39,10 @@ describe("HomePage", () => {
     vi.stubEnv("NODE_ENV", "development");
     vi.resetModules();
     await expect(import("./page")).resolves.toHaveProperty("default");
+  });
+
+  it("displays the release version in an inconspicuous footer", () => {
+    render(<HomePage />);
+    expect(screen.getByRole("contentinfo").textContent).toBe(`v${appVersion}`);
   });
 });

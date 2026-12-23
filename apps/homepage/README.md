@@ -36,6 +36,7 @@ apps/homepage/
 │   └── f3_logo.png
 └── src/
     ├── lib/
+    │   ├── app-version.ts        # Release version read from package.json
     │   └── site-url.ts           # Site origin read from public/CNAME
     └── app/
         ├── layout.tsx            # Root layout (Inter font, CSS vars)
