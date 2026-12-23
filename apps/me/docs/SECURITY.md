@@ -158,7 +158,7 @@ Public routes:
 - every route under `/api/auth/`
 - static assets and framework internals
 
-Protected routes require a valid token path. Missing or stale tokens lead to either a refresh in the proxy or a redirect back to the login page.
+Protected routes require a valid token path. A missing or stale token leads to a refresh in the proxy. If there is no refresh token or the refresh fails, a page load redirects to the login page and an API request gets a 401.
 
 ## Known Risks & Watch Points
 

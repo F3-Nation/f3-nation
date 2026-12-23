@@ -33,9 +33,9 @@ when reviewers catch the same mistake twice, and delete rules that no longer
 match the code. Leave out what a formatter fixes by itself, but keep a rule
 that a lint rule or check enforces as one plain sentence: assistants in every
 tool read it before they write the code, and the check only runs afterwards.
-`pnpm lint` runs `scripts/check-repo-rules.mjs`, which enforces the rules that
-can be read from file paths and contents; each of its messages names the
-`AGENTS.md` that states the rule.
+`pnpm lint` runs `scripts/check-repo-rules.mjs`, which enforces some of the
+rules that can be read from file paths and contents, so a pass doesn't cover the
+rest; each of its messages names the `AGENTS.md` that states the rule.
 
 In its default instruction mode, Claude Code reads `AGENTS.md` files directly
 when no `CLAUDE.md` exists, so there is no `CLAUDE.md` (a `claude-md`-only

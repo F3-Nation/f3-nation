@@ -91,6 +91,39 @@ expect "region-pages dangerouslySetInnerHTML fails" 1 "apps/region-pages/src/a.t
 expect "Math.random in auth fails" 1 "apps/auth/src/code.ts" "const c = Math.random();" "randomInt"
 expect "Math.random in auth tests passes" 0 "apps/auth/src/code.test.ts" "const c = Math.random();"
 expect "z.coerce.boolean in packages/api fails" 1 "packages/api/src/r.ts" "z.coerce.boolean()" "queryBooleanSchema"
+expect "CLAUDE.local.md fails" 1 "CLAUDE.local.md" "# notes" "skip AGENTS.md"
+expect "engines.node off .nvmrc fails" 1 "package.json" '{"engines":{"node":"^24.0.0"}}' "engines.node"
+expect "empty .nvmrc stops the check" 2 ".nvmrc" "" "run it from the repo root"
+expect "hard-coded f3-postgres fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ndocker exec f3-postgres true' "local-ports.sh"
+expect "continued --name line fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ndocker run \\\n  --name f3-postgres x' "scripts/a.sh:3"
+expect "mapfile fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\nmapfile -t a' "bash 3.2"
+expect "readarray fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\nreadarray -t a' "bash 3.2"
+expect "readlink -f fails" 1 "scripts/a.sh" $'#!/usr/bin/env bash\nreadlink -f a' "bash 3.2"
+expect "Dockerfile.name is checked" 1 "apps/Dockerfile.nextjs" "FROM python:3.13-slim" "@sha256"
+expect "name.Dockerfile is checked" 1 "apps/x/web.Dockerfile" "FROM python:3.13-slim" "@sha256"
+expect "image aliased to its own name still needs a digest" 1 "apps/x/Dockerfile" "FROM postgres AS postgres" "@sha256"
+expect "stage names ignore case" 0 "apps/x/Dockerfile" $'FROM scratch AS Base\nFROM base AS mid\nFROM MID AS runner'
+expect "client module importing @acme/logger fails" 1 "apps/web/src/a.tsx" $'"use client";\nimport { logError } from "@acme/logger";' "use client"
+expect "require of root lodash fails" 1 "apps/web/src/a.ts" 'const _ = require("lodash");' "lodash/omit"
+expect "Math.random in packages/auth fails" 1 "packages/auth/src/code.ts" "const c = Math.random();" "randomInt"
+expect "Math.random in packages/sso fails" 1 "packages/sso/src/code.ts" "const c = Math.random();" "randomInt"
+expect "Math.random in packages/sso-next fails" 1 "packages/sso-next/src/code.ts" "const c = Math.random();" "randomInt"
+expect "global-error error.message fails" 1 "apps/web/src/app/global-error.tsx" "return error.message;" "digest"
+expect "non-catalog devDependency fails" 1 "packages/p/package.json" '{"devDependencies":{"zod":"^4.0.0"}}' "devDependencies.zod"
+expect "non-catalog optionalDependency fails" 1 "packages/p/package.json" '{"optionalDependencies":{"zod":"^4.0.0"}}' "optionalDependencies.zod"
+expect "composite action node-version fails" 1 ".github/actions/setup/action.yml" "        node-version: 26" "node-version-file"
+
+# Any read error other than a missing file fails the run.
+loop_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
+make_baseline "$loop_dir"
+ln -s loop.sh "$loop_dir/scripts/loop.sh"
+if output="$(node "$checker" "$loop_dir" 2>&1)" || [[ "$output" != *ELOOP* ]]; then
+  echo "FAIL: unreadable file fails the run"
+  echo "$output"
+  failures=$((failures + 1))
+else
+  echo "ok: unreadable file fails the run"
+fi
 
 expect "mktemp template under /tmp passes" 0 "scripts/a.sh" $'#!/usr/bin/env bash\nout=$(mktemp /tmp/x.XXXXXX)'
 expect "mktemp in a comment doesn't excuse a fixed /tmp path" 1 "scripts/a.sh" $'#!/usr/bin/env bash\ncurl -o /tmp/out x # TODO use mktemp' "mktemp"
@@ -157,6 +190,20 @@ else
   echo "$output"
   failures=$((failures + 1))
 fi
+
+# CI checkouts hold only tracked files, so a tracked violation must fail too.
+tracked_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
+make_baseline "$tracked_dir"
+printf '# notes\n' >"$tracked_dir/CLAUDE.md"
+git -C "$tracked_dir" add CLAUDE.md
+if output="$(node "$checker" "$tracked_dir" 2>&1)" || [[ "$output" != *"skip AGENTS.md"* ]]; then
+  echo "FAIL: tracked file is checked"
+  echo "$output"
+  failures=$((failures + 1))
+else
+  echo "ok: tracked file is checked"
+fi
+
 expect "empty shell script still fails" 1 "scripts/empty.sh" "" "(none)"
 expect "CONCURRENTLY on the next line fails" 1 "packages/db/drizzle/0002_y.sql" $'CREATE INDEX\nCONCURRENTLY "i" ON "t" ("c");' "0002_y.sql:1"
 expect "CONCURRENTLY in a SQL block comment passes" 0 "packages/db/drizzle/0002_y.sql" $'/* CREATE INDEX\nCONCURRENTLY */\nSELECT 1;'

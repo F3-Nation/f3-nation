@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fails when a file breaks one of the AGENTS.md rules that can be checked from
+// Fails when a file breaks one of the AGENTS.md rules below, each checked from
 // file paths and contents alone. Every rule here is also stated in the
 // AGENTS.md file each message names: agents read that sentence before they
 // write the code, and this check catches what gets past them, whichever
@@ -142,13 +142,13 @@ function stripSqlComments(sql) {
 }
 
 // The file's text with comments blanked, so line numbers still match: every
-// comment in SQL and JS/TS, comment-only lines (`#`, `//` or `--`) elsewhere.
+// comment in SQL and JS/TS, comment-only `#` lines elsewhere.
 function codeText(path) {
   const text = read(path);
   if (text === null) return null;
   if (path.endsWith(".sql")) return stripSqlComments(text);
   if (isJsPath(path)) return stripJsComments(path, text);
-  return text.replace(/^[^\S\n]*(#|\/\/|--).*$/gm, "");
+  return text.replace(/^[^\S\n]*#.*$/gm, "");
 }
 
 // Yields [lineNumber, line] for each line whose code matches `pattern`.
@@ -281,6 +281,13 @@ checkGrep(
 // ── Docker and runtime pins ─────────────────────────────────────────────────
 
 const nvmrc = (read(".nvmrc") ?? "").trim();
+const rootPackage = read("package.json");
+if (!nvmrc || rootPackage === null) {
+  console.error(
+    "check-repo-rules: .nvmrc or package.json is missing or empty; run it from the repo root",
+  );
+  process.exit(2);
+}
 
 for (const f of files.filter(isDockerfile)) {
   const stages = new Set();
@@ -295,8 +302,12 @@ for (const f of files.filter(isDockerfile)) {
     }
     const image = tokens.find((t) => !t.startsWith("--"));
     const as = tokens.findIndex((t) => t.toUpperCase() === "AS");
-    if (as !== -1 && tokens[as + 1]) stages.add(tokens[as + 1]);
-    if (!image || image === "scratch" || stages.has(image)) continue;
+    // Looked up before this line's own stage name is added: in
+    // `FROM postgres AS postgres` the image is not an earlier stage. Docker
+    // ignores case in stage names.
+    const isStage = image && stages.has(image.toLowerCase());
+    if (as !== -1 && tokens[as + 1]) stages.add(tokens[as + 1].toLowerCase());
+    if (!image || image === "scratch" || isStage) continue;
     if (!/@sha256:[0-9a-f]{64}$/.test(image)) {
       fail(
         `${f}:${n}`,
@@ -308,7 +319,7 @@ for (const f of files.filter(isDockerfile)) {
     // short tag like `node:24-alpine` is compared as `24`.
     const node = /^node(?::([^@]*))?(?:@|$)/.exec(image);
     const version = node ? (node[1] ?? "").split("-")[0] : null;
-    if (node && nvmrc && version !== nvmrc) {
+    if (node && version !== nvmrc) {
       fail(
         `${f}:${n}`,
         `node image tag ${version || "(none)"} differs from .nvmrc ${nvmrc}; a Node bump updates every pin together`,
@@ -325,16 +336,13 @@ for (const f of files.filter(isDockerfile)) {
   }
 }
 
-const rootPackage = read("package.json");
-if (rootPackage !== null && nvmrc) {
-  const engine = JSON.parse(rootPackage).engines?.node ?? "";
-  if (engine.replace(/^[\^~>=]+/, "") !== nvmrc) {
-    fail(
-      "package.json",
-      `engines.node ${engine} differs from .nvmrc ${nvmrc}; a Node bump updates every pin together`,
-      "AGENTS.md",
-    );
-  }
+const engine = JSON.parse(rootPackage).engines?.node ?? "";
+if (engine.replace(/^[\^~>=]+/, "") !== nvmrc) {
+  fail(
+    "package.json",
+    `engines.node ${engine} differs from .nvmrc ${nvmrc}; a Node bump updates every pin together`,
+    "AGENTS.md",
+  );
 }
 
 // ── Dependencies ────────────────────────────────────────────────────────────
