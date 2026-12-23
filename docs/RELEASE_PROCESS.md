@@ -111,6 +111,13 @@ release's image and config together, unless a later release added a
 resource: that plan deletes it, so the deploy stops before applying. The stack declares the runtime account
 and its secret grants, so the same apply creates them.
 
+Before the production approval, such an app's `plan-prod` job plans its
+production stack and lists the changes in the run summary. Read that list
+before approving: the production deploy applies only a plan with the same
+changes. If its plan differs, it stops before applying anything and lists the
+difference; re-run `plan-prod`, read its new list, and approve production
+again.
+
 A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
@@ -196,6 +203,10 @@ What this does not guarantee:
 - **Newest wins.** Serialization stops overlap, not regressions: an older tag
   dispatched after a newer one still deploys last. Re-dispatch the newer tag
   to fix it.
+- **A current `plan-prod` list.** For an app with stacks, each run's
+  `plan-prod` plans before any production deploy queued ahead of it applies,
+  so a second run's production deploy usually stops with a plan that differs.
+  Re-run that run's `plan-prod` and approve again.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
   run shows as cancelled. A production job waiting for approval may hold its

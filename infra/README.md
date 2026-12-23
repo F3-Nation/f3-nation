@@ -102,9 +102,9 @@ revision can't start, the apply fails and the previous revision keeps
 serving.
 
 The plan-prod plan takes no state lock and sets a placeholder image, since
-the release's image reaches production's registry only after approval. A
-change list names each change's action and address, not the image, so the
-placeholder lists the service's `update` as a new image does. The production
+the release's image reaches production's registry only after approval. Its
+tag is one no service runs, not even a stack's first-apply placeholder, so the
+plan always lists the service's `update`, as the release's own image does. The production
 deploy applies only a plan whose change list equals the published one, and
 otherwise stops before applying anything and lists the difference. The one
 exception is a published service `update` its plan lacks, as when a retry

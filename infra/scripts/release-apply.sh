@@ -10,8 +10,9 @@
 # account before its approval, so the approver reads what will change. That
 # plan takes no state lock, which the plan account can't write, and sets a
 # placeholder image: the release's image reaches the Production registry only
-# after approval. The change list names each change's action and address, not
-# the image, so a new image and the placeholder both list the service's update.
+# after approval. The placeholder's tag is one no service runs, not even a
+# stack's first-apply placeholder, so the plan always lists the service's
+# update, as the release's own image does.
 #
 # --published <file> applies only when the plan's change list equals the one
 # in <file>, as --plan-only wrote it before approval. Any difference stops the
@@ -98,9 +99,9 @@ if ! tofu -chdir="${dir}" init -no-color -input=false -lockfile=readonly >/dev/n
 fi
 
 if [[ -n "${plan_only}" ]]; then
-  # Any image will do; this is the one the module's var description names.
+  # The plan is never applied, so the image needn't exist.
   tofu -chdir="${dir}" plan -lock=false -input=false -json -var "release=${release}" \
-    -var "placeholder_image=us-docker.pkg.dev/cloudrun/container/hello" -out=tfplan >"${log}" 2>&1 || fail plan
+    -var "placeholder_image=us-docker.pkg.dev/cloudrun/container/hello:release-apply-plan-only" -out=tfplan >"${log}" 2>&1 || fail plan
 else
   tofu -chdir="${dir}" plan -input=false -lock-timeout=5m -json -var "release=${release}" -out=tfplan >"${log}" 2>&1 || fail plan
 fi

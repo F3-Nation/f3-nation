@@ -170,7 +170,7 @@ assert_contains "plan-only lists the changes in the summary" "update module.app.
 assert_contains "plan-only says nothing was applied" "Not applied:" "$summary"
 logged="$(cat "$tmp_dir/bin/calls.log")"
 assert_contains "plan-only takes no state lock" "plan -lock=false -input=false" "$logged"
-assert_contains "plan-only plans with a placeholder image" "-var placeholder_image=" "$logged"
+assert_contains "plan-only plans with an image no service runs" "-var placeholder_image=us-docker.pkg.dev/cloudrun/container/hello:release-apply-plan-only" "$logged"
 assert_contains "plan-only plans with the release tag" "-var release=me@1.2.3" "$logged"
 
 run none '{}'
