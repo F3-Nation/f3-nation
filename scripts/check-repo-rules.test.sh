@@ -174,6 +174,9 @@ expect "multi-line JSX comment passes" 0 "apps/region-pages/src/a.tsx" $'<div>\n
 expect "code after a multi-line comment closes fails" 1 "apps/auth/src/code.ts" $'/* a\nb */ const c = Math.random();' "code.ts:2"
 expect "code on the line after a block comment fails" 1 "apps/auth/src/code.ts" $'/* a\nb */\nconst c = Math.random();' "code.ts:3"
 expect "code after a star line closes a comment fails" 1 "apps/auth/src/code.ts" $'const a = 1; /* a\n * b */ const c = Math.random();' "code.ts:2"
+expect "comment marker in a template literal hides nothing" 1 "packages/api/src/r.ts" $'const text = `\n/*\n`;\nconst flag = z.coerce.boolean();' "r.ts:4"
+expect "escaped backtick doesn't end a template literal" 1 "packages/api/src/r.ts" $'const text = `a \\` b\n/*\n`;\nconst flag = z.coerce.boolean();' "r.ts:4"
+expect "comment after a template literal passes" 0 "packages/api/src/r.ts" $'const text = `\na\n`;\n/*\nz.coerce.boolean()\n*/'
 expect "glob in a string hides nothing" 1 "apps/auth/src/code.ts" $'const g = "src/**/*.ts";\nconst c = Math.random();' "code.ts:2"
 expect "short node tag fails" 1 "apps/x/Dockerfile" "FROM node:24-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24 differs"
 expect "untagged node image fails" 1 "apps/x/Dockerfile" "FROM node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag (none) differs"

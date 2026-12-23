@@ -54,20 +54,28 @@ function read(path) {
 // comment that opens at the start of a line or JSX expression, up to its
 // closing marker. A block comment that opens after code is not recognized,
 // because a glob in a string looks the same. Text inside string literals is
-// still checked.
+// still checked, and a template literal's lines are never read as comments.
+// Template literals are tracked by counting backticks, not by parsing.
 function blankComments(lines, isJs) {
   if (!isJs) {
     return lines.map((line) => (/^\s*(#|\/\/|--)/.test(line) ? "" : line));
   }
   let inBlock = false;
+  let inTemplate = false;
+  const code = (text) => {
+    const backticks = text.replace(/\\./g, "").split("`").length - 1;
+    if (backticks % 2 === 1) inTemplate = !inTemplate;
+    return text;
+  };
   return lines.map((line) => {
+    if (inTemplate) return code(line);
     let rest = line;
     for (;;) {
       if (!inBlock) {
         if (/^\s*(\/\/|\*(?!.*\*\/|\/))/.test(rest)) return "";
         // A `*` line that closes a comment opened after code: skip to its end.
         const open = /^\s*(?:\{?\s*\/\*|(?=\*))/.exec(rest);
-        if (!open) return rest;
+        if (!open) return code(rest);
         rest = rest.slice(open[0].length);
         inBlock = true;
       }
