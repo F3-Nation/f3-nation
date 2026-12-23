@@ -55,6 +55,9 @@ module "app" {
   image_tag              = trimprefix(var.release, "me@")
   placeholder_image      = var.placeholder_image
 
+  # The counters infra/monitoring's production alert policies read.
+  alert_metrics = true
+
   services = local.services
   project_iam_bindings = {
     "roles/owner"                         = ["user:patrick@pstaylor.net", "user:tackle@f3nation.com", local.tofu_apply]

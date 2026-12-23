@@ -105,6 +105,7 @@ jobs:
             }
           - { key: github, dir: infra/github, released: false }
           - { key: cloudflare, dir: infra/cloudflare, released: false }
+          - { key: monitoring, dir: infra/monitoring, released: false }
     outputs:
       # One output per root: matrix jobs share outputs, so each writes its own key.
       bootstrap: ${{ steps.plan.outputs.bootstrap }}
@@ -114,6 +115,7 @@ jobs:
       api_production: ${{ steps.plan.outputs.api_production }}
       github: ${{ steps.plan.outputs.github }}
       cloudflare: ${{ steps.plan.outputs.cloudflare }}
+      monitoring: ${{ steps.plan.outputs.monitoring }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,7 +194,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           # Every root in the drift job's matrix, so one that died before
           # reporting a result still shows in the issue.
-          ROOTS: '["bootstrap", "me_staging", "me_production", "api_staging", "api_production", "github", "cloudflare"]'
+          ROOTS: '["bootstrap", "me_staging", "me_production", "api_staging", "api_production", "github", "cloudflare", "monitoring"]'
           RESULTS: ${{ toJSON(needs.drift.outputs) }}
           JOB_RESULT: ${{ needs.drift.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

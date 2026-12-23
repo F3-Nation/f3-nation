@@ -27,7 +27,16 @@ module "project" {
     [google_service_account.runtime.email, google_service_account.deploy.email],
     var.extra_service_accounts,
   )
-  secrets = keys(var.secrets)
+  secrets     = keys(var.secrets)
+  log_metrics = flatten(module.alert_metrics[*].names)
+}
+
+# The counters the production alert policies in infra/monitoring read.
+module "alert_metrics" {
+  source = "../log-metrics"
+  count  = var.alert_metrics ? 1 : 0
+
+  project_id = var.project_id
 }
 
 resource "google_service_account" "runtime" {

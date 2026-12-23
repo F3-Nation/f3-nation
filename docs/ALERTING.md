@@ -227,35 +227,33 @@ fire when one application event is logged many times in a few minutes, which
 is the signal that something is looping. Both post to **`#prod-alerts`**, the
 same channel as the PostHog alerts.
 
-The policies live in **`f3data`**. That project is the metrics scope: it
-already monitors itself, and it is granted read access to the metrics of every
-other production app project. One scope means one Slack authorization and one
-set of policies. The projects are:
+The policies live in **`f3nation-monitoring`**, a project that holds nothing
+but alerting. Its metrics scope reads the metrics of every production
+project, so one Slack connection and one set of policies cover them all. The
+projects are:
 
-| Project               | What runs there                |
-| --------------------- | ------------------------------ |
-| `f3-slackbot`         | Slackbot service and jobs      |
-| `f3-api-app`          | API                            |
-| `f3-map-app`          | Map                            |
-| `f3-admin-portal`     | Admin                          |
-| `f3-authentication`   | Auth                           |
-| `f3-me-app`           | Me                             |
-| `f3-region-pages-app` | Region pages                   |
-| `f3data`              | Analytics jobs, and this scope |
+| Project               | What runs there           |
+| --------------------- | ------------------------- |
+| `f3-slackbot`         | Slackbot service and jobs |
+| `f3-api-app`          | API                       |
+| `f3-map-app`          | Map                       |
+| `f3-admin-portal`     | Admin                     |
+| `f3-authentication`   | Auth                      |
+| `f3-me-app`           | Me                        |
+| `f3-region-pages-app` | Region pages              |
+| `f3data`              | Analytics jobs            |
 
-Staging, preview, and sandbox projects are not members. The setup script
-refuses a project id that contains `staging`, `preview`, `nonprod`, or
-`sandbox`, and it refuses `f3-nation-dev`. Adding the seven production
-projects to the `f3data` metrics scope lets every Monitoring Viewer on
-`f3data` read those projects' metrics, including log-metric event labels.
-Check who holds monitoring roles on `f3data` before running the script.
+Staging, preview, and sandbox projects are not members. Adding a project to
+the scope lets everyone with `roles/viewer` on `f3nation-monitoring` (the
+`gcp.managers.monitoring@f3nation.com` group and the `tofu-plan` account)
+read that project's metrics, including log-metric event labels.
 
 ### Metrics
 
 Each production project has three counters. They count log lines; they are
 not log-match alerts. A log-match alert only sees logs that originate in its
 own project, and a Slack notification channel belongs to one project, so a
-log-match alert in `f3data` would miss every other app.
+log-match alert in `f3nation-monitoring` would see none of the apps.
 
 | Metric                            | Counts                                                                            |
 | --------------------------------- | --------------------------------------------------------------------------------- |
@@ -277,12 +275,23 @@ All three counters skip a Cloud Run job whose name ends in `-nonprod`.
 `f3data` also runs `analytics-etl-nonprod`, and a nonprod failure must not
 page `#prod-alerts`.
 
-The definitions are `scripts/monitoring/metrics/*.json`.
+The definitions are
+[`infra/modules/log-metrics/metrics/*.json`](../infra/modules/log-metrics/metrics/).
+A production project whose OpenTofu stack sets `alert_metrics` declares them
+through that module, and its release applies them; see
+[`infra/README.md`](../infra/README.md#production-alerts). For every other
+production project,
+[`scripts/monitoring/setup-prod-alerts.sh`](../scripts/monitoring/setup-prod-alerts.sh)
+creates them from the same files. It refuses a project id that contains
+`staging`, `preview`, `nonprod`, or `sandbox`, and it refuses
+`f3-nation-dev`.
 
 ### Policies
 
-All three policies are in `f3data`. The numbers below are the ones in
-`scripts/monitoring/policies/`. Change them there, then re-run the script.
+All three policies are in `f3nation-monitoring`, declared in
+[`infra/modules/prod-alerts`](../infra/modules/prod-alerts/main.tf). Change
+them there; an owner applies [`infra/monitoring`](../infra/monitoring/) once
+the change merges.
 
 | Policy                                | Fires when                                                                                                           | Window     |
 | ------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ---------- |
@@ -320,35 +329,35 @@ those alerts cannot see the other projects.
 
 ### Run the script
 
-A GCP owner runs this from a machine that is already logged in to gcloud.
-It creates or updates the metrics, the metrics-scope membership, and the
-policies. Running it again updates the same objects.
+A GCP owner runs this from a machine that is already logged in to gcloud,
+after changing a counter or adding a production project not yet in OpenTofu.
+It creates or updates the counters in each project it lists. Running it again
+updates the same counters.
 
 ```bash
 scripts/monitoring/setup-prod-alerts.sh --dry-run
 scripts/monitoring/setup-prod-alerts.sh
 ```
 
-`--dry-run` prints each create or update and does not change Google Cloud. It
-still looks up the Slack channel, so the channel has to exist.
-
-The script does not create the Slack channel, print an access token, or send
-a test message.
+`--dry-run` prints each create or update and does not change Google Cloud.
 
 ### Slack, once
 
-The Slack channel type cannot be created from a script. A Slack workspace
-admin does this once:
+The Slack channel can only be connected in the console, since connecting it
+runs Slack's OAuth. A Slack workspace admin does this once:
 
-1. Open Cloud Monitoring for project `f3data`.
+1. Open Cloud Monitoring for project `f3nation-monitoring`.
 2. Go to Alerting → Edit notification channels → Slack.
 3. Approve the Google Cloud Monitoring Slack app and choose `#prod-alerts`.
-4. Run `scripts/monitoring/setup-prod-alerts.sh`.
+
+`infra/monitoring` then adopts the channel with an `import` block, so its
+settings are tracked like the rest. The Slack token stays out of OpenTofu
+state: the API returns it masked.
 
 Do not point a webhook notification channel at a Slack incoming webhook.
 Slack rejects the payload Cloud Monitoring sends.
 
-After the script succeeds, send a test notification from that channel's page
+To check the connection, send a test notification from that channel's page
 in the console and confirm it arrives in `#prod-alerts`.
 
 Cloud Monitoring charges for alert conditions. The current rates are on

@@ -1,6 +1,6 @@
 # Owns one GCP project's enabled APIs and its whole IAM policy, and checks
-# that the project holds no API, service account, secret or bucket the config
-# doesn't declare. A failed check warns in the plan without blocking an apply,
+# that the project holds no API, service account, secret, bucket or log-based
+# metric the config doesn't declare. A failed check warns in the plan without blocking an apply,
 # so a hand-made fix during an incident doesn't freeze deploys; the daily
 # drift run reports it until it is imported or deleted.
 
@@ -64,6 +64,14 @@ data "google_storage_buckets" "live" {
 
 }
 
+# Log-based metrics, read through gcloud (see scripts/log-metrics.sh). A
+# failed listing fails the plan with gcloud's own error.
+data "external" "log_metrics" {
+  count   = contains(local.live_services, "logging.googleapis.com") ? 1 : 0
+  program = ["bash", "${path.module}/scripts/log-metrics.sh"]
+  query   = { project = var.project_id }
+}
+
 # One check per kind, so the drift run can report each kind by name. Each
 # warns, naming the offenders, while the project holds something the config
 # doesn't declare.
@@ -103,6 +111,13 @@ check "untracked_buckets" {
   }
 }
 
+check "untracked_log_metrics" {
+  assert {
+    condition     = length(local.untracked_log_metrics) == 0
+    error_message = "Log-based metrics in ${var.project_id} not in var.log_metrics: ${join(", ", local.untracked_log_metrics)}. Import each into tofu or delete it."
+  }
+}
+
 locals {
   live_services      = compact(split(",", data.external.enabled_services.result.services))
   untracked_services = sort(tolist(setsubtract(local.live_services, var.services)))
@@ -120,5 +135,10 @@ locals {
   untracked_buckets = sort(tolist(setsubtract(
     flatten([for d in data.google_storage_buckets.live : [for b in d.buckets : b.name]]),
     var.buckets,
+  )))
+
+  untracked_log_metrics = sort(tolist(setsubtract(
+    flatten([for d in data.external.log_metrics : compact(split(",", d.result.metrics))]),
+    var.log_metrics,
   )))
 }

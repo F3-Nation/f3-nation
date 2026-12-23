@@ -12,13 +12,14 @@ lists, the plan warns about it and the daily drift run reports it.
 These GCP projects are managed here, each whole: its APIs, IAM, and the
 resources its stack declares. Any other project is not yet managed by tofu.
 
-| Project              | Stack                                                         |
-| -------------------- | ------------------------------------------------------------- |
-| `f3-github`          | [`bootstrap/`](bootstrap/)                                    |
-| `f3-me-app-staging`  | [`apps/me/infra/staging/`](../apps/me/infra/staging/)         |
-| `f3-me-app`          | [`apps/me/infra/production/`](../apps/me/infra/production/)   |
-| `f3-api-app-staging` | [`apps/api/infra/staging/`](../apps/api/infra/staging/)       |
-| `f3-api-app`         | [`apps/api/infra/production/`](../apps/api/infra/production/) |
+| Project               | Stack                                                         |
+| --------------------- | ------------------------------------------------------------- |
+| `f3-github`           | [`bootstrap/`](bootstrap/)                                    |
+| `f3-me-app-staging`   | [`apps/me/infra/staging/`](../apps/me/infra/staging/)         |
+| `f3-me-app`           | [`apps/me/infra/production/`](../apps/me/infra/production/)   |
+| `f3-api-app-staging`  | [`apps/api/infra/staging/`](../apps/api/infra/staging/)       |
+| `f3-api-app`          | [`apps/api/infra/production/`](../apps/api/infra/production/) |
+| `f3nation-monitoring` | [`monitoring/`](monitoring/)                                  |
 
 `bootstrap/` also adds its own members to the policy of `f3data`, which holds
 the shared Cloud SQL instances: `roles/cloudsql.client` for the runtime
@@ -35,10 +36,13 @@ of services that no stack manages, is not managed here.
 | [`modules/project/`](modules/project/)                         | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
 | [`modules/cloud-run-app/`](modules/cloud-run-app/)             | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
 | [`modules/github-environments/`](modules/github-environments/) | A repository's GitHub Actions environments, their deployment rules and plain variables, and the checks for live ones the config doesn't declare                                               | Used by `github/`                                                                      |
+| [`modules/log-metrics/`](modules/log-metrics/)                 | The log-based counters the production alerts read, in one project                                                                                                                             | Used by `modules/cloud-run-app` when a production stack sets `alert_metrics`           |
+| [`modules/prod-alerts/`](modules/prod-alerts/)                 | The production alerts: a metrics scope over every production project, the `#prod-alerts` Slack channel, and the alert policies                                                                | Used by `monitoring/`                                                                  |
 | [`modules/cloudflare-records/`](modules/cloudflare-records/)   | DNS records in one Cloudflare zone, with a precondition that stops a plan against any other zone                                                                                              | Used by `cloudflare/`                                                                  |
 | `apps/<app>/infra/staging/`, `apps/<app>/infra/production/`    | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
 | [`github/`](github/)                                           | This repository's GitHub Actions environments: reviewers, the branches and tags that may deploy, and their plain variables                                                                    | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
 | [`cloudflare/`](cloudflare/)                                   | The `f3nation.com` zone's DNS records for the apps                                                                                                                                            | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
+| [`monitoring/`](monitoring/)                                   | The `f3nation-monitoring` project and the production alerts in it                                                                                                                             | An owner, from their own machine (see [Production alerts](#production-alerts))         |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
 stack. The bucket keeps old versions of each state file, so a corrupted or
@@ -216,6 +220,25 @@ gh secret set GH_APP_PRIVATE_KEY --env tofu-plan --repo F3-Nation/f3-nation < "$
 gh secret set CLOUDFLARE_API_TOKEN --env tofu-plan --repo F3-Nation/f3-nation
 ```
 
+## Production alerts
+
+[`monitoring/`](monitoring/) owns the `f3nation-monitoring` project, whose
+alert policies page `#prod-alerts` in Slack about every production project
+(what they catch: [`docs/ALERTING.md`](../docs/ALERTING.md#google-cloud-monitoring)).
+An owner applies it from their own machine, since it decides what pages the
+on-call channel. The Slack channel is connected once in the console, because
+that runs Slack's OAuth, and then imported.
+
+The policies read three log-based counters in each production project. An
+app's production stack declares them by setting `alert_metrics` on
+`modules/cloud-run-app`, so its release applies them. A production project
+not yet in tofu gets them from
+[`scripts/monitoring/setup-prod-alerts.sh`](../scripts/monitoring/setup-prod-alerts.sh),
+which reads the same definitions. When a production stack starts setting
+`alert_metrics`, import the project's existing counters in its `imports.tf`
+and remove the project from the script's list in the same change; the
+script's test fails while a project is in both or neither.
+
 ## IAM is authoritative
 
 Stacks set whole IAM policies (`google_project_iam_policy`,
@@ -232,7 +255,8 @@ the service it belongs to.
 
 [`modules/project/`](modules/project/) warns in the plan, naming each
 offender, while a project has an enabled API, a service account, a Secret
-Manager secret or a Cloud Storage bucket that its stack doesn't declare. The
+Manager secret, a Cloud Storage bucket or a log-based metric that its stack
+doesn't declare. The
 warning doesn't block an apply. Import each one into the stack or delete it.
 Listing service accounts needs the IAM API, so every stack declares
 `iam.googleapis.com` in its services; while that API is neither enabled nor
