@@ -38,6 +38,10 @@ locals {
     # Enabling iam.googleapis.com enables this one too, as a dependency.
     "iamcredentials.googleapis.com",
   ]))
+
+  # People get access through this group, whose members are managed in
+  # Google Workspace.
+  managers = "group:gcp.managers.me@f3nation.com"
 }
 
 module "app" {
@@ -57,9 +61,11 @@ module "app" {
 
   services = local.services
   project_iam_bindings = {
-    "roles/owner"                         = ["user:patrick@pstaylor.net", "user:tackle@f3nation.com", local.tofu_apply]
+    "roles/owner"                         = [local.tofu_apply]
     "roles/viewer"                        = [local.tofu_plan]
     "roles/iam.securityReviewer"          = [local.tofu_plan]
+    "roles/editor"                        = [local.managers]
+    "roles/secretmanager.admin"           = [local.managers]
     "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
     "roles/run.serviceAgent"              = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
   }
