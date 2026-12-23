@@ -240,7 +240,10 @@ suggest trying again; a rate-limited one does, and isn't reported.
   that belong to a different cycle. If the list refresh fails, keep the
   previous rows with a warning only for the exact same query.
 - **AC-26** — Progress shows total active, qualifying, due and percent
-  qualifying overall and by region, AO, other org, location and workout.
+  qualifying overall and by region, AO, “Area & Above” (areas, territories,
+  sectors and nation), location and workout. The nationwide breakdown shows
+  every category. With an org selected, show only categories with active
+  records, even when none are due. If none are active, say so.
   Creation credits count through the stored review date, not a separate
   creation-date test. Round progress down to tenths so only complete
   groups reach 100%. A zero denominator yields no percentage.

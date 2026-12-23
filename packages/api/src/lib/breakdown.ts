@@ -41,6 +41,12 @@ interface BreakdownHistory {
   postsBeforeYear: number;
   /** Posts in the calendar year before this one. */
   previousYearPosts: number;
+  /**
+   * The start date he set on his own profile, when it is a real date. It
+   * outranks his first recorded post for which year of his this is: many men
+   * started before their region recorded attendance here.
+   */
+  startDate: string | null;
   /** His first post ever, up to the end of the year. */
   firstPostDate: string | null;
   firstPostOrgId: number | null;
@@ -273,9 +279,8 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
     previous = week;
   }
 
-  const firstPostYear = history.firstPostDate
-    ? Number(history.firstPostDate.slice(0, 4))
-    : null;
+  const started = history.startDate ?? history.firstPostDate;
+  const startYear = started ? Number(started.slice(0, 4)) : null;
   const led = qs + coQs;
 
   return {
@@ -300,8 +305,8 @@ export const buildBreakdown = (input: BreakdownInput): Breakdown => {
         history.firstPostOrgId === null
           ? null
           : (orgs.get(history.firstPostOrgId)?.name ?? null),
-      yearsIn: firstPostYear === null ? 0 : year - firstPostYear + 1,
-      isFirstYear: firstPostYear === year,
+      yearsIn: startYear === null ? 0 : Math.max(0, year - startYear + 1),
+      isFirstYear: startYear === year,
     },
     previousYear: { posts: history.previousYearPosts },
     months,

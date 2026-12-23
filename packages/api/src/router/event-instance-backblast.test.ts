@@ -328,6 +328,76 @@ describe("Event Instance backblast procedures", () => {
   });
 
   describe("saveBackblast", () => {
+    it("applies only form edits to the latest event and replaces actual attendance", async () => {
+      const s = await scheduledSetup();
+      const location = await createLocation(s.ao.id);
+      await addAttendance(s.event.id, s.pax.id, "q", false);
+      await editorOf(s.region);
+      const input = backblastInput(s, {
+        locationId: s.location.id,
+        meta: { Notes: "edited", admin: "stale", weather: null },
+        formMetaKeys: ["Notes", "exclude_from_pax_vault", "weather"],
+      });
+      await db
+        .update(schema.eventInstances)
+        .set({
+          startDate: "2026-12-08",
+          locationId: location.id,
+        })
+        .where(eq(schema.eventInstances.id, s.event.id));
+      afterAuthorization.run = async () => {
+        await db
+          .update(schema.eventInstances)
+          .set({
+            meta: {
+              admin: "latest",
+              weather: CAPTURED,
+              exclude_from_pax_vault: true,
+              downrange_posts: ["new"],
+            },
+          })
+          .where(eq(schema.eventInstances.id, s.event.id));
+      };
+
+      const result =
+        await createTestClient().eventInstance.saveBackblast(input);
+      const meta = {
+        Notes: "edited",
+        admin: "latest",
+        weather: CAPTURED,
+        gloom_misery_index: 16,
+        downrange_posts: ["new"],
+      };
+      expect(result.meta).toEqual(meta);
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        startDate: "2026-12-08",
+        locationId: location.id,
+        name: "Cold one",
+        meta,
+      });
+      expect(await attendanceOf(s.event.id)).toEqual([
+        { userId: s.q.id, attendanceType: "q", isPlanned: false },
+        { userId: s.coQ.id, attendanceType: "co_q", isPlanned: false },
+        { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
+      ]);
+    });
+
+    it("treats an empty form key list as no edits, even without stored metadata", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+      await createTestClient().eventInstance.saveBackblast(
+        backblastInput(s, {
+          formMetaKeys: [],
+          startDate: "2026-12-09",
+          locationId: null,
+        }),
+      );
+      const row = await eventInstanceRow(s.event.id);
+      expect(row.meta).toEqual({});
+      expect(row.startDate).toBe(s.event.startDate);
+      expect(row.locationId).toBe(s.location.id);
+    });
+
     it("saves the event, its event type and its attendance with each type", async () => {
       const s = await scheduledSetup();
       const newLocation = await createLocation(s.ao.id);
@@ -518,45 +588,50 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
-    it("creates an unscheduled event with the Q's sign-up, its event type and attendance", async () => {
-      const s = await scheduledSetup();
-      await editorOf(s.region);
+    it.each([{}, { formMetaKeys: [] }])(
+      "creates an unscheduled event with its location, metadata, event type and attendance (%j)",
+      async (options) => {
+        const s = await scheduledSetup();
+        await editorOf(s.region);
 
-      const { eventInstanceId } =
-        await createTestClient().eventInstance.saveBackblast(
-          backblastInput(s, {
-            eventInstanceId: undefined,
-            locationId: s.location.id,
-            eventTypeId: s.newType.id,
-          }),
+        const { eventInstanceId } =
+          await createTestClient().eventInstance.saveBackblast(
+            backblastInput(s, {
+              ...options,
+              eventInstanceId: undefined,
+              locationId: s.location.id,
+              eventTypeId: s.newType.id,
+            }),
+          );
+        createdEventInstanceIds.push(eventInstanceId);
+
+        expect(eventInstanceId).not.toBe(s.event.id);
+        expect(await eventInstanceRow(eventInstanceId)).toMatchObject({
+          name: "Cold one",
+          meta: { "Custom Field": "value" },
+          orgId: s.ao.id,
+          locationId: s.location.id,
+          startDate: "2026-12-02",
+          startTime: null,
+          isActive: true,
+          highlight: false,
+          isPrivate: false,
+          backblastTs: 1764670000.123456,
+        });
+        expect(await eventTypeIdsOf(eventInstanceId)).toEqual([s.newType.id]);
+        expect(await attendanceOf(eventInstanceId)).toEqual(
+          [
+            { userId: s.q.id, attendanceType: "q", isPlanned: false },
+            { userId: s.coQ.id, attendanceType: "co_q", isPlanned: false },
+            { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
+            { userId: s.q.id, attendanceType: "q", isPlanned: true },
+          ].sort(
+            (a, b) =>
+              Number(a.isPlanned) - Number(b.isPlanned) || a.userId - b.userId,
+          ),
         );
-      createdEventInstanceIds.push(eventInstanceId);
-
-      expect(eventInstanceId).not.toBe(s.event.id);
-      expect(await eventInstanceRow(eventInstanceId)).toMatchObject({
-        name: "Cold one",
-        orgId: s.ao.id,
-        locationId: s.location.id,
-        startDate: "2026-12-02",
-        startTime: null,
-        isActive: true,
-        highlight: false,
-        isPrivate: false,
-        backblastTs: 1764670000.123456,
-      });
-      expect(await eventTypeIdsOf(eventInstanceId)).toEqual([s.newType.id]);
-      expect(await attendanceOf(eventInstanceId)).toEqual(
-        [
-          { userId: s.q.id, attendanceType: "q", isPlanned: false },
-          { userId: s.coQ.id, attendanceType: "co_q", isPlanned: false },
-          { userId: s.pax.id, attendanceType: "pax", isPlanned: false },
-          { userId: s.q.id, attendanceType: "q", isPlanned: true },
-        ].sort(
-          (a, b) =>
-            Number(a.isPlanned) - Number(b.isPlanned) || a.userId - b.userId,
-        ),
-      );
-    });
+      },
+    );
 
     describe("refusals leave the event unchanged", () => {
       const expectUnchanged = async (

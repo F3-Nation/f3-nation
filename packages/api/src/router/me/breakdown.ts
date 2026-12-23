@@ -47,11 +47,10 @@ export const breakdownInputSchema = z.object({
     .int()
     .min(BREAKDOWN_FIRST_YEAR)
     .describe(
-      "The calendar year to tell, from 2011 up to the current year (UTC).",
+      `The calendar year to tell, from ${BREAKDOWN_FIRST_YEAR} up to the current year (UTC).`,
     ),
-  through: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/)
+  through: z.iso
+    .date()
     .optional()
     .describe(
       "Tell the year as it stood at the end of this date (YYYY-MM-DD, within the year asked for) instead of as it stands today. A date later than today is treated as today.",
@@ -60,7 +59,9 @@ export const breakdownInputSchema = z.object({
 
 /**
  * The moment to tell a year as of: now, or the end of an earlier date in
- * that year when one is asked for.
+ * that year when one is asked for. The year's own last day, once it has
+ * passed, is the whole year, so it is told as of now and reads as complete.
+ * `through` is a real date already: the input schema checks that.
  * @throws {ORPCError} BAD_REQUEST when the date is not a day of that year
  */
 export const breakdownAsOf = (
@@ -69,16 +70,25 @@ export const breakdownAsOf = (
   now: Date = new Date(),
 ): Date => {
   if (through === undefined) return now;
-  const asOf = new Date(`${through}T00:00:00Z`);
-  const real =
-    !Number.isNaN(asOf.getTime()) &&
-    asOf.toISOString().slice(0, 10) === through;
-  if (!real || !through.startsWith(`${year}-`)) {
+  if (!through.startsWith(`${year}-`)) {
     throw new ORPCError("BAD_REQUEST", {
       message: "`through` must be a date in the year asked for.",
     });
   }
-  return through < now.toISOString().slice(0, 10) ? asOf : now;
+  const today = now.toISOString().slice(0, 10);
+  if (through >= today || through === `${year}-12-31`) return now;
+  return new Date(`${through}T00:00:00Z`);
+};
+
+/**
+ * The start date a man set on his own profile, when it is a real date. It
+ * is free text in `users.meta`, so anything else counts as not set.
+ */
+export const startDateOverride = (meta: unknown): string | null => {
+  if (typeof meta !== "object" || meta === null) return null;
+  const raw = (meta as Record<string, unknown>).start_date_override;
+  const parsed = z.iso.date().safeParse(raw);
+  return parsed.success ? parsed.data : null;
 };
 
 const date = (what: string) => z.string().describe(`${what}, as YYYY-MM-DD.`);
@@ -111,7 +121,7 @@ export const breakdownSchema = z.object({
   complete: z
     .boolean()
     .describe(
-      "Whether the numbers are final: the year is over (UTC) and no earlier `through` date was asked for.",
+      "Whether the whole year was counted because it is over (UTC); false when `through` stops at an earlier date. Backblasts saved or edited later can still change the numbers.",
     ),
   throughDate: date(
     "The last date counted: the `through` date when one earlier than today was asked for, otherwise today (UTC), and never after December 31 of the year",
@@ -156,7 +166,9 @@ export const breakdownSchema = z.object({
         .describe("All his posts ever, up to the last date counted."),
       firstPostDate: date("His first post ever")
         .nullable()
-        .describe("His first post ever, as YYYY-MM-DD; null if he has none."),
+        .describe(
+          "His first post, as YYYY-MM-DD; null if he had none by the last date counted.",
+        ),
       firstPostAoName: z
         .string()
         .nullable()
@@ -165,11 +177,13 @@ export const breakdownSchema = z.object({
         .number()
         .int()
         .describe(
-          "Which year of his this was: 1 in the year of his first post, 0 if he has never posted.",
+          "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted.",
         ),
       isFirstYear: z
         .boolean()
-        .describe("Whether his first post ever was in this year."),
+        .describe(
+          "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none.",
+        ),
     })
     .describe("Where the year sits in all his time in F3."),
   previousYear: z
@@ -195,7 +209,9 @@ export const breakdownSchema = z.object({
         orgId: z
           .number()
           .int()
-          .describe("The org the workout belongs to; see places."),
+          .describe(
+            "The org the workout belongs to; described in places unless it falls past that list's cap.",
+          ),
         attendanceType: z
           .enum(["pax", "q", "co_q"])
           .describe("Whether he attended, led, or co-led."),
@@ -217,7 +233,7 @@ export const breakdownSchema = z.object({
       }),
     )
     .describe(
-      "Each of his posts in the year, oldest first, capped at 1,000. Totals count every post.",
+      `Each of his posts in the year, oldest first, capped at ${BREAKDOWN_MAX_POSTS.toLocaleString("en-US")}. Totals count every post.`,
     ),
   streak: z
     .object({
@@ -233,7 +249,9 @@ export const breakdownSchema = z.object({
   places: z
     .array(placeSchema)
     .max(BREAKDOWN_MAX_PLACES)
-    .describe("Where he posted, most posts first; at most 50."),
+    .describe(
+      `Where he posted, most posts first; at most ${BREAKDOWN_MAX_PLACES}.`,
+    ),
   home: placeSchema
     .nullable()
     .describe("Where he posted most; null in a year with no posts."),
@@ -253,20 +271,22 @@ export const breakdownSchema = z.object({
           .array(date("A workout both attended"))
           .max(BREAKDOWN_MAX_POSTS)
           .describe(
-            "The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice. Capped at the first 1,000, which `together` is not.",
+            `The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice. Capped at the first ${BREAKDOWN_MAX_POSTS.toLocaleString("en-US")}, which \`together\` is not.`,
           ),
       }),
     )
     .max(BREAKDOWN_MAX_CREW)
     .describe(
-      "The men he posted with most at non-private workouts, most first; at most 16. Never includes contact details.",
+      `The men he posted with most at non-private workouts, most first; at most ${BREAKDOWN_MAX_CREW}. Never includes contact details.`,
     ),
   leading: z
     .object({
       count: z.number().int().describe("Posts in the year as Q or co-Q."),
       firstEverDate: date("The first time he ever led")
         .nullable()
-        .describe("The first time he ever led, as YYYY-MM-DD; null if never."),
+        .describe(
+          "The first time he led, as YYYY-MM-DD; null if he had not by the last date counted.",
+        ),
       firstThisYear: z
         .boolean()
         .describe("Whether the first time he ever led was in this year."),
@@ -282,8 +302,9 @@ export const breakdownSchema = z.object({
 }) satisfies z.ZodType<Breakdown>;
 
 /**
- * Read one man's year and work it out. Only ever called with the caller's
- * own user id: there is no way to ask for another man's.
+ * Read one man's year and work it out. It does no access check: callers must
+ * pass the signed-in user's own id, because the result is his private
+ * attendance history.
  */
 export const fetchBreakdown = async (
   db: AppDb,
@@ -301,17 +322,20 @@ export const fetchBreakdown = async (
   const previousStart = `${year - 1}-01-01`;
   const through = breakdownThroughDate(year, today);
 
-  const [user] = await db
+  const [found] = await db
     .select({
       id: schema.users.id,
       f3Name: schema.users.f3Name,
       avatarUrl: schema.users.avatarUrl,
+      meta: schema.users.meta,
     })
     .from(schema.users)
     .where(eq(schema.users.id, userId));
-  if (!user) {
+  if (!found) {
     throw new ORPCError("NOT_FOUND", { message: "User not found" });
   }
+  // His meta is read for the start date only and is never returned
+  const { meta, ...user } = found;
 
   const attendance = schema.attendance;
   const instance = schema.eventInstances;
@@ -412,6 +436,7 @@ export const fetchBreakdown = async (
     history: {
       postsBeforeYear: history?.postsBeforeYear ?? 0,
       previousYearPosts: history?.previousYearPosts ?? 0,
+      startDate: startDateOverride(meta),
       firstPostDate: first?.date ?? null,
       firstPostOrgId: first?.orgId ?? null,
       firstLedDate: history?.firstLedDate ?? null,

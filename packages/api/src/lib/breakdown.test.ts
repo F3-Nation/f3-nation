@@ -50,6 +50,7 @@ const input = (overrides: Partial<BreakdownInput> = {}): BreakdownInput => ({
   history: {
     postsBeforeYear: 0,
     previousYearPosts: 0,
+    startDate: null,
     firstPostDate: null,
     firstPostOrgId: null,
     firstLedDate: null,
@@ -209,6 +210,7 @@ describe("buildBreakdown", () => {
         history: {
           postsBeforeYear: 40,
           previousYearPosts: 30,
+          startDate: null,
           firstPostDate: "2022-06-04",
           firstPostOrgId: 11,
           firstLedDate: "2023-04-01",
@@ -234,6 +236,7 @@ describe("buildBreakdown", () => {
         history: {
           postsBeforeYear: 5,
           previousYearPosts: 5,
+          startDate: null,
           firstPostDate: "2023-01-07",
           firstPostOrgId: 10,
           firstLedDate: "2024-09-07",
@@ -336,16 +339,16 @@ describe("buildBreakdown", () => {
   it("finds the longest run of back-to-back weeks and the best week", () => {
     const result = buildBreakdown(
       input({
+        // Out of order, as the database may return them: three weeks running,
+        // then a gap and two more, with three posts in the first of those
         posts: [
-          // Three weeks running, Monday to Sunday
-          post("2024-01-01"),
-          post("2024-01-14"), // the Sunday that ends the second week
           post("2024-01-15"),
-          // A gap, then two weeks with three posts in the first
           post("2024-03-04"),
-          post("2024-03-06"),
-          post("2024-03-08"),
+          post("2024-01-01"),
           post("2024-03-11"),
+          post("2024-01-14"), // the Sunday that ends the second week
+          post("2024-03-08"),
+          post("2024-03-06"),
         ],
       }),
     );
@@ -365,6 +368,7 @@ describe("buildBreakdown", () => {
         history: {
           postsBeforeYear: 120,
           previousYearPosts: 80,
+          startDate: null,
           firstPostDate: "2022-11-05",
           firstPostOrgId: 11,
           firstLedDate: null,
@@ -382,6 +386,39 @@ describe("buildBreakdown", () => {
     expect(result.previousYear).toEqual({ posts: 80 });
   });
 
+  it("counts his years from the start date on his profile", () => {
+    // He started in 2015; his region only began recording here in 2024
+    const history = {
+      postsBeforeYear: 0,
+      previousYearPosts: 0,
+      startDate: "2015-03-07",
+      firstPostDate: "2024-08-10",
+      firstPostOrgId: 20,
+      firstLedDate: null,
+    };
+    const result = buildBreakdown(
+      input({ posts: [post("2024-08-10", 20)], history }),
+    );
+
+    expect(result.lifetime).toMatchObject({
+      firstPostDate: "2024-08-10",
+      yearsIn: 10,
+      isFirstYear: false,
+    });
+
+    // A year before he says he started is no year of his, never a negative
+    const early = buildBreakdown(
+      input({ year: 2013, today: "2014-02-01", history }),
+    );
+    expect(early.lifetime).toMatchObject({ yearsIn: 0, isFirstYear: false });
+
+    // And the year he names is his first, whatever was recorded
+    const first = buildBreakdown(
+      input({ year: 2015, today: "2016-02-01", history }),
+    );
+    expect(first.lifetime).toMatchObject({ yearsIn: 1, isFirstYear: true });
+  });
+
   it("knows a first year", () => {
     const result = buildBreakdown(
       input({
@@ -389,6 +426,7 @@ describe("buildBreakdown", () => {
         history: {
           postsBeforeYear: 0,
           previousYearPosts: 0,
+          startDate: null,
           firstPostDate: "2024-08-10",
           firstPostOrgId: 20,
           firstLedDate: null,
