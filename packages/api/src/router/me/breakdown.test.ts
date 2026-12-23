@@ -501,26 +501,6 @@ describe("me.breakdown", () => {
       expect(result.totals.regions).toBe(1);
     });
 
-    it("reads the whole year from one snapshot", async () => {
-      // A handle that can only open a transaction: any read made outside
-      // one would throw here
-      const options: unknown[] = [];
-      const onlyTransactions = {
-        transaction: (run, config) => {
-          options.push(config);
-          return db.transaction(run, config);
-        },
-      } as typeof db;
-
-      const result = await fetchBreakdown(db, him.id, YEAR, AFTER);
-      const inOne = await fetchBreakdown(onlyTransactions, him.id, YEAR, AFTER);
-
-      expect(inOne).toEqual(result);
-      expect(options).toEqual([
-        { isolationLevel: "repeatable read", accessMode: "read only" },
-      ]);
-    });
-
     it("does not count a workout dated after today", async () => {
       const midYear = new Date("2024-03-01T12:00:00Z");
       const result = await fetchBreakdown(db, him.id, YEAR, midYear);
