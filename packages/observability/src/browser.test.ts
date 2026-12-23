@@ -143,6 +143,8 @@ describe("initErrorReporting", () => {
     expect(key).toBe("phc_test");
     expect(options).toMatchObject({
       capture_exceptions: true,
+      api_host: "https://paduebce.f3nation.com",
+      defaults: "2026-08-30",
       autocapture: false,
       capture_pageview: false,
       capture_pageleave: false,
