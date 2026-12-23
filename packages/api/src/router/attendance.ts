@@ -70,6 +70,10 @@ type AttendanceWriter = Pick<AppDb, "select" | "insert" | "update" | "delete">;
  * Call it inside a transaction. It locks the attendance row FOR UPDATE, so
  * the record can't be deleted before the transaction ends. Returns false,
  * writing nothing, when the record no longer exists.
+ *
+ * Pass `leaderAttendanceId`, the caller's own Q or Co-Q record, when that
+ * record is their only authority for the write: replacing someone else's Q
+ * then throws UNAUTHORIZED. Omitting it skips that check.
  */
 async function writeAttendanceType(
   db: AttendanceWriter,

@@ -835,6 +835,35 @@ describe("Attendance Router", () => {
           expect(await getAttendanceType(row.id)).toBe("pax");
         });
 
+        it("lets an editor who is also a Co-Q demote another Q", async () => {
+          const { eventInstance, user } = (await plannedSignupFixture())!;
+          const session = createEditorSession({
+            orgId: eventInstance.orgId,
+            orgName: "Test AO",
+          });
+          if (!session.user) throw new Error("missing editor user");
+          await mockAuthWithSession({
+            ...session,
+            id: user.id,
+            user: { ...session.user, id: String(user.id) },
+          });
+          await createAttendanceOfType(
+            eventInstance.id,
+            user.id,
+            "co_q",
+            isPlanned,
+          );
+          const target = (await createTestUser())!;
+          const row = await createAttendanceOfType(
+            eventInstance.id,
+            target.id,
+            "q",
+            isPlanned,
+          );
+          await assign(eventInstance.id, target.id, row.id);
+          expect(await getAttendanceType(row.id)).toBe("co_q");
+        });
+
         it("does not let a Co-Q demote another Q", async () => {
           const { eventInstance, user } = (await plannedSignupFixture())!;
           await createAttendanceOfType(
@@ -2498,6 +2527,44 @@ describe("Attendance Router", () => {
       });
       expect(await getAttendanceType(firstRow.id)).toBe("pax");
       expect(await getAttendanceType(secondRow.id)).toBe("co_q");
+    });
+
+    it("rechecks Co-Q editor rights after an event moves to another org", async () => {
+      const { ao: source } = await createTestAO();
+      const { ao: destination } = await createTestAO();
+      if (!source || !destination) throw new Error("missing AO");
+      const event = (await createTestEventInstance(source.id))!;
+      const user = (await createTestUser())!;
+      const row = await createAttendanceOfType(event.id, user.id, "pax");
+      await mockAuthWithSession(
+        createEditorSession({ orgId: source.id, orgName: source.name }),
+      );
+      await withPendingEventChange(
+        event.id,
+        destination.id,
+        async (pid, release) => {
+          const pending = createTestClient()
+            .attendance.updateAttendanceTypes({
+              attendanceId: row.id,
+              attendanceType: "co_q",
+            })
+            .then(
+              (value) => ({ value }),
+              (error: unknown) => ({ error }),
+            );
+          try {
+            await Promise.race([waitForBlockedBy(pid), pending]);
+            release();
+            expect(await pending).toMatchObject({
+              error: { code: "UNAUTHORIZED" },
+            });
+          } finally {
+            release();
+            await pending;
+          }
+        },
+      );
+      expect(await getAttendanceType(row.id)).toBe("pax");
     });
 
     it.each(["delta", "roster"] as const)(
