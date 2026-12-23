@@ -7,6 +7,7 @@ import pytest
 from f3_data_models.models import Org, Role_x_User_x_Org
 
 from features import region
+from utilities import builders
 from utilities.slack import actions
 
 REGION = SimpleNamespace(org_id=7, team_id="T_SYNTHETIC")
@@ -18,7 +19,9 @@ class RegionForm:
         self.links = {"U_ALPHA": 100, "U_BRAVO": 200}
         self.admins = {100, 200}
         self.cached = {}
+        self.submitter = "U_BRAVO"
         self.saved_fields = None
+        self.client = MagicMock()
         self.logger = MagicMock()
         self.send_error = MagicMock()
         db = MagicMock()
@@ -29,6 +32,7 @@ class RegionForm:
         db.create_or_ignore.side_effect = self._add_admins
         monkeypatch.setattr(region, "DbManager", db)
         monkeypatch.setattr(region, "get_admin_users", self._get_admin_users)
+        monkeypatch.setattr(builders, "get_admin_users", self._get_admin_users)
         monkeypatch.setattr(region, "get_linked_user_ids", lambda _team_id: dict(self.links))
         monkeypatch.setattr(region, "get_user", lambda slack_id, *_: SimpleNamespace(user_id=self.cached[slack_id]))
         monkeypatch.setattr(region, "send_error_response", self.send_error)
@@ -66,7 +70,8 @@ class RegionForm:
             },
         }
         view = {"private_metadata": self.metadata, "blocks": [], "state": {"values": values}}
-        region.handle_region_edit({"view": view}, MagicMock(), self.logger, {}, REGION)
+        body = {"user": {"id": self.submitter}, "view": view}
+        region.handle_region_edit(body, self.client, self.logger, {}, REGION)
 
     def save(self, admins):
         self.submit(admins)
@@ -104,6 +109,7 @@ def test_a_relinked_admin_whose_cached_link_is_outdated_stays_an_admin(form):
 
 def test_an_admin_with_no_slack_account_in_the_workspace_is_kept(form):
     form.admins = {100, 999}
+    form.submitter = "U_ALPHA"
     assert form.open() == ["U_ALPHA"]
     assert form.save([]) == {999}
 
@@ -141,6 +147,22 @@ def test_refuses_a_save_after_the_admin_role_moved_with_the_relinked_account(for
     form.links["U_ALPHA"] = 101
     form.admins = {101, 200}
     form.assert_refused(["U_BRAVO"])
+
+
+@pytest.mark.parametrize("opened_after_the_relink", [False, True])
+def test_refuses_a_save_after_the_editor_was_relinked_to_someone_who_is_not_an_admin(form, opened_after_the_relink):
+    if not opened_after_the_relink:
+        form.open()
+    form.links["U_BRAVO"] = 201
+    if opened_after_the_relink:
+        form.open()
+
+    form.submit(["U_ALPHA", "U_BRAVO"])
+
+    assert form.client.chat_postMessage.call_args.kwargs["text"] == builders.NOT_REGION_ADMIN
+    form.logger.warning.assert_called_once_with("slackbot.settings.save_refused reason=not_region_admin")
+    assert form.saved_fields is None
+    assert form.admins == {100, 200}
 
 
 def test_a_relink_during_the_save_does_not_move_the_admin_role(form, monkeypatch):

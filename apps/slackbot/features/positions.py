@@ -11,7 +11,7 @@ from application.position import PositionData, PositionWithAssignmentsData
 from application.position.service import PositionService
 from infrastructure.api_client.ao_repository import get_api_ao_repository
 from infrastructure.api_client.position_repository import get_api_position_repository
-from utilities.builders import send_error_response
+from utilities.builders import confirm_region_admin, send_error_response
 from utilities.constants import FORM_OPENED_WITH
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
@@ -265,6 +265,9 @@ def build_new_position_form(body: dict, client: WebClient, logger: Logger, conte
 def handle_new_position_post(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
+    if not confirm_region_admin(body, client, logger, region_record):
+        return
+
     form_data = forms.CONFIG_NEW_POSITION_FORM.get_selected_values(body)
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     org_id = metadata.get("org_id") or region_record.org_id
@@ -291,6 +294,9 @@ def handle_new_position_post(
 
 
 def handle_config_slt_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
+    if not confirm_region_admin(body, client, logger, region_record):
+        return
+
     form_data = body["view"]["state"]["values"]
     selected: dict[int, dict[int, list[str]]] = {}
 
@@ -368,6 +374,8 @@ def handle_position_edit_delete(
         if position:
             build_edit_position_form(body, client, logger, context, region_record, position)
     elif action == "Delete":
+        if not confirm_region_admin(body, client, logger, region_record):
+            return
         service.delete_position(position_id)
         build_position_list_form(
             body, client, logger, context, region_record, update_view_id=safe_get(body, "view", "id")
@@ -403,6 +411,9 @@ def build_edit_position_form(
 def handle_edit_position_post(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
+    if not confirm_region_admin(body, client, logger, region_record):
+        return
+
     form_data = forms.CONFIG_NEW_POSITION_FORM.get_selected_values(body)
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     position_id = metadata.get("position_id")

@@ -21,6 +21,7 @@ from features.positions import (
     handle_position_edit_delete,
 )
 from tests.modal_assertions import assert_edit_delete_selector
+from utilities.builders import NOT_REGION_ADMIN
 from utilities.helper_functions import opened_with_metadata
 from utilities.slack import actions
 
@@ -305,6 +306,7 @@ class BuildConfigSltFormTest(unittest.TestCase):
 
 
 @patch("features.positions.get_linked_user_ids", new=MagicMock(return_value={}))
+@patch("features.positions.confirm_region_admin", new=MagicMock(return_value=True))
 class HandleConfigSltPostTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions.get_user")
@@ -349,9 +351,11 @@ class SltFormHoldersTest(unittest.TestCase):
     """Open the SLT form and save it, with the Slack links and the current holders each test sets."""
 
     PRESIDENT, TREASURER = 1, 2
+    EDITOR = {"id": "U_EDITOR"}
 
     def setUp(self):
         self.links = {"U_ALPHA": 100, "U_BRAVO": 200}
+        self.editor_user_id = self.admin_user_id = 900
         self.holders = {self.PRESIDENT: [100], self.TREASURER: [200]}
         self.resolved = {}
         self.service = MagicMock()
@@ -364,10 +368,15 @@ class SltFormHoldersTest(unittest.TestCase):
             ("features.positions._build_ao_service", MagicMock()),
             ("features.positions.get_linked_user_ids", lambda _team_id: dict(self.links)),
             ("features.positions.get_user", self._resolve),
+            ("utilities.builders.get_admin_users", self._get_admin_users),
         ):
             patcher = patch(target, replacement)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def _get_admin_users(self, _org_id, slack_team_id):
+        accounts = {self.editor_user_id: SimpleNamespace(slack_id=self.EDITOR["id"])}
+        return [(SimpleNamespace(id=self.admin_user_id), accounts.get(self.admin_user_id))]
 
     def _resolve(self, slack_user_id, *_args):
         return SimpleNamespace(user_id=self.resolved[slack_user_id])
@@ -386,10 +395,10 @@ class SltFormHoldersTest(unittest.TestCase):
     def _submit(self, selected):
         keys = {position_id: f"{actions.SLT_SELECT}{position_id}_10" for position_id in selected}
         values = {keys[position_id]: {keys[position_id]: {"selected_users": u}} for position_id, u in selected.items()}
-        body = {"view": {"private_metadata": self.metadata, "state": {"values": values}}}
-        self.logger = MagicMock()
+        body = {"user": self.EDITOR, "view": {"private_metadata": self.metadata, "state": {"values": values}}}
+        self.client, self.logger = MagicMock(), MagicMock()
         with patch("features.positions.send_error_response") as self.send_error:
-            handle_config_slt_post(body, MagicMock(), self.logger, {}, _make_region_record())
+            handle_config_slt_post(body, self.client, self.logger, {}, _make_region_record())
 
     def _save(self, selected):
         self._submit(selected)
@@ -403,6 +412,38 @@ class SltFormHoldersTest(unittest.TestCase):
         self.service.update_org_assignments.assert_not_called()
         self.assertEqual(self.send_error.call_args.args[2], FORM_OUT_OF_DATE)
         self.logger.warning.assert_called_once_with("slackbot.positions.save_refused reason=form_out_of_date")
+
+    def _assert_told_not_an_admin(self, client, logger):
+        self.assertEqual(client.chat_postMessage.call_args.kwargs["channel"], self.EDITOR["id"])
+        self.assertEqual(client.chat_postMessage.call_args.kwargs["text"], NOT_REGION_ADMIN)
+        logger.warning.assert_called_once_with("slackbot.settings.save_refused reason=not_region_admin")
+
+    def test_refuses_a_save_after_the_editor_was_relinked_to_someone_who_is_not_an_admin(self):
+        shown = self._open()
+        self.editor_user_id = 901
+
+        self._submit(shown)
+
+        self._assert_told_not_an_admin(self.client, self.logger)
+        self.service.update_org_assignments.assert_not_called()
+
+    def test_refuses_to_add_edit_or_delete_a_position_after_the_editor_was_relinked(self):
+        view = {"id": "V1", "previous_view_id": "V_SLT", "private_metadata": '{"position_id": 1}', "blocks": []}
+        delete = [{"action_id": "edit_1", "selected_option": {"value": "Delete"}}]
+        self.editor_user_id = 901
+        for handler, write in (
+            (handle_new_position_post, self.service.create_position),
+            (handle_edit_position_post, self.service.update_position),
+            (handle_position_edit_delete, self.service.delete_position),
+        ):
+            with self.subTest(handler=handler.__name__):
+                body = {"user": self.EDITOR, "view": {**view, "state": {"values": {}}}, "actions": delete}
+                client, logger = MagicMock(), MagicMock()
+                handler(body, client, logger, {}, _make_region_record())
+
+                self._assert_told_not_an_admin(client, logger)
+                write.assert_not_called()
+                client.views_update.assert_not_called()
 
     def test_shows_and_keeps_a_relinked_holder_whose_cached_link_is_outdated(self):
         self.links["U_ALPHA"] = 101
@@ -488,7 +529,7 @@ class SltFormHoldersTest(unittest.TestCase):
     def _submit_child(self, handler, client, view):
         """Submit a form opened from the SLT form, and return the SLT form as it is refreshed underneath."""
         child = {**view, "previous_view_id": "V_SLT", "state": {"values": {}}}
-        handler({"view": child}, client, MagicMock(), {}, _make_region_record())
+        handler({"user": self.EDITOR, "view": child}, client, MagicMock(), {}, _make_region_record())
         call = client.views_update.call_args.kwargs
         self.assertEqual(call["view_id"], "V_SLT")
         self.metadata = call["view"]["private_metadata"]
@@ -510,7 +551,7 @@ class SltFormHoldersTest(unittest.TestCase):
         view = client.views_push.call_args.kwargs["view"]
         for action in ("Delete", "Edit"):
             selected = {"action_id": "edit_1", "selected_option": {"value": action}}
-            body = {"view": {**view, "id": "V_LIST"}, "actions": [selected]}
+            body = {"user": self.EDITOR, "view": {**view, "id": "V_LIST"}, "actions": [selected]}
             handle_position_edit_delete(body, client, MagicMock(), {}, _make_region_record())
             view = client.views_update.call_args.kwargs["view"]
         return self._submit_child(handle_edit_position_post, client, view)
@@ -597,6 +638,7 @@ class SltFormHoldersTest(unittest.TestCase):
         self.assertEqual(saved, {self.PRESIDENT: [101], self.TREASURER: [200]})
 
 
+@patch("features.positions.confirm_region_admin", new=MagicMock(return_value=True))
 class HandleNewPositionPostTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions.build_config_slt_form")
@@ -625,6 +667,7 @@ class HandleNewPositionPostTest(unittest.TestCase):
         mock_refresh.assert_called_once()
 
 
+@patch("features.positions.confirm_region_admin", new=MagicMock(return_value=True))
 class HandlePositionEditDeleteTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions.build_position_list_form")
@@ -662,6 +705,7 @@ class HandlePositionEditDeleteTest(unittest.TestCase):
         mock_edit_form.assert_called_once()
 
 
+@patch("features.positions.confirm_region_admin", new=MagicMock(return_value=True))
 class HandleEditPositionPostTest(unittest.TestCase):
     @patch("features.positions._build_position_service")
     @patch("features.positions.build_config_slt_form")

@@ -35,6 +35,7 @@ def _submit_region_form(monkeypatch, uploaded_urls):
     monkeypatch.setattr(region.DbManager, "find_first_record", MagicMock(return_value=SimpleNamespace(id=3)))
     monkeypatch.setattr(region.DbManager, "delete_records", MagicMock())
     monkeypatch.setattr(region.DbManager, "create_or_ignore", MagicMock())
+    monkeypatch.setattr(region, "confirm_region_admin", MagicMock(return_value=True))
     monkeypatch.setattr(region, "get_admin_users", MagicMock(return_value=[]))
     monkeypatch.setattr(region, "get_linked_user_ids", MagicMock(return_value={}))
     body = _region_form_body()

@@ -20,6 +20,7 @@ def test_region_edit_unlinked_admin_does_not_upload_or_save(monkeypatch):
             "state": {"values": {action: {action: value} for action, value in fields.items()}},
         }
     }
+    monkeypatch.setattr(region, "confirm_region_admin", MagicMock(return_value=True))
     monkeypatch.setattr(region, "get_admin_users", MagicMock(return_value=[]))
     monkeypatch.setattr(region, "get_linked_user_ids", MagicMock(return_value={}))
     db_manager = MagicMock()

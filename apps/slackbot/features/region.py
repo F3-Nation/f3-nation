@@ -8,7 +8,7 @@ from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from features import connect
-from utilities.builders import send_error_response
+from utilities.builders import confirm_region_admin, send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
@@ -90,6 +90,9 @@ def build_region_form(
 
 
 def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
+    if not confirm_region_admin(body, client, logger, region_record):
+        return
+
     form_data = REGION_FORM.get_selected_values(body)
 
     # Without this, saving could make someone an admin who was not one when the form opened, or keep a removed one.
