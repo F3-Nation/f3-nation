@@ -134,6 +134,7 @@ def test_a_later_refusal_stops_and_reports_what_moved(bot):
     assert "1000 of 2500 events were reassigned" in message
     assert "The AO is not active" in message
     assert "submit the same mapping again" in message
+    assert "nobody has mapped this channel again since" in message
 
 
 @pytest.mark.parametrize("status", [0, 500])
@@ -154,8 +155,8 @@ def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
     assert "reason" not in logged.kwargs["extra"]["json_fields"]
 
 
-def _event_type_element(monkeypatch, *event_types) -> dict:
-    """The form's event type picker, built for a region with these (id, name, is_active) event types."""
+def _form_view(monkeypatch, event_types, aos=((AO_ID, "AO"),)) -> dict:
+    """The form for a region with these (id, name, is_active) event types and (id, name) active AOs."""
     region = SimpleNamespace(
         id=7,
         name="Region",
@@ -163,7 +164,9 @@ def _event_type_element(monkeypatch, *event_types) -> dict:
     )
     monkeypatch.setattr(paxminer_mapping.DbManager, "get", lambda *args, **kwargs: region)
     monkeypatch.setattr(
-        paxminer_mapping.DbManager, "find_records", lambda *args, **kwargs: [SimpleNamespace(id=AO_ID, name="AO")]
+        paxminer_mapping.DbManager,
+        "find_records",
+        lambda *args, **kwargs: [SimpleNamespace(id=i, name=name) for i, name in aos],
     )
     monkeypatch.setattr(paxminer_mapping, "get_paxminer_mapping_text", lambda channel: "Current mapping")
     client = MagicMock()
@@ -172,9 +175,30 @@ def _event_type_element(monkeypatch, *event_types) -> dict:
 
     paxminer_mapping.build_paxminer_mapping_form(body, client, MagicMock(), {}, SimpleNamespace(org_id=7))
 
-    view = client.views_update.call_args.kwargs["view"]
-    blocks = view["blocks"] if isinstance(view, dict) else json.loads(view)["blocks"]
+    return client.views_update.call_args.kwargs["view"]
+
+
+def _event_type_element(monkeypatch, *event_types) -> dict:
+    blocks = _form_view(monkeypatch, event_types)["blocks"]
     return next(b for b in blocks if b.get("block_id") == paxminer_mapping.PAXMINER_EVENT_TYPE)["element"]
+
+
+@pytest.mark.parametrize(
+    ("event_types", "aos", "missing"),
+    [
+        (((2, "Retired", False),), ((AO_ID, "AO"),), "Region has no active event types"),
+        (((3, "Run", True),), (), "Region has no active AOs"),
+    ],
+)
+def test_a_region_with_nothing_to_pick_can_still_be_changed(monkeypatch, event_types, aos, missing):
+    view = _form_view(monkeypatch, event_types, aos)
+
+    block_ids = [block.get("block_id") for block in view["blocks"]]
+    assert paxminer_mapping.PAXMINER_REGION in block_ids
+    assert paxminer_mapping.PAXMINER_AO not in block_ids
+    assert paxminer_mapping.PAXMINER_EVENT_TYPE not in block_ids
+    assert missing in view["blocks"][-1]["text"]["text"]
+    assert "submit" not in view
 
 
 def test_the_form_offers_only_active_event_types(monkeypatch):

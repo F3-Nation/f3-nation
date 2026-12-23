@@ -53,13 +53,16 @@ reads it: the API takes event instance ids and knows nothing about the channel.
   stops at the first that fails.
 - **AC-7 — Slack, refusal:** GIVEN the API refuses a call, WHEN earlier calls
   succeeded or not, THEN the admin is told how many events were reassigned,
-  the API's reason, and that submitting the mapping again finishes it.
+  the API's reason, and that submitting the mapping again finishes it if
+  nobody has mapped the channel again since.
 - **AC-8 — Slack, unknown outcome:** GIVEN the API doesn't answer or answers
   with a server error, THEN the admin is told the result couldn't be confirmed
   and that submitting the mapping again is safe if nobody has mapped the
   channel again since.
 - **AC-9 — Slack, form:** GIVEN the form, WHEN it lists event types, THEN it
-  offers only active ones.
+  offers only active ones. WHEN the chosen region has no active AO or no
+  active event type, THEN the form says so and the admin can pick another
+  region.
 - **AC-10 — Busy event:** GIVEN another change is holding one of the event
   instances, WHEN a call has waited for it longer than the endpoint's lock
   timeout, THEN the call fails and none of its event instances changes.

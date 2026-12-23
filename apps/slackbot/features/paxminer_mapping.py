@@ -116,12 +116,23 @@ def build_paxminer_mapping_form(
             ],
         )
         form = copy.deepcopy(PAXMINER_MAPPING_FORM)
-        form.set_options(
-            {
-                PAXMINER_AO: [Option(label=ao.name, value=str(ao.id)) for ao in ao_records],
-                PAXMINER_EVENT_TYPE: event_type_options,
-            }
-        )
+        # Slack requires a picker to have options. Without them the whole update fails, region picker included.
+        missing = "active AOs" if not ao_records else "active event types" if not event_type_options else None
+        if missing:
+            form.delete_block(PAXMINER_AO)
+            form.delete_block(PAXMINER_EVENT_TYPE)
+            form.add_block(
+                SectionBlock(
+                    text=f"{org_record.name} has no {missing}, so events can't be assigned to it. Pick another region."
+                )
+            )
+        else:
+            form.set_options(
+                {
+                    PAXMINER_AO: [Option(label=ao.name, value=str(ao.id)) for ao in ao_records],
+                    PAXMINER_EVENT_TYPE: event_type_options,
+                }
+            )
         form.set_initial_values(
             {
                 PAXMINER_REGION: initial_region,
@@ -130,6 +141,7 @@ def build_paxminer_mapping_form(
             }
         )
         update_view_id = safe_get(body, "view", "id")
+        submit_button_text = "None" if missing else "Submit"
     else:
         form = copy.deepcopy(PAXMINER_MAPPING_FORM)
         form.blocks = form.blocks[:2]  # only keep the channel select block
@@ -143,6 +155,7 @@ def build_paxminer_mapping_form(
             view_id=update_view_id,
             title_text="Paxminer Data Mapping",
             callback_id=PAXMINER_MAPPING_ID,
+            submit_button_text=submit_button_text,
         )
     else:
         form.post_modal(
@@ -242,7 +255,8 @@ def _reassign_failed_message(error: F3ApiError, reassigned: int, total: int) -> 
     if _is_refusal(error):
         return (
             f"{done} events were reassigned. {_refusal_reason(error)}. "
-            "Once that is fixed, submit the same mapping again to finish."
+            "Once that is fixed, if nobody has mapped this channel again since, "
+            "submit the same mapping again to finish."
         )
     confirmed = f"{done} events were reassigned, but we" if reassigned else "We"
     return (
