@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { createElement } from "react";
+import { renderToString } from "react-dom/server";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -34,6 +36,14 @@ describe("useMediaQuery", () => {
     expect(result.current).toBe(true);
     unmount();
     expect(listeners.size).toBe(0);
+  });
+
+  it("is false when rendered on the server", () => {
+    function Probe() {
+      return String(useMediaQuery("(x)"));
+    }
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    expect(renderToString(createElement(Probe))).toBe("false");
   });
 
   it("subscribes once across re-renders", () => {

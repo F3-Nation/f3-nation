@@ -1,6 +1,11 @@
 {
   "files": [
     {
+      "path": "docs/specs/homepage-crawl-metadata.md",
+      "description": "Static homepage crawl rules, sitemap URLs and deployment domain source.",
+      "scope": ["apps/homepage/**"]
+    },
+    {
       "path": "docs/specs/api-database-recovery.md",
       "description": "API-only database pool recovery, timeout progress tracking, bounded health probes and platform liveness. Acceptance criteria and operational boundaries.",
       "scope": [
@@ -9,6 +14,11 @@
         "packages/api/src/__test__/**",
         ".github/workflows/deploy-api.yml"
       ]
+    },
+    {
+      "path": "docs/specs/admin-workout-end-dates.md",
+      "description": "Recurring workout end date opt-in, confirmation, preservation and clearing in Admin and Slackbot.",
+      "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
     },
     {
       "path": "docs/specs/admin-user-home-region.md",

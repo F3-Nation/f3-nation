@@ -38,7 +38,9 @@ These rules apply to files under `infra/` and to each app's stacks under
   to `apply_accounts` in [`bootstrap/main.tf`](bootstrap/main.tf), list that
   account as an owner in the stack, set each GitHub environment's
   `TOFU_APPLY_SA` variable to its account from bootstrap's
-  `tofu_apply_service_accounts` output, and pass `infra_stack` to the app's
+  `tofu_apply_service_accounts` output, add the app's release tag pattern
+  to the `tofu-plan` environment's `tags` so its release can plan
+  production before approval, and pass `infra_stack` to the app's
   deploy workflow. An owner applies each new stack once by hand, with
   `placeholder_image` set while its repository holds no release image yet
   and `release` set to the app's newest tag, then adds its secrets' values

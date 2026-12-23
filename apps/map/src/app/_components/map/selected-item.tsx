@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Maximize2, X } from "lucide-react";
 
+import { getReadableDayOfWeek } from "@acme/shared/app/functions";
 import { RERENDER_LOGS } from "@acme/shared/common/constants";
 import { TestId } from "@acme/shared/common/enums";
 import { cn } from "@acme/ui";
@@ -23,12 +24,14 @@ export const SelectedItem = (props: {
   device: "mobile" | "desktop";
   selectedLocation: NonNullable<F3Marker["location"]>;
   selectedEvent: NonNullable<F3Marker["location"]>["events"][number];
+  additionalWorkouts?: number;
   nextException?: Notice;
   hideCloseButton?: boolean;
 }) => {
   RERENDER_LOGS && console.log("SelectedItem rerender");
 
   const {
+    additionalWorkouts = 0,
     device,
     hideCloseButton,
     selectedLocation,
@@ -130,6 +133,20 @@ export const SelectedItem = (props: {
             ) : null}
           </div>
         </div>
+        {additionalWorkouts > 0 && selectedEvent.dayOfWeek ? (
+          <span className="mt-2 flex items-center gap-2 border-t pt-2 font-semibold">
+            <span className="rounded-sm bg-primary px-2 py-0.5 text-primary-foreground">
+              +{additionalWorkouts}
+            </span>
+            <span>
+              more {additionalWorkouts === 1 ? "workout" : "workouts"} on{" "}
+              {getReadableDayOfWeek(selectedEvent.dayOfWeek)}
+            </span>
+            <span className="ml-auto text-xs">
+              Click to see all <span aria-hidden="true">→</span>
+            </span>
+          </span>
+        ) : null}
         <div className="pointer-events-auto absolute top-3 right-3">
           <Maximize2 className="text-gray-700 transition-all hover:scale-110" />
         </div>

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.10.0...pkg-shared@0.11.0) (2026-12-21)
+
+
+### Features
+
+* **homepage,api,db:** show annual review progress and maintenance activity ([#2228](https://github.com/F3-Nation/f3-nation/issues/2228)) ([8000fed](https://github.com/F3-Nation/f3-nation/commit/8000fedf39bec60fa8b3f09032dc5a22ad02e089))
+
 ## [0.10.0](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.9.0...pkg-shared@0.10.0) (2026-12-12)
 
 

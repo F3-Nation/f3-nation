@@ -532,10 +532,13 @@ class AchievementViews:
         )
 
         # Metric options
-        metric_options = as_selector_options(
-            names=["Posts (attendance count)", "Qs (times as Q)", "Unique AOs"],
-            values=["posts", "qs", "unique_aos"],
-        )
+        metric_names = ["Posts (attendance count)", "Qs (times as Q)", "Unique AOs"]
+        metric_values = ["posts", "qs", "unique_aos"]
+        # The form has no AO filter, so only offer posts_at_ao when editing an achievement already stored with it
+        if edit_achievement and (edit_achievement.auto_threshold_type or "").lower() == "posts_at_ao":
+            metric_names.append("Posts at an AO")
+            metric_values.append("posts_at_ao")
+        metric_options = as_selector_options(names=metric_names, values=metric_values)
 
         # Category options
         category_options = as_selector_options(

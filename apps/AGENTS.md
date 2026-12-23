@@ -1,6 +1,7 @@
 # Next.js apps
 
-Shared rules for the Next.js apps (`map`, `admin`, `me`, `auth`, `homepage`).
+Shared rules for the Next.js apps (`map`, `admin`, `me`, `auth`, `homepage`,
+`region-pages`).
 Each app's own `AGENTS.md` adds app-specific notes and the reminder to check
 `node_modules/next/dist/docs/` before relying on a framework API. The non-Next
 apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
@@ -86,6 +87,14 @@ apps (`api`, `slackbot`, `analytics`) have their own `AGENTS.md`.
   an anchored hostname check, and rebuild the URL instead of returning raw
   input.
 - Use per-function lodash imports (`lodash/omit`).
+
+## Upgrades
+
+- A Next.js upgrade, including one that an upgrade reminder from `next dev` or
+  `next build` proposes, bumps `next` and `@next/eslint-plugin-next` in the root
+  `pnpm-workspace.yaml` catalog for every Next.js app together, keeps each
+  app's `catalog:` reference, runs in a second checkout as the root
+  `AGENTS.md` describes, and goes in its own PR, never inside an unrelated task.
 
 ## UI and accessibility
 

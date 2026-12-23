@@ -16,15 +16,17 @@ export interface DueRow {
   ownerOrgId: number | null;
   ownerOrgName: string | null;
   lastAnnualReview: string | null;
-  inInactiveBranch: boolean;
   isPrivate: boolean;
 }
 
-export interface DueRowsResponse {
-  rows: DueRow[];
-  total: number;
+export interface ReviewCycle {
   thresholdDate: string;
   deactivationDate: string;
+}
+
+export interface DueRowsResponse extends ReviewCycle {
+  rows: DueRow[];
+  total: number;
 }
 
 /** An org the picker can choose. */
@@ -32,4 +34,26 @@ export interface OrgOption {
   id: number;
   name: string;
   orgType: OrgType;
+}
+
+export interface ReviewProgress extends ReviewCycle {
+  asOf: string;
+  groups: {
+    type: "region" | "ao" | "location" | "event" | "other";
+    total: number;
+    qualifying: number;
+  }[];
+}
+
+export interface ReviewActivity extends ReviewCycle {
+  asOf: string;
+  campaignStart: string;
+  campaign: {
+    qualifying: number;
+    withEdits: number;
+    emailAdded: number;
+    logistics: number;
+  } | null;
+  /** Oldest first. A missing period is not a measured zero. */
+  weeks: (number | null)[];
 }

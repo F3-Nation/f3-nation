@@ -360,7 +360,7 @@ const syncSeriesAround = async <T>(
   }
   const result = await fn();
   for (const snapshot of before) {
-    await syncFutureInstancesAfterSeriesEdit(txCtx.db, snapshot);
+    await syncFutureInstancesAfterSeriesEdit(txCtx.db, snapshot, txCtx.session);
   }
   return result;
 };
@@ -747,11 +747,13 @@ export const handleDeleteEvent = async (
   request: DeleteEventType,
 ) => {
   await withTxCtx(ctx, async (txCtx) => {
-    await txCtx.db
+    const [series] = await txCtx.db
       .update(schema.events)
       .set({ isActive: false })
-      .where(eq(schema.events.id, request.originalEventId));
-    await softDeleteFutureInstancesForSeries(txCtx.db, request.originalEventId);
+      .where(eq(schema.events.id, request.originalEventId))
+      .returning({ id: schema.events.id, orgId: schema.events.orgId });
+    if (series)
+      await softDeleteFutureInstancesForSeries(txCtx.db, series, txCtx.session);
   });
 };
 
@@ -768,7 +770,11 @@ export const handleDeleteAO = async (ctx: Context, request: DeleteAOType) => {
       .where(eq(schema.events.orgId, request.originalAoId));
     // A date can be moved to another AO, so also go through the AO's series.
     for (const eventId of await eventIdsOfAo(txCtx, request.originalAoId)) {
-      await softDeleteFutureInstancesForSeries(txCtx.db, eventId);
+      await softDeleteFutureInstancesForSeries(
+        txCtx.db,
+        { id: eventId, orgId: request.originalAoId },
+        txCtx.session,
+      );
     }
     await softDeleteFutureInstancesForOrg(txCtx.db, request.originalAoId);
   });

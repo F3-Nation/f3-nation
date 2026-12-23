@@ -108,8 +108,8 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
   const optionId = (index: number) => `${listId}-${index}`;
 
   return (
-    <div className="relative w-72 space-y-1 text-sm">
-      <label htmlFor={inputId} className="block font-medium">
+    <div className="relative w-full max-w-full space-y-1 text-sm wrap-anywhere sm:w-72">
+      <label htmlFor={inputId} className="sr-only">
         Org
       </label>
       <div className="flex items-center gap-2">
@@ -142,7 +142,7 @@ export function OrgPicker({ selectedLabel, onPick }: OrgPickerProps) {
         autoComplete="off"
         value={text}
         placeholder="Search orgs by name…"
-        className="w-full rounded-md border px-3 py-1.5"
+        className="w-full rounded-lg border bg-white px-3 py-2.5"
         onChange={(e) => {
           setText(e.target.value);
           setDismissedTerm(null);

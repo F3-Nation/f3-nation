@@ -583,10 +583,12 @@ async function repairDrift(
   );
   if (deactivate.length > 0) {
     const done = await tx<{ id: number }[]>`
-      UPDATE event_instances
-      SET is_active = false, updated = timezone('utc'::text, now())
-      WHERE id = ANY(${deactivate}::int[]) AND is_active
-      RETURNING id
+      UPDATE event_instances ei
+      SET is_active = false, updated = timezone('utc'::text, now()),
+          deactivated_by_series_end = s.is_active AND s.end_date IS NOT NULL AND ei.start_date > s.end_date
+      FROM events s
+      WHERE ei.series_id = s.id AND ei.id = ANY(${deactivate}::int[]) AND ei.is_active
+      RETURNING ei.id
     `;
     expectCount("deactivate", deactivate.length, done.length);
   }

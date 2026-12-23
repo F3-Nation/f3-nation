@@ -45,7 +45,9 @@ gcloud run jobs execute f3-staging-refresh --project f3data --region us-central1
    `public_history` schemas with a read-only login. History table data is
    excluded; the audit helpers and empty history tables keep source triggers
    usable in the copy. Never `codex`, `regionpages` or `temp`: they hold PII
-   nothing here classifies.
+   nothing here classifies. `obfuscate-db`'s coverage checks skip `codex`, so
+   drop that schema from any copy you scrub by hand: its admin emails and its
+   submitters' names, emails and submission data would otherwise stay in place.
 3. Restores the dump into a throwaway Postgres inside the job's container and
    deletes the dump. Raw prod data never leaves that container.
 4. Obfuscates the copy (`obfuscate-db`), then runs the verification suite
@@ -675,6 +677,7 @@ URL repointed at its staging equivalent; **KEEP**: non-PII, left untouched.
 | `events`                                                                                                                   | `description`                                                | REPLACE (lorem)            |                                                                                                                                                                                                                                                                                                                                                                             |
 | `events`                                                                                                                   | `meta` (json)                                                | SCRUB                      |                                                                                                                                                                                                                                                                                                                                                                             |
 | `events`                                                                                                                   | `last_annual_review`                                         | KEEP                       | Review date, no PII                                                                                                                                                                                                                                                                                                                                                         |
+| `event_instances`                                                                                                          | `deactivated_by_series_end`, `series_slot_date`              | KEEP                       | Scheduling state for restoring workouts and reserving moved dates.                                                                                                                                                                                                                                                                                                          |
 | `event_instances`                                                                                                          | `email`                                                      | OBFUSCATE (email)          |                                                                                                                                                                                                                                                                                                                                                                             |
 | `event_instances`                                                                                                          | `description`, `preblast`, `backblast`                       | REPLACE (lorem)            | Free text authored by users; a backblast is `Q: {q_name} … PAX: {pax_names}`, so it names people                                                                                                                                                                                                                                                                            |
 | `event_instances`                                                                                                          | `preblast_rich`, `backblast_rich`                            | REPLACE (lorem, Block Kit) | Slack Block Kit: every `text` / `alt_text` string becomes lorem; `user`, `usergroup`, `channel` and `link` elements become plain lorem text; block types, ids, styles and emoji are kept, then the usual SCRUB runs over the rest                                                                                                                                           |
@@ -698,6 +701,13 @@ URL repointed at its staging equivalent; **KEEP**: non-PII, left untouched.
 | `auth_accounts`                                                                                                            | all                                                          | TRUNCATE                   | OAuth refresh/access/id tokens per user                                                                                                                                                                                                                                                                                                                                     |
 | `api_keys`                                                                                                                 | all                                                          | DELETE                     | Live API secrets; cascades `roles_x_api_keys_x_org`. Staging gets its own keys. With `--preserve-local-seed`, `local-*` keys survive                                                                                                                                                                                                                                        |
 | `permissions`, `roles`, `event_types`, `event_tags`, join tables (`*_x_*` except `orgs_x_slack_spaces`), `alembic_version` | all                                                          | KEEP                       | Reference data / integer-FK join rows, no PII                                                                                                                                                                                                                                                                                                                               |
+
+### `audit` schema
+
+`review_activity_boundary.singleton` (boolean) and `since` (reload timestamp)
+are **KEEP** in the disposable copy. Neither identifies a person or record.
+The load excludes this schema: truncating staging orgs sets staging's own
+cutoff so retained history cannot count against replacement records.
 
 ### `public_history` schema
 
@@ -736,8 +746,9 @@ grants, overriding default privileges.
 The coverage gate covers every table, partitioned table and materialized view
 in every non-system schema (not just `public` and `auth`), so a new schema
 stops the run until it's classified here. Excluded: `drizzle` (migration
-bookkeeping) and the `refresh_keep*` holding schemas the staging scripts
-create.
+bookkeeping), the `refresh_keep*` holding schemas the staging scripts create,
+and `codex` (never copied by staging refresh; drop it before any manual
+scrub).
 
 ### `auth` schema (OAuth/OIDC provider, apps/auth)
 

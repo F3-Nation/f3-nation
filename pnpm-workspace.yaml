@@ -152,6 +152,7 @@ catalog:
   vitest-canvas-mock: ^1.2.0
   zod: ^4.6.7
   zustand: ^5.1.0
+  "@electric-sql/pglite": ^0.5.11
 # Key peer-dependent packages by their peers' versions only, not by each peer's
 # own peer subtree. Without this, a difference deep in a peer chain (such as
 # which supports-color debug resolves under next's @babel/core) forks next-auth
@@ -160,11 +161,6 @@ catalog:
 dedupePeers: true
 overrides:
   "esbuild@<=0.24.2": "0.28.2" # GHSA-67mh-4wv8-2f99 (dev server accepts cross-origin requests); via drizzle-kit (packages/db, and better-auth's peer)>@esbuild-kit/esm-loader>@esbuild-kit/core-utils, which pins esbuild ~0.18.20; remove once drizzle-kit resolves esbuild >0.24.2 without it. Keep in lockstep with the `esbuild` catalog entry: a second patched version splits the esbuild peer of vite and esbuild-register in packages/db.
-peerDependencyRules:
-  allowedVersions:
-    eslint-plugin-react>eslint: "10"
-    eslint-plugin-react-hooks>eslint: "10"
-    eslint-plugin-jsx-a11y>eslint: "10"
 # @hookform/resolvers declares only react-hook-form as a peer, not its validator,
 # so pnpm's isolated linker never symlinks zod into the resolver's virtual-store
 # dir. Its `@hookform/resolvers/zod` entry then does `import "zod/v4/core"`, which
@@ -179,6 +175,14 @@ packageExtensions:
     peerDependenciesMeta:
       zod:
         optional: true
+  # Both plugins work with ESLint 10 but still declare peers that stop at 9.
+  # A `:peer` override would do the same, but Renovate cannot parse that key.
+  eslint-plugin-jsx-a11y:
+    peerDependencies:
+      eslint: ^10
+  eslint-plugin-react:
+    peerDependencies:
+      eslint: ^10
 allowBuilds:
   "@sentry/cli": true
   core-js: true

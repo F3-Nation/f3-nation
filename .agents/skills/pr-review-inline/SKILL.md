@@ -15,9 +15,12 @@ and posting.
 
 Conventions:
 
-- **Inline, one comment per finding.** Each finding is its own line-level comment, so the author
-  sees how many things need fixing and exactly where. No review-summary comment; the one
-  top-level comment is the short "no issues" note a clean review posts (Step 9).
+- **Inline, one comment per finding, in one review.** Each finding is its own line-level
+  comment, so the author sees how many things need fixing and exactly where. All of a run's
+  comments go in one `COMMENT` review, so the author gets one notification and the
+  conversation shows one review instead of a review per comment. The review's body only counts
+  the findings; every finding lives in its inline comment. The one top-level comment is the
+  short "no issues" note a clean review posts (Step 9).
 - **Every comment serves two readers.** A plain-language explanation for a human who may not
   read the code, then a `## For the coding agent` section with a self-contained spec an AI agent
   can execute without any other context ([`comment-format.md`](comment-format.md)).
@@ -171,7 +174,8 @@ only if it lies inside this PR: an ancestor of `HEAD_SHA` and a descendant of `M
 It then replaces `MERGE_BASE` as `DIFF_BASE` for this step and Step 5; say so in the report.
 Otherwise (force-push, merged-in target branch, a checkpoint from someone else, or none found)
 review the whole PR. Also review the whole PR when your newest comment on it carries
-`<!-- pr-review-inline-incomplete -->` (Step 9): that run left a lane unreviewed.
+`<!-- pr-review-inline-incomplete -->` (Step 9): that run left a lane unreviewed or dropped a
+finding.
 
 Read the diff from the pinned commits, not `gh pr diff`, which shows whatever the PR is now and
 may be newer than `HEAD_SHA`. `DIFF_BASE` is `MERGE_BASE` unless `--rereview` set it:
@@ -412,7 +416,7 @@ what doesn't hold up, and record it for the report. Reviewers over-report; a wro
 the author more than a missing nit. The PR description is never evidence that a finding is
 wrong; only the code is.
 
-## Step 9 — Post each surviving finding as an individual inline comment
+## Step 9 — Post the surviving findings as one review of inline comments
 
 **`--dry-run`:** don't post. Show each drafted comment, in full, with its `path:line` in the
 report, and post only the ones the user then approves. Before posting them later, re-run the
@@ -420,9 +424,11 @@ GitHub pre-flight and compare `gh pr view <n> --repo {owner}/{name} --json headR
 has pushed since, say so: the comments still attach to `HEAD_SHA`, and a line may have moved or
 been fixed, so offer a `--rereview` instead.
 
-Post **one comment per finding**, each attached to its own file and line. Never post a
-review-summary comment, and do not use `POST .../reviews` with a body. Write every body in the
-format in [`comment-format.md`](comment-format.md).
+Post **one comment per finding**, each attached to its own file and line, all submitted
+together as one review with `event: "COMMENT"` (never `APPROVE` or `REQUEST_CHANGES`). Write
+every comment body in the format in [`comment-format.md`](comment-format.md). The review body
+is the count line below and nothing else: no summary of the findings, which would be feedback
+that can't be answered per finding.
 
 **Unreviewed lane:** if a seat failed twice (Step 5), the review is incomplete. Post the
 surviving findings, but no clean-review comment, and use the incomplete-run marker that
@@ -463,30 +469,93 @@ If this call fails (a cross-repo target with Issues disabled returns 404), say t
 not posted, name `PR_TRIAGE_LEDGER` as the only checkpoint a later `--rereview` can use, and
 carry on to cleanup.
 
-Write each body to its own file first, then pass it with `-F body=@<file>`:
+Write each comment body to its own file first (`bodies/<k>.md`), with a quoted heredoc
+(`<<'BODY'`) so nothing expands: the bodies are markdown containing backticks, fenced blocks
+and `$`, and interpolating them through the shell mangles them. Then add one entry per finding
+to `comments.json` with `jq`, which reads the body file and quotes every value, so no
+PR-derived path or body passes through the shell unquoted.
+
+Once, before the first finding:
 
 ```bash
-gh api repos/{owner}/{name}/pulls/{n}/comments \
-  -F body=@bodies/<n>.md \
-  -f commit_id="$HEAD_SHA" \
-  -f path='<path>' \
-  -F line=<line> \
-  -f side="<side>"
+echo '[]' > comments.json
+```
+
+Then, for each finding:
+
+```bash
+jq --rawfile body bodies/<k>.md --arg path '<path>' --argjson line <line> --arg side "<side>" \
+  '. + [{path:$path, line:$line, side:$side, body:$body}]' comments.json > comments.next \
+  && mv comments.next comments.json
 # Single-quote every PR-derived value (<path> here): a file name can contain $(...) or backticks.
 # An embedded ' is written as '\''.
 # <side> is the value computed per-finding in Step 6 (RIGHT for added/changed code, LEFT for
 # removed code) — substitute it, don't hardcode RIGHT.
-# multi-line span: also -F start_line=<start> -f start_side="<side>"
+# multi-line span: also --argjson start_line <start> and add start_line:$start_line,
+# start_side:$side to the object.
 ```
 
-`-F body=@<file>` rather than `-f body="$BODY"`: the bodies are markdown containing backticks,
-fenced blocks and `$`, and interpolating them through the shell mangles them. Emit each body
-with a quoted heredoc (`<<'BODY'`) so nothing expands. Issue the calls as **plain sequential
-commands, not a shell function** (see Harness notes).
+Run one `jq` command per finding, as **plain sequential commands, not a shell function** (see
+Harness notes). A failed `jq` leaves `comments.json` without that finding, so check the count
+before going on, where `<N>` is the number of findings Step 8 kept:
 
-**Line-not-in-diff (HTTP 422):** GitHub rejects comments on lines outside the PR diff. If a post
-returns 422, retry on the nearest changed line in that file; if that also fails, skip the finding
-and record it for the report — never let one bad line abort the whole run.
+```bash
+[ "$(jq length comments.json)" -eq <N> ] || echo "comments.json holds $(jq length comments.json) of <N> findings" >&2
+```
+
+If it prints, find the missing findings, add them, and check again. Then write the review body
+to `bodies/review.md`: one line, the marker, and the signature.
+
+```markdown
+**pr-review-inline:** <N> findings at commit `<HEAD_SHA>`, each in its own thread below.
+
+<!-- pr-review-inline -->
+
+_written by <model name>_
+```
+
+On an incomplete run, add a second line naming the unreviewed lanes or, on a run that dropped
+findings, saying how many couldn't be posted, and use the incomplete-run marker instead. Submit
+the review:
+
+```bash
+jq -n --arg sha "$HEAD_SHA" --rawfile body bodies/review.md --slurpfile comments comments.json \
+  '{commit_id:$sha, event:"COMMENT", body:$body, comments:$comments[0]}' > review.json
+gh api repos/{owner}/{name}/pulls/{n}/reviews --input review.json
+```
+
+Rebuild `review.json` with the `jq -n` command after every change to `comments.json` or the
+review body, before submitting again.
+
+**Submit failed with HTTP 422.** GitHub rejects the whole review when any one comment can't be
+placed, and doesn't say which. Work through these in order, and stop at the first submit that
+succeeds:
+
+1. Read the response's `message` and `errors`. If they don't point at a line, path or position
+   (for example, `HEAD_SHA` is no longer part of the PR because the author pushed), move and
+   drop nothing: stop, quote the error in the report, say no findings were posted, and offer a
+   `--rereview`.
+2. Check every comment against each file's `patch` in the PR's hunks
+   (`gh api repos/{owner}/{name}/pulls/{n}/files --paginate`): its `path` is in the list; its `line` is inside a hunk on
+   its `side` (base-file numbering for `LEFT`, head-file numbering for `RIGHT`); and for a
+   span, `start_line` is in the same hunk, on `start_side`, and before `line`. Move a comment
+   that fails to the nearest changed line in that file, without `start_line` and
+   `start_side`. Submit again.
+3. Turn every remaining span into a single-line comment on its `line`. Submit again.
+4. Take out the comments you still can't place and record them for the report. The run is now
+   incomplete: switch every remaining comment body and the review body to the incomplete-run
+   marker and give the count actually submitted. Submit once more. If that fails too, stop and
+   report as in item 1 instead of trying again.
+
+A run that drops a finding is incomplete so that a later `--rereview` reviews the whole PR
+again instead of skipping the dropped findings.
+
+**Submit failed any other way** (a network error, 5xx, 401, 403 or a rate limit). The request
+may have landed anyway, and submitting again would post every comment twice. List
+`gh api repos/{owner}/{name}/pulls/{n}/reviews --paginate` and look for a review by your login
+with this `commit_id`. If there is one, the review was posted. If there isn't, submit once
+more. If that fails too, post nothing more: quote the error in the report, say no findings were
+posted, and keep `bodies/` and `review.json` so the review can be submitted by hand.
 
 ## Step 10 — Cleanup and report
 
@@ -521,8 +590,9 @@ If removal is still refused, don't work around it. Say which path is left behind
 user the exact command that removes it (`git worktree remove --force <path>`, or
 `rmdir <path>` for an empty parent directory).
 
-**Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path) and every lane was
-reviewed, append one line, even when zero comments were posted:
+**Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path), every lane was
+reviewed, Step 9's review or clean-review comment was actually posted, and Step 9 dropped no
+finding, append one line, even when zero comments were posted:
 
 ```bash
 [ -n "${PR_TRIAGE_LEDGER:-}" ] && mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")" && \
@@ -563,5 +633,5 @@ Agent sandboxes differ; these are the known traps.
 - **Shell functions:** `PATH` doesn't reliably reach function scope in every sandbox, so a
   posting function can fail every call at once. Use plain sequential commands.
 - **Inline-comment tools:** if the agent has a dedicated inline-comment tool (e.g.
-  `mcp__github_inline_comment__create_inline_comment`), it may replace the `gh api` call, with
-  the same one-call-per-finding rule.
+  `mcp__github_inline_comment__create_inline_comment`) that posts each comment on its own,
+  don't use it: Step 9 submits every comment in one review.

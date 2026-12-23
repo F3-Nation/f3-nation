@@ -13,9 +13,9 @@
 //            alerts, for use before the Slack app is connected.
 //   test     Post a sample "issue spiking" message to the alert channel.
 //
-// Needs POSTHOG_CLI_API_KEY: a PostHog personal API key with error_tracking,
+// Needs HOG_PERSONAL_API_KEY: a PostHog personal API key with error_tracking,
 // hog_function, integration, project and query access to the project. The
-// same variable configures posthog-cli. POSTHOG_CLI_HOST overrides the host.
+// same variable configures hog, the PostHog CLI. HOG_HOST overrides the host.
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -87,11 +87,16 @@ export function validateConfig(config) {
         errors.push(`alerts.${key}.where.${prop} must be a non-empty list`);
     }
   }
-  // PostHog documents spike events as not filterable on exception properties
-  // (at most they carry one sample exception's), so a `where` on them could
-  // silently drop real spikes.
-  if (config.alerts?.spiking?.where)
-    errors.push("alerts.spiking can't have a where filter");
+  // A spike event carries the properties of one sample exception from the
+  // batch that crossed the threshold (docs/ALERTING.md, "Environments").
+  // `environment` is the only filter the backtest can check against that, so
+  // it's the only one allowed.
+  for (const prop of Object.keys(config.alerts?.spiking?.where ?? {})) {
+    if (prop !== "environment")
+      errors.push(
+        `alerts.spiking.where can only filter environment, not ${prop}`,
+      );
+  }
   return errors;
 }
 
@@ -423,6 +428,19 @@ export function simulateSpikes(
   return fired.sort((a, b) => a.bucket - b.bucket);
 }
 
+// An estimate of the simulated spikes the spiking alert (`{ enabled, where }`)
+// posts to Slack: none while it's disabled, otherwise those its `where` lets
+// through. Each spike's `env` is the environment with the most events in its
+// bucket, which stands in for PostHog's one sample exception, so a bucket that
+// mixes environments can go either way.
+export function postedSpikes(fired, spiking) {
+  if (!spiking.enabled) return [];
+  const environments = spiking.where?.environment;
+  return environments
+    ? fired.filter((f) => environments.includes(f.env))
+    : fired;
+}
+
 // Roughly how many events a per-issue limit of `events` per `windowMinutes`
 // would have dropped, using fixed clock-aligned windows. It can only count
 // stored events: anything PostHog already dropped under an earlier limit is
@@ -449,16 +467,16 @@ export function ingestionOverflow(rows, limit) {
 // ---------------------------------------------------------------- PostHog API
 
 function client(config) {
-  const key = process.env.POSTHOG_CLI_API_KEY;
+  const key = process.env.HOG_PERSONAL_API_KEY;
   if (!key) {
     throw new Error(
-      "POSTHOG_CLI_API_KEY is not set. Create a personal API key in PostHog (Settings -> Personal API keys) and export it.",
+      "HOG_PERSONAL_API_KEY is not set. Create a personal API key in PostHog (Settings -> Personal API keys) and export it.",
     );
   }
-  const host = (process.env.POSTHOG_CLI_HOST || config.host).replace(/\/$/, "");
+  const host = (process.env.HOG_HOST || config.host).replace(/\/$/, "");
   // The key can change alert settings, so never send it unencrypted.
   if (!host.startsWith("https://"))
-    throw new Error("POSTHOG_CLI_HOST must be an https:// URL");
+    throw new Error("HOG_HOST must be an https:// URL");
   return createApi({ base: `${host}/api/projects/${config.projectId}`, key });
 }
 
@@ -666,6 +684,13 @@ async function backtest(config, flags) {
     `\nSpiking (threshold ${spike.threshold}, ${spike.multiplier}x baseline, snooze ${spike.snoozeMinutes} min): ` +
       `${fired.length} alerts on ${daysWithAlerts.size} days. By environment: ${JSON.stringify(byEnv)}`,
   );
+  const spiking = config.alerts.spiking;
+  if (spiking.where || !spiking.enabled) {
+    console.log(
+      `  Posted to Slack, estimated (${spiking.enabled ? `where ${JSON.stringify(spiking.where)}` : "alert off"}): ${postedSpikes(fired, spiking).length}. ` +
+        "Each spike counts as its bucket's most common environment; PostHog checks one sample exception, so mixed buckets can differ.",
+    );
+  }
   for (const f of fired) {
     console.log(
       `  ${new Date(f.bucket * 1000).toISOString().slice(0, 16)}Z  ${f.env.padEnd(8)} ${String(f.count).padStart(5)} in 5 min (baseline ${f.baseline.toFixed(1)})  issue ${f.issue}`,
@@ -791,6 +816,27 @@ export async function plan(
   return false;
 }
 
+// The spike event `test` sends. It carries the first environment the spiking
+// alert filters on, so the alert's own filter lets it through to Slack.
+export function sampleSpikeEvent(config, now) {
+  const environment = config.alerts.spiking.where?.environment?.[0];
+  return {
+    uuid: "00000000-0000-0000-0000-000000000000",
+    event: TRIGGERS.spiking.event,
+    distinct_id: "alerts-test",
+    timestamp: now.toISOString(),
+    properties: {
+      name: "Test alert",
+      description: "Sent by scripts/posthog/alerts.mjs test. No action needed.",
+      fingerprint: "alerts-test",
+      exception_timestamp: now.toISOString(),
+      current_bucket_value: 42,
+      computed_baseline: 2,
+      ...(environment === undefined ? {} : { environment }),
+    },
+  };
+}
+
 async function sendTest(config) {
   if (!config.alerts.spiking.enabled)
     throw new Error(
@@ -812,23 +858,7 @@ async function sendTest(config) {
     );
   const res = await api("POST", `/hog_functions/${spiking.id}/invocations/`, {
     mock_async_functions: false,
-    globals: {
-      event: {
-        uuid: "00000000-0000-0000-0000-000000000000",
-        event: TRIGGERS.spiking.event,
-        distinct_id: "alerts-test",
-        timestamp: new Date().toISOString(),
-        properties: {
-          name: "Test alert",
-          description:
-            "Sent by scripts/posthog/alerts.mjs test. No action needed.",
-          fingerprint: "alerts-test",
-          exception_timestamp: new Date().toISOString(),
-          current_bucket_value: 42,
-          computed_baseline: 2,
-        },
-      },
-    },
+    globals: { event: sampleSpikeEvent(config, new Date()) },
   });
   const failed = res.status !== "success";
   for (const log of res.logs ?? [])

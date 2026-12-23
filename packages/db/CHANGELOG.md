@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.16.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.15.0...pkg-db@0.16.0) (2026-12-21)
+
+
+### Features
+
+* **admin,homepage,api,db:** simplify annual review ([#2219](https://github.com/F3-Nation/f3-nation/issues/2219)) ([3942ac8](https://github.com/F3-Nation/f3-nation/commit/3942ac84b34324577549f8d811922dd415168643))
+* **homepage,api,db:** show annual review progress and maintenance activity ([#2228](https://github.com/F3-Nation/f3-nation/issues/2228)) ([8000fed](https://github.com/F3-Nation/f3-nation/commit/8000fedf39bec60fa8b3f09032dc5a22ad02e089))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.0
+
+## [0.15.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.14.0...pkg-db@0.15.0) (2026-12-17)
+
+
+### Features
+
+* **db:** load the dev snapshot without a hash pin ([#2145](https://github.com/F3-Nation/f3-nation/issues/2145)) ([f2ad783](https://github.com/F3-Nation/f3-nation/commit/f2ad78332aa42c3221fd03b1b701e3847d290343))
+* **db:** track codex schema in drizzle with primary keys ([#2049](https://github.com/F3-Nation/f3-nation/issues/2049)) ([21fc920](https://github.com/F3-Nation/f3-nation/commit/21fc920966a4de38220bbd8585090ef9eebca4fc))
+
 ## [0.14.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.13.0...pkg-db@0.14.0) (2026-12-12)
 
 

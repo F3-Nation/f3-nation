@@ -24,6 +24,8 @@ vi.mock("../lib/first-event-service", () => ({
   maybeNotifyRegionInABox: mockMaybeNotifyRegionInABox,
 }));
 
+import type { AppDb } from "@acme/db/client";
+import { softDeleteFutureInstancesForOrg } from "../lib/cascade-service";
 import { eq, inArray, schema, sql } from "@acme/db";
 import { LAST_ANNUAL_REVIEW_REQUIRED_MESSAGE } from "@acme/validators";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -946,6 +948,54 @@ describe("Event Router", () => {
       expect(rovingEvent?.location).toBeNull();
     });
 
+    it("returns each event's review date and sorts by it", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create test AO");
+      const reviews = ["2025-03-01", null, "2024-06-01"];
+      const events = await db
+        .insert(schema.events)
+        .values(
+          reviews.map((lastAnnualReview) => ({
+            name: `Review Sort ${uniqueId()}`,
+            orgId: ao.id,
+            isActive: true,
+            highlight: false,
+            startDate: "2026-01-01",
+            lastAnnualReview,
+          })),
+        )
+        .returning({ id: schema.events.id });
+      createdEventIds.push(...events.map((event) => event.id));
+      const [march, never, june] = events.map((event) => event.id);
+
+      const list = (desc: boolean) =>
+        createTestClient().map.event.all({
+          aoIds: [ao.id],
+          statuses: ["active"],
+          pageIndex: 0,
+          pageSize: 10,
+          sorting: [{ id: "lastAnnualReview", desc }],
+        });
+      const ascending = await list(false);
+      const descending = await list(true);
+
+      expect(
+        ascending.events.map((event) => [event.id, event.lastAnnualReview]),
+      ).toEqual([
+        [june, "2024-06-01"],
+        [march, "2025-03-01"],
+        [never, null],
+      ]);
+      expect(descending.events.map((event) => event.id)).toEqual([
+        never,
+        march,
+        june,
+      ]);
+    });
+
     it("should return response shape without pre-existing data", async () => {
       const client = createTestClient();
       const result = await client.map.event.all({
@@ -1678,6 +1728,90 @@ describe("Event Router", () => {
         });
 
         expect(await storedReview(input.id)).toBe("2026-06-01");
+      });
+
+      it("rejects future review dates on create and update", async () => {
+        const input = await createEditableSeries();
+        const client = createTestClient();
+        const futureDate = new Date(Date.now() + 7 * 86_400_000)
+          .toISOString()
+          .slice(0, 10);
+
+        const name = `Future review event ${uniqueId()}`;
+
+        const reviewInput = {
+          ...input,
+          lastAnnualReview: futureDate,
+          reviewUtcOffsetMinutes: 0,
+        };
+
+        const before = await db
+          .select()
+          .from(schema.events)
+          .where(eq(schema.events.id, input.id));
+
+        await expect(
+          client.event.crupdate({
+            ...reviewInput,
+            id: undefined,
+            name,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(
+          await db
+            .select()
+            .from(schema.events)
+            .where(eq(schema.events.name, name)),
+        ).toHaveLength(0);
+
+        await expect(client.event.crupdate(reviewInput)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "Last annual review can't be in the future.",
+        });
+
+        expect(
+          await db
+            .select()
+            .from(schema.events)
+            .where(eq(schema.events.id, input.id)),
+        ).toEqual(before);
+
+        expect(await storedReview(input.id)).toBe("2025-01-01");
+        const clock = vi
+          .spyOn(Date, "now")
+          .mockReturnValue(Date.parse("2026-01-01T10:00:00Z"));
+
+        try {
+          const boundaryInput = {
+            ...input,
+            lastAnnualReview: "2026-01-02",
+          };
+
+          await expect(
+            client.event.crupdate({
+              ...boundaryInput,
+              reviewUtcOffsetMinutes: 0,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message: "Last annual review can't be in the future.",
+          });
+
+          expect(await storedReview(input.id)).toBe("2025-01-01");
+
+          await client.event.crupdate({
+            ...boundaryInput,
+            reviewUtcOffsetMinutes: 840,
+          });
+
+          expect(await storedReview(input.id)).toBe("2026-01-02");
+        } finally {
+          clock.mockRestore();
+        }
       });
 
       it.each([
@@ -3122,132 +3256,156 @@ describe("Event Router", () => {
       expect(instances).toEqual([{ id: instance.id, isActive: true }]);
     });
 
-    it("rejects an update when the event organization changes before its row lock", async () => {
-      const region = await createTestRegion();
-      if (!region) return;
-      const sourceAo = await createTestAO(region.id);
-      const concurrentAo = await createTestAO(region.id);
-      const destinationAo = await createTestAO(region.id);
-      if (!sourceAo || !concurrentAo || !destinationAo) return;
-      const eventType = await createTestEventType();
-      if (!eventType) return;
-      const adminSession = await createAdminSession();
-      for (const ao of [sourceAo, concurrentAo, destinationAo]) {
-        adminSession.roles?.push({
-          orgId: ao.id,
-          orgName: ao.name,
-          roleName: "admin",
-        });
-        adminSession.user?.roles.push({
-          orgId: ao.id,
-          orgName: ao.name,
-          roleName: "admin",
-        });
-      }
-      await mockAuthWithSession(adminSession);
+    it.each(["organization", "end date"] as const)(
+      "rejects an update when the event %s changes before its row lock",
+      async (change) => {
+        const dateChanged = change === "end date";
+        const region = await createTestRegion();
+        if (!region) return;
+        const sourceAo = await createTestAO(region.id);
+        const concurrentAo = await createTestAO(region.id);
+        const destinationAo = await createTestAO(region.id);
+        if (!sourceAo || !concurrentAo || !destinationAo) return;
+        const eventType = await createTestEventType();
+        if (!eventType) return;
+        const adminSession = await createAdminSession();
+        for (const ao of [sourceAo, concurrentAo, destinationAo]) {
+          adminSession.roles?.push({
+            orgId: ao.id,
+            orgName: ao.name,
+            roleName: "admin",
+          });
+          adminSession.user?.roles.push({
+            orgId: ao.id,
+            orgName: ao.name,
+            roleName: "admin",
+          });
+        }
+        await mockAuthWithSession(adminSession);
 
-      const [event] = await db
-        .insert(schema.events)
-        .values({
-          name: `Concurrent org event ${uniqueId()}`,
-          orgId: sourceAo.id,
+        const [event] = await db
+          .insert(schema.events)
+          .values({
+            name: `Concurrent org event ${uniqueId()}`,
+            orgId: sourceAo.id,
+            locationId: null,
+            dayOfWeek: null,
+            startTime: "0530",
+            endTime: "0615",
+            startDate: "2020-01-06",
+            isActive: true,
+            highlight: false,
+            isPrivate: false,
+          })
+          .returning();
+        if (!event) throw new Error("Failed to create test event");
+        createdEventIds.push(event.id);
+
+        let signalLockHeld!: () => void;
+        let releaseLock!: () => void;
+        const lockHeld = new Promise<void>((resolve) => {
+          signalLockHeld = resolve;
+        });
+        const waitToReleaseLock = new Promise<void>((resolve) => {
+          releaseLock = resolve;
+        });
+        let blockerPid!: number;
+        const lockTransaction = db.transaction(async (tx) => {
+          await tx
+            .update(schema.events)
+            .set(
+              dateChanged
+                ? { endDate: "2030-01-07" }
+                : { orgId: concurrentAo.id },
+            )
+            .where(eq(schema.events.id, event.id));
+          const [backend] = (await tx.execute(
+            sql`SELECT pg_backend_pid() AS pid`,
+          )) as unknown as { pid: number }[];
+          if (!backend) throw new Error("Failed to identify lock backend");
+          blockerPid = backend.pid;
+          signalLockHeld();
+          await waitToReleaseLock;
+        });
+
+        await lockHeld;
+        const update = createTestClient().event.crupdate({
+          id: event.id,
+          name: "Stale edit",
+          ...(dateChanged && { expectedEndDate: null }),
+          aoId: destinationAo.id,
+          regionId: region.id,
           locationId: null,
           dayOfWeek: null,
           startTime: "0530",
           endTime: "0615",
-          startDate: "2020-01-06",
-          isActive: true,
+          startDate: event.startDate,
+          endDate: null,
+          recurrencePattern: null,
+          recurrenceInterval: null,
+          indexWithinInterval: null,
           highlight: false,
-          isPrivate: false,
-        })
-        .returning();
-      if (!event) throw new Error("Failed to create test event");
-      createdEventIds.push(event.id);
+          isActive: true,
+          eventTypeIds: [eventType.id],
+          email: null,
+        });
 
-      let signalLockHeld!: () => void;
-      let releaseLock!: () => void;
-      const lockHeld = new Promise<void>((resolve) => {
-        signalLockHeld = resolve;
-      });
-      const waitToReleaseLock = new Promise<void>((resolve) => {
-        releaseLock = resolve;
-      });
-      let blockerPid!: number;
-      const lockTransaction = db.transaction(async (tx) => {
-        await tx
-          .update(schema.events)
-          .set({ orgId: concurrentAo.id })
-          .where(eq(schema.events.id, event.id));
-        const [backend] = (await tx.execute(
-          sql`SELECT pg_backend_pid() AS pid`,
-        )) as unknown as { pid: number }[];
-        if (!backend) throw new Error("Failed to identify lock backend");
-        blockerPid = backend.pid;
-        signalLockHeld();
-        await waitToReleaseLock;
-      });
-
-      await lockHeld;
-      const update = createTestClient().event.crupdate({
-        id: event.id,
-        name: event.name,
-        aoId: destinationAo.id,
-        regionId: region.id,
-        locationId: null,
-        dayOfWeek: null,
-        startTime: "0530",
-        endTime: "0615",
-        startDate: event.startDate,
-        endDate: null,
-        recurrencePattern: null,
-        recurrenceInterval: null,
-        indexWithinInterval: null,
-        highlight: false,
-        isActive: true,
-        eventTypeIds: [eventType.id],
-        email: null,
-      });
-
-      let waitingBackendPid: number | undefined;
-      let pollingError: unknown;
-      try {
-        for (let attempt = 0; attempt < 1000 && !waitingBackendPid; attempt++) {
-          const activity = (await db.execute(sql`
+        let waitingBackendPid: number | undefined;
+        let pollingError: unknown;
+        try {
+          for (
+            let attempt = 0;
+            attempt < 1000 && !waitingBackendPid;
+            attempt++
+          ) {
+            const activity = (await db.execute(sql`
             SELECT activity.pid, activity.wait_event_type
             FROM pg_stat_activity AS activity
             WHERE activity.wait_event_type = 'Lock'
               AND ${blockerPid} = ANY(pg_blocking_pids(activity.pid))
               AND activity.query ILIKE '%for update%'
           `)) as unknown as {
-            pid: number;
-            wait_event_type: string | null;
-          }[];
-          waitingBackendPid = activity.find(
-            ({ wait_event_type }) => wait_event_type === "Lock",
-          )?.pid;
-          if (!waitingBackendPid) {
-            await new Promise((resolve) => setTimeout(resolve, 10));
+              pid: number;
+              wait_event_type: string | null;
+            }[];
+            waitingBackendPid = activity.find(
+              ({ wait_event_type }) => wait_event_type === "Lock",
+            )?.pid;
+            if (!waitingBackendPid) {
+              await new Promise((resolve) => setTimeout(resolve, 10));
+            }
           }
+        } catch (error) {
+          pollingError = error;
+        } finally {
+          releaseLock();
+          await Promise.allSettled([lockTransaction, update]);
         }
-      } catch (error) {
-        pollingError = error;
-      } finally {
-        releaseLock();
-        await Promise.allSettled([lockTransaction, update]);
-      }
 
-      expect(pollingError).toBeUndefined();
-      expect(waitingBackendPid).toBeDefined();
-      await expect(update).rejects.toMatchObject({
-        code: "CONFLICT",
-        message: "Event was modified concurrently; reload and retry",
-      });
-      const [unchangedEvent] = await db
-        .select({ orgId: schema.events.orgId })
-        .from(schema.events)
-        .where(eq(schema.events.id, event.id));
-      expect(unchangedEvent?.orgId).toBe(concurrentAo.id);
-    }, 30000);
+        expect(pollingError).toBeUndefined();
+        expect(waitingBackendPid).toBeDefined();
+        await expect(update).rejects.toMatchObject({
+          code: "CONFLICT",
+          message: dateChanged
+            ? "The end date changed. Reopen the workout and try again."
+            : "Event was modified concurrently; reload and retry",
+        });
+        const [unchangedEvent] = await db
+          .select({
+            orgId: schema.events.orgId,
+            name: schema.events.name,
+            endDate: schema.events.endDate,
+          })
+          .from(schema.events)
+          .where(eq(schema.events.id, event.id));
+        expect(unchangedEvent).toEqual({
+          orgId: dateChanged ? sourceAo.id : concurrentAo.id,
+          name: event.name,
+          endDate: dateChanged ? "2030-01-07" : null,
+        });
+      },
+      30000,
+    );
 
     it("creates instances when an inactive one-off becomes an active series", async () => {
       const region = await createTestRegion();
@@ -3354,6 +3512,16 @@ describe("Event Router", () => {
       if (result.event) {
         createdEventIds.push(result.event.id);
       }
+      // A new event counts as reviewed on the UTC day it was created.
+      const [stored] = await db
+        .select({
+          lastAnnualReview: schema.events.lastAnnualReview,
+          created: schema.events.created,
+        })
+        .from(schema.events)
+        .where(eq(schema.events.id, result.event?.id ?? -1));
+      expect(stored?.lastAnnualReview).toBeTruthy();
+      expect(stored?.lastAnnualReview).toBe(stored?.created.slice(0, 10));
     });
 
     it("should persist event tags and expose them in event reads", async () => {
@@ -3402,6 +3570,70 @@ describe("Event Router", () => {
           .find((event) => event.id === created.event!.id)
           ?.eventTagIds.sort(),
       ).toEqual(tagIds.sort());
+    });
+
+    it("rejects stale end date edits and clears without changing the stored series", async () => {
+      const region = (await createTestRegion())!;
+      const ao = (await createTestAO(region.id))!;
+      const eventType = (await createTestEventType())!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: ao.id, orgName: ao.name }),
+      );
+      const client = createTestClient();
+      const input = {
+        name: "Date conflict",
+        aoId: ao.id,
+        regionId: region.id,
+        locationId: null,
+        dayOfWeek: "monday" as const,
+        startTime: "0530",
+        endTime: "0615",
+        startDate: nextFutureMonday(1),
+        highlight: false,
+        isActive: true,
+        eventTypeIds: [eventType.id],
+        email: null,
+      };
+      const created = await client.event.crupdate({
+        ...input,
+        endDate: null,
+        expectedEndDate: null,
+        requireRegionMatch: true,
+      });
+      const id = created.event!.id;
+      createdEventIds.push(id);
+      const update = { ...input, id };
+      const saved = nextFutureMonday(4);
+      await client.event.crupdate({
+        ...update,
+        expectedEndDate: null,
+        endDate: saved,
+      });
+      for (const change of [
+        { expectedEndDate: null, endDate: nextFutureMonday(6) },
+        { expectedEndDate: nextFutureMonday(3), endDate: null },
+      ]) {
+        await expect(
+          client.event.crupdate({ ...update, ...change, name: "Stale" }),
+        ).rejects.toMatchObject({ code: "CONFLICT" });
+      }
+      expect((await client.event.byId({ id })).event).toMatchObject({
+        name: input.name,
+        endDate: saved,
+      });
+      await client.event.crupdate(update);
+      expect((await client.event.byId({ id })).event).toMatchObject({
+        name: input.name,
+        endDate: saved,
+      });
+      await client.event.crupdate({
+        ...update,
+        expectedEndDate: saved,
+        endDate: null,
+      });
+      expect((await client.event.byId({ id })).event).toMatchObject({
+        endDate: null,
+      });
     });
 
     it("should clear series and future instance tags when explicitly cleared", async () => {
@@ -3962,7 +4194,7 @@ describe("Event Router", () => {
       );
     });
 
-    it("does not notify for same-region moves or unrelated updates", async () => {
+    it("rejects stale regional moves and does not notify for same-region moves or unrelated updates", async () => {
       await mockAuthWithSession(await createAdminSession());
       const region = await createTestRegion();
       if (!region) return;
@@ -4005,7 +4237,51 @@ describe("Event Router", () => {
         email: null,
       };
 
-      await client.event.crupdate({ ...input, aoId: aoB.id });
+      const other = await createTestRegion();
+      if (!other) throw new Error("Missing second region");
+      const scoped = { ...input, aoId: aoB.id, requireRegionMatch: true };
+      for (const [moved, change] of [
+        [aoA, { parentId: other.id }],
+        [aoB, { parentId: other.id }],
+        [aoA, { isActive: false }],
+        [aoB, { orgType: "region" }],
+      ] as const) {
+        await db
+          .update(schema.orgs)
+          .set(change)
+          .where(eq(schema.orgs.id, moved.id));
+        await expect(client.event.crupdate(scoped)).rejects.toMatchObject({
+          code: "CONFLICT",
+          message:
+            "The workout region changed. Reopen the series and try again.",
+        });
+        expect(
+          await db
+            .select({ orgId: schema.events.orgId })
+            .from(schema.events)
+            .where(eq(schema.events.id, event.id)),
+        ).toEqual([{ orgId: aoA.id }]);
+        await db
+          .update(schema.orgs)
+          .set({ parentId: region.id, isActive: true, orgType: "ao" })
+          .where(eq(schema.orgs.id, moved.id));
+      }
+      const rejectedName = `Out of region ${uniqueId()}`;
+      await expect(
+        client.event.crupdate({
+          ...scoped,
+          id: undefined,
+          name: rejectedName,
+          regionId: other.id,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(
+        await db
+          .select({ id: schema.events.id })
+          .from(schema.events)
+          .where(eq(schema.events.name, rejectedName)),
+      ).toEqual([]);
+      await client.event.crupdate(scoped);
       await waitForEventRegionNotificationTasks();
       await client.event.crupdate({
         ...input,
@@ -5315,6 +5591,1053 @@ describe("Event Router", () => {
           rowsById,
         };
       };
+
+      const racePlacements = async (
+        seriesId: number,
+        operations: readonly (() => Promise<unknown>)[],
+      ) => {
+        const pending: Promise<unknown>[] = [];
+        let results: PromiseSettledResult<unknown>[];
+        try {
+          await db.transaction(async (tx) => {
+            const [blocker] = await tx
+              .select({ pid: sql<number>`pg_backend_pid()` })
+              .from(schema.events)
+              .where(eq(schema.events.id, seriesId))
+              .for("update");
+            if (!blocker) throw new Error("Missing series");
+            const blockers = [blocker.pid];
+            for (const operation of operations) {
+              pending.push(operation());
+              await vi.waitFor(
+                async () => {
+                  const waiting = await db.execute<{
+                    pid: number;
+                  }>(sql`SELECT pid FROM pg_stat_activity
+                  WHERE datname=current_database() AND wait_event_type='Lock'
+                  AND pg_blocking_pids(pid) && ARRAY[${sql.join(
+                    blockers.map((pid) => sql`${pid}`),
+                    sql`, `,
+                  )}]::int[]`);
+                  expect(waiting).toHaveLength(pending.length);
+                  if (waiting[0]) blockers.push(waiting[0].pid);
+                },
+                { timeout: 3000 },
+              );
+            }
+          });
+        } finally {
+          results = await Promise.allSettled(pending);
+        }
+        return results;
+      };
+
+      it.each(["date", "host"])(
+        "rejects a stale workout save after a concurrent %s change",
+        async (change) => {
+          const {
+            instances: { drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          await mockAuthWithSession(await createAdminSession());
+          const client = createTestClient();
+          const move = (startDate: string) =>
+            client.eventInstance.crupdate({
+              id: drifted.id,
+              orgId: unchangedInput.aoId,
+              startDate,
+            });
+          if (change === "date") {
+            const results = await racePlacements(unchangedInput.id, [
+              () => move(nextFutureMonday(6)),
+              () => move(nextFutureMonday(7)),
+            ]);
+            expect(results[0]?.status).toBe("fulfilled");
+            expect(results[1]).toMatchObject({
+              status: "rejected",
+              reason: {
+                code: "CONFLICT",
+                message: "Workout changed. Reload before saving.",
+              },
+            });
+            expect((await rowsById()).get(drifted.id)).toMatchObject({
+              startDate: nextFutureMonday(6),
+              seriesSlotDate: drifted.startDate,
+            });
+          } else {
+            const pending: Promise<unknown>[] = [];
+            try {
+              await db.transaction(async (tx) => {
+                const [blocker] = await tx
+                  .update(schema.eventInstances)
+                  .set({ orgId: host.id })
+                  .where(eq(schema.eventInstances.id, drifted.id))
+                  .returning({ pid: sql<number>`pg_backend_pid()` });
+                if (!blocker) throw new Error("Missing workout");
+                pending.push(move(nextFutureMonday(7)));
+                await vi.waitFor(
+                  async () => {
+                    const waiting = await db.execute(
+                      sql`SELECT pid FROM pg_stat_activity WHERE ${blocker.pid}=ANY(pg_blocking_pids(pid))`,
+                    );
+                    expect(waiting).toHaveLength(1);
+                  },
+                  { timeout: 3000 },
+                );
+              });
+            } finally {
+              await Promise.allSettled(pending);
+            }
+            await expect(pending[0]).rejects.toMatchObject({
+              code: "CONFLICT",
+              message: "Workout changed. Reload before saving.",
+            });
+            expect((await rowsById()).get(drifted.id)).toMatchObject({
+              orgId: host.id,
+              startDate: drifted.startDate,
+              seriesSlotDate: null,
+            });
+          }
+        },
+      );
+
+      it("does not disclose a private workout in a host access error", async () => {
+        const {
+          instances: { drifted, plain },
+          unchangedInput,
+        } = await setUpSeriesForInPlaceEdit();
+        const host = await createTestAO(unchangedInput.regionId);
+        if (!host) throw new Error("Missing host");
+        await db
+          .update(schema.eventInstances)
+          .set({ orgId: host.id, isPrivate: true })
+          .where(eq(schema.eventInstances.id, drifted.id));
+        await expect(
+          createTestClient().event.crupdate({
+            ...unchangedInput,
+            endDate: plain.startDate,
+          }),
+        ).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+          message:
+            "Editor access is required to change workouts at a restricted workout AO.",
+        });
+      });
+
+      it.each(["delete", "deactivate"])(
+        "requires host access for series %s even for a home admin",
+        async (action) => {
+          const {
+            instances: { drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          await db
+            .update(schema.eventInstances)
+            .set({ orgId: host.id })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          const before = await rowsById();
+          const session = await createAdminSession();
+          const roles = [
+            {
+              orgId: unchangedInput.aoId,
+              orgName: "Home",
+              roleName: "admin" as const,
+            },
+          ];
+          await mockAuthWithSession({
+            ...session,
+            roles,
+            user: { ...session.user, roles },
+          });
+          const disable = () =>
+            action === "delete"
+              ? createTestClient().event.delete({ id: unchangedInput.id })
+              : createTestClient().event.crupdate({
+                  ...unchangedInput,
+                  isActive: false,
+                });
+          await expect(disable()).rejects.toMatchObject({
+            code: "UNAUTHORIZED",
+            message: `Editor access is required to change workouts at ${host.name} (${drifted.startDate}).`,
+          });
+          expect(await rowsById()).toEqual(before);
+          expect(
+            await db
+              .select({ active: schema.events.isActive })
+              .from(schema.events)
+              .where(eq(schema.events.id, unchangedInput.id)),
+          ).toEqual([{ active: true }]);
+          await mockAuthWithSession(session);
+          await disable();
+          expect((await rowsById()).get(drifted.id)).toMatchObject({
+            isActive: false,
+            deactivatedBySeriesEnd: true,
+          });
+        },
+      );
+
+      it.each([
+        "cutoff",
+        "past cutoff",
+        "inactive ancestor",
+        "moved",
+        "other AO",
+        "inactive AO",
+        "inactive series",
+      ])(
+        "does not offer individual reactivation for a reserved date: %s",
+        async (reason) => {
+          const {
+            instances: { plain, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          if (reason === "inactive AO") {
+            await db
+              .update(schema.orgs)
+              .set({ isActive: false })
+              .where(eq(schema.orgs.id, host.id));
+            await mockAuthWithSession(await createAdminSession());
+          }
+          if (reason === "inactive ancestor") {
+            await db
+              .update(schema.orgs)
+              .set({ isActive: false })
+              .where(eq(schema.orgs.id, unchangedInput.regionId));
+            await mockAuthWithSession(await createAdminSession());
+          }
+          if (reason === "past cutoff")
+            await db
+              .update(schema.events)
+              .set({ endDate: plain.startDate })
+              .where(eq(schema.events.id, unchangedInput.id));
+          if (reason === "inactive series")
+            await db
+              .update(schema.events)
+              .set({ isActive: false })
+              .where(eq(schema.events.id, unchangedInput.id));
+          await db
+            .update(schema.eventInstances)
+            .set({
+              isActive: false,
+              orgId:
+                reason === "other AO" || reason === "inactive AO"
+                  ? host.id
+                  : unchangedInput.aoId,
+              deactivatedBySeriesEnd: reason === "cutoff",
+              seriesSlotDate: reason === "moved" ? drifted.startDate : null,
+              startDate:
+                reason === "moved" ? nextFutureMonday(6) : drifted.startDate,
+            })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          if (
+            reason === "inactive ancestor" ||
+            reason === "inactive AO" ||
+            reason === "inactive series"
+          ) {
+            await expect(
+              createTestClient().eventInstance.crupdate({
+                id: drifted.id,
+                orgId: reason === "inactive AO" ? host.id : unchangedInput.aoId,
+                startDate: drifted.startDate,
+                isActive: true,
+              }),
+            ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+          }
+          const before = await rowsById();
+          await expect(
+            createTestClient().eventInstance.crupdate({
+              id: plain.id,
+              orgId: unchangedInput.aoId,
+              startDate: drifted.startDate,
+            }),
+          ).rejects.toMatchObject({
+            code: "CONFLICT",
+            data: undefined,
+            message:
+              reason === "moved"
+                ? "A moved workout reserves this date. Edit that workout or choose another date."
+                : "An inactive workout reserves this date. Check the series and host AO or choose another date.",
+          });
+          expect(await rowsById()).toEqual(before);
+        },
+      );
+
+      it("reactivates the existing workout without moving the attempted replacement", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: drifted.id });
+        const move = {
+          id: plain.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+        };
+        await expect(client.eventInstance.crupdate(move)).rejects.toMatchObject(
+          {
+            code: "CONFLICT",
+            data: { inactiveWorkoutId: drifted.id },
+          },
+        );
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(false);
+        await client.eventInstance.crupdate({
+          ...move,
+          id: drifted.id,
+          isActive: true,
+        });
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)).toMatchObject({
+          isActive: true,
+          startDate: drifted.startDate,
+        });
+        expect(rows.get(plain.id)?.startDate).toBe(plain.startDate);
+        await expect(client.eventInstance.crupdate(move)).rejects.toMatchObject(
+          {
+            code: "CONFLICT",
+            data: undefined,
+            message:
+              "This series already has a workout for that date. Choose another date.",
+          },
+        );
+      });
+
+      it("keeps a canceled date reserved through series reactivation", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: drifted.id });
+        await expect(
+          client.eventInstance.crupdate({
+            id: plain.id,
+            orgId: unchangedInput.aoId,
+            startDate: drifted.startDate,
+          }),
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          data: { inactiveWorkoutId: drifted.id },
+        });
+        await client.event.crupdate({ ...unchangedInput, isActive: false });
+        await client.event.crupdate(unchangedInput);
+        expect(
+          [...(await rowsById()).values()]
+            .filter(
+              (row) => row.startDate === drifted.startDate && row.isActive,
+            )
+            .map((row) => row.id),
+        ).toEqual([drifted.id]);
+      });
+
+      it.each(["move", "extend"])(
+        "serializes a series cutoff race when %s locks first",
+        async (first) => {
+          const {
+            instances: { plain, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const client = createTestClient();
+          await client.event.crupdate({
+            ...unchangedInput,
+            endDate: plain.startDate,
+          });
+          const startDate = nextFutureMonday(6);
+          const move = () =>
+            client.eventInstance.crupdate({
+              id: drifted.id,
+              orgId: unchangedInput.aoId,
+              startDate,
+            });
+          const extend = () =>
+            client.event.crupdate({ ...unchangedInput, endDate: startDate });
+          const operations =
+            first === "move"
+              ? ([move, extend] as const)
+              : ([extend, move] as const);
+          const results = await racePlacements(unchangedInput.id, operations);
+          expect(results[0]?.status).toBe("fulfilled");
+          if (first === "extend")
+            expect(results[1]).toMatchObject({
+              status: "rejected",
+              reason: { code: "CONFLICT" },
+            });
+          else expect(results[1]?.status).toBe("fulfilled");
+          const dates = [...(await rowsById()).values()].filter(
+            (row) => row.startDate === startDate,
+          );
+          expect(dates).toHaveLength(1);
+          expect(dates[0]?.id === drifted.id).toBe(first === "move");
+        },
+      );
+
+      it("reserves a linked workout's slot across backblast moves and extension", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        const [leader] = await db
+          .insert(schema.users)
+          .values({ email: `blast-${uniqueId()}@example.com` })
+          .returning();
+        if (!leader) throw new Error("Missing leader");
+        createdUserIds.push(leader.id);
+        const move = (startDate: string) =>
+          client.eventInstance.saveBackblast({
+            eventInstanceId: drifted.id,
+            orgId: unchangedInput.aoId,
+            startDate,
+            name: "Workout",
+            backblast: "Workout",
+            backblastRich: [],
+            backblastTs: null,
+            paxCount: 1,
+            fngCount: 0,
+            meta: {},
+            qUserId: leader.id,
+            coQUserIds: [],
+            paxUserIds: [],
+          });
+        await move(nextFutureMonday(6));
+        await move(nextFutureMonday(7));
+        await expect(move(plain.startDate)).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)).toMatchObject({
+          seriesSlotDate: drifted.startDate,
+          startDate: nextFutureMonday(7),
+        });
+        expect(
+          [...rows.values()].some((row) => row.startDate === drifted.startDate),
+        ).toBe(false);
+      });
+
+      it("reserves the original series cutoff slot through repeated moves and partial extensions", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        const [leader] = await db
+          .insert(schema.users)
+          .values({ email: `moved-${uniqueId()}@example.com` })
+          .returning();
+        if (!leader) throw new Error("Missing leader");
+        createdUserIds.push(leader.id);
+        await db.insert(schema.attendance).values({
+          eventInstanceId: drifted.id,
+          userId: leader.id,
+          attendanceType: "q",
+          isPlanned: true,
+        });
+        const move = (startDate: string) =>
+          client.eventInstance.crupdate({
+            id: drifted.id,
+            orgId: unchangedInput.aoId,
+            startDate,
+          });
+        await move(nextFutureMonday(6));
+        await move(nextFutureMonday(7));
+        await expect(
+          client.eventInstance.crupdate({
+            id: plain.id,
+            orgId: unchangedInput.aoId,
+            startDate: drifted.startDate,
+          }),
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          message:
+            "A moved workout reserves this date. Edit that workout or choose another date.",
+        });
+        const edit = (endDate: string) =>
+          client.event.crupdate({ ...unchangedInput, endDate });
+        await edit(plain.startDate);
+        await edit(drifted.startDate);
+        const partial = [...(await rowsById()).values()];
+        expect(partial.some((row) => row.startDate === drifted.startDate)).toBe(
+          false,
+        );
+        await edit(nextFutureMonday(7));
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)).toMatchObject({
+          seriesSlotDate: drifted.startDate,
+          isActive: true,
+        });
+        expect(
+          [...rows.values()].filter(
+            (row) => row.startDate === nextFutureMonday(7),
+          ),
+        ).toHaveLength(1);
+        expect(
+          await db
+            .select()
+            .from(schema.attendance)
+            .where(eq(schema.attendance.eventInstanceId, drifted.id)),
+        ).toMatchObject([{ userId: leader.id, attendanceType: "q" }]);
+        await expect(move(nextFutureMonday(6))).rejects.toMatchObject({
+          code: "CONFLICT",
+        });
+        await move(drifted.startDate);
+        expect((await rowsById()).get(drifted.id)?.seriesSlotDate).toBeNull();
+      });
+
+      it("preserves series cutoff eligibility across AO shutdown without marking canceled dates", async () => {
+        const {
+          instances: { plain, closed, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: closed.id });
+        const setAO = (isActive: boolean) =>
+          client.org.crupdate({
+            id: unchangedInput.aoId,
+            name: `Series AO ${unchangedInput.aoId}`,
+            description: null,
+            email: null,
+            website: null,
+            phone: null,
+            twitter: null,
+            facebook: null,
+            instagram: null,
+            orgType: "ao",
+            isActive,
+          });
+        await setAO(false);
+        expect((await rowsById()).get(drifted.id)).toMatchObject({
+          isActive: false,
+          deactivatedBySeriesEnd: true,
+        });
+        await setAO(true);
+        await client.event.crupdate({
+          ...unchangedInput,
+          isActive: false,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        const rows = await rowsById();
+        expect(rows.get(drifted.id)?.isActive).toBe(true);
+        expect(rows.get(closed.id)?.isActive).toBe(false);
+      });
+
+      it.each(["shorten", "restore"])(
+        "does not wait on a concurrent host AO shutdown during %s",
+        async (action) => {
+          const {
+            instances: { plain, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const host = await createTestAO(unchangedInput.regionId);
+          if (!host) throw new Error("Missing host");
+          await db
+            .update(schema.eventInstances)
+            .set({ orgId: host.id })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          const edit = (endDate: string) =>
+            createTestClient().event.crupdate({ ...unchangedInput, endDate });
+          const restoring = action === "restore";
+          if (restoring) {
+            await mockAuthWithSession(await createAdminSession());
+            await edit(plain.startDate);
+          } else {
+            await mockAuthWithSession(
+              createEditorSession({
+                orgId: unchangedInput.aoId,
+                orgName: "Series AO",
+              }),
+            );
+          }
+          const before = await rowsById();
+          await db.transaction(async (tx) => {
+            const [blocker] = await tx
+              .update(schema.orgs)
+              .set({ isActive: false })
+              .where(eq(schema.orgs.id, host.id))
+              .returning({ pid: sql<number>`pg_backend_pid()` });
+            if (!blocker) throw new Error("Missing host");
+            let finished = false;
+            const result = Promise.allSettled([
+              edit(restoring ? drifted.startDate : plain.startDate),
+            ]).finally(() => {
+              finished = true;
+            });
+            await vi.waitFor(
+              async () => {
+                const waiting = await db.execute(
+                  sql`SELECT pid FROM pg_stat_activity WHERE ${blocker.pid}=ANY(pg_blocking_pids(pid))`,
+                );
+                expect(finished || waiting.length > 0).toBe(true);
+              },
+              { timeout: 3000 },
+            );
+            await softDeleteFutureInstancesForOrg(
+              tx as unknown as AppDb,
+              host.id,
+            );
+            expect(finished).toBe(true);
+            expect((await result)[0]).toMatchObject({
+              status: "rejected",
+              reason: restoring
+                ? {
+                    code: "BAD_REQUEST",
+                    message:
+                      "A workout AO is being updated. Retry the series edit.",
+                  }
+                : {
+                    code: "UNAUTHORIZED",
+                    message: `Editor access is required to change workouts at ${host.name} (${drifted.startDate}).`,
+                  },
+            });
+          });
+          const after = await rowsById();
+          expect(after.get(drifted.id)?.isActive).toBe(false);
+          expect(after.get(plain.id)).toEqual(before.get(plain.id));
+          expect(
+            await db
+              .select({ endDate: schema.events.endDate })
+              .from(schema.events)
+              .where(eq(schema.events.id, unchangedInput.id)),
+          ).toEqual([{ endDate: restoring ? plain.startDate : null }]);
+        },
+      );
+
+      it.each(["host", "series"] as const)(
+        "rejects extension under an inactive region of the %s AO",
+        async (side) => {
+          const {
+            instances: { closed, drifted },
+            unchangedInput,
+            rowsById,
+          } = await setUpSeriesForInPlaceEdit();
+          const region = await createTestRegion();
+          if (!region) throw new Error("Missing host region");
+          const host = await createTestAO(region.id);
+          if (!host) throw new Error("Missing host");
+          await db
+            .update(schema.eventInstances)
+            .set({ orgId: host.id })
+            .where(eq(schema.eventInstances.id, drifted.id));
+          await mockAuthWithSession(await createAdminSession());
+          const edit = (endDate: string) =>
+            createTestClient().event.crupdate({ ...unchangedInput, endDate });
+          await edit(closed.startDate);
+          const hidden = await rowsById();
+          expect(hidden.get(drifted.id)).toMatchObject({
+            isActive: false,
+            deactivatedBySeriesEnd: true,
+          });
+          const setRegion = (isActive: boolean) =>
+            db
+              .update(schema.orgs)
+              .set({ isActive })
+              .where(
+                eq(
+                  schema.orgs.id,
+                  side === "host" ? region.id : unchangedInput.regionId,
+                ),
+              );
+          await setRegion(false);
+          await expect(edit(drifted.startDate)).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            message:
+              "Reactivate the series AO, host AOs and their inactive parent organizations before restoring these workouts.",
+          });
+          expect(await rowsById()).toEqual(hidden);
+          expect(
+            await db
+              .select({ endDate: schema.events.endDate })
+              .from(schema.events)
+              .where(eq(schema.events.id, unchangedInput.id)),
+          ).toEqual([{ endDate: closed.startDate }]);
+          await setRegion(true);
+          await edit(drifted.startDate);
+          expect((await rowsById()).get(drifted.id)).toMatchObject({
+            isActive: true,
+            deactivatedBySeriesEnd: false,
+          });
+        },
+      );
+
+      it("checks the host AO on deferred series cutoff reactivation", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const host = await createTestAO(unchangedInput.regionId);
+        if (!host) throw new Error("Missing host");
+        await db
+          .update(schema.eventInstances)
+          .set({ orgId: host.id })
+          .where(eq(schema.eventInstances.id, drifted.id));
+        await mockAuthWithSession(await createAdminSession());
+        const edit = (isActive: boolean, endDate: string) =>
+          createTestClient().event.crupdate({
+            ...unchangedInput,
+            isActive,
+            endDate,
+          });
+        await edit(true, plain.startDate);
+        await edit(false, plain.startDate);
+        await edit(false, drifted.startDate);
+        const hidden = await rowsById();
+        await mockAuthWithSession(
+          createEditorSession({
+            orgId: unchangedInput.aoId,
+            orgName: "Series AO",
+          }),
+        );
+        await expect(edit(true, drifted.startDate)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+          message: `Editor access is required to change workouts at ${host.name} (${drifted.startDate}).`,
+        });
+        expect(await rowsById()).toEqual(hidden);
+        await mockAuthWithSession(await createAdminSession());
+        const setHost = (isActive: boolean) =>
+          db
+            .update(schema.orgs)
+            .set({ isActive })
+            .where(eq(schema.orgs.id, host.id));
+        await setHost(false);
+        await expect(edit(true, drifted.startDate)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: `Reactivate ${host.name} (${drifted.startDate}) before restoring these workouts.`,
+        });
+        expect(await rowsById()).toEqual(hidden);
+        await setHost(true);
+        await edit(true, drifted.startDate);
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(true);
+      });
+
+      it("keeps workouts and assignments through a series cutoff and restores them on extension", async () => {
+        const { instances, unchangedInput, rowsById, tagsOf, tags } =
+          await setUpSeriesForInPlaceEdit();
+        const { plain, ownTypes, closed, drifted } = instances;
+        const [leader, partner] = await db
+          .insert(schema.users)
+          .values(
+            ["leader", "partner"].map((role) => ({
+              email: `${role}-${uniqueId()}@example.com`,
+            })),
+          )
+          .returning();
+        if (!leader || !partner) throw new Error("Missing test users");
+        createdUserIds.push(leader.id, partner.id);
+        const assignments = await db
+          .insert(schema.attendance)
+          .values([
+            ...[plain, ownTypes, drifted].map((row) => ({
+              eventInstanceId: row.id,
+              userId: leader.id,
+              attendanceType: "q" as const,
+              isPlanned: true,
+            })),
+            {
+              eventInstanceId: ownTypes.id,
+              userId: partner.id,
+              attendanceType: "co_q",
+              isPlanned: true,
+            },
+            {
+              eventInstanceId: plain.id,
+              userId: partner.id,
+              attendanceType: "pax",
+              isPlanned: false,
+            },
+          ])
+          .returning();
+        const readAssignments = () =>
+          db
+            .select()
+            .from(schema.attendance)
+            .where(
+              inArray(
+                schema.attendance.id,
+                assignments.map((a) => a.id),
+              ),
+            )
+            .orderBy(schema.attendance.id);
+        const client = createTestClient();
+        const shorten = { ...unchangedInput, endDate: ownTypes.startDate };
+        await client.event.crupdate({ ...shorten, expectedEndDate: null });
+        const rows = await rowsById();
+        expect(rows.size).toBe(4);
+        expect(rows.get(plain.id)).toEqual(plain);
+        expect(rows.get(ownTypes.id)).toEqual(ownTypes);
+        expect(rows.get(drifted.id)?.isActive).toBe(false);
+        expect(rows.get(closed.id)).toMatchObject({
+          isActive: false,
+          seriesException: "closed",
+        });
+        expect(await readAssignments()).toEqual(assignments);
+        await client.event.crupdate(shorten);
+        expect(await rowsById()).toEqual(rows);
+        await client.eventInstance.crupdate({
+          id: drifted.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+          seriesId: unchangedInput.id,
+          description: "Bring gloves",
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          expectedEndDate: ownTypes.startDate,
+          endDate: nextFutureMonday(6),
+        });
+        const extended = await rowsById();
+        expect(extended.size).toBe(5);
+        expect(extended.get(drifted.id)).toMatchObject({
+          isActive: true,
+          description: "Bring gloves",
+        });
+        expect(extended.get(closed.id)?.seriesException).toBe("closed");
+        expect(await tagsOf(closed.id)).toEqual([tags.t2]);
+        expect(await readAssignments()).toEqual(assignments);
+        expect(
+          [...extended.values()].map((row) => row.startDate).sort(),
+        ).toEqual([2, 3, 4, 5, 6].map(nextFutureMonday));
+
+        await client.event.crupdate({
+          ...unchangedInput,
+          expectedEndDate: nextFutureMonday(6),
+          endDate: null,
+        });
+        const [series] = await db
+          .select({ endDate: schema.events.endDate })
+          .from(schema.events)
+          .where(eq(schema.events.id, unchangedInput.id));
+        expect(series?.endDate).toBeNull();
+        const reopened = await rowsById();
+        for (const [id, row] of extended) expect(reopened.get(id)).toEqual(row);
+        expect(await readAssignments()).toEqual(assignments);
+        expect(await tagsOf(closed.id)).toEqual([tags.t2]);
+      });
+
+      it("restores only the eligible dates after a series cutoff while inactive", async () => {
+        const {
+          instances: { plain, ownTypes, closed, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        await client.eventInstance.delete({ id: closed.id });
+        await client.event.crupdate({ ...unchangedInput, isActive: false });
+        await client.event.crupdate({
+          ...unchangedInput,
+          isActive: false,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: ownTypes.startDate,
+        });
+        const partial = await rowsById();
+        expect(partial.get(ownTypes.id)?.isActive).toBe(true);
+        expect(partial.get(drifted.id)?.isActive).toBe(false);
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        const all = await rowsById();
+        expect(all.get(drifted.id)?.isActive).toBe(true);
+        expect(all.get(closed.id)?.isActive).toBe(false);
+      });
+
+      it("requires editor access on other AOs affected by a series cutoff", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const sibling = await createTestAO(unchangedInput.regionId);
+        if (!sibling) throw new Error("Missing sibling");
+        await db
+          .update(schema.eventInstances)
+          .set({ orgId: sibling.id })
+          .where(eq(schema.eventInstances.id, drifted.id));
+        const before = await rowsById();
+        const edit = (endDate: string) =>
+          createTestClient().event.crupdate({ ...unchangedInput, endDate });
+        await expect(edit(plain.startDate)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+          message: `Editor access is required to change workouts at ${sibling.name} (${drifted.startDate}).`,
+        });
+        expect(await rowsById()).toEqual(before);
+        await mockAuthWithSession(await createAdminSession());
+        await edit(plain.startDate);
+        const hidden = await rowsById();
+        expect(hidden.get(drifted.id)?.isActive).toBe(false);
+        await mockAuthWithSession(
+          createEditorSession({
+            orgId: unchangedInput.aoId,
+            orgName: "Only series AO",
+          }),
+        );
+        await expect(edit(drifted.startDate)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+          message: `Editor access is required to change workouts at ${sibling.name} (${drifted.startDate}).`,
+        });
+        expect(await rowsById()).toEqual(hidden);
+        await mockAuthWithSession(await createAdminSession());
+        await edit(drifted.startDate);
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(true);
+      });
+
+      it("drops the series cutoff marker when a hidden date leaves its series", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await client.eventInstance.crupdate({
+          id: drifted.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+          seriesId: null,
+        });
+        const [detached] = await db
+          .select()
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, drifted.id));
+        expect(detached).toMatchObject({
+          isActive: false,
+          seriesId: null,
+          deactivatedBySeriesEnd: false,
+        });
+      });
+
+      it("preserves cutoff restoration on legacy saves and rejects activation beyond the end", async () => {
+        const {
+          instances: { plain, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        const input = {
+          id: drifted.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+        };
+        await expect(
+          client.eventInstance.crupdate({ ...input, isActive: true }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await client.eventInstance.crupdate({
+          ...input,
+          isActive: false,
+          description: "Updated",
+        });
+        expect((await rowsById()).get(drifted.id)).toMatchObject({
+          isActive: false,
+          deactivatedBySeriesEnd: true,
+          description: "Updated",
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        expect((await rowsById()).get(drifted.id)?.isActive).toBe(true);
+      });
+
+      it("respects individual cancellations made while hidden by a series cutoff", async () => {
+        const {
+          instances: { plain, ownTypes, drifted },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        const client = createTestClient();
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: plain.startDate,
+        });
+        await expect(
+          client.eventInstance.crupdate({
+            id: drifted.id,
+            orgId: unchangedInput.aoId,
+            startDate: drifted.startDate,
+            keepCanceled: true,
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await client.eventInstance.delete({ id: ownTypes.id });
+        await client.eventInstance.crupdate({
+          id: drifted.id,
+          orgId: unchangedInput.aoId,
+          startDate: drifted.startDate,
+          isActive: false,
+          keepCanceled: true,
+        });
+        await client.event.crupdate({
+          ...unchangedInput,
+          endDate: drifted.startDate,
+        });
+        const rows = await rowsById();
+        expect(rows.get(ownTypes.id)?.isActive).toBe(false);
+        expect(rows.get(drifted.id)?.isActive).toBe(false);
+      });
+
+      it("respects the series cutoff when reactivating a series", async () => {
+        const {
+          instances: { plain, ownTypes },
+          unchangedInput,
+          rowsById,
+        } = await setUpSeriesForInPlaceEdit();
+        await mockAuthWithSession(await createAdminSession());
+        const client = createTestClient();
+        const input = { ...unchangedInput, endDate: plain.startDate };
+        await client.event.crupdate(input);
+        await client.event.crupdate({ ...input, isActive: false });
+        expect((await rowsById()).get(plain.id)?.isActive).toBe(false);
+        await client.event.crupdate(input);
+        const rows = await rowsById();
+        expect(rows.get(plain.id)?.isActive).toBe(true);
+        expect(rows.get(ownTypes.id)?.isActive).toBe(false);
+      });
 
       it("should keep a date's own event types when only the series description changes", async () => {
         const { types, instances, unchangedInput, typesOf, rowsById } =

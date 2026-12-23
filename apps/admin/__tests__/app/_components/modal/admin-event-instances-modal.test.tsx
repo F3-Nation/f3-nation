@@ -16,8 +16,9 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ORPCError } from "~/orpc/react";
 import type * as ModalStore from "~/utils/store/modal";
-import { closeModal } from "~/utils/store/modal";
+import { closeModal, ModalType, openModal } from "~/utils/store/modal";
 import AdminEventInstancesModal, {
   EventInstanceFormSchema,
   seriesExceptionOptions,
@@ -147,9 +148,11 @@ vi.mock("@acme/ui/virtualized-combobox", () => ({
 vi.mock("~/orpc/react", () => ({
   ORPCError: class ORPCError extends Error {
     code: string;
-    constructor(code: string, options?: { message?: string }) {
+    data: unknown;
+    constructor(code: string, options?: { message?: string; data?: unknown }) {
       super(options?.message ?? code);
       this.code = code;
+      this.data = options?.data;
     }
   },
   invalidateQueries: vi.fn(),
@@ -159,12 +162,28 @@ vi.mock("~/orpc/react", () => ({
     }
     return { data: undefined, isLoading: false };
   },
-  useMutation: () => ({ mutateAsync: crupdateMutateAsync }),
+  useMutation: ({
+    onError,
+  }: {
+    onError: (err: unknown, input: unknown) => void;
+  }) => ({
+    mutateAsync: async (input: unknown) => {
+      try {
+        await crupdateMutateAsync(input);
+      } catch (err) {
+        onError(err, input);
+        throw err;
+      }
+    },
+  }),
   orpc: {
     eventInstance: {
       byId: { queryOptions: () => ({ queryKey: ["eventInstance.byId"] }) },
       crupdate: {
-        mutationOptions: () => ({ mutationKey: ["eventInstance.crupdate"] }),
+        mutationOptions: (options: object) => ({
+          ...options,
+          mutationKey: ["eventInstance.crupdate"],
+        }),
       },
     },
   },
@@ -523,6 +542,100 @@ describe("AdminEventInstancesModal", () => {
   });
 
   describe("submit", () => {
+    it("sends the active default for a new workout", async () => {
+      render(<AdminEventInstancesModal data={{}} />);
+      selectOption("Select a region", 3);
+      selectOption("Select an AO", 42);
+      fireEvent.change(field("Start date"), {
+        target: { value: "2027-01-04" },
+      });
+      save();
+      expect(await saved()).toMatchObject({ orgId: 42, isActive: true });
+    });
+
+    it.each([
+      [
+        "CONFLICT",
+        "This series already has a workout for that date. Choose another date.",
+      ],
+      ["CONFLICT", "Workout changed. Reload before saving."],
+      [
+        "BAD_REQUEST",
+        "Check the series end date and activate the series and host AO before restoring this workout.",
+      ],
+      ["INTERNAL_SERVER_ERROR", "Unexpected internal details"],
+    ] as const)("handles %s on save: %s", async (code, message) => {
+      renderEditing();
+      await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));
+      crupdateMutateAsync.mockRejectedValueOnce(
+        new ORPCError(code, { message }),
+      );
+      save();
+      await waitFor(() =>
+        expect(toastMock.error).toHaveBeenCalledWith(
+          code === "INTERNAL_SERVER_ERROR"
+            ? "Failed to save event instance"
+            : message,
+        ),
+      );
+    });
+
+    it("opens the reserved workout without submitting a reactivation", async () => {
+      renderEditing({ seriesId: 200 });
+      await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));
+      crupdateMutateAsync.mockRejectedValueOnce(
+        new ORPCError("CONFLICT", {
+          message: "Inactive workout",
+          data: { inactiveWorkoutId: 83 },
+        }),
+      );
+      save();
+      await screen.findByRole("button", { name: "Edit existing workout" });
+      expect(screen.getByRole("alert").textContent).toContain(
+        "September 1, 2026",
+      );
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Status to Active",
+      );
+      fireEvent.change(field("Start date"), {
+        target: { value: "2026-09-02" },
+      });
+      expect(
+        screen.queryByRole("button", { name: "Edit existing workout" }),
+      ).toBeNull();
+      fireEvent.change(field("Start date"), {
+        target: { value: "2026-09-01" },
+      });
+      fireEvent.click(
+        screen.getByRole("button", { name: "Edit existing workout" }),
+      );
+      expect(openModal).toHaveBeenCalledWith(ModalType.ADMIN_EVENT_INSTANCES, {
+        id: 83,
+      });
+      expect(crupdateMutateAsync).toHaveBeenCalledTimes(1);
+    });
+
+    it("explicitly cancels a hidden series workout in one save", async () => {
+      renderEditing({ isActive: false, seriesId: 200 });
+      await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));
+      fireEvent.click(
+        screen.getByLabelText("Keep canceled if the series is extended"),
+      );
+      save();
+      expect(await saved()).toMatchObject({
+        isActive: false,
+        seriesId: 200,
+        keepCanceled: true,
+      });
+    });
+
+    it("omits unchanged inactive status so a save is not a cancellation", async () => {
+      renderEditing({ isActive: false });
+      await waitFor(() => expect(field("Start date").value).toBe("2026-09-01"));
+      save();
+      expect(await saved()).not.toHaveProperty("isActive");
+    });
+
     it("converts the form's HH:mm times back to stored HHmm", async () => {
       renderEditing();
       await waitFor(() => {

@@ -1,6 +1,11 @@
 import { OrgType } from "@acme/shared/app/enums";
 
-import type { DueRowsResponse, OrgOption } from "./types";
+import type {
+  DueRowsResponse,
+  OrgOption,
+  ReviewProgress,
+  ReviewActivity,
+} from "./types";
 import type { ViewState } from "./url-state";
 import { PAGE_SIZE } from "./types";
 
@@ -52,15 +57,37 @@ async function apiGet<T>(
   }
 }
 
+type Scope = Pick<ViewState, "orgId" | "includeDescendants">;
+
+function scopeParams(view: Scope) {
+  const params = new URLSearchParams();
+  if (view.orgId != null) params.set("orgId", String(view.orgId));
+  params.set("includeDescendants", String(view.includeDescendants));
+  return params;
+}
+
+export function fetchProgress(scope: Scope, signal: AbortSignal) {
+  return apiGet<ReviewProgress>(
+    "/last-reviewed/progress",
+    scopeParams(scope),
+    signal,
+  );
+}
+
+export function fetchActivity(scope: Scope, signal: AbortSignal) {
+  return apiGet<ReviewActivity>(
+    "/last-reviewed/activity",
+    scopeParams(scope),
+    signal,
+  );
+}
+
 /** One page of rows due for review, for the view in the URL. */
 export function fetchDueRows(
   view: ViewState,
   signal?: AbortSignal,
 ): Promise<DueRowsResponse> {
-  const params = new URLSearchParams();
-  if (view.orgId != null) params.set("orgId", String(view.orgId));
-  params.set("includeDescendants", String(view.includeDescendants));
-  params.set("hideInactiveBranches", String(view.hideInactiveBranches));
+  const params = scopeParams(view);
   params.set("sortBy", view.sortBy);
   params.set("sortDir", view.sortDir);
   params.set("limit", String(PAGE_SIZE));

@@ -26,6 +26,7 @@ import { MobileFilterSheet } from "../mobile-filter-sheet";
 import { ResetFilter } from "../reset-filter";
 import { StatusFilter } from "../status-filter";
 import { RegionFilter } from "../region-filter";
+import { useLinkedSearch, useOpenLinkedRow } from "../use-list-deep-link";
 import { orgAdminConfig } from "./org-admin-config";
 import { findAncestorByType } from "./org-ancestry";
 import { OrgPickerFilter } from "./org-picker-filter";
@@ -141,7 +142,8 @@ function orgColumns(
 export function OrgTable({ orgType }: { orgType: OrgType }) {
   const config = orgAdminConfig[orgType];
   const { pagination, setPagination } = usePagination();
-  const [searchTerm, setSearchTerm] = useState("");
+  const linkedSearch = useLinkedSearch();
+  const [searchTerm, setSearchTerm] = useState(linkedSearch);
   const [sorting, setSorting] = useState<SortingSchema>([]);
   const resetPage = () => setPagination((prev) => ({ ...prev, pageIndex: 0 }));
   const filters = useOrgFilters(config, resetPage);
@@ -164,6 +166,10 @@ export function OrgTable({ orgType }: { orgType: OrgType }) {
           : {}),
       },
     }),
+  );
+  useOpenLinkedRow(
+    (id) => openModal(ModalType.ADMIN_ORG, { orgType, id }),
+    data !== undefined,
   );
   const rows = useMemo(
     () =>

@@ -1,5 +1,51 @@
 # Changelog
 
+## [7.2.0](https://github.com/F3-Nation/f3-nation/compare/api@7.1.0...api@7.2.0) (2026-12-21)
+
+
+### Features
+
+* **admin,homepage,api,db:** simplify annual review ([#2219](https://github.com/F3-Nation/f3-nation/issues/2219)) ([3942ac8](https://github.com/F3-Nation/f3-nation/commit/3942ac84b34324577549f8d811922dd415168643))
+* **homepage,api,db:** show annual review progress and maintenance activity ([#2228](https://github.com/F3-Nation/f3-nation/issues/2228)) ([8000fed](https://github.com/F3-Nation/f3-nation/commit/8000fedf39bec60fa8b3f09032dc5a22ad02e089))
+
+
+### Bug Fixes
+
+* **api:** reject future annual review dates ([#2205](https://github.com/F3-Nation/f3-nation/issues/2205)) ([10320fe](https://github.com/F3-Nation/f3-nation/commit/10320fe94f9280517aee1263a77b24b736430645))
+* **repo:** upgrade Node.js to 26.15.1 across development and container builds ([#2234](https://github.com/F3-Nation/f3-nation/issues/2234)) ([61160fe](https://github.com/F3-Nation/f3-nation/commit/61160fe7e696e7a43cdbfca3a524f3c490088655))
+* **slackbot:** retire superseded preblasts and check live attendance ([#2211](https://github.com/F3-Nation/f3-nation/issues/2211)) ([8112dfd](https://github.com/F3-Nation/f3-nation/commit/8112dfd08625b88a47bad982b877c6e82f5e4be2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.2.0
+    * @acme/db bumped to 0.16.0
+    * @acme/shared bumped to 0.11.0
+
+## [7.1.0](https://github.com/F3-Nation/f3-nation/compare/api@7.0.0...api@7.1.0) (2026-12-17)
+
+
+### Features
+
+* **api:** add optional Slack IDs to user.byId ([#2162](https://github.com/F3-Nation/f3-nation/issues/2162)) ([e7ef86a](https://github.com/F3-Nation/f3-nation/commit/e7ef86a808215cad45b84cb0512835d884537966))
+* **api:** make the map region count public ([#2177](https://github.com/F3-Nation/f3-nation/issues/2177)) ([c059f69](https://github.com/F3-Nation/f3-nation/commit/c059f698b2f6e3fec942458df65c055f5a93094a))
+* **homepage,api:** filter the /org Table by position and role, with AOs per region ([#2054](https://github.com/F3-Nation/f3-nation/issues/2054)) ([3272e04](https://github.com/F3-Nation/f3-nation/commit/3272e04c1b26eb7b6daf4763d52f1d221d20d28d))
+
+
+### Bug Fixes
+
+* **slackbot:** fit preblast dropdown labels within Slack limits ([#2104](https://github.com/F3-Nation/f3-nation/issues/2104)) ([01e3f6a](https://github.com/F3-Nation/f3-nation/commit/01e3f6a5677954fba46b32284d8d3ada3ec63375))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.1.0
+    * @acme/db bumped to 0.15.0
+
 ## [7.0.0](https://github.com/F3-Nation/f3-nation/compare/api@6.15.1...api@7.0.0) (2026-12-12)
 
 

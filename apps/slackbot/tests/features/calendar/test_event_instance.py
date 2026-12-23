@@ -11,6 +11,7 @@ from f3_data_models.models import Attendance_Type
 
 from application.event_instance import EventInstanceData
 from application.event_instance.service import EventInstanceService
+from application.preblast.service import PreblastService
 from application.series import SeriesData
 from features.calendar.event_instance import (
     CALENDAR_ADD_EVENT_INSTANCE_AO,
@@ -177,6 +178,7 @@ class EventInstanceServiceTest(unittest.TestCase):
             5,
             preblast_ts=1234567890,
             preblast_post_channel_id="C123",
+            expected=None,
             existing_instance=None,
         )
         self.assertEqual(result.preblast_ts, 1234567890)
@@ -562,39 +564,39 @@ class ApiEventInstanceRepositoryTest(unittest.TestCase):
         self.assertIn("eventTagId", kwargs["json"])
         self.assertIsNone(kwargs["json"]["eventTagId"])
 
-    def test_persist_posted_preblast_merges_post_channel(self):
-        self.client.get.return_value = {"eventInstance": {**self._raw_instance(id=11), "meta": {"keep": "yes"}}}
-        self.client.post.return_value = {"eventInstance": self._raw_instance(id=11)}
-        result = self.repo.persist_posted_preblast(11, preblast_ts=222, preblast_post_channel_id="CPOST")
-        _, kwargs = self.client.post.call_args
-        self.assertEqual(kwargs["json"]["preblastTs"], 222)
-        self.assertEqual(kwargs["json"]["meta"], {"keep": "yes", "preblast_post_channel_id": "CPOST"})
-        self.assertEqual(result.id, 11)
-        self.assertEqual(self.client.get.call_count, 1)
-
-    def test_persist_posted_preblast_keeps_every_event_type(self):
-        existing = _make_instance(id=11, event_type_ids=[5, 8])
-        self.client.post.return_value = {"eventInstance": self._raw_instance(id=11)}
-        self.repo.persist_posted_preblast(
-            11, preblast_ts=222, preblast_post_channel_id="CPOST", existing_instance=existing
-        )
-        _, kwargs = self.client.post.call_args
-        self.assertEqual(kwargs["json"]["eventTypeIds"], [5, 8])
-
-    def test_persist_posted_preblast_can_reuse_existing_instance(self):
-        existing = _make_instance(id=11, meta={"keep": "yes"})
-        self.client.post.return_value = {"eventInstance": self._raw_instance(id=11)}
+    def test_save_only_sends_the_post_and_returns_the_actual_predecessor(self):
+        existing = _make_instance(id=11, meta={"keep": "yes"}, event_type_ids=[5, 8], preblast_ts=1700000000.0001)
+        self.client.post.return_value = {"previousTs": 1700000001.0002, "previousChannel": "CMIDDLE"}
         result = self.repo.persist_posted_preblast(
-            11,
-            preblast_ts=222,
-            preblast_post_channel_id="CPOST",
-            existing_instance=existing,
+            11, preblast_ts=1700000002.0003, preblast_post_channel_id="CPOST", existing_instance=existing
         )
         self.client.get.assert_not_called()
-        _, kwargs = self.client.post.call_args
-        self.assertEqual(kwargs["json"]["preblastTs"], 222)
-        self.assertEqual(kwargs["json"]["meta"], {"keep": "yes", "preblast_post_channel_id": "CPOST"})
+        self.client.post.assert_called_once_with(
+            "/v1/slack/preblast", json={"eventInstanceId": 11, "channelId": "CPOST", "ts": "1700000002.000300"}
+        )
+        self.assertEqual(result.previous_preblast_ts, 1700000001.0002)
+        self.assertEqual(result.previous_preblast_channel, "CMIDDLE")
+        self.assertEqual(result.event_type_ids, [5, 8])
+        self.assertEqual(result.meta, {"keep": "yes", "preblast_post_channel_id": "CPOST"})
+
+    def test_fallback_sends_the_failed_destination_not_the_newly_loaded_pointer(self):
+        self.client.get.return_value = {"eventInstance": self._raw_instance(id=11)}
+        self.client.post.return_value = {"previousTs": 1700000000.0001, "previousChannel": None}
+        service = PreblastService(event_instance_service=EventInstanceService(repository=self.repo))
+        service.persist_posted_preblast(
+            instance_id=11, preblast_ts=1700000002.0003, channel_id="CPOST", expected=(1700000000.0001, None)
+        )
+        self.assertEqual(
+            self.client.post.call_args.kwargs["json"]["expected"], {"ts": "1700000000.000100", "channel": None}
+        )
+
+    def test_save_without_a_snapshot_loads_the_event(self):
+        self.client.get.return_value = {"eventInstance": self._raw_instance(id=11)}
+        self.client.post.return_value = {"previousTs": None, "previousChannel": None}
+        result = self.repo.persist_posted_preblast(11, preblast_ts=1700000000.0001, preblast_post_channel_id="CPOST")
         self.assertEqual(result.id, 11)
+        self.assertEqual(self.client.get.call_count, 1)
+        self.assertIsNone(result.previous_preblast_ts)
 
     def test_close_posts_correct_payload(self):
         instance = _make_instance(id=3, meta={"existing_key": "val"})
@@ -608,7 +610,6 @@ class ApiEventInstanceRepositoryTest(unittest.TestCase):
                 "startDate": "2026-06-01",
                 "startTime": "0600",
                 "endTime": "0700",
-                "isActive": True,
                 "isPrivate": False,
                 "highlight": False,
                 "eventTypeId": 5,
@@ -630,7 +631,6 @@ class ApiEventInstanceRepositoryTest(unittest.TestCase):
                 "startDate": "2026-06-01",
                 "startTime": "0600",
                 "endTime": "0700",
-                "isActive": True,
                 "isPrivate": False,
                 "highlight": False,
                 "eventTypeId": 5,

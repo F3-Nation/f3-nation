@@ -41,7 +41,7 @@ PostHog settings, such as suppression rules, are left alone.
 
 | Alert          | Fires when                                                                                               | Scope                                                      | On  |
 | -------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- | --- |
-| Issue spiking  | One issue logs at least `threshold` exceptions in 5 minutes, and more than `multiplier`× its normal rate | All environments (see below)                               | Yes |
+| Issue spiking  | One issue logs at least `threshold` exceptions in 5 minutes, and more than `multiplier`× its normal rate | `environment = prod` (see below)                           | Yes |
 | Issue reopened | An issue marked Resolved happens again                                                                   | `environment = prod`                                       | Yes |
 | New issue      | An error PostHog hasn't seen before appears                                                              | Server errors (`posthog-node`, `posthog-python`) in `prod` | No  |
 
@@ -73,15 +73,68 @@ the PR.
 ### Environments
 
 Staging and preview (`branch`) environments report to the same PostHog
-project. Reopened and new-issue alerts filter on `environment = prod`.
-**Spiking alerts aren't filtered**: PostHog documents its spike event as not
-filterable on exception properties such as `environment` (at most it carries
-one sample exception's), and a filter there could drop real spikes. In practice non-production environments almost never cross the
-threshold, because previews and staging see little traffic. If that changes,
-don't add a suppression rule for `environment = branch`: those rules match
-only exception type and message, so they can't select an environment. Noise
-that is accepted anyway is recorded in
+project. All three alerts filter on `environment = prod`.
+
+A spike event has no exception of its own. PostHog attaches the properties of
+one sample exception, taken from the batch that pushed the issue over the
+threshold, and spreads them onto the event before alert filters run
+([`nodejs/src/cdp/utils.ts`](https://github.com/PostHog/posthog/blob/master/nodejs/src/cdp/utils.ts),
+`exception_props`). So the spiking filter sees that sample's `environment`.
+Two cases can still drop a production spike, both rare:
+
+- An issue spiking in production while staging logs the same issue in the
+  same batch, and PostHog samples the staging exception.
+- An exception too large for PostHog to attach (it then sends the event
+  without `exception_props`). The reopened alert has the same limit.
+
+A third case is less rare. Spike detection and its snooze are per issue, not
+per environment, and PostHog has no setting to change that. When staging
+spikes on an issue production shares, the filter drops that notice and the
+issue is then snoozed for every environment, so a production spike on it in
+the snooze period (`spikeDetection.snoozeMinutes`) posts nothing. Without the
+filter, the staging notice would post instead; the production spike is snoozed
+either way. The backtest models this: its estimated "Posted to Slack" count
+leaves those out. That count is an estimate because it labels each spike with
+the environment that logged the most events in its 5-minute bucket, while
+PostHog checks one sample exception, so a mixed bucket can go either way. A
+spike that reaches `#prod-alerts` therefore isn't proof that production
+traffic alone crossed the threshold. Separate
+PostHog projects for production and the rest would remove it; until then,
+Cloud Monitoring still alerts on the API's labeled errors and Cloud Run
+platform failures ([below](#google-cloud-monitoring)).
+
+The filter keeps staging and preview spikes out of `#prod-alerts`, which is
+for production. `alerts.mjs` allows only `environment` in the spiking filter,
+because the backtest can check nothing else. Don't add a
+suppression rule for `environment = branch` instead: those rules match only
+exception type and message, so they can't select an environment. Noise that
+is accepted anyway is recorded in
 [`ACCEPTED_ERRORS.md`](ACCEPTED_ERRORS.md).
+
+### Map network errors
+
+The map sends "Could not reach the F3 Nation API" at most once a minute per
+cause from each open page, and not while the page is hidden or offline
+(`apps/map/src/lib/api-unavailable-reports.ts`), so one page with a failing
+connection sends at most five per cause in a 5-minute window, under
+`spikeDetection.threshold`. Each cause (`TypeError: Load failed`,
+`TimeoutError`, ...) has its own allowance, so a page that hits several
+causes sends more, and if PostHog groups them into one issue, enough causes
+from one page could still reach the threshold. The cost: an outage only
+browsers see (requests never reach the API) alerts only once enough visible,
+online pages report in the window. That counts pages, not people: each tab
+and each reload gets its own allowance. Each report sent
+carries `api_unavailable_suppressed`, the number of repeats of its cause that
+page dropped since its last report. Over a page's lifetime, its reports plus
+these counts are a lower bound on the failures it saw: a page sends its pending
+count only with its next report of the same cause, so repeats just before the
+page closes are never sent, a report can carry repeats from an earlier outage,
+and hidden or offline drops aren't counted. Only captured exceptions count: a
+query failure that is only logged to the console, and not captured by an error
+boundary or another reporter, sends nothing to PostHog. Cloud Monitoring also alerts on the API's labeled application
+errors and Cloud Run platform failures ([below](#google-cloud-monitoring)), but
+not on every failure the API sees: HTTP 5xx request logs with no event id
+don't page.
 
 ### Why not every new issue
 
@@ -127,8 +180,8 @@ production PostHog, so follow it with a PR the same day. Before a PR, run
 writes nothing. You need a PostHog **personal API key** with
 access to F3 Monorepo (Settings → Personal API keys; scopes: error tracking,
 hog functions, integrations, project and query, with write access to error
-tracking and hog functions). Export it as `POSTHOG_CLI_API_KEY`, the variable
-`posthog-cli` also uses.
+tracking and hog functions). Export it as `HOG_PERSONAL_API_KEY`, the variable
+`hog`, the PostHog CLI, also uses.
 
 ```bash
 # How often a setting would have alerted over the last 30 days. Flags try
