@@ -11,6 +11,7 @@ import {
   inArray,
   lte,
   ne,
+  notExists,
   schema,
   sql,
 } from "@acme/db";
@@ -109,9 +110,11 @@ export const breakdownSchema = z.object({
   year: z.number().int().describe("The year this is the story of."),
   complete: z
     .boolean()
-    .describe("Whether the year is over (UTC), so the numbers are final."),
+    .describe(
+      "Whether the numbers are final: the year is over (UTC) and no earlier `through` date was asked for.",
+    ),
   throughDate: date(
-    "The last date counted: December 31 of the year, or today if sooner",
+    "The last date counted: the `through` date when one earlier than today was asked for, otherwise today (UTC), and never after December 31 of the year",
   ),
   user: z
     .object({
@@ -243,12 +246,14 @@ export const breakdownSchema = z.object({
         together: z
           .number()
           .int()
-          .describe("Non-private workouts in the year both attended."),
+          .describe(
+            "Workouts in the year both attended, leaving out private ones and those of a private series.",
+          ),
         dates: z
           .array(date("A workout both attended"))
           .max(BREAKDOWN_MAX_POSTS)
           .describe(
-            "The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice.",
+            "The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice. Capped at the first 1,000, which `together` is not.",
           ),
       }),
     )
@@ -376,11 +381,26 @@ export const fetchBreakdown = async (
   if (first && !orgIds.includes(first.orgId)) orgIds.push(first.orgId);
   const orgs = await fetchOrgsWithRegion(db, orgIds);
 
-  // Who he posted with is only told from workouts that aren't private
+  // Who he posted with is only told from workouts that aren't private.
+  // Making a series private updates only its current and future instances,
+  // so an older one can still read as open: its series is checked too.
+  const privateSeries = db
+    .select({ id: schema.events.id })
+    .from(schema.events)
+    .where(
+      and(
+        eq(schema.events.id, instance.seriesId),
+        eq(schema.events.isPrivate, true),
+      ),
+    );
   const { crew, paxMet } = await fetchCrew(
     db,
     userId,
-    and(hisPostsInYear, eq(instance.isPrivate, false)),
+    and(
+      hisPostsInYear,
+      eq(instance.isPrivate, false),
+      notExists(privateSeries),
+    ),
   );
 
   return buildBreakdown({
@@ -495,7 +515,7 @@ const fetchCrew = async (
   const byId = new Map(names.map((name) => [name.id, name]));
 
   // The days he shared with each of them, from the same workouts counted
-  // above, so a man's dates always number his count.
+  // above, so a man's dates number his count (up to the cap on dates).
   const shared = await db
     .select({
       userId: other.userId,

@@ -60,6 +60,7 @@ describe("me.breakdown", () => {
   const createdUserIds: number[] = [];
   const createdOrgIds: number[] = [];
   const createdEventInstanceIds: number[] = [];
+  const createdSeriesIds: number[] = [];
   const createdLocationIds: number[] = [];
 
   let him: { id: number; email: string; f3Name: string | null };
@@ -117,6 +118,22 @@ describe("me.breakdown", () => {
       .returning();
     createdEventInstanceIds.push(instance!.id);
     return instance!.id;
+  };
+
+  const createSeries = async (orgId: number, isPrivate: boolean) => {
+    const [series] = await db
+      .insert(schema.events)
+      .values({
+        name: `Breakdown series ${uniqueId()}`,
+        orgId,
+        startDate: "2024-01-01",
+        isActive: true,
+        highlight: false,
+        isPrivate,
+      })
+      .returning();
+    createdSeriesIds.push(series!.id);
+    return series!.id;
   };
 
   const attend = (
@@ -227,6 +244,11 @@ describe("me.breakdown", () => {
         .delete(schema.eventInstances)
         .where(inArray(schema.eventInstances.id, createdEventInstanceIds));
     }
+    if (createdSeriesIds.length > 0) {
+      await db
+        .delete(schema.events)
+        .where(inArray(schema.events.id, createdSeriesIds));
+    }
     if (createdLocationIds.length > 0) {
       await db
         .delete(schema.locations)
@@ -266,7 +288,7 @@ describe("me.breakdown", () => {
         "2024-06-15",
         "2024-09-01",
       ]);
-      // The two June workouts share a date; the one created first is first
+      // The two June workouts share a date; the lower instance id is first
       expect(result.posts).toEqual([
         {
           date: "2024-01-01",
@@ -430,6 +452,63 @@ describe("me.breakdown", () => {
       expect(result.crew.map((member) => member.userId)).not.toContain(
         stranger.id,
       );
+    });
+
+    it("says nothing of who was at a workout whose series is private", async () => {
+      // Making a series private leaves its older instances reading as open
+      const man = await createUser("Breakdown Series Man");
+      const hidden = await createUser("Breakdown Hidden");
+      const seen = await createUser("Breakdown Seen");
+      const closed = await createWorkout(homeAoId, "2024-03-02", {
+        seriesId: await createSeries(homeAoId, true),
+      });
+      await attend(closed, man.id);
+      await attend(closed, hidden.id);
+      const open = await createWorkout(homeAoId, "2024-03-09", {
+        seriesId: await createSeries(homeAoId, false),
+      });
+      await attend(open, man.id);
+      await attend(open, seen.id);
+
+      const result = await fetchBreakdown(db, man.id, YEAR, AFTER);
+
+      // Both are his posts; only the open series says who was there
+      expect(result.totals.posts).toBe(2);
+      expect(result.totals.paxMet).toBe(1);
+      expect(result.crew).toEqual([
+        {
+          userId: seen.id,
+          f3Name: "Breakdown Seen",
+          avatarUrl: null,
+          together: 1,
+          dates: ["2024-03-09"],
+        },
+      ]);
+    });
+
+    it("leaves out a man who only planned to come", async () => {
+      const man = await createUser("Breakdown Planner Host");
+      const noShow = await createUser("Breakdown No Show");
+      const cameAnyway = await createUser("Breakdown Came Anyway");
+      const workout = await createWorkout(homeAoId, "2024-04-06");
+      await attend(workout, man.id);
+      await attend(workout, noShow.id, "pax", true);
+      // An HC and the post that followed it are one workout together
+      await attend(workout, cameAnyway.id, "pax", true);
+      await attend(workout, cameAnyway.id);
+
+      const result = await fetchBreakdown(db, man.id, YEAR, AFTER);
+
+      expect(result.totals.paxMet).toBe(1);
+      expect(result.crew).toEqual([
+        {
+          userId: cameAnyway.id,
+          f3Name: "Breakdown Came Anyway",
+          avatarUrl: null,
+          together: 1,
+          dates: ["2024-04-06"],
+        },
+      ]);
     });
 
     it("gives no contact details for anyone", async () => {

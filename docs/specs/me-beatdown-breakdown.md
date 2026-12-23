@@ -13,8 +13,7 @@ Nation database.
 
 ## 2. Context & links
 
-- App(s) affected: api. The page that tells the story is a later change to
-  me; see section 6.
+- App(s) affected: api.
 - Key code: [the procedure and its reads](../../packages/api/src/router/me/breakdown.ts),
   [the arithmetic](../../packages/api/src/lib/breakdown.ts), wired into the
   [me router](../../packages/api/src/router/me/index.ts).
@@ -59,8 +58,8 @@ later than the last date counted.
   belongs to (the same ids `places` uses), his attendance type and the
   recorded headcount or null, the start time as `HHMM` (null when it is not
   recorded that way) and the event's name with surrounding spaces removed
-  (null when blank). Two posts on one date are two rows, the event instance
-  created first coming first. The list is capped at 1,000 rows; the totals
+  (null when blank). Two posts on one date are two rows, the one with the
+  lower event instance id coming first. The list is capped at 1,000 rows; the totals
   count every post. A row carries nothing about who else was there.
 - **AC-3b** — GIVEN his posts in the year WHEN the year is requested THEN
   `totals.minutes` adds up, for each post, the minutes from its start time
@@ -97,14 +96,15 @@ later than the last date counted.
   recorded headcount among the workouts he led in the year, or null when none
   recorded one.
 - **AC-9** — GIVEN other men with actual attendance at the same event
-  instances as his posts in the year, private event instances left out WHEN
-  the year is requested THEN `crew` lists up to 16 of them by how many such
-  workouts they shared, most first with the lower user id first on a tie, and
-  `totals.paxMet` counts all of them. A crew entry holds a user id, F3 name,
-  avatar, the shared count and the date of each shared workout oldest first
-  (one entry per workout, so as many dates as the count), and nothing else:
-  no email, phone or other contact detail of any man appears anywhere in the
-  response. The dates are of workouts the caller attended himself.
+  instances as his posts in the year, private event instances and those of
+  a private series left out WHEN the year is requested THEN `crew` lists up
+  to 16 of them by how many such workouts they shared, most first with the
+  lower user id first on a tie, and `totals.paxMet` counts all of them. A
+  crew entry holds a user id, F3 name, avatar, the shared count and the date
+  of each shared workout oldest first (one entry per workout, so as many
+  dates as the count, up to 1,000), and nothing else: no email, phone or
+  other contact detail of any man appears anywhere in the response. The
+  dates are of workouts the caller attended himself.
 - **AC-10** — GIVEN a year that has not ended WHEN it is requested THEN
   `complete` is false and `throughDate` is today; GIVEN a year that has
   ended THEN `complete` is true and `throughDate` is its December 31.
@@ -128,11 +128,11 @@ later than the last date counted.
 The procedure is a `personalUserProcedure`: it acts on `ctx.session.id` and
 on nothing the caller supplies.
 
-| Action                    | Allowed                                                                                                                                           | Explicitly denied                                                                                                                                                                            |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Read a year in review     | Any signed-in user, for himself only, whatever his roles. A delegated API-key call that the personal tier already admits reads the acting user's. | Anonymous callers (`UNAUTHORIZED`). API keys acting as themselves, with or without roles, including a key whose owner is the man in question (`UNAUTHORIZED`). The development mock session. |
-| Read another man's year   | Nobody. Admins, nation admins and editors included: there is no parameter that names another user.                                                | Everyone.                                                                                                                                                                                    |
-| See who a man posted with | The man himself, as part of his own year, limited to the F3 name and avatar of men at non-private workouts he attended.                           | Any view of who attended a private workout; any contact detail.                                                                                                                              |
+| Action                    | Allowed                                                                                                                                                      | Explicitly denied                                                                                                                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Read a year in review     | Any signed-in user (a user session or an Auth access token), for himself only, whatever his roles.                                                           | Anonymous callers (`UNAUTHORIZED`). API keys acting as themselves, with or without roles, including a key whose owner is the man in question (`UNAUTHORIZED`). An API key acting for a user: the procedure has not opted in to delegated calls. The development mock session. |
+| Read another man's year   | Nobody. Admins, nation admins and editors included: there is no parameter that names another user.                                                           | Everyone.                                                                                                                                                                                                                                                                     |
+| See who a man posted with | The man himself, as part of his own year, limited to the F3 name and avatar of men at workouts he attended that are neither private nor of a private series. | Any view of who attended a private workout; any contact detail.                                                                                                                                                                                                               |
 
 ## 6. Out of scope / non-goals
 
@@ -153,7 +153,8 @@ on nothing the caller supplies.
 - An HC, a cancelled workout, an excluded workout and a future-dated workout
   are not counted (AC-2).
 - An anonymous caller and an API key are refused (section 5).
-- A private workout counts as a post and reveals no one who was there (AC-9).
+- A private workout, or one whose series is private, counts as a post and
+  reveals no one who was there (AC-9).
 - A year asked for through an earlier date holds only what had happened by
   then (AC-10a).
 
