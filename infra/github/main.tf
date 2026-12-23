@@ -36,12 +36,14 @@ locals {
     }
     # The daily drift run plans as this environment's account, and reads the
     # "F3 Nation Tofu Plan" app's private key and the Cloudflare read token
-    # from secrets set by hand (infra/README.md).
+    # from secrets set by hand (infra/README.md). Each release of an app
+    # deployed by its stacks plans its production stack here before the
+    # production approval, so the app's release tags may deploy too.
     "tofu-plan" = {
       reviewers         = []
       can_admins_bypass = true
       branches          = ["main"]
-      tags              = []
+      tags              = ["me@*"]
       variables = {
         TOFU_PLAN_SA = "tofu-plan@f3-github.iam.gserviceaccount.com"
         GH_APP_ID    = "6144110"

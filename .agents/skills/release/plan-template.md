@@ -194,7 +194,8 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   {{APPROVE_AND_WATCH_LOOP}}
   ```
 
-  - **Before approving {{APP}}** (once per app deployed by its stacks): open its run on the Actions page and read the summary's `{{STAGING_STACK_DIR}}: applying` section, the change list Staging's stack got for this release. Production's stack is built from the same modules, so its plan holds the same changes; the deploy job applies them after approval with no further stop, refusing only deletions and replacements. **Stop if** it lists a change no PR in this release explains.
+  - **Before approving {{APP}}** (once per app deployed by its stacks): open its run on the Actions page and read the summary's `{{STACK_DIR}}: changes` … `planned before approval` section, which the `plan-prod` job wrote from Production's own plan. The deploy applies exactly that list after approval, and stops before applying anything if its plan differs. **Stop if** it lists a change no PR in this release explains, or the `plan-prod` job failed.
+  - **If the deploy stops with "the plan differs from the change list published before approval":** nothing was applied. Read the differences it lists; if a PR in this release or a settled change explains them, re-run the run's `plan-prod` job, read its new list, and approve the deploy again.
   - **Watch:** each service shows a new Ready revision.
   - **If an `approved` line prints `false` for a run you started or re-ran:** its environment blocks approving your own deployment. Ask that app's Deploy approver (Who's who) to approve it on the Actions page, then run the block again: a run they approved counts as approved and is watched. A later job of that run needs their approval too.
   - **Stop if:** any other line prints `false`.

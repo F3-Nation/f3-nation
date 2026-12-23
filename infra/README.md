@@ -80,6 +80,10 @@ code reach each environment together:
 
 - The **staging** deploy job builds the image when a release tag is pushed,
   then applies `apps/<app>/infra/staging`.
+- The **plan-prod** job, which needs no approval, plans
+  `apps/<app>/infra/production` as `tofu-plan` and publishes its change list
+  in the run summary, so the reviewer reads what the production deploy will
+  change before approving it.
 - The **production** deploy job, once a reviewer approves the production
   deployment, copies the image to production's registry, then applies
   `apps/<app>/infra/production`.
@@ -95,10 +99,19 @@ redeploying a release whose image was rebuilt deploys the rebuild. If the
 revision can't start, the apply fails and the previous revision keeps
 serving.
 
+The plan-prod plan takes no state lock and sets a placeholder image, since
+the release's image reaches production's registry only after approval. A
+change list names each change's action and address, not the image, and each
+run builds the image anew, so both plans list the service as `update`. The production deploy applies only a plan whose change list equals
+the published one, and otherwise stops before applying anything and lists
+the difference. To deploy the new plan, re-run the plan-prod job: GitHub
+re-runs the production deploy after it, and that waits for a new approval.
+
 A release whose plan deletes or replaces a resource fails before applying
 anything. An owner reviews that plan and applies it by hand from the release
 tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
-the failed deploy job; the stack then plans no deletes, so the re-run
+the failed deploy job (in production, the plan-prod job, which runs the same
+check); the stack then plans no deletes, so the re-run
 applies. Production's job needs staging's, so when staging stops here,
 production deploys only once that re-run passes. A plan that deletes or
 replaces a secret or the service can't be applied even by hand, since both
@@ -269,9 +282,8 @@ and the project's APIs and IAM policy.
   [`scripts/drift-roots.sh`](scripts/drift-roots.sh) fails when a stack
   isn't in the `drift` job's matrix or outputs, or in the drift issue's list.
 - **`drift`**, daily and on demand from `main`: plans each stack as
-  `tofu-plan` in the `tofu-plan` GitHub environment, which deploys only from
-  `main`, with [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack
-  at the release it last applied, every other stack as on `main`. `github/`
+  `tofu-plan` in the `tofu-plan` GitHub environment with
+  [`scripts/drift-plan.sh`](scripts/drift-plan.sh): an app stack at the release it last applied, every other stack as on `main`. `github/`
   and `cloudflare/` plan with the read-only credentials in
   [GitHub and Cloudflare](#github-and-cloudflare).
   [`scripts/drift-result.sh`](scripts/drift-result.sh) classifies each
