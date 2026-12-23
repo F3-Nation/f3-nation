@@ -93,10 +93,8 @@ emailed 6-digit code only, with no magic link.
 The OIDC `sub` is therefore `users.id`, and there is no shadow table, no sync
 trigger and no registration hand-off.
 
-A test run of Better Auth 1.7.30 with these settings generated the mapped
-`users` table and integer `user_id` foreign keys from its CLI, signed in an
-existing user with `sub: "41"` and returned their F3 name from userinfo,
-created `users` row 501 for a new email, and refused an inactive user with 403.
+Mapping Better Auth directly onto `users` keeps F3 user ids as the OIDC `sub`
+and avoids a second identity store.
 
 ### 3. Onboarding stays in the provider, through the plugin's `signup` option
 
