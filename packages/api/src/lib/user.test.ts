@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { SQL } from "@acme/db";
+
 import {
   getPgError,
   isDuplicateEmailError,
   isForeignKeyViolationError,
+  withTimestampWrites,
 } from "./user";
 
 describe("isForeignKeyViolationError", () => {
@@ -66,5 +69,30 @@ describe("getPgError", () => {
   it("returns undefined when there is no Postgres code", () => {
     expect(getPgError(new Error("x"))).toBeUndefined();
     expect(getPgError({ code: 23503 })).toBeUndefined();
+  });
+});
+
+describe("withTimestampWrites", () => {
+  it("has Postgres parse caller-supplied timestamps", () => {
+    const row = withTimestampWrites({
+      email: "pax@example.com",
+      created: "2026-01-02 03:04:05.678901",
+      updated: "2026-01-03 00:00:00",
+    });
+    expect(row.email).toBe("pax@example.com");
+    expect(row.created).toBeInstanceOf(SQL);
+    expect(row.updated).toBeInstanceOf(SQL);
+    expect(row.created!.queryChunks).toContain("2026-01-02 03:04:05.678901");
+    expect(row.updated!.queryChunks).toContain("2026-01-03 00:00:00");
+  });
+
+  it("leaves out timestamps the caller didn't send", () => {
+    const input: { email: string; created?: string } = {
+      email: "pax@example.com",
+    };
+    const row = withTimestampWrites(input);
+    expect(row).toEqual({ email: "pax@example.com" });
+    expect(row).not.toHaveProperty("created");
+    expect(row).not.toHaveProperty("updated");
   });
 });

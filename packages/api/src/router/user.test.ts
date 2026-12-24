@@ -134,6 +134,21 @@ describe("User Router", () => {
   });
 
   describe("all", () => {
+    it("refuses PII to someone who isn't a nation admin", async () => {
+      const [region] = await db
+        .select({ id: schema.orgs.id, name: schema.orgs.name })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.orgType, "region"))
+        .limit(1);
+      await mockAuthWithSession(
+        createEditorSession({ orgId: region!.id, orgName: region!.name }),
+      );
+      const client = createTestClient();
+      await expect(
+        client.user.all({ pageIndex: 0, pageSize: 10, includePii: true }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
     it("should return a list of users without PII by default", async () => {
       const client = createTestClient();
       const result = await client.user.all({
@@ -498,6 +513,16 @@ describe("User Router", () => {
       });
 
       expect(result.user).toBeNull();
+    });
+
+    it("grants no PII for a non-existent user", async () => {
+      const client = createTestClient();
+      const result = await client.user.byId({
+        id: 999999,
+        includePii: true,
+      });
+
+      expect(result).toEqual({ user: null, includePii: false });
     });
 
     it("should handle string ID input (coercion)", async () => {
