@@ -22,6 +22,8 @@ feature branch → PR → main
               deploy-me.yml / deploy-admin.yml
               / deploy-auth.yml / deploy-slackbot.yml fires on that tag
                          ↓
+         a reviewer approves the Staging deployment
+                         ↓
                 app is deployed to staging
                          ↓
                 Admin manually approves Action
@@ -72,7 +74,7 @@ If multiple PRs are merged to `main` before the Release Please PR is merged, Rel
 
 The PR is purely mechanical (version + changelog). Review the changelog entries to make sure they're accurate. When ready, merge it into `main`.
 
-When the release PR merges, [`release-please.yml`](../.github/workflows/release-please.yml) starts [`release-plan.yml`](../.github/workflows/release-plan.yml), which runs the [`release`](../.agents/skills/release/SKILL.md) skill unattended with Claude Code. It files the Staging release plan and, when the release ships an app, the Staging test plan, linked to each other. The plans can appear before the Staging deploys finish, so the release plan's first step checks that they succeeded. A run that ends without those plans, linked, fails and comments on the release PR with a link to it. Run **Release Plan** again from the Actions page: it plans only the latest merged release PR, never refiles a plan that release already has, and files a missing release plan or link. It doesn't file a test plan for a release plan that already exists; have an agent run the skill for that. After the Staging go/no-go, have an agent run the same skill for the Production release plan; nothing files that one automatically. The skill works only from a merged release PR, never an open one, which is only a running changelog.
+When the release PR merges, [`release-please.yml`](../.github/workflows/release-please.yml) starts [`release-plan.yml`](../.github/workflows/release-plan.yml), which runs the [`release`](../.agents/skills/release/SKILL.md) skill unattended with Claude Code. It files the Staging release plan and, when the release ships an app, the Staging test plan, linked to each other. The Staging deploys wait for approval, which the release plan's deploy step gives in the order its migration needs, then checks that Staging runs the release. A run that ends without those plans, linked, fails and comments on the release PR with a link to it. Run **Release Plan** again from the Actions page: it plans only the latest merged release PR, never refiles a plan that release already has, and files a missing release plan or link. It doesn't file a test plan for a release plan that already exists; have an agent run the skill for that. After the Staging go/no-go, have an agent run the same skill for the Production release plan; nothing files that one automatically. The skill works only from a merged release PR, never an open one, which is only a running changelog.
 
 Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. Each release plan gets one step per PR in the release whose section lists steps, or whose body predates the section and asks for some. A plan drafted interactively rebuilds those steps as checked commands in the plan itself. An unattended run, which nobody checks while it drafts, links the PR as one step for the Release lead to check against its diff.
 
@@ -97,9 +99,15 @@ The tag triggers the corresponding deploy workflow:
 Each deploy workflow:
 
 1. Waits for CI checks to pass on the tagged commit
-2. Builds the Docker image and pushes to GCP Artifact Registry
-3. Deploys to the staging Cloud Run service
-4. Promotes the image and deploys to production
+2. Waits for a reviewer to approve the staging deployment
+3. Builds the Docker image, pushes it to GCP Artifact Registry and deploys it
+   to the staging Cloud Run service
+4. Waits for a reviewer to approve the production deployment, then promotes
+   the image and deploys to production
+
+Each app's staging and production environments require the same GitHub team,
+`deployment-reviewers-<app>`. A reviewer may approve a staging deployment
+they started, but not a production one.
 
 An app with OpenTofu stacks (`apps/<app>/infra/`) deploys each environment by
 applying its stack for the release, which sets the release's image and every
@@ -162,10 +170,10 @@ map's client and server source maps to PostHog while it builds the image, so
 production stack traces resolve to source. It reads the `POSTHOG_PROJECT_ID`
 variable and the `POSTHOG_PERSONAL_API_KEY` secret (a personal key scoped to
 error-tracking writes). Set the project ID as a repository or organization
-variable: `deploy-map.yml` evaluates it as a workflow input before the build
-job enters `map-staging`, so a variable set only on that environment arrives
-empty. The key can be a repository secret or a `map-staging` environment
-secret: the build job runs in that environment, and an environment secret of
+variable: `deploy-map.yml` evaluates it as a workflow input before the
+`deploy-staging` job enters `map-staging`, so a variable set only on that
+environment arrives empty. The key can be a repository secret or a
+`map-staging` environment secret: the image is built in that environment, and an environment secret of
 the same name takes precedence over the repository one.
 The key reaches `docker build` only as a BuildKit secret: it is never a build
 arg, an image layer or a Cloud Run setting. With both unset the build skips
@@ -259,17 +267,21 @@ deploy behind reviewed code and a second person:
   required reviewer can't approve a deploy they started, so give each one at
   least two people who can approve: two reviewers, or a reviewer team with at
   least two members.
+- **Staging environments.** Each app's staging environment has the same
+  rules, except that a reviewer may approve a deploy they started, so every
+  Staging deploy waits for an approval too.
 
 The ruleset and environment settings live in GitHub.
 [`scripts/release-protections.sh`](../scripts/release-protections.sh) checks
 them and exits non-zero on drift; a repo admin runs it with `--apply` to set
 them, keeping each environment's reviewers. `--apply` can't move a secret, so
 an admin moves the app key into the `release-please` environment by hand. It
-also stops with an error, before touching the production environments, if the
+also stops with an error, before touching the production and staging environments, if the
 `release-please` environment has required reviewers or a wait timer; an admin
-removes them and re-runs it. When you add a production environment, add it to
-the script's `PROD_ENVIRONMENTS` list too; its test fails while the list and
-the deploy workflows' `prod_environment` inputs disagree.
+removes them and re-runs it. When you add a production or staging environment,
+add it to the script's `PROD_ENVIRONMENTS` or `STAGING_ENVIRONMENTS` list too;
+its test fails while those lists and the deploy workflows' `prod_environment`
+and `staging_environment` inputs disagree.
 
 ---
 

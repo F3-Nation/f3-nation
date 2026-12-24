@@ -52,10 +52,10 @@ stops the release before anything changes:
   project; read access alone doesn't show it. This asks without changing
   anything:
   `curl -fsS -X POST -H "Authorization: Bearer $(gcloud auth print-access-token)" -H 'Content-Type: application/json' -d '{"permissions":["run.services.update"]}' https://cloudresourcemanager.googleapis.com/v1/projects/<project>:testIamPermissions | jq -e '.permissions // [] | index("run.services.update") != null' >/dev/null && echo "<project> can update services: true" || echo "<project> can update services: false"`.
-- For a Production plan, the Release lead is a required reviewer of the
-  `<app>-production` environment of each released app whose deploy workflow
-  names one (Homepage deploys through `github-pages` and gets no reviewer
-  check):
+- The Release lead is a required reviewer of the environment each released
+  app deploys through in the plan's stage: its deploy workflow's
+  `staging_environment` for a Staging plan and `prod_environment` for a
+  Production plan (Homepage has neither and gets no reviewer check):
   `approvers="$(set -eo pipefail; gh api repos/<owner>/<repo>/environments/<env> --jq '.protection_rules[].reviewers[]? | if .type == "Team" then "team:\(.reviewer.slug)" else .reviewer.login end' | while read -r r; do case "$r" in (team:*) gh api --paginate "orgs/<owner>/teams/${r#team:}/members" --jq '.[].login' || exit ;; (*) echo "$r" ;; esac; done | sort -u)" && { grep -qx '<login>' <<<"$approvers" && echo "<env> reviewer: true" || echo "<env> reviewer: false"; } || echo "<env> reviewer: false (lookup failed)"`.
   A reviewer team counts through its members.
 - With a migration, the migration login's secret is readable
@@ -438,8 +438,13 @@ hidden prompt:
 
 ## Deploy approvals
 
-Approve from the terminal with the run IDs in `pending_deploys`, one block per
-group that's approved together. It watches only the runs it approved, and a
+A Staging plan uses [Staging deploy approvals](#staging-deploy-approvals)
+below, never this block: this one approves every later job of a run it
+watches, so on a Staging deploy it would also approve that run's Production
+deploy.
+
+Approve Production from the terminal with the run IDs in `pending_deploys`,
+one block per group that's approved together. It watches only the runs it approved, and a
 run someone already approved on the Actions page counts as approved. While it
 watches, it also approves a job of the same run that reaches approval later
 (Slackbot's two deploy jobs can arrive at different times), so the watch
@@ -485,6 +490,48 @@ done
 plan itself has real values.) One run can hold several jobs waiting on the
 same environment; one approval releases all of them. Also link the Actions
 page for anyone who'd rather click.
+
+### Staging deploy approvals
+
+A Staging plan is filed when the release is cut, while each tag's deploy run
+may still be waiting for CI, so the block finds the run from the tag instead
+of taking run IDs. Give it one `"<tag> <environment>"` row per released app
+with a Staging deploy, in the group the migration order puts it in, with the
+environment from the `staging_environment` input of the app's
+`deploy-<component>.yml` at `release_sha`. For each tag it approves only that
+staging environment, never another one waiting in the same run, and watches
+until every `deploy-staging` job of the run has finished. A run someone
+already approved on the Actions page prints no `approved` line and is watched
+like the rest. Each tag's watch ends after an hour, or as soon as a read or an
+approval fails:
+
+```bash
+for ROW in "me@1.2.3 me-staging" "api@4.5.6 api-staging"; do
+  read -r TAG ENV <<<"$ROW"
+  RUN=$(gh run list -R <owner>/<repo> --workflow "deploy-${TAG%@*}.yml" --branch "$TAG" --limit 1 \
+    --json databaseId --jq '.[0].databaseId // empty') || RUN=""
+  if [ -z "$RUN" ]; then echo "$TAG staging deploy green: false (no deploy run found)"; continue; fi
+  STATE=running; DEADLINE=$((SECONDS + 3600))
+  while [ "$STATE" = running ] && [ "$SECONDS" -lt "$DEADLINE" ]; do
+    ENV_ID=$(gh api "repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments" \
+      --jq ".[] | select(.environment.name == \"$ENV\") | .environment.id") || { STATE="read failed"; break; }
+    if [ -n "$ENV_ID" ]; then
+      gh api -X POST "repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments" \
+        -F "environment_ids[]=$ENV_ID" -f state=approved -f comment="Release #<number>" --silent \
+        && echo "$TAG approved: true" || { echo "$TAG approved: false"; STATE="approval failed"; break; }
+    fi
+    STATE=$(gh run view "$RUN" -R <owner>/<repo> --json jobs --jq '[.jobs[] | select(.name | endswith("deploy-staging"))]
+      | if length == 0 or any(.status != "completed") then "running"
+        elif all(.conclusion == "success") then "green" else "failed" end') || STATE="read failed"
+    [ "$STATE" = running ] && sleep 30
+  done
+  [ "$STATE" = green ] && echo "$TAG staging deploy green: true" || echo "$TAG staging deploy green: false ($STATE)"
+done
+```
+
+An `approved: false` line means the environment blocks approving a
+deployment you started or re-ran: a Deploy approver approves it on the
+Actions page, then the block runs again.
 
 ## Rollback
 

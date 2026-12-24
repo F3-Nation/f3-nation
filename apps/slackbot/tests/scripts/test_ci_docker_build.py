@@ -183,7 +183,9 @@ def test_deploys_of_the_shared_nextjs_dockerfile_name_their_app():
     # build step; one with the wrong `app` ships another app's image.
     deploy = yaml.safe_load((REPO_ROOT / ".github/workflows/_deploy-cloudrun.yml").read_text())
     assert deploy[True]["workflow_call"]["inputs"]["app"]["default"] == ""
-    build = next(step for step in deploy["jobs"]["build"]["steps"] if step.get("name") == "Build and push Docker image")
+    build = next(
+        step for step in deploy["jobs"]["deploy-staging"]["steps"] if step.get("name") == "Build and push Docker image"
+    )
     assert build["env"]["APP"] == "${{ inputs.app }}"
     assert '--build-arg APP="${APP}"' in build["run"]
 

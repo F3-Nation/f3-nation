@@ -159,13 +159,13 @@ f3-me uses **tag-based deployment** via GitHub Actions and GCP Cloud Run. This i
 
 1. You PR into `main` as usual — CI runs lint, typecheck, and tests
 2. When you're ready to deploy, you tag the commit on `main` with `me@X.Y.Z`
-3. GitHub Actions builds a Docker image **once**
-4. The image deploys to **staging** automatically
+3. A reviewer **approves** the staging deploy in GitHub Actions
+4. GitHub Actions builds a Docker image **once** and deploys it to **staging**
 5. You verify on staging, then go to GitHub Actions and **approve** the production deploy
 6. The **same image** (no rebuild) deploys to **production**
 
 ```text
-PR → main → tag me@1.2.3 → [CI passes] → build image → deploy staging + plan prod → [read the plan, approve] → deploy prod
+PR → main → tag me@1.2.3 → [CI passes] → [approve] → build image + deploy staging, plan prod → [read the plan, approve] → deploy prod
 ```
 
 ### GCP Projects
