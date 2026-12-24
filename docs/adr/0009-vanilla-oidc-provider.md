@@ -1,6 +1,6 @@
 # ADR 0009: One vanilla OpenID Connect provider at auth.f3nation.com
 
-- **Date:** 2026-12-17
+- **Date:** 2026-12-23
 - **Author(s):** @taterhead247, @marquezluis
 
 ## Amendments
@@ -64,13 +64,13 @@ emailed 6-digit code only, with no magic link.
 
 `user.modelName = "users"`, with these field mappings:
 
-| Better Auth field | `users` column                                                                                                                                                                                                                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`            | `f3_name`                                                                                                                                                                                                                                                                                                    |
-| `image`           | `avatar_url`                                                                                                                                                                                                                                                                                                 |
-| `emailVerified`   | `is_email_verified` (new boolean column, backfilled from the existing `email_verified` timestamp, which it replaces: every read and write of `email_verified`, including the API's `emailVerified` response field and clearing it on an email change, moves to it, and the timestamp column is then dropped) |
-| `createdAt`       | `created`                                                                                                                                                                                                                                                                                                    |
-| `updatedAt`       | `updated`                                                                                                                                                                                                                                                                                                    |
+| Better Auth field | `users` column                                                                                                                                                                                                                                                                                                                                      |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | `f3_name`                                                                                                                                                                                                                                                                                                                                           |
+| `image`           | `avatar_url`                                                                                                                                                                                                                                                                                                                                        |
+| `emailVerified`   | `is_email_verified` (new boolean column, not backfilled: it is set when someone first signs in with an emailed code. It replaces the `email_verified` timestamp: every read and write of `email_verified`, including the API's `emailVerified` response field and clearing it on an email change, moves to it, and the timestamp column is dropped) |
+| `createdAt`       | `created`                                                                                                                                                                                                                                                                                                                                           |
+| `updatedAt`       | `updated`                                                                                                                                                                                                                                                                                                                                           |
 
 `advanced.database.generateId = "serial"` applies to every Better Auth table.
 The OIDC `sub` is therefore `users.id`, and there is no shadow table, no sync
@@ -193,20 +193,8 @@ list and the custom `token_use` claim.
 
 ### 9. Final address `auth.f3nation.com`
 
-- The new provider runs on the existing `f3-auth3` Cloud Run service, and
-  `auth@` releases deploy there from now on.
-- auth2 is frozen on its last release and is never redeployed from `main`.
-- The provider is tested at `auth3.f3nation.com` and
-  `staging.auth3.f3nation.com` until it is ready. Then, in one step,
-  `auth.f3nation.com` and `staging.auth.f3nation.com` move from the legacy
-  Firebase app to `f3-auth3`, the issuer changes to them, and Pax Vault and
-  the-codex release their switch.
-- Admin, Me, the Map, Digital Weinke and the API docs move straight to
-  `auth.f3nation.com`.
-- In the OpenTofu step (decision 11) the provider moves to a new service
-  named `f3-auth`, following the `f3-<app>` naming (`f3-me`), after the old
-  auth2 `f3-auth` service is deleted. Cloud Run can't rename a service, so
-  this is a second domain move and takes its own short planned outage.
+The provider's address is `auth.f3nation.com`, and `staging.auth.f3nation.com`
+on staging.
 
 ### 10. No legacy carried over
 
@@ -276,7 +264,5 @@ adopts the service the same way `apps/me/infra` does, and the hand-run
   window goes out by hand from its last release tag rather than from `main`.
 - Moving `auth.f3nation.com` from the legacy Firebase app takes a short planned
   outage, and rolling back means pointing DNS back at it until it is retired.
-  Moving it again onto the new `f3-auth` service in the OpenTofu step takes a
-  second short planned outage.
 - The provider's signing keys are encrypted with `BETTER_AUTH_SECRET`, so that
   secret is set once per environment and never regenerated.
