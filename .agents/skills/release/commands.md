@@ -460,7 +460,9 @@ for RUN in 111 222; do
   PENDING=$(gh api repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments) \
     || { echo "approved $RUN: false (read failed)"; continue; }
   ENV_ID=$(printf '%s' "$PENDING" | jq -r '[.[] | select(.environment.name | test("-(staging|nonprod)$") | not)][0].environment.id // empty')
-  if [ -z "$ENV_ID" ]; then
+  if [ -z "$ENV_ID" ] && [ "$(printf '%s' "$PENDING" | jq length)" -gt 0 ]; then
+    echo "approved $RUN: false (only its Staging deployment is waiting)"; continue
+  elif [ -z "$ENV_ID" ]; then
     echo "approved $RUN: true (nothing waiting)"; APPROVED="$APPROVED $RUN"; continue
   fi
   gh api -X POST repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments \
@@ -508,7 +510,9 @@ counts. For each tag it approves only that staging environment, never another
 one waiting in the same run, and watches until all `<jobs>` `deploy-staging`
 jobs of the run have finished. A run someone already approved on the Actions
 page prints no `approved` line and is watched like the rest. Each tag's watch
-ends after an hour, or as soon as a read or an approval fails.
+ends after an hour, or as soon as a read or an approval fails, and the first
+tag that doesn't print `green: true` stops the block, so no later app is
+approved until the lead has dealt with it.
 
 To approve and watch a manual redeploy, a run of the workflow started from
 `main` with the tag as its input, add that run's ID as a fourth value in the
@@ -521,9 +525,9 @@ for ROW in "me@1.2.3 me-staging 1" "slackbot@7.8.9 slackbot-staging 2"; do
   if [ -z "$RUN" ]; then
     RUN=$(gh run list -R <owner>/<repo> --workflow "deploy-${TAG%@*}.yml" --branch "$TAG" \
       --commit <release_sha> --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty') \
-      || { echo "$TAG staging deploy green: false (lookup failed)"; continue; }
+      || { echo "$TAG staging deploy green: false (lookup failed)"; break; }
   fi
-  if [ -z "$RUN" ]; then echo "$TAG staging deploy green: false (no deploy run found)"; continue; fi
+  if [ -z "$RUN" ]; then echo "$TAG staging deploy green: false (no deploy run found)"; break; fi
   STATE=running; DEADLINE=$((SECONDS + 3600))
   while [ "$STATE" = running ] && [ "$SECONDS" -lt "$DEADLINE" ]; do
     ENV_ID=$(gh api "repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments" \
@@ -539,7 +543,8 @@ for ROW in "me@1.2.3 me-staging 1" "slackbot@7.8.9 slackbot-staging 2"; do
         elif all(.conclusion == "success") then "green" else "failed" end' <<<"$JOBS_JSON") || STATE="read failed"
     [ "$STATE" = running ] && sleep 30
   done
-  [ "$STATE" = green ] && echo "$TAG staging deploy green: true" || echo "$TAG staging deploy green: false ($STATE)"
+  [ "$STATE" = green ] && echo "$TAG staging deploy green: true" \
+    || { echo "$TAG staging deploy green: false ($STATE)"; break; }
 done
 ```
 
