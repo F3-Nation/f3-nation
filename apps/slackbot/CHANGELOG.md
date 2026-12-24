@@ -2,6 +2,18 @@
 
 <!-- version list -->
 
+## [2.17.2](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.17.1...slackbot@2.17.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+* **slackbot,api:** preserve concurrent event edits on backblast saves ([#2274](https://github.com/F3-Nation/f3-nation/issues/2274)) ([4169614](https://github.com/F3-Nation/f3-nation/commit/41696142598dc9f5d65f756bb2bd615079414292))
+* **slackbot:** ignore unknown keys in stored Slack settings instead of rejecting the region ([#2198](https://github.com/F3-Nation/f3-nation/issues/2198)) ([a41bbb2](https://github.com/F3-Nation/f3-nation/commit/a41bbb21720700d15d4792e5fcf357e8a79eee9d))
+* **slackbot:** offer the posts_at_ao metric in the achievement form ([#2253](https://github.com/F3-Nation/f3-nation/issues/2253)) ([a57b53a](https://github.com/F3-Nation/f3-nation/commit/a57b53a6d34888f509c17e64537b49634979062f))
+* **slackbot:** persist only bot_log_channel when setting up the bot log channel ([#2197](https://github.com/F3-Nation/f3-nation/issues/2197)) ([ade8459](https://github.com/F3-Nation/f3-nation/commit/ade84598570277e30d27c02c0ba2408d6ee5164b))
+
 ## [2.17.1](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.17.0...slackbot@2.17.1) (2026-12-21)
 
 

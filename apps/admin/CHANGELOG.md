@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.15.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.0...admin@2.15.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.0
+    * @acme/ui bumped to 0.3.6
+    * @acme/validators bumped to 0.7.3
+
 ## [2.15.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.14.1...admin@2.15.0) (2026-12-21)
 
 
