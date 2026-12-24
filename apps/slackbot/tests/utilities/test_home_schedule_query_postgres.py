@@ -327,13 +327,24 @@ def test_users_events_without_a_region_scope_cover_every_region(three_regions):
 
 def test_event_region_is_its_aos_parent_or_its_own_region(three_regions):
     with Session(three_regions) as session:
+        session.add_all(
+            [
+                Org(id=500, org_type=Org_Type.sector, name="Sector", is_active=True),
+                Org(id=400, parent_id=500, org_type=Org_Type.area, name="Area", is_active=True),
+            ]
+        )
+        session.flush()
         session.add(
             EventInstance(id=40, org_id=200, name="Region event", start_date=START, is_active=True, highlight=False)
+        )
+        session.add(
+            EventInstance(id=41, org_id=400, name="Area event", start_date=START, is_active=True, highlight=False)
         )
         session.commit()
 
     assert special_queries.get_event_region_id(21) == 200
     assert special_queries.get_event_region_id(40) == 200
+    assert special_queries.get_event_region_id(41) == 400
     assert special_queries.get_event_region_id(5) == 100
     assert special_queries.get_event_region_id(999) is None
 
