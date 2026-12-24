@@ -64,13 +64,13 @@ emailed 6-digit code only, with no magic link.
 
 `user.modelName = "users"`, with these field mappings:
 
-| Better Auth field | `users` column                                                                             |
-| ----------------- | ------------------------------------------------------------------------------------------ |
-| `name`            | `f3_name`                                                                                  |
-| `image`           | `avatar_url`                                                                               |
-| `emailVerified`   | `is_email_verified` (new boolean column, set from the existing `email_verified` timestamp) |
-| `createdAt`       | `created`                                                                                  |
-| `updatedAt`       | `updated`                                                                                  |
+| Better Auth field | `users` column                                                                                                                                                                                             |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | `f3_name`                                                                                                                                                                                                  |
+| `image`           | `avatar_url`                                                                                                                                                                                               |
+| `emailVerified`   | `is_email_verified` (new boolean column, backfilled from the existing `email_verified` timestamp, which it replaces; every write to `email_verified`, such as clearing it on an email change, moves to it) |
+| `createdAt`       | `created`                                                                                                                                                                                                  |
+| `updatedAt`       | `updated`                                                                                                                                                                                                  |
 
 `advanced.database.generateId = "serial"` applies to every Better Auth table.
 The OIDC `sub` is therefore `users.id`, and there is no shadow table, no sync
