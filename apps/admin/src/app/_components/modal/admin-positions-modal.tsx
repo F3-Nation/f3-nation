@@ -154,7 +154,10 @@ export default function AdminPositionsModal({
   const showNationalOption =
     isNationAdmin &&
     (selectedOrgType === "nation" ||
-      (selectedOrgType == null && isEditing && position.orgId == null));
+      (selectedOrgType == null &&
+        isEditing &&
+        // A kept draft without an organization saves as national, even if a reload moved the position.
+        (position.orgId == null || selectedOrgId === null)));
 
   const orgOptions = useMemo(() => {
     const orgs = editableOrgs ?? [];

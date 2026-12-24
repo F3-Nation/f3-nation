@@ -478,6 +478,51 @@ describe("Background reloads", () => {
     );
   });
 
+  it("keeps the national label of a cleared level when the server moves the position", async () => {
+    mocks.isNationAdmin = true;
+    const position = {
+      id: 7,
+      name: "National Q",
+      orgType: "nation",
+      orgId: null,
+      orgName: null,
+      isActive: true,
+    };
+    mocks.byId.mockResolvedValue({ position });
+    const { client } = mount(7);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Clear Org Level" }),
+    );
+
+    mocks.byId.mockResolvedValue({
+      position: {
+        ...position,
+        name: "Moved",
+        orgType: "area",
+        orgId: 99,
+        orgName: "Other Area",
+      },
+    });
+    await act(async () => {
+      await client.invalidateQueries();
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe(
+        "Moved",
+      ),
+    );
+    expect(screen.getByLabelText<HTMLSelectElement>("Organization").value).toBe(
+      "__national__",
+    );
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() =>
+      expect(mocks.save).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 7, orgType: null, orgId: null }),
+        expect.anything(),
+      ),
+    );
+  });
+
   it("drops the draft when switching to another position", async () => {
     mocks.byId.mockImplementation((input) =>
       Promise.resolve({
