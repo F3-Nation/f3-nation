@@ -58,7 +58,7 @@ The F3 Nation auth server implements the **OAuth 2.0 Authorization Code** flow w
 
 ## Installation
 
-Only the apps that already list this package in their `package.json` use it. Don't add it to another app.
+Only the workspaces that already list this package in their `package.json` use it. Don't add it to another one.
 
 ---
 
