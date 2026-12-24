@@ -23,7 +23,7 @@ resource "github_repository_environment" "this" {
   repository          = var.repository
   environment         = each.key
   can_admins_bypass   = each.value.can_admins_bypass
-  prevent_self_review = length(each.value.reviewers) + length(each.value.reviewer_teams) > 0
+  prevent_self_review = coalesce(each.value.prevent_self_review, length(each.value.reviewers) + length(each.value.reviewer_teams) > 0)
 
   dynamic "reviewers" {
     for_each = length(each.value.reviewers) + length(each.value.reviewer_teams) > 0 ? [1] : []
@@ -33,12 +33,16 @@ resource "github_repository_environment" "this" {
     }
   }
 
-  # Only refs matching the environment's custom rules may deploy. Those are
-  # the rules in deployment_rules plus any added by hand, which
-  # untracked_deployment_rules reports but this module doesn't remove.
-  deployment_branch_policy {
-    protected_branches     = false
-    custom_branch_policies = true
+  # Only refs matching the environment's custom rules may deploy, unless it
+  # sets any_ref. Those are the rules in deployment_rules plus any added by
+  # hand, which untracked_deployment_rules reports but this module doesn't
+  # remove.
+  dynamic "deployment_branch_policy" {
+    for_each = each.value.any_ref ? [] : [1]
+    content {
+      protected_branches     = false
+      custom_branch_policies = true
+    }
   }
 }
 
@@ -76,8 +80,10 @@ data "github_actions_environment_variables" "live" {
   environment = each.key
 }
 
+# An environment open to any ref has no deployment rules to list: GitHub
+# answers 404.
 data "github_repository_environment_deployment_policies" "live" {
-  for_each = local.live_environments
+  for_each = { for k, v in local.live_environments : k => v if !v.any_ref }
 
   repository  = var.repository
   environment = each.key
@@ -106,7 +112,7 @@ locals {
   ])
   untracked_environment_variables = sort(flatten([
     for env, d in data.github_actions_environment_variables.live : [
-      for v in d.variables : "${env}/${v.name}" if !contains(keys(var.environments[env].variables), v.name)
+      for v in d.variables : "${env}/${v.name}" if !contains(concat(keys(var.environments[env].variables), var.environments[env].unmanaged_variables), v.name)
     ]
   ]))
   untracked_deployment_rules = sort(flatten([
@@ -134,7 +140,7 @@ check "untracked_environments" {
 check "untracked_environment_variables" {
   assert {
     condition     = length(local.untracked_environment_variables) == 0
-    error_message = "Environment variables not in the config: ${join(", ", local.untracked_environment_variables)}. Add each to its environment's variables or delete it."
+    error_message = "Environment variables not in the config: ${join(", ", local.untracked_environment_variables)}. Add each to its environment's variables or unmanaged_variables, or delete it."
   }
 }
 

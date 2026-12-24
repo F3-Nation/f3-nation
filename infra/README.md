@@ -32,19 +32,20 @@ of services that no stack manages, is not managed here.
 
 ## Layout
 
-| Path                                                           | What it owns                                                                                                                                                                                  | Who applies it                                                                         |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| [`bootstrap/`](bootstrap/)                                     | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as | An owner, from their own machine                                                       |
-| [`modules/project/`](modules/project/)                         | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                           | Used by every stack                                                                    |
-| [`modules/cloud-run-app/`](modules/cloud-run-app/)             | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                        | Used by every app stack                                                                |
-| [`modules/github-environments/`](modules/github-environments/) | A repository's GitHub Actions environments, their deployment rules and plain variables, and the checks for live ones the config doesn't declare                                               | Used by `github/`                                                                      |
-| [`modules/log-metrics/`](modules/log-metrics/)                 | The log-based counters the production alerts read, in one project                                                                                                                             | Used by `modules/cloud-run-app` when a production stack sets `alert_metrics`           |
-| [`modules/prod-alerts/`](modules/prod-alerts/)                 | The production alerts: a metrics scope over every production project, the `#prod-alerts` Slack channel, and the alert policies                                                                | Used by `monitoring/`                                                                  |
-| [`modules/cloudflare-records/`](modules/cloudflare-records/)   | DNS records in one Cloudflare zone, with a precondition that stops a plan against any other zone                                                                                              | Used by `cloudflare/`                                                                  |
-| `apps/<app>/infra/staging/`, `apps/<app>/infra/production/`    | One app environment each                                                                                                                                                                      | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
-| [`github/`](github/)                                           | This repository's GitHub Actions environments: reviewers, the branches and tags that may deploy, and their plain variables                                                                    | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
-| [`cloudflare/`](cloudflare/)                                   | The `f3nation.com` zone's DNS records for the apps                                                                                                                                            | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
-| [`monitoring/`](monitoring/)                                   | The `f3nation-monitoring` project and the production alerts in it                                                                                                                             | An owner, from their own machine (see [Production alerts](#production-alerts))         |
+| Path                                                           | What it owns                                                                                                                                                                                                                                                                              | Who applies it                                                                         |
+| -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| [`bootstrap/`](bootstrap/)                                     | The `f3-github` project: the GitHub Actions Workload Identity pool, the `f3-tofu-state` bucket, the read-only `tofu-plan` account, and the account each app environment's stack is applied as                                                                                             | An owner, from their own machine                                                       |
+| [`modules/project/`](modules/project/)                         | One project's enabled APIs, its whole IAM policy, and the untracked-resource checks                                                                                                                                                                                                       | Used by every stack                                                                    |
+| [`modules/cloud-run-app/`](modules/cloud-run-app/)             | One app environment's project: its Cloud Run service with the release's image and every setting, its deploy and runtime accounts, image repository, secrets and domain                                                                                                                    | Used by every app stack                                                                |
+| [`modules/github-environments/`](modules/github-environments/) | A repository's GitHub Actions environments, their deployment rules and plain variables, and the checks for live ones the config doesn't declare                                                                                                                                           | Used by `github/`                                                                      |
+| [`modules/github-repository/`](modules/github-repository/)     | A repository's own settings, rulesets, team access and plain variables, and the checks for settings the provider can't manage and live objects the config doesn't declare                                                                                                                 | Used by `github/`                                                                      |
+| [`modules/log-metrics/`](modules/log-metrics/)                 | The log-based counters the production alerts read, in one project                                                                                                                                                                                                                         | Used by `modules/cloud-run-app` when a production stack sets `alert_metrics`           |
+| [`modules/prod-alerts/`](modules/prod-alerts/)                 | The production alerts: a metrics scope over every production project, the `#prod-alerts` Slack channel, and the alert policies                                                                                                                                                            | Used by `monitoring/`                                                                  |
+| [`modules/cloudflare-records/`](modules/cloudflare-records/)   | DNS records in one Cloudflare zone, with a precondition that stops a plan against any other zone                                                                                                                                                                                          | Used by `cloudflare/`                                                                  |
+| `apps/<app>/infra/staging/`, `apps/<app>/infra/production/`    | One app environment each                                                                                                                                                                                                                                                                  | The app's release deploy job (see [App stacks and releases](#app-stacks-and-releases)) |
+| [`github/`](github/)                                           | This repository's GitHub settings: features, merge options, security scanning, Actions policy, Pages, rulesets, team access, plain variables, and each environment's reviewers and deployment rules. [`MANUAL_SETTINGS.md`](github/MANUAL_SETTINGS.md) lists the settings it can't manage | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
+| [`cloudflare/`](cloudflare/)                                   | The `f3nation.com` zone's DNS records for the apps                                                                                                                                                                                                                                        | An owner, from their own machine (see [GitHub and Cloudflare](#github-and-cloudflare)) |
+| [`monitoring/`](monitoring/)                                   | The `f3nation-monitoring` project and the production alerts in it                                                                                                                                                                                                                         | An owner, from their own machine (see [Production alerts](#production-alerts))         |
 
 State for every stack lives in the `f3-tofu-state` bucket, one prefix per
 stack. The bucket keeps old versions of each state file, so a corrupted or
@@ -187,17 +188,19 @@ GITHUB_TOKEN="$(gh auth token)" tofu apply                                    # 
 CLOUDFLARE_API_TOKEN="${CLOUDFLARE_EDIT_TOKEN:?set the Cloudflare edit token}" tofu apply  # cloudflare/
 ```
 
-To adopt an environment that already exists, such as another app's, also
+`github/` holds the repository's settings too, in
+[`github/repository.tf`](github/repository.tf): change one there and apply it.
+[`github/MANUAL_SETTINGS.md`](github/MANUAL_SETTINGS.md) lists the settings and
+secrets that are set by hand instead.
+
+To adopt an environment that already exists, also
 list it, its deployment rules and its variables in `github/imports.tf`'s
 import lists (`gh api repos/F3-Nation/f3-nation/environments/<name>/deployment-branch-policies`
-gives the rules' IDs), and remove it from `unmanaged_environments`. Then
+gives the rules' IDs). Then
 check that the plan imports each one and changes nothing you didn't mean to.
 
-An environment's secrets are added by hand
-(`gh secret set <name> --env <environment> --repo F3-Nation/f3-nation`) and never reach state.
-
-The GitHub root reports environments absent from both `environments` and
-`unmanaged_environments`. It checks for undeclared variables and deployment
+The GitHub root reports environments, rulesets, repository variables and teams
+with access that it doesn't declare. It checks for undeclared variables and deployment
 rules only in managed environments that already exist, and warns separately
 if the environment listing is incomplete.
 
@@ -205,13 +208,17 @@ The drift run plans both with read-only credentials, stored on the
 `tofu-plan` environment:
 
 - **GitHub:** the "F3 Nation Tofu Plan" GitHub App, owned by the organization and
-  installed only on this repository, with the repository permissions
-  **Actions** and **Environments** set to read-only and no webhook.
+  installed only on this repository, with no webhook and these permissions,
+  each read-only: **Actions**, **Administration**, **Environments**, **Pages**
+  and **Variables** on the repository, and **Members** on the organization.
   `github/` sets its App ID as the `GH_APP_ID` variable. A private key is the
   `GH_APP_PRIVATE_KEY` secret; delete the downloaded key once it's stored.
-  The run mints a token limited to those two reads: GitHub puts reading
-  environments and their deployment rules under Actions, and their
-  variables under Environments.
+  The run's token gets every permission the app has, so never give the app
+  write access. GitHub puts reading environments and their deployment rules
+  under Actions, their variables under Environments, a team's access under
+  Members, and most other settings under Administration.
+  [What the drift run can't see](github/MANUAL_SETTINGS.md#what-the-drift-run-cant-see)
+  lists what stays hidden from it.
 - **Cloudflare:** a custom API token with **Zone → DNS → Read** on the
   `f3nation.com` zone only, stored as the `CLOUDFLARE_API_TOKEN` secret.
 

@@ -11,6 +11,11 @@
 #                its config does not declare
 #     check      any other check failed, such as the IAM API being disabled
 #
+# A stack whose read-only token can't read some attributes lists them in
+# <stack dir>/drift-unreadable.json, as resource address => attribute names.
+# An in-place update that changes nothing else isn't drift: the provider sees
+# the hidden attribute as empty. Any other change to that resource is.
+#
 # Exits 0 when the result is clean and 1 otherwise.
 #
 # The repository is public, and so are run summaries: the section lists only
@@ -81,6 +86,21 @@ report() {
 }
 trap report EXIT
 
+# Prints "update <address>", as plan-summary.sh does, for each in-place update
+# that changes only attributes drift-unreadable.json lists for that resource.
+hidden_updates() {
+  tofu -chdir="${dir}" show -json "${plan}" |
+    jq -r --slurpfile unreadable "${dir}/drift-unreadable.json" '
+      .resource_changes[]?
+      | select(.change.actions == ["update"] and .change.importing == null)
+      | .address as $address
+      | .change as $change
+      | (($change.before + $change.after + ($change.after_unknown // {})) | keys
+          | map(select(. as $k | $change.before[$k] != $change.after[$k]))) as $changed
+      | select(($changed | length) > 0 and ($changed - ($unreadable[0][$address] // [])) == [])
+      | "update \($address)"'
+}
+
 # Plan exit codes: 0 no changes, 2 changes, anything else a failed plan.
 case "${code}" in
   0 | 2) ;;
@@ -90,8 +110,21 @@ esac
 parts=()
 if [[ "${code}" == 2 ]]; then
   parts+=(drift)
-  changes="$(bash "${here}/plan-summary.sh" "${dir}" "${plan}")" ||
+  if changes="$(bash "${here}/plan-summary.sh" "${dir}" "${plan}")"; then
+    if [[ -f "${dir}/drift-unreadable.json" ]]; then
+      if hidden="$(hidden_updates)"; then
+        if [[ -n "${hidden}" ]]; then
+          changes="$(grep -vxF -- "${hidden}" <<<"${changes}")"
+          note="Not compared, because the drift run's token can't read them: the attributes in \`${dir}/drift-unreadable.json\`."
+        fi
+        if [[ -z "${changes}" ]]; then parts=(); fi
+      else
+        note="\`${dir}/drift-unreadable.json\` couldn't be applied, so changes it covers are listed too."
+      fi
+    fi
+  else
     changes="(the change list failed to build; run tofu plan in ${dir} locally)"
+  fi
 fi
 
 # Failed checks only warn, so they are read from the saved plan. Every stack
@@ -122,7 +155,7 @@ if failed="$(tofu -chdir="${dir}" show -json "${plan}" |
   if [[ "${other}" == 1 ]]; then parts+=(check); fi
 elif [[ "${code}" == 2 ]]; then
   # The plan already found changes; keep reporting them as drift.
-  note="The checks couldn't be read from the plan. Run \`tofu plan\` in \`${dir}\` locally to see them."
+  note="${note:+${note} }The checks couldn't be read from the plan. Run \`tofu plan\` in \`${dir}\` locally to see them."
 else
   exit 1
 fi

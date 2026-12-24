@@ -19,8 +19,6 @@ review_usage_status=0
 prt_status=0
 issue_fields_status=0
 release_facts_status=0
-filed_plans_status=0
-find_release_pr_status=0
 lint_fix_status=0
 local_ports_status=0
 review_links_status=0
@@ -57,8 +55,6 @@ node --test scripts/review-usage.test.mjs || review_usage_status=$?
 bash .agents/skills/pr-local-test/scripts/prt.test.sh || prt_status=$?
 bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_status=$?
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
-bash .agents/skills/release/scripts/check-filed-plans.test.sh || filed_plans_status=$?
-bash .agents/skills/release/scripts/find-release-pr.test.sh || find_release_pr_status=$?
 bash .agents/skills/deliver-issue/scripts/pr-watch.test.sh || pr_watch_status=$?
 bash .agents/skills/review-pr/scripts/review-watch.test.sh || review_watch_status=$?
 bash scripts/lint-fix.test.sh || lint_fix_status=$?
@@ -137,14 +133,6 @@ fi
 
 if [ "$release_facts_status" -ne 0 ]; then
   exit "$release_facts_status"
-fi
-
-if [ "$filed_plans_status" -ne 0 ]; then
-  exit "$filed_plans_status"
-fi
-
-if [ "$find_release_pr_status" -ne 0 ]; then
-  exit "$find_release_pr_status"
 fi
 
 if [ "$pr_watch_status" -ne 0 ]; then

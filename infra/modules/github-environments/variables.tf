@@ -20,14 +20,17 @@ variable "teams" {
 }
 
 variable "environments" {
-  description = "Environment name => its reviewers (logins in users) and reviewer teams (slugs in teams), whether admins may bypass them, the branches and tags that may deploy, and its plain variables."
+  description = "Environment name => its reviewers (logins in users) and reviewer teams (slugs in teams), whether a reviewer may approve a deployment they started (prevent_self_review, which defaults to true when the environment has reviewers), whether admins may bypass them, the branches and tags that may deploy (or any_ref, to let every branch and tag deploy), its plain variables, and the names of live variables to leave alone (unmanaged_variables)."
   type = map(object({
-    reviewers         = list(string)
-    reviewer_teams    = optional(list(string), [])
-    can_admins_bypass = bool
-    branches          = list(string)
-    tags              = list(string)
-    variables         = map(string)
+    reviewers           = list(string)
+    reviewer_teams      = optional(list(string), [])
+    prevent_self_review = optional(bool)
+    can_admins_bypass   = bool
+    any_ref             = optional(bool, false)
+    branches            = list(string)
+    tags                = list(string)
+    variables           = map(string)
+    unmanaged_variables = optional(list(string), [])
   }))
 
   validation {
@@ -38,6 +41,16 @@ variable "environments" {
   validation {
     condition     = alltrue([for e in values(var.environments) : alltrue([for slug in e.reviewer_teams : contains(keys(var.teams), slug)])])
     error_message = "Every reviewer team must have an entry in teams."
+  }
+
+  validation {
+    condition     = alltrue([for e in values(var.environments) : e.prevent_self_review != true || length(e.reviewers) + length(e.reviewer_teams) > 0])
+    error_message = "prevent_self_review = true needs a reviewer or reviewer team: without one there is no approval to protect."
+  }
+
+  validation {
+    condition     = alltrue([for e in values(var.environments) : !e.any_ref || length(e.branches) + length(e.tags) == 0])
+    error_message = "An environment with any_ref = true can't also list branches or tags."
   }
 }
 

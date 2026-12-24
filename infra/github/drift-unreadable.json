@@ -1,0 +1,23 @@
+{
+  "module.repository.github_repository.this": [
+    "allow_auto_merge",
+    "allow_merge_commit",
+    "allow_rebase_merge",
+    "allow_squash_merge",
+    "allow_update_branch",
+    "delete_branch_on_merge",
+    "merge_commit_message",
+    "merge_commit_title",
+    "squash_merge_commit_message",
+    "squash_merge_commit_title"
+  ],
+  "module.repository.github_repository_ruleset.this[\"main\"]": [
+    "bypass_actors"
+  ],
+  "module.repository.github_repository_ruleset.this[\"release-branches\"]": [
+    "bypass_actors"
+  ],
+  "module.repository.github_repository_ruleset.this[\"release-tags\"]": [
+    "bypass_actors"
+  ]
+}

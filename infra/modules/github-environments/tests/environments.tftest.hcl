@@ -187,3 +187,85 @@ run "rejects_a_reviewer_team_without_a_team_id" {
 
   expect_failures = [var.environments]
 }
+
+run "lets_a_reviewer_approve_their_own_deployment_when_told_to" {
+  command = plan
+
+  variables {
+    environments = {
+      prod    = { reviewers = ["alice"], prevent_self_review = false, can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = { SA = "a" } }
+      staging = { reviewers = [], can_admins_bypass = true, branches = ["main"], tags = [], variables = {} }
+    }
+  }
+
+  assert {
+    condition     = !github_repository_environment.this["prod"].prevent_self_review
+    error_message = "prevent_self_review = false must override the default for an environment with reviewers."
+  }
+}
+
+run "rejects_preventing_self_review_without_reviewers" {
+  command = plan
+
+  variables {
+    environments = {
+      staging = { reviewers = [], prevent_self_review = true, can_admins_bypass = true, branches = ["main"], tags = [], variables = {} }
+    }
+  }
+
+  expect_failures = [var.environments]
+}
+
+run "lets_any_ref_deploy_when_told_to" {
+  command = plan
+
+  variables {
+    environments = {
+      prod    = { reviewers = ["alice"], can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = { SA = "a" } }
+      staging = { reviewers = [], can_admins_bypass = true, any_ref = true, branches = [], tags = [], variables = {} }
+    }
+  }
+
+  assert {
+    condition     = length(github_repository_environment.this["staging"].deployment_branch_policy) == 0 && length(github_repository_environment.this["prod"].deployment_branch_policy) == 1
+    error_message = "Only the any_ref environment may go without a branch policy."
+  }
+
+  assert {
+    condition     = toset(keys(data.github_repository_environment_deployment_policies.live)) == toset(["prod"])
+    error_message = "GitHub answers 404 for the rules of an environment open to any ref, so they must not be read."
+  }
+}
+
+run "rejects_refs_on_an_environment_open_to_any_ref" {
+  command = plan
+
+  variables {
+    environments = {
+      staging = { reviewers = [], can_admins_bypass = true, any_ref = true, branches = ["main"], tags = [], variables = {} }
+    }
+  }
+
+  expect_failures = [var.environments]
+}
+
+run "ignores_an_unmanaged_variable" {
+  command = plan
+
+  variables {
+    environments = {
+      prod    = { reviewers = ["alice"], can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = { SA = "a" }, unmanaged_variables = ["KEY"] }
+      staging = { reviewers = [], can_admins_bypass = true, branches = ["main"], tags = [], variables = {} }
+    }
+  }
+
+  override_data {
+    target = data.github_actions_environment_variables.live["prod"]
+    values = { variables = [{ name = "KEY", value = "x", created_at = null, updated_at = null }] }
+  }
+
+  assert {
+    condition     = !contains(keys(github_actions_environment_variable.this), "prod/KEY")
+    error_message = "An unmanaged variable must not be planned."
+  }
+}
