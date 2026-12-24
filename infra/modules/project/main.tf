@@ -61,7 +61,7 @@ data "google_secret_manager_secrets" "live" {
 # Either storage.googleapis.com or storage-api.googleapis.com is enough to
 # create and list buckets. Cloud Run needs storage-api and
 # storage-component, so a project may turn storage.googleapis.com off.
-# storage-component isn't checked: it can't be enabled without storage-api.
+# storage-component alone isn't known to allow listing, so it isn't checked.
 data "google_storage_buckets" "live" {
   project = var.project_id
   count   = length(setintersection(local.live_services, ["storage.googleapis.com", "storage-api.googleapis.com"])) > 0 ? 1 : 0
