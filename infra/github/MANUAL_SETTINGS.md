@@ -38,8 +38,8 @@ Paths start at the repository's **Settings** tab.
 
 An apply that updates the `main` ruleset sends it without the last row's two
 parameters, which could switch them off until someone sets them back. So make a
-change to that ruleset in GitHub first, then in `repository.tf`: the apply then
-has nothing to update.
+change to that ruleset in GitHub first, then in `repository.tf`, and apply only
+once the plan shows no update to it.
 
 ## Not checked
 
