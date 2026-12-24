@@ -203,7 +203,7 @@ run "warns_on_a_bucket_not_declared" {
   expect_failures = [check.untracked_buckets]
 }
 
-# storage-api.googleapis.com alone still lets buckets be created and listed.
+# storage-api.googleapis.com alone lets buckets be created and listed.
 # storage-component.googleapis.com stays off here so the run shows which API
 # turns the listing on.
 run "warns_on_a_bucket_not_declared_with_only_storage_api" {
