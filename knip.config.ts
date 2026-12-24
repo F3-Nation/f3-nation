@@ -43,8 +43,9 @@ const config: KnipConfig = {
       // deliberately — see build.mjs), so `./instrument.js` never exists as a
       // real repo file for knip's GitHub Actions plugin to resolve.
       ignoreUnresolved: ["./instrument.js"],
-      // Run by scripts/lint.sh, or for the first one by the SessionStart hook
-      // in .claude/settings.json; knip parses neither.
+      // knip parses neither scripts/lint.sh, which runs the check-* scripts,
+      // nor .claude/settings.json, whose SessionStart hook runs
+      // sync-agent-skills.mjs.
       entry: [
         ".claude/scripts/sync-agent-skills.mjs",
         "scripts/check-eslint-suppressions.mjs",

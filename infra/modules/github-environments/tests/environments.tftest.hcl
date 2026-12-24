@@ -3,7 +3,7 @@
 # unmanaged "Other".
 mock_provider "github" {
   mock_data "github_rest_api" {
-    defaults = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\"}, {\"name\": \"staging\"}, {\"name\": \"Other\"}]}" }
+    defaults = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
   }
   mock_data "github_actions_environment_variables" {
     defaults = { variables = [] }
@@ -103,7 +103,7 @@ run "warns_when_the_environment_list_is_incomplete" {
 
   override_data {
     target = data.github_rest_api.environments
-    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\"}, {\"name\": \"staging\"}, {\"name\": \"Other\"}]}" }
+    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
   }
 
   expect_failures = [check.environments_listed]
@@ -114,7 +114,7 @@ run "warns_on_an_environment_not_declared" {
 
   override_data {
     target = data.github_rest_api.environments
-    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\"}, {\"name\": \"staging\"}, {\"name\": \"Other\"}, {\"name\": \"rogue\"}]}" }
+    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}, {\"name\": \"rogue\"}]}" }
   }
 
   expect_failures = [check.untracked_environments]
@@ -219,6 +219,11 @@ run "rejects_preventing_self_review_without_reviewers" {
 run "lets_any_ref_deploy_when_told_to" {
   command = plan
 
+  override_data {
+    target = data.github_rest_api.environments
+    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": null}, {\"name\": \"Other\"}]}" }
+  }
+
   variables {
     environments = {
       prod    = { reviewers = ["alice"], can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = { SA = "a" } }
@@ -267,5 +272,19 @@ run "ignores_an_unmanaged_variable" {
   assert {
     condition     = !contains(keys(github_actions_environment_variable.this), "prod/KEY")
     error_message = "An unmanaged variable must not be planned."
+  }
+}
+
+run "restricts_an_environment_that_is_open_to_any_ref" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.environments
+    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": null}, {\"name\": \"Other\"}]}" }
+  }
+
+  assert {
+    condition     = toset(keys(data.github_repository_environment_deployment_policies.live)) == toset(["prod"]) && length(github_repository_environment.this["staging"].deployment_branch_policy) == 1
+    error_message = "Restricting an environment must not read rules GitHub answers 404 for."
   }
 }

@@ -206,6 +206,10 @@ data "github_rest_api" "teams" {
   endpoint = "repos/${var.owner}/${var.repository}/teams?per_page=100"
 }
 
+data "github_rest_api" "deploy_keys" {
+  endpoint = "repos/${var.owner}/${var.repository}/keys?per_page=100"
+}
+
 data "github_actions_variables" "live" {
   name = var.repository
 }
@@ -334,6 +338,13 @@ check "untracked_teams" {
   assert {
     condition     = length(local.untracked_teams) == 0
     error_message = "Teams with access to ${var.repository} not in the config: ${join(", ", local.untracked_teams)}. Add each to teams or remove its access."
+  }
+}
+
+check "untracked_deploy_keys" {
+  assert {
+    condition     = length(jsondecode(data.github_rest_api.deploy_keys.body)) == 0
+    error_message = "${var.repository} has deploy keys, which give access tied to no person and which this module doesn't declare. Delete each."
   }
 }
 

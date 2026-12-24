@@ -202,8 +202,9 @@ unprotected, the first time a job names it), checked with `gh`. Without it,
 it withholds the trust and warns; with a loosened policy, a re-run takes the
 trust back.
 
-Order, once: a repo admin creates the GitHub environment `staging-refresh`
-with deployment branches `main` only and no required reviewers. Then an Owner
+Order, once: a repo admin applies [`infra/github`](../infra/github/main.tf),
+which declares the GitHub environment `staging-refresh` with deployment
+branches `main` only and no required reviewers. Then an Owner
 runs the full setup. The workflow names the provider and account itself (not
 through variables, which would fall back to the organization-level ones), so
 there is nothing to set in GitHub after that.

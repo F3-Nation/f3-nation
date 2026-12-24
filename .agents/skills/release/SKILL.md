@@ -28,8 +28,8 @@ running changelog, so never plan from one.
    [GitHub write rules](../../../AGENTS.md#writing-to-github): run the read
    check now and the write check before filing.
 
-   Before reading anything else, check that the person asking
-   can read the release's Google Cloud projects and the target database:
+   Ask which environment the plan is for (Staging by default). Before reading
+   anything else, check that the person asking can read the release's Google Cloud projects and the target database:
    `gcloud projects describe f3data >/dev/null`,
    `psql "service=staging" -X -Atc 'SELECT 1'` (step 9 tests every plan's
    SQL there), and for a Production plan `psql "service=prod" -X -Atc
@@ -39,9 +39,8 @@ running changelog, so never plan from one.
    with that access runs the release. The plan's live checks, and the release
    itself, need both.
 
-2. **Pick the release PR, environment and timezone.** Ask which environment
-   the plan is for (Staging by default), and for an IANA timezone name if you
-   don't know the person's. Find the latest release PR and confirm it before
+2. **Pick the release PR.** Ask for an IANA timezone name if you don't know
+   the person's. Find the latest release PR and confirm it before
    reading anything else.
 
    ```bash

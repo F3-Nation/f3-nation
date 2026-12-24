@@ -162,6 +162,21 @@ assert_eq "replacing a listed resource is drift" "1 drift" "$status $result"
 run 2 "$(stack_plan '["update"]' '{"merge":null}' '{"merge":true}' '' fail)" "" "$tmp_dir/stack"
 assert_eq "a failed check still counts beside a hidden update" "1 untracked" "$status $result"
 
+run 2 '{"resource_changes":[{"address":"repo.this","change":{"actions":["update"],"before":{"merge":null},"after":{"merge":true}}}],"checks":[]}' "" "$tmp_dir/stack"
+assert_eq "a hidden update whose checks can't be read is an error" "1 error" "$status $result"
+
+run 2 "$(stack_plan '["update"]' '{"merge":false}' '{"merge":true}')" "" "$tmp_dir/stack"
+assert_eq "a hidden attribute read as false is clean" "0 clean" "$status $result"
+
+run 2 "$(stack_plan '["update"]' '{"title":"other"}' '{"title":"PR"}')" "" "$tmp_dir/stack"
+assert_eq "a listed attribute with a readable live value is drift" "1 drift" "$status $result"
+
+run 2 '{"resource_changes":[{"address":"repo.this","change":{"actions":["update"],"before":{"merge":null,"id":null},"after":{"merge":true},"after_unknown":{"id":true}}}],"checks":[{"address":{"name":"untracked_apis"},"status":"pass"}]}' "" "$tmp_dir/stack"
+assert_eq "an unlisted attribute not known until apply is drift" "1 drift" "$status $result"
+
+run 2 "{\"checks\":[$(check pass untracked_apis)]}" "" "$tmp_dir/stack"
+assert_eq "changes that can't be listed are drift" "1 drift" "$status $result"
+
 echo 'not json' >"$tmp_dir/stack/drift-unreadable.json"
 run 2 "$(stack_plan '["update"]' '{"merge":null}' '{"merge":true}')" "" "$tmp_dir/stack"
 assert_eq "an unreadable list hides nothing" "1 drift" "$status $result"

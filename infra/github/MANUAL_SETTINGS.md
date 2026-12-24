@@ -5,7 +5,7 @@ This stack declares the settings of `F3-Nation/f3-nation` that the
 can manage: the repository's features, merge options and scanning, GitHub
 Actions policy, Pages, rulesets, team access, environments and variables. This
 file lists the settings that affect how we work or what is protected and that
-the stack can't manage, with where to change each one.
+the stack doesn't manage, with where to change each one.
 
 Who belongs to the organization and to each team is managed in GitHub on
 purpose. The stack declares which teams reach the repository and which team
@@ -31,6 +31,8 @@ Paths start at the repository's **Settings** tab.
 | Immutable releases                                                                                    | General → Releases                    |
 | Which outside contributors' workflow runs need approval                                               | Actions → General                     |
 | How long workflow artifacts and logs are kept                                                         | Actions → General                     |
+| Whether the OIDC subject claim uses immutable IDs, which the Google Cloud trust would have to match   | Actions → General                     |
+| Deploy keys: none may exist                                                                           | Deploy keys                           |
 | Copilot code review: custom instructions, MCP servers, context from other repositories                | Copilot → Code review                 |
 | `main` ruleset: the extra approval for unattributed changes, and the limit on who may dismiss reviews | Rules → Rulesets → `main`             |
 
@@ -40,9 +42,10 @@ parameters. Plan again after one, and set them back in GitHub if
 
 ## Not checked
 
-GitHub shows these only to a token with write access, or they hold a secret
-or a person's details. No plan reports a change to them, so compare them with
-this list by hand when you review the repository's settings.
+No plan reads these, so none reports a change to them. Some hold a secret or a
+person's details, some need a permission the drift run's app doesn't have, and
+the rest have no check. Compare them with this list by hand when you review
+the repository's settings.
 
 ### Repository
 
@@ -50,7 +53,6 @@ this list by hand when you review the repository's settings.
 | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | Direct collaborators and invitations                            | Membership, so managed in GitHub. Prefer a team to a person                                                                | Collaborators and teams                 |
 | Webhooks                                                        | One, for issue, pull request and review events, with SSL verification on. Its URL is private                               | Webhooks                                |
-| Deploy keys                                                     | None                                                                                                                       | Deploy keys                             |
 | Autolink references                                             | None                                                                                                                       | Autolink references                     |
 | Interaction limits                                              | None                                                                                                                       | Moderation options → Interaction limits |
 | Limit on each person's open pull requests                       | Off                                                                                                                        | Moderation options                      |
@@ -67,6 +69,9 @@ this list by hand when you review the repository's settings.
 | ----------------------------- | -------------------------- | -------------------------------------------------- |
 | `CODEOWNERS_SLACK_IDS`        | Repository                 | Maps people to Slack accounts, so it is membership |
 | `NEXT_PUBLIC_ORG_MAP_API_KEY` | `github-pages` environment | Holds an API key                                   |
+
+Plans read every live variable to find undeclared ones, so these values are in
+the private state bucket.
 
 ### Secrets
 
@@ -102,10 +107,11 @@ changes them under the organization's **Settings**.
 
 ## What the drift run can't see
 
-The drift run's GitHub App has read access only. GitHub hides two things from
-such a token: the repository's merge options, and who may bypass each ruleset.
+The drift run's GitHub App has read access only. Of the settings
+this stack declares, GitHub hides two from such a token: the repository's merge options, and who may bypass each ruleset.
 [`drift-unreadable.json`](drift-unreadable.json) lists those attributes, and
-the drift run ignores a change to them alone. A plan with a repository
+the drift run ignores a change to them alone, including one that is merged but
+not yet applied. A plan with a repository
 admin's token reads and compares everything, so run one (`tofu plan`, as in
 [GitHub and Cloudflare](../README.md#github-and-cloudflare)) when you review
 these settings.

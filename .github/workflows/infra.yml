@@ -138,6 +138,20 @@ jobs:
       # The untracked-resource checks list APIs and log-based metrics through gcloud.
       - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
+      # The app's own permissions are what keep the github root's token
+      # read-only, so stop if any of them allows writing.
+      - name: Check the drift app is read-only
+        if: matrix.key == 'github'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          writable="$(gh api apps/f3-nation-tofu-plan --jq '.permissions | to_entries | map(select(.value != "read") | .key) | join(", ")')"
+          if [[ -n "${writable}" ]]; then
+            echo "::error::The F3 Nation Tofu Plan app must be read-only, but it can write: ${writable}"
+            exit 1
+          fi
+
       # The github root plans as the "F3 Nation Tofu Plan" app, and its token is
       # revoked when the job ends. The token gets every permission the app has,
       # all read-only (infra/README.md): reading repository variables needs the

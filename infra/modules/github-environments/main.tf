@@ -80,10 +80,12 @@ data "github_actions_environment_variables" "live" {
   environment = each.key
 }
 
-# An environment open to any ref has no deployment rules to list: GitHub
-# answers 404.
+# Only an environment with custom rules has any to list: GitHub answers 404 for
+# one open to any ref, which would fail the plan that restricts it.
 data "github_repository_environment_deployment_policies" "live" {
-  for_each = { for k, v in local.live_environments : k => v if !v.any_ref }
+  for_each = {
+    for k, v in local.live_environments : k => v if contains(local.live_custom_policies_lower, lower(k))
+  }
 
   repository  = var.repository
   environment = each.key
@@ -102,7 +104,10 @@ locals {
     for k, v in var.environments : k => v
     if contains(local.live_environment_names_lower, lower(k))
   }
-
+  live_custom_policies_lower = [
+    for e in local.live_environments_page.environments : lower(e.name)
+    if try(e.deployment_branch_policy.custom_branch_policies, false)
+  ]
 
   known_environments_lower = [
     for name in concat(keys(var.environments), var.unmanaged_environments) : lower(name)

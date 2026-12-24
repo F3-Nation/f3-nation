@@ -2,7 +2,8 @@
 # Classifies one stack's drift plan, appends its section to the run summary,
 # and prints the result:
 #
-#   clean      the plan found no changes and every check passed
+#   clean      the plan found no changes, or only ones drift-unreadable.json
+#              hides, and every check passed
 #   error      the plan failed, or it had no changes and its checks couldn't
 #              be read
 #   otherwise  the parts that apply, joined with "+":
@@ -13,8 +14,9 @@
 #
 # A stack whose read-only token can't read some attributes lists them in
 # <stack dir>/drift-unreadable.json, as resource address => attribute names.
-# An in-place update that changes nothing else isn't drift: the provider sees
-# the hidden attribute as empty. Any other change to that resource is.
+# The provider sees a hidden attribute as empty, so an in-place update that
+# only fills in empty listed attributes isn't drift. Any other change to that
+# resource is.
 #
 # Exits 0 when the result is clean and 1 otherwise.
 #
@@ -87,7 +89,8 @@ report() {
 trap report EXIT
 
 # Prints "update <address>", as plan-summary.sh does, for each in-place update
-# that changes only attributes drift-unreadable.json lists for that resource.
+# that only fills in empty attributes drift-unreadable.json lists for that
+# resource.
 hidden_updates() {
   tofu -chdir="${dir}" show -json "${plan}" |
     jq -r --slurpfile unreadable "${dir}/drift-unreadable.json" '
@@ -96,8 +99,10 @@ hidden_updates() {
       | .address as $address
       | .change as $change
       | (($change.before + $change.after + ($change.after_unknown // {})) | keys
-          | map(select(. as $k | $change.before[$k] != $change.after[$k]))) as $changed
-      | select(($changed | length) > 0 and ($changed - ($unreadable[0][$address] // [])) == [])
+          | map(select(. as $k | $change.before[$k] != $change.after[$k]
+              or ([$change.after_unknown[$k] | .. | booleans] | any)))) as $changed
+      | select(($changed | length) > 0 and ($changed - ($unreadable[0][$address] // [])) == []
+          and all($changed[]; $change.before[.] | . == null or . == false or . == "" or . == []))
       | "update \($address)"'
 }
 
@@ -116,8 +121,8 @@ if [[ "${code}" == 2 ]]; then
         if [[ -n "${hidden}" ]]; then
           changes="$(grep -vxF -- "${hidden}" <<<"${changes}")"
           note="Not compared, because the drift run's token can't read them: the attributes in \`${dir}/drift-unreadable.json\`."
+          if [[ -z "${changes}" ]]; then parts=(); fi
         fi
-        if [[ -z "${changes}" ]]; then parts=(); fi
       else
         note="\`${dir}/drift-unreadable.json\` couldn't be applied, so changes it covers are listed too."
       fi
@@ -153,7 +158,7 @@ if failed="$(tofu -chdir="${dir}" show -json "${plan}" |
   done <<<"${failed}"
   if [[ "${untracked}" == 1 ]]; then parts+=(untracked); fi
   if [[ "${other}" == 1 ]]; then parts+=(check); fi
-elif [[ "${code}" == 2 ]]; then
+elif [[ ${#parts[@]} -gt 0 ]]; then
   # The plan already found changes; keep reporting them as drift.
   note="${note:+${note} }The checks couldn't be read from the plan. Run \`tofu plan\` in \`${dir}\` locally to see them."
 else

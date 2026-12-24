@@ -17,6 +17,11 @@ override_data {
 }
 
 override_data {
+  target = data.github_rest_api.deploy_keys
+  values = { body = "[]" }
+}
+
+override_data {
   target = data.github_rest_api.manual_settings[""]
   values = { body = "{\"has_wiki\":true,\"scanning\":{\"a\":\"on\",\"b\":\"on\"}}" }
 }
@@ -140,6 +145,26 @@ run "passes_when_live_matches_the_config" {
   assert {
     condition     = toset([for c in github_repository_ruleset.this["main"].rules[0].required_status_checks[0].required_check : "${c.context}/${c.integration_id}"]) == toset(["build/5", "lint/5"])
     error_message = "Each required check must be tied to the app that reports it."
+  }
+
+  assert {
+    condition     = [for b in github_repository_ruleset.this["main"].bypass_actors : "${b.actor_type}/${b.bypass_mode}"] == ["OrganizationAdmin/always"]
+    error_message = "Only the declared actors may bypass a ruleset."
+  }
+
+  assert {
+    condition     = github_repository_ruleset.this["main"].conditions[0].ref_name[0].include == tolist(["~DEFAULT_BRANCH"]) && github_repository_ruleset.this["main"].rules[0].pull_request[0].required_approving_review_count == 1 && github_repository_ruleset.this["main"].rules[0].pull_request[0].require_code_owner_review && length(github_repository_ruleset.this["main"].rules[0].merge_queue) == 1
+    error_message = "A ruleset must cover its refs and carry its review and merge queue rules."
+  }
+
+  assert {
+    condition     = github_team_repository.this["approvers"].permission == "pull"
+    error_message = "A team must get only its declared permission."
+  }
+
+  assert {
+    condition     = github_repository.this.allow_merge_commit && !github_repository.this.allow_rebase_merge
+    error_message = "Each merge option must follow its own setting."
   }
 
   assert {
@@ -297,6 +322,17 @@ run "warns_on_a_team_not_declared" {
   }
 
   expect_failures = [check.untracked_teams]
+}
+
+run "warns_on_a_deploy_key" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.deploy_keys
+    values = { body = "[{\"id\":1,\"title\":\"k\"}]" }
+  }
+
+  expect_failures = [check.untracked_deploy_keys]
 }
 
 run "warns_on_a_variable_not_declared" {

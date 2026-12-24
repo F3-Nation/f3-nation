@@ -36,8 +36,8 @@ module "repository" {
     has_wiki        = true
     allow_forking   = true
 
-    # The main ruleset allows only squash merges into main; these apply to
-    # every other branch.
+    # The main ruleset narrows these to squash merges for main, so squash
+    # merging must stay on. The squash title and message apply to main too.
     allow_squash_merge          = true
     allow_merge_commit          = true
     allow_rebase_merge          = false
@@ -155,7 +155,10 @@ module "repository" {
   # which is managed outside this repository.
   unmanaged_variables = ["CODEOWNERS_SLACK_IDS"]
 
-  # MANUAL_SETTINGS.md says where to change each of these.
+  # MANUAL_SETTINGS.md says where to change each of these, except the Dependabot
+  # updates, secret scanning and push protection entries: settings manages
+  # those, and they repeat here because security_and_analysis is compared
+  # whole. Change both together.
   manual_settings = {
     "" = {
       has_pull_requests            = true
@@ -176,6 +179,7 @@ module "repository" {
     "immutable-releases"                               = { enabled = false }
     "actions/permissions/fork-pr-contributor-approval" = { approval_policy = "first_time_contributors" }
     "actions/permissions/artifact-and-log-retention"   = { days = 90 }
+    "actions/oidc/customization/sub"                   = { use_immutable_subject = false }
     "dependabot/runner-settings"                       = { runner_type = "standard" }
     "code-scanning/default-setup" = {
       state        = "configured"
