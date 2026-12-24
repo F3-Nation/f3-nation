@@ -97,7 +97,8 @@ city X" to "this workout, this address, this time" in a few interactions.
   move focus and Enter activates the focused result.
 - **AC-27** — GIVEN the desktop search box is focused WHEN the user types 3+
   characters THEN a spinner shows until the Places lookup for that text
-  finishes, including when it finds nothing or fails. Repeating an earlier
+  finishes, including when it finds nothing or fails. A lookup still
+  unanswered after 10 seconds counts as failed. Repeating an earlier
   search shows the spinner again. Picking a result with Enter hides it.
 - **AC-20** — GIVEN AO or workout (event) search results THEN each result
   uses that result's own AO logo; a missing or empty logo uses the pin's

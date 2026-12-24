@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.14.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.13.0...homepage@1.14.0) (2026-12-23)
+
+
+### Features
+
+* **homepage,api:** restore an AO from a Table link that names only the AO ([#2143](https://github.com/F3-Nation/f3-nation/issues/2143)) ([538735c](https://github.com/F3-Nation/f3-nation/commit/538735c9b92034a0fca23e2aaf5c62446994f4da))
+* **homepage:** add static robots and sitemap metadata ([#2223](https://github.com/F3-Nation/f3-nation/issues/2223)) ([43b37f1](https://github.com/F3-Nation/f3-nation/commit/43b37f1aa544634a2fc51e4f87658f13efe9a547))
+
+
+### Bug Fixes
+
+* **homepage:** clarify review categories for the selected geography ([#2301](https://github.com/F3-Nation/f3-nation/issues/2301)) ([228300b](https://github.com/F3-Nation/f3-nation/commit/228300b45070a2911a48b1768be0d20baeb4e29c))
+* **homepage:** keep /org filter popup contents inside the popup ([#2241](https://github.com/F3-Nation/f3-nation/issues/2241)) ([a586c0d](https://github.com/F3-Nation/f3-nation/commit/a586c0db4ec85521b5c5692b790db395a533cabe))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/ui bumped to 0.3.6
+
 ## [1.13.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.12.0...homepage@1.13.0) (2026-12-21)
 
 
