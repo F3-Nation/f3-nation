@@ -38,7 +38,7 @@ vi.mock("../logger", async (importOriginal) => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, betterAuthSchema, eq, schema } from "@acme/db";
+import { and, betterAuthSchema, eq, schema, sql } from "@acme/db";
 import { db } from "@acme/db/client";
 import type { UserRole } from "@acme/shared/app/enums";
 import { ERRORS } from "@acme/shared/app/errors";
@@ -1103,6 +1103,35 @@ describe("User Router", () => {
       await dbInstance
         .delete(schema.users)
         .where(eq(schema.users.id, result.id));
+    });
+
+    it("stores caller-supplied timestamps as given and returns them as Postgres text", async () => {
+      await mockAuthWithSession(await createNationAdminSession());
+      const result = await createTestClient().user.crupdate({
+        email: `timestamps-${uniqueId()}@example.com`,
+        firstName: "Stamp",
+        lastName: "Test",
+        created: "2020-01-02 03:04:05.678901",
+        updated: "2021-02-03 04:05:06.789012",
+        roles: [],
+      });
+      try {
+        expect(result.created).toBe("2020-01-02 03:04:05.678901");
+        expect(result.updated).toBe("2021-02-03 04:05:06.789012");
+        const [stored] = await db
+          .select({
+            created: sql<string>`${schema.users.created}::text`,
+            updated: sql<string>`${schema.users.updated}::text`,
+          })
+          .from(schema.users)
+          .where(eq(schema.users.id, result.id));
+        expect(stored).toEqual({
+          created: "2020-01-02 03:04:05.678901",
+          updated: "2021-02-03 04:05:06.789012",
+        });
+      } finally {
+        await cleanup.user(result.id);
+      }
     });
 
     it("should require email for new users", async () => {
