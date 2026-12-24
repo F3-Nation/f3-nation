@@ -497,22 +497,32 @@ page for anyone who'd rather click.
 
 A Staging plan is filed when the release is cut, while each tag's deploy run
 may still be waiting for CI, so the block finds the run from the tag instead
-of taking run IDs. Give it one `"<tag> <environment>"` row per released app
-with a Staging deploy, in the group the migration order puts it in, with the
-environment from the `staging_environment` input of the app's
-`deploy-<component>.yml` at `release_sha`. For each tag it approves only that
-staging environment, never another one waiting in the same run, and watches
-until every `deploy-staging` job of the run has finished. A run someone
-already approved on the Actions page prints no `approved` line and is watched
-like the rest. Each tag's watch ends after an hour, or as soon as a read or an
-approval fails:
+of taking run IDs. Give it one `"<tag> <environment> <jobs>"` row per released
+app with a Staging deploy, in the group the migration order puts it in. Take
+both values from the app's `deploy-<component>.yml` at `release_sha`: the
+environment is its `staging_environment` input, and `<jobs>` is how many
+reusable deploy workflows it calls, each with one `deploy-staging` job (2 for
+Slackbot, 1 for every other app). The block takes only the tag's own push run
+of the release commit, so a run from a branch that shares the tag's name never
+counts. For each tag it approves only that staging environment, never another
+one waiting in the same run, and watches until all `<jobs>` `deploy-staging`
+jobs of the run have finished. A run someone already approved on the Actions
+page prints no `approved` line and is watched like the rest. Each tag's watch
+ends after an hour, or as soon as a read or an approval fails.
+
+To approve and watch a manual redeploy, a run of the workflow started from
+`main` with the tag as its input, add that run's ID as a fourth value in the
+tag's row. First open the run on the Actions page and check that its `tag`
+input is this release's tag.
 
 ```bash
-for ROW in "me@1.2.3 me-staging" "api@4.5.6 api-staging"; do
-  read -r TAG ENV <<<"$ROW"
-  RUN=$(gh run list -R <owner>/<repo> --workflow "deploy-${TAG%@*}.yml" --branch "$TAG" --limit 1 \
-    --json databaseId --jq '.[0].databaseId // empty') \
-    || { echo "$TAG staging deploy green: false (lookup failed)"; continue; }
+for ROW in "me@1.2.3 me-staging 1" "slackbot@7.8.9 slackbot-staging 2"; do
+  read -r TAG ENV JOBS RUN <<<"$ROW"
+  if [ -z "$RUN" ]; then
+    RUN=$(gh run list -R <owner>/<repo> --workflow "deploy-${TAG%@*}.yml" --branch "$TAG" \
+      --commit <release_sha> --event push --limit 1 --json databaseId --jq '.[0].databaseId // empty') \
+      || { echo "$TAG staging deploy green: false (lookup failed)"; continue; }
+  fi
   if [ -z "$RUN" ]; then echo "$TAG staging deploy green: false (no deploy run found)"; continue; fi
   STATE=running; DEADLINE=$((SECONDS + 3600))
   while [ "$STATE" = running ] && [ "$SECONDS" -lt "$DEADLINE" ]; do
@@ -523,9 +533,10 @@ for ROW in "me@1.2.3 me-staging" "api@4.5.6 api-staging"; do
         -F "environment_ids[]=$ENV_ID" -f state=approved -f comment="Release #<number>" --silent \
         && echo "$TAG approved: true" || { echo "$TAG approved: false"; STATE="approval failed"; break; }
     fi
-    STATE=$(gh run view "$RUN" -R <owner>/<repo> --json jobs --jq '[.jobs[] | select(.name | endswith("deploy-staging"))]
-      | if length == 0 or any(.status != "completed") then "running"
-        elif all(.conclusion == "success") then "green" else "failed" end') || STATE="read failed"
+    JOBS_JSON=$(gh run view "$RUN" -R <owner>/<repo> --json jobs) || { STATE="read failed"; break; }
+    STATE=$(jq -r --argjson jobs "$JOBS" '[.jobs[] | select(.name | endswith("deploy-staging"))]
+      | if length < $jobs or any(.status != "completed") then "running"
+        elif all(.conclusion == "success") then "green" else "failed" end' <<<"$JOBS_JSON") || STATE="read failed"
     [ "$STATE" = running ] && sleep 30
   done
   [ "$STATE" = green ] && echo "$TAG staging deploy green: true" || echo "$TAG staging deploy green: false ($STATE)"

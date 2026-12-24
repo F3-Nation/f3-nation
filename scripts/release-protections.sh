@@ -240,7 +240,7 @@ desired_policies() {
 }
 
 # Args: env kind (production or staging) patterns. Production blocks a
-# reviewer from approving their own deploy; staging allows it.
+# reviewer from approving their own deploy; staging must allow it.
 check_environment() {
   local env="$1" kind="$2" patterns="$3" env_json status=0 problems
   env_json="$(get_environment "$env")" || status=$?
@@ -258,6 +258,8 @@ check_environment() {
         then "deployments are not limited to selected branches and tags" else empty end),
       (if $rr == null or ($rr.reviewers // [] | length) == 0 then "no required reviewers"
         elif $kind == "production" and $rr.prevent_self_review != true then "reviewers can approve their own deploys"
+        elif $kind == "staging" and $rr.prevent_self_review != false
+          then "reviewers can'"'"'t approve a re-deploy they start themselves"
         else empty end)
   ' --arg kind "$kind" <<<"$env_json")"
   if [[ -n "$problems" ]]; then

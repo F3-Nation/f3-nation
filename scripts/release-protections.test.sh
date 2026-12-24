@@ -341,6 +341,16 @@ assert_eq "check fails on a staging environment without reviewers" "1" "$code"
 assert_contains "check reports a staging environment without reviewers" "DRIFT: map-staging: no required reviewers" "$out"
 cp "$tmp_dir/env.bak" "$tmp_dir/state/env/map-staging.json"
 
+cp "$tmp_dir/state/env/map-staging.json" "$tmp_dir/env.bak"
+jq '(.protection_rules[] | select(.type == "required_reviewers") | .prevent_self_review) = true' \
+  "$tmp_dir/env.bak" >"$tmp_dir/state/env/map-staging.json"
+out="$(run)"
+code=$?
+assert_eq "check fails on a staging environment that blocks self-review" "1" "$code"
+assert_contains "check reports a staging environment that blocks self-review" \
+  "DRIFT: map-staging: reviewers can't approve a re-deploy they start themselves" "$out"
+cp "$tmp_dir/env.bak" "$tmp_dir/state/env/map-staging.json"
+
 cp "$tmp_dir/state/env/release-please.json" "$tmp_dir/env.bak"
 jq '.can_admins_bypass = true' "$tmp_dir/env.bak" >"$tmp_dir/state/env/release-please.json"
 out="$(run)"

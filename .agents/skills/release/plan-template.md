@@ -161,7 +161,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   - **Production: if an `approved` line prints `false` for a run you started or re-ran:** its environment blocks approving your own deployment. Ask that app's Deploy approver (Who's who) to approve it on the Actions page, then run the block again: a run they approved counts as approved and is watched. A later job of that run needs their approval too.
   - **Stop if:** any other line prints `false`.
 
-<!-- OPTIONAL (Staging only, when an app with a Staging service is in the release). Place it after the last Staging deploy step, after the migration when the approvals are split around it. -->
+<!-- OPTIONAL (Staging only, when an app with a Staging service is in the release). Place it after the last Staging deploy step. When the approvals are split around the migration, also place a copy right before the migration, with only the rows of the apps the migration needs live and "Nothing below" in place of "Nothing below, and no test in the test plan,". -->
 
 - [ ] **Confirm Staging runs this release.** Nothing below, and no test in the test plan, starts until every app prints `serves: true` and `deploy in flight: false`: its Staging service serves a ready revision of this release's exact image with all its traffic, and no run of its deploy workflow can still replace it. An app deployed by its stacks runs the tag's digest rather than the tag, so the check accepts either. Owner: Release lead
 
@@ -199,7 +199,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   - **`lookup failed`:** fix your access (`gcloud auth login`, `gh auth status`) and run the check again. Don't redeploy for this.
   - **`deploy in flight: true`:** a run of the app's deploy workflow on the [Actions page](https://github.com/F3-Nation/f3-nation/actions) hasn't finished its `deploy-staging` job (or hasn't reached it, or is waiting for its Staging approval). Approve it only if it is this release's tag; for any other tag, post in `#monorepo` and reject it there. Wait for that job, not the whole run (its `deploy-prod` job waits for a Production approval), then run the check again.
-  - **`serves: false` with nothing in flight:** the deploy failed, was cancelled, or a deploy of another tag replaced it. Run the app's deploy workflow from `main` with this release's tag, approve and wait for its `deploy-staging` job, and run the check again. If that deploy fails too, post in `#monorepo` and stop.
+  - **`serves: false` with nothing in flight:** the deploy failed, was cancelled, or a deploy of another tag replaced it. Run the app's deploy workflow from `main` with this release's tag, approve and wait for its `deploy-staging` job (the deploy block above does both once that run's ID is added at the end of the app's row), and run the check again. If that deploy fails too, post in `#monorepo` and stop.
   - **Until the go/no-go,** nobody approves a Staging deploy of another tag of a released app; say so when announcing the start. If one is needed, post in `#monorepo` first and run this check again afterwards.
 
 <!-- OPTIONAL (only if there is a migration). Place it per the order in the Overview. -->
