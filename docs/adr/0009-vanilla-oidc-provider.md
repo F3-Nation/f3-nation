@@ -64,13 +64,13 @@ emailed 6-digit code only, with no magic link.
 
 `user.modelName = "users"`, with these field mappings:
 
-| Better Auth field | `users` column                                                                                                                                                                                                                                                                                                                                      |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `name`            | `f3_name`                                                                                                                                                                                                                                                                                                                                           |
-| `image`           | `avatar_url`                                                                                                                                                                                                                                                                                                                                        |
-| `emailVerified`   | `is_email_verified` (new boolean column, not backfilled: it is set when someone first signs in with an emailed code. It replaces the `email_verified` timestamp: every read and write of `email_verified`, including the API's `emailVerified` response field and clearing it on an email change, moves to it, and the timestamp column is dropped) |
-| `createdAt`       | `created`                                                                                                                                                                                                                                                                                                                                           |
-| `updatedAt`       | `updated`                                                                                                                                                                                                                                                                                                                                           |
+| Better Auth field | `users` column                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | `f3_name`                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `image`           | `avatar_url`                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `emailVerified`   | `is_email_verified` (new boolean column, not backfilled: it is set when someone first signs in with an emailed code. It replaces the `email_verified` timestamp: every read and write of `email_verified`, including the API's `emailVerified` response field and clearing it on an email change, moves to it, and the timestamp column is dropped once auth2, NextAuth and the Python `User` model no longer read it) |
+| `createdAt`       | `created`                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `updatedAt`       | `updated`                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 `advanced.database.generateId = "serial"` applies to every Better Auth table.
 The OIDC `sub` is therefore `users.id`, and there is no shadow table, no sync
@@ -207,7 +207,7 @@ tables are deleted.
 ### 11. OpenTofu last
 
 Once auth2 and the legacy server are gone, `apps/auth/infra/{staging,production}`
-adopts the service the same way `apps/me/infra` does, and the hand-run
+adopts the provider's Cloud Run service the same way `apps/me/infra` does, and the hand-run
 `cloud-run-env*.sh` scripts are deleted.
 
 ## Alternatives considered
@@ -260,8 +260,9 @@ adopts the service the same way `apps/me/infra` does, and the hand-run
   sign-out, as OIDC defines.
 - Customization now has to justify itself against this ADR: any setting beyond
   Better Auth's defaults needs its reason recorded in the auth spec.
-- auth2 stays frozen until Admin and Me move. A security fix to it in that
-  window goes out by hand from its last release tag rather than from `main`.
+- `auth@` releases deploy the new provider, so auth2 gets no new releases
+  until Admin and Me move. A security fix to it in that window goes out by
+  hand from its last release tag.
 - Moving `auth.f3nation.com` from the legacy Firebase app takes a short planned
   outage, and rolling back means pointing DNS back at it until it is retired.
 - The provider's signing keys are encrypted with `BETTER_AUTH_SECRET`, so that
