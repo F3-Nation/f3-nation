@@ -20,14 +20,15 @@ variable "teams" {
 }
 
 variable "environments" {
-  description = "Environment name => its reviewers (logins in users) and reviewer teams (slugs in teams), whether admins may bypass them, the branches and tags that may deploy, and its plain variables."
+  description = "Environment name => its reviewers (logins in users) and reviewer teams (slugs in teams), whether a reviewer may approve a deployment they started (prevent_self_review, which defaults to true when the environment has reviewers), whether admins may bypass them, the branches and tags that may deploy, and its plain variables."
   type = map(object({
-    reviewers         = list(string)
-    reviewer_teams    = optional(list(string), [])
-    can_admins_bypass = bool
-    branches          = list(string)
-    tags              = list(string)
-    variables         = map(string)
+    reviewers           = list(string)
+    reviewer_teams      = optional(list(string), [])
+    prevent_self_review = optional(bool)
+    can_admins_bypass   = bool
+    branches            = list(string)
+    tags                = list(string)
+    variables           = map(string)
   }))
 
   validation {
@@ -38,6 +39,11 @@ variable "environments" {
   validation {
     condition     = alltrue([for e in values(var.environments) : alltrue([for slug in e.reviewer_teams : contains(keys(var.teams), slug)])])
     error_message = "Every reviewer team must have an entry in teams."
+  }
+
+  validation {
+    condition     = alltrue([for e in values(var.environments) : e.prevent_self_review != true || length(e.reviewers) + length(e.reviewer_teams) > 0])
+    error_message = "prevent_self_review = true needs a reviewer or reviewer team: without one there is no approval to protect."
   }
 }
 
