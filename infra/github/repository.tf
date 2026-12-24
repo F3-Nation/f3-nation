@@ -105,7 +105,7 @@ module "repository" {
         integration_id           = local.github_actions_app
         contexts = [
           "format-check", "lint", "typecheck", "build", "test-coverage",
-          "security-audit", "lint-title", "db-schema-sync",
+          "security-audit", "lint-title", "db-schema-sync", "release-steps",
         ]
       }
 
