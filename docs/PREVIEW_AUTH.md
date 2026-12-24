@@ -62,10 +62,9 @@ for every session hop:
    the auth server's JWKS (`apps/admin/src/lib/auth/tokens.ts:68-119`,
    `apps/admin/src/lib/auth/server.ts:31-44`).
 
-5. **The auth server's own session cookie is host-only by design** — no
-   `domain` attribute at all (`apps/auth/src/lib/auth-options.ts:21-32`). In
-   the preview image `NODE_ENV=production`, so the cookie is named
-   `__session` (`Secure`, `SameSite=Lax`).
+5. **The auth server's own session cookie is host-only** — Better Auth sets
+   no `domain` attribute, and with an `https` `BETTER_AUTH_URL` the cookie is
+   `Secure` and prefixed `__Secure-`.
 
 Conclusion: previews use **bearer JWTs and server-side cookie forwarding**,
 never shared browser cookies. Browser SSO across preview apps (e.g. sign in
@@ -140,6 +139,12 @@ page UI directly.
 
 ### Recipe 3 — Auth-server JWT for api bearer auth (full SSO loop)
 
+> **Not available against `pr-<n>-auth` today.** The auth preview runs the
+> OpenID Connect provider (`docs/specs/sso.md`), which has no `/api/oauth/*`
+> routes, no fixture codes and no way to email a code on a preview, and the
+> api does not yet accept its issuer. The steps below describe the earlier
+> auth server, and `apps/map/tests/e2e/rbac.spec.ts` depends on them.
+
 This exercises the real `apps/auth` OIDC machinery end to end and yields an
 RS256 access token the api accepts as `Authorization: Bearer`.
 
@@ -202,11 +207,10 @@ deterministic.
   by `preview-env.yml`, mirroring the api service: seeded Postgres sidecar on
   `localhost`, scale-to-zero, max 1 instance, `preview-env=true` label (so the
   daily reaper and teardown cover it).
-- `AUTH_JWT_PRIVATE_KEY` is a **throwaway RSA key generated fresh in the
+- `BETTER_AUTH_SECRET` is a **throwaway secret generated fresh in the
   workflow at each deploy** — never committed, never reused, never a real
-  credential. The api only ever sees the public half via
-  `/.well-known/jwks.json`. Every push redeploys api and auth together, so
-  JWKS caches can't go stale across a key rotation.
+  credential. The provider keeps its signing keys in its own database copy
+  and publishes the public halves at `<AUTH_URL>/api/auth/jwks`.
 - All other env values are the same plainly-fake placeholders the map
   preview uses; the api preview differs only in sending mail to its Mailpit
   sidecar. `AUTH_SECRET` does **not** need to match between auth and

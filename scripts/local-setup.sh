@@ -74,28 +74,6 @@ for var in F3_CONTAINER_PREFIX F3_ADMIN_PORT F3_ME_PORT; do
   fi
 done
 
-# ── Step 1b: Generate AUTH_JWT_PRIVATE_KEY for apps/auth ─────────────────────
-if grep -q '\.\.\.' apps/auth/.env 2>/dev/null; then
-  if command -v openssl >/dev/null 2>&1; then
-    KEY=$(openssl genrsa 2048 2>/dev/null | \
-          openssl pkcs8 -topk8 -nocrypt -outform PEM | \
-          awk 'NR>1{printf "\\n"} {printf "%s", $0}')
-    KEY="${KEY%\\n}"
-    # Per-run temp file beside .env: parallel checkouts don't share it, and the rename is atomic.
-    AUTH_ENV_TMP=$(mktemp apps/auth/.env.tmp.XXXXXX)
-    if ! { grep -v '^AUTH_JWT_PRIVATE_KEY=' apps/auth/.env; printf 'AUTH_JWT_PRIVATE_KEY="%s"\n' "$KEY"; } > "$AUTH_ENV_TMP" \
-      || ! mv "$AUTH_ENV_TMP" apps/auth/.env; then
-      rm -f "$AUTH_ENV_TMP"
-      echo "     ERROR: could not write AUTH_JWT_PRIVATE_KEY to apps/auth/.env"
-      exit 1
-    fi
-    echo "     Generated AUTH_JWT_PRIVATE_KEY in apps/auth/.env"
-  else
-    echo "     WARNING: openssl not found — AUTH_JWT_PRIVATE_KEY left as placeholder in apps/auth/.env"
-    echo "     Fix manually: openssl genrsa 2048 | openssl pkcs8 -topk8 -nocrypt -outform PEM"
-  fi
-fi
-
 # Safety: refuse to migrate/seed against a non-local database
 if ! grep -q "^DATABASE_URL=postgresql://f3local:f3local@localhost:$PG_PORT/" packages/db/.env; then
   echo "     ERROR: packages/db/.env DATABASE_URL is not the local Docker Postgres target."

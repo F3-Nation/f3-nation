@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { sql } from "drizzle-orm";
 
 import { db } from "~/lib/db";
-import { getJWKS } from "~/lib/jwt";
+import { auth } from "~/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -29,7 +29,7 @@ async function checkDatabase(): Promise<CheckResult> {
 async function checkJwks(): Promise<CheckResult> {
   const start = performance.now();
   try {
-    const jwks = await getJWKS();
+    const jwks = await auth.api.getJwks();
     if (!jwks.keys.length) throw new Error("No keys in JWKS");
     return { status: "ok", latencyMs: Math.round(performance.now() - start) };
   } catch (e) {

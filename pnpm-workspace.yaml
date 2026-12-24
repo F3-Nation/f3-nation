@@ -70,7 +70,6 @@ catalog:
   "@types/lodash": ^4.17.28
   "@types/node": ^26.6.6
   "@types/nodemailer": ^8.0.2
-  "@types/pg": ^8.23.1
   "@types/react": ^19.3.3
   "@types/react-dom": ^19.3.0
   "@vis.gl/react-google-maps": ~1.8.3
@@ -107,7 +106,6 @@ catalog:
   knip: ^6.55.0
   leaflet: ^1.9.4
   lefthook: ^2.3.2
-  libphonenumber-js: ^1.13.18
   lodash: ^4.18.1
   lucide-react: ^1.89.0
   next: ^16.5.1
@@ -128,7 +126,6 @@ catalog:
   react: ^19.3.1
   react-dom: ^19.3.1
   react-hook-form: ^7.93.0
-  react-phone-number-input: ^3.4.18
   react-qr-code: ^2.2.0
   react-responsive: ^10.0.1
   rrule: 2.8.1

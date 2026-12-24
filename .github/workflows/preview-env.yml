@@ -210,17 +210,12 @@ jobs:
           API_URL: ${{ steps.meta.outputs.url_api }}
           AUTH_URL: ${{ steps.meta.outputs.url_auth }}
         run: |
-          # Throwaway RS256 signing key, generated fresh per deploy — never a
-          # real credential: nothing worth protecting, and nothing committed
-          # that could trip secret scanners. Flattened to one line with
-          # literal \n escapes; apps/auth/src/lib/jwt.ts converts them back
-          # before importPKCS8.
-          # The api verifies tokens against the matching public key served at
-          # ${AUTH_URL}/.well-known/jwks.json, so no key material is shared.
-          AUTH_JWT_PRIVATE_KEY=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null \
-            | awk 'NR>1 {printf "\\n"} {printf "%s", $0}')
-          export AUTH_JWT_PRIVATE_KEY
-          envsubst '${SERVICE_AUTH} ${PR_NUMBER} ${RUNTIME_SA} ${AUTH_IMAGE} ${DB_IMAGE} ${API_URL} ${AUTH_URL} ${AUTH_JWT_PRIVATE_KEY}' \
+          # Throwaway session secret, generated fresh per deploy: never a
+          # real credential, and nothing committed that could trip secret
+          # scanners.
+          BETTER_AUTH_SECRET=$(openssl rand -base64 32)
+          export BETTER_AUTH_SECRET
+          envsubst '${SERVICE_AUTH} ${PR_NUMBER} ${RUNTIME_SA} ${AUTH_IMAGE} ${DB_IMAGE} ${API_URL} ${AUTH_URL} ${BETTER_AUTH_SECRET}' \
             < .github/preview/auth-service.template.yaml > /tmp/auth-service.yaml
           gcloud run services replace /tmp/auth-service.yaml \
             --region "${REGION}" --project "${PROJECT}" --quiet

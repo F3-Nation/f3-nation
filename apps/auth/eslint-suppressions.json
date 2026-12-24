@@ -3,15 +3,5 @@
     "react-hooks/refs": {
       "count": 1
     }
-  },
-  "src/app/login/email/verify/verify-email-form.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
-  },
-  "src/app/onboarding/page.tsx": {
-    "react-hooks/set-state-in-effect": {
-      "count": 1
-    }
   }
 }

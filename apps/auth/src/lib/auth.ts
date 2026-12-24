@@ -1,5 +1,20 @@
-import NextAuth from "next-auth";
+import { betterAuth } from "better-auth";
 
-import { authOptions } from "./auth-options";
+import { sendSignInCode } from "~/lib/sign-in-email";
+import { betterAuthLogger } from "~/lib/logging";
+import { db } from "~/lib/db";
+import { buildAuthOptions } from "~/lib/provider-options";
+import { env } from "~/env";
 
-export const { handlers, auth, signIn, signOut } = NextAuth(authOptions);
+/** The OpenID Connect provider, mounted at /api/auth. */
+export const auth = betterAuth(
+  buildAuthOptions({
+    db,
+    baseURL: env.BETTER_AUTH_URL,
+    secret: env.BETTER_AUTH_SECRET,
+    apiAudience: env.F3_API_AUDIENCE,
+    sendSignInCode,
+    allowLocalhostRedirects: env.NODE_ENV !== "production",
+    logger: betterAuthLogger,
+  }),
+);

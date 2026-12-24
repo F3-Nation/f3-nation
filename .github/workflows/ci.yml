@@ -27,6 +27,9 @@ env:
   TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/f3_test
   # Auth (mock)
   AUTH_SECRET: ci-auth-secret-placeholder-32chars
+  BETTER_AUTH_SECRET: ci-better-auth-secret-placeholder-32chars
+  BETTER_AUTH_URL: http://localhost:3004
+  F3_API_AUDIENCE: http://localhost:3001
   # Email (mocks)
   EMAIL_SERVER: smtp://user:pass@localhost:587
   EMAIL_FROM: ci@example.com

@@ -1,0 +1,662 @@
+import { createLocalJWKSet, decodeJwt, jwtVerify } from "jose";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { eq, sql } from "@acme/db";
+import { orgs, users } from "@acme/db/schema/schema";
+
+import {
+  listActiveRegions,
+  readOnboardingProfile,
+  saveOnboarding,
+} from "~/lib/onboarding";
+import { CODE_SENDS_PER_ADDRESS } from "~/lib/provider-options";
+import type { TestProvider } from "../support/provider";
+import {
+  API_AUDIENCE,
+  authorizeUrl,
+  BASE_URL,
+  cookieFrom,
+  createTestProvider,
+  ISSUER,
+  pkce,
+  REDIRECT_URI,
+} from "../support/provider";
+
+let provider: TestProvider;
+let clientId: string;
+let regionId: number;
+let emailCounter = 0;
+
+/** A fresh address per test, so tests don't share users or send limits. */
+const newEmail = () => `pax${++emailCounter}-${Date.now()}@example.com`;
+
+beforeAll(async () => {
+  provider = createTestProvider();
+  ({ clientId } = await provider.registerClient());
+  const [region] = await provider.db
+    .insert(orgs)
+    .values({ name: "Test Region", orgType: "region", isActive: true })
+    .returning({ id: orgs.id });
+  regionId = region!.id;
+});
+
+afterAll(async () => {
+  await provider.close();
+});
+
+function authorize(
+  cookie: string,
+  params: Record<string, string> = {},
+  challenge = pkce().challenge,
+) {
+  return provider.request(
+    authorizeUrl({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: REDIRECT_URI,
+      scope: "openid profile email",
+      state: "state-1",
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+      resource: API_AUDIENCE,
+      ...params,
+    }),
+    { cookie },
+  );
+}
+
+/** The signed authorization query the provider put on a page redirect. */
+function oauthQuery(location: string) {
+  return new URL(location, BASE_URL).search.slice(1);
+}
+
+async function userIdFor(email: string) {
+  const [row] = await provider.db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.email, email));
+  return row!.id;
+}
+
+/** Signs in a new user and completes onboarding. */
+async function onboardedUser(email = newEmail()) {
+  const { cookie } = await provider.signIn(email);
+  const userId = await userIdFor(email);
+  const saved = await saveOnboarding(provider.db, userId, {
+    firstName: "Pat",
+    lastName: "Smith",
+  });
+  expect(saved).toEqual({ ok: true });
+  return { email, cookie, userId };
+}
+
+async function redirectedCode(res: Response) {
+  expect(res.status).toBe(302);
+  const location = new URL(res.headers.get("location")!);
+  expect(`${location.origin}${location.pathname}`).toBe(REDIRECT_URI);
+  return location.searchParams;
+}
+
+function exchange(code: string, verifier: string, client = clientId) {
+  return provider.request("/oauth2/token", {
+    form: {
+      grant_type: "authorization_code",
+      code,
+      redirect_uri: REDIRECT_URI,
+      client_id: client,
+      code_verifier: verifier,
+      resource: API_AUDIENCE,
+    },
+  });
+}
+
+async function tokensFor(code: string, verifier: string, client = clientId) {
+  const res = await exchange(code, verifier, client);
+  expect(res.status).toBe(200);
+  return (await res.json()) as Record<string, string | undefined>;
+}
+
+/** Authorizes, accepting the consent page if the provider shows it. */
+async function codeFor(
+  cookie: string,
+  params: Record<string, string>,
+  challenge: string,
+) {
+  const res = await authorize(cookie, params, challenge);
+  const location = res.headers.get("location") ?? "";
+  if (!location.startsWith("/consent?")) {
+    return (await redirectedCode(res)).get("code")!;
+  }
+  const accepted = await provider.request("/oauth2/consent", {
+    json: { accept: true, oauth_query: oauthQuery(location) },
+    cookie,
+  });
+  expect(accepted.status).toBe(200);
+  const { url } = (await accepted.json()) as { url: string };
+  return new URL(url).searchParams.get("code")!;
+}
+
+async function jwks() {
+  const res = await provider.request("/jwks");
+  return createLocalJWKSet(
+    (await res.json()) as Parameters<typeof createLocalJWKSet>[0],
+  );
+}
+
+describe("discovery", () => {
+  it("publishes the issuer, endpoints and RS256 keys", async () => {
+    const res = await provider.request("/.well-known/openid-configuration");
+    expect(res.status).toBe(200);
+    const config = (await res.json()) as Record<string, unknown>;
+    expect(config.issuer).toBe(ISSUER);
+    expect(config.authorization_endpoint).toBe(`${ISSUER}/oauth2/authorize`);
+    expect(config.token_endpoint).toBe(`${ISSUER}/oauth2/token`);
+    expect(config.userinfo_endpoint).toBe(`${ISSUER}/oauth2/userinfo`);
+    expect(config.jwks_uri).toBe(`${ISSUER}/jwks`);
+    expect(config.end_session_endpoint).toBe(`${ISSUER}/oauth2/end-session`);
+    expect(config.id_token_signing_alg_values_supported).toContain("RS256");
+    expect(config.scopes_supported).toEqual([
+      "openid",
+      "profile",
+      "email",
+      "offline_access",
+    ]);
+    const endpoints = Object.entries(config).filter(
+      ([key, value]) =>
+        (key.endsWith("_endpoint") || key === "jwks_uri") &&
+        typeof value === "string",
+    );
+    expect(endpoints.length).toBeGreaterThan(4);
+    for (const [, value] of endpoints) {
+      expect(String(value).startsWith(`${ISSUER}/`)).toBe(true);
+    }
+
+    const keys = await provider.request("/jwks");
+    const body = (await keys.json()) as { keys: { alg?: string }[] };
+    expect(body.keys.length).toBeGreaterThan(0);
+    expect(body.keys.every((key) => key.alg === "RS256")).toBe(true);
+  });
+});
+
+describe("authorization code flow", () => {
+  it("sends a new user to onboarding, then back to the app with a code", async () => {
+    const email = newEmail();
+    const { res: signedIn, cookie } = await provider.signIn(email);
+    expect(signedIn.status).toBe(200);
+
+    const [row] = await provider.db
+      .select({ verified: users.isEmailVerified, status: users.status })
+      .from(users)
+      .where(eq(users.email, email));
+    expect(row).toEqual({ verified: true, status: "active" });
+
+    const { verifier, challenge } = pkce();
+    const first = await authorize(cookie, { nonce: "nonce-1" }, challenge);
+    expect(first.status).toBe(302);
+    const location = first.headers.get("location")!;
+    expect(location.startsWith("/onboarding?")).toBe(true);
+
+    // Onboarding refuses a missing last name and accepts first + last only.
+    const userId = await userIdFor(email);
+    expect(
+      await saveOnboarding(provider.db, userId, { firstName: "Pat" }),
+    ).toMatchObject({ ok: false, field: "lastName" });
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Pat",
+        lastName: "Smith",
+        f3Name: "Hambone",
+      }),
+    ).toEqual({ ok: true });
+
+    const resumed = await provider.request("/oauth2/continue", {
+      json: { created: true, oauth_query: oauthQuery(location) },
+      cookie,
+    });
+    expect(resumed.status).toBe(200);
+    const { url } = (await resumed.json()) as { url: string };
+    const params = new URL(url).searchParams;
+    expect(params.get("state")).toBe("state-1");
+
+    const tokens = await exchange(params.get("code")!, verifier);
+    expect(tokens.status).toBe(200);
+    const body = (await tokens.json()) as Record<string, string>;
+    expect(body.refresh_token).toBeUndefined();
+
+    const keySet = await jwks();
+    const access = await jwtVerify(body.access_token!, keySet, {
+      issuer: ISSUER,
+      audience: API_AUDIENCE,
+    });
+    expect(access.payload.sub).toBe(String(userId));
+    const idToken = await jwtVerify(body.id_token!, keySet, {
+      issuer: ISSUER,
+      audience: clientId,
+    });
+    expect(idToken.payload.sub).toBe(String(userId));
+    expect(idToken.payload.nonce).toBe("nonce-1");
+    expect(access.payload.azp).toBe(clientId);
+    expect(access.payload.client_id).toBe(clientId);
+    expect(access.payload.exp! - access.payload.iat!).toBe(3600);
+
+    const info = await provider.request("/oauth2/userinfo", {
+      headers: { authorization: `Bearer ${body.access_token}` },
+    });
+    expect(info.status).toBe(200);
+    expect(await info.json()).toMatchObject({
+      sub: String(userId),
+      name: "Hambone",
+      email,
+      email_verified: true,
+    });
+  });
+
+  it("stores the optional onboarding fields", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Pat",
+        lastName: "Smith",
+        f3Name: "Hambone",
+        homeRegionId: String(regionId),
+        phone: "",
+      }),
+    ).toEqual({ ok: true });
+    const [row] = await provider.db
+      .select({
+        f3Name: users.f3Name,
+        homeRegionId: users.homeRegionId,
+        phone: users.phone,
+      })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row).toEqual({
+      f3Name: "Hambone",
+      homeRegionId: regionId,
+      phone: null,
+    });
+  });
+
+  it("reads the profile to prefill and lists only active regions", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    expect(await readOnboardingProfile(provider.db, userId)).toEqual({
+      f3Name: "",
+      firstName: "",
+      lastName: "",
+      phone: "",
+      emergencyContact: "",
+      emergencyPhone: "",
+      emergencyNotes: "",
+      homeRegionId: null,
+    });
+    expect(await readOnboardingProfile(provider.db, 2_000_000_000)).toBeNull();
+
+    await provider.db
+      .insert(orgs)
+      .values({ name: "Retired Region", orgType: "region", isActive: false });
+    const names = (await listActiveRegions(provider.db)).map((r) => r.name);
+    expect(names).toContain("Test Region");
+    expect(names).not.toContain("Retired Region");
+  });
+
+  it("keeps an existing home region when the field is left empty", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    await provider.db
+      .update(users)
+      .set({ homeRegionId: regionId })
+      .where(eq(users.id, userId));
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Pat",
+        lastName: "Smith",
+        homeRegionId: "",
+      }),
+    ).toEqual({ ok: true });
+    const [row] = await provider.db
+      .select({ homeRegionId: users.homeRegionId, meta: users.meta })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row!.homeRegionId).toBe(regionId);
+    expect(row!.meta?.onboarding_completed).toEqual(expect.any(String));
+  });
+
+  it("reports a missing user", async () => {
+    expect(
+      await saveOnboarding(provider.db, 2_000_000_000, {
+        firstName: "Pat",
+        lastName: "Smith",
+      }),
+    ).toEqual({
+      ok: false,
+      error: "Your account wasn't found. Sign in again.",
+    });
+  });
+
+  it("refuses an inactive home region", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const [closed] = await provider.db
+      .insert(orgs)
+      .values({ name: "Closed Region", orgType: "region", isActive: false })
+      .returning({ id: orgs.id });
+    expect(
+      await saveOnboarding(provider.db, await userIdFor(email), {
+        firstName: "Pat",
+        lastName: "Smith",
+        homeRegionId: closed!.id,
+      }),
+    ).toMatchObject({ ok: false, field: "homeRegionId" });
+  });
+
+  it("sends an onboarded user straight back, even with no F3 name or region", async () => {
+    const { cookie } = await onboardedUser();
+    const params = await redirectedCode(await authorize(cookie));
+    expect(params.get("code")).toBeTruthy();
+  });
+
+  it("sends a user without onboarding_completed to onboarding, even with fields filled", async () => {
+    const email = newEmail();
+    const { cookie } = await provider.signIn(email);
+    await provider.db
+      .update(users)
+      .set({ f3Name: "Hambone", homeRegionId: regionId })
+      .where(eq(users.email, email));
+    const res = await authorize(cookie);
+    expect(res.headers.get("location")?.startsWith("/onboarding?")).toBe(true);
+  });
+
+  it("refuses offline_access from a web client, so it never gets a refresh token", async () => {
+    const { cookie } = await onboardedUser();
+    const res = await authorize(cookie, {
+      scope: "openid profile email offline_access",
+    });
+    const params = await redirectedCode(res);
+    expect(params.get("error")).toBe("invalid_scope");
+    expect(params.get("code")).toBeNull();
+  });
+
+  it("issues a refresh token to a native client only with offline_access", async () => {
+    const native = await provider.registerClient({
+      applicationType: "native",
+      grantTypes: ["authorization_code", "refresh_token"],
+      scopes: ["openid", "profile", "email", "offline_access"],
+    });
+    const { cookie } = await onboardedUser();
+
+    const withOffline = pkce();
+    const offline = await tokensFor(
+      await codeFor(
+        cookie,
+        {
+          client_id: native.clientId,
+          scope: "openid profile email offline_access",
+        },
+        withOffline.challenge,
+      ),
+      withOffline.verifier,
+      native.clientId,
+    );
+    expect(offline.refresh_token).toBeTruthy();
+
+    const without = pkce();
+    const online = await tokensFor(
+      await codeFor(cookie, { client_id: native.clientId }, without.challenge),
+      without.verifier,
+      native.clientId,
+    );
+    expect(online.access_token).toBeTruthy();
+    expect(online.refresh_token).toBeUndefined();
+  });
+
+  it("shows the consent page for prompt=consent", async () => {
+    const { cookie } = await onboardedUser();
+    const res = await authorize(cookie, { prompt: "consent" });
+    expect(res.headers.get("location")?.startsWith("/consent?")).toBe(true);
+  });
+
+  it("refuses a request without a PKCE challenge", async () => {
+    const { cookie } = await onboardedUser();
+    const res = await provider.request(
+      authorizeUrl({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        scope: "openid profile email",
+        state: "state-1",
+      }),
+      { cookie },
+    );
+    const target = res.headers.get("location") ?? (await res.text());
+    expect(target).toContain("error=invalid_request");
+    expect(target).not.toContain("code=");
+  });
+
+  it("refuses a redirect URI that differs by one character", async () => {
+    const { cookie } = await onboardedUser();
+    const res = await authorize(cookie, { redirect_uri: `${REDIRECT_URI}/` });
+    const location = res.headers.get("location") ?? "";
+    expect(location.startsWith(REDIRECT_URI)).toBe(false);
+    expect(location).not.toContain("code=");
+  });
+
+  it("refuses a resource it doesn't know", async () => {
+    const { cookie } = await onboardedUser();
+    const res = await authorize(cookie, { resource: "https://other.example" });
+    const location = res.headers.get("location") ?? "";
+    const text = location || (await res.text());
+    expect(text).toContain("invalid_target");
+  });
+
+  it("answers prompt=none with login_required when signed out", async () => {
+    const params = await redirectedCode(
+      await authorize("", { prompt: "none" }),
+    );
+    expect(params.get("error")).toBe("login_required");
+  });
+
+  it("answers prompt=none with interaction_required before onboarding", async () => {
+    const { cookie } = await provider.signIn(newEmail());
+    const params = await redirectedCode(
+      await authorize(cookie, { prompt: "none" }),
+    );
+    expect(params.get("error")).toBe("interaction_required");
+  });
+
+  it("sends a signed-out user to the sign-in page, and resumes after the code", async () => {
+    const { email } = await onboardedUser();
+    const res = await authorize("");
+    expect(res.status).toBe(302);
+    const location = res.headers.get("location")!;
+    expect(location.startsWith("/sign-in?")).toBe(true);
+
+    // What the sign-in page sends: oauthProviderClient attaches the signed
+    // query from the page's URL.
+    await provider.sendCode(email);
+    const signedIn = await provider.request("/sign-in/email-otp", {
+      json: {
+        email,
+        otp: provider.sentCodes.get(email),
+        oauth_query: oauthQuery(location),
+      },
+    });
+    expect(signedIn.status).toBe(200);
+    const body = (await signedIn.json()) as {
+      redirect?: boolean;
+      url?: string;
+    };
+    expect(body.redirect).toBe(true);
+    const params = new URL(body.url!).searchParams;
+    expect(body.url!.startsWith(REDIRECT_URI)).toBe(true);
+    expect(params.get("code")).toBeTruthy();
+  });
+});
+
+describe("inactive users", () => {
+  it("refuses sign-in and sets no cookie", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    await provider.db
+      .update(users)
+      .set({ status: "inactive" })
+      .where(eq(users.email, email));
+
+    await provider.sendCode(email);
+    const res = await provider.request("/sign-in/email-otp", {
+      json: { email, otp: provider.sentCodes.get(email) },
+    });
+    expect(res.status).toBe(403);
+    expect(cookieFrom(res)).not.toContain("session_token=");
+  });
+
+  it("ends an existing session on the next authorization", async () => {
+    const { cookie, userId } = await onboardedUser();
+    await provider.db
+      .update(users)
+      .set({ status: "inactive" })
+      .where(eq(users.id, userId));
+
+    const res = await authorize(cookie);
+    expect(res.headers.get("location")?.startsWith("/sign-in?")).toBe(true);
+    const silent = await redirectedCode(
+      await authorize(cookie, { prompt: "none" }),
+    );
+    expect(silent.get("error")).toBe("login_required");
+  });
+});
+
+describe("sign-in codes", () => {
+  it("stores codes hashed", async () => {
+    const email = newEmail();
+    await provider.sendCode(email);
+    const code = provider.sentCodes.get(email)!;
+    const rows = await provider.db.execute<{ value: string }>(
+      sql`SELECT value FROM auth.provider_verification WHERE identifier LIKE ${`%${email}`}`,
+    );
+    expect(rows.length).toBe(1);
+    expect(rows[0]!.value).not.toContain(code);
+  });
+
+  it("refuses the right code after three wrong ones", async () => {
+    const email = newEmail();
+    await provider.sendCode(email);
+    const code = provider.sentCodes.get(email)!;
+    const wrong = code === "000000" ? "111111" : "000000";
+    for (let i = 0; i < 3; i++) {
+      const res = await provider.request("/sign-in/email-otp", {
+        json: { email, otp: wrong },
+      });
+      expect(res.status).toBe(400);
+    }
+    const res = await provider.request("/sign-in/email-otp", {
+      json: { email, otp: code },
+    });
+    expect(res.status).not.toBe(200);
+  });
+
+  it(`refuses code ${CODE_SENDS_PER_ADDRESS + 1} to one address from any IP`, async () => {
+    const email = newEmail();
+    for (let i = 0; i < CODE_SENDS_PER_ADDRESS; i++) {
+      const res = await provider.sendCode(email, `198.51.100.${i + 1}`);
+      expect(res.status).toBe(200);
+    }
+    const refused = await provider.sendCode(
+      email.toUpperCase(),
+      "198.51.100.99",
+    );
+    expect(refused.status).toBe(429);
+  });
+
+  it("starts a new window once the old one has passed", async () => {
+    const email = newEmail();
+    for (let i = 0; i < CODE_SENDS_PER_ADDRESS; i++) {
+      await provider.sendCode(email);
+    }
+    await provider.db.execute(
+      sql`UPDATE auth.provider_rate_limit SET last_request = 0 WHERE key = ${`code-send:${email}`}`,
+    );
+    expect((await provider.sendCode(email)).status).toBe(200);
+  });
+});
+
+describe("switched-off endpoints", () => {
+  it.each([
+    "/update-user",
+    "/email-otp/request-password-reset",
+    "/forget-password/email-otp",
+    "/email-otp/request-email-change",
+  ])("answers %s with 404", async (path) => {
+    const { cookie } = await onboardedUser();
+    const res = await provider.request(path, {
+      json: { email: "x@example.com", name: "Changed" },
+      cookie,
+    });
+    expect(res.status).toBe(404);
+  });
+
+  it("refuses dynamic client registration", async () => {
+    const res = await provider.request("/oauth2/register", {
+      json: {
+        redirect_uris: ["https://evil.example/cb"],
+        token_endpoint_auth_method: "none",
+      },
+    });
+    expect(res.status).toBe(403);
+    const discovery = (await (
+      await provider.request("/.well-known/openid-configuration")
+    ).json()) as Record<string, unknown>;
+    expect(discovery.registration_endpoint ?? null).toBeNull();
+  });
+
+  it("refuses client registration from a signed-in user", async () => {
+    const { cookie } = await onboardedUser();
+    const res = await provider.request("/oauth2/create-client", {
+      json: { redirect_uris: ["https://evil.example/cb"] },
+      cookie,
+    });
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("end session", () => {
+  it("signs the user out and returns to the app", async () => {
+    const { cookie } = await onboardedUser();
+    const { verifier, challenge } = pkce();
+    const params = await redirectedCode(await authorize(cookie, {}, challenge));
+    const body = (await (
+      await exchange(params.get("code")!, verifier)
+    ).json()) as Record<string, string>;
+    expect(decodeJwt(body.id_token!).iss).toBe(ISSUER);
+
+    const url = new URL(`${ISSUER}/oauth2/end-session`);
+    url.searchParams.set("id_token_hint", body.id_token!);
+    url.searchParams.set(
+      "post_logout_redirect_uri",
+      `${REDIRECT_URI}/signed-out`,
+    );
+    const res = await provider.request(url.toString(), { cookie });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain(`${REDIRECT_URI}/signed-out`);
+
+    const after = await provider.request("/get-session", { cookie });
+    expect(await after.json()).toBeNull();
+  });
+
+  it("never redirects to an unregistered post-logout URI", async () => {
+    const { cookie } = await onboardedUser();
+    const { verifier, challenge } = pkce();
+    const code = await codeFor(cookie, {}, challenge);
+    const { id_token } = await tokensFor(code, verifier);
+
+    const url = new URL(`${ISSUER}/oauth2/end-session`);
+    url.searchParams.set("id_token_hint", id_token!);
+    url.searchParams.set("post_logout_redirect_uri", "https://evil.example/");
+    const res = await provider.request(url.toString(), { cookie });
+    expect(res.headers.get("location") ?? "").not.toContain("evil.example");
+  });
+});

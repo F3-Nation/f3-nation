@@ -132,10 +132,8 @@ Then copy each one, writing the paths it printed into the loop:
 cd "$WT" && for ex in <path> <path>; do f="${ex%.example}"; if [ -e "$f" ] || [ -L "$f" ]; then echo "skip $f (exists)"; else cp "$ex" "$f" && echo "created $f"; fi; done
 ```
 
-Those files hold the stock local-dev values, which point at the default local services. The
-copied `apps/auth/.env` keeps a placeholder signing key (`AUTH_JWT_PRIVATE_KEY`) that only
-`pnpm local:setup` replaces, so sign-in fails until the worktree has a slot. If the work needs
-running apps, sign-in or a database of its own, ask the user before giving the worktree a slot
+Those files hold the stock local-dev values, which point at the default local services. If the
+work needs running apps, sign-in or a database of its own, ask the user before giving the worktree a slot
 (`pnpm local:setup --slot N`, see
 [Running several checkouts at once](../../../docs/LOCAL_DEV_DOCKER.md#running-several-checkouts-at-once-git-worktrees)).
 
