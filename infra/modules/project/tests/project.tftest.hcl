@@ -203,18 +203,19 @@ run "warns_on_a_bucket_not_declared" {
   expect_failures = [check.untracked_buckets]
 }
 
-# Cloud Run needs only the JSON API (storage-api), and a project can turn the
-# umbrella storage.googleapis.com off; buckets can still be created and listed.
-run "warns_on_a_bucket_not_declared_with_only_the_json_api" {
+# storage-api.googleapis.com alone still lets buckets be created and listed.
+# storage-component.googleapis.com stays off here so the run shows which API
+# turns the listing on.
+run "warns_on_a_bucket_not_declared_with_only_storage_api" {
   command = plan
 
   override_data {
     target = data.external.enabled_services
-    values = { result = { services = "iam.googleapis.com,logging.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage-api.googleapis.com,storage-component.googleapis.com" } }
+    values = { result = { services = "iam.googleapis.com,logging.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage-api.googleapis.com" } }
   }
 
   variables {
-    services = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage-api.googleapis.com", "storage-component.googleapis.com"]
+    services = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage-api.googleapis.com"]
   }
 
   override_data {
