@@ -224,7 +224,7 @@ def test_auth_releases_deploy_f3_auth3_with_each_environments_database():
 
 @pytest.mark.parametrize(
     ("tag", "refused"),
-    [("auth@2.10.3", True), ("auth@2.1.0", True), ("auth@2.10.4", False), ("auth@3.0.0", False)],
+    [("auth@2.10.3", True), ("auth@2.9.1", True), ("auth@2.1.0", True), ("auth@2.10.4", False), ("auth@3.0.0", False), ("auth@10.0.0", False)],
 )
 def test_deploy_auth_refuses_auth2_release_tags(tag, refused):
     jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-auth.yml").read_text())["jobs"]

@@ -64,8 +64,8 @@ jobs:
       prod_url: https://auth3.f3nation.com
       # --max-instances=1 stays while request rate limits (lib/rate-limit.ts,
       # and Better Auth's default limiter, which uses memory unless configured)
-      # count in process memory: a second instance would give every IP a
-      # second budget. OTP send and guess limits are already in the database.
+      # count in process memory: a second instance would give every caller a
+      # second budget. OTP send and guess limits are kept in the database.
       # auth reaches the database over the /cloudsql socket. --set (not --add)
       # keeps redeploys idempotent. staging_flags/prod_flags replace `flags`,
       # so each repeats the instance pinning.
