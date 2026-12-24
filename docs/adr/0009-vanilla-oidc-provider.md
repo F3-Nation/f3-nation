@@ -105,6 +105,15 @@ are no root `/.well-known` routes.
 
 ### 5. One API audience, linked per client
 
+Every app that signs someone in receives an access token for that person. If
+the API accepted any token the provider signed, a token handed to one app,
+such as a third-party app or one whose server was compromised, could be sent
+to the API to read and change data as that person. The audience (`aud`) claim
+says which service a token is for, so the API can refuse tokens that were not
+issued for it. Linking each client to the API resource then decides which apps
+may get such tokens at all; every other app can still sign people in, but
+cannot call the API as them.
+
 The provider registers one resource, `F3_API_AUDIENCE`:
 
 | Environment | `F3_API_AUDIENCE`                  |
