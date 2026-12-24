@@ -5,7 +5,7 @@ import { AdminNavLinks } from "~/app/_components/admin-nav-links";
 
 const auth = vi.hoisted(() => ({ isAdmin: false, isNationAdmin: false }));
 vi.mock("~/utils/hooks/use-auth", () => ({ useAuth: () => auth }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/oauth-clients" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/email-test" }));
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 it.each([false, true])(
-  "keeps organization navigation and gates OAuth clients with nationAdmin=%s",
+  "keeps organization navigation and gates Email Test with nationAdmin=%s",
   (isNationAdmin) => {
     auth.isNationAdmin = isNationAdmin;
     auth.isAdmin = isNationAdmin;
@@ -22,17 +22,17 @@ it.each([false, true])(
     expect(view.container.querySelector('a[href="/regions"]')).not.toBeNull();
     expect(view.container.querySelector('a[href="/aos"]')).not.toBeNull();
 
-    const oauth = screen.queryByRole("link", { name: "OAuth Clients" });
+    const emailTest = screen.queryByRole("link", { name: "Email Test" });
     if (isNationAdmin) {
-      expect(oauth?.getAttribute("href")).toBe("/oauth-clients");
-      expect(oauth?.className).toContain("bg-muted");
+      expect(emailTest?.getAttribute("href")).toBe("/email-test");
+      expect(emailTest?.className).toContain("bg-muted");
       for (const href of ["/the-nation", "/sectors", "/areas"]) {
         expect(
           view.container.querySelector(`a[href="${href}"]`),
         ).not.toBeNull();
       }
     } else {
-      expect(oauth).toBeNull();
+      expect(emailTest).toBeNull();
     }
   },
 );
@@ -56,7 +56,7 @@ it.each([
   expect(
     screen.getByRole("link", { name: "API Keys" }).getAttribute("href"),
   ).toBe("/api-keys");
-  expect(Boolean(screen.queryByRole("link", { name: "OAuth Clients" }))).toBe(
+  expect(Boolean(screen.queryByRole("link", { name: "Email Test" }))).toBe(
     isNationAdmin,
   );
 });

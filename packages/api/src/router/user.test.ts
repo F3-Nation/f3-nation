@@ -38,7 +38,7 @@ vi.mock("../logger", async (importOriginal) => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, authSchema, eq, schema } from "@acme/db";
+import { and, betterAuthSchema, eq, schema } from "@acme/db";
 import { db } from "@acme/db/client";
 import type { UserRole } from "@acme/shared/app/enums";
 import { ERRORS } from "@acme/shared/app/errors";
@@ -2144,11 +2144,11 @@ describe("User Router", () => {
           });
         }
 
-        // A linked better_auth_user row must go with the user (ON DELETE CASCADE)
-        await db.insert(authSchema.betterAuthUser).values({
-          id: String(testUser.id),
-          name: "DeleteTest",
-          email: testUser.email,
+        // The user's sign-in sessions must go with the user (ON DELETE CASCADE)
+        await db.insert(betterAuthSchema.session).values({
+          token: `delete-test-session-${testUser.id}`,
+          expiresAt: new Date(Date.now() + 60_000),
+          userId: testUser.id,
         });
 
         // Delete the user
@@ -2172,16 +2172,16 @@ describe("User Router", () => {
 
         expect(roles).toHaveLength(0);
 
-        const authUsers = await db
+        const sessions = await db
           .select()
-          .from(authSchema.betterAuthUser)
-          .where(eq(authSchema.betterAuthUser.id, String(testUser.id)));
-        expect(authUsers).toHaveLength(0);
+          .from(betterAuthSchema.session)
+          .where(eq(betterAuthSchema.session.userId, testUser.id));
+        expect(sessions).toHaveLength(0);
       } finally {
         // No-ops when the delete succeeded; removes leftovers when it did not.
         await db
-          .delete(authSchema.betterAuthUser)
-          .where(eq(authSchema.betterAuthUser.id, String(testUser.id)));
+          .delete(betterAuthSchema.session)
+          .where(eq(betterAuthSchema.session.userId, testUser.id));
         await cleanup.user(testUser.id);
       }
     });
