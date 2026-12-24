@@ -435,6 +435,35 @@ describe("buildBreakdown", () => {
     // And on the day itself
     const on = buildBreakdown(input({ today: "2024-09-01", history }));
     expect(on.lifetime).toMatchObject({ yearsIn: 1, isFirstYear: true });
+
+    // With posts already on record, his first post stands in until then
+    const posted = buildBreakdown(
+      input({
+        today: "2024-08-31",
+        history: { ...history, firstPostDate: "2022-11-05" },
+      }),
+    );
+    expect(posted.lifetime).toMatchObject({ yearsIn: 3, isFirstYear: false });
+  });
+
+  it("leaves the first AO unnamed when its org was not read", () => {
+    const result = buildBreakdown(
+      input({
+        history: {
+          postsBeforeYear: 4,
+          previousYearPosts: 0,
+          startDate: null,
+          firstPostDate: "2022-11-05",
+          firstPostOrgId: 999,
+          firstLedDate: null,
+        },
+      }),
+    );
+
+    expect(result.lifetime).toMatchObject({
+      firstPostDate: "2022-11-05",
+      firstPostAoName: null,
+    });
   });
 
   it("knows a first year", () => {
