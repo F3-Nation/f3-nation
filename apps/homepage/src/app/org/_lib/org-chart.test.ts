@@ -119,6 +119,25 @@ describe("buildOrgHierarchy", () => {
     expect(orgById.get(10)?.parentId).toBe(1);
   });
 
+  it("names unnamed ancestors Nation or Org <id> until an item names them", () => {
+    const items = [
+      makeItem(30, "region", [
+        [20, null, "area"],
+        [1, null, "nation"],
+      ]),
+      makeItem(31, "region", [[20, "Carolinas", "area"]]),
+    ];
+    const { orgById } = buildOrgHierarchy(items);
+    expect(orgById.get(1)?.name).toBe("Nation");
+    expect(orgById.get(20)?.name).toBe("Carolinas");
+  });
+
+  it("keeps the Org <id> placeholder for an ancestor no item names", () => {
+    const items = [makeItem(30, "region", [[20, null, "area"]])];
+    const { orgById } = buildOrgHierarchy(items);
+    expect(orgById.get(20)?.name).toBe("Org 20");
+  });
+
   it("skips items with unrecognized orgType", () => {
     const items = [
       {

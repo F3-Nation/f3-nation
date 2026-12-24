@@ -94,6 +94,26 @@ describe("StatusDashboardClient", () => {
     expect(screen.getByTestId("status-card")).toHaveTextContent("F3 Me");
   });
 
+  it.each([
+    ["the local API in local dev", "true", "http://localhost:3001/v1/status"],
+    [
+      "the production API otherwise",
+      undefined,
+      "https://api.f3nation.com/v1/status",
+    ],
+  ])(
+    "calls %s when NEXT_PUBLIC_API_URL is unset",
+    async (_label, localDev, expected) => {
+      vi.stubEnv("NEXT_PUBLIC_API_URL", undefined);
+      vi.stubEnv("NEXT_PUBLIC_LOCAL_DEV", localDev);
+      const fetchMock = vi.fn().mockResolvedValue(makeApiResponse());
+      vi.stubGlobal("fetch", fetchMock);
+      render(<StatusDashboardClient />);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(expected);
+    },
+  );
+
   it("shows error banner when upstream returns an HTTP error", async () => {
     vi.stubGlobal(
       "fetch",

@@ -600,8 +600,7 @@ unpopulated tier for one branch requires no per-level code.
   `GET /v1/org-chart/aos`, `GET /v1/org-chart/leadership`, or
   `GET /v1/org-chart/leadership/aos` THEN it receives
   the directory data, and requests are subject to the per-IP rate limit. The
-  homepage client sends the `client` header, and a role-less Bearer key only
-  when `NEXT_PUBLIC_ORG_MAP_API_KEY` is set.
+  homepage client sends the `client` header and no credential.
 - **AC-20** — GIVEN the AO location endpoint WHEN the client calls
   `GET /v1/org-chart/location/{locationId}` THEN it returns the active
   location's active AOs (`orgType = "ao"`, active), their active-event counts,
@@ -639,9 +638,9 @@ unpopulated tier for one branch requires no per-level code.
 
 The directory is **public, read-only, and requires no user account**. The
 org-chart read procedures are **`publicReadProcedure`**, so the browser calls
-them directly with no credential, plus a `client` header. The static bundle
-carries an API key only when `NEXT_PUBLIC_ORG_MAP_API_KEY` is set, and then
-only a role-less one: anything in it is visible in devtools.
+them directly with no credential, plus a `client` header. The org-chart
+client sends no API key; any value in the static bundle is visible in
+devtools.
 
 | Action                                                                                                                                          | Allowed                       | Explicitly denied                      |
 | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | -------------------------------------- |

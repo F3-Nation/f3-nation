@@ -80,14 +80,14 @@ chmod +x "$tmp_dir/bin/gh"
 export PATH="$tmp_dir/bin:$PATH"
 
 # At the release commit, apps have a deploy-<component>.yml and packages and
-# tailwind-config don't; a later commit adds one for tailwind-config.
+# tailwind-config don't; Homepage has one but no Staging; a later commit adds one for tailwind-config.
 repo="$tmp_dir/repo"
 git -C "$repo" init -q
 git -C "$repo" config user.name test
 git -C "$repo" config user.email test@example.invalid
 git -C "$repo" config commit.gpgsign false
 mkdir -p "$repo/.github/workflows" "$repo/apps/map"
-for app in map analytics; do
+for app in map analytics homepage; do
   : >"$repo/.github/workflows/deploy-${app}.yml"
 done
 : >"$repo/apps/map/.keep"
@@ -101,7 +101,7 @@ git -C "$repo" commit -qm later
 app_facts="$tmp_dir/app-facts.json"
 jq -n --arg sha "$release_sha" '{release_sha: $sha, components: ["map", "pkg-ui", "analytics"]}' >"$app_facts"
 no_app_facts="$tmp_dir/no-app-facts.json"
-jq -n --arg sha "$release_sha" '{release_sha: $sha, components: ["analytics", "pkg-db", "tailwind-config"]}' >"$no_app_facts"
+jq -n --arg sha "$release_sha" '{release_sha: $sha, components: ["analytics", "homepage", "pkg-db", "tailwind-config"]}' >"$no_app_facts"
 
 echo write >"$PERM_DIR/writer"
 echo read >"$PERM_DIR/reader"
@@ -135,7 +135,7 @@ assert_eq "an app release with no test plan fails when run from a subdirectory" 
   "$(cd "$repo/apps/map" && bash "$check" --pr 42 --facts "$app_facts" --delay 0 >/dev/null 2>&1; echo $?)"
 
 set_issues "$(issue 102 "$release_plan" "$bot" "No app ships.")"
-assert_eq "a release of only packages, tooling and Analytics passes on the release plan alone, even with a deploy workflow added after the release" 0 "$(run_check "$no_app_facts")"
+assert_eq "a release of only packages, tooling, Analytics and Homepage passes on the release plan alone, even with a deploy workflow added after the release" 0 "$(run_check "$no_app_facts")"
 
 set_issues "$(issue 101 "$test_plan" "$bot" "Report here.")"
 assert_eq "a test plan with no release plan fails" 1 "$(run_check "$app_facts")"

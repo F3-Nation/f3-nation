@@ -11,7 +11,7 @@
 # release-facts.sh's output for the same PR. A Staging test plan is required
 # when the release ships an app: a component with a deploy-<component>.yml
 # workflow at the facts' release_sha, other than analytics, which the release
-# skill leaves out of both plans. A plan counts when GitHub Actions opened it
+# skill leaves out of both plans, and homepage, which has no Staging. A plan counts when GitHub Actions opened it
 # (the Release Plan workflow files with its job token) or its author has write
 # access, as in the skill's step 11. The plans link to each other with the
 # templates' own wording: the release plan's "Staging test plan, #<n>"
@@ -79,7 +79,7 @@ workflows="$(git ls-tree --full-tree --name-only "$release_sha" -- .github/workf
   || usage_error "can't read the workflows at ${release_sha}; run from a checkout that has it"
 needs_test_plan=false
 for component in $components; do
-  if [ "$component" != "analytics" ] && grep -qxF ".github/workflows/deploy-${component}.yml" <<<"$workflows"; then
+  if [ "$component" != "analytics" ] && [ "$component" != "homepage" ] && grep -qxF ".github/workflows/deploy-${component}.yml" <<<"$workflows"; then
     needs_test_plan=true
   fi
 done

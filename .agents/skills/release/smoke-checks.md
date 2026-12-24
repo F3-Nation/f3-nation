@@ -37,7 +37,8 @@ Keep this list to 2–3 checks per app; edit it here when an app changes.
 
 ## Homepage
 
-Homepage has no Staging; it is already live when the release PR merges. Title
-its section in the issue "Homepage (live site, no Staging)".
+Homepage has no Staging, so the Staging test plan leaves it out. The
+Production release plan's test step runs these checks once its deploy is
+approved.
 
 - [ ] https://apps.f3nation.com/org loads and the org chart expands.

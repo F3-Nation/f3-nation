@@ -182,8 +182,10 @@ configuration. First confirm that the revision's runtime account can still read
 every secret it mounts: a revision that can't starts no new instances. A release applies its own commit's stack, so a release older
 than the stacks can't be redeployed.
 
-The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes
-directly to GitHub Pages. Its emitted check names must stay distinct from the CI
+The [Homepage workflow](../.github/workflows/deploy-homepage.yml) builds the
+static site, then its `deploy` job waits for a required reviewer of the
+`github-pages` environment to approve it before publishing to GitHub Pages.
+Homepage has no staging site. Its emitted check names must stay distinct from the CI
 checks its gate waits on; see
 [Deploy pipeline (per app)](CI_PIPELINE.md#deploy-pipeline-per-app).
 
@@ -223,12 +225,16 @@ What this does not guarantee:
 The workflow-level `concurrency` in each Cloud Run `deploy-*.yml` caller is
 still keyed by tag; it only stops the same tag from building twice at once.
 
-The [Homepage workflow](../.github/workflows/deploy-homepage.yml) is the
-exception: it has no reusable deploy job, and its workflow-level group is the
-fixed name `deploy-homepage` rather than one keyed by tag. Every release tag
-publishes the same GitHub Pages site, so all Homepage runs, for any tag,
-queue in one group with `cancel-in-progress: false`. The two limits above
-apply to it as well.
+The [Homepage workflow](../.github/workflows/deploy-homepage.yml) has no
+reusable deploy job. Every release tag publishes the same GitHub Pages site, so
+its `deploy` job, for any tag, sits in the one group `deploy-homepage` with
+`cancel-in-progress: false`; its build isn't serialized. The limits above apply
+to it as well: while one Homepage deploy waits for approval, the next tag's
+deploy waits behind it, and a still newer tag's deploy replaces that waiting
+one. Because only the deploy is serialized, an older tag's run can reach
+`deploy` after a newer tag has published: reject an older deploy that reaches
+approval after a newer release has published, unless it is an intentional
+rollback.
 
 #### Who can release and approve
 
@@ -253,7 +259,8 @@ deploy behind reviewed code and a second person:
   commit already on `main`, including a `workflow_dispatch` re-deploy. The
   gate runs before staging, so a tag cut from an unmerged branch can't deploy,
   even to staging.
-- **Production environments.** Each `*-production` environment accepts deploys
+- **Production environments.** Each `*-production` environment, and
+  Homepage's `github-pages`, accepts deploys
   only from its app's release tags (`api@*` for `api-production`) or `main`,
   where `workflow_dispatch` re-deploys run. Admins can't bypass it, and a
   required reviewer can't approve a deploy they started, so give each one at
@@ -268,8 +275,9 @@ an admin moves the app key into the `release-please` environment by hand. It
 also stops with an error, before touching the production environments, if the
 `release-please` environment has required reviewers or a wait timer; an admin
 removes them and re-runs it. When you add a production environment, add it to
-the script's `PROD_ENVIRONMENTS` list too; its test fails while the list and
-the deploy workflows' `prod_environment` inputs disagree.
+the script's `PROD_ENVIRONMENTS` list too; its test fails while the list
+disagrees with the deploy workflows' `prod_environment` inputs and the
+environment of Homepage's `deploy` job.
 
 ---
 

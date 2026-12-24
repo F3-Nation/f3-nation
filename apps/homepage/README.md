@@ -79,16 +79,12 @@ All variables are `NEXT_PUBLIC_*`, so they are **inlined into the static bundle
 at build time** (there is no server to read them at runtime) and are visible in
 the browser. See [`.env.example`](.env.example).
 
-| Variable                      | Purpose                                                                                                                                                               |
-| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_API_URL`         | Base URL of the API the `/org` and `/last-reviewed` routes fetch from. Defaults to `https://api.f3nation.com`.                                                        |
-| `NEXT_PUBLIC_LOCAL_DEV`       | `"true"` points app cards and `/last-reviewed`'s admin links at localhost, enables `localHref` links, and uses the localhost API when `NEXT_PUBLIC_API_URL` is unset. |
-| `NEXT_PUBLIC_ORG_MAP_API_KEY` | Optional role-less Bearer key for an API that still requires one on the org-chart reads. Unset sends no credential.                                                   |
+| Variable                | Purpose                                                                                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEXT_PUBLIC_API_URL`   | Base URL of the API the `/org` and `/last-reviewed` routes fetch from. Defaults to `https://api.f3nation.com`.                                                        |
+| `NEXT_PUBLIC_LOCAL_DEV` | `"true"` points app cards and `/last-reviewed`'s admin links at localhost, enables `localHref` links, and uses the localhost API when `NEXT_PUBLIC_API_URL` is unset. |
 
-The `/org` route calls public read endpoints and sends no API key unless
-`NEXT_PUBLIC_ORG_MAP_API_KEY` is set. In CI that variable comes from the
-`github-pages` environment. Anything the bundle carries is visible in devtools,
-so only ever set it to a key with no roles.
+The `/org` route calls public read endpoints and sends no credential.
 
 ## Deployment
 
@@ -96,10 +92,11 @@ Deployment is tag-based via Release Please. When a `homepage@*` tag is pushed (e
 
 1. Waits for CI to pass
 2. Runs `next build` (static export)
-3. Uploads `apps/homepage/out/` to GitHub Pages
-4. Deploys to `apps.f3nation.com`
+3. Uploads `apps/homepage/out/` as the Pages artifact
+4. Waits for a required reviewer of the `github-pages` environment to approve the deploy
+5. Deploys to `apps.f3nation.com`
 
-No staging environment — GitHub Pages has one deployment target. Review changes carefully before merging a Release Please PR for this app.
+There is no staging site: GitHub Pages has one deployment target, so the approval is the last check before the release is public.
 
 ### First-time GitHub Pages setup
 
