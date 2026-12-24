@@ -64,13 +64,13 @@ emailed 6-digit code only, with no magic link.
 
 `user.modelName = "users"`, with these field mappings:
 
-| Better Auth field | `users` column                           |
-| ----------------- | ---------------------------------------- |
-| `name`            | `f3_name`                                |
-| `image`           | `avatar_url`                             |
-| `emailVerified`   | `is_email_verified` (new boolean column) |
-| `createdAt`       | `created`                                |
-| `updatedAt`       | `updated`                                |
+| Better Auth field | `users` column                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| `name`            | `f3_name`                                                                                  |
+| `image`           | `avatar_url`                                                                               |
+| `emailVerified`   | `is_email_verified` (new boolean column, set from the existing `email_verified` timestamp) |
+| `createdAt`       | `created`                                                                                  |
+| `updatedAt`       | `updated`                                                                                  |
 
 `advanced.database.generateId = "serial"` applies to every Better Auth table.
 The OIDC `sub` is therefore `users.id`, and there is no shadow table, no sync
@@ -191,7 +191,7 @@ list and the custom `token_use` claim.
 - Both are published to npm with provenance, so Pax Vault and the-codex
   install them instead of copying code.
 
-### 9. Final address `auth.f3nation.com`, moved once
+### 9. Final address `auth.f3nation.com`
 
 - The new provider runs on the existing `f3-auth3` Cloud Run service, and
   `auth@` releases deploy there from now on.
@@ -203,10 +203,10 @@ list and the custom `token_use` claim.
   the-codex release their switch.
 - Admin, Me, the Map, Digital Weinke and the API docs move straight to
   `auth.f3nation.com`.
-- In the OpenTofu step (decision 11) the service is renamed `f3-auth`,
-  following the `f3-<app>` naming (`f3-me`). The old auth2 `f3-auth` service is
-  deleted before then. This takes a short planned outage while the domain
-  moves.
+- In the OpenTofu step (decision 11) the provider moves to a new service
+  named `f3-auth`, following the `f3-<app>` naming (`f3-me`), after the old
+  auth2 `f3-auth` service is deleted. Cloud Run can't rename a service, so
+  this is a second domain move and takes its own short planned outage.
 
 ### 10. No legacy carried over
 
@@ -276,5 +276,7 @@ adopts the service the same way `apps/me/infra` does, and the hand-run
   window goes out by hand from its last release tag rather than from `main`.
 - Moving `auth.f3nation.com` from the legacy Firebase app takes a short planned
   outage, and rolling back means pointing DNS back at it until it is retired.
+  Moving it again onto the new `f3-auth` service in the OpenTofu step takes a
+  second short planned outage.
 - The provider's signing keys are encrypted with `BETTER_AUTH_SECRET`, so that
   secret is set once per environment and never regenerated.

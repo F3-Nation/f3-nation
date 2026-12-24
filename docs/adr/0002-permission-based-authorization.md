@@ -5,9 +5,9 @@
 
 ## Amendments
 
-| #   | Date       | Amended by                                | What changed                                                                                                                                                               |
-| --- | ---------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | 2026-12-23 | [ADR 0009](0009-vanilla-oidc-provider.md) | NextAuth is removed, so no cookie session carries roles. Every caller signs in with a provider access token or an API key, and the API reads its grants from the database. |
+| #   | Date       | Amended by                                | What changed                                                                                                                                                                                                                  |
+| --- | ---------- | ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2026-12-23 | [ADR 0009](0009-vanilla-oidc-provider.md) | NextAuth is replaced by one OIDC provider. Once every app has moved to it, no cookie session carries roles: every caller signs in with a provider access token or an API key, and the API reads its grants from the database. |
 
 ## Context
 
@@ -77,7 +77,7 @@ vestigial `Permissions` enums (`packages/shared/src/app/constants.ts`,
 **Load-bearing facts that constrain any redesign:**
 
 - Role grants live in `roles_x_users_x_org` (role × user × org). How fresh a
-  caller's roles are depends on the credential:
+  caller's roles are depends on the credential: (see [Amendment 1](#amendments))
   - ~~Cookie sessions bake them into the session JWT at sign-in as
     `{orgId, orgName, roleName}[]` (the `jwt` callback in
     `packages/auth/src/config.ts`).~~ ~~Grant changes do not reach a live cookie
