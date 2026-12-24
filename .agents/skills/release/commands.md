@@ -508,7 +508,8 @@ Slackbot, 1 for every other app). The block takes only the tag's own push run
 of the release commit, so a run from a branch that shares the tag's name never
 counts. For each tag it approves only that staging environment, never another
 one waiting in the same run, and watches until all `<jobs>` `deploy-staging`
-jobs of the run have finished. A run someone already approved on the Actions
+jobs of the run have finished. It reads the jobs before each approval, so a
+`deploy-staging` job that already failed stops it before it approves another. A run someone already approved on the Actions
 page prints no `approved` line and is watched like the rest. Each tag's watch
 ends after an hour, or as soon as a read or an approval fails, and the first
 tag that doesn't print `green: true` stops the block, so no later app is
@@ -530,6 +531,12 @@ for ROW in "me@1.2.3 me-staging 1" "slackbot@7.8.9 slackbot-staging 2"; do
   if [ -z "$RUN" ]; then echo "$TAG staging deploy green: false (no deploy run found)"; break; fi
   STATE=running; DEADLINE=$((SECONDS + 3600))
   while [ "$STATE" = running ] && [ "$SECONDS" -lt "$DEADLINE" ]; do
+    JOBS_JSON=$(gh run view "$RUN" -R <owner>/<repo> --json jobs) || { STATE="read failed"; break; }
+    STATE=$(jq -r --argjson jobs "$JOBS" '[.jobs[] | select(.name | endswith("deploy-staging"))]
+      | if any(.status == "completed" and .conclusion != "success") then "failed"
+        elif length >= $jobs and all(.status == "completed") then "green" else "running" end' <<<"$JOBS_JSON") \
+      || { STATE="read failed"; break; }
+    [ "$STATE" = running ] || break
     ENV_ID=$(gh api "repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments" \
       --jq ".[] | select(.environment.name == \"$ENV\") | .environment.id") || { STATE="read failed"; break; }
     if [ -n "$ENV_ID" ]; then
@@ -537,11 +544,7 @@ for ROW in "me@1.2.3 me-staging 1" "slackbot@7.8.9 slackbot-staging 2"; do
         -F "environment_ids[]=$ENV_ID" -f state=approved -f comment="Release #<number>" --silent \
         && echo "$TAG approved: true" || { echo "$TAG approved: false"; STATE="approval failed"; break; }
     fi
-    JOBS_JSON=$(gh run view "$RUN" -R <owner>/<repo> --json jobs) || { STATE="read failed"; break; }
-    STATE=$(jq -r --argjson jobs "$JOBS" '[.jobs[] | select(.name | endswith("deploy-staging"))]
-      | if length < $jobs or any(.status != "completed") then "running"
-        elif all(.conclusion == "success") then "green" else "failed" end' <<<"$JOBS_JSON") || STATE="read failed"
-    [ "$STATE" = running ] && sleep 30
+    sleep 30
   done
   [ "$STATE" = green ] && echo "$TAG staging deploy green: true" \
     || { echo "$TAG staging deploy green: false ($STATE)"; break; }
