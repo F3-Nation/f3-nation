@@ -17,6 +17,9 @@ let autocompleteDebounceTimer: NodeJS.Timeout | null = null;
 // 300ms is the industry standard for autocomplete - balances UX and API cost savings
 const DEBOUNCE_DELAY = 300; // 300ms debounce
 
+// Without a limit, a lookup Google never answers keeps the search spinner on.
+const LOOKUP_TIMEOUT_MS = 10_000;
+
 // Rate limiting: max requests per minute
 // Set to 100 to allow ~1.67 req/sec while still preventing abuse
 // With 300ms debounce + 5min cache, normal usage rarely exceeds 20-30/min
@@ -91,6 +94,7 @@ async function placesAutocomplete({
           "X-Goog-Api-Key": googleApiKey,
         },
         body: JSON.stringify({ input, locationBias }),
+        signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
       },
     );
 
