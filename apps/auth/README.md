@@ -598,7 +598,7 @@ bash apps/auth/scripts/cloud-run-env-auth3.sh --env prod
 `scripts/cloud-run-env.sh` (env files `.env.cloud-run.staging` / `.env.cloud-run.prod`) targets the frozen `f3-auth` service. It also creates and rotates the secrets `f3-auth3` only references (the `REFERENCED_SECRET_MAP` entries in `cloud-run-env-auth3.sh`: database, mail, JWT key, `AUTH_SECRET`, `API_KEY`), and it destroys the old version of each secret it rotates. `f3-auth3` reads those as `:latest`, which Cloud Run resolves only when an instance starts, so after a rotation roll a new `f3-auth3` revision in the same project:
 
 ```bash
-gcloud run services update f3-auth3 --project <f3-authentication-staging|f3-authentication> --region us-central1 --update-labels=rotated=$(date +%Y%m%d%H%M)
+gcloud run services update f3-auth3 --project <f3-authentication-staging|f3-authentication> --region us-central1 --update-env-vars=SECRETS_ROTATED_AT=$(date +%s)
 ```
 
 Run `cloud-run-env.sh` also as part of an [auth2 emergency fix](#auth2-is-frozen). Each run also rolls a new `f3-auth` revision on its current image.
