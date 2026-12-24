@@ -47,7 +47,8 @@ the order the run reaches them:
 3. `deploy-release-gc-nonprod` (`analytics-nonprod`).
 4. `deploy-release-gc-prod` (`analytics-production`).
 
-A run left waiting at any of them stays in `waiting` with no error.
+A run left waiting at any of them stays in `waiting` with no error until
+GitHub fails the job after 30 days.
 
 Dataset reads are sequential with independent read boundaries. They are not one
 PostgreSQL snapshot. `sourceOrder` is an ordering value, not a shared-snapshot

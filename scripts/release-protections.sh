@@ -19,9 +19,10 @@
 #     workflow on another branch can't read the key and tag through the app.
 # The default is a read-only check that exits 1 on drift. --apply needs repo
 # admin; it keeps each production and staging environment's reviewers and
-# wait timer, then re-checks. It can't move a secret, so a key stored elsewhere stays drift for
-# an admin to fix, and it stops with an error, before the production and
-# staging environments, if the release environment has an approval rule.
+# wait timer, then re-checks. It can't move a secret, so a key stored
+# elsewhere stays drift for an admin to fix, and it stops with an error,
+# before the production and staging environments, if the release environment
+# has an approval rule.
 #
 # Usage: scripts/release-protections.sh [--apply] [--repo <owner>/<name>]
 set -euo pipefail

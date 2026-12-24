@@ -161,7 +161,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   - **Production: if an `approved` line prints `false` for a run you started or re-ran:** its environment blocks approving your own deployment. Ask that app's Deploy approver (Who's who) to approve it on the Actions page, then run the block again: a run they approved counts as approved and is watched. A later job of that run needs their approval too.
   - **Stop if:** any other line prints `false`.
 
-<!-- OPTIONAL (Staging only, when an app with a Staging service is in the release): -->
+<!-- OPTIONAL (Staging only, when an app with a Staging service is in the release). Place it after the last Staging deploy step, after the migration when the approvals are split around it. -->
 
 - [ ] **Confirm Staging runs this release.** Nothing below, and no test in the test plan, starts until every app prints `serves: true` and `deploy in flight: false`: its Staging service serves a ready revision of this release's exact image with all its traffic, and no run of its deploy workflow can still replace it. An app deployed by its stacks runs the tag's digest rather than the tag, so the check accepts either. Owner: Release lead
 

@@ -220,8 +220,8 @@ What this does not guarantee:
   deploy applies: a change list names actions and addresses, not values.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
-  run shows as cancelled. A production job waiting for approval may hold its
-  group until it is approved or rejected.
+  run shows as cancelled. A job waiting for approval, in Staging or
+  Production, may hold its group until it is approved or rejected.
 - **Matching jobs across groups.** Jobs that must run the same image sit in
   separate groups. The Analytics cleanup deploy checks the publisher job's
   digest just before updating, which leaves a short window in which another
