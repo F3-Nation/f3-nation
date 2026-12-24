@@ -247,6 +247,17 @@ run "warns_when_a_parameter_the_provider_cant_set_changes" {
   expect_failures = [check.ruleset_rules]
 }
 
+run "warns_on_a_parameter_not_declared" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.ruleset["main"]
+    values = { body = "{\"enforcement\":\"active\",\"target\":\"branch\",\"conditions\":{\"ref_name\":{\"include\":[\"~DEFAULT_BRANCH\"],\"exclude\":[]}},\"rules\":[{\"type\":\"deletion\"},{\"type\":\"pull_request\",\"parameters\":{\"allowed_merge_methods\":[\"squash\"],\"required_approving_review_count\":1,\"require_code_owner_review\":true,\"require_last_push_approval\":true,\"required_review_thread_resolution\":true,\"dismiss_stale_reviews_on_push\":false,\"require_extra_approval_for_unattributed_changes\":true,\"dismissal_restriction\":{\"enabled\":false,\"allowed_actors\":[]},\"required_reviewers\":[],\"new_parameter\":true}},{\"type\":\"required_status_checks\",\"parameters\":{\"strict_required_status_checks_policy\":false,\"do_not_enforce_on_create\":false,\"required_status_checks\":[{\"context\":\"lint\",\"integration_id\":5},{\"context\":\"build\",\"integration_id\":5}]}},{\"type\":\"merge_queue\",\"parameters\":{\"merge_method\":\"SQUASH\",\"grouping_strategy\":\"ALLGREEN\",\"check_response_timeout_minutes\":30,\"max_entries_to_build\":5,\"max_entries_to_merge\":5,\"min_entries_to_merge\":1,\"min_entries_to_merge_wait_minutes\":0}}]}" }
+  }
+
+  expect_failures = [check.ruleset_rules]
+}
+
 run "warns_when_a_required_check_is_dropped" {
   command = plan
 

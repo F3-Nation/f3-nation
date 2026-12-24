@@ -286,9 +286,12 @@ locals {
       ],
     )...)
   }
+  # A live parameter the config doesn't declare counts too, so one GitHub adds
+  # is noticed. required_reviewers is left to the resource, which reads it.
   changed_rules = sort(flatten([
     for name, live in local.live_rules : [
-      for k, want in local.declared_rules[name] : "${name} ${k}" if try(live[k], null) != want
+      for k in setunion(keys(local.declared_rules[name]), keys(live)) : "${name} ${k}"
+      if try(live[k], null) != try(local.declared_rules[name][k], null) && k != "pull_request.required_reviewers"
     ]
   ]))
   untracked_rulesets = sort([for r in local.live_rulesets : r.name if !contains(keys(var.rulesets), r.name)])
