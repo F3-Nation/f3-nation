@@ -1,6 +1,6 @@
 /**
  * Glue between the stable /api/oauth/* URLs relying parties hardcode
- * (packages/sso-old, sso-next, Digital Weinke's logout) and Better Auth's own
+ * (the legacy SSO clients and Digital Weinke's logout) and Better Auth's own
  * OAuth endpoints under /api/auth2/oauth2/*. Only used while
  * AUTH_USE_BETTER_AUTH is on; each route checks the flag itself and keeps
  * its hand-rolled code path for when it's off.

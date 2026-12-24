@@ -75,7 +75,7 @@ import {
  *   - @f3nation/sso-next-old's re-export of verifyAccessToken, which apps/admin
  *     and apps/me import: it pulls in next/server, which apps/api doesn't
  *     have. The calls here use @f3nation/sso-old directly, so a future wrapper in
- *     sso-next would not be caught.
+ *     the Next.js adapter would not be caught.
  */
 
 interface Discovery {
