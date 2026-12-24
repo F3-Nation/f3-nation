@@ -24,6 +24,7 @@ Central authentication and authorization server for the F3 Nation ecosystem. Iss
 - [OAuth Client Registration](#oauth-client-registration)
 - [Database Schema](#database-schema)
 - [Deployment](#deployment)
+- [auth2 is frozen](#auth2-is-frozen)
 - [Development Notes](#development-notes)
 
 > **Working with this app from an AI agent or QA-automation script?** Start at [`AGENTS.md`](AGENTS.md). It documents how to drive the email-MFA flow programmatically in local dev without any real inbox.
@@ -544,7 +545,7 @@ All tables are defined in `packages/db/drizzle/schema.ts` using Drizzle ORM's `p
 
 [GCP App Setup](../../docs/GCP_APP_SETUP.md) is the one-time procedure for wiring an app into Cloud Run and GitHub Actions. Auth follows it, with two app-specific parts:
 
-- **Cloud SQL.** The deploy workflow does not set the service's Cloud SQL instance, so attach it when creating the placeholder service: add `--add-cloudsql-instances=f3data:us-central1:f3data-nonprod` (staging) or `--add-cloudsql-instances=f3data:us-central1:f3data` (production) to the guide's `gcloud run deploy` command. The guide's [Cloud SQL access](../../docs/GCP_APP_SETUP.md#6a-cloud-sql-access) section covers the IAM.
+- **Cloud SQL.** The deploy workflow attaches the service's Cloud SQL instance on every deploy (`--set-cloudsql-instances`, `f3data:us-central1:f3data-nonprod` for staging and `f3data:us-central1:f3data` for production). The guide's [Cloud SQL access](../../docs/GCP_APP_SETUP.md#6a-cloud-sql-access) section covers the IAM.
 - **Secrets and env vars.** See [GCP Secret Management](#gcp-secret-management).
 
 ---
@@ -563,7 +564,7 @@ docker run -p 8080:8080 --env-file .env f3-auth
 
 ### GitHub Actions (`.github/workflows/deploy-auth.yml`)
 
-Triggered by tags matching `auth@*` (e.g. `auth@1.0.0`).
+Triggered by tags matching `auth@*` (e.g. `auth@1.0.0`). Each release deploys Cloud Run service `f3-auth3` (image `f3-auth3`), served at `staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys `f3-auth`; see [auth2 is frozen](#auth2-is-frozen).
 
 | Job                 | Description                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------- |
@@ -591,6 +592,20 @@ cp apps/auth/.env.cloud-run.example apps/auth/.env.cloud-run.prod
 bash apps/auth/scripts/cloud-run-env.sh --env staging
 bash apps/auth/scripts/cloud-run-env.sh --env prod
 ```
+
+---
+
+## auth2 is frozen
+
+Cloud Run service `f3-auth` serves `auth2.f3nation.com` and `staging.auth2.f3nation.com` from release `auth@2.10.3`, its last deploy. Admin, Me and Digital Weinke still sign in through it until they move to the new provider. No workflow redeploys it: `auth@` releases now go to `f3-auth3`.
+
+An emergency fix to auth2:
+
+1. Branch from tag `auth@2.10.3`, make the fix, and open a pull request for it. It is never merged into `main`, but it still needs a code owner's review and green CI before anything deploys.
+2. A project owner of `f3-authentication-staging` and `f3-authentication` builds it with `docker build --platform=linux/amd64 -f apps/Dockerfile.nextjs --build-arg APP=auth …`, pushes the image to the project's Artifact Registry, and deploys it with `gcloud run deploy f3-auth --image …`, to staging first, then production.
+3. Tag the fixed commit (for example `auth2-fix@2.10.4`, never `auth@`, which would deploy to `f3-auth3`) so the next fix branches from it.
+
+auth2 is deleted once every app has moved off it.
 
 ---
 

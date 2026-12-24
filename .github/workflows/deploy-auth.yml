@@ -1,5 +1,9 @@
 name: Deploy Auth
 
+# auth@ releases deploy to f3-auth3, the new provider's service. auth2 (the
+# f3-auth service) is frozen on its last release and nothing here redeploys
+# it; apps/auth/README.md ("auth2 is frozen") covers an emergency fix.
+
 on:
   push:
     tags:
@@ -28,8 +32,11 @@ jobs:
     uses: ./.github/workflows/_deploy-cloudrun.yml
     with:
       ref: ${{ inputs.tag }}
-      image_name: f3-auth
-      service_name: f3-auth
+      # Its own image: the image tag is the version after the prefix, so
+      # sharing f3-auth's image would overwrite f3-auth:<version>, the image an
+      # emergency auth2 rollback uses.
+      image_name: f3-auth3
+      service_name: f3-auth3
       staging_project: f3-authentication-staging
       prod_project: f3-authentication
       tag_prefix: auth@
@@ -37,12 +44,15 @@ jobs:
       app: auth
       staging_environment: auth-staging
       prod_environment: auth-production
-      staging_url: https://staging.auth2.f3nation.com
-      prod_url: https://auth.f3nation.com
-      # Stop-gap for in-memory rate limiter: pin to a single instance so the
-      # per-process Map store is authoritative across all requests.  When the
-      # limiter is migrated to a shared store (Redis/Upstash) this flag can be
-      # removed or raised.  See #356.
-      flags: "--min-instances=1 --max-instances=1"
+      staging_url: https://staging.auth3.f3nation.com
+      prod_url: https://auth3.f3nation.com
+      # --max-instances=1 stays until rate limiting moves to the database:
+      # today's OTP and request limiters are per-process, so a second
+      # instance would split every budget.
+      # auth reaches the database over the /cloudsql socket. --set (not --add)
+      # keeps redeploys idempotent. staging_flags/prod_flags replace `flags`,
+      # so each repeats the instance pinning.
+      staging_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
+      prod_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data"
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}
