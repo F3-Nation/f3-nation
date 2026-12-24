@@ -272,8 +272,11 @@ put="$(jq -cS . "$tmp_dir/state/put-api-staging.json")"
 assert_eq "staging update keeps reviewers, closes admin bypass and allows self-review" \
   '{"can_admins_bypass":false,"deployment_branch_policy":{"custom_branch_policies":true,"protected_branches":false},"prevent_self_review":false,"reviewers":[{"id":11,"type":"User"},{"id":12,"type":"Team"}],"wait_timer":0}' \
   "$put"
-assert_eq "auth-staging deploys only from main and both auth release tags" \
-  "branch:main tag:auth3@* tag:auth@*" \
+echo '{"total_count":2,"branch_policies":[{"id":1,"name":"auth@*","type":"tag"},{"id":2,"name":"auth3@*","type":"tag"}]}' \
+  >"$tmp_dir/state/policies/auth-staging.json"
+run --apply >/dev/null
+assert_eq "apply narrows a staging environment to main and its own release tag" \
+  "branch:main tag:auth@*" \
   "$(jq -r '[.branch_policies[] | "\(.type):\(.name)"] | sort | join(" ")' "$tmp_dir/state/policies/auth-staging.json")"
 
 # 3. A second apply on a protected repo updates the rulesets in place.

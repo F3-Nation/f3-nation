@@ -32,6 +32,23 @@ parallelism one, no task retries, and a 60-minute timeout. Deployment does not
 create IAM grants or schedules. `ANALYTICS_PRODUCER_REVISION` is a validated
 safe slug recorded in release/pointer metadata; production requires it.
 
+### Deploy approvals
+
+An `analytics@*` tag deploys through the `analytics-nonprod` and
+`analytics-production` GitHub environments, and both require an approval from
+the `deployment-reviewers-analytics` team. The release plans leave Analytics
+out, so whoever releases it approves each job on the run's Actions page, in
+the order the run reaches them:
+
+1. `deploy / deploy-staging` (`analytics-nonprod`): builds the image and
+   deploys `analytics-etl-nonprod`.
+2. `deploy / deploy-prod` (`analytics-production`), after the gates in
+   [Release gates and current status](#release-gates-and-current-status).
+3. `deploy-release-gc-nonprod` (`analytics-nonprod`).
+4. `deploy-release-gc-prod` (`analytics-production`).
+
+A run left waiting at any of them stays in `waiting` with no error.
+
 Dataset reads are sequential with independent read boundaries. They are not one
 PostgreSQL snapshot. `sourceOrder` is an ordering value, not a shared-snapshot
 claim. Candidate count goldens validate candidate Parquet transport/staging;

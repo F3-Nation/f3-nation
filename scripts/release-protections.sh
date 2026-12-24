@@ -48,12 +48,11 @@ slackbot-production slackbot@*'
 
 # Staging environment and the release-tag patterns it deploys from, one per
 # line. It must match the staging_environment inputs in .github/workflows/;
-# scripts/release-protections.test.sh fails otherwise. auth-staging also takes
-# auth3@* tags, which deploy-auth3.yml deploys through it.
+# scripts/release-protections.test.sh fails otherwise.
 STAGING_ENVIRONMENTS='admin-staging admin@*
 analytics-nonprod analytics@*
 api-staging api@*
-auth-staging auth@* auth3@*
+auth-staging auth@*
 map-staging map@*
 me-staging me@*
 region-pages-staging region-pages@*

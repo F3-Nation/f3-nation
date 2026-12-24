@@ -444,7 +444,9 @@ watches, so on a Staging deploy it would also approve that run's Production
 deploy.
 
 Approve Production from the terminal with the run IDs in `pending_deploys`,
-one block per group that's approved together. It watches only the runs it approved, and a
+one block per group that's approved together. It never approves a staging
+environment (a name ending `-staging` or `-nonprod`) that waits in the same
+run, such as a Staging job re-run after the Staging go/no-go. It watches only the runs it approved, and a
 run someone already approved on the Actions page counts as approved. While it
 watches, it also approves a job of the same run that reaches approval later
 (Slackbot's two deploy jobs can arrive at different times), so the watch
@@ -457,7 +459,7 @@ APPROVED=""
 for RUN in 111 222; do
   PENDING=$(gh api repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments) \
     || { echo "approved $RUN: false (read failed)"; continue; }
-  ENV_ID=$(printf '%s' "$PENDING" | jq -r '.[0].environment.id // empty')
+  ENV_ID=$(printf '%s' "$PENDING" | jq -r '[.[] | select(.environment.name | test("-(staging|nonprod)$") | not)][0].environment.id // empty')
   if [ -z "$ENV_ID" ]; then
     echo "approved $RUN: true (nothing waiting)"; APPROVED="$APPROVED $RUN"; continue
   fi
@@ -471,7 +473,7 @@ for RUN in $APPROVED; do
     && STATUS=$(gh run view "$RUN" -R <owner>/<repo> --json status --jq .status) && [ "$STATUS" != completed ]; do
     PENDING=$(gh api repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments) \
       || { echo "approved $RUN (later job): false (read failed)"; break; }
-    ENV_ID=$(printf '%s' "$PENDING" | jq -r '.[0].environment.id // empty')
+    ENV_ID=$(printf '%s' "$PENDING" | jq -r '[.[] | select(.environment.name | test("-(staging|nonprod)$") | not)][0].environment.id // empty')
     if [ -n "$ENV_ID" ]; then
       gh api -X POST repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments \
         -F "environment_ids[]=$ENV_ID" -f state=approved -f comment="Release #<number>" --silent \
@@ -509,7 +511,8 @@ approval fails:
 for ROW in "me@1.2.3 me-staging" "api@4.5.6 api-staging"; do
   read -r TAG ENV <<<"$ROW"
   RUN=$(gh run list -R <owner>/<repo> --workflow "deploy-${TAG%@*}.yml" --branch "$TAG" --limit 1 \
-    --json databaseId --jq '.[0].databaseId // empty') || RUN=""
+    --json databaseId --jq '.[0].databaseId // empty') \
+    || { echo "$TAG staging deploy green: false (lookup failed)"; continue; }
   if [ -z "$RUN" ]; then echo "$TAG staging deploy green: false (no deploy run found)"; continue; fi
   STATE=running; DEADLINE=$((SECONDS + 3600))
   while [ "$STATE" = running ] && [ "$SECONDS" -lt "$DEADLINE" ]; do
@@ -529,9 +532,11 @@ for ROW in "me@1.2.3 me-staging" "api@4.5.6 api-staging"; do
 done
 ```
 
-An `approved: false` line means the environment blocks approving a
-deployment you started or re-ran: a Deploy approver approves it on the
-Actions page, then the block runs again.
+An `approved: false` line means GitHub refused the approval: check that you
+are still a reviewer of that environment (the access check's reviewer line)
+and that `gh auth status` works, and look on the Actions page for whether the
+deployment still waits. Then run the block again; a run someone approved
+meanwhile is watched like the rest.
 
 ## Rollback
 
