@@ -51,27 +51,39 @@ function checkRateLimit(): boolean {
 // visitor who types through one from flooding error tracking.
 const REPORT_INTERVAL_MS = 60_000;
 const lastReported = new Map<string, number>();
+// Repeats dropped by the rate limit, per cause, since the last report sent.
+const suppressed = new Map<string, number>();
 
 /**
- * Sends a failed lookup to PostHog, since the visitor only sees a search with
- * no places. Timeouts get their own event, so slow answers can be told apart
- * from errors. Failures while the page is hidden or the browser is offline are
- * skipped, because they say nothing about Google.
+ * Sends a failed lookup to PostHog, since the visitor sees only cached places
+ * or none. Timeouts get their own `event` property, so slow answers can be told
+ * apart from errors. Each report carries `places_lookup_suppressed`: how many
+ * repeats of its cause were dropped since the last one. Failures while the page
+ * is hidden or the browser is offline are neither sent nor counted, because
+ * they say nothing about Google.
  */
 function reportLookupFailure(error: unknown, timedOut: boolean) {
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
   if (document.visibilityState === "hidden" || !navigator.onLine) return;
 
-  const cause = String(error);
-  const now = Date.now();
-  if (now - (lastReported.get(cause) ?? -Infinity) < REPORT_INTERVAL_MS) return;
+  // A JSON parse error can quote the answer, so its message isn't a stable key.
+  const cause = error instanceof SyntaxError ? error.name : String(error);
+  // Monotonic, so a system-clock change can't stretch or shorten the minute.
+  const now = performance.now();
+  if (now - (lastReported.get(cause) ?? -Infinity) < REPORT_INTERVAL_MS) {
+    suppressed.set(cause, (suppressed.get(cause) ?? 0) + 1);
+    return;
+  }
   lastReported.set(cause, now);
+  const dropped = suppressed.get(cause) ?? 0;
+  suppressed.delete(cause);
 
   try {
     posthog.captureException(error, {
       event: timedOut
         ? "map.places_lookup.timed_out"
         : "map.places_lookup.failed",
+      places_lookup_suppressed: dropped,
     });
   } catch {
     // An ad blocker can make captureException throw. Losing the report is
@@ -119,8 +131,11 @@ async function placesAutocomplete({
           },
         };
 
-  const timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
+  let timeout: AbortSignal | undefined;
   try {
+    // Throws in a browser without AbortSignal.timeout; the search still has to
+    // get an answer, or its spinner never stops.
+    timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
     const response = await fetch(
       `https://places.googleapis.com/v1/places:autocomplete`,
       {
@@ -161,7 +176,7 @@ async function placesAutocomplete({
     return results;
   } catch (error) {
     // The signal, not the error's name: Safari throws AbortError on a timeout.
-    reportLookupFailure(error, timeout.aborted);
+    reportLookupFailure(error, timeout?.aborted ?? false);
     // Return cached result on error if available
     return cached?.results ?? [];
   }
