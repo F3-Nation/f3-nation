@@ -583,15 +583,19 @@ Triggered by tags matching `auth@*` (e.g. `auth@1.0.0`). Each release deploys Cl
 
 ### GCP Secret Management
 
-```bash
-# Copy the example to one env file per environment and fill in the values
-cp apps/auth/.env.cloud-run.example apps/auth/.env.cloud-run.staging
-cp apps/auth/.env.cloud-run.example apps/auth/.env.cloud-run.prod
+`f3-auth3`, the service releases deploy to, gets its env vars and secrets from `scripts/cloud-run-env-auth3.sh`. The script updates an existing service, so the service must already exist; its header lists what the env files need.
 
-# Push env vars and secrets to Cloud Run
-bash apps/auth/scripts/cloud-run-env.sh --env staging
-bash apps/auth/scripts/cloud-run-env.sh --env prod
+```bash
+# One env file per environment (copy .env.cloud-run.example and fill in the values)
+#   apps/auth/.env.cloud-run.auth3.staging
+#   apps/auth/.env.cloud-run.auth3.prod
+
+# Push env vars and secrets to f3-auth3
+bash apps/auth/scripts/cloud-run-env-auth3.sh --env staging
+bash apps/auth/scripts/cloud-run-env-auth3.sh --env prod
 ```
+
+`scripts/cloud-run-env.sh` (env files `.env.cloud-run.staging` / `.env.cloud-run.prod`) targets the frozen `f3-auth` service. Run it only as part of an [auth2 emergency fix](#auth2-is-frozen).
 
 ---
 
@@ -601,9 +605,11 @@ Cloud Run service `f3-auth` serves `auth2.f3nation.com` and `staging.auth2.f3nat
 
 An emergency fix to auth2:
 
-1. Branch from tag `auth@2.10.3`, make the fix, and open a pull request for it. It is never merged into `main`, but it still needs a code owner's review and green CI before anything deploys.
+1. Branch from the tag of the commit `f3-auth` runs now: `auth@2.10.3`, or the latest `auth2-fix@` tag once a fix has shipped. Make the fix, and open a pull request for it. It is never merged into `main`, but it still needs a code owner's review and green CI before anything deploys.
 2. A project owner of `f3-authentication-staging` and `f3-authentication` builds it with `docker build --platform=linux/amd64 -f apps/Dockerfile.nextjs --build-arg APP=auth …`, pushes the image to the project's Artifact Registry, and deploys it with `gcloud run deploy f3-auth --image …`, to staging first, then production.
 3. Tag the fixed commit (for example `auth2-fix@2.10.4`, never `auth@`, which would deploy to `f3-auth3`) so the next fix branches from it.
+
+Never re-deploy an `auth@` tag up to and including `auth@2.10.3` with **Run workflow** using the tag's own workflow file, and never re-run an old Deploy Auth run: those workflow files still target `f3-auth`, so they would replace auth2 with an older release.
 
 auth2 is deleted once every app has moved off it.
 
