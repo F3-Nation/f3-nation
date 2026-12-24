@@ -605,9 +605,9 @@ Cloud Run service `f3-auth` serves `auth2.f3nation.com` and `staging.auth2.f3nat
 
 An emergency fix to auth2:
 
-1. Branch from the tag of the commit `f3-auth` runs now: `auth@2.10.3`, or the latest `auth2-fix@` tag once a fix has shipped. Make the fix, and open a pull request for it. It is never merged into `main`, but it still needs a code owner's review and green CI before anything deploys.
+1. Branch from the tag of the commit `f3-auth` runs now: `auth@2.10.3`, or the latest `auth2-fix@` tag once a fix has shipped. Check that tag's image against the revision serving production traffic on `f3-auth` first. Make the fix, and open a pull request for it. It is never merged into `main`, but it still needs a code owner's review and green CI before anything deploys.
 2. A project owner of `f3-authentication-staging` and `f3-authentication` builds it with `docker build --platform=linux/amd64 -f apps/Dockerfile.nextjs --build-arg APP=auth …`, pushes the image to the project's Artifact Registry, and deploys it with `gcloud run deploy f3-auth --image …`, to staging first, then production.
-3. Tag the fixed commit (for example `auth2-fix@2.10.4`, never `auth@`, which would deploy to `f3-auth3`) so the next fix branches from it.
+3. An organization admin (the release-tags ruleset reserves tag creation) tags the deployed commit, for example `auth2-fix@2.10.4`, never `auth@`, which would deploy to `f3-auth3`, so the next fix branches from it.
 
 Never re-deploy an `auth@` tag up to and including `auth@2.10.3` with **Run workflow** using the tag's own workflow file, and never re-run an old Deploy Auth run: those workflow files still target `f3-auth`, so they would replace auth2 with an older release.
 
