@@ -11,14 +11,17 @@
 #   - on every production environment: deploys only from that app's release
 #     tags or `main` (workflow_dispatch re-deploys run from `main`), no admin
 #     bypass, and required reviewers who can't approve a deploy they started;
+#   - on every staging environment the same, except that a reviewer may
+#     approve a deploy they started, so a Staging deploy also waits for an
+#     approval;
 #   - the release app's private key only in the `release-please` environment,
 #     which accepts runs from `main` alone and never waits for approval, so a
 #     workflow on another branch can't read the key and tag through the app.
 # The default is a read-only check that exits 1 on drift. --apply needs repo
-# admin; it keeps each production environment's reviewers and wait timer, then
-# re-checks. It can't move a secret, so a key stored elsewhere stays drift for
-# an admin to fix, and it stops with an error, before the production
-# environments, if the release environment has an approval rule.
+# admin; it keeps each production and staging environment's reviewers and
+# wait timer, then re-checks. It can't move a secret, so a key stored elsewhere stays drift for
+# an admin to fix, and it stops with an error, before the production and
+# staging environments, if the release environment has an approval rule.
 #
 # Usage: scripts/release-protections.sh [--apply] [--repo <owner>/<name>]
 set -euo pipefail
@@ -42,6 +45,19 @@ map-production map@*
 me-production me@*
 region-pages-production region-pages@*
 slackbot-production slackbot@*'
+
+# Staging environment and the release-tag patterns it deploys from, one per
+# line. It must match the staging_environment inputs in .github/workflows/;
+# scripts/release-protections.test.sh fails otherwise. auth-staging also takes
+# auth3@* tags, which deploy-auth3.yml deploys through it.
+STAGING_ENVIRONMENTS='admin-staging admin@*
+analytics-nonprod analytics@*
+api-staging api@*
+auth-staging auth@* auth3@*
+map-staging map@*
+me-staging me@*
+region-pages-staging region-pages@*
+slackbot-staging slackbot@*'
 
 usage() {
   echo "Usage: $0 [--apply] [--repo <owner>/<name>]"
@@ -215,12 +231,18 @@ sync_policies() {
   done <<<"$want"
 }
 
+# Args: tag patterns, one argument each.
 desired_policies() {
-  printf 'branch:main\ntag:%s\n' "$1" | LC_ALL=C sort
+  {
+    echo "branch:main"
+    printf 'tag:%s\n' "$@"
+  } | LC_ALL=C sort
 }
 
+# Args: env kind (production or staging) patterns. Production blocks a
+# reviewer from approving their own deploy; staging allows it.
 check_environment() {
-  local env="$1" pattern="$2" env_json status=0 problems
+  local env="$1" kind="$2" patterns="$3" env_json status=0 problems
   env_json="$(get_environment "$env")" || status=$?
   if [[ "$status" -eq 3 ]]; then
     drift "${env}: environment does not exist"
@@ -235,9 +257,9 @@ check_environment() {
       (if .deployment_branch_policy != {protected_branches: false, custom_branch_policies: true}
         then "deployments are not limited to selected branches and tags" else empty end),
       (if $rr == null or ($rr.reviewers // [] | length) == 0 then "no required reviewers"
-        elif $rr.prevent_self_review != true then "reviewers can approve their own deploys"
+        elif $kind == "production" and $rr.prevent_self_review != true then "reviewers can approve their own deploys"
         else empty end)
-  ' <<<"$env_json")"
+  ' --arg kind "$kind" <<<"$env_json")"
   if [[ -n "$problems" ]]; then
     while IFS= read -r line; do
       drift "${env}: ${line}"
@@ -261,17 +283,20 @@ check_environment() {
   approver_count="$(sort -u <<<"$approvers" | grep -c . || true)"
   if [[ "$approver_count" -eq 0 && "$problems" != *"no required reviewers"* ]]; then
     drift "${env}: its reviewer teams have no members, so nobody can approve a deploy"
-  elif [[ "$approver_count" -eq 1 ]]; then
+  elif [[ "$approver_count" -eq 1 && "$kind" == production ]]; then
     echo "WARN: ${env}: only one person can approve, who can't approve a deploy they start themselves (a workflow_dispatch re-deploy); add a second"
   fi
 
   if [[ "$(jq -r '.deployment_branch_policy.custom_branch_policies // false' <<<"$env_json")" == "true" ]]; then
-    check_policies "$env" "$(desired_policies "$pattern")"
+    local pattern_list
+    read -r -a pattern_list <<<"$patterns"
+    check_policies "$env" "$(desired_policies "${pattern_list[@]}")"
   fi
 }
 
+# Args: env kind (production or staging) patterns.
 apply_environment() {
-  local env="$1" pattern="$2" env_json status=0 body
+  local env="$1" kind="$2" patterns="$3" env_json status=0 body
   env_json="$(get_environment "$env")" || status=$?
   if [[ "$status" -eq 3 ]]; then
     echo "ERROR: ${env} does not exist; create it with its required reviewers, then re-run." >&2
@@ -284,19 +309,21 @@ apply_environment() {
     (.protection_rules // []) as $rules
     | {
         wait_timer: ([$rules[] | select(.type == "wait_timer") | .wait_timer] | first // 0),
-        prevent_self_review: true,
+        prevent_self_review: ($kind == "production"),
         can_admins_bypass: false,
         reviewers: [$rules[] | select(.type == "required_reviewers") | .reviewers[]? | {type, id: .reviewer.id}],
         deployment_branch_policy: {protected_branches: false, custom_branch_policies: true}
       }
-  ' <<<"$env_json")"
+  ' --arg kind "$kind" <<<"$env_json")"
   # An empty reviewers list would remove the approval gate entirely.
   if [[ "$(jq '.reviewers | length' <<<"$body")" -eq 0 ]]; then
     echo "ERROR: ${env} has no required reviewers to keep; add them, then re-run." >&2
     exit 1
   fi
   gh api -X PUT "repos/${repo}/environments/${env}" --input - <<<"$body" >/dev/null
-  sync_policies "$env" "$(desired_policies "$pattern")"
+  local pattern_list
+  read -r -a pattern_list <<<"$patterns"
+  sync_policies "$env" "$(desired_policies "${pattern_list[@]}")"
   echo "UPDATED: ${env}"
 }
 
@@ -385,9 +412,12 @@ if [[ "$apply" == true ]]; then
     apply_ruleset "$name" "$target" "$pattern" "$rules" "$app_id"
   done <<<"$RULESETS"
   apply_release_env
-  while read -r env pattern; do
-    apply_environment "$env" "$pattern"
+  while read -r env patterns; do
+    apply_environment "$env" production "$patterns"
   done <<<"$PROD_ENVIRONMENTS"
+  while read -r env patterns; do
+    apply_environment "$env" staging "$patterns"
+  done <<<"$STAGING_ENVIRONMENTS"
   echo "Re-checking ${repo}..."
 fi
 
@@ -395,9 +425,12 @@ while read -r name target pattern rules; do
   check_ruleset "$name" "$target" "$pattern" "$rules" "$app_id"
 done <<<"$RULESETS"
 check_release_env
-while read -r env pattern; do
-  check_environment "$env" "$pattern"
+while read -r env patterns; do
+  check_environment "$env" production "$patterns"
 done <<<"$PROD_ENVIRONMENTS"
+while read -r env patterns; do
+  check_environment "$env" staging "$patterns"
+done <<<"$STAGING_ENVIRONMENTS"
 
 if [[ "$drift_count" -gt 0 ]]; then
   echo "FAIL: ${drift_count} release protection setting(s) differ in ${repo}."
@@ -406,4 +439,4 @@ if [[ "$drift_count" -gt 0 ]]; then
   fi
   exit 1
 fi
-echo "OK: release tags and branches, the release app key and production environments are protected in ${repo}."
+echo "OK: release tags and branches, the release app key and production and staging environments are protected in ${repo}."

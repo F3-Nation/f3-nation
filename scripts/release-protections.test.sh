@@ -173,13 +173,20 @@ fi
 STUB
 chmod +x "$tmp_dir/gh"
 
+# Prints the environment names in the script's PROD_ENVIRONMENTS or
+# STAGING_ENVIRONMENTS list ($1).
+listed_environments() {
+  sed -n "/^$1='/,/'$/p" "$script" | sed "s/^$1='//; s/'$//" | awk '{print $1}'
+}
+
 environments() {
-  sed -n "/^PROD_ENVIRONMENTS='/,/'$/p" "$script" | sed "s/^PROD_ENVIRONMENTS='//; s/'$//" | awk '{print $1}'
+  listed_environments PROD_ENVIRONMENTS
+  listed_environments STAGING_ENVIRONMENTS
 }
 
 # Fresh state with every gap the script closes: no rulesets, no release
-# environment, and every production environment open to admins, any ref and
-# self-approval. The release key is only a release-please environment secret;
+# environment, and every production and staging environment open to admins,
+# any ref and self-approval. The release key is only a release-please environment secret;
 # cases that need it elsewhere add it.
 reset_state() {
   rm -rf "$tmp_dir/state"
@@ -220,6 +227,9 @@ assert_contains "check reports the missing branch ruleset" "DRIFT: no branch rul
 assert_contains "check reports admin bypass" "DRIFT: api-production: admins can bypass its protection rules" "$out"
 assert_contains "check reports no ref policy" "DRIFT: api-production: deployments are not limited to selected branches and tags" "$out"
 assert_contains "check reports self-review" "DRIFT: api-production: reviewers can approve their own deploys" "$out"
+assert_contains "check reports admin bypass on staging" "DRIFT: api-staging: admins can bypass its protection rules" "$out"
+assert_contains "check reports no ref policy on staging" "DRIFT: api-staging: deployments are not limited to selected branches and tags" "$out"
+assert_not_contains "check allows self-review on staging" "DRIFT: api-staging: reviewers can approve their own deploys" "$out"
 assert_contains "check reports the missing release environment" "DRIFT: release-please: environment does not exist" "$out"
 assert_eq "check makes no writes" "" "$(cat "$tmp_dir/state/writes.log")"
 
@@ -231,7 +241,7 @@ echo '{"total_count":2,"branch_policies":[{"id":1,"name":"*","type":"branch"},{"
 out="$(run --apply)"
 code=$?
 assert_eq "apply then re-check passes" "0" "$code"
-assert_contains "apply reports success" "OK: release tags and branches, the release app key and production environments are protected in acme/app." "$out"
+assert_contains "apply reports success" "OK: release tags and branches, the release app key and production and staging environments are protected in acme/app." "$out"
 assert_eq "apply creates the release environment closed to admins and other refs" \
   '{"can_admins_bypass":false,"deployment_branch_policy":{"custom_branch_policies":true,"protected_branches":false}}' \
   "$(jq -cS . "$tmp_dir/state/put-release-please.json")"
@@ -258,6 +268,13 @@ assert_eq "apply removes a policy outside the desired set and keeps the matching
   "branch:main tag:map@*" \
   "$(jq -r '[.branch_policies[] | "\(.type):\(.name)"] | sort | join(" ")' "$tmp_dir/state/policies/map-production.json")"
 assert_not_contains "apply doesn't re-add an existing policy" "POST policy map-production tag:map@*" "$(cat "$tmp_dir/state/writes.log")"
+put="$(jq -cS . "$tmp_dir/state/put-api-staging.json")"
+assert_eq "staging update keeps reviewers, closes admin bypass and allows self-review" \
+  '{"can_admins_bypass":false,"deployment_branch_policy":{"custom_branch_policies":true,"protected_branches":false},"prevent_self_review":false,"reviewers":[{"id":11,"type":"User"},{"id":12,"type":"Team"}],"wait_timer":0}' \
+  "$put"
+assert_eq "auth-staging deploys only from main and both auth release tags" \
+  "branch:main tag:auth3@* tag:auth@*" \
+  "$(jq -r '[.branch_policies[] | "\(.type):\(.name)"] | sort | join(" ")' "$tmp_dir/state/policies/auth-staging.json")"
 
 # 3. A second apply on a protected repo updates the rulesets in place.
 : >"$tmp_dir/state/writes.log"
@@ -312,6 +329,14 @@ code=$?
 assert_eq "check fails on an environment without reviewers" "1" "$code"
 assert_contains "check reports no required reviewers" "DRIFT: api-production: no required reviewers" "$out"
 cp "$tmp_dir/env.bak" "$tmp_dir/state/env/api-production.json"
+
+cp "$tmp_dir/state/env/map-staging.json" "$tmp_dir/env.bak"
+jq '.protection_rules = []' "$tmp_dir/env.bak" >"$tmp_dir/state/env/map-staging.json"
+out="$(run)"
+code=$?
+assert_eq "check fails on a staging environment without reviewers" "1" "$code"
+assert_contains "check reports a staging environment without reviewers" "DRIFT: map-staging: no required reviewers" "$out"
+cp "$tmp_dir/env.bak" "$tmp_dir/state/env/map-staging.json"
 
 cp "$tmp_dir/state/env/release-please.json" "$tmp_dir/env.bak"
 jq '.can_admins_bypass = true' "$tmp_dir/env.bak" >"$tmp_dir/state/env/release-please.json"
@@ -378,14 +403,13 @@ assert_eq "check fails on an org-level release key" "1" "$code"
 assert_contains "check names the org-level release key" "DRIFT: RELEASE_PLEASE_APP_PRIVATE_KEY is an organization secret" "$out"
 : >"$tmp_dir/state/org-secrets"
 
-echo '{"name":"me-staging"}' >"$tmp_dir/state/env/me-staging.json"
 echo "RELEASE_PLEASE_APP_PRIVATE_KEY" >"$tmp_dir/state/env-secrets/me-staging"
 out="$(run)"
 code=$?
 assert_eq "check fails on a release key in another environment" "1" "$code"
 assert_contains "check names the other environment holding the release key" \
   "DRIFT: RELEASE_PLEASE_APP_PRIVATE_KEY is a secret of the me-staging environment; keep it only in the release-please environment" "$out"
-rm "$tmp_dir/state/env/me-staging.json" "$tmp_dir/state/env-secrets/me-staging"
+rm "$tmp_dir/state/env-secrets/me-staging"
 
 printf 'RELEASE_PLEASE_APP_ID\n' >"$tmp_dir/state/env-secrets/release-please"
 out="$(run)"
@@ -426,6 +450,10 @@ assert_not_contains "check counts a reviewer team's members" "WARN: api-producti
 assert_contains "check warns about a reviewer team of one" "WARN: auth-production: only one person can approve" "$out"
 assert_contains "check counts a user who is also in the reviewer team once" "WARN: map-production: only one person can approve" "$out"
 assert_not_contains "check adds a team's members to the user reviewers" "WARN: admin-production: only one" "$out"
+jq '.protection_rules[0].reviewers = [{type: "Team", reviewer: {id: 13, slug: "one"}}]' "$tmp_dir/state/env/auth-staging.json" >"$tmp_dir/x.json"
+mv "$tmp_dir/x.json" "$tmp_dir/state/env/auth-staging.json"
+out="$(run)"
+assert_not_contains "check doesn't warn about one approver on staging, where self-review is allowed" "WARN: auth-staging" "$out"
 
 # A reviewer team whose members can't be read stops the check.
 reset_state
@@ -487,6 +515,7 @@ code=$?
 assert_eq "apply fails when the release environment can't be read" "1" "$code"
 assert_not_contains "apply doesn't PUT an unreadable release environment" "PUT environments/release-please" "$(cat "$tmp_dir/state/writes.log")"
 assert_not_contains "apply stops before the production environments" "-production" "$(cat "$tmp_dir/state/writes.log")"
+assert_not_contains "apply stops before the staging environments" "-staging" "$(cat "$tmp_dir/state/writes.log")"
 rm "$tmp_dir/state/fail-env"
 
 # 8. Argument handling.
@@ -497,13 +526,20 @@ out="$(run --bogus)"
 code=$?
 assert_eq "unknown argument is a usage error" "2" "$code"
 
-# 9. PROD_ENVIRONMENTS and the deploy workflows' prod_environment inputs match.
-listed="$(environments | LC_ALL=C sort -u)"
+# 9. PROD_ENVIRONMENTS and STAGING_ENVIRONMENTS match the deploy workflows'
+# prod_environment and staging_environment inputs.
+listed="$(listed_environments PROD_ENVIRONMENTS | LC_ALL=C sort -u)"
 used="$(grep -hE '^[[:space:]]+prod_environment:' "$repo_root"/.github/workflows/*.yml | awk '{print $2}' | LC_ALL=C sort -u)"
 missing="$(LC_ALL=C comm -13 <(echo "$listed") <(echo "$used"))"
 assert_eq "every workflow prod_environment is listed in PROD_ENVIRONMENTS" "" "$missing"
 extra="$(LC_ALL=C comm -23 <(echo "$listed") <(echo "$used"))"
 assert_eq "every PROD_ENVIRONMENTS entry is used by a deploy workflow" "" "$extra"
+listed="$(listed_environments STAGING_ENVIRONMENTS | LC_ALL=C sort -u)"
+used="$(grep -hE '^[[:space:]]+staging_environment:' "$repo_root"/.github/workflows/*.yml | awk '{print $2}' | LC_ALL=C sort -u)"
+missing="$(LC_ALL=C comm -13 <(echo "$listed") <(echo "$used"))"
+assert_eq "every workflow staging_environment is listed in STAGING_ENVIRONMENTS" "" "$missing"
+extra="$(LC_ALL=C comm -23 <(echo "$listed") <(echo "$used"))"
+assert_eq "every STAGING_ENVIRONMENTS entry is used by a deploy workflow" "" "$extra"
 
 if [[ "$failures" -gt 0 ]]; then
   echo "${failures} release-protections test(s) failed"
