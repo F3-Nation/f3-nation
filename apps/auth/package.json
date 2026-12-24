@@ -13,7 +13,6 @@
     "test": "pnpm with-env vitest --run --coverage",
     "typecheck": "tsc --noEmit",
     "add-client": "tsx scripts/add-client.ts",
-    "migrate-oauth-clients-to-better-auth": "tsx scripts/migrate-oauth-clients-to-better-auth.ts",
     "with-env": "dotenv run -q --"
   },
   "dependencies": {

@@ -5,9 +5,8 @@ have no public address you can reach directly. You reach them from your own
 machine through the Cloud SQL Auth Proxy (`cloud-sql-proxy`): it listens on a
 local port and forwards to Cloud SQL over an encrypted, IAM-authenticated
 connection. Anything that talks to the database from your machine, such as
-`pnpm db:migrate:staging` ([db-migrations.md](db-migrations.md)), psql, or
-`apps/auth/scripts/migrate-oauth-clients-to-better-auth.ts`, connects to that
-local port.
+`pnpm db:migrate:staging` ([db-migrations.md](db-migrations.md)) or psql,
+connects to that local port.
 
 | Database | Instance connection name            | Local port |
 | -------- | ----------------------------------- | ---------- |

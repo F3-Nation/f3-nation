@@ -124,14 +124,6 @@ const EMPTY_TABLES = [
   "auth.oauth_access_tokens",
   "auth.oauth_refresh_tokens",
   "auth.email_mfa_codes",
-  "auth.better_auth_oauth_access_token",
-  "auth.better_auth_oauth_refresh_token",
-  "auth.better_auth_oauth_consent",
-  "auth.better_auth_oauth_client_assertion",
-  "auth.better_auth_session",
-  "auth.better_auth_account",
-  "auth.better_auth_verification",
-  "auth.better_auth_jwks",
   "auth.provider_oauth_access_token",
   "auth.provider_oauth_refresh_token",
   "auth.provider_oauth_consent",
@@ -714,29 +706,15 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
     publicParentEventId,
   );
 
-  // Better Auth shadow row, 1:1 with the users row above. f3_user_id is a
-  // GENERATED ALWAYS column ((id)::integer) with an FK to users.id and a
-  // CHECK that id is a canonical positive integer, so it cannot be inserted
-  // and an "orphan" shadow row is not constructible -- every row here is
-  // reachable by migration 0025's email-sync trigger. That is exactly what
-  // makes this fixture worth planting: it proves the trigger and the
-  // obfuscator agree, and that name/image (which no trigger touches) are
-  // cleared by the script itself.
-  await sql`
-    INSERT INTO auth.better_auth_user (id, name, email, email_verified, image,
-      created_at, updated_at)
-    VALUES (${String(user.id)}, 'Jane Doe', 'jane@example.com', true,
-      'https://example.com/jane-shadow.jpg', now(), now())`;
-
-  // A Better Auth OAuth client. Without this the contacts/metadata/secret
+  // An OpenID Connect provider OAuth client. Without this the contacts/metadata/secret
   // jobs run against 0 rows every time -- and `contacts` is a text[], the
   // only array column this script scrubs, so it is the least-like-anything-
   // else code path in the file.
   await sql`
-    INSERT INTO auth.better_auth_oauth_client (id, client_id, client_secret,
+    INSERT INTO auth.provider_oauth_client (client_id, client_secret,
       name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri,
       contacts, metadata)
-    VALUES ('synthetic-client', 'synthetic-client-id', 'super-secret-value',
+    VALUES ('synthetic-client', 'super-secret-value',
       'Synthetic Client',
       ARRAY['https://example.com/cb', 'https://map.f3nation.com/api/auth/callback',
         'https://pax-vault.f3nation.com/cb', 'http://localhost:3000/cb'],
@@ -2568,35 +2546,6 @@ async function main(): Promise<void> {
       phoneOnly?.description ?? "missing",
     );
 
-    const [shadow] = await sql<
-      { id: string; name: string; email: string; image: string | null }[]
-    >`
-      SELECT id, name, email, image FROM auth.better_auth_user
-      WHERE id = ${String(userId)} LIMIT 1`;
-    const shadowOk =
-      !!shadow &&
-      isSinkAddress(shadow.email) &&
-      !shadow.name.includes("Jane Doe") &&
-      shadow.image === null;
-    check(
-      "better_auth_user shadow row obfuscated (name/image by the script)",
-      shadowOk,
-      shadow ? `${shadow.email} / ${shadow.name} / ${shadow.image}` : "missing",
-    );
-
-    // The trigger and the obfuscator must agree, or a staging sign-in lands on
-    // a shadow row whose email no longer matches users.email and the user is
-    // locked out -- the exact failure migration 0025 exists to prevent.
-    const [triggerMatch] = await sql<{ matched: boolean }[]>`
-      SELECT (u.email = b.email) AS matched
-      FROM users u JOIN auth.better_auth_user b ON b.f3_user_id = u.id
-      WHERE u.id = ${userId} LIMIT 1`;
-    check(
-      "users.email and its better_auth_user shadow still agree",
-      triggerMatch?.matched === true,
-      String(triggerMatch?.matched),
-    );
-
     const [client] = await sql<
       {
         contacts: string[] | null;
@@ -2605,7 +2554,7 @@ async function main(): Promise<void> {
       }[]
     >`
       SELECT contacts, metadata::text AS metadata, client_secret
-      FROM auth.better_auth_oauth_client WHERE id = 'synthetic-client' LIMIT 1`;
+      FROM auth.provider_oauth_client WHERE client_id = 'synthetic-client' LIMIT 1`;
     const clientOk =
       !!client &&
       (client.contacts ?? []).length === 2 &&
@@ -2615,7 +2564,7 @@ async function main(): Promise<void> {
       client.metadata.includes(SINK_PREFIX) &&
       secretRevoked(client.client_secret);
     check(
-      "better_auth_oauth_client contacts[]/metadata scrubbed, secret invalidated",
+      "provider_oauth_client contacts[]/metadata scrubbed, secret invalidated",
       clientOk,
       client
         ? `${(client.contacts ?? []).join(",")} | ${client.metadata} | secret ${secretRevoked(client.client_secret) ? "invalidated" : "INTACT"}`
@@ -2632,7 +2581,7 @@ async function main(): Promise<void> {
       }[]
     >`
       SELECT redirect_uris, post_logout_redirect_uris, backchannel_logout_uri
-      FROM auth.better_auth_oauth_client WHERE id = 'synthetic-client'`;
+      FROM auth.provider_oauth_client WHERE client_id = 'synthetic-client'`;
     const [legacy] = await sql<
       { redirect_uris: string; allowed_origin: string }[]
     >`
@@ -2740,12 +2689,12 @@ async function main(): Promise<void> {
     );
 
     // The sweep must also read array columns: put one real-looking address
-    // back into the Better Auth client's contacts[] and expect a FAIL that
+    // back into the provider client's contacts[] and expect a FAIL that
     // names that column (location only), then undo it.
     const [contactsBefore] = await sql<{ contacts: string[] | null }[]>`
-      SELECT contacts FROM auth.better_auth_oauth_client LIMIT 1`;
+      SELECT contacts FROM auth.provider_oauth_client LIMIT 1`;
     await sql`
-      UPDATE auth.better_auth_oauth_client
+      UPDATE auth.provider_oauth_client
       SET contacts = array_append(contacts, 'array.leak@example.com')`;
     const arraySuite = spawnSync(
       "pnpm",
@@ -2760,15 +2709,15 @@ async function main(): Promise<void> {
     );
     const arrayOut = arraySuite.stdout.toString();
     await sql`
-      UPDATE auth.better_auth_oauth_client
+      UPDATE auth.provider_oauth_client
       SET contacts = ${contactsBefore?.contacts ?? null}`;
     check(
       "verify-target catches an email left in an array column",
       arraySuite.status !== 0 &&
-        arrayOut.includes("auth.better_auth_oauth_client.contacts") &&
+        arrayOut.includes("auth.provider_oauth_client.contacts") &&
         !arrayOut.includes("array.leak@example.com"),
       arraySuite.status !== 0
-        ? "FAIL names auth.better_auth_oauth_client.contacts, value withheld"
+        ? "FAIL names auth.provider_oauth_client.contacts, value withheld"
         : "verify-target passed with a real address in contacts[]",
     );
 
@@ -2958,7 +2907,7 @@ async function main(): Promise<void> {
     }
 
     // --- 5a. Unclassified-table gate ------------------------------------------
-    // The gate has fired for real (Better Auth schema drift), but only its
+    // The gate has fired for real (auth schema drift), but only its
     // pass path ran here. Add an unclassified table, plant a real-looking
     // email the obfuscator would rewrite, re-run, and require a non-zero exit
     // with the users table byte-for-byte unchanged (nothing written).
@@ -3389,11 +3338,6 @@ async function main(): Promise<void> {
         RETURNING id`;
       if (!user) throw new Error(`Failed to plant ${fixture.label} user`);
       await sql`INSERT INTO user_strava_credentials (user_id, athlete_id, access_token, refresh_token, expires_at) VALUES (${user.id}, ${user.id}, 'synthetic-access', 'synthetic-refresh', 2000000000)`;
-      await sql`
-        INSERT INTO auth.better_auth_user (id, name, email, email_verified, image,
-          created_at, updated_at)
-        VALUES (${String(user.id)}, 'Preservation Fixture', ${fixture.email.toLowerCase()},
-          true, 'https://example.com/shadow-avatar.png', now(), now())`;
       const [request] = await sql<{ id: string }[]>`
         INSERT INTO update_requests (region_id, event_name, request_type, submitted_by,
           reviewed_by, event_contact_email, location_contact_email)
@@ -3457,10 +3401,10 @@ async function main(): Promise<void> {
         ('plural-prod', 'Plural (prod)', 'plural-prod-hash', '[]', '',
           'openid', true)`;
     await sql`
-      INSERT INTO auth.better_auth_oauth_client (id, client_id, client_secret,
+      INSERT INTO auth.provider_oauth_client (client_id, client_secret,
         redirect_uris)
-      VALUES ('ba-row-1', 'ba-local', 'ba-local-secret', ARRAY['http://localhost:3002/cb']),
-             ('ba-row-2', 'ba-prod', 'ba-prod-secret', ARRAY['https://example.com/cb'])`;
+      VALUES ('provider-local', 'provider-local-secret', ARRAY['http://localhost:3002/cb']),
+             ('provider-prod', 'provider-prod-secret', ARRAY['https://example.com/cb'])`;
     const preserveRun = spawnSync(
       "pnpm",
       [
@@ -3530,35 +3474,6 @@ async function main(): Promise<void> {
         preserveRun.status === 0 && profileOk,
         `exit ${preserveRun.status}; phone faked: ${user?.phone_faked === true}, sensitive fields cleared: ${user?.sensitive_cleared === true}, metadata scrubbed: ${user?.meta_owner === expectedEmail && !!user.meta_contact && isSinkAddress(user.meta_contact)}`,
       );
-      const [shadow] = await sql<
-        {
-          id: string;
-          f3_user_id: number;
-          email: string;
-          name: string;
-          image: string | null;
-        }[]
-      >`
-        SELECT id, f3_user_id, email, name, image
-        FROM auth.better_auth_user WHERE id = ${String(fixture.id)}`;
-      const shadowIdentityOk =
-        !!shadow &&
-        shadow.id === String(fixture.id) &&
-        shadow.f3_user_id === fixture.id &&
-        shadow.email ===
-          (fixture.preserve ? fixture.email.toLowerCase() : expectedEmail);
-      check(
-        `--preserve-local-seed ${fixture.label} login identity`,
-        preserveRun.status === 0 && shadowIdentityOk,
-        `exit ${preserveRun.status}; row ${shadow ? "present" : "missing"}, expected identity ${shadowIdentityOk ? "matched" : "NOT matched"}`,
-      );
-      const shadowProfileOk =
-        !!shadow && shadow.name === `F3 ${fixture.id}` && shadow.image === null;
-      check(
-        `--preserve-local-seed ${fixture.label} login profile scrubbed`,
-        preserveRun.status === 0 && shadowProfileOk,
-        `exit ${preserveRun.status}; row ${shadow ? "present" : "missing"}, expected profile ${shadowProfileOk ? "matched" : "NOT matched"}`,
-      );
       const [request] = await sql<
         {
           submitted_by: string;
@@ -3614,8 +3529,8 @@ async function main(): Promise<void> {
         await sql<{ k: string; s: string | null }[]>`
           SELECT 'legacy:' || id AS k, client_secret AS s FROM auth.oauth_client
           UNION ALL SELECT 'plural:' || id, client_secret_hash FROM auth.oauth_clients
-          UNION ALL SELECT 'ba:' || client_id, client_secret FROM auth.better_auth_oauth_client
-            WHERE client_id IN ('ba-local', 'ba-prod')`
+          UNION ALL SELECT 'provider:' || client_id, client_secret FROM auth.provider_oauth_client
+            WHERE client_id IN ('provider-local', 'provider-prod')`
       ).map((r) => [r.k, r.s]),
     );
     check(
@@ -3623,11 +3538,11 @@ async function main(): Promise<void> {
       preserveRun.status === 0 &&
         secrets.get("legacy:legacy-local") === "legacy-local-secret" &&
         secretRevoked(secrets.get("legacy:legacy-prod") ?? null) &&
-        secrets.get("ba:ba-local") === "ba-local-secret" &&
-        secretRevoked(secrets.get("ba:ba-prod") ?? null) &&
+        secrets.get("provider:provider-local") === "provider-local-secret" &&
+        secretRevoked(secrets.get("provider:provider-prod") ?? null) &&
         secrets.get("plural:plural-local") === "plural-local-hash" &&
         secretRevoked(secrets.get("plural:plural-prod") ?? null),
-      `exit ${preserveRun.status}; local kept: legacy ${secrets.get("legacy:legacy-local") === "legacy-local-secret"}, plural ${secrets.get("plural:plural-local") === "plural-local-hash"}, better-auth ${secrets.get("ba:ba-local") === "ba-local-secret"}; others revoked: legacy ${secretRevoked(secrets.get("legacy:legacy-prod") ?? null)}, plural ${secretRevoked(secrets.get("plural:plural-prod") ?? null)}, better-auth ${secretRevoked(secrets.get("ba:ba-prod") ?? null)}`,
+      `exit ${preserveRun.status}; local kept: legacy ${secrets.get("legacy:legacy-local") === "legacy-local-secret"}, plural ${secrets.get("plural:plural-local") === "plural-local-hash"}, provider ${secrets.get("provider:provider-local") === "provider-local-secret"}; others revoked: legacy ${secretRevoked(secrets.get("legacy:legacy-prod") ?? null)}, plural ${secretRevoked(secrets.get("plural:plural-prod") ?? null)}, provider ${secretRevoked(secrets.get("provider:provider-prod") ?? null)}`,
     );
 
     // --- 6. Verdict -----------------------------------------------------------
