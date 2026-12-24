@@ -279,3 +279,7 @@ shared "anonymous" bucket) — a per-instance limit, not a global cap.
     visitor's page (AC-19); captured once per page load. Google's own scripts
     keep throwing after the map is removed, and PostHog's exception autocapture
     records those as separate, untagged `$exception` events.
+  - `map.places_lookup.failed` — a Places lookup for the search box couldn't
+    reach Google or got an error back. `map.places_lookup.timed_out` is the
+    same for a lookup unanswered after 10 seconds (AC-27). Each page sends at
+    most one per cause per minute, and none while it is hidden or offline.

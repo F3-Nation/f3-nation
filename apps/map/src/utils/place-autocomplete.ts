@@ -1,7 +1,10 @@
+import posthog from "posthog-js";
+
 import type { PlaceResult } from "@acme/shared/app/types";
 import { MAX_PLACES_AUTOCOMPLETE_RADIUS } from "@acme/shared/app/constants";
 import { zoomToRadius } from "@acme/shared/app/functions";
 
+import { env } from "~/env";
 import { getGoogleApiKey } from "./runtime-config";
 
 // Cache for autocomplete results (key: input+center+zoom, value: results)
@@ -44,6 +47,38 @@ function checkRateLimit(): boolean {
   return true;
 }
 
+// One report per cause per minute is enough to see an outage, and keeps a
+// visitor who types through one from flooding error tracking.
+const REPORT_INTERVAL_MS = 60_000;
+const lastReported = new Map<string, number>();
+
+/**
+ * Sends a failed lookup to PostHog, since the visitor only sees a search with
+ * no places. Timeouts get their own event, so slow answers can be told apart
+ * from errors. Failures while the page is hidden or the browser is offline are
+ * skipped, because they say nothing about Google.
+ */
+function reportLookupFailure(error: unknown, timedOut: boolean) {
+  if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
+  if (document.visibilityState === "hidden" || !navigator.onLine) return;
+
+  const cause = String(error);
+  const now = Date.now();
+  if (now - (lastReported.get(cause) ?? -Infinity) < REPORT_INTERVAL_MS) return;
+  lastReported.set(cause, now);
+
+  try {
+    posthog.captureException(error, {
+      event: timedOut
+        ? "map.places_lookup.timed_out"
+        : "map.places_lookup.failed",
+    });
+  } catch {
+    // An ad blocker can make captureException throw. Losing the report is
+    // better than leaving the search without an answer.
+  }
+}
+
 async function placesAutocomplete({
   input,
   center,
@@ -84,6 +119,7 @@ async function placesAutocomplete({
           },
         };
 
+  const timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
   try {
     const response = await fetch(
       `https://places.googleapis.com/v1/places:autocomplete`,
@@ -94,7 +130,7 @@ async function placesAutocomplete({
           "X-Goog-Api-Key": googleApiKey,
         },
         body: JSON.stringify({ input, locationBias }),
-        signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+        signal: timeout,
       },
     );
 
@@ -124,7 +160,8 @@ async function placesAutocomplete({
 
     return results;
   } catch (error) {
-    console.error("Error fetching places autocomplete:", error);
+    // The signal, not the error's name: Safari throws AbortError on a timeout.
+    reportLookupFailure(error, timeout.aborted);
     // Return cached result on error if available
     return cached?.results ?? [];
   }
