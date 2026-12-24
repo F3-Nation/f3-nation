@@ -16,7 +16,7 @@ export default mergeConfig(
           statements: 69.05,
           branches: 65.27,
           functions: 62.47,
-          lines: 68.86,
+          lines: 68.87,
         },
       },
       // Playwright end-to-end specs; Vitest can't run them.
