@@ -110,6 +110,15 @@ const EMPTY_TABLES = [
   "auth.better_auth_account",
   "auth.better_auth_verification",
   "auth.better_auth_jwks",
+  "auth.provider_oauth_access_token",
+  "auth.provider_oauth_refresh_token",
+  "auth.provider_oauth_consent",
+  "auth.provider_oauth_client_assertion",
+  "auth.provider_session",
+  "auth.provider_account",
+  "auth.provider_verification",
+  "auth.provider_jwks",
+  "auth.provider_rate_limit",
 ];
 
 type Sql = postgres.Sql;
@@ -496,12 +505,16 @@ async function main(): Promise<void> {
       singularSecretsLive = singularSecrets?.n ?? 0;
     }
     let betterAuthSecretsLive = 0;
-    if (await tableExists(sql, "auth.better_auth_oauth_client")) {
+    for (const table of [
+      "auth.better_auth_oauth_client",
+      "auth.provider_oauth_client",
+    ]) {
+      if (!(await tableExists(sql, table))) continue;
       checkedAny = true;
       const [betterAuthSecrets] = await sql<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM auth.better_auth_oauth_client
+        SELECT count(*)::int AS n FROM ${sql(table)}
         WHERE client_secret IS NOT NULL AND client_secret NOT LIKE 'revoked:%'`;
-      betterAuthSecretsLive = betterAuthSecrets?.n ?? 0;
+      betterAuthSecretsLive += betterAuthSecrets?.n ?? 0;
     }
     check(
       "oauth client secrets invalidated",
@@ -516,11 +529,15 @@ async function main(): Promise<void> {
     // No kept OAuth client may still send a code, logout, or CORS grant to a
     // production F3 host (anything under f3nation.com not prefixed staging.).
     const clientTargets: string[] = [];
-    if (await tableExists(sql, "auth.better_auth_oauth_client")) {
+    for (const table of [
+      "auth.better_auth_oauth_client",
+      "auth.provider_oauth_client",
+    ]) {
+      if (!(await tableExists(sql, table))) continue;
       const rows = await sql<{ u: string | null }[]>`
         SELECT unnest(redirect_uris || coalesce(post_logout_redirect_uris, '{}')
           || ARRAY[backchannel_logout_uri]) AS u
-        FROM auth.better_auth_oauth_client`;
+        FROM ${sql(table)}`;
       for (const r of rows) if (r.u) clientTargets.push(r.u);
     }
     for (const table of ["auth.oauth_clients", "auth.oauth_client"]) {

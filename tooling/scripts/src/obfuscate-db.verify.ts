@@ -132,6 +132,15 @@ const EMPTY_TABLES = [
   "auth.better_auth_account",
   "auth.better_auth_verification",
   "auth.better_auth_jwks",
+  "auth.provider_oauth_access_token",
+  "auth.provider_oauth_refresh_token",
+  "auth.provider_oauth_consent",
+  "auth.provider_oauth_client_assertion",
+  "auth.provider_session",
+  "auth.provider_account",
+  "auth.provider_verification",
+  "auth.provider_jwks",
+  "auth.provider_rate_limit",
 ];
 
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;

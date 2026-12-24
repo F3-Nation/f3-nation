@@ -790,6 +790,20 @@ const TOUCHED_TABLES = new Set([
   "auth.better_auth_oauth_consent",
   "auth.better_auth_oauth_access_token",
   "auth.better_auth_oauth_refresh_token",
+  // The OpenID Connect provider (ADR 0009), classified below with the
+  // matching better_auth_* tables.
+  "auth.provider_session",
+  "auth.provider_account",
+  "auth.provider_verification",
+  "auth.provider_jwks",
+  "auth.provider_rate_limit",
+  "auth.provider_oauth_client",
+  "auth.provider_oauth_resource",
+  "auth.provider_oauth_client_resource",
+  "auth.provider_oauth_refresh_token",
+  "auth.provider_oauth_access_token",
+  "auth.provider_oauth_consent",
+  "auth.provider_oauth_client_assertion",
   "auth.email_mfa_codes",
   "auth.email_mfa_code",
   "auth.oauth_clients",
@@ -914,6 +928,20 @@ async function obfuscate(sql: Sql): Promise<void> {
     "auth.better_auth_account",
     "auth.better_auth_verification",
     "auth.better_auth_jwks",
+  ]);
+
+  // The OpenID Connect provider's tables, the same way for the same reasons,
+  // plus its rate-limit counters (keyed by IP address and path).
+  await truncateTables(sql, [
+    "auth.provider_oauth_access_token",
+    "auth.provider_oauth_refresh_token",
+    "auth.provider_oauth_consent",
+    "auth.provider_oauth_client_assertion",
+    "auth.provider_session",
+    "auth.provider_account",
+    "auth.provider_verification",
+    "auth.provider_jwks",
+    "auth.provider_rate_limit",
   ]);
 
   // ---- api_keys: delete (cascades roles_x_api_keys_x_org) -------------------
@@ -1589,7 +1617,7 @@ async function obfuscate(sql: Sql): Promise<void> {
     },
   });
 
-  // ---- auth.better_auth_oauth_client -----------------------------------------
+  // ---- auth.better_auth_oauth_client / auth.provider_oauth_client -------------
   // Registered OAuth clients are kept (staging needs its client registrations
   // to exist), with the secret invalidated the same way auth.oauth_clients is.
   // `contacts` is RFC 7591's administrative-contact array — real email
@@ -1597,109 +1625,118 @@ async function obfuscate(sql: Sql): Promise<void> {
   // scrubbing. `jwks`/`jwks_uri` hold the CLIENT's public key set, which is
   // public by definition and left alone. Redirect and logout URIs are
   // repointed at staging (see toStagingUri).
-  await transformTable(sql, {
-    table: "auth.better_auth_oauth_client",
-    pk: "id",
-    columns: [
-      "contacts",
-      "metadata",
-      "redirect_uris",
-      "post_logout_redirect_uris",
-      "backchannel_logout_uri",
-    ],
-    actions: {
-      contacts: "scrub emails (text[])",
-      metadata: "scrub emails (json)",
-      redirect_uris: "prod -> staging hosts (text[])",
-      post_logout_redirect_uris: "prod -> staging hosts (text[])",
-      backchannel_logout_uri: "prod -> staging host",
-    },
-    transform(row) {
-      const changes: Row = {};
-      for (const col of ["redirect_uris", "post_logout_redirect_uris"]) {
-        const uris = row[col] as string[] | null;
-        if (!Array.isArray(uris)) continue;
-        const mapped = toStagingUris(uris);
-        if (!sameStrings(mapped, uris)) changes[col] = mapped;
-      }
-      const backchannel = row.backchannel_logout_uri as string | null;
-      if (backchannel !== null) {
-        const mapped = toStagingUri(backchannel);
-        if (mapped !== backchannel) changes.backchannel_logout_uri = mapped;
-      }
-      const contacts = row.contacts as string[] | null;
-      if (Array.isArray(contacts) && contacts.length > 0) {
-        const scrubbed = contacts.map((c) =>
-          typeof c === "string" ? scrubText(c) : c,
-        );
-        if (scrubbed.some((c, i) => c !== contacts[i])) {
-          changes.contacts = scrubbed;
+  for (const table of [
+    "auth.better_auth_oauth_client",
+    "auth.provider_oauth_client",
+  ]) {
+    await transformTable(sql, {
+      table: table,
+      pk: "id",
+      columns: [
+        "contacts",
+        "metadata",
+        "redirect_uris",
+        "post_logout_redirect_uris",
+        "backchannel_logout_uri",
+      ],
+      actions: {
+        contacts: "scrub emails (text[])",
+        metadata: "scrub emails (json)",
+        redirect_uris: "prod -> staging hosts (text[])",
+        post_logout_redirect_uris: "prod -> staging hosts (text[])",
+        backchannel_logout_uri: "prod -> staging host",
+      },
+      transform(row) {
+        const changes: Row = {};
+        for (const col of ["redirect_uris", "post_logout_redirect_uris"]) {
+          const uris = row[col] as string[] | null;
+          if (!Array.isArray(uris)) continue;
+          const mapped = toStagingUris(uris);
+          if (!sameStrings(mapped, uris)) changes[col] = mapped;
         }
-      }
-      if (row.metadata !== null) {
-        const scrubbed = scrubJson(row.metadata);
-        if (scrubbed !== row.metadata) {
-          changes.metadata = JSON.stringify(scrubbed);
+        const backchannel = row.backchannel_logout_uri as string | null;
+        if (backchannel !== null) {
+          const mapped = toStagingUri(backchannel);
+          if (mapped !== backchannel) changes.backchannel_logout_uri = mapped;
         }
-      }
-      return changes;
-    },
-  });
+        const contacts = row.contacts as string[] | null;
+        if (Array.isArray(contacts) && contacts.length > 0) {
+          const scrubbed = contacts.map((c) =>
+            typeof c === "string" ? scrubText(c) : c,
+          );
+          if (scrubbed.some((c, i) => c !== contacts[i])) {
+            changes.contacts = scrubbed;
+          }
+        }
+        if (row.metadata !== null) {
+          const scrubbed = scrubJson(row.metadata);
+          if (scrubbed !== row.metadata) {
+            changes.metadata = JSON.stringify(scrubbed);
+          }
+        }
+        return changes;
+      },
+    });
 
-  // A Better Auth client's OAuth identifier is client_id (id is a row key),
-  // so that's where a *-local dev client is recognised.
-  await runSetBased(sql, {
-    table: "auth.better_auth_oauth_client",
-    column: "client_secret",
-    action: PRESERVE_LOCAL_SEED ? "invalidate (except *-local)" : "invalidate",
-    countWhere: PRESERVE_LOCAL_SEED
-      ? sql`client_secret IS NOT NULL AND client_id NOT LIKE '%-local'`
-      : sql`client_secret IS NOT NULL`,
-    update: PRESERVE_LOCAL_SEED
-      ? sql`UPDATE auth.better_auth_oauth_client
-          SET client_secret = 'revoked:' || encode(sha256((gen_random_uuid()::text || gen_random_uuid()::text)::bytea), 'hex')
-          WHERE client_secret IS NOT NULL AND client_id NOT LIKE '%-local'`
-      : sql`UPDATE auth.better_auth_oauth_client
-          SET client_secret = 'revoked:' || encode(sha256((gen_random_uuid()::text || gen_random_uuid()::text)::bytea), 'hex')
-          WHERE client_secret IS NOT NULL`,
-  });
+    // A Better Auth client's OAuth identifier is client_id (id is a row key),
+    // so that's where a *-local dev client is recognised.
+    await runSetBased(sql, {
+      table: table,
+      column: "client_secret",
+      action: PRESERVE_LOCAL_SEED
+        ? "invalidate (except *-local)"
+        : "invalidate",
+      countWhere: PRESERVE_LOCAL_SEED
+        ? sql`client_secret IS NOT NULL AND client_id NOT LIKE '%-local'`
+        : sql`client_secret IS NOT NULL`,
+      update: PRESERVE_LOCAL_SEED
+        ? sql`UPDATE ${sql(table)}
+            SET client_secret = 'revoked:' || encode(sha256((gen_random_uuid()::text || gen_random_uuid()::text)::bytea), 'hex')
+            WHERE client_secret IS NOT NULL AND client_id NOT LIKE '%-local'`
+        : sql`UPDATE ${sql(table)}
+            SET client_secret = 'revoked:' || encode(sha256((gen_random_uuid()::text || gen_random_uuid()::text)::bytea), 'hex')
+            WHERE client_secret IS NOT NULL`,
+    });
+  }
 
   // ---- auth.better_auth_oauth_resource / _client_resource --------------------
   // Resource-server and client-resource registrations: configuration, not
   // personal data, but both carry free-form jsonb that operators can put
   // anything into, so the json columns get the same scrub as every other meta.
-  await transformTable(sql, {
-    table: "auth.better_auth_oauth_resource",
-    pk: "id",
-    columns: ["custom_claims", "metadata"],
-    actions: {
-      custom_claims: "scrub emails (json)",
-      metadata: "scrub emails (json)",
-    },
-    transform(row) {
-      const changes: Row = {};
-      for (const col of ["custom_claims", "metadata"]) {
-        if (row[col] === null) continue;
-        const scrubbed = scrubJson(row[col]);
-        if (scrubbed !== row[col]) changes[col] = JSON.stringify(scrubbed);
-      }
-      return changes;
-    },
-  });
+  for (const prefix of ["better_auth_", "provider_"]) {
+    await transformTable(sql, {
+      table: `auth.${prefix}oauth_resource`,
+      pk: "id",
+      columns: ["custom_claims", "metadata"],
+      actions: {
+        custom_claims: "scrub emails (json)",
+        metadata: "scrub emails (json)",
+      },
+      transform(row) {
+        const changes: Row = {};
+        for (const col of ["custom_claims", "metadata"]) {
+          if (row[col] === null) continue;
+          const scrubbed = scrubJson(row[col]);
+          if (scrubbed !== row[col]) changes[col] = JSON.stringify(scrubbed);
+        }
+        return changes;
+      },
+    });
 
-  await transformTable(sql, {
-    table: "auth.better_auth_oauth_client_resource",
-    pk: "id",
-    columns: ["metadata"],
-    actions: { metadata: "scrub emails (json)" },
-    transform(row) {
-      if (row.metadata === null) return null;
-      const scrubbed = scrubJson(row.metadata);
-      return scrubbed === row.metadata
-        ? null
-        : { metadata: JSON.stringify(scrubbed) };
-    },
-  });
+    await transformTable(sql, {
+      table: `auth.${prefix}oauth_client_resource`,
+      pk: "id",
+      columns: ["metadata"],
+      actions: { metadata: "scrub emails (json)" },
+      transform(row) {
+        if (row.metadata === null) return null;
+        const scrubbed = scrubJson(row.metadata);
+        return scrubbed === row.metadata
+          ? null
+          : { metadata: JSON.stringify(scrubbed) };
+      },
+    });
+  }
 
   // ---- auth.user.id: this legacy table keys users by EMAIL ADDRESS ----------
   // The primary key itself is PII (real-data finding, 2026-07-10). Rewrite ids

@@ -28,6 +28,18 @@ import {
   permissions,
   positions,
   positionsXOrgsXUsers,
+  providerAccount,
+  providerJwks,
+  providerOauthAccessToken,
+  providerOauthClient,
+  providerOauthClientAssertion,
+  providerOauthClientResource,
+  providerOauthConsent,
+  providerOauthRefreshToken,
+  providerOauthResource,
+  providerRateLimit,
+  providerSession,
+  providerVerification,
   roles,
   rolesXApiKeysXOrg,
   rolesXPermissions,
@@ -82,6 +94,27 @@ export const authSchema = {
   oauthAuthorizationCodes,
   oauthClients,
   oauthRefreshTokens,
+};
+
+/**
+ * The OpenID Connect provider's tables, keyed by Better Auth's model names, for
+ * `drizzleAdapter(db, { provider: "pg", schema: betterAuthSchema })` in
+ * apps/auth. `users` is Better Auth's user table (`user.modelName = "users"`).
+ */
+export const betterAuthSchema = {
+  users,
+  session: providerSession,
+  account: providerAccount,
+  verification: providerVerification,
+  jwks: providerJwks,
+  rateLimit: providerRateLimit,
+  oauthClient: providerOauthClient,
+  oauthResource: providerOauthResource,
+  oauthClientResource: providerOauthClientResource,
+  oauthRefreshToken: providerOauthRefreshToken,
+  oauthAccessToken: providerOauthAccessToken,
+  oauthConsent: providerOauthConsent,
+  oauthClientAssertion: providerOauthClientAssertion,
 };
 
 export * from "drizzle-orm";

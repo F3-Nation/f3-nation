@@ -1,4 +1,3 @@
-import { getTableColumns } from "drizzle-orm";
 import { lockHomeRegion } from "../lib/lock-home-region";
 import { rejectStravaMetadata } from "../lib/user-metadata";
 import chunk from "lodash/chunk";
@@ -28,6 +27,7 @@ import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { logDebug, logError, logInfo, logWarn } from "../logger";
 import {
+  apiUserColumns,
   buildSingleUserQuery,
   buildUserListQuery,
   checkUserPiiAccess,
@@ -42,7 +42,9 @@ import {
   userDetailOutputSchema,
   userListInputSchema,
   userListUserOutputSchema,
+  withTimestampWrites,
 } from "../lib/user";
+import type { ApiUserRow } from "../lib/user";
 import { adminProcedure, editorProcedure } from "../shared";
 
 const PII_FIELDS = new Set([
@@ -396,7 +398,7 @@ export const userRouter = {
       const [existingUser] = input.id
         ? await ctx.db
             .select({
-              ...getTableColumns(schema.users),
+              ...apiUserColumns(),
               // Request-local row version detects intervening updates, even A → B → A.
               rowVersion: sql<string>`${schema.users}.xmin::text`,
             })
@@ -677,19 +679,19 @@ export const userRouter = {
 
       logDebug("api.user.update_set", { updateFields: Object.keys(updateSet) });
 
-      let user: typeof schema.users.$inferSelect;
+      let user: ApiUserRow;
       try {
         user = await ctx.db.transaction(async (tx) => {
           const transactionDb = tx as unknown as AppDb;
           if (homeRegionChanged)
             await lockHomeRegion(transactionDb, newHomeRegionId);
-          let user: typeof schema.users.$inferSelect;
+          let user: ApiUserRow;
 
           if (input.id && !canEditProfile) {
             // Cannot edit profile data but can still manage roles.
             // Just fetch the existing user without modifying profile fields.
             const [existing] = await transactionDb
-              .select()
+              .select(apiUserColumns())
               .from(schema.users)
               .where(eq(schema.users.id, input.id));
             if (!existing) {
@@ -704,7 +706,7 @@ export const userRouter = {
                 sourceAdminCorrection && existingUser?.homeRegionId != null
                   ? await transactionDb
                       .update(schema.users)
-                      .set(saveSet)
+                      .set(withTimestampWrites(saveSet))
                       .where(
                         and(
                           eq(schema.users.id, existingUser.id),
@@ -715,15 +717,20 @@ export const userRouter = {
                           sql`${schema.users}.xmin::text = ${existingUser.rowVersion}`,
                         ),
                       )
-                      .returning()
+                      .returning(apiUserColumns())
                   : await transactionDb
                       .insert(schema.users)
-                      .values({ ...rest, email: normalizedEmail ?? "" })
+                      .values(
+                        withTimestampWrites({
+                          ...rest,
+                          email: normalizedEmail ?? "",
+                        }),
+                      )
                       .onConflictDoUpdate({
                         target: [schema.users.id],
-                        set: saveSet,
+                        set: withTimestampWrites(saveSet),
                       })
-                      .returning();
+                      .returning(apiUserColumns());
 
               const insertedUser = result[0];
               if (!insertedUser) {
