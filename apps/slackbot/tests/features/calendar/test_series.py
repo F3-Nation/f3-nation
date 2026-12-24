@@ -826,7 +826,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
     @patch("features.calendar.series.trigger_map_revalidation")
     @patch("features.calendar.series._build_event_type_service")
     @patch("features.calendar.series._build_series_service")
-    def test_update_no_meta_flags_passes_none(self, mock_build_series, mock_build_et, mock_trigger, mock_list):
+    def test_update_no_meta_flags_passes_empty_meta(self, mock_build_series, mock_build_et, mock_trigger, mock_list):
         existing = _make_series(id=1, meta=None)
         svc = _make_series_service(by_id=existing)
         mock_build_series.return_value = svc
@@ -836,7 +836,26 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         handle_series_add(body, MagicMock(), MagicMock(), {}, _make_region_record())
 
         call_kwargs = svc.update_series.call_args.kwargs
-        self.assertIsNone(call_kwargs["meta"])
+        self.assertEqual(call_kwargs["meta"], {})
+
+    @patch("features.calendar.series.build_series_list_form")
+    @patch("features.calendar.series.trigger_map_revalidation")
+    @patch("features.calendar.series._build_event_type_service")
+    @patch("features.calendar.series._build_series_service")
+    def test_update_unchecking_auto_preblast_opt_out_clears_it(
+        self, mock_build_series, mock_build_et, mock_trigger, mock_list
+    ):
+        existing = _make_series(id=1, meta={"do_not_send_auto_preblasts": True})
+        svc = _make_series_service(by_id=existing)
+        mock_build_series.return_value = svc
+        mock_build_et.return_value = MagicMock()
+
+        body = self._make_body(series_id=1, selected_options=[])
+        handle_series_add(body, MagicMock(), MagicMock(), {}, _make_region_record())
+
+        # An empty dict (not None) so the API clears the stored flag instead of keeping it.
+        call_kwargs = svc.update_series.call_args.kwargs
+        self.assertEqual(call_kwargs["meta"], {})
 
 
 class BuildSeriesServiceTest(unittest.TestCase):
