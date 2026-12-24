@@ -303,6 +303,45 @@ describe("authorization code flow", () => {
     expect(names).not.toContain("Retired Region");
   });
 
+  it("treats a region under an inactive area as unavailable", async () => {
+    const [area] = await provider.db
+      .insert(orgs)
+      .values({ name: "Retired Area", orgType: "area", isActive: false })
+      .returning({ id: orgs.id });
+    const [orphaned] = await provider.db
+      .insert(orgs)
+      .values({
+        name: "Region Under Retired Area",
+        orgType: "region",
+        isActive: true,
+        parentId: area!.id,
+      })
+      .returning({ id: orgs.id });
+    const names = (await listActiveRegions(provider.db)).map((r) => r.name);
+    expect(names).not.toContain("Region Under Retired Area");
+
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Pat",
+        lastName: "Smith",
+        homeRegionId: String(orphaned!.id),
+      }),
+    ).toEqual({
+      ok: false,
+      error: "That region is no longer available. Choose another.",
+      field: "homeRegionId",
+    });
+    const [row] = await provider.db
+      .select({ homeRegionId: users.homeRegionId, meta: users.meta })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row!.homeRegionId).toBeNull();
+    expect(row!.meta?.onboarding_completed).toBeUndefined();
+  });
+
   it("keeps an existing home region when the field is left empty", async () => {
     const email = newEmail();
     await provider.signIn(email);

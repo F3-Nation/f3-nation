@@ -27,8 +27,12 @@ export interface AuthOptionsInput {
   db: AuthDb;
   baseURL: string;
   secret: string;
-  /** F3_API_AUDIENCE: the API's resource identifier. */
-  apiAudience: string;
+  /**
+   * F3_API_AUDIENCE: the API's resource identifier. Env validation requires it
+   * at runtime; it is missing only while `next build` loads the routes with
+   * validation skipped, and the plugin can't start with an empty resource.
+   */
+  apiAudience: string | undefined;
   /** Delivers an emailed sign-in code. */
   sendSignInCode: (email: string, code: string) => Promise<void>;
   /** Accept plain-http localhost redirect URIs (local development only). */
@@ -155,7 +159,7 @@ export function buildAuthOptions(input: AuthOptionsInput) {
           page: "/onboarding",
           shouldRedirect: ({ user }) => needsOnboarding(db, user.id),
         },
-        resources: [input.apiAudience],
+        resources: input.apiAudience ? [input.apiAudience] : [],
         // Nobody manages clients through the plugin's endpoints yet; the
         // OAuth Clients page replaces this with a nation-admin check.
         clientPrivileges: () => false,
