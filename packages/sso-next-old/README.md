@@ -4,13 +4,12 @@
 
 Next.js adapter for F3 SSO.
 
-This package is Admin's and Me's Next.js adapter for F3 SSO.
 It wraps the framework-agnostic `@f3nation/sso-old` core and re-exports its
 public API so apps only need one dependency.
 
 ## Installation
 
-Admin and Me already depend on this package. Don't add it to another app.
+Only the apps that already list this package in their `package.json` use it. Don't add it to another app.
 
 ## Includes
 
