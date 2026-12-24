@@ -23,7 +23,7 @@ override_data {
 
 override_data {
   target = data.github_rest_api.manual_settings[""]
-  values = { body = "{\"has_wiki\":true,\"scanning\":{\"a\":\"on\",\"b\":\"on\"}}" }
+  values = { body = "{\"has_wiki\":true,\"scanning\":{\"a\":\"on\",\"b\":\"on\",\"undeclared\":\"off\"}}" }
 }
 
 override_data {
@@ -278,6 +278,28 @@ run "warns_when_a_required_check_may_come_from_another_app" {
   }
 
   expect_failures = [check.ruleset_rules]
+}
+
+run "warns_when_a_required_check_may_come_from_any_app" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.ruleset["main"]
+    values = { body = "{\"enforcement\":\"active\",\"target\":\"branch\",\"conditions\":{\"ref_name\":{\"include\":[\"~DEFAULT_BRANCH\"],\"exclude\":[]}},\"rules\":[{\"type\":\"deletion\"},{\"type\":\"pull_request\",\"parameters\":{\"allowed_merge_methods\":[\"squash\"],\"required_approving_review_count\":1,\"require_code_owner_review\":true,\"require_last_push_approval\":true,\"required_review_thread_resolution\":true,\"dismiss_stale_reviews_on_push\":false,\"require_extra_approval_for_unattributed_changes\":true,\"dismissal_restriction\":{\"enabled\":false,\"allowed_actors\":[]},\"required_reviewers\":[]}},{\"type\":\"required_status_checks\",\"parameters\":{\"strict_required_status_checks_policy\":false,\"do_not_enforce_on_create\":false,\"required_status_checks\":[{\"context\":\"lint\",\"integration_id\":null},{\"context\":\"build\",\"integration_id\":null}]}},{\"type\":\"merge_queue\",\"parameters\":{\"merge_method\":\"SQUASH\",\"grouping_strategy\":\"ALLGREEN\",\"check_response_timeout_minutes\":30,\"max_entries_to_build\":5,\"max_entries_to_merge\":5,\"min_entries_to_merge\":1,\"min_entries_to_merge_wait_minutes\":0}}]}" }
+  }
+
+  expect_failures = [check.ruleset_rules]
+}
+
+run "warns_when_a_listing_may_be_incomplete" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.teams
+    values = { body = "[{\"slug\":\"approvers\",\"permission\":\"pull\"},{\"slug\":\"t0\",\"permission\":\"pull\"},{\"slug\":\"t1\",\"permission\":\"pull\"},{\"slug\":\"t2\",\"permission\":\"pull\"},{\"slug\":\"t3\",\"permission\":\"pull\"},{\"slug\":\"t4\",\"permission\":\"pull\"},{\"slug\":\"t5\",\"permission\":\"pull\"},{\"slug\":\"t6\",\"permission\":\"pull\"},{\"slug\":\"t7\",\"permission\":\"pull\"},{\"slug\":\"t8\",\"permission\":\"pull\"},{\"slug\":\"t9\",\"permission\":\"pull\"},{\"slug\":\"t10\",\"permission\":\"pull\"},{\"slug\":\"t11\",\"permission\":\"pull\"},{\"slug\":\"t12\",\"permission\":\"pull\"},{\"slug\":\"t13\",\"permission\":\"pull\"},{\"slug\":\"t14\",\"permission\":\"pull\"},{\"slug\":\"t15\",\"permission\":\"pull\"},{\"slug\":\"t16\",\"permission\":\"pull\"},{\"slug\":\"t17\",\"permission\":\"pull\"},{\"slug\":\"t18\",\"permission\":\"pull\"},{\"slug\":\"t19\",\"permission\":\"pull\"},{\"slug\":\"t20\",\"permission\":\"pull\"},{\"slug\":\"t21\",\"permission\":\"pull\"},{\"slug\":\"t22\",\"permission\":\"pull\"},{\"slug\":\"t23\",\"permission\":\"pull\"},{\"slug\":\"t24\",\"permission\":\"pull\"},{\"slug\":\"t25\",\"permission\":\"pull\"},{\"slug\":\"t26\",\"permission\":\"pull\"},{\"slug\":\"t27\",\"permission\":\"pull\"},{\"slug\":\"t28\",\"permission\":\"pull\"},{\"slug\":\"t29\",\"permission\":\"pull\"},{\"slug\":\"t30\",\"permission\":\"pull\"},{\"slug\":\"t31\",\"permission\":\"pull\"},{\"slug\":\"t32\",\"permission\":\"pull\"},{\"slug\":\"t33\",\"permission\":\"pull\"},{\"slug\":\"t34\",\"permission\":\"pull\"},{\"slug\":\"t35\",\"permission\":\"pull\"},{\"slug\":\"t36\",\"permission\":\"pull\"},{\"slug\":\"t37\",\"permission\":\"pull\"},{\"slug\":\"t38\",\"permission\":\"pull\"},{\"slug\":\"t39\",\"permission\":\"pull\"},{\"slug\":\"t40\",\"permission\":\"pull\"},{\"slug\":\"t41\",\"permission\":\"pull\"},{\"slug\":\"t42\",\"permission\":\"pull\"},{\"slug\":\"t43\",\"permission\":\"pull\"},{\"slug\":\"t44\",\"permission\":\"pull\"},{\"slug\":\"t45\",\"permission\":\"pull\"},{\"slug\":\"t46\",\"permission\":\"pull\"},{\"slug\":\"t47\",\"permission\":\"pull\"},{\"slug\":\"t48\",\"permission\":\"pull\"},{\"slug\":\"t49\",\"permission\":\"pull\"},{\"slug\":\"t50\",\"permission\":\"pull\"},{\"slug\":\"t51\",\"permission\":\"pull\"},{\"slug\":\"t52\",\"permission\":\"pull\"},{\"slug\":\"t53\",\"permission\":\"pull\"},{\"slug\":\"t54\",\"permission\":\"pull\"},{\"slug\":\"t55\",\"permission\":\"pull\"},{\"slug\":\"t56\",\"permission\":\"pull\"},{\"slug\":\"t57\",\"permission\":\"pull\"},{\"slug\":\"t58\",\"permission\":\"pull\"},{\"slug\":\"t59\",\"permission\":\"pull\"},{\"slug\":\"t60\",\"permission\":\"pull\"},{\"slug\":\"t61\",\"permission\":\"pull\"},{\"slug\":\"t62\",\"permission\":\"pull\"},{\"slug\":\"t63\",\"permission\":\"pull\"},{\"slug\":\"t64\",\"permission\":\"pull\"},{\"slug\":\"t65\",\"permission\":\"pull\"},{\"slug\":\"t66\",\"permission\":\"pull\"},{\"slug\":\"t67\",\"permission\":\"pull\"},{\"slug\":\"t68\",\"permission\":\"pull\"},{\"slug\":\"t69\",\"permission\":\"pull\"},{\"slug\":\"t70\",\"permission\":\"pull\"},{\"slug\":\"t71\",\"permission\":\"pull\"},{\"slug\":\"t72\",\"permission\":\"pull\"},{\"slug\":\"t73\",\"permission\":\"pull\"},{\"slug\":\"t74\",\"permission\":\"pull\"},{\"slug\":\"t75\",\"permission\":\"pull\"},{\"slug\":\"t76\",\"permission\":\"pull\"},{\"slug\":\"t77\",\"permission\":\"pull\"},{\"slug\":\"t78\",\"permission\":\"pull\"},{\"slug\":\"t79\",\"permission\":\"pull\"},{\"slug\":\"t80\",\"permission\":\"pull\"},{\"slug\":\"t81\",\"permission\":\"pull\"},{\"slug\":\"t82\",\"permission\":\"pull\"},{\"slug\":\"t83\",\"permission\":\"pull\"},{\"slug\":\"t84\",\"permission\":\"pull\"},{\"slug\":\"t85\",\"permission\":\"pull\"},{\"slug\":\"t86\",\"permission\":\"pull\"},{\"slug\":\"t87\",\"permission\":\"pull\"},{\"slug\":\"t88\",\"permission\":\"pull\"},{\"slug\":\"t89\",\"permission\":\"pull\"},{\"slug\":\"t90\",\"permission\":\"pull\"},{\"slug\":\"t91\",\"permission\":\"pull\"},{\"slug\":\"t92\",\"permission\":\"pull\"},{\"slug\":\"t93\",\"permission\":\"pull\"},{\"slug\":\"t94\",\"permission\":\"pull\"},{\"slug\":\"t95\",\"permission\":\"pull\"},{\"slug\":\"t96\",\"permission\":\"pull\"},{\"slug\":\"t97\",\"permission\":\"pull\"},{\"slug\":\"t98\",\"permission\":\"pull\"}]" }
+  }
+
+  expect_failures = [check.untracked_teams, check.listings_complete]
 }
 
 run "warns_when_a_rule_is_added" {

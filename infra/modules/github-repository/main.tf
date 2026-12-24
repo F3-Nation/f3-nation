@@ -217,11 +217,14 @@ data "github_actions_variables" "live" {
 locals {
   live_settings = { for path, d in data.github_rest_api.manual_settings : path => jsondecode(d.body) }
 
-  # Values are compared as JSON, so nested objects and lists compare whole.
+  # Values are compared as JSON, so lists compare whole. An object is compared
+  # by the members declared, since GitHub returns others it may add to.
   changed_manual_settings = sort(flatten([
     for path, fields in var.manual_settings : [
       for name, want in fields : trimprefix("${path} ${name}", " ")
-      if jsonencode(try(local.live_settings[path][name], null)) != jsonencode(want)
+      if can(keys(want)) ? anytrue([
+        for member, value in want : jsonencode(try(local.live_settings[path][name][member], null)) != jsonencode(value)
+      ]) : jsonencode(try(local.live_settings[path][name], null)) != jsonencode(want)
     ]
   ]))
 
@@ -280,7 +283,7 @@ locals {
         for rule in jsondecode(d.body).rules : {
           for k, v in try(rule.parameters, {}) : "${rule.type}.${k}" =>
           k == "required_status_checks" ? jsonencode(sort([
-            for c in v : "${c.context} from app ${try(c.integration_id, "any")}"
+            for c in v : "${c.context} from app ${coalesce(try(c.integration_id, null), "any")}"
           ])) : jsonencode(v)
         }
       ],
@@ -307,6 +310,17 @@ locals {
     for v in data.github_actions_variables.live.variables : v.name
     if !contains(concat(keys(var.variables), var.unmanaged_variables), v.name)
   ])
+}
+
+# Each listing is read as one page of 100, so a full page may have left some out.
+check "listings_complete" {
+  assert {
+    condition = alltrue([
+      for d in [data.github_rest_api.rulesets, data.github_rest_api.teams, data.github_rest_api.deploy_keys] :
+      length(jsondecode(d.body)) < 100
+    ])
+    error_message = "${var.repository} may have more rulesets, teams or deploy keys than were read, so the untracked checks may have missed some. Read every page of each listing."
+  }
 }
 
 check "manual_settings" {

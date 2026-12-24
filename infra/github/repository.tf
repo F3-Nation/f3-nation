@@ -155,23 +155,17 @@ module "repository" {
   # which is managed outside this repository.
   unmanaged_variables = ["CODEOWNERS_SLACK_IDS"]
 
-  # MANUAL_SETTINGS.md says where to change each of these, except the Dependabot
-  # updates, secret scanning and push protection entries: settings manages
-  # those, and they repeat here because security_and_analysis is compared
-  # whole. Change both together.
+  # MANUAL_SETTINGS.md says where to change each of these.
   manual_settings = {
     "" = {
       has_pull_requests            = true
       pull_request_creation_policy = "all"
       security_and_analysis = {
-        dependabot_security_updates               = { status = "disabled" }
-        secret_scanning                           = { status = "enabled" }
         secret_scanning_ai_detection              = { status = "enabled" }
         secret_scanning_delegated_alert_dismissal = { status = "enabled" }
         secret_scanning_delegated_bypass          = { status = "enabled" }
         secret_scanning_delegated_bypass_options  = { reviewers = [{ mode = "ALWAYS", reviewer_id = 1, reviewer_type = "ORG_ADMIN", security_configuration_id = 0 }] }
         secret_scanning_non_provider_patterns     = { status = "enabled" }
-        secret_scanning_push_protection           = { status = "enabled" }
         secret_scanning_validity_checks           = { status = "enabled" }
       }
     }

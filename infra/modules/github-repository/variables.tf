@@ -134,7 +134,7 @@ variable "unmanaged_variables" {
 }
 
 variable "manual_settings" {
-  description = "Settings the provider can't manage: API path under the repository (empty for the repository itself) => the fields to check and their expected values. Fields not listed aren't checked."
+  description = "Settings the provider can't manage: API path under the repository (empty for the repository itself) => the fields to check and their expected values. Fields not listed, and members not listed in an object, aren't checked."
   type        = any
   default     = {}
 }

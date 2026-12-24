@@ -198,6 +198,14 @@ list it, its deployment rules and its variables in `github/imports.tf`'s
 import lists (`gh api repos/F3-Nation/f3-nation/environments/<name>/deployment-branch-policies`
 gives the rules' IDs). Then
 check that the plan imports each one and changes nothing you didn't mean to.
+An import of something that no longer exists fails the plan: remove a deleted
+environment's entries from those lists, and the apply creates it again.
+
+To stop managing something here without deleting it, remove its config and its
+import entry, then run `tofu state rm '<address>'` before the next apply. An
+apply without that step deletes it from GitHub, and a deleted environment
+takes its secrets with it. Reverting a change that adopted something needs the
+same step.
 
 The GitHub root reports environments, rulesets, repository variables and teams
 with access that it doesn't declare. It checks for undeclared variables and deployment
@@ -213,8 +221,7 @@ The drift run plans both with read-only credentials, stored on the
   and **Variables** on the repository, and **Members** on the organization.
   `github/` sets its App ID as the `GH_APP_ID` variable. A private key is the
   `GH_APP_PRIVATE_KEY` secret; delete the downloaded key once it's stored.
-  The run's token gets every permission the app has, so never give the app
-  write access. GitHub puts reading environments and their deployment rules
+  The run mints a token limited to those reads: GitHub puts reading environments and their deployment rules
   under Actions, their variables under Environments, a team's access under
   Members, and most other settings under Administration.
   [What the drift run can't see](github/MANUAL_SETTINGS.md#what-the-drift-run-cant-see)

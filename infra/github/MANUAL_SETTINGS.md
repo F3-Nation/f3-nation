@@ -37,12 +37,13 @@ Paths start at the repository's **Settings** tab.
 | `main` ruleset: the extra approval for unattributed changes, and the limit on who may dismiss reviews | Rules → Rulesets → `main`             |
 
 An apply that updates the `main` ruleset sends it without the last row's two
-parameters. Plan again after one, and set them back in GitHub if
-`ruleset_rules` warns.
+parameters, which could switch them off until someone sets them back. So make a
+change to that ruleset in GitHub first, then in `repository.tf`: the apply then
+has nothing to update.
 
 ## Not checked
 
-No plan reads these, so none reports a change to them. Some hold a secret or a
+No plan compares these, so none reports a change to them. Some hold a secret or a
 person's details, some need a permission the drift run's app doesn't have, and
 the rest have no check. Compare them with this list by hand when you review
 the repository's settings.
@@ -75,8 +76,10 @@ the private state bucket.
 
 ### Secrets
 
-Set each with `gh secret set <name>`, adding `--env <environment>` for an
-environment's. The value never goes in this repository or in OpenTofu state.
+Set a repository secret with `gh secret set <name>`, an environment's by adding
+`--env <environment>`, and the organization's by adding `--org F3-Nation` and
+the repositories that may read it. The value never goes in this repository or
+in OpenTofu state.
 
 | Scope                               | Secrets                                                                                                                                                                               |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -240,7 +240,8 @@ locals {
       tags              = []
       variables         = {}
     }
-    # rebuild-staging-refresh.yml runs here.
+    # Only main may deploy here, so the Google Cloud workload identity trust
+    # can't admit another ref.
     "staging-refresh" = {
       reviewers         = []
       can_admins_bypass = true
