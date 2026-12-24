@@ -200,7 +200,6 @@ def test_deploys_of_the_shared_nextjs_dockerfile_name_their_app():
     assert shared == {
         "deploy-admin.yml": "admin",
         "deploy-auth.yml": "auth",
-        "deploy-auth3.yml": "auth",
         "deploy-map.yml": "map",
         "deploy-me.yml": "me",
         "deploy-region-pages.yml": "region-pages",
