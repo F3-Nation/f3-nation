@@ -49,7 +49,7 @@ src/
 └── lib/
     ├── auth/
     │   ├── constants.ts    — Cookie names, TTLs
-    │   ├── oauth.ts        — AuthClient wrapper (@f3nation/sso-old)
+    │   ├── oauth.ts        — SSO adapter (createSsoAdapter from @f3nation/sso-next-old)
     │   ├── tokens.ts       — Access token parsing/expiry helpers
     │   ├── server.ts       — getSessionUser(), checkSession(), requireAuth()
     │   └── AuthProvider.tsx — Client-side auth context

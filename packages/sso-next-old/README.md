@@ -1,18 +1,16 @@
 # @f3nation/sso-next-old
 
-> This package is kept only until Admin and Me move to `@f3nation/sso`. It is then deleted, so don't add new consumers.
+> Deprecated: `@f3nation/sso` replaces this package, which is deleted once nothing in the monorepo imports it. Don't add new consumers.
 
 Next.js adapter for F3 SSO.
 
-This package is the **single entry point** for F3 SSO in Next.js apps.
+This package is Admin's and Me's Next.js adapter for F3 SSO.
 It wraps the framework-agnostic `@f3nation/sso-old` core and re-exports its
 public API so apps only need one dependency.
 
 ## Installation
 
-```bash
-pnpm add @f3nation/sso-next-old --filter your-app
-```
+Admin and Me already depend on this package. Don't add it to another app.
 
 ## Includes
 

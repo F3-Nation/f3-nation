@@ -1,8 +1,8 @@
 # @f3nation/sso-old
 
-> This package is kept only until Admin and Me move to `@f3nation/sso`. It is then deleted, so don't add new consumers.
+> Deprecated: `@f3nation/sso` replaces this package, which is deleted once nothing in the monorepo imports it. Don't add new consumers.
 
-The official TypeScript client for F3 Nation's OAuth 2.0 / OpenID Connect auth server. Zero runtime dependencies — uses the Fetch API.
+The official TypeScript client for F3 Nation's OAuth 2.0 / OpenID Connect auth server. Uses the Fetch API and `jose`.
 
 ## Table of Contents
 
@@ -58,33 +58,7 @@ The F3 Nation auth server implements the **OAuth 2.0 Authorization Code** flow w
 
 ## Installation
 
-**Monorepo apps** (inside the f3-nation workspace):
-
-```bash
-pnpm add @f3nation/sso-old --filter your-app
-```
-
-Or add to your app's `package.json`:
-
-```json
-{
-  "dependencies": {
-    "@f3nation/sso-old": "workspace:*"
-  }
-}
-```
-
-Then run `pnpm install`.
-
-If you use Next.js route helpers, install the adapter package as well:
-
-```bash
-pnpm add @f3nation/sso-next-old --filter your-app
-```
-
-**External apps** (outside the monorepo):
-
-Copy `packages/sso-old/src/index.ts` into your project — it's a single file with zero dependencies. Then import `AuthClient` from wherever you placed it.
+Admin and Me already depend on this package. Don't add it to another app.
 
 ---
 
