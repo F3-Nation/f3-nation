@@ -112,6 +112,8 @@ the one already on the row.
   required.
 - Web clients are registered without `offline_access` in their scopes, so they
   never get a refresh token. Native clients may have it.
+- Only the `authorization_code` and `refresh_token` grants exist: every token
+  is issued for a person.
 - Redirect URIs and post-logout redirect URIs match exactly, as registered.
   Only `http://localhost` URIs are accepted over plain HTTP, and only outside
   production.
@@ -161,7 +163,10 @@ the one already on the row.
 - **AC-9** — GIVEN a user whose `users.status` is not `active` WHEN they enter
   a correct code THEN sign-in is refused with 403 and no session cookie is
   set; WHEN they already hold a provider session and an app sends them to
-  authorize THEN that session ends and they are asked to sign in.
+  authorize THEN that session ends and they are asked to sign in; WHEN a
+  client exchanges a code issued to them or a refresh token they hold THEN
+  the provider answers `invalid_grant`, and the refresh token works again
+  once the user is active.
 - **AC-10** — GIVEN an emailed code WHEN it is used more than 5 minutes after
   it was sent, or after 3 wrong guesses THEN it is refused.
 - **AC-11** — GIVEN one email address WHEN a sixth code is requested for it
@@ -196,26 +201,32 @@ the one already on the row.
   `post_logout_redirect_uri` THEN the provider session ends and the browser
   returns to that URI; GIVEN an unregistered URI THEN the browser is not sent
   there.
-- **AC-21** — GIVEN a signed-in user WHEN they call `/api/auth/update-user`
-  or any email-code route other than sending a sign-in code THEN the provider
-  answers 404.
+- **AC-21** — GIVEN a signed-in user WHEN they call `/api/auth/update-user`,
+  `/api/auth/token` or any email-code route other than sending a sign-in code
+  THEN the provider answers 404, and `/api/auth/get-session` carries no
+  `set-auth-jwt` header.
+- **AC-22** — GIVEN any client WHEN it asks for the `client_credentials`
+  grant THEN the provider answers `unsupported_grant_type`, and discovery
+  doesn't list that grant.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                                    | Allowed                                      | Explicitly denied                            |
-| ----------------------------------------- | -------------------------------------------- | -------------------------------------------- |
-| Sign in with an emailed code              | Anyone with an inbox whose user is active    | Users whose `users.status` is not `active`   |
-| Complete `/onboarding`                    | The signed-in user, for themselves           | Everyone else                                |
-| Create, edit or delete OAuth clients      | Nobody through the provider                  | Every signed-in user; anonymous callers      |
-| Register a client dynamically             | Nobody                                       | Everyone                                     |
-| Get an access token for `F3_API_AUDIENCE` | Clients linked to the resource               | Clients not linked (`invalid_target`)        |
-| Get a refresh token                       | Native clients that request `offline_access` | Web clients (`invalid_scope`)                |
-| Change a user's name or picture           | Nobody through the provider                  | Every signed-in user (`/update-user` is 404) |
+| Action                                    | Allowed                                      | Explicitly denied                                                                 |
+| ----------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------- |
+| Sign in with an emailed code              | Anyone with an inbox whose user is active    | Users whose `users.status` is not `active`                                        |
+| Complete `/onboarding`                    | The signed-in user, for themselves           | Everyone else                                                                     |
+| Create, edit or delete OAuth clients      | Nobody through the provider                  | Every signed-in user; anonymous callers                                           |
+| Register a client dynamically             | Nobody                                       | Everyone                                                                          |
+| Get an access token for `F3_API_AUDIENCE` | Clients linked to the resource               | Clients not linked (`invalid_target`)                                             |
+| Get a refresh token                       | Native clients that request `offline_access` | Web clients (`invalid_scope`)                                                     |
+| Get a token, by any grant                 | Clients acting for an active user            | Inactive users (`invalid_grant`); `client_credentials` (`unsupported_grant_type`) |
+| Change a user's name or picture           | Nobody through the provider                  | Every signed-in user (`/update-user` is 404)                                      |
 
 ## 6. Out of scope / non-goals
 
 - Back-channel and front-channel logout.
 - Refresh tokens for web apps.
+- Machine-to-machine tokens (`client_credentials`).
 - Magic links, passwords and social sign-in.
 - Custom token claims, including roles or permissions in tokens.
 - Third-party consent screens beyond the minimal `prompt=consent` page.
@@ -234,11 +245,13 @@ the one already on the row.
   to `/onboarding`; saving returns to the client; required fields enforced;
   the timestamp alone decides who is sent there.
 - **Inactive user** (AC-9): refused with 403 and no cookie; an existing
-  session ends.
+  session ends; a native refresh token and an earlier code are refused, and
+  the refresh token works again on reactivation.
 - **API audience** (AC-12, AC-13): linked client gets `aud`; unknown or
   unlinked resource gets `invalid_target`.
-- **Client rules** (AC-14 to AC-17): no refresh token for web clients, PKCE
-  required, exact redirect match, registration refused.
+- **Client rules** (AC-14 to AC-17, AC-22): no refresh token for web clients,
+  PKCE required, exact redirect match, registration refused, no
+  `client_credentials`.
 - **Silent and signed-out flows** (AC-19, AC-20): `prompt=none` with and
   without a session; RP-initiated logout.
 
@@ -254,15 +267,18 @@ the one already on the row.
 Each setting below differs from Better Auth's default; everything else is the
 default.
 
-| Setting                                                                                                                               | Why                                                                                                                                                                                                                                                                  |
-| ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Tables named `auth.provider_*`                                                                                                        | The `auth` schema still holds earlier servers' `session`, `oauth_client`, `oauth_access_token` and `oauth_refresh_token` tables, which Better Auth's default names would collide with. `betterAuthSchema` maps the model names, so the configuration doesn't change. |
-| `user` maps to `users` (`f3Name`, `avatarUrl`, `isEmailVerified`, `created`, `updated`), with serial ids and a read-only `status`     | F3's existing user table is Better Auth's user table.                                                                                                                                                                                                                |
-| `advanced.ipAddress.trustedProxies: ["127.0.0.1", "::1"]`                                                                             | Cloud Run appends the client's address to `X-Forwarded-For`. Without trusted proxies Better Auth uses the header only when it holds one entry, so a caller who sends their own lands in a shared rate-limit bucket anyone can fill.                                  |
-| At most 5 sign-in codes per address per hour                                                                                          | `emailOTP` limits sends per IP only, and each new code brings a fresh guess budget. The count is kept in the rate-limit table under the address, across every IP.                                                                                                    |
-| `disabledPaths`: `/update-user`, `/email-otp/request-password-reset`, `/forget-password/email-otp`, `/email-otp/request-email-change` | There are no passwords, so the email routes would only email a code to any address someone types. `/update-user` would let a signed-in user set their own F3 name or an arbitrary picture URL, skipping onboarding's validation and Me.                              |
-| An inactive user's session ends at `/oauth2/authorize`, `/oauth2/continue` and `/oauth2/consent`                                      | The session hook only runs when a session is created, so a user marked inactive would otherwise keep signing in to apps until their session expired.                                                                                                                 |
-| `emailOTP` `storeOTP: "hashed"`                                                                                                       | A database read must not reveal a usable sign-in code.                                                                                                                                                                                                               |
-| `rateLimit.storage: "database"`                                                                                                       | Rate limits hold across Cloud Run instances.                                                                                                                                                                                                                         |
-| `clientPrivileges: () => false`                                                                                                       | Without it, any signed-in user could create clients.                                                                                                                                                                                                                 |
-| `allowInsecureRedirectUri` for `localhost`, outside production                                                                        | Local apps run on plain HTTP.                                                                                                                                                                                                                                        |
+| Setting                                                                                                                                         | Why                                                                                                                                                                                                                                                                                                                                                                           |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tables named `auth.provider_*`                                                                                                                  | The `auth` schema still holds earlier servers' `session`, `oauth_client`, `oauth_access_token` and `oauth_refresh_token` tables, which Better Auth's default names would collide with. `betterAuthSchema` maps the model names, so the configuration doesn't change.                                                                                                          |
+| `user` maps to `users` (`f3Name`, `avatarUrl`, `isEmailVerified`, `created`, `updated`), with serial ids and a read-only `status`               | F3's existing user table is Better Auth's user table.                                                                                                                                                                                                                                                                                                                         |
+| `advanced.ipAddress.trustedProxies: ["127.0.0.1", "::1"]`                                                                                       | Cloud Run appends the client's address to `X-Forwarded-For`. Without trusted proxies Better Auth uses the header only when it holds one entry, so a caller who sends their own lands in a shared rate-limit bucket anyone can fill.                                                                                                                                           |
+| At most 5 sign-in codes per address per hour                                                                                                    | `emailOTP` limits sends per IP only, and each new code brings a fresh guess budget. The count is kept in the rate-limit table under the address, across every IP. Accepted cost: anyone who knows an address can use up its 5 codes and keep that person from signing in for the rest of the hour.                                                                            |
+| `disabledPaths`: `/update-user`, `/email-otp/request-password-reset`, `/forget-password/email-otp`, `/email-otp/request-email-change`, `/token` | There are no passwords, so the email routes would only email a code to any address someone types. `/update-user` would let a signed-in user set their own F3 name or an arbitrary picture URL, skipping onboarding's validation and Me. `/token` is the jwt plugin's session-to-JWT endpoint: it would give any signed-in browser a token signed with the access tokens' key. |
+| `jwt` `disableSettingJwtHeader: true`                                                                                                           | Same reason as `/token`: no session JWT in a `set-auth-jwt` header on `/get-session`.                                                                                                                                                                                                                                                                                         |
+| `oauthProvider` `grantTypes: ["authorization_code", "refresh_token"]`                                                                           | The default also allows `client_credentials`. Every token is issued for a person, so a client registered with that grant by mistake still can't get one.                                                                                                                                                                                                                      |
+| `oauthProvider` `customTokenResponseFields` refuses tokens for a user who is not active                                                         | The plugin issues tokens without reading `users.status`, and a native app's `offline_access` refresh token isn't tied to the session that ends at authorization. It runs before any token is created, so the refresh token isn't rotated and works again on reactivation.                                                                                                     |
+| An inactive user's session ends at `/oauth2/authorize`, `/oauth2/continue` and `/oauth2/consent`                                                | The session hook only runs when a session is created, so a user marked inactive would otherwise keep signing in to apps until their session expired.                                                                                                                                                                                                                          |
+| `emailOTP` `storeOTP: "hashed"`                                                                                                                 | A database read must not reveal a usable sign-in code.                                                                                                                                                                                                                                                                                                                        |
+| `rateLimit.storage: "database"`                                                                                                                 | Rate limits hold across Cloud Run instances.                                                                                                                                                                                                                                                                                                                                  |
+| `clientPrivileges: () => false`                                                                                                                 | Without it, any signed-in user could create clients.                                                                                                                                                                                                                                                                                                                          |
+| `allowInsecureRedirectUri` for `localhost`, outside production                                                                                  | Local apps run on plain HTTP.                                                                                                                                                                                                                                                                                                                                                 |

@@ -50,6 +50,10 @@ const DISABLED_PATHS = [
   // Would let any signed-in user set their own F3 name (`name`) or an
   // arbitrary avatar URL (`image`), skipping onboarding's validation and Me.
   "/update-user",
+  // The jwt plugin's session-to-JWT endpoint. It would hand any signed-in
+  // browser a token signed with the access tokens' key; apps get tokens only
+  // from /oauth2/token.
+  "/token",
 ];
 
 /**
@@ -151,7 +155,12 @@ export function buildAuthOptions(input: AuthOptionsInput) {
         sendVerificationOTP: ({ email, otp }) =>
           input.sendSignInCode(email, otp),
       }),
-      jwt({ jwks: { keyPairConfig: { alg: "RS256" } } }),
+      jwt({
+        jwks: { keyPairConfig: { alg: "RS256" } },
+        // Same reason as "/token" in DISABLED_PATHS: no session JWT in a
+        // `set-auth-jwt` header on /get-session.
+        disableSettingJwtHeader: true,
+      }),
       oauthProvider({
         loginPage: "/sign-in",
         consentPage: "/consent",
@@ -160,6 +169,23 @@ export function buildAuthOptions(input: AuthOptionsInput) {
           shouldRedirect: ({ user }) => needsOnboarding(db, user.id),
         },
         resources: input.apiAudience ? [input.apiAudience] : [],
+        // No machine-to-machine tokens: every token is issued for a person.
+        grantTypes: ["authorization_code", "refresh_token"],
+        // Refuses tokens for a user who is not active, on every grant. A
+        // native app's offline_access refresh token isn't tied to the session
+        // that endInactiveUsersSession ends, and the plugin's refresh grant
+        // doesn't read the user's status. Runs before any token is created,
+        // so the refresh token isn't rotated and works again if the user is
+        // reactivated.
+        customTokenResponseFields: ({ user }) => {
+          if (user && user.status !== "active") {
+            throw new APIError("BAD_REQUEST", {
+              error: "invalid_grant",
+              error_description: "This account is not active.",
+            });
+          }
+          return {};
+        },
         // Nobody manages clients through the plugin's endpoints yet; the
         // OAuth Clients page replaces this with a nation-admin check.
         clientPrivileges: () => false,

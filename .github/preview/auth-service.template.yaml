@@ -5,8 +5,8 @@
 # (dev users, API keys, OAuth clients, preview E2E auth fixtures).
 # NOTE: the auth and api services each run their OWN copy of the database.
 # That is fine for E2E against seeded data (ids match across copies) but
-# state created at runtime in one copy (e.g. a newly signed-in user) does not
-# exist in the other. See docs/PREVIEW_AUTH.md.
+# state created at runtime in one copy (e.g. a newly registered user's MFA
+# codes) does not exist in the other. See docs/PREVIEW_AUTH.md.
 # Rendered with envsubst by preview-env.yml; applied via
 # `gcloud run services replace`.
 apiVersion: serving.knative.dev/v1
@@ -43,15 +43,19 @@ spec:
               value: f3local
             - name: DATABASE_NAME
               value: f3nation
-            # Throwaway secret generated fresh by the workflow at deploy
-            # time. Never a real credential.
-            - name: BETTER_AUTH_SECRET
-              value: "${BETTER_AUTH_SECRET}"
-            # The provider's origin; the issuer is <origin>/api/auth.
-            - name: BETTER_AUTH_URL
-              value: ${AUTH_URL}
-            - name: F3_API_AUDIENCE
-              value: ${API_URL}
+            # Seeded api key (editor role) the auth app uses to call the api,
+            # e.g. to register new users. Matches LOCAL_API_KEYS in
+            # packages/db/src/local-seed-lib/data.ts.
+            - name: API_KEY
+              value: local-api-key
+            - name: AUTH_SECRET
+              value: preview-auth-secret-placeholder-32c
+            # Throwaway RS256 signing key generated fresh by the workflow at
+            # deploy time (single line, literal \n escapes — apps/auth's
+            # jwt.ts converts them back). Never a real credential; the
+            # matching public key is served at /.well-known/jwks.json.
+            - name: AUTH_JWT_PRIVATE_KEY
+              value: "${AUTH_JWT_PRIVATE_KEY}"
             # Plainly fake — previews have no SMTP, so email sends fail by
             # design. E2E signs in with the pre-seeded MFA fixture codes
             # instead (docs/PREVIEW_AUTH.md).
@@ -59,6 +63,10 @@ spec:
               value: smtp://user:pass@localhost:587
             - name: EMAIL_FROM
               value: preview@example.com
+            - name: NEXT_PUBLIC_API_URL
+              value: ${API_URL}
+            - name: NEXT_PUBLIC_AUTH_URL
+              value: ${AUTH_URL}
           resources:
             limits:
               cpu: "1"

@@ -567,6 +567,64 @@ describe("inactive users", () => {
     );
     expect(silent.get("error")).toBe("login_required");
   });
+
+  it("refuses a native app's refresh token once the user is inactive, and again accepts it on reactivation", async () => {
+    const native = await provider.registerClient({
+      applicationType: "native",
+      grantTypes: ["authorization_code", "refresh_token"],
+      scopes: ["openid", "profile", "email", "offline_access"],
+    });
+    const { cookie, userId } = await onboardedUser();
+    const { verifier, challenge } = pkce();
+    const tokens = await tokensFor(
+      await codeFor(
+        cookie,
+        {
+          client_id: native.clientId,
+          scope: "openid profile email offline_access",
+        },
+        challenge,
+      ),
+      verifier,
+      native.clientId,
+    );
+    const refresh = (client = native.clientId) =>
+      provider.request("/oauth2/token", {
+        form: {
+          grant_type: "refresh_token",
+          refresh_token: tokens.refresh_token!,
+          client_id: client,
+        },
+      });
+    const setStatus = (status: "active" | "inactive") =>
+      provider.db.update(users).set({ status }).where(eq(users.id, userId));
+
+    await setStatus("inactive");
+    const refused = await refresh();
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: "invalid_grant" });
+
+    await setStatus("active");
+    const renewed = await refresh();
+    expect(renewed.status).toBe(200);
+    const body = (await renewed.json()) as Record<string, string | undefined>;
+    expect(body.access_token).toBeTruthy();
+    expect(body.refresh_token).toBeTruthy();
+  });
+
+  it("refuses to exchange a code issued before the user became inactive", async () => {
+    const { cookie, userId } = await onboardedUser();
+    const { verifier, challenge } = pkce();
+    const code = await codeFor(cookie, {}, challenge);
+    await provider.db
+      .update(users)
+      .set({ status: "inactive" })
+      .where(eq(users.id, userId));
+
+    const res = await exchange(code, verifier);
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ error: "invalid_grant" });
+  });
 });
 
 describe("sign-in codes", () => {
@@ -636,6 +694,39 @@ describe("switched-off endpoints", () => {
       cookie,
     });
     expect(res.status).toBe(404);
+  });
+
+  it("answers the jwt plugin's /token with 404 and puts no JWT on /get-session", async () => {
+    const { cookie } = await onboardedUser();
+    const token = await provider.request("/token", { cookie });
+    expect(token.status).toBe(404);
+    const session = await provider.request("/get-session", { cookie });
+    expect(session.status).toBe(200);
+    expect(
+      ((await session.json()) as { user?: unknown } | null)?.user,
+    ).toBeTruthy();
+    expect(session.headers.get("set-auth-jwt")).toBeNull();
+  });
+
+  it("offers no client_credentials grant", async () => {
+    const discovery = (await (
+      await provider.request("/.well-known/openid-configuration")
+    ).json()) as { grant_types_supported?: string[] };
+    expect(discovery.grant_types_supported).toEqual(
+      expect.arrayContaining(["authorization_code", "refresh_token"]),
+    );
+    expect(discovery.grant_types_supported).not.toContain("client_credentials");
+
+    const { clientId: m2m } = await provider.registerClient({
+      grantTypes: ["client_credentials"],
+    });
+    const res = await provider.request("/oauth2/token", {
+      form: { grant_type: "client_credentials", client_id: m2m },
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({
+      error: "unsupported_grant_type",
+    });
   });
 
   it("refuses dynamic client registration", async () => {
