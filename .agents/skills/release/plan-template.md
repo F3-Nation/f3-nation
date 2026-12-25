@@ -369,9 +369,9 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
     `rebuild started: false` means no run was created (the line after it says why); `run found: false` means it started but `gh` printed no link, so check the Actions page instead of starting another.
 
-### Step 6: Let it run, then decide
+### Step 6: Decide whether to proceed to Production
 
-- [ ] **Let Staging run for 24–48 hours,** checking the app error logs once a day. Owner: Release lead
+- [ ] **Confirm Staging is ready.** Verify that the Staging tests passed and review the app error logs. Complete any infrastructure drift checks or observation periods this release requires. Owner: Release lead
 - [ ] **Go/no-go for Production.** The Release lead posts the decision as a comment. **Go** means every box above is checked and no errors are unexplained. Production then gets its own release plan. Owner: Release lead
 
 <!-- OPTIONAL (follow-ups the release needs that aren't part of the deploy; one item each, with its command, check and rollback): -->
@@ -427,7 +427,7 @@ Opening these needs a Google account with at least viewer access to the project.
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Deploy progress                                              | [GitHub Actions](https://github.com/F3-Nation/f3-nation/actions)                                                                                                                                                             |
 | API                                                          | [Cloud Run](https://console.cloud.google.com/run/detail/us-central1/f3-api/revisions?project=f3-api-app-staging) · [Logs](https://console.cloud.google.com/logs/query?project=f3-api-app-staging)                            |
-| Auth                                                         | [Cloud Run](https://console.cloud.google.com/run/detail/us-central1/f3-auth3/revisions?project=f3-authentication-staging) · [Logs](https://console.cloud.google.com/logs/query?project=f3-authentication-staging)             |
+| Auth                                                         | [Cloud Run](https://console.cloud.google.com/run/detail/us-central1/f3-auth3/revisions?project=f3-authentication-staging) · [Logs](https://console.cloud.google.com/logs/query?project=f3-authentication-staging)            |
 | Admin                                                        | [Cloud Run](https://console.cloud.google.com/run/detail/us-central1/f3-admin/revisions?project=f3-admin-portal-staging) · [Logs](https://console.cloud.google.com/logs/query?project=f3-admin-portal-staging)                |
 | Map                                                          | [Cloud Run](https://console.cloud.google.com/run/detail/us-central1/f3-map/revisions?project=f3-map-app-staging) · [Logs](https://console.cloud.google.com/logs/query?project=f3-map-app-staging)                            |
 | Me                                                           | [Cloud Run](https://console.cloud.google.com/run/detail/us-central1/f3-me/revisions?project=f3-me-app-staging) · [Logs](https://console.cloud.google.com/logs/query?project=f3-me-app-staging)                               |
