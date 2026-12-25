@@ -232,8 +232,8 @@ def home_schedule_query(
 
 
 def get_event_region_id(event_instance_id: int) -> int | None:
-    """The region an event belongs to: its org's parent when its org is an AO, otherwise its org itself. None when
-    there is no such event."""
+    """The org an event is listed under: its AO's parent region, otherwise its own org, a region or an area. None
+    when there is no such event."""
     with get_session() as session:
         row = session.execute(
             select(Org.id, Org.org_type, Org.parent_id)

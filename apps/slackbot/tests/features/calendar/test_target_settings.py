@@ -52,11 +52,13 @@ def _nearby_hc(
     event_region_id=400,
     redraw_error=None,
     region_error=None,
+    target_on_slack=True,
+    update_error=None,
 ):
-    """HC (or `action_id`) on event 7 of region 400 from Nearby, read from `region_record`'s workspace, whose bot
-    client is returned with region 400's. Its preblast was posted in C_POSTED unless `event_record` is given;
-    `event_org` is the event's org as read from the database, and `event_region_id` the event's region read at action
-    time."""
+    """HC (or `action_id`) on event 7 of region 400 from Nearby in `region_record`'s workspace; returns both bots'
+    clients. Its preblast was posted in C_POSTED unless `event_record` is given; `event_org` is the event's org in the
+    database and `event_region_id` its region at action time. `target_on_slack=False` leaves region 400 with no Slack
+    workspace, and `update_error` fails the reader's workspace's preblast update."""
     from features.calendar import event_preblast, home
 
     database = MagicMock()
@@ -72,9 +74,12 @@ def _nearby_hc(
     monkeypatch.setattr(nearby_events, "build_nearby_events_modal", modal)
     target = SlackSettings(team_id=f"T_{event_region_id}", org_id=event_region_id)
     target_client = MagicMock()
-    monkeypatch.setattr(
-        home, "get_target_settings", lambda org_id, stored=False: target if org_id == event_region_id else None
-    )
+
+    def target_settings(org_id, stored=False):
+        return target if target_on_slack and org_id == event_region_id else None
+
+    monkeypatch.setattr(home, "get_target_settings", target_settings)
+    monkeypatch.setattr(nearby_events, "get_target_settings", target_settings)
     monkeypatch.setattr(
         home, "slack_client_for_team", lambda team_id: target_client if team_id == target.team_id else None
     )
@@ -108,6 +113,7 @@ def _nearby_hc(
         ],
     }
     client = MagicMock()
+    client.chat_update.side_effect = update_error
     logger = MagicMock()
 
     nearby_events.handle_nearby_events_hc_action(body, client, logger, {}, region_record)
@@ -154,25 +160,16 @@ def test_a_nearby_hc_uses_the_events_current_region_over_the_one_in_the_button(m
     assert sent.reply.call_args.args[0] is sent.target_client
 
 
-def test_a_failed_own_region_redraw_from_nearby_is_logged_and_the_modal_still_refreshes(monkeypatch):
-    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), redraw_error=RuntimeError("boom"))
-
-    sent.modal.assert_called_once()
-    sent.reply.assert_not_called()
-    sent.logger.error.assert_called_once()
-    assert "nearby event 7" in sent.logger.error.call_args.args[0]
-    assert "RuntimeError: boom" in sent.logger.error.call_args.args[0]
-
-
-def test_a_failed_region_lookup_from_nearby_is_logged_and_the_modal_still_refreshes(monkeypatch):
-    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), region_error=RuntimeError("db down"))
+@pytest.mark.parametrize("failure", [{"redraw_error": RuntimeError("boom")}, {"region_error": RuntimeError("boom")}])
+def test_a_failed_preblast_redraw_from_nearby_is_logged_and_the_modal_still_refreshes(monkeypatch, failure):
+    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), **failure)
 
     sent.modal.assert_called_once()
     sent.client.chat_update.assert_not_called()
     sent.reply.assert_not_called()
     sent.logger.error.assert_called_once()
     assert "Error updating the preblast of nearby event 7" in sent.logger.error.call_args.args[0]
-    assert "RuntimeError: db down" in sent.logger.error.call_args.args[0]
+    assert "RuntimeError: boom" in sent.logger.error.call_args.args[0]
 
 
 @pytest.mark.parametrize(
@@ -190,30 +187,50 @@ def test_a_nearby_hc_on_a_region_level_event_finds_its_preblast_in_the_regions_c
     assert sent.reply.call_args.args[3:5] == ("C_REGION", "1700000000.100000")
 
 
-def test_a_nearby_hc_that_is_not_saved_leaves_the_preblast_alone(monkeypatch):
-    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), create_error=RuntimeError("db down"))
+@pytest.mark.parametrize("update_error", [None, RuntimeError("message_not_found")])
+def test_a_nearby_hc_on_an_area_level_event_redraws_its_preblast_in_the_readers_workspace(monkeypatch, update_error):
+    # Area 400 has no Slack workspace; the area's channel is only in its org's meta.
+    event_record = EventInstanceData(id=7, org_id=400, meta={}, preblast_ts=1700000000.1)
+    area_org = SimpleNamespace(org_type=nearby_events.Org_Type.area, meta={"slack_channel_id": "C_AREA"})
+    region_record = SlackSettings(team_id="T_HOME", org_id=1)
 
-    sent.client.chat_update.assert_not_called()
-    sent.reply.assert_not_called()
+    sent = _nearby_hc(
+        monkeypatch,
+        region_record,
+        event_record=event_record,
+        event_org=area_org,
+        target_on_slack=False,
+        update_error=update_error,
+    )
+
+    sent.target_client.chat_update.assert_not_called()
+    update = sent.client.chat_update.call_args.kwargs
+    assert (update["channel"], update["ts"]) == ("C_AREA", "1700000000.100000")
+    # It is never posted again there when the update fails.
+    sent.client.chat_postMessage.assert_not_called()
+    sent.modal.assert_called_once()
+    if update_error:
+        sent.reply.assert_not_called()
+    else:
+        sent.reply.assert_called_once()
+        assert sent.reply.call_args.args[0] is sent.client
+        assert sent.reply.call_args.args[2] is region_record
+        assert sent.reply.call_args.args[3:6] == ("C_AREA", "1700000000.100000", "U_READER")
 
 
 @pytest.mark.parametrize(
-    "region_record", [SlackSettings(team_id="T_400", org_id=400), SlackSettings(team_id="T_HOME", org_id=1)]
+    "change",
+    [
+        {"create_error": RuntimeError("db down")},
+        {"action_id": nearby_events.actions.NEARBY_EVENTS_UN_HC},
+        {"preblast_ts": None},
+    ],
+    ids=["hc_not_saved", "leaders_un_hc", "no_posted_preblast"],
 )
-def test_a_nearby_hc_posts_no_preblast_an_event_does_not_have_yet(monkeypatch, region_record):
-    sent = _nearby_hc(monkeypatch, region_record, preblast_ts=None)
+def test_a_nearby_attendance_change_that_changes_nothing_leaves_the_preblast_alone(monkeypatch, change):
+    sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), **change)
 
-    for client in (sent.client, sent.target_client):
-        client.chat_update.assert_not_called()
-        client.chat_postMessage.assert_not_called()
-    sent.reply.assert_not_called()
-
-
-def test_a_nearby_un_hc_by_a_leader_leaves_the_preblast_alone(monkeypatch):
-    sent = _nearby_hc(
-        monkeypatch, SlackSettings(team_id="T_400", org_id=400), action_id=nearby_events.actions.NEARBY_EVENTS_UN_HC
-    )
-
+    sent.client.chat_postMessage.assert_not_called()
     sent.client.chat_update.assert_not_called()
     sent.reply.assert_not_called()
 

@@ -80,11 +80,15 @@ job's refreshed image references and posting timestamp from being saved.
   WHEN the attendance is saved THEN the event's posted preblast is redrawn with
   its new HC count and roster, and the change is announced once in the
   preblast's thread, in the channel the preblast was posted in, using the
-  settings and Slack bot of the region the event is listed under. A region- or
-  area-level event with no other channel uses its own org's channel. An event
-  with no posted preblast gets none, and another region's preblast is never
-  posted again when it can't be updated. A Q's or Co-Q's Un-HC, or an HC whose
-  attendance fails to save, changes and announces nothing.
+  settings and Slack bot of the region the event is listed under. An
+  area-level event whose area has no Slack workspace uses the reader's, and is
+  never posted again there; if that preblast was posted by another
+  workspace's bot, the update fails and is only logged, so its roster can
+  stay stale. A region- or area-level event with no other channel
+  uses its own org's channel. An event with no posted preblast gets none, and
+  another region's preblast is never posted again when it can't be updated. A
+  Q's or Co-Q's Un-HC, or an HC whose attendance fails to save, changes and
+  announces nothing.
 - **AC-11** — GIVEN the special-event lookup fails WHEN Calendar Images is
   built THEN the view still opens with its images and the Nearby Special
   Events button, and the failure is logged.
@@ -157,7 +161,9 @@ and events of their inactive AOs or regions (AC-9).
   preblast, a leader's Un-HC and an HC whose attendance fails to save; assert
   nothing is posted or updated. HC on a region-level event whose channel is
   only in its own org's meta; assert that channel's preblast is updated and
-  replied to, from both regions (AC-10).
+  replied to, from both regions. HC on an area-level event whose area has no
+  Slack workspace; assert its preblast is updated and replied to in the
+  reader's workspace, and not posted again when the update fails (AC-10).
 
 These are Python tests of the posting and view paths, not browser Playwright tests. Live
 Slack delivery requires a separately configured test workspace.
