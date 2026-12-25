@@ -51,8 +51,8 @@ function checkRateLimit(): boolean {
 // visitor who types through one from flooding error tracking.
 const REPORT_INTERVAL_MS = 60_000;
 const lastReported = new Map<string, number>();
-// Failures not reported, per cause, since the last report sent: repeats dropped
-// by the rate limit, and reports that couldn't be sent.
+// Failures not reported, per cause, since the last report captured: repeats
+// dropped by the rate limit, and reports PostHog didn't capture.
 const suppressed = new Map<string, number>();
 
 /**
@@ -78,20 +78,21 @@ function reportLookupFailure(error: unknown, timedOut: boolean) {
   lastReported.set(cause, now);
   const dropped = suppressed.get(cause) ?? 0;
 
+  let captured = false;
   try {
-    posthog.captureException(error, {
-      event: timedOut
-        ? "map.places_lookup.timed_out"
-        : "map.places_lookup.failed",
-      places_lookup_suppressed: dropped,
-    });
-    // Only once the report is sent, so a failed one keeps its count.
-    suppressed.delete(cause);
+    captured =
+      posthog.captureException(error, {
+        event: timedOut
+          ? "map.places_lookup.timed_out"
+          : "map.places_lookup.failed",
+        places_lookup_suppressed: dropped,
+      }) !== undefined;
   } catch {
-    // An ad blocker can make captureException throw. Losing the report is
-    // better than leaving the search without an answer; count it as dropped.
-    suppressed.set(cause, dropped + 1);
+    // Reporting must never stop the search from getting an answer.
   }
+  // captureException returns undefined when PostHog captured nothing.
+  if (captured) suppressed.delete(cause);
+  else suppressed.set(cause, dropped + 1);
 }
 
 async function placesAutocomplete({

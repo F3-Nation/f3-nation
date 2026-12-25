@@ -37,7 +37,8 @@ describe("place lookup failure reports", () => {
 
   beforeEach(async () => {
     vi.useFakeTimers();
-    captureException.mockReset();
+    // PostHog returns the event it captured, or undefined if it captured none.
+    captureException.mockReset().mockReturnValue({});
     env.NEXT_PUBLIC_POSTHOG_KEY = "phc_test";
     // The module remembers what it reported, so each test loads a fresh copy.
     vi.resetModules();
@@ -166,13 +167,11 @@ describe("place lookup failure reports", () => {
     );
   });
 
-  it("keeps the count of dropped repeats when sending a report fails", async () => {
+  it("counts a report PostHog did not capture, and keeps the dropped repeats", async () => {
     await lookUp(status(500));
     await lookUp(status(500));
 
-    captureException.mockImplementationOnce(() => {
-      throw new Error("blocked");
-    });
+    captureException.mockReturnValueOnce(undefined);
     await vi.advanceTimersByTimeAsync(60_000);
     await lookUp(status(500));
     expect(captureException).toHaveBeenCalledTimes(2);
