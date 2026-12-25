@@ -12,6 +12,16 @@ Each `preview`-labeled PR now deploys three Cloud Run services:
 | `pr-<n>-api`  | `apps/api`  | oRPC API + seeded Postgres sidecar + Mailpit sidecar                |
 | `pr-<n>-auth` | `apps/auth` | SSO / OIDC server + its **own copy** of the seeded Postgres sidecar |
 
+`pr-<n>-auth` runs the frozen auth2 release (`auth@2.10.3`, set as
+`AUTH2_PREVIEW_TAG` in `preview-env.yml`), not the PR's `apps/auth`. `main`'s
+`apps/auth` is the OpenID Connect provider (`docs/specs/sso.md`), but the api
+still accepts only auth2's tokens and the map's RBAC E2E
+(`apps/map/tests/e2e/rbac.spec.ts`) signs in through auth2's `/api/oauth/*`
+routes with the seeded fixture codes, so everything below describes auth2.
+The workflow builds the auth2 image from that tag the first time it's missing
+from Artifact Registry and reuses it after. Previews go back to the PR's
+`apps/auth` in the change that moves the api and apps to the provider.
+
 ## The cookie question, answered
 
 `*.run.app` is on the [Public Suffix List](https://publicsuffix.org/), so a

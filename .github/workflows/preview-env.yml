@@ -5,9 +5,13 @@ name: Preview Environment
 # - Stack per PR: pr-<n>-api (api app + seeded Postgres sidecar on localhost,
 #   F3-57, plus a Mailpit SMTP sink so its emails don't fail),
 #   pr-<n>-auth (SSO/OIDC server + its own copy of the seeded Postgres
-#   sidecar) and pr-<n>-map pointed at them. Scale-to-zero, max 1
-#   instance. Sessions cross run.app hosts via bearer JWTs / server-side
-#   cookie forwarding, never shared cookies — see docs/PREVIEW_AUTH.md.
+#   sidecar) and pr-<n>-map pointed at them. pr-<n>-auth runs the frozen
+#   auth2 release (AUTH2_PREVIEW_TAG), not the PR's apps/auth: the api and
+#   apps still sign in through auth2, and the map's E2E uses its routes and
+#   fixture codes. Switch it back to the PR's build when they move.
+#   Scale-to-zero, max 1 instance. Sessions cross run.app hosts via bearer
+#   JWTs / server-side cookie forwarding, never shared cookies — see
+#   docs/PREVIEW_AUTH.md.
 # - The DB is baked at deploy time: drizzle migrations + the deterministic
 #   local seed (packages/db/src/local-seed.ts) are dumped into a postgres
 #   image; PGDATA lives on an in-memory volume, so every cold start restores
@@ -43,6 +47,9 @@ env:
   PROJECT: f3-nation-dev
   AR_REPO: cloud-run-builds
   RUNTIME_SA: preview-runtime@f3-nation-dev.iam.gserviceaccount.com
+  # The auth2 release pr-<n>-auth runs (see the header). Its image is built
+  # from this tag once and reused by every preview.
+  AUTH2_PREVIEW_TAG: auth@2.10.3
   # Browser Maps key (referrer-locked, Maps JS + Places only). Google ignores
   # mid-hostname wildcards at enforcement time, so each job syncs the key's
   # allowed-referrer list to exactly the live preview services.
@@ -111,7 +118,7 @@ jobs:
             echo "service_auth=pr-${PR}-auth"
             echo "image_map=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-map:${TAG}"
             echo "image_api=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-api:${TAG}"
-            echo "image_auth=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-auth:${TAG}"
+            echo "image_auth=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-auth:auth2-${AUTH2_PREVIEW_TAG#auth@}"
             echo "image_db=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-preview-db:${TAG}"
             echo "image_mailpit=${REGION}-docker.pkg.dev/${PROJECT}/${AR_REPO}/f3-preview-mailpit:${TAG}"
             # Cloud Run URLs are deterministic, so services can know their own
@@ -120,6 +127,15 @@ jobs:
             echo "url_api=https://pr-${PR}-api-${PROJECT_NUMBER}.${REGION}.run.app"
             echo "url_auth=https://pr-${PR}-auth-${PROJECT_NUMBER}.${REGION}.run.app"
           } >> "$GITHUB_OUTPUT"
+
+      # Only the source of the frozen auth2 release, for the one-time build
+      # of its image below; nothing else runs from it.
+      - name: Check out the auth2 release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.AUTH2_PREVIEW_TAG }}
+          path: .auth2-src
+          persist-credentials: false
 
       - name: Build and push images
         env:
@@ -138,11 +154,18 @@ jobs:
             --build-arg NEXT_PUBLIC_POSTHOG_KEY="${{ secrets.PREVIEW_POSTHOG_KEY }}" \
             --tag "${IMAGE_API}" \
             .
-          docker build --platform=linux/amd64 \
-            --file apps/Dockerfile.nextjs \
-            --build-arg APP=auth \
-            --tag "${IMAGE_AUTH}" \
-            .
+          # The auth2 image is built once per AUTH2_PREVIEW_TAG and reused.
+          AUTH_IMAGE_EXISTS=false
+          if docker manifest inspect "${IMAGE_AUTH}" >/dev/null 2>&1; then
+            AUTH_IMAGE_EXISTS=true
+          else
+            docker build --platform=linux/amd64 \
+              --file .auth2-src/apps/Dockerfile.nextjs \
+              --build-arg APP=auth \
+              --tag "${IMAGE_AUTH}" \
+              .auth2-src
+          fi
+          rm -rf .auth2-src
           docker build --platform=linux/amd64 \
             --file apps/Dockerfile.nextjs \
             --build-arg APP=map \
@@ -161,7 +184,9 @@ jobs:
           docker push "${IMAGE_DB}"
           docker push "${IMAGE_MAILPIT}"
           docker push "${IMAGE_API}"
-          docker push "${IMAGE_AUTH}"
+          if [ "${AUTH_IMAGE_EXISTS}" = false ]; then
+            docker push "${IMAGE_AUTH}"
+          fi
           docker push "${IMAGE_MAP}"
 
       - name: Deploy api + DB and Mailpit sidecars
