@@ -159,9 +159,6 @@ if not LOCAL_DEVELOPMENT:
         elif request.path[:6] == "/slack":
             slack_handler = SlackRequestHandler(app=get_slack_app())
             return slack_handler.handle(request)
-        elif request.path == "/hourly-runner-complete":
-            update_local_region_records()
-            return Response("Hourly runner completion endpoint", status=200)
         else:
             return Response(f"Invalid path: {request.path}", status=404)
 

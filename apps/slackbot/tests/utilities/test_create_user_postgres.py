@@ -10,10 +10,11 @@ from types import SimpleNamespace
 import pytest
 from f3_data_models import utils as data_model_utils
 from f3_data_models.models import Base, SlackUser, User
-from sqlalchemy import event, inspect, select, text
+from sqlalchemy import event, inspect, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from scripts import update_slack_users
 from tests import postgres_fixture
 from utilities import helper_functions
 
@@ -707,6 +708,127 @@ def test_slack_identity_restore_rehearsal(isolated_postgres, legacy):
             connection.exec_driver_sql("DROP TABLE pg_temp.slack_users_restore")
 
 
+def test_get_user_re_reads_only_the_requested_workspaces_stale_row(isolated_postgres, monkeypatch):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    with Session(isolated_postgres) as session:
+        previous, current = User(email="previous@example.invalid"), User(email="current@example.invalid")
+        session.add_all([previous, current])
+        session.flush()
+        previous_id, current_id = previous.id, current.id
+        for team_id in ("T_RELINKED", "T_UNCHANGED"):
+            session.add(
+                SlackUser(
+                    slack_id="U_SHARED",
+                    slack_team_id=team_id,
+                    user_id=previous_id,
+                    user_name="Synthetic",
+                    email="previous@example.invalid",
+                    is_admin=False,
+                    is_owner=False,
+                    is_bot=False,
+                )
+            )
+        session.commit()
+
+    def linked_user_id(team_id):
+        return helper_functions.get_user("U_SHARED", SimpleNamespace(team_id=team_id, org_id=None), None, None).user_id
+
+    assert [linked_user_id("T_RELINKED"), linked_user_id("T_UNCHANGED")] == [previous_id, previous_id]
+    with Session(isolated_postgres) as session:
+        session.execute(
+            text("UPDATE slack_users SET user_id = :user_id WHERE slack_team_id = 'T_RELINKED'"),
+            {"user_id": current_id},
+        )
+        session.commit()
+    assert linked_user_id("T_RELINKED") == previous_id
+
+    monkeypatch.setattr(helper_functions, "_SLACK_USERS_CHECKED_AT", {})
+    assert [linked_user_id("T_RELINKED"), linked_user_id("T_UNCHANGED")] == [current_id, previous_id]
+
+
+@pytest.fixture
+def linked_member(isolated_postgres):
+    """One Slack account linked to the first of three F3 users, stored with an address none of them has."""
+    emails = {name: f"{name}@example.invalid" for name in ("first", "second", "third")}
+    with Session(isolated_postgres) as session:
+        users = {name: User(email=email) for name, email in emails.items()}
+        session.add_all(users.values())
+        session.flush()
+        ids = {name: user.id for name, user in users.items()}
+        session.add(
+            SlackUser(
+                slack_id="U_SYNC",
+                slack_team_id="T_SYNC",
+                user_id=ids["first"],
+                user_name="Synthetic",
+                email="stored@example.invalid",
+                is_admin=False,
+                is_owner=False,
+                is_bot=False,
+            )
+        )
+        session.commit()
+
+    def read():
+        return data_model_utils.DbManager.find_first_record(SlackUser, [SlackUser.slack_id == "U_SYNC"])
+
+    def sync(row, name):
+        return update_slack_users._reconcile_linked_email(row, {"profile": {"email": emails[name]}})
+
+    def stored():
+        row = read()
+        return row.user_id, row.email
+
+    return SimpleNamespace(ids=ids, emails=emails, read=read, sync=sync, stored=stored)
+
+
+@pytest.mark.parametrize("older_email", ["first", "second"], ids=["email-only-write", "relink"])
+def test_slower_sync_does_not_replace_a_newer_link(linked_member, older_email):
+    slower, faster = linked_member.read(), linked_member.read()
+    newest = (linked_member.ids["third"], linked_member.emails["third"])
+    linked_member.sync(faster, "third")
+    assert linked_member.stored() == newest
+
+    result = linked_member.sync(slower, older_email)
+
+    assert linked_member.stored() == newest
+    assert (result.user_id, result.email) == (linked_member.ids["first"], "stored@example.invalid")
+
+    linked_member.sync(linked_member.read(), "second")
+    assert linked_member.stored() == (linked_member.ids["second"], linked_member.emails["second"])
+
+
+@pytest.mark.parametrize("changed", ["email", "user_id"])
+def test_sync_writes_nothing_when_only_the_email_or_only_the_link_changed(isolated_postgres, linked_member, changed):
+    slower = linked_member.read()
+    newer_value = {"email": linked_member.emails["first"], "user_id": linked_member.ids["third"]}[changed]
+    with Session(isolated_postgres) as session:
+        session.execute(update(SlackUser).values({changed: newer_value}))
+        session.commit()
+    newer = linked_member.stored()
+
+    linked_member.sync(slower, "second")
+
+    assert linked_member.stored() == newer
+
+
+def test_sync_waits_for_an_uncommitted_newer_link(isolated_postgres, linked_member):
+    slower = linked_member.read()
+    newest = (linked_member.ids["third"], linked_member.emails["third"])
+    with ThreadPoolExecutor(max_workers=1) as executor, Session(isolated_postgres) as session:
+        session.execute(
+            text("UPDATE slack_users SET user_id = :user_id, email = :email"),
+            {"user_id": newest[0], "email": newest[1]},
+        )
+        waiting = executor.submit(linked_member.sync, slower, "second")
+        with pytest.raises(TimeoutError):
+            waiting.result(timeout=0.5)
+        session.commit()
+        waiting.result(timeout=10)
+
+    assert linked_member.stored() == newest
+
+
 @pytest.mark.parametrize("production", [False, True])
 def test_failed_commit_rolls_back_all_identity_writes_and_cache(isolated_postgres, monkeypatch, production):
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
@@ -729,6 +851,18 @@ def test_failed_commit_rolls_back_all_identity_writes_and_cache(isolated_postgre
     with Session(isolated_postgres) as session:
         assert session.scalars(select(User)).all() == []
         assert session.scalars(select(SlackUser)).all() == []
+
+
+def test_linked_user_ids_hold_only_the_workspaces_linked_accounts(isolated_postgres, monkeypatch):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    linked = helper_functions.create_user(
+        {"id": "U_LINKED", "profile": {"email": "linked@example.invalid"}}, team_id="T_FIRST"
+    )
+    unlinked = helper_functions.create_user({"id": "U_UNLINKED", "profile": {}}, team_id="T_FIRST")
+    helper_functions.create_user({"id": "U_OTHER", "profile": {"email": "other@example.invalid"}}, team_id="T_SECOND")
+    assert unlinked.user_id is None
+
+    assert helper_functions.get_linked_user_ids("T_FIRST") == {"U_LINKED": linked.user_id}
 
 
 def test_nonproduction_same_slack_account_has_independent_workspace_links(isolated_postgres):

@@ -7,9 +7,10 @@ import logging
 import os
 import re
 import threading
+import time
 import traceback
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from logging import Logger
@@ -46,6 +47,17 @@ SLACK_USERS: Dict[tuple[str, str], SlackUser] = {}
 _REGION_RECORDS_REFRESH_LOCK = threading.RLock()
 _SLACK_USERS_REFRESH_LOCK = threading.RLock()
 
+# The scheduled job and the other bot instances change these tables from processes that cannot reach this cache, so
+# each instance re-reads settings and F3 user links once they are this old. Short enough that a relink soon takes
+# effect everywhere, long enough that resolving every PAX in a backblast stays in memory.
+CACHE_MAX_AGE_SECONDS = 5 * 60
+_region_records_checked_at: float | None = None
+_SLACK_USERS_CHECKED_AT: Dict[tuple[str, str], float] = {}
+
+
+def _is_stale(checked_at: float | None) -> bool:
+    return checked_at is None or time.monotonic() - checked_at > CACHE_MAX_AGE_SECONDS
+
 
 def _replace_cache_in_place(cache: dict, fresh: dict) -> None:
     """Replace cache entries in place without ever leaving the dict empty.
@@ -70,11 +82,64 @@ def ensure_slack_users_loaded() -> None:
 
 
 def ensure_region_records_loaded() -> None:
-    if REGION_RECORDS:
+    """Load the workspace settings, and reload them once they are stale.
+
+    A failed reload keeps the cached settings, so a database error does not stop an interaction that could use them.
+    """
+    if not REGION_RECORDS:
+        with _REGION_RECORDS_REFRESH_LOCK:
+            if not REGION_RECORDS:
+                update_local_region_records()
         return
-    with _REGION_RECORDS_REFRESH_LOCK:
-        if not REGION_RECORDS:
+    # One thread reloads; the others use the cached settings instead of waiting for it.
+    if not _is_stale(_region_records_checked_at) or not _REGION_RECORDS_REFRESH_LOCK.acquire(blocking=False):
+        return
+    try:
+        if _is_stale(_region_records_checked_at):
             update_local_region_records()
+    except Exception as error:
+        log_error_event(
+            logging.getLogger(__name__),
+            "slack.cache.refresh_failed",
+            error,
+            level=logging.WARNING,
+            cache="region_settings",
+        )
+    finally:
+        _REGION_RECORDS_REFRESH_LOCK.release()
+
+
+def _get_cached_slack_user(team_id: str, slack_user_id: str) -> SlackUser | None:
+    """Return the cached identity, re-reading its row first when its F3 user link is stale.
+
+    Only this row is re-read, so an active instance does not keep reloading every Slack user. A failed read keeps
+    the cached identity.
+    """
+    ensure_slack_users_loaded()
+    key = (team_id, slack_user_id)
+    cached = SLACK_USERS.get(key)
+    if not safe_get(cached, "user_id") or not _is_stale(_SLACK_USERS_CHECKED_AT.get(key)):
+        return cached
+    # Set before the read, so a failing database is retried once per interval instead of on every lookup.
+    _SLACK_USERS_CHECKED_AT[key] = time.monotonic()
+    try:
+        current = DbManager.find_first_record(
+            SlackUser, filters=[SlackUser.slack_team_id == team_id, SlackUser.slack_id == slack_user_id]
+        )
+    except Exception as error:
+        log_error_event(
+            logging.getLogger(__name__),
+            "slack.cache.refresh_failed",
+            error,
+            level=logging.WARNING,
+            cache="slack_users",
+        )
+        return cached
+    if current is None:
+        SLACK_USERS.pop(key, None)
+    else:
+        SLACK_USERS[key] = current
+    return current
 
 
 def get_location_display_name(location: Location) -> str:
@@ -373,15 +438,12 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
     if not team_id:
         raise ValueError("Slack team ID is required")
     if not constants.is_production_deployment():
-        ensure_slack_users_loaded()
-        cached_user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
+        cached_user = _get_cached_slack_user(team_id, slack_user_id)
         if cached_user and safe_get(cached_user, "user_id"):
             return cached_user
         return create_user({"id": slack_user_id}, region_record.org_id, team_id=team_id)
 
-    ensure_slack_users_loaded()
-
-    user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
+    user = _get_cached_slack_user(team_id, slack_user_id)
     # An unlinked cached identity can be linked when a member email becomes available.
     if not user or not safe_get(user, "user_id"):
         try:
@@ -440,6 +502,36 @@ def _parse_view_private_metadata(body: dict) -> dict:
         return {}
 
     return value if isinstance(value, dict) else {}
+
+
+def get_linked_user_ids(team_id: str) -> dict[str, int]:
+    """Return the F3 user ID linked to each Slack account in the workspace.
+
+    For forms whose save replaces the people they show. It reads the database instead of the SLACK_USERS cache,
+    because an outdated link would remove or swap one of them.
+    """
+    slack_users = DbManager.find_records(
+        SlackUser, filters=[SlackUser.slack_team_id == team_id, SlackUser.user_id.is_not(None)]
+    )
+    return {su.slack_id: su.user_id for su in slack_users}
+
+
+def opened_with_metadata(shown: Iterable[tuple]) -> dict[str, str]:
+    """Return the private_metadata entry that records the people a form shows, for `is_form_out_of_date`.
+
+    Each entry of `shown` holds a Slack ID and the F3 user ID it stood for. They are hashed because Slack limits
+    private_metadata to 3,000 characters.
+    """
+    return {constants.FORM_OPENED_WITH: hashlib.sha256(json.dumps(sorted(shown)).encode("utf-8")).hexdigest()}
+
+
+def is_form_out_of_date(body: dict, shown: Iterable[tuple]) -> bool:
+    """Whether the submitted form opened with different people from `shown`, the ones it would show now.
+
+    The form submits Slack IDs only, so after a relink its selections stand for people the admin did not see.
+    """
+    opened_with = safe_get(_parse_view_private_metadata(body), constants.FORM_OPENED_WITH)
+    return opened_with != opened_with_metadata(shown)[constants.FORM_OPENED_WITH]
 
 
 def get_member_email(value) -> str | None:
@@ -547,6 +639,7 @@ def update_local_slack_users(slack_user: SlackUser = None) -> None:
         SLACK_USERS[(slack_user.slack_team_id, slack_user.slack_id)] = slack_user
         return
     with _SLACK_USERS_REFRESH_LOCK:
+        checked_at = time.monotonic()
         slack_users: List[SlackUser] = DbManager.find_records(SlackUser, filters=[True])
         selected = {}
         for user in sorted(
@@ -559,6 +652,7 @@ def update_local_slack_users(slack_user: SlackUser = None) -> None:
         ):
             selected.setdefault((user.slack_team_id, user.slack_id), user)
         _replace_cache_in_place(SLACK_USERS, selected)
+        _SLACK_USERS_CHECKED_AT.update(dict.fromkeys(selected, checked_at))
 
 
 def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> SlackSettings | None:
@@ -745,8 +839,11 @@ def get_request_type(body: dict) -> Tuple[str]:
 
 
 def update_local_region_records() -> None:
+    global _region_records_checked_at
     print("Updating local region records...")
     with _REGION_RECORDS_REFRESH_LOCK:
+        # Set before the read, so a failing database is retried once per interval instead of on every interaction.
+        _region_records_checked_at = time.monotonic()
         slack_space_records: List[SlackSpace] = DbManager.find_records(SlackSpace, filters=[True])
         region_records = []
         for slack_space in slack_space_records:

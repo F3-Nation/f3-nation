@@ -12,7 +12,13 @@ from infrastructure.api_client.refusal import describe_refusal
 from utilities import storage
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import get_user, safe_convert, safe_get, upload_files_to_storage
+from utilities.helper_functions import (
+    _parse_view_private_metadata,
+    get_user,
+    safe_convert,
+    safe_get,
+    upload_files_to_storage,
+)
 from utilities.slack import actions
 from utilities.slack.orm import (
     ActionsBlock,
@@ -51,9 +57,13 @@ USER_FORM_F3_NAME_ORIGIN = "user_f3_name_origin"
 USER_META_F3_NAME_ORIGIN = "f3_name_origin"
 USER_FORM_F3_WHY = "user_f3_why"
 USER_META_F3_WHY = "my_f3_why"
+FORM_F3_USER_ID = "f3_user_id"
 PROFILE_PATH = "/v1/me/profile"
 PROFILE_SAVE_FAILED = "Your profile couldn't be saved. Please try again."
 PHOTO_SAVE_FAILED = "Your profile was saved, but your photo couldn't be uploaded. Please try again."
+FORM_OUT_OF_DATE = (
+    "Your changes weren't saved because this form is out of date. Please reopen User Settings and try again."
+)
 
 
 def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -110,6 +120,8 @@ def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict
         stats_url = f"{os.getenv('STATS_URL')}/stats/pax/{user.id}"
         form.blocks[action_block_index].elements[0].url = stats_url
 
+    # Lets the save tell whose values fill this form. It is only compared, never used to choose the profile to save.
+    metadata = {FORM_F3_USER_ID: user.id}
     try:
         if safe_get(body, actions.LOADING_ID):
             form.update_modal(
@@ -117,6 +129,7 @@ def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict
                 view_id=safe_get(body, actions.LOADING_ID),
                 title_text="User Settings",
                 callback_id=USER_FORM_ID,
+                parent_metadata=metadata,
             )
         else:
             form.post_modal(
@@ -124,6 +137,7 @@ def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict
                 trigger_id=safe_get(body, "trigger_id"),
                 title_text="User Settings",
                 callback_id=USER_FORM_ID,
+                parent_metadata=metadata,
                 new_or_add="add",
             )
     except Exception as e:
@@ -136,6 +150,7 @@ def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict
                 view_id=safe_get(body, actions.LOADING_ID),
                 title_text="User Settings",
                 callback_id=USER_FORM_ID,
+                parent_metadata=metadata,
             )
         else:
             form.post_modal(
@@ -143,6 +158,7 @@ def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict
                 trigger_id=safe_get(body, "trigger_id"),
                 title_text="User Settings",
                 callback_id=USER_FORM_ID,
+                parent_metadata=metadata,
                 new_or_add="add",
             )
 
@@ -190,6 +206,13 @@ def handle_user_form(body: dict, client: WebClient, logger: Logger, context: dic
         safe_get(body, "user", "id") or safe_get(body, "user_id"), region_record, client, logger
     )
     if not slack_user.user_id:
+        return
+
+    # The form sends back every field it was filled with. If the Slack account was linked to another F3 user while the
+    # form was open, saving would copy one person's name and emergency contact onto the other's profile.
+    if safe_get(_parse_view_private_metadata(body), FORM_F3_USER_ID) != slack_user.user_id:
+        logger.warning("slackbot.profile.save_refused reason=form_out_of_date")
+        send_error_response(body, client, FORM_OUT_OF_DATE)
         return
 
     fields = {

@@ -65,7 +65,6 @@ JOBS = [
     ("f3versary_announcements", "send_f3versary_announcements", "f3versary_announcements.send_f3versary_announcements"),
     ("monthly_reporting", "cycle_all_orgs", "monthly_reporting.cycle_all_orgs"),
     ("kotter_reports", "send_kotter_reports", "kotter_reports.send_kotter_reports"),
-    ("requests", "post", "hourly_runner.notify_completion"),
 ]
 SENSITIVE = "member@example.invalid xoxb-synthetic-token SELECT private_data U_SYNTHETIC_MEMBER"
 
@@ -148,7 +147,7 @@ def test_hourly_success_keeps_job_selection(monkeypatch, caplog, run_reporting):
 )
 def test_hourly_failure_bounds_exception_class(monkeypatch, caplog, capsys, name, expected):
     error = type(name, (Exception,), {})(SENSITIVE)
-    stub_jobs(monkeypatch, "hourly_runner.notify_completion", error)
+    stub_jobs(monkeypatch, "kotter_reports.send_kotter_reports", error)
     with caplog.at_level(logging.ERROR):
         hourly_runner.run_all_hourly_scripts()
     record = next(record for record in caplog.records if record.name == "scripts.hourly_runner")
@@ -221,7 +220,6 @@ def test_hourly_runner_preserves_job_arguments(monkeypatch, failure):
         ("f3versary_announcements.send_f3versary_announcements", (), {"force": True}),
         ("monthly_reporting.cycle_all_orgs", (), {"run_org_id": 123}),
         ("kotter_reports.send_kotter_reports", (), {"force": True, "run_org_id": 123}),
-        ("hourly_runner.notify_completion", (f"{hourly_runner.APP_URL}/hourly-runner-complete",), {}),
     ]
 
 

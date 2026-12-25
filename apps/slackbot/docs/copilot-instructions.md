@@ -105,7 +105,7 @@ The boolean flag controls whether a loading modal appears before the handler run
 - `safe_get(data, *keys)` - nested dict access without KeyErrors (handles dicts, lists, SlackResponse, SQLAlchemy Rows)
 - `get_region_record(team_id, ...)` - fetches `SlackSettings` for a workspace
 - `REGION_RECORDS` - in-memory cache of SlackSettings by team_id
-- `update_local_region_records()` - refreshes cache (called by hourly runner)
+- `update_local_region_records()` - refreshes this instance's cache; call it after saving settings. `get_region_record` also reloads settings older than `CACHE_MAX_AGE_SECONDS`
 
 ### Scripts & Automation
 
@@ -114,7 +114,7 @@ The boolean flag controls whether a loading modal appears before the handler run
 - Entrypoint: `scripts/hourly_runner.py` - runs all scheduled tasks
 - Separate Docker image (see `scripts/Dockerfile`) with heavy deps (Playwright, pandas, plotting libs)
 - Deployed as Cloud Run Job
-- Calls back to main app via `/hourly-runner-complete` webhook
+- Never calls the bot: each instance re-reads workspace settings and F3 user links as its cached copies age
 
 **Key scripts**:
 

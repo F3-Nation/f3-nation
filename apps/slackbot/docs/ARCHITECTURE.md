@@ -74,7 +74,7 @@ features/<module>.py   (handler function)
 
 - **What**: Scheduled Cloud Run Jobs (hourly runner and sub-tasks).
 - Deployed as a **separate Docker image** with heavy dependencies (Playwright, pandas).
-- Calls back to the main app via the `/hourly-runner-complete` HTTP endpoint.
+- Shares only the database with the bot. Each bot instance re-reads workspace settings, and the F3 user a Slack account is linked to, once its cached copy is older than `CACHE_MAX_AGE_SECONDS`, so it picks up those changes without being called. Cached names and avatars are not checked for age.
 
 ---
 
