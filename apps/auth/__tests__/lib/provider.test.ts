@@ -365,6 +365,30 @@ describe("authorization code flow", () => {
     expect(row!.meta?.onboarding_completed).toEqual(expect.any(String));
   });
 
+  it("refuses a home region that isn't a region id", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    for (const homeRegionId of ["abc", "-4", "1.5"]) {
+      expect(
+        await saveOnboarding(provider.db, userId, {
+          firstName: "Pat",
+          lastName: "Smith",
+          homeRegionId,
+        }),
+      ).toEqual({
+        ok: false,
+        error: "Choose a region from the list.",
+        field: "homeRegionId",
+      });
+    }
+    const [row] = await provider.db
+      .select({ meta: users.meta })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row!.meta?.onboarding_completed).toBeUndefined();
+  });
+
   it("reports a missing user", async () => {
     expect(
       await saveOnboarding(provider.db, 2_000_000_000, {

@@ -37,13 +37,16 @@ const onboardingSchema = CrupdateUserSchema.pick({
   emergencyContact: optionalText(CrupdateUserSchema.shape.emergencyContact),
   emergencyPhone: optionalText(CrupdateUserSchema.shape.emergencyPhone),
   emergencyNotes: optionalText(CrupdateUserSchema.shape.emergencyNotes),
-  homeRegionId: z.coerce
-    .number()
-    .int()
-    .positive()
-    .max(2_147_483_647)
-    .nullish()
-    .catch(null),
+  // The picker submits "" for no region; anything else must be a region id.
+  homeRegionId: z.preprocess(
+    (value) => (value === "" ? null : value),
+    z.coerce
+      .number({ error: "Choose a region from the list." })
+      .int({ error: "Choose a region from the list." })
+      .positive({ error: "Choose a region from the list." })
+      .max(2_147_483_647, { error: "Choose a region from the list." })
+      .nullish(),
+  ),
 });
 
 export interface OnboardingProfile {
