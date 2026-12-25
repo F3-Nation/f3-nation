@@ -1,6 +1,5 @@
 "use client";
 
-import { MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS } from "~/map-constants";
 import type { ComponentProps } from "react";
 import Image from "next/image";
 import Link from "next/link";

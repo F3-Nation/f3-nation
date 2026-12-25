@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@acme/shared/app/constants";
+import { DEFAULT_CENTER } from "@acme/shared/app/constants";
+
+import { DEFAULT_ZOOM } from "~/map-constants";
 
 const defaultView = {
   center: { lat: DEFAULT_CENTER[0], lng: DEFAULT_CENTER[1] },
