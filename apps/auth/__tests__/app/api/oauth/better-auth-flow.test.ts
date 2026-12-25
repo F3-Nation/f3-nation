@@ -1,10 +1,10 @@
 // The /api/oauth/* adapters with AUTH_USE_BETTER_AUTH on, driven end to end
-// against a real memoryAdapter Better Auth instance: packages/sso's request
+// against a real memoryAdapter Better Auth instance: packages/sso-old's request
 // shapes in, tokens its verifier accepts out.
 import type { NextRequest } from "next/server";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { decodeJwt } from "jose";
-import { verifyAccessToken } from "@f3nation/sso";
+import { verifyAccessToken } from "@f3nation/sso-old";
 
 import type * as BetterAuthModule from "~/lib/better-auth";
 
@@ -100,7 +100,7 @@ let profiles: ReturnType<typeof createFlowAuth>["profiles"];
 let sessionToken: string;
 let client: { clientId: string; clientSecret: string };
 
-// One instance for the whole file: @f3nation/sso caches the JWKS it fetched
+// One instance for the whole file: @f3nation/sso-old caches the JWKS it fetched
 // per URL, so a second instance's keys wouldn't verify.
 beforeAll(async () => {
   ({ auth, memoryDb, profiles } = createFlowAuth({ [EMAIL]: USER_ID }));
@@ -138,7 +138,7 @@ async function codeFor(extra: Record<string, string> = {}) {
   return { code: code!, verifier: pkce.verifier };
 }
 
-/** The exchange packages/sso makes: secret in the body, no resource. */
+/** The exchange packages/sso-old makes: secret in the body, no resource. */
 async function exchange(
   code: string,
   verifier: string,
@@ -199,7 +199,7 @@ async function verifyLikeAdmin(accessToken: string) {
 }
 
 describe("/api/oauth/* through Better Auth", () => {
-  it("issues a JWT access token packages/sso verifies, though neither request sends a resource", async () => {
+  it("issues a JWT access token packages/sso-old verifies, though neither request sends a resource", async () => {
     const body = await tokens();
 
     expect(body.access_token.split(".")).toHaveLength(3);

@@ -5,7 +5,7 @@ import {
   for_each = toset([
     "me-staging", "me-production", "tofu-plan", "api-staging", "api-production",
     "admin-staging", "admin-production", "analytics-nonprod", "analytics-production",
-    "auth-staging", "auth-production", "auth3-staging", "auth3-production", "copilot", "github-pages",
+    "auth-staging", "auth-production", "copilot", "github-pages",
     "map-staging", "map-production", "posthog-production", "region-pages-staging", "region-pages-production",
     "release-please", "slackbot-staging", "slackbot-production", "staging-refresh",
   ])
@@ -64,8 +64,6 @@ locals {
     "analytics-production/WIF_SA",
     "auth-staging/WIF_SA",
     "auth-production/WIF_SA",
-    "auth3-staging/WIF_SA",
-    "auth3-production/WIF_SA",
     "map-staging/WIF_SA",
     "map-production/WIF_SA",
     "region-pages-staging/WIF_SA",

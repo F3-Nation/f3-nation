@@ -10,7 +10,6 @@ locals {
   users = {
     BigGillyStyle  = 1938508
     evanpetzoldt   = 48631145
-    marquezluis    = 7348547
     michaeldpotter = 6589130
     taterhead247   = 26818765
   }
@@ -184,25 +183,6 @@ locals {
       variables = {
         WIF_SA = "github-actions-deploy@f3-slackbot.iam.gserviceaccount.com"
       }
-    }
-    # No workflow deploys through the two auth3 environments. Any branch or
-    # tag could, since neither limits its refs.
-    "auth3-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      any_ref           = true
-      branches          = []
-      tags              = []
-      variables         = { WIF_SA = "github-actions-deploy@f3-authentication-staging.iam.gserviceaccount.com" }
-    }
-    "auth3-production" = {
-      reviewers           = ["marquezluis", "michaeldpotter", "taterhead247"]
-      prevent_self_review = false
-      can_admins_bypass   = true
-      any_ref             = true
-      branches            = []
-      tags                = []
-      variables           = { WIF_SA = "github-actions-deploy@f3-authentication.iam.gserviceaccount.com" }
     }
     # Copilot's cloud agent runs its jobs here, on the branches it creates.
     "copilot" = {

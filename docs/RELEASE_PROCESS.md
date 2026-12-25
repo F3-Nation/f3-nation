@@ -88,7 +88,7 @@ The tag triggers the corresponding deploy workflow:
 | ------------- | ---------------------------------------- | -------------------------------------------- |
 | `me@*`        | `.github/workflows/deploy-me.yml`        | `me-staging` → `me.f3nation.com`             |
 | `admin@*`     | `.github/workflows/deploy-admin.yml`     | `admin-staging` → `admin.f3nation.com`       |
-| `auth@*`      | `.github/workflows/deploy-auth.yml`      | `auth-staging` → `auth.f3nation.com`         |
+| `auth@*`      | `.github/workflows/deploy-auth.yml`      | `auth-staging` → `auth3.f3nation.com`        |
 | `slackbot@*`  | `.github/workflows/deploy-slackbot.yml`  | `slackbot-staging` → `slackbot-production`   |
 | `analytics@*` | `.github/workflows/deploy-analytics.yml` | `analytics-nonprod` → `analytics-production` |
 
@@ -120,10 +120,7 @@ A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
 doesn't have, so choose the tag itself there; each `*-production` environment
-accepts its app's release tags. `deploy-auth3.yml` is the exception: its
-`auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
-from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
-Dockerfile the workflow on `main` names. A tag's own workflow runs its own
+accepts its app's release tags. The exception is `auth@` tags up to `auth@2.10.3`: their workflow file deploys the frozen auth2 service `f3-auth`, so never re-deploy or re-run them (see `apps/auth/README.md`). A tag's own workflow runs its own
 deploy jobs, so a tag cut before an app's deploy had `plan-prod` deploys
 production with no published change list to read or check.
 
@@ -193,7 +190,7 @@ reusable workflows (`_deploy-cloudrun.yml`, `_deploy-cloudrun-job.yml`) put
 project, region, and Cloud Run service or job, with `cancel-in-progress: false`.
 So two tags for the same app (for example a release and a manual re-deploy of
 an older tag) can never deploy the same service at the same time, while
-unrelated services, and `f3-auth` and `f3-auth3`, still deploy in parallel.
+unrelated services still deploy in parallel.
 
 What this does not guarantee:
 

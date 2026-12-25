@@ -8,6 +8,7 @@
 | #   | Date       | Amended by                                      | What changed                                                                                                                                 |
 | --- | ---------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | 2026-12-08 | [ADR 0008](0008-positions-grant-permissions.md) | An API key acting as itself never satisfies `security.manage`, so it can't grant or remove roles or assign positions that grant permissions. |
+| 2   | 2026-12-23 | [ADR 0009](0009-vanilla-oidc-provider.md)       | NextAuth is replaced by one OIDC provider, so once every app has moved to it no cookie session carries roles.                                |
 
 ## Context
 
@@ -265,9 +266,9 @@ the API can express every rule that governs it.
   example, confirming it by email before it can be used for a user who holds
   roles) is separate work, and it matters more once this exists.
 - **Role changes apply at once** for delegated calls, because the user's
-  grants are read per request. That differs from cookie sessions, which keep
+  grants are read per request. ~~That differs from cookie sessions, which keep
   the roles read at sign-in until the session is refreshed or the person
-  signs in again.
+  signs in again.~~ (see [Amendment 2](#amendments))
 - **Two more things to keep correct on every delegated endpoint:** the opt-in
   and the scope check. An endpoint that opts in but checks only "has the role
   on some org" lets a region admin act outside their region through the bot,
