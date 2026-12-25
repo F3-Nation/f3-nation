@@ -284,5 +284,5 @@ shared "anonymous" bucket) — a per-instance limit, not a global cap.
     reach Google or got an error back. `map.places_lookup.timed_out` is the
     same for a lookup unanswered after 10 seconds (AC-27). Each page sends at
     most one per cause per minute, and none while it is hidden or offline.
-    `places_lookup_suppressed` on each report counts the repeats of its cause
-    that the limit dropped since the last one.
+    `places_lookup_suppressed` on each report counts the failures of its cause
+    since the last one that the limit dropped or that couldn't be sent.

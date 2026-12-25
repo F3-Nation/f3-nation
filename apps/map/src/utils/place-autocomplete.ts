@@ -51,16 +51,17 @@ function checkRateLimit(): boolean {
 // visitor who types through one from flooding error tracking.
 const REPORT_INTERVAL_MS = 60_000;
 const lastReported = new Map<string, number>();
-// Repeats dropped by the rate limit, per cause, since the last report sent.
+// Failures not reported, per cause, since the last report sent: repeats dropped
+// by the rate limit, and reports that couldn't be sent.
 const suppressed = new Map<string, number>();
 
 /**
  * Sends a failed lookup to PostHog, since the visitor sees only cached places
  * or none. Timeouts get their own `event` property, so slow answers can be told
  * apart from errors. Each report carries `places_lookup_suppressed`: how many
- * repeats of its cause were dropped since the last one. Failures while the page
- * is hidden or the browser is offline are neither sent nor counted, because
- * they say nothing about Google.
+ * failures of its cause went unreported since the last one. Failures while the
+ * page is hidden or the browser is offline are neither sent nor counted,
+ * because they say nothing about Google.
  */
 function reportLookupFailure(error: unknown, timedOut: boolean) {
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
@@ -88,7 +89,8 @@ function reportLookupFailure(error: unknown, timedOut: boolean) {
     suppressed.delete(cause);
   } catch {
     // An ad blocker can make captureException throw. Losing the report is
-    // better than leaving the search without an answer.
+    // better than leaving the search without an answer; count it as dropped.
+    suppressed.set(cause, dropped + 1);
   }
 }
 

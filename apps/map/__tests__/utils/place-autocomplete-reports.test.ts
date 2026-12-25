@@ -182,7 +182,7 @@ describe("place lookup failure reports", () => {
     expect(captureException).toHaveBeenCalledTimes(3);
     expect(captureException).toHaveBeenLastCalledWith(expect.any(Error), {
       ...FAILED,
-      places_lookup_suppressed: 1,
+      places_lookup_suppressed: 2,
     });
   });
 
