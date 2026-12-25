@@ -859,6 +859,9 @@ export const userRouter = {
       z.object({
         id: z.coerce
           .number()
+          .int()
+          .min(1)
+          .max(2147483647)
           .describe("The unique identifier of the user to delete"),
       }),
     )
@@ -868,7 +871,7 @@ export const userRouter = {
       tags: ["user"],
       summary: "Delete user",
       description:
-        "Permanently delete a user and all their role assignments. Requires F3 Nation admin role and cannot be undone.",
+        "Permanently delete a user and all their role assignments. Requires F3 Nation admin role and cannot be undone. An ID that is not a whole number from 1 to 2147483647 returns 400.",
     })
     .handler(async ({ context: ctx, input }) => {
       const [f3nationOrg] = await ctx.db
