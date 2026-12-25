@@ -2038,6 +2038,16 @@ describe("User Router", () => {
       }
     });
 
+    it("rejects an id outside 1 to 2147483647 as a validation error", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const client = createTestClient();
+      for (const id of [0, -1, 1.5, 2_147_483_648]) {
+        await expect(client.user.delete({ id })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+      }
+    });
+
     it("should delete a user and their roles", async () => {
       const dbInstance = db;
 

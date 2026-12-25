@@ -27033,7 +27033,7 @@
     },
     "/v1/user/delete/{id}": {
       "delete": {
-        "description": "Permanently delete a user and all their role assignments. Requires F3 Nation admin role and cannot be undone.",
+        "description": "Permanently delete a user and all their role assignments. Requires F3 Nation admin role and cannot be undone. An ID that is not a whole number from 1 to 2147483647 returns 400.",
         "operationId": "user.delete",
         "parameters": [
           {
@@ -27045,7 +27045,9 @@
             "required": true,
             "schema": {
               "description": "The unique identifier of the user to delete",
-              "type": "number"
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
             }
           }
         ],
