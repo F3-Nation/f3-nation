@@ -65,7 +65,10 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
     const queryParamCenter =
       locLat != null && locLon != null
         ? { lat: locLat, lng: locLon }
-        : queryLat != null && queryLon != null
+        : queryLat != null &&
+            Math.abs(queryLat) <= 90 &&
+            queryLon != null &&
+            Math.abs(queryLon) <= 180
           ? { lat: queryLat, lng: queryLon }
           : null;
 
@@ -76,8 +79,7 @@ const SuspendedInitialLocationProvider = (params: { children: ReactNode }) => {
     // The link's zoom: street level unless the URL sets one.
     const linkZoom = getInitialZoom({
       queryZoom,
-      hasQueryLocation:
-        !!queryLocationId || (queryLat != null && queryLon != null),
+      hasQueryLocation: !!queryLocationId || !!queryParamCenter,
       storedZoom: mapStore.get("zoom"),
     });
 

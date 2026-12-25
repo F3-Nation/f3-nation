@@ -20,6 +20,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features import strava
+from features.calendar.series import PartialSeriesCreateError, SeriesAccessError, SeriesEditError, series_date_errors
 from infrastructure.api_client.exceptions import (
     F3ApiAuthError,
     F3ApiError,
@@ -39,7 +40,7 @@ from utilities.helper_functions import (
     update_local_region_records,
 )
 from utilities.routing import MAIN_MAPPER
-from utilities.slack.actions import EVENT_PREBLAST_HC_UN_HC, LOADING_ID
+from utilities.slack.actions import ADD_SERIES_CALLBACK_ID, EVENT_PREBLAST_HC_UN_HC, LOADING_ID
 from utilities.slack_tokens.crypto import check_encryption_key
 
 
@@ -63,7 +64,11 @@ is_production_deployment()
 setup_debugger()
 
 
-def get_user_facing_error_message(exc: Exception) -> str:
+def get_user_facing_error_message(exc: Exception, request_id: str | None = None) -> str:
+    if isinstance(exc, (SeriesAccessError, SeriesEditError, PartialSeriesCreateError)):
+        return str(exc)
+    if request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409:
+        return "The series changed. Reopen Manage Series and try again."
     if isinstance(exc, (UnlinkedSlackIdentityError, StravaNotConnectedError)):
         return str(exc)
     if isinstance(exc, F3ApiAuthError):
@@ -189,6 +194,9 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             if submission_view_id:
                 body["submission_view_id"] = submission_view_id
 
+            if request_id == ADD_SERIES_CALLBACK_ID and (errors := series_date_errors(body)):
+                ack(response_action="errors", errors=errors)
+                return
             if has_submission_ack:
                 logger.info("View submission received, sending loading modal...")
                 ack(
@@ -225,9 +233,15 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
             send_error_response(
                 body=body,
                 client=client,
-                error=get_user_facing_error_message(exc),
+                error=get_user_facing_error_message(exc, request_id),
             )
-            if isinstance(exc, F3ApiError):
+            if isinstance(exc, PartialSeriesCreateError):
+                exc = exc.failure
+            if request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409:
+                logger.warning("slack.series.save_conflict status=%s", exc.status_code)
+            elif isinstance(exc, (SeriesAccessError, SeriesEditError)):
+                logger.warning("slack.series.save_rejected reason=%s", type(exc).__name__)
+            elif isinstance(exc, F3ApiError):
                 handler_name = getattr(run_function, "__name__", type(run_function).__name__)
                 status = str(exc.status_code)
                 # One ERROR record per failure: F3ApiError's own text is only the

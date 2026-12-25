@@ -16,8 +16,8 @@ vi.mock("next/navigation", () => ({
   redirect: redirectMock,
 }));
 
-vi.mock("@f3nation/sso-next", async () => {
-  const actual = await vi.importActual("@f3nation/sso-next");
+vi.mock("@f3nation/sso-next-old", async () => {
+  const actual = await vi.importActual("@f3nation/sso-next-old");
   return { ...actual, verifyAccessToken: verifyAccessTokenMock };
 });
 
@@ -196,6 +196,53 @@ describe("auth server helpers", () => {
       sub: "42",
       email: "test@example.com",
       userId: 42,
+    });
+  });
+
+  it("tells a session that could not be checked from one that is not there", async () => {
+    cookiesMock.mockResolvedValue({
+      get: vi.fn().mockReturnValue({ value: "token-unchecked" }),
+    });
+    verifyAccessTokenMock.mockResolvedValue({
+      ok: false,
+      code: "jwks_unavailable",
+      error: "fetch failed",
+    });
+
+    const { checkSession, getSessionUser } = await import("@/lib/auth/server");
+
+    expect(await checkSession()).toEqual({ status: "unavailable" });
+    // callers that only ask who he is still get nobody
+    expect(await getSessionUser()).toBeNull();
+  });
+
+  it("checks a session as signed out without a cookie or with a dead token, and signed in with a good one", async () => {
+    cookiesMock.mockResolvedValue({
+      get: vi.fn().mockReturnValue(undefined),
+    });
+    const { checkSession } = await import("@/lib/auth/server");
+    expect(await checkSession()).toEqual({ status: "signed_out" });
+
+    cookiesMock.mockResolvedValue({
+      get: vi.fn().mockReturnValue({ value: "token-dead" }),
+    });
+    verifyAccessTokenMock.mockResolvedValue({
+      ok: false,
+      code: "invalid_token",
+      error: "bad signature",
+    });
+    expect(await checkSession()).toEqual({ status: "signed_out" });
+
+    cookiesMock.mockResolvedValue({
+      get: vi.fn().mockReturnValue({ value: "token-good" }),
+    });
+    verifyAccessTokenMock.mockResolvedValue({
+      ok: true,
+      payload: { sub: "7", email: "auth@example.com" },
+    });
+    expect(await checkSession()).toEqual({
+      status: "signed_in",
+      user: { sub: "7", email: "auth@example.com", userId: 7 },
     });
   });
 

@@ -16,6 +16,11 @@
       ]
     },
     {
+      "path": "docs/specs/admin-workout-end-dates.md",
+      "description": "Recurring workout end date opt-in, confirmation, preservation and clearing in Admin and Slackbot.",
+      "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
+    },
+    {
       "path": "docs/specs/admin-user-home-region.md",
       "description": "Source-admin home-region correction permissions, active destination validation, concurrency, confirmation and attribution; no member notifications.",
       "scope": [
@@ -80,6 +85,8 @@
         "packages/auth/**",
         "packages/sso/**",
         "packages/sso-next/**",
+        "packages/sso-old/**",
+        "packages/sso-next-old/**",
         "apps/*/src/proxy.ts",
         "packages/api/src/shared.ts"
       ]
@@ -125,19 +132,32 @@
       "scope": ["packages/db/**"]
     },
     {
-      "path": "packages/sso-next/AGENTS.md",
-      "description": "Conventions for packages/sso-next/.",
-      "scope": ["packages/sso-next/**"]
+      "path": "packages/sso-next-old/AGENTS.md",
+      "description": "Conventions for packages/sso-next-old/.",
+      "scope": ["packages/sso-next-old/**"]
     },
     {
-      "path": "packages/sso/AGENTS.md",
-      "description": "Conventions for packages/sso/.",
-      "scope": ["packages/sso/**"]
+      "path": "packages/sso-old/AGENTS.md",
+      "description": "Conventions for packages/sso-old/.",
+      "scope": ["packages/sso-old/**"]
     },
     {
       "path": "packages/ui/AGENTS.md",
       "description": "Conventions for packages/ui/.",
       "scope": ["packages/ui/**"]
+    },
+    {
+      "path": "docs/specs/me-beatdown-breakdown.md",
+      "description": "Feature spec: a signed-in man's own year in review from actual attendance; what counts as a post, self-only access and what is shown of other men.",
+      "scope": [
+        "packages/api/src/router/me/**",
+        "packages/api/src/lib/breakdown*"
+      ]
+    },
+    {
+      "path": "docs/specs/me-breakdown-page.md",
+      "description": "Feature spec: the F3 Me page at /<year> that tells a signed-in man the story of his year from me.breakdown; which scenes show, navigation, empty and outage states.",
+      "scope": ["apps/me/**"]
     },
     {
       "path": "docs/specs/admin-position-org-level.md",

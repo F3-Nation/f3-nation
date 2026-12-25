@@ -988,7 +988,14 @@ export const eventRouter = {
           message: "AO ID is required",
         });
       }
-      const { eventTypeIds, eventTagIds, meta, ...eventData } = input;
+      const {
+        eventTypeIds,
+        eventTagIds,
+        meta,
+        expectedEndDate,
+        requireRegionMatch,
+        ...eventData
+      } = input;
       const normalizedEventTagIds =
         eventTagIds === undefined ? undefined : [...new Set(eventTagIds)];
       const mapSeed =
@@ -1025,7 +1032,12 @@ export const eventRouter = {
           ),
         ].sort((a, b) => a - b);
         const lockedAos = await transactionDb
-          .select({ id: schema.orgs.id, parentId: schema.orgs.parentId })
+          .select({
+            id: schema.orgs.id,
+            parentId: schema.orgs.parentId,
+            isActive: schema.orgs.isActive,
+            orgType: schema.orgs.orgType,
+          })
           .from(schema.orgs)
           .where(inArray(schema.orgs.id, lockedAoIds))
           .orderBy(asc(schema.orgs.id))
@@ -1054,6 +1066,30 @@ export const eventRouter = {
           targetOrgId: input.aoId,
           entity: "Event",
         });
+        if (
+          requireRegionMatch &&
+          (lockedAos.length !== lockedAoIds.length ||
+            lockedAos.some(
+              (ao) =>
+                ao.parentId !== input.regionId ||
+                !ao.isActive ||
+                ao.orgType !== "ao",
+            ))
+        ) {
+          throw new ORPCError("CONFLICT", {
+            message:
+              "The workout region changed. Reopen the series and try again.",
+          });
+        }
+        if (
+          input.id &&
+          expectedEndDate !== undefined &&
+          transactionExistingEvent?.endDate !== expectedEndDate
+        ) {
+          throw new ORPCError("CONFLICT", {
+            message: "The end date changed. Reopen the workout and try again.",
+          });
+        }
         await assertEventRefsInScope({
           ctx: transactionContext,
           aoId: input.aoId,
@@ -1230,10 +1266,9 @@ export const eventRouter = {
         if (result.dayOfWeek || transactionExistingEvent?.dayOfWeek) {
           const {
             changedInstanceFields,
-            isStructuralChange,
+            syncExistingSeries,
             createEventInstancesForSeries,
             updateFutureInstances,
-            recreateFutureInstances,
             softDeleteFutureInstancesForSeries,
             reactivateFutureInstancesForSeries,
           } = await import("../lib/cascade-service");
@@ -1290,7 +1325,8 @@ export const eventRouter = {
             ) {
               await softDeleteFutureInstancesForSeries(
                 transactionDb,
-                result.id,
+                seriesData,
+                ctx.session,
               );
             } else if (!isDeactivationTransition && result.dayOfWeek) {
               if (!transactionExistingEvent.dayOfWeek) {
@@ -1305,7 +1341,8 @@ export const eventRouter = {
               } else {
                 await reactivateFutureInstancesForSeries(
                   transactionDb,
-                  result.id,
+                  seriesData,
+                  ctx.session,
                 );
               }
             }
@@ -1337,49 +1374,13 @@ export const eventRouter = {
               seriesData.startDate,
             );
           } else if (transactionExistingEvent.dayOfWeek) {
-            // Existing series: check for structural changes
-            const existingSeriesData = {
-              dayOfWeek: transactionExistingEvent.dayOfWeek,
-              recurrencePattern: transactionExistingEvent.recurrencePattern,
-              recurrenceInterval: transactionExistingEvent.recurrenceInterval,
-              indexWithinInterval: transactionExistingEvent.indexWithinInterval,
-              startDate: transactionExistingEvent.startDate,
-              endDate: transactionExistingEvent.endDate,
-            };
-
-            const updatedSeriesData = {
-              dayOfWeek: result.dayOfWeek,
-              recurrencePattern: result.recurrencePattern,
-              recurrenceInterval: result.recurrenceInterval,
-              indexWithinInterval: result.indexWithinInterval,
-              startDate: result.startDate,
-              endDate: result.endDate,
-            };
-
-            if (isStructuralChange(existingSeriesData, updatedSeriesData)) {
-              // Structural change: delete and recreate future instances
-              await recreateFutureInstances(transactionDb, {
-                ...seriesData,
-              });
-            } else if (changedFields.length > 0) {
-              // Non-structural change: write only the changed fields to
-              // future instances, preserving differing overridable fields on
-              // marked exceptions. Closed dates keep their types and tags.
-              await updateFutureInstances(
-                transactionDb,
-                {
-                  ...seriesData,
-                  // An omitted tag field must not overwrite per-instance
-                  // overrides during an in-place series update.
-                  eventTagIds:
-                    normalizedEventTagIds === undefined
-                      ? undefined
-                      : effectiveEventTagIds,
-                },
-                undefined,
-                { fields: changedFields, previous: transactionExistingEvent },
-              );
-            }
+            await syncExistingSeries(
+              transactionDb,
+              transactionExistingEvent,
+              seriesData,
+              changedFields,
+              ctx.session,
+            );
           } else {
             // Converting a non-series event to a series: create instances from series start date
             await createEventInstancesForSeries(
@@ -1581,7 +1582,11 @@ export const eventRouter = {
 
         const { softDeleteFutureInstancesForSeries } =
           await import("../lib/cascade-service");
-        await softDeleteFutureInstancesForSeries(tx, input.id);
+        await softDeleteFutureInstancesForSeries(
+          tx as unknown as AppDb,
+          event,
+          ctx.session,
+        );
       });
 
       // Notify webhooks and invalidate cache about the event deletion

@@ -13,6 +13,12 @@ import type { AppDb } from "@acme/db/client";
 import { UserRole } from "@acme/shared/app/enums";
 
 import { personalUserProcedure, protectedProcedure } from "../../shared";
+import {
+  breakdownAsOf,
+  breakdownInputSchema,
+  breakdownSchema,
+  fetchBreakdown,
+} from "./breakdown";
 
 /**
  * /me router — self-service endpoints for authenticated users.
@@ -232,6 +238,37 @@ export const meRouter = {
     .handler(async ({ context: ctx }) => {
       const user = await fetchFullProfile(ctx.db, ctx.session!.id);
       return { user };
+    }),
+
+  /**
+   * The authenticated user's own year in review. There is no user id to
+   * pass: a man can only ever read his own.
+   */
+  breakdown: personalUserProcedure
+    .route({
+      method: "GET",
+      path: "/breakdown",
+      tags: ["Me"],
+      summary: "Get own Beatdown Breakdown",
+      description:
+        "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year.",
+    })
+    .input(breakdownInputSchema)
+    .output(
+      z.object({
+        breakdown: breakdownSchema.describe(
+          "The authenticated user's Beatdown Breakdown for the year asked for.",
+        ),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const breakdown = await fetchBreakdown(
+        ctx.db,
+        ctx.session!.id,
+        input.year,
+        breakdownAsOf(input.year, input.through),
+      );
+      return { breakdown };
     }),
 
   /**

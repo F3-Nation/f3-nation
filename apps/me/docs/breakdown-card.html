@@ -1,0 +1,213 @@
+<!doctype html>
+<!--
+  The art for the Beatdown Breakdown's link-preview cards in ../public/.
+
+  Open this file in a browser window 1200 by 630 and take a picture of the
+  card: as it is for breakdown-card.png, and with ?year=2027 on the address
+  for breakdown-card-2027.png. Then add the year to BREAKDOWN_CARD_YEARS in
+  src/lib/breakdown/story.ts. The fonts come from Google Fonts, so it needs
+  a connection.
+-->
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Inter:wght@500;600&display=block"
+      rel="stylesheet"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        background: #000;
+      }
+      .card {
+        position: relative;
+        width: 1200px;
+        height: 630px;
+        overflow: hidden;
+        color: #f6f2ea;
+        font-family: Inter, sans-serif;
+        background: linear-gradient(
+          180deg,
+          #05070c 0%,
+          #0b1224 44%,
+          #1d1a2e 66%,
+          #4a2418 86%,
+          #8a3a14 100%
+        );
+      }
+      .stars {
+        position: absolute;
+        inset: 0;
+      }
+      .stars i {
+        position: absolute;
+        border-radius: 50%;
+        background: #fff;
+      }
+      .glow {
+        position: absolute;
+        left: 940px;
+        top: 480px;
+        width: 1100px;
+        height: 1100px;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          rgba(255, 154, 74, 0.42) 0%,
+          rgba(255, 122, 61, 0.2) 30%,
+          rgba(255, 122, 61, 0.07) 52%,
+          transparent 68%
+        );
+      }
+      .sun {
+        position: absolute;
+        left: 940px;
+        top: 486px;
+        width: 430px;
+        height: 430px;
+        transform: translate(-50%, -50%);
+        border-radius: 50%;
+        background: radial-gradient(
+          circle,
+          #ffe2a0 0%,
+          #ffd27a 22%,
+          #ff9a4a 50%,
+          rgba(255, 122, 61, 0.35) 66%,
+          transparent 74%
+        );
+        filter: blur(1.5px);
+      }
+      .hills {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        height: 230px;
+      }
+      .text {
+        position: absolute;
+        left: 76px;
+        top: 52px;
+      }
+      .eyebrow {
+        margin: 0;
+        color: #ff7a3d;
+        font-size: 21px;
+        font-weight: 600;
+        letter-spacing: 0.24em;
+        text-transform: uppercase;
+      }
+      .mark {
+        margin: 14px 0 0;
+        display: flex;
+        flex-direction: column;
+        font:
+          700 116px/0.86 "Barlow Condensed",
+          sans-serif;
+        letter-spacing: -0.005em;
+        text-transform: uppercase;
+        text-shadow: 0 2px 30px rgba(5, 7, 12, 0.55);
+      }
+      .year {
+        font-size: 214px;
+        line-height: 0.82;
+        color: transparent;
+        text-shadow: none;
+        background: linear-gradient(180deg, #ffb347, #ff7a3d 45%, #d9481c);
+        -webkit-background-clip: text;
+        background-clip: text;
+        filter: drop-shadow(0 6px 34px rgba(255, 122, 61, 0.28));
+      }
+      .noyear .mark {
+        font-size: 152px;
+        margin-top: 48px;
+      }
+      .noyear .mark .fire {
+        color: transparent;
+        text-shadow: none;
+        background: linear-gradient(180deg, #ffb347, #ff7a3d 45%, #d9481c);
+        -webkit-background-clip: text;
+        background-clip: text;
+        filter: drop-shadow(0 6px 34px rgba(255, 122, 61, 0.28));
+      }
+      .foot {
+        position: absolute;
+        left: 76px;
+        bottom: 34px;
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        color: rgba(246, 242, 234, 0.78);
+        font-size: 21px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .foot img {
+        width: 42px;
+        height: 42px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="card">
+      <div class="stars" id="stars"></div>
+      <div class="glow"></div>
+      <div class="sun"></div>
+      <svg class="hills" viewBox="0 0 1200 230" preserveAspectRatio="none">
+        <path
+          fill="#1a1426"
+          d="M0 118 L70 92 L130 106 L205 70 L270 98 L340 62 L410 96 L480 74 L560 104 L640 58 L720 96 L790 50 L860 92 L930 64 L1010 100 L1080 72 L1150 96 L1200 84 L1200 230 L0 230Z"
+        />
+        <path
+          fill="#07090d"
+          d="M0 176 L90 150 L170 168 L260 138 L350 164 L450 142 L540 170 L640 146 L730 172 L820 140 L910 166 L1000 136 L1090 162 L1160 148 L1200 158 L1200 230 L0 230Z"
+        />
+      </svg>
+      <div class="text">
+        <p class="eyebrow">F3 Nation presents</p>
+        <h1 class="mark" id="mark"></h1>
+      </div>
+      <div class="foot">
+        <img src="../public/f3_logo.png" alt="" /><span id="addr"
+          >me.f3nation.com</span
+        >
+      </div>
+    </div>
+    <script>
+      const year = new URLSearchParams(location.search).get("year");
+      const mark = document.getElementById("mark");
+      if (year) {
+        const yearLabel = document.createElement("span");
+        yearLabel.className = "year";
+        yearLabel.textContent = year;
+        const labels = ["Beatdown", "Breakdown"].map((text) => {
+          const label = document.createElement("span");
+          label.textContent = text;
+          return label;
+        });
+        mark.replaceChildren(yearLabel, ...labels);
+        document.getElementById("addr").textContent = `me.f3nation.com/${year}`;
+      } else {
+        document.getElementById("card").classList.add("noyear");
+        mark.innerHTML = `<span>Beatdown</span><span class="fire">Breakdown</span>`;
+      }
+      // a fixed scatter of stars, thinning toward the horizon
+      let seed = 20260101;
+      const rnd = () =>
+        (seed = (seed * 1664525 + 1013904223) % 4294967296) / 4294967296;
+      const stars = document.getElementById("stars");
+      for (let i = 0; i < 110; i++) {
+        const y = Math.pow(rnd(), 1.5) * 400,
+          x = rnd() * 1200,
+          s = rnd() < 0.18 ? 2.4 : rnd() < 0.5 ? 1.6 : 1.1;
+        const el = document.createElement("i");
+        el.style.cssText = `left:${x}px;top:${y}px;width:${s}px;height:${s}px;opacity:${(0.35 + rnd() * 0.6) * (1 - y / 520)}`;
+        stars.appendChild(el);
+      }
+    </script>
+  </body>
+</html>

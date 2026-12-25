@@ -167,7 +167,22 @@ export const checkEventDateOrder = (
 
 export const EventCrupdateSchema = EventInsertSchema.partial({
   id: true,
-}).superRefine(checkEventDateOrder);
+})
+  .extend({
+    requireRegionMatch: z
+      .boolean()
+      .optional()
+      .describe(
+        "Require both current and selected AOs to be active in regionId at save time.",
+      ),
+    expectedEndDate: isoDateOnly
+      .nullable()
+      .optional()
+      .describe(
+        "On edits only, end date seen by the editor; null expects an ongoing series. Omit to skip the conflict check.",
+      ),
+  })
+  .superRefine(checkEventDateOrder);
 
 export const EventSelectSchema = createSelectSchema(events);
 

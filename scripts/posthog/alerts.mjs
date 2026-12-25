@@ -13,9 +13,9 @@
 //            alerts, for use before the Slack app is connected.
 //   test     Post a sample "issue spiking" message to the alert channel.
 //
-// Needs POSTHOG_CLI_API_KEY: a PostHog personal API key with error_tracking,
+// Needs HOG_PERSONAL_API_KEY: a PostHog personal API key with error_tracking,
 // hog_function, integration, project and query access to the project. The
-// same variable configures posthog-cli. POSTHOG_CLI_HOST overrides the host.
+// same variable configures hog, the PostHog CLI. HOG_HOST overrides the host.
 
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -467,16 +467,16 @@ export function ingestionOverflow(rows, limit) {
 // ---------------------------------------------------------------- PostHog API
 
 function client(config) {
-  const key = process.env.POSTHOG_CLI_API_KEY;
+  const key = process.env.HOG_PERSONAL_API_KEY;
   if (!key) {
     throw new Error(
-      "POSTHOG_CLI_API_KEY is not set. Create a personal API key in PostHog (Settings -> Personal API keys) and export it.",
+      "HOG_PERSONAL_API_KEY is not set. Create a personal API key in PostHog (Settings -> Personal API keys) and export it.",
     );
   }
-  const host = (process.env.POSTHOG_CLI_HOST || config.host).replace(/\/$/, "");
+  const host = (process.env.HOG_HOST || config.host).replace(/\/$/, "");
   // The key can change alert settings, so never send it unencrypted.
   if (!host.startsWith("https://"))
-    throw new Error("POSTHOG_CLI_HOST must be an https:// URL");
+    throw new Error("HOG_HOST must be an https:// URL");
   return createApi({ base: `${host}/api/projects/${config.projectId}`, key });
 }
 

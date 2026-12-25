@@ -29,11 +29,13 @@ const TextSearchResultsContext = createContext<{
   combinedResults: (
     F3LocationMapSearchResult | GeoMapSearchResult | F3RegionMapSearchResult
   )[];
+  isLoadingGeoResults: boolean;
 }>({
   f3RegionResults: [],
   f3LocationResults: [],
   geoResults: [],
   combinedResults: [],
+  isLoadingGeoResults: false,
 });
 
 export const TextSearchResultsProvider = ({
@@ -79,7 +81,10 @@ export const TextSearchResultsProvider = ({
   const [geoState, setGeoState] = useState<{
     query: string;
     results: GeoMapSearchResult[];
-  }>({ query: "", results: NO_GEO_RESULTS });
+    // False once the text changes: a repeated query starts a new lookup, so
+    // matching text alone doesn't mean the current lookup has finished.
+    isCurrent: boolean;
+  }>({ query: "", results: NO_GEO_RESULTS, isCurrent: false });
 
   const f3RegionResults = useMemo(() => {
     if (text.length < MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS) return [];
@@ -136,6 +141,7 @@ export const TextSearchResultsProvider = ({
         if (!active) return;
         setGeoState({
           query: text,
+          isCurrent: true,
           results: results.flatMap(({ placePrediction }) =>
             placePrediction
               ? [
@@ -164,13 +170,17 @@ export const TextSearchResultsProvider = ({
     return () => {
       active = false;
       cleanup();
+      setGeoState((previous) => ({ ...previous, isCurrent: false }));
     };
   }, [text]);
 
-  const visibleGeoResults =
-    text.length < MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS || geoState.query !== text
-      ? NO_GEO_RESULTS
-      : geoState.results;
+  const isSearchable = text.length >= MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS;
+  const hasGeoResultsForText = isSearchable && geoState.query === text;
+  const isLoadingGeoResults =
+    isSearchable && !(hasGeoResultsForText && geoState.isCurrent);
+  const visibleGeoResults = hasGeoResultsForText
+    ? geoState.results
+    : NO_GEO_RESULTS;
 
   const combinedResults = useMemo(() => {
     if (text.length < MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS) return [];
@@ -201,6 +211,7 @@ export const TextSearchResultsProvider = ({
         f3LocationResults,
         geoResults: visibleGeoResults,
         combinedResults,
+        isLoadingGeoResults,
       }}
     >
       {children}
@@ -215,6 +226,7 @@ export const useTextSearchResults = (): {
   combinedResults: (
     F3LocationMapSearchResult | GeoMapSearchResult | F3RegionMapSearchResult
   )[];
+  isLoadingGeoResults: boolean;
 } => {
   return useContext(TextSearchResultsContext);
 };

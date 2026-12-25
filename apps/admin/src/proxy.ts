@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
-import { verifyAccessToken, AuthError } from "@f3nation/sso-next";
+import { verifyAccessToken, AuthError } from "@f3nation/sso-next-old";
 
 import { routes } from "@acme/shared/app/constants";
 

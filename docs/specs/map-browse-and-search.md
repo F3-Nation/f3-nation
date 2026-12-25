@@ -47,16 +47,32 @@ city X" to "this workout, this address, this time" in a few interactions.
   WHEN the user clicks the cluster THEN the map zooms toward its contents and
   the cluster splits into smaller clusters or individual pins.
 
+- **AC-26** — GIVEN no workout panel is open WHEN a visitor pans or
+  changes zoom (even with the same center) THEN the URL reflects the latest
+  center and zoom without a page navigation. Reloading the link restores
+  that view. The first set of pins uses the linked zoom even when the
+  browser remembers a different zoom.
+
+- **AC-28** — GIVEN the browser's saved map position is damaged (a center
+  coordinate or the zoom is missing or not a number) WHEN the map loads
+  without a position in the URL THEN it ignores the saved position and opens
+  at the default view.
+
 - **AC-24** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
   THEN each unclustered location is a plain F3-red pin (its status color when
   a workout there has an upcoming change); from zoom 12 up each pin whose
   label fits without covering another shows its workout days once each in
   week order ("Tu Th Sa"), a day in its status color when it has one, and the
-  location open in the panel is outlined and raised. The open location's
-  label is placed first; a pin whose label would overlap one already placed
-  stays plain until the map is zoomed in further. Clustering runs through
-  zoom 11, so locations come apart into their own pins at zoom 12, the same
-  zoom their day labels appear.
+  location open in the panel is outlined and raised. The open location (or
+  the hovered one if none is open) always shows its label, even when it
+  covers a nearby pin. Other labels must leave room for placed labels and
+  plain pins at distinct pixels. Pins sharing a pixel can show one label,
+  preferring more workout days, then the lower location ID when none is
+  selected. For example, a
+  [short Friday label can fit beside a plain pin](images/map-nearby-pins.png)
+  where the other location’s five-day label would cover Friday.
+  Clustering runs through zoom 11, so locations come apart into their own
+  pins at zoom 12, the same zoom their day labels appear.
 
 - **AC-25** — GIVEN a desktop preview of a workout with a weekday, WHEN
   other workouts at that location on that weekday match the active filters,
@@ -79,6 +95,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   result THEN the map pans/zooms to that area and no location panel opens.
 - **AC-7** — GIVEN search results are navigable by keyboard THEN ArrowUp/Down
   move focus and Enter activates the focused result.
+- **AC-27** — GIVEN the desktop search box is focused WHEN the user types 3+
+  characters THEN a spinner shows until the Places lookup for that text
+  finishes, including when it finds nothing or fails. A lookup still
+  unanswered after 10 seconds counts as failed. Repeating an earlier
+  search shows the spinner again. Picking a result with Enter hides it.
 - **AC-20** — GIVEN AO or workout (event) search results THEN each result
   uses that result's own AO logo; a missing or empty logo uses the pin's
   logo only when the AO names match. Otherwise, or when neither has a

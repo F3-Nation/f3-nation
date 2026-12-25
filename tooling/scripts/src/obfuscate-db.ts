@@ -1260,6 +1260,7 @@ async function obfuscate(sql: Sql): Promise<void> {
 
   // ---- event_instances -------------------------------------------------------------
   await transformTable(sql, {
+    // Keep deactivated_by_series_end and series_slot_date: they record scheduling state, not user data.
     table: "event_instances",
     pk: "id",
     columns: [

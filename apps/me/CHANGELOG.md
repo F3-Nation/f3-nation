@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.7.0](https://github.com/F3-Nation/f3-nation/compare/me@2.6.2...me@2.7.0) (2026-12-23)
+
+
+### Features
+
+* **ci,infra,release:** show the Production stack plan before its deploy is approved ([#2260](https://github.com/F3-Nation/f3-nation/issues/2260)) ([c58aa9c](https://github.com/F3-Nation/f3-nation/commit/c58aa9c3253911cd22dffa3076b09d644cd59143))
+* **me:** add the Beatdown Breakdown at /&lt;year&gt; ([#2304](https://github.com/F3-Nation/f3-nation/issues/2304)) ([2f2fa34](https://github.com/F3-Nation/f3-nation/commit/2f2fa34169befa7a87305bccaad6e27da09188d1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.0
+    * @acme/ui bumped to 0.3.6
+
 ## [2.6.2](https://github.com/F3-Nation/f3-nation/compare/me@2.6.1...me@2.6.2) (2026-12-21)
 
 

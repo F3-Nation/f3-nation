@@ -153,3 +153,37 @@ run "rejects_a_reviewer_without_a_user_id" {
 
   expect_failures = [var.environments]
 }
+
+run "requires_approval_from_a_team" {
+  command = plan
+
+  variables {
+    teams = { deployers = 7 }
+    environments = {
+      prod    = { reviewers = [], reviewer_teams = ["deployers"], can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = { SA = "a" } }
+      staging = { reviewers = [], can_admins_bypass = true, branches = ["main"], tags = [], variables = {} }
+    }
+  }
+
+  assert {
+    condition     = length(github_repository_environment.this["prod"].reviewers) == 1 && github_repository_environment.this["prod"].reviewers[0].teams == toset([7]) && length(github_repository_environment.this["prod"].reviewers[0].users) == 0
+    error_message = "Production must require approval from team 7 alone."
+  }
+
+  assert {
+    condition     = github_repository_environment.this["prod"].prevent_self_review
+    error_message = "A team reviewer must not approve their own deployment."
+  }
+}
+
+run "rejects_a_reviewer_team_without_a_team_id" {
+  command = plan
+
+  variables {
+    environments = {
+      prod = { reviewers = [], reviewer_teams = ["deployers"], can_admins_bypass = false, branches = ["main"], tags = [], variables = {} }
+    }
+  }
+
+  expect_failures = [var.environments]
+}

@@ -1,5 +1,23 @@
 # Changelog
 
+## [7.14.1](https://github.com/F3-Nation/f3-nation/compare/map@7.14.0...map@7.14.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **map:** keep map links in sync and nearby pins tappable ([#2233](https://github.com/F3-Nation/f3-nation/issues/2233)) ([7d9cfac](https://github.com/F3-Nation/f3-nation/commit/7d9cfaccaa6aaa6bb2794d92f8d7693b201983b3))
+* **map:** stop the desktop search spinner when results arrive ([#2306](https://github.com/F3-Nation/f3-nation/issues/2306)) ([6268dc1](https://github.com/F3-Nation/f3-nation/commit/6268dc1c8b0ecf1b4ac559bceee2ead268cddfdb))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.0
+    * @acme/auth bumped to 0.3.6
+    * @acme/ui bumped to 0.3.6
+    * @acme/validators bumped to 0.7.3
+
 ## [7.14.0](https://github.com/F3-Nation/f3-nation/compare/map@7.13.1...map@7.14.0) (2026-12-21)
 
 

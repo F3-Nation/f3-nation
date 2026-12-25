@@ -17,6 +17,15 @@ These rules apply to files under `infra/` and to each app's stacks under
 - Set whole IAM policies (`*_iam_policy` with a `google_iam_policy` data
   source) on resources the stack owns, and list Google's service agents in
   them. Use `*_iam_member` only on a resource another stack or project owns.
+- Grant people access only through Google security groups, never `user:`
+  members: an app's stacks grant `group:gcp.managers.<app>@f3nation.com`.
+  Owners reach app projects through organization-level roles granted to
+  `gcp.owners@f3nation.com`, so an app stack's `roles/owner` lists only its
+  apply account. Keep the `roles/owner` grant to that group in `bootstrap/`:
+  the state bucket's policy gives access to that project's owners. The
+  repository is public, and a Workspace admin manages who
+  is in each group. A stack that names a new group lists creating it under
+  the PR's Release steps.
 - Adopt existing resources with `import` blocks in the stack's `imports.tf`,
   never `tofu import` on the command line, so a fresh state can be rebuilt
   from the config.
@@ -38,12 +47,28 @@ These rules apply to files under `infra/` and to each app's stacks under
   to `apply_accounts` in [`bootstrap/main.tf`](bootstrap/main.tf), list that
   account as an owner in the stack, set each GitHub environment's
   `TOFU_APPLY_SA` variable to its account from bootstrap's
-  `tofu_apply_service_accounts` output, and pass `infra_stack` to the app's
+  `tofu_apply_service_accounts` output, add the app's release tag pattern
+  to the `tofu-plan` environment's `tags` so its release can plan
+  production before approval, and pass `infra_stack` to the app's
   deploy workflow. An owner applies each new stack once by hand, with
   `placeholder_image` set while its repository holds no release image yet
   and `release` set to the app's newest tag, then adds its secrets' values
   before its first release. The drift run reports the stack as an error
-  until that release's apply records a tag that has the stack.
+  until that release's apply records a tag that has the stack. For an app
+  that sets `cloudsql_instances`, add each environment's runtime account to
+  `cloudsql_clients` in `bootstrap/main.tf`. An owner applies bootstrap once
+  the account exists and before a revision that connects to the database
+  runs as it: for a new app, between the stack's first apply, whose
+  placeholder revision doesn't connect, and its first release; for a
+  service the stack adopts, after creating the account alone with
+  `-target=module.app.google_service_account.runtime`.
+- A production app stack sets `alert_metrics`, imports its project's
+  existing alert counters in `imports.tf`, and removes the project from
+  [`scripts/monitoring/setup-prod-alerts.sh`](../scripts/monitoring/setup-prod-alerts.sh)
+  in the same change. A new production project also goes into
+  `other_production_projects` in [`monitoring/main.tf`](monitoring/main.tf),
+  and, until it has its own stack, into `tofu_plan_watched_project` in
+  [`bootstrap/main.tf`](bootstrap/main.tf).
 - When an app stack stops mounting a secret (`env_secrets`), add it to the
   stack's `retained_secrets` in the same change, so earlier revisions that
   mount it can still start. Remove it from that list only with the secret

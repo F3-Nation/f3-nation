@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { handleCallbackRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next";
+import { handleCallbackRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next-old";
 import {
   ACCESS_TOKEN_DEFAULT_MAX_AGE,
   REFRESH_TOKEN_MAX_AGE,
