@@ -86,7 +86,7 @@ locals {
   unmanaged_environments = [
     "admin-production", "admin-staging", "analytics-nonprod", "analytics-production",
     "auth-production", "auth-staging",
-    "auth3-production", "auth3-staging", "copilot", "github-pages",
+    "copilot", "github-pages",
     "map-production", "map-staging", "posthog-production", "region-pages-production", "region-pages-staging",
     "release-plan", "release-please", "slackbot-production", "slackbot-staging",
     "staging-refresh",
