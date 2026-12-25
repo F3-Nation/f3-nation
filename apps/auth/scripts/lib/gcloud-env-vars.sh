@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by cloud-run-env.sh and cloud-run-env-auth3.sh. Source it; don't run it.
+# Shared helpers for cloud-run-env.sh. Source it; don't run it.
 
 # join_env_vars DELIM KEY=VALUE...
 #

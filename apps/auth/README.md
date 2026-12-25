@@ -138,3 +138,58 @@ bash apps/auth/scripts/cloud-run-env.sh --env prod
 The script pushes only `better-auth-secret`. The service reads the database
 and email secrets that the `f3-auth` service in the same project owns, and
 the script never writes them.
+
+Releases: `deploy-auth.yml` runs on tags matching `auth@*` and deploys Cloud
+Run service `f3-auth3` (image `f3-auth3`), served at
+`staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys
+`f3-auth`; see [auth2 is frozen](#auth2-is-frozen). The deploy attaches the
+Cloud SQL instance on every deploy (`--set-cloudsql-instances`).
+
+`f3-auth3` reads the referenced secrets as `:latest`, which Cloud Run
+resolves only when an instance starts. After `f3-auth`'s own script rotates
+one, roll a new `f3-auth3` revision in the same project:
+
+```bash
+gcloud run services update f3-auth3 --project <f3-authentication-staging|f3-authentication> --region us-central1 --update-env-vars=SECRETS_ROTATED_AT=$(date +%s)
+```
+
+---
+
+## auth2 is frozen
+
+Cloud Run service `f3-auth` serves `auth2.f3nation.com` and
+`staging.auth2.f3nation.com` from release `auth@2.10.3`, its last deploy.
+Apps whose `AUTH_PROVIDER_URL` points at an auth2 host sign in through it. No
+workflow redeploys it: `auth@` releases deploy to `f3-auth3`. Its code,
+including the `scripts/cloud-run-env.sh` that targets `f3-auth` and owns the
+database and email secrets, lives only at that tag now.
+
+An emergency fix to auth2:
+
+1. Branch from the tag of the commit `f3-auth` runs now: `auth@2.10.3`, or
+   the latest `auth2-fix@` tag once a fix has shipped. Check that tag's image
+   against the revision serving production traffic on `f3-auth` first. Make
+   the fix, and open a pull request for it. It is never merged into `main`,
+   but it still needs a code owner's review and green CI before anything
+   deploys.
+2. A project owner of `f3-authentication-staging` and `f3-authentication`
+   builds it with `docker build --platform=linux/amd64 -f
+apps/Dockerfile.nextjs --build-arg APP=auth --build-arg
+NEXT_PUBLIC_POSTHOG_KEY=<the project's public PostHog key> --build-arg
+RELEASE_VERSION=<the fix version> …`, pushes the image to the project's
+   Artifact Registry as `f3-auth:<the fix version>`, and deploys it with
+   `gcloud run deploy f3-auth --image …`, to staging first, then production.
+   Without the PostHog key the image reports no server errors. If env vars or
+   secrets change, run `scripts/cloud-run-env.sh` from the fix branch, not
+   from `main`.
+3. An organization admin (the release-tags ruleset reserves tag creation)
+   tags the deployed commit, for example `auth2-fix@2.10.4`, never `auth@`,
+   which would deploy to `f3-auth3`, so the next fix branches from it.
+
+Never re-deploy an `auth@` tag up to and including `auth@2.10.3` with **Run
+workflow** using the tag's own workflow file, and never re-run an old Deploy
+Auth run: those workflow files still target `f3-auth`, so they would replace
+auth2 with an older release. Deploy Auth itself refuses those tags, so
+dispatching it from `main` can't put auth2 code on `f3-auth3` either.
+
+auth2 is deleted once every app has moved off it.

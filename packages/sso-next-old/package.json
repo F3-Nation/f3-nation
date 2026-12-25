@@ -1,5 +1,5 @@
 {
-  "name": "@f3nation/sso-next",
+  "name": "@f3nation/sso-next-old",
   "version": "0.2.2",
   "private": true,
   "type": "module",
@@ -18,7 +18,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@f3nation/sso": "workspace:*"
+    "@f3nation/sso-old": "workspace:*"
   },
   "peerDependencies": {
     "next": ">=15"
