@@ -181,7 +181,15 @@
       const year = new URLSearchParams(location.search).get("year");
       const mark = document.getElementById("mark");
       if (year) {
-        mark.innerHTML = `<span class="year">${year}</span><span>Beatdown</span><span>Breakdown</span>`;
+        const yearLabel = document.createElement("span");
+        yearLabel.className = "year";
+        yearLabel.textContent = year;
+        const labels = ["Beatdown", "Breakdown"].map((text) => {
+          const label = document.createElement("span");
+          label.textContent = text;
+          return label;
+        });
+        mark.replaceChildren(yearLabel, ...labels);
         document.getElementById("addr").textContent = `me.f3nation.com/${year}`;
       } else {
         document.getElementById("card").classList.add("noyear");

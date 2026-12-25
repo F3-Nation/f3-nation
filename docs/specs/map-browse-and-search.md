@@ -53,6 +53,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   that view. The first set of pins uses the linked zoom even when the
   browser remembers a different zoom.
 
+- **AC-28** — GIVEN the browser's saved map position is damaged (a center
+  coordinate or the zoom is missing or not a number) WHEN the map loads
+  without a position in the URL THEN it ignores the saved position and opens
+  at the default view.
+
 - **AC-24** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
   THEN each unclustered location is a plain F3-red pin (its status color when
   a workout there has an upcoming change); from zoom 12 up each pin whose
