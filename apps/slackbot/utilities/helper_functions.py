@@ -835,27 +835,54 @@ def parse_rich_block(
     return msg
 
 
-def _channel_name_or_id(channel_id: str, region_record: SlackSettings, client: WebClient, logger: Logger) -> str:
-    """Return a channel's name, or its id when Slack returns no name or the lookup fails.
+def _log_channel_lookup_failed(
+    logger: Logger, region_record: SlackSettings, channel_id: str, error: SlackApiError
+) -> None:
+    if logger is None:
+        return
+    response = getattr(error, "response", None)
+    data = getattr(response, "data", response)
+    error_code = data.get("error") if isinstance(data, Mapping) else None
+    logger.warning(
+        "slack.channel_name_lookup_failed team_id=%s channel_id=%s error=%s",
+        region_record.team_id,
+        channel_id,
+        error_code,
+    )
 
-    Slack raises SlackApiError when the bot cannot read a channel, such as a private channel it is
-    not in. Keeping the id lets the message that mentions the channel still save and post.
+
+def _channel_names_or_ids(
+    channel_ids: List[str], region_record: SlackSettings, client: WebClient, logger: Logger
+) -> Dict[str, str]:
+    """Return a name for each channel id, or the id when Slack returns no name or the lookup fails.
+
+    Reads Slack's channel list once for the whole batch, then asks conversations.info only for ids
+    missing from that list. Slack raises SlackApiError when the bot cannot read a channel, such as a
+    private channel it is not in. Keeping the id lets the message that mentions the channel still
+    save and post.
     """
+    resolved: Dict[str, str] = {}
+    if not channel_ids:
+        return resolved
     try:
-        names = get_channel_names([channel_id], logger, client)
+        channel_records = client.conversations_list().get("channels") or []
     except SlackApiError as error:
-        if logger is not None:
-            response = getattr(error, "response", None)
-            data = getattr(response, "data", response)
-            error_code = data.get("error") if isinstance(data, Mapping) else None
-            logger.warning(
-                "slack.channel_name_lookup_failed team_id=%s channel_id=%s error=%s",
-                region_record.team_id,
-                channel_id,
-                error_code,
-            )
-        return channel_id
-    return names[0] if names else channel_id
+        for channel_id in channel_ids:
+            _log_channel_lookup_failed(logger, region_record, channel_id, error)
+            resolved[channel_id] = channel_id
+        return resolved
+    for channel_id in channel_ids:
+        channel = next((u for u in channel_records if u.get("id") == channel_id), None)
+        name = channel.get("name") if channel else None
+        if not name:
+            try:
+                channel_info_dict = client.conversations_info(channel=channel_id)
+                name = safe_get(channel_info_dict, "channel", "name") or None
+            except SlackApiError as error:
+                _log_channel_lookup_failed(logger, region_record, channel_id, error)
+                name = None
+        resolved[channel_id] = name or channel_id
+    return resolved
 
 
 def replace_user_channel_ids(
@@ -898,15 +925,9 @@ def replace_user_channel_ids(
 
     text = re.sub(USER_PATTERN, replace_user, text)
 
-    channel_names: Dict[str, str] = {}
-
-    def replace_channel(match: re.Match) -> str:
-        channel_id = match.group(1)
-        if channel_id not in channel_names:
-            channel_names[channel_id] = _channel_name_or_id(channel_id, region_record, client, logger)
-        return channel_names[channel_id]
-
-    return re.sub(CHANNEL_PATTERN, replace_channel, text)
+    channel_ids = list(dict.fromkeys(re.findall(CHANNEL_PATTERN, text)))
+    channel_names = _channel_names_or_ids(channel_ids, region_record, client, logger)
+    return re.sub(CHANNEL_PATTERN, lambda match: channel_names[match.group(1)], text)
 
 
 def replace_rich_text_user_channel(
@@ -931,7 +952,19 @@ def replace_rich_text_user_channel(
     if not new_block or new_block.get("type") != "rich_text":
         return new_block
 
-    for element in safe_get(new_block, "elements") or []:
+    elements = safe_get(new_block, "elements") or []
+    channel_ids = list(
+        dict.fromkeys(
+            text["channel_id"]
+            for element in elements
+            if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]
+            for text in element["elements"]
+            if text["type"] == "channel"
+        )
+    )
+    channel_names = _channel_names_or_ids(channel_ids, region_record, client, logger)
+
+    for element in elements:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
             for text in element["elements"]:
                 if text["type"] == "user":
@@ -942,7 +975,7 @@ def replace_rich_text_user_channel(
                     text["type"] = "text"
                     del text["user_id"]
                 elif text["type"] == "channel":
-                    channel_name = _channel_name_or_id(text["channel_id"], region_record, client, logger)
+                    channel_name = channel_names[text["channel_id"]]
                     text["text"] = f"#{channel_name}"
                     text["type"] = "text"
                     del text["channel_id"]
