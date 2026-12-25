@@ -770,9 +770,6 @@ importers:
       react-hook-form:
         specifier: 'catalog:'
         version: 7.93.0(@types/react@19.3.3)(react@19.3.1)
-      react-qr-code:
-        specifier: 'catalog:'
-        version: 2.2.0(react@19.3.1)
       server-only:
         specifier: 'catalog:'
         version: 0.0.1
@@ -1307,9 +1304,6 @@ importers:
       react-hook-form:
         specifier: 'catalog:'
         version: 7.93.0(@types/react@19.3.3)(react@19.3.1)
-      react-qr-code:
-        specifier: 'catalog:'
-        version: 2.2.0(react@19.3.1)
       react-responsive:
         specifier: 'catalog:'
         version: 10.0.1(react@19.3.1)
@@ -2416,6 +2410,9 @@ importers:
       react-hook-form:
         specifier: 'catalog:'
         version: 7.93.0(@types/react@19.3.3)(react@19.3.1)
+      react-qr-code:
+        specifier: 'catalog:'
+        version: 2.2.0(react@19.3.1)
       sonner:
         specifier: 'catalog:'
         version: 2.0.8(@types/react@19.3.3)(react-dom@19.3.1)(react@19.3.1)
