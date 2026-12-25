@@ -5,7 +5,7 @@
 ## 1. Summary
 
 Reactivating an existing event series reactivates its already-existing current
-and future instances, including instances individually deactivated, without
+and future instances through the inclusive end date, including instances individually deactivated, without
 recreating instances or changing their history and relationships. Reactivating
 an inactive one-off event whose `dayOfWeek` is null with a request that supplies
 a non-null `dayOfWeek` generates its series instances. Deactivating an active
@@ -39,8 +39,8 @@ hard-deleting or regenerating instances.
 ## 4. Acceptance criteria (testable, non-contradictory)
 
 - **AC-1** — GIVEN an inactive series with active or inactive instances dated
-  today or later WHEN an editor reactivates the series THEN all those existing
-  instances are active.
+  today or later WHEN an editor reactivates the series THEN only instances through the
+  inclusive end date are reactivated. An open series has no cutoff.
 - **AC-2** — GIVEN past instances or instances belonging to another series
   WHEN a series is reactivated THEN their statuses are unchanged.
 - **AC-3** — GIVEN an instance with `seriesException: "closed"` WHEN its series
@@ -102,18 +102,56 @@ hard-deleting or regenerating instances.
   leaves every date's own types and tags alone. See
   [`should keep a date's own event types when only the series description changes`](../../packages/api/src/router/event.test.ts).
 
+- **AC-15** — WHEN only the schedule end changes THEN keep existing IDs,
+  assignments, attendance, blasts and exceptions. Deactivate active dates
+  from today onward strictly after a new or earlier cutoff. Never change
+  past workouts. Apply accompanying field edits under AC-11 through AC-14.
+- **AC-16** — WHEN an active series is extended or reopened THEN restore
+  only dates deactivated by the cutoff in the newly eligible range. Keep
+  individual cancellations inactive, including cancellations made while
+  hidden. Generate missing dates once in that range, through the normal
+  generation horizon when the end date is cleared. Saving the same cutoff
+  again does not change the schedule.
+- **AC-17** — WHEN a series is shortened while inactive THEN workouts active
+  at series or AO shutdown remain eligible for restoration on later extension.
+  Unmarked inactive dates have unknown history and stay inactive on extension.
+  Routine Admin and Slack preblast edits omit unchanged status. Admin can
+  explicitly cancel a hidden workout by sending `keepCanceled: true` with
+  `isActive: false`. An inactive status alone preserves the cutoff marker.
+  Schedule repair marks dates it deactivates beyond an active series’ end
+  for restoration, not dates removed for another reason.
+- **AC-18** — WHEN a cutoff changes visibility for a workout hosted by
+  another AO THEN require editor access on that AO or reject the whole edit.
+  This also applies when deactivating, deleting or reactivating a series.
+  Reject restoration if any affected host AO is inactive.
+- **AC-19** — WHEN a linked workout moves THEN reserve its original scheduled
+  date and its actual date during extension, including after repeated moves.
+  Returning to the original date or leaving the series clears the reservation.
+  Moves through workout edits and backblast saves serialize with extensions on the series; reject a placement that
+  would duplicate an occupied date. Individually canceled dates stay reserved:
+  extending the cutoff skips them, but reactivating the series can restore them.
+  For a canceled workout on the requested date, Admin offers **Edit existing
+  workout** to editors of its host AO. Opening it does not reactivate it:
+  the editor must set Status to Active and save. Do not offer this action for
+  a moved workout's original slot, a series cutoff, or an inactive series or host.
+  Inactive ancestors of either organization also prevent the offer.
+  Reactivation of a linked workout requires both organization chains and
+  the series to be active and the date to fall on or before any cutoff.
+  Do not infer unrecorded historical slots.
+
 ## 5. Roles & authorization (RBAC)
 
-The active-event and active-AO deactivation admin gates are new in this change;
-they require admin permission scoped to the event/AO's resource. Other existing
-event authorization is unchanged.
+Changing workout visibility through a series requires editor access at each
+affected host AO in addition to permission on the series. A failed check
+rolls back the entire edit. Only restoration requires active hosts.
 
-| Action                                              | Allowed                                        | Explicitly denied                                  |
-| --------------------------------------------------- | ---------------------------------------------- | -------------------------------------------------- |
-| Reactivate a series                                 | Existing resource-scoped event editor or admin | Callers without editor permission on the event org |
-| Deactivate an active event through `event.crupdate` | Resource-scoped admin (new in this change)     | Editor without admin permission                    |
-| Deactivate an active AO through `org.crupdate`      | Resource-scoped admin (new in this change)     | Editor without admin permission                    |
-| Reactivate an AO                                    | Existing resource-scoped AO editor or admin    | Callers without editor permission on the AO        |
+| Action                                                                | Allowed                                                            | Explicitly denied                                                            |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| Reactivate a series                                                   | Series editor or admin with editor access at each affected host AO | Missing series or host access; restoring at an inactive host (`BAD_REQUEST`) |
+| Change a series' end date                                             | Series editor or admin with editor access at each affected host AO | Missing series or host access; restoring at an inactive host (`BAD_REQUEST`) |
+| Deactivate an active event through `event.crupdate` or `event.delete` | Event admin with editor access at each affected host AO            | Missing event admin or host editor access                                    |
+| Deactivate an active AO through `org.crupdate`                        | AO admin                                                           | Editor without admin permission                                              |
+| Reactivate an AO                                                      | Existing resource-scoped AO editor or admin                        | Callers without editor permission on the AO                                  |
 
 ## 6. Out of scope / non-goals
 
@@ -132,8 +170,10 @@ event authorization is unchanged.
 
 ## 7. Critical-path test cases
 
-- Reactivate a series and verify today's/future instances, including inactive
-  ones, while past/unrelated instances and instance relationships stay intact.
+- Shorten a series, cancel one hidden date, then extend it. Verify IDs and
+  Qs survive and the canceled date stays inactive.
+- Reactivate a series and verify only current and future instances through
+  the end date reactivate. Past and unrelated instances stay intact.
 - Reactivate an existing series with a structural schedule edit and verify
   `BAD_REQUEST` with no instances deleted, recreated, or generated.
 - Reactivate an inactive one-off event with `dayOfWeek: null`, supplying

@@ -15,9 +15,9 @@ import AdminRequestsModal from "./admin-requests-modal";
 import AdminUsersModal from "./admin-users-modal";
 import AdminWorkoutsModal from "./admin-workouts-modal";
 import DeleteModal from "./delete-modal";
-import { FullImageModal } from "./full-image-modal";
-import { QRCodeModal } from "./qr-code-modal";
 import { AuthContent } from "~/app/auth/components/auth-components";
+import { FullImageModal } from "@acme/ui/full-image-modal";
+import { QRCodeModal } from "@acme/ui/qr-code-modal";
 import SignInModal from "@acme/ui/sign-in-modal";
 
 interface ModalRuntimeConfig {
@@ -107,9 +107,19 @@ export const ModalSwitcher = ({
         <DeleteModal data={data as DataType[ModalType.DELETE_CONFIRMATION]} />
       );
     case ModalType.QR_CODE:
-      return <QRCodeModal data={data as DataType[ModalType.QR_CODE]} />;
+      return (
+        <QRCodeModal
+          closeModal={closeModal}
+          data={data as DataType[ModalType.QR_CODE]}
+        />
+      );
     case ModalType.FULL_IMAGE:
-      return <FullImageModal data={data as DataType[ModalType.FULL_IMAGE]} />;
+      return (
+        <FullImageModal
+          closeModal={closeModal}
+          data={data as DataType[ModalType.FULL_IMAGE]}
+        />
+      );
     case ModalType.SIGN_IN: {
       const signIn = data as DataType[ModalType.SIGN_IN];
       return (

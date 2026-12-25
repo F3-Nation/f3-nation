@@ -35,8 +35,24 @@ locals {
   # it, and the state prefix it may write. The app's stack makes the account
   # an owner of that environment's project.
   apply_accounts = {
-    "tofu-me-staging"    = { environment = "me-staging", state_prefix = "apps/me/staging" }
-    "tofu-me-production" = { environment = "me-production", state_prefix = "apps/me/production" }
+    "tofu-me-staging"     = { environment = "me-staging", state_prefix = "apps/me/staging" }
+    "tofu-me-production"  = { environment = "me-production", state_prefix = "apps/me/production" }
+    "tofu-api-staging"    = { environment = "api-staging", state_prefix = "apps/api/staging" }
+    "tofu-api-production" = { environment = "api-production", state_prefix = "apps/api/production" }
+  }
+
+  # The project that holds the shared Cloud SQL instances. No stack manages
+  # it, so this stack adds only its own members to its policy.
+  database_project = "f3data"
+
+  # The runtime accounts app stacks create for services that connect to a
+  # Cloud SQL instance in database_project, each => the one instance it may
+  # connect to, so a staging service can't reach the production database. An
+  # app stack can't grant this itself: its apply account would need rights
+  # over f3data's whole policy.
+  cloudsql_clients = {
+    "serviceAccount:cloudrun-f3-api@f3-api-app-staging.iam.gserviceaccount.com" = "f3data-nonprod"
+    "serviceAccount:cloudrun-f3-api@f3-api-app.iam.gserviceaccount.com"         = "f3data"
   }
 }
 
@@ -45,10 +61,12 @@ module "project" {
 
   project_id = local.project_id
   services   = local.services
+  # People apply this stack through roles/admin on the organization, granted
+  # to gcp.owners@f3nation.com. It covers this project and the state bucket,
+  # the bucket's objects and IAM policy included, so neither policy here
+  # names a person. No stack declares that grant, so no drift run reports its
+  # loss: give the group access here before removing or narrowing it.
   iam_bindings = {
-    # A group, so more than one person can apply this stack, and changing who
-    # owns the project is a change to the group rather than to this policy.
-    "roles/owner" = ["group:gcp.owners@f3nation.com"]
     # Drift runs read every stack, this one included.
     "roles/viewer"               = [google_service_account.tofu_plan.member]
     "roles/iam.securityReviewer" = [google_service_account.tofu_plan.member]
@@ -114,12 +132,6 @@ resource "google_storage_bucket" "state" {
 }
 
 data "google_iam_policy" "state" {
-  # roles/owner holds no storage permissions, so without this a project owner
-  # could neither run tofu against this state nor repair the policy.
-  binding {
-    role    = "roles/storage.admin"
-    members = ["projectOwner:${local.project_id}"]
-  }
   binding {
     role    = "roles/storage.objectViewer"
     members = [google_service_account.tofu_plan.member]
@@ -153,8 +165,8 @@ resource "google_storage_bucket_iam_policy" "state" {
   policy_data = data.google_iam_policy.state.policy_data
 }
 
-# Read-only account the daily drift run plans as. Only jobs in the tofu-plan
-# GitHub environment, which deploys only from main, can act as it.
+# Read-only account the daily drift run and each release's plan-prod job plan
+# as. Only jobs in the tofu-plan GitHub environment can act as it.
 resource "google_service_account" "tofu_plan" {
   project      = local.project_id
   account_id   = "tofu-plan"
@@ -199,4 +211,42 @@ resource "google_service_account_iam_policy" "tofu_apply" {
 
   service_account_id = google_service_account.tofu_apply[each.key].name
   policy_data        = data.google_iam_policy.tofu_apply[each.key].policy_data
+}
+
+resource "google_project_iam_member" "cloudsql_client" {
+  for_each = local.cloudsql_clients
+
+  project = local.database_project
+  role    = "roles/cloudsql.client"
+  member  = each.key
+
+  condition {
+    title      = "only-${each.value}"
+    expression = "resource.name == \"projects/${local.database_project}/instances/${each.value}\""
+  }
+}
+
+# Drift runs read f3data's IAM policy to plan the cloudsql_client grants.
+resource "google_project_iam_member" "tofu_plan_database_project" {
+  project = local.database_project
+  role    = "roles/iam.securityReviewer"
+  member  = google_service_account.tofu_plan.member
+}
+
+# Drift runs refresh infra/monitoring's metrics scope, and the provider looks
+# up each watched project to do it. A project with its own stack grants
+# tofu-plan roles/viewer there.
+resource "google_project_iam_member" "tofu_plan_watched_project" {
+  for_each = toset([
+    "f3-slackbot",
+    "f3-map-app",
+    "f3-admin-portal",
+    "f3-authentication",
+    "f3-region-pages-app",
+    "f3data",
+  ])
+
+  project = each.value
+  role    = "roles/browser"
+  member  = google_service_account.tofu_plan.member
 }

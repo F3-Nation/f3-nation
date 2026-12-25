@@ -38,6 +38,14 @@ export function Navbar() {
             </Button>
           )}
           {!loading && user && (
+            <Link
+              href="/breakdown"
+              className="rounded-md px-3 py-1.5 text-sm font-medium text-[#f8f4ea]/70 hover:bg-white/10 hover:text-[#f8f4ea]"
+            >
+              Breakdown
+            </Link>
+          )}
+          {!loading && user && (
             <Button
               variant="ghost"
               size="sm"

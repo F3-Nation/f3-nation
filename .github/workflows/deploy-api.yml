@@ -38,6 +38,8 @@ jobs:
       prod_environment: api-production
       staging_url: https://staging.api.f3nation.com
       prod_url: https://api.f3nation.com
-      flags: "--max-instances=20 --liveness-probe=httpGet.path=/live,periodSeconds=15,timeoutSeconds=5,failureThreshold=6"
+      # The image and its settings deploy together, so a release's config
+      # can't drift from its code.
+      infra_stack: apps/api/infra
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}

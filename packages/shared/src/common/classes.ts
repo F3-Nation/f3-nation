@@ -59,6 +59,11 @@ export class ZustandStore<T extends Record<string, unknown>> {
       version: number;
       getStorage: () => StateStorage;
       onRehydrateStorage?: (state: T | undefined) => void;
+      /**
+       * Combines the stored state with the current one. Stored values can be
+       * damaged, so check them here. Defaults to a shallow merge.
+       */
+      merge?: (persistedState: unknown, currentState: T) => T;
     };
   }) {
     this.name = props.persistOptions.name;
@@ -73,6 +78,10 @@ export class ZustandStore<T extends Record<string, unknown>> {
         },
         partialize: (state) =>
           pick(state, props.persistOptions.persistedKeys ?? []) as T,
+        // An explicit undefined would replace the default merge.
+        ...(props.persistOptions.merge && {
+          merge: props.persistOptions.merge,
+        }),
         // This will hold the app at the splash screen until the hydration is done.
         onRehydrateStorage: (state) => {
           ZUSTAND_STORE_LOGS &&

@@ -109,7 +109,7 @@ def update_all_canvases():
     regions = [region for region in regions if region.slack_space and region.slack_space.settings]
 
     for region in regions:
-        slack_settings = SlackSettings(**region.slack_space.settings)
+        slack_settings = SlackSettings.from_stored(region.slack_space.settings)
         if slack_settings.canvas_channel and slack_settings.special_events_enabled:
             try:
                 client = slack_client_for_team(slack_settings.team_id)

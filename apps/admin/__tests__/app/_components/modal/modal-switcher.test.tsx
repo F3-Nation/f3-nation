@@ -57,7 +57,7 @@ vi.mock("~/app/_components/modal/full-image-modal", () => ({
 vi.mock("~/app/_components/modal/qr-code-modal", () => ({
   QRCodeModal: () => null,
 }));
-vi.mock("~/app/_components/modal/sign-in-modal", () => ({
+vi.mock("@acme/ui/sign-in-modal", () => ({
   default: () => null,
 }));
 
