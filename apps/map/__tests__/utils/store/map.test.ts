@@ -23,10 +23,17 @@ describe("mapStore saved view", () => {
     localStorage.clear();
   });
 
-  it("restores a valid saved view", async () => {
+  it("restores a valid saved view and keeps the rest of the state", async () => {
     const view = { center: { lat: 35.2271, lng: -80.8431 }, zoom: 13.5 };
+    localStorage.setItem("map-store", savedState({ ...view, tiles: "hybrid" }));
+    vi.resetModules();
+    const { mapStore } = await import("~/utils/store/map");
 
-    expect(await loadViewFrom(savedState(view))).toEqual(view);
+    expect(mapStore.getState()).toMatchObject({
+      ...view,
+      tiles: "street",
+      loaded: false,
+    });
   });
 
   it("restores a view saved at zero coordinates and zoom", async () => {
@@ -44,7 +51,7 @@ describe("mapStore saved view", () => {
     ["a null longitude", { center: { lat: 35.2, lng: null }, zoom: 13 }],
     ["a null zoom", { center: { lat: 35.2, lng: -80.8 }, zoom: null }],
     ["a text zoom", { center: { lat: 35.2, lng: -80.8 }, zoom: "13" }],
-    ["no state", null],
+    ["a center that is not an object", { center: "35.2,-80.8", zoom: 13 }],
   ])("opens at the default view when it holds %s", async (_name, state) => {
     expect(await loadViewFrom(savedState(state))).toEqual(defaultView);
   });
