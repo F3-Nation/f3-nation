@@ -67,8 +67,13 @@ function reportLookupFailure(error: unknown, timedOut: boolean) {
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
   if (document.visibilityState === "hidden" || !navigator.onLine) return;
 
-  // A JSON parse error can quote the answer, so its message isn't a stable key.
-  const cause = error instanceof SyntaxError ? error.name : String(error);
+  // A JSON parse error can quote the answer, which may hold an address, and
+  // would make each bad answer look like a new cause.
+  const reported =
+    error instanceof SyntaxError
+      ? new SyntaxError("Places Autocomplete API answer is not valid JSON")
+      : error;
+  const cause = String(reported);
   // Monotonic, so a system-clock change can't stretch or shorten the minute.
   const now = performance.now();
   if (now - (lastReported.get(cause) ?? -Infinity) < REPORT_INTERVAL_MS) {
@@ -81,7 +86,7 @@ function reportLookupFailure(error: unknown, timedOut: boolean) {
   let captured = false;
   try {
     captured =
-      posthog.captureException(error, {
+      posthog.captureException(reported, {
         event: timedOut
           ? "map.places_lookup.timed_out"
           : "map.places_lookup.failed",

@@ -198,13 +198,21 @@ describe("place lookup failure reports", () => {
     expect(captureException).toHaveBeenCalledTimes(2);
   });
 
-  it("treats every unreadable answer as one cause", async () => {
-    // Browsers quote the answer in the message, so it differs each time.
-    await lookUp(unreadable(`Unexpected token '<', "<html>a"`));
-    await lookUp(unreadable(`Unexpected token '<', "<html>b"`));
+  it("reports unreadable answers as one cause, without quoting them", async () => {
+    // Browsers quote the answer in the message, and it can hold an address.
+    await lookUp(
+      unreadable(
+        `Unexpected token 'E', ...{"text": Elm Street"... is not valid JSON`,
+      ),
+    );
+    await lookUp(
+      unreadable(
+        `Unexpected token 'O', ...{"text": Oak Avenue"... is not valid JSON`,
+      ),
+    );
 
     expect(captureException).toHaveBeenCalledExactlyOnceWith(
-      expect.any(SyntaxError),
+      new SyntaxError("Places Autocomplete API answer is not valid JSON"),
       FAILED,
     );
   });
