@@ -76,7 +76,6 @@ function reportLookupFailure(error: unknown, timedOut: boolean) {
   }
   lastReported.set(cause, now);
   const dropped = suppressed.get(cause) ?? 0;
-  suppressed.delete(cause);
 
   try {
     posthog.captureException(error, {
@@ -85,6 +84,8 @@ function reportLookupFailure(error: unknown, timedOut: boolean) {
         : "map.places_lookup.failed",
       places_lookup_suppressed: dropped,
     });
+    // Only once the report is sent, so a failed one keeps its count.
+    suppressed.delete(cause);
   } catch {
     // An ad blocker can make captureException throw. Losing the report is
     // better than leaving the search without an answer.

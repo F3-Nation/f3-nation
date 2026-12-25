@@ -166,6 +166,26 @@ describe("place lookup failure reports", () => {
     );
   });
 
+  it("keeps the count of dropped repeats when sending a report fails", async () => {
+    await lookUp(status(500));
+    await lookUp(status(500));
+
+    captureException.mockImplementationOnce(() => {
+      throw new Error("blocked");
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await lookUp(status(500));
+    expect(captureException).toHaveBeenCalledTimes(2);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    await lookUp(status(500));
+    expect(captureException).toHaveBeenCalledTimes(3);
+    expect(captureException).toHaveBeenLastCalledWith(expect.any(Error), {
+      ...FAILED,
+      places_lookup_suppressed: 1,
+    });
+  });
+
   it("keeps the one-minute limit when the system clock changes", async () => {
     await lookUp(status(500));
 
