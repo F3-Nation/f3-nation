@@ -506,7 +506,7 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
             is_active=True,
             is_private=is_private,
             highlight=highlight,
-            meta=merged_meta,
+            meta=merged_meta if (merged_meta or safe_get(existing_series, "meta")) else None,
         )
         # The API cascade automatically updates all future EventInstances; no local update needed.
         body["actions"] = [{"action_id": actions.CALENDAR_MANAGE_SERIES}]
