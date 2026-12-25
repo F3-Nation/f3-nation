@@ -6,6 +6,7 @@ import sys
 from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -987,6 +988,46 @@ def test_replace_user_channel_ids_resolves_repeated_mentions_without_formatting_
     assert helper_functions.replace_user_channel_ids(text, region, client, None) == (
         "Repeat {round 1}: Alpha {not-a-field}, Beta, Alpha {not-a-field} in general and CMISSING — {{round 2}} :fire:"
     )
+
+
+def test_replace_user_channel_ids_keeps_id_when_channel_lookup_fails():
+    region = SimpleNamespace(team_id="T_PRIVATE")
+    logger = MagicMock()
+    client = SimpleNamespace(
+        conversations_list=lambda: {"channels": []},
+        conversations_info=MagicMock(
+            side_effect=SlackApiError("not found", {"ok": False, "error": "channel_not_found"})
+        ),
+    )
+
+    assert helper_functions.replace_user_channel_ids("Meet at <#CPRIVATE>", region, client, logger) == (
+        "Meet at CPRIVATE"
+    )
+    logger.warning.assert_called_once_with(
+        "slack.channel_name_lookup_failed team_id=%s channel_id=%s error=%s",
+        "T_PRIVATE",
+        "CPRIVATE",
+        "channel_not_found",
+    )
+
+
+def test_replace_rich_text_user_channel_keeps_id_when_channel_lookup_fails():
+    region = SimpleNamespace(team_id="T_PRIVATE")
+    client = SimpleNamespace(
+        conversations_list=lambda: {"channels": []},
+        conversations_info=MagicMock(
+            side_effect=SlackApiError("not found", {"ok": False, "error": "channel_not_found"})
+        ),
+    )
+    block = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "channel", "channel_id": "CPRIVATE"}]}],
+    }
+
+    result = helper_functions.replace_rich_text_user_channel(block, region, client, None)
+
+    assert result["elements"][0]["elements"] == [{"type": "text", "text": "#CPRIVATE"}]
+    assert block["elements"][0]["elements"][0]["type"] == "channel"
 
 
 @pytest.mark.parametrize("production", [False, True])

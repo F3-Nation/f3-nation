@@ -835,6 +835,29 @@ def parse_rich_block(
     return msg
 
 
+def _channel_name_or_id(channel_id: str, region_record: SlackSettings, client: WebClient, logger: Logger) -> str:
+    """Return a channel's name, or its id when Slack returns no name or the lookup fails.
+
+    Slack raises SlackApiError when the bot cannot read a channel, such as a private channel it is
+    not in. Keeping the id lets the message that mentions the channel still save and post.
+    """
+    try:
+        names = get_channel_names([channel_id], logger, client)
+    except SlackApiError as error:
+        if logger is not None:
+            response = getattr(error, "response", None)
+            data = getattr(response, "data", response)
+            error_code = data.get("error") if isinstance(data, Mapping) else None
+            logger.warning(
+                "slack.channel_name_lookup_failed team_id=%s channel_id=%s error=%s",
+                region_record.team_id,
+                channel_id,
+                error_code,
+            )
+        return channel_id
+    return names[0] if names else channel_id
+
+
 def replace_user_channel_ids(
     text: str,
     region_record: SlackSettings,
@@ -844,8 +867,9 @@ def replace_user_channel_ids(
     """Replace user and channel ids with their names
 
     Only matched ``<@U…>`` and ``<#C…>`` references are rewritten; the rest of the message is
-    copied as typed, so literal braces and other punctuation survive instead of being read as
-    ``str.format`` fields. A reference whose name cannot be found keeps its id.
+    copied as typed. Message text and names are member input that can contain literal braces, so
+    never use them as a format template. A user missing from the cache, or a channel that Slack
+    returns without a name or whose lookup fails, keeps its id.
 
     Args:
         text (str): text with slack ids
@@ -879,8 +903,7 @@ def replace_user_channel_ids(
     def replace_channel(match: re.Match) -> str:
         channel_id = match.group(1)
         if channel_id not in channel_names:
-            names = get_channel_names([channel_id], logger, client)
-            channel_names[channel_id] = names[0] if names else channel_id
+            channel_names[channel_id] = _channel_name_or_id(channel_id, region_record, client, logger)
         return channel_names[channel_id]
 
     return re.sub(CHANNEL_PATTERN, replace_channel, text)
@@ -919,7 +942,7 @@ def replace_rich_text_user_channel(
                     text["type"] = "text"
                     del text["user_id"]
                 elif text["type"] == "channel":
-                    channel_name = get_channel_names([text["channel_id"]], logger, client)[0]
+                    channel_name = _channel_name_or_id(text["channel_id"], region_record, client, logger)
                     text["text"] = f"#{channel_name}"
                     text["type"] = "text"
                     del text["channel_id"]

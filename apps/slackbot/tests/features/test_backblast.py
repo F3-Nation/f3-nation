@@ -1052,6 +1052,42 @@ def test_backblast_resolves_repeated_mentions_and_keeps_braces(
         assert [call.kwargs["channel"] for call in calls] == ["U_TEST"]
 
 
+def test_backblast_keeps_channel_id_when_the_channel_cannot_be_read(submission_body, posting_context, region_record):
+    from slack_sdk.errors import SlackApiError
+
+    logger = MagicMock()
+    posting_context.client.conversations_list.return_value = {"channels": []}
+    posting_context.client.conversations_info.side_effect = SlackApiError(
+        "not found", {"ok": False, "error": "channel_not_found"}
+    )
+    elements = [
+        {"type": "text", "text": "Hidden channel "},
+        {"type": "channel", "channel_id": "CPRIVATE"},
+    ]
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_MOLESKIN] = {
+        actions.BACKBLAST_MOLESKIN: _rich_text_input(elements)
+    }
+    posting_context.client.chat_postMessage.side_effect = lambda **kwargs: {
+        "channel": kwargs["channel"],
+        "ts": "999.000",
+        "message": {"blocks": copy.deepcopy(kwargs.get("blocks") or [])},
+    }
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, logger=logger)
+
+    assert "Hidden channel CPRIVATE" in fields["backblast"]
+    assert fields["backblastRich"][1] == {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": elements}],
+    }
+    logger.warning.assert_any_call(
+        "slack.channel_name_lookup_failed team_id=%s channel_id=%s error=%s",
+        "T_TEST",
+        "CPRIVATE",
+        "channel_not_found",
+    )
+
+
 def test_edit_shows_the_gmi_for_the_new_count(submission_body, posting_context, region_record):
     submission_body["view"]["state"]["values"][actions.BACKBLAST_COUNT] = {
         actions.BACKBLAST_COUNT: {"type": "number_input", "value": "6"}
