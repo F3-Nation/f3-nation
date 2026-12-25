@@ -46,6 +46,23 @@ const initialState = {
   didSetQueryParamLocation: false,
 };
 
+interface SavedView {
+  center: google.maps.LatLngLiteral;
+  zoom: number;
+}
+
+const isSavedView = (value: unknown): value is SavedView => {
+  const view = value as {
+    center?: { lat?: unknown; lng?: unknown } | null;
+    zoom?: unknown;
+  } | null;
+  return (
+    Number.isFinite(view?.center?.lat) &&
+    Number.isFinite(view?.center?.lng) &&
+    Number.isFinite(view?.zoom)
+  );
+};
+
 export const mapStore = new ZustandStore({
   initialState,
   persistOptions: {
@@ -53,6 +70,12 @@ export const mapStore = new ZustandStore({
     version: 2,
     persistedKeys: ["center", "zoom"],
     getStorage: () => localStorage,
+    // A damaged center crashes the page on render, and reloading would restore
+    // it again. Center and zoom are one view, so drop both if either is bad.
+    merge: (saved, current) =>
+      isSavedView(saved)
+        ? { ...current, center: saved.center, zoom: saved.zoom }
+        : current,
     onRehydrateStorage: (state) => {
       console.log("onRehydrateStorage map", state);
     },

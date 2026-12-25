@@ -1,8 +1,8 @@
 /**
- * @f3nation/sso-next — minimal Next.js adapter for F3 SSO.
+ * @f3nation/sso-next-old — minimal Next.js adapter for F3 SSO.
  *
  * Provides framework-bound helpers (login, callback, logout route handlers and
- * cookie utilities) on top of the framework-agnostic `@f3nation/sso` primitives.
+ * cookie utilities) on top of the framework-agnostic `@f3nation/sso-old` primitives.
  *
  * Policy decisions remain app-owned:
  *  - cookie names and lifetimes  (SsoCookieNames + config fields)
@@ -19,13 +19,13 @@ import {
   isOAuthStateExpired,
   parseOAuthState,
   sanitizeReturnPath,
-} from "@f3nation/sso";
+} from "@f3nation/sso-old";
 import type {
   AuthClientConfig,
   AuthTokens,
   AuthUser,
   OAuthClient,
-} from "@f3nation/sso";
+} from "@f3nation/sso-old";
 
 // ---------------------------------------------------------------------------
 // Re-export for consumer convenience
@@ -37,7 +37,7 @@ export {
   isSafeReturnPath,
   sanitizeReturnPath,
   verifyAccessToken,
-} from "@f3nation/sso";
+} from "@f3nation/sso-old";
 
 // ---------------------------------------------------------------------------
 // Shared cookie name constants (F3 platform defaults)
@@ -116,7 +116,7 @@ export interface SsoAdapter {
  * @example
  * ```ts
  * // apps/my-app/src/lib/auth/oauth.ts
- * import { createSsoAdapter } from "@f3nation/sso-next";
+ * import { createSsoAdapter } from "@f3nation/sso-next-old";
  * import { env } from "@/env";
  *
  * export const sso = createSsoAdapter(() => ({
