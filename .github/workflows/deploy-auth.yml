@@ -62,14 +62,14 @@ jobs:
       prod_environment: auth-production
       staging_url: https://staging.auth3.f3nation.com
       prod_url: https://auth3.f3nation.com
-      # --max-instances=1 stays while request rate limits (lib/rate-limit.ts,
-      # and Better Auth's default limiter, which uses memory unless configured)
-      # count in process memory: a second instance would give every caller a
-      # second budget. OTP send and guess limits are kept in the database.
+      # No instance cap (--max-instances=default clears the 1 earlier deploys
+      # set): every limit the provider keeps (Better Auth's request rate
+      # limits with rateLimit.storage "database", sign-in code guesses and the
+      # per-address send limit) lives in the database, so a second instance
+      # gives no caller a second budget.
       # auth reaches the database over the /cloudsql socket. --set (not --add)
-      # keeps redeploys idempotent. staging_flags/prod_flags replace `flags`,
-      # so each repeats the instance pinning.
-      staging_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
-      prod_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data"
+      # keeps redeploys idempotent.
+      staging_flags: "--min-instances=1 --max-instances=default --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
+      prod_flags: "--min-instances=1 --max-instances=default --set-cloudsql-instances=f3data:us-central1:f3data"
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}
