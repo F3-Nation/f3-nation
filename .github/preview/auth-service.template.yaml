@@ -1,5 +1,6 @@
 # Cloud Run service template for per-PR auth previews.
-# Two containers: the auth app (apps/auth, the F3 SSO / OIDC server) + a
+# Two containers: the auth app (the frozen auth2 release, AUTH2_PREVIEW_TAG in
+# preview-env.yml, not the PR's apps/auth; see docs/PREVIEW_AUTH.md) + a
 # seeded Postgres sidecar sharing localhost — the same seeded image the api
 # service uses, so both copies contain the identical deterministic dataset
 # (dev users, API keys, OAuth clients, preview E2E auth fixtures).

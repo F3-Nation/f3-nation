@@ -10,224 +10,154 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # F3 Auth -- Agent Guide
 
-> Context for AI coding agents and QA-automation agents working with the F3 SSO server.
+> Context for AI coding agents and QA-automation agents working with the F3
+> OpenID Connect provider. What it does is in
+> [`docs/specs/sso.md`](../../docs/specs/sso.md).
 
 The two most useful things to know up front:
 
-1. **In local development all outbound mail is caught by [Mailpit](https://mailpit.axllent.org/), started for you by `pnpm docker:up`.** Nothing leaves your machine, no SendGrid credentials are needed, and no real inbox has to be polled. Read messages at `$MAILPIT` (default `http://localhost:8025`) -- web UI for humans, REST API on the same port for agents.
-2. **Sign-in completes via NextAuth's standard CSRF + Credentials callback flow.** A `curl` of the magic link does **not** complete sign-in (the verify page is a client component that calls `signIn()` from a `useEffect`). For headless automation, POST `email + code` to `/api/auth/callback/email-mfa` with a CSRF token. See the recipe below.
-
-If you only read this section, you have enough to drive the auth flow programmatically. The rest of this doc is the recipe.
+1. **In local development all outbound mail is caught by [Mailpit](https://mailpit.axllent.org/), started for you by `pnpm docker:up`.** Nothing leaves your machine and no real inbox has to be polled. Read messages at `$MAILPIT` (default `http://localhost:8025`) -- web UI for humans, REST API on the same port for agents.
+2. **Sign-in is two JSON POSTs to Better Auth.** Send a code with `POST /api/auth/email-otp/send-verification-otp`, read it from Mailpit, then `POST /api/auth/sign-in/email-otp`. The response sets the session cookie. See the recipe below.
 
 ---
 
 ## Architecture summary
 
-`apps/auth` is the F3 OAuth 2.0 / OpenID Connect server. Other apps in the monorepo (apps/me, apps/map, pax-vault, the-codex, ...) authenticate users by redirecting to `apps/auth`, which authenticates the user via **email-based MFA** (a 6-digit code plus a magic link, both delivered in the same email), then redirects back with an authorization code that the calling app exchanges for tokens.
+`apps/auth` is Better Auth with the `emailOTP`, `jwt` and `oauthProvider`
+plugins, configured in `src/lib/provider-options.ts` and mounted at
+`/api/auth`. The issuer is `<BETTER_AUTH_URL>/api/auth` (locally
+`http://localhost:3004/api/auth`). Apps redirect to
+`/api/auth/oauth2/authorize`; a signed-out user is sent to `/sign-in`, a user
+who hasn't onboarded to `/onboarding`, and then back to the app with a code.
 
-The MFA logic lives in `apps/auth/src/lib/email-mfa.ts`. There is **no environment branching in the transport** -- it is a single nodemailer transport built from the `EMAIL_SERVER` connection string, so which mail server receives a message is purely a matter of configuration:
+The sign-in email (`src/lib/sign-in-email.ts`) is sent through a nodemailer
+transport built from `EMAIL_SERVER`, so where it lands is configuration only:
 
 | Environment | `EMAIL_SERVER`                                | Where the mail lands                                               |
 | ----------- | --------------------------------------------- | ------------------------------------------------------------------ |
 | Local dev   | `smtp://localhost:1025` (from `.env.example`) | Mailpit -- read it at `$MAILPIT` (default `http://localhost:8025`) |
 | Production  | SendGrid SMTP credentials                     | The recipient's real inbox                                         |
 
-`smtp://localhost:1025` is the default in `apps/auth/.env.example` (a slotted checkout gets `F3_MAILPIT_SMTP_PORT` instead), and port 1025 is Mailpit's SMTP listener in `docker-compose.yml`. **Nothing is logged when a message is sent** -- retrieve mail from Mailpit, never from the auth server's stdout.
+**Nothing is logged when a message is sent** -- read mail from Mailpit, never
+from the server's output.
 
 ---
 
-## Email contents (deterministic)
+## Sign-in codes
 
-The dev email (`apps/auth/src/lib/email-mfa.ts`) renders this HTML:
-
-```html
-<div style="font-family: sans-serif; max-width: 480px; margin: 0 auto;">
-  <h2>Your verification code</h2>
-  <p style="font-size: 32px; font-weight: bold; letter-spacing: 8px; ...">
-    123456
-  </p>
-  <p>This code expires in 10 minutes.</p>
-  <p>Or click the link below to sign in automatically:</p>
-  <p>
-    <a href="${authUrl}/login/email/verify?email=...&code=123456"
-      >Sign in to F3 Nation</a
-    >
-  </p>
-  <p style="color: #666; font-size: 12px;">
-    If you didn't request this, you can safely ignore this email.
-  </p>
-</div>
-```
-
-The two extraction targets for an automation agent are:
-
-1. **6-digit code** -- present twice: in the `<p style="...letter-spacing: 8px;">` element and as the `code=` parameter of the magic link. The `code=` parameter is the easier grep target. Use this for headless flows: feed it to `/api/auth/callback/email-mfa` with a CSRF token (recipe below). **This is the canonical path for autonomous QA.**
-2. **Magic link** -- `<a href="${authUrl}/login/email/verify?email=<urlencoded>&code=<6 digits>">...</a>`. The page at that URL is a **client component** -- it calls `signIn("email-mfa", ...)` from a React `useEffect`. A raw `curl` GET only returns HTML and never executes the sign-in. Use this only when driving a JS-capable browser (e.g. CDP).
-
-Both are stable across dev runs. Neither depends on parsing arbitrary email-rendering quirks.
+- The email's subject is "Your F3 sign-in code"; the 6-digit code appears in
+  the text body as `Your F3 sign-in code is 123456.` There is no magic link.
+- A code expires after 5 minutes and is refused after 3 wrong guesses. Each
+  new send replaces the address's previous code.
+- One address is sent at most 5 codes an hour, from any IP; past that the send
+  answers 429 and sends nothing. Use a fresh address per QA run.
+- Codes are stored hashed, so the database can't tell you a code.
 
 ---
 
-## Rate limiting
-
-`/api/verify-email` enforces a 10-requests-per-minute-per-IP cap **in production only**. Under `NODE_ENV !== "production"` (local dev, CI) the limit is bypassed -- with the default `.env.example` config, mail is caught by Mailpit, so there is no real inbox to bomb. The bypass keys on `NODE_ENV`, not on `EMAIL_SERVER`, so it is only safe while `EMAIL_SERVER` points at Mailpit (see [Production safety](#production-safety)). Preview images run with `NODE_ENV=production`, so the cap applies there (see [`docs/PREVIEW_AUTH.md`](../../docs/PREVIEW_AUTH.md)). This bypass is what makes parallel agent QA viable without 429s.
-
-Separately, and in every environment, one address is sent at most 5 codes an hour and no two within 30 seconds, counting every code either backend sends; past that, `/api/verify-email` and Better Auth's code-sending endpoints answer 429 and send nothing. The count is kept in `email_mfa_codes`, so it holds across instances. Better Auth's endpoints reserve the send before generating a code, so a refused request never replaces a code another request already emailed. Use a fresh address per QA run, or wait out the cooldown, when a flow sends to the same address twice.
-
-`/api/auth/callback/email-mfa` (the NextAuth Credentials POST endpoint) only redeems codes and never sends one. It has no request rate limit of its own; each code's 5-attempt budget bounds guessing.
-
----
-
-## Recipe -- Autonomous QA against a local SSO flow
-
-This is the canonical recipe for an AI agent (or a CI script) driving an authenticated user-facing flow end to end without a human or a real inbox.
+## Recipe -- Autonomous QA against the local provider
 
 ### 0. Bring up the stack
-
-From the monorepo root:
-
-```bash
-pnpm dev   # turbo dev --parallel -- starts apps/auth, apps/api, apps/me, apps/map, ...
-```
-
-Or run only what you need. For an apps/me QA run you need at least `apps/auth` (default `:3004`) and `apps/api` (default `:3001`) plus a Postgres DB.
-
-Make sure the Docker services are up, since Mailpit is the only place sent mail can be read:
 
 ```bash
 pnpm docker:up
 # Slotted checkout (`local:setup --slot N`)? Load its ports first: set -a; . ./.env; set +a
 MAILPIT="http://localhost:${F3_MAILPIT_UI_PORT:-8025}"
 AUTH="http://localhost:${F3_AUTH_PORT:-3004}"
-ME="http://localhost:${F3_ME_PORT:-3003}"
+pnpm -F f3-auth dev
 curl -sf "$MAILPIT"/api/v1/messages >/dev/null && echo "Mailpit is up"
 ```
 
-### 1. Get a CSRF token
+### 1. Send a code
 
-NextAuth requires a CSRF token on every Credentials POST. Fetch it once and reuse the cookie jar:
-
-```bash
-CSRF=$(curl -sc /tmp/jar $AUTH/api/auth/csrf | jq -r .csrfToken)
-echo "csrfToken: $CSRF"
-```
-
-The cookie jar `/tmp/jar` now contains the `next-auth.csrf-token` cookie that pairs with `$CSRF`.
-
-### 2. Trigger the send
-
-Either drive a calling app's login route...
+Better Auth checks the `Origin` header on cookie-bearing POSTs, so send it.
+Empty the mailbox first, so the newest message is yours:
 
 ```bash
-# example: apps/me
-curl -sb /tmp/jar -L "$ME/api/auth/login?returnTo=/profile" >/dev/null
-```
-
-...or hit the auth server's `POST /api/verify-email?action=send` endpoint directly with `{ email }` and skip the UI:
-
-```bash
-curl -sb /tmp/jar -X POST -H 'Content-Type: application/json' \
-  -d '{"email":"qa-bot@f3nation.test"}' \
-  "$AUTH/api/verify-email?action=send"
-```
-
-Either way, `sendEmailCode()` runs and a new message appears in Mailpit.
-
-### 3. Pull the code from the newest Mailpit message
-
-Mailpit's REST API lists messages newest-first, so read the newest ID and grep the `code=` parameter out of its HTML body:
-
-```bash
-ID=$(curl -s "$MAILPIT"/api/v1/messages | jq -r '.messages[0].ID')
-CODE=$(curl -s "$MAILPIT/api/v1/message/$ID" \
-  | jq -r '.HTML' \
-  | grep -oE 'code=[0-9]{6}' | head -1 | cut -d= -f2)
-echo "MFA code: $CODE"
-```
-
-Codes are single-use, and each new send invalidates the previous code for that address -- so reusing a stale message is the most common silent failure. The cheapest guard is to empty the mailbox before triggering the send, which makes "newest message" unambiguous:
-
-```bash
+EMAIL=qa-bot-$(date +%s)@f3nation.test
 curl -s -X DELETE "$MAILPIT"/api/v1/messages
+curl -s -X POST -H 'Content-Type: application/json' -H "Origin: $AUTH" \
+  -d "{\"email\":\"$EMAIL\",\"type\":\"sign-in\"}" \
+  "$AUTH/api/auth/email-otp/send-verification-otp"
 ```
 
-### 4. POST the code to NextAuth's Credentials callback
+### 2. Read the code from Mailpit
 
 ```bash
-curl -sb /tmp/jar -c /tmp/jar -L -X POST \
-  -H 'Content-Type: application/x-www-form-urlencoded' \
-  --data-urlencode "csrfToken=$CSRF" \
-  --data-urlencode "email=qa-bot@f3nation.test" \
-  --data-urlencode "code=$CODE" \
-  --data-urlencode "callbackUrl=$AUTH/" \
-  --data-urlencode "json=true" \
-  $AUTH/api/auth/callback/email-mfa
+ID=$(curl -s "$MAILPIT/api/v1/search?query=to:$EMAIL" | jq -r '.messages[0].ID')
+CODE=$(curl -s "$MAILPIT/api/v1/message/$ID" | jq -r '.Text' \
+  | grep -oE 'code is [0-9]{6}' | grep -oE '[0-9]{6}')
 ```
 
-NextAuth runs the `email-mfa` provider's `authorize()` callback (see `apps/auth/src/lib/auth-options.ts`), which calls `verifyEmailCode(email, code)`. On success the response sets the session cookie (`next-auth.session-token` in dev) in `/tmp/jar`. The `json=true` form field makes the callback respond with JSON instead of an HTTP redirect, which is easier to assert on.
-
-The session cookie is named `next-auth.session-token` in dev and `__session` in production (see `auth-options.ts`).
-
-### 5. Continue the test
-
-You now have a logged-in session in the cookie jar. Continue any OAuth callback chain on the calling app with the same jar:
+### 3. Sign in
 
 ```bash
-# Follow the calling-app callback to mint that app's session
-curl -sb /tmp/jar -c /tmp/jar -L "$ME/api/auth/callback?..." >/dev/null
-
-# Use the session
-curl -sb /tmp/jar $ME/api/auth/me
-# -> {"user":{"id":...,"email":"qa-bot@f3nation.test",...}}
+curl -s -c /tmp/jar -X POST -H 'Content-Type: application/json' -H "Origin: $AUTH" \
+  -d "{\"email\":\"$EMAIL\",\"otp\":\"$CODE\"}" \
+  "$AUTH/api/auth/sign-in/email-otp"
 ```
 
-### Form mode -- submit the code through the verify page UI (browser automation / CDP)
+A new address creates a `users` row. `/tmp/jar` now holds the session cookie
+(`better-auth.session_token` locally; `__Secure-better-auth.session_token`
+over https).
 
-When you're driving a real browser and want to exercise the verify form's UI itself:
+### 4. Authorize, onboarding a new address
+
+Start an authorization request with PKCE, reading the redirect instead of
+following it:
 
 ```bash
-# Drive the browser to /login/email, submit the email
-browser_navigate "$AUTH/login/email"
-browser_fill "[name=email]" "qa-bot@f3nation.test"
-browser_click "[type=submit]"
-
-# Pull the code (step 3 above) and submit it to the form
-browser_fill "[name=code]" "$CODE"
-browser_click "[type=submit]"
+VERIFIER=$(openssl rand -base64 48 | tr '+/' '-_' | tr -d '=')
+CHALLENGE=$(printf '%s' "$VERIFIER" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d '=')
+LOCATION=$(curl -sb /tmp/jar -o /dev/null -w '%{redirect_url}' \
+  "$AUTH/api/auth/oauth2/authorize?response_type=code&client_id=$CLIENT_ID&redirect_uri=$REDIRECT_URI&scope=openid%20profile%20email&state=s1&code_challenge=$CHALLENGE&code_challenge_method=S256")
 ```
 
-Or exercise the magic link in a JS-capable browser:
+`$CLIENT_ID` and `$REDIRECT_URI` (URL-encoded) belong to a registered client.
+An onboarded user's `$LOCATION` is the client's redirect URI with `code=`. A
+new address goes to `/onboarding?<signed query>` instead: fill the form in a
+browser, or for a headless run set the user's `meta.onboarding_completed`
+directly in the local database, then call continue with that signed query:
 
 ```bash
-MAGIC_LINK=$(curl -s "$MAILPIT/api/v1/message/$ID" \
-  | jq -r '.HTML' \
-  | grep -oE "$AUTH/login/email/verify\?[^\"]+" | head -1)
-browser_navigate "$MAGIC_LINK"
-# -> page renders, useEffect fires signIn("email-mfa", ...), session cookie is set
+QUERY=${LOCATION#*\?}
+curl -sb /tmp/jar -X POST -H 'Content-Type: application/json' -H "Origin: $AUTH" \
+  -d "{\"created\":true,\"oauth_query\":\"$QUERY\"}" \
+  "$AUTH/api/auth/oauth2/continue"
+# -> {"redirect":true,"url":"<redirect_uri>?code=...&state=s1&iss=..."}
 ```
 
-Form/magic-link modes are slower and only needed if you specifically want to QA the verify-page UI or assert that the magic-link auto-submit still works.
+Exchange the code at `$AUTH/api/auth/oauth2/token` with `code_verifier`.
+
+### Browser mode
+
+Open the app under test, let it redirect to `$AUTH/sign-in`, type the address,
+read the code as in step 2, and type it. The page resumes the authorization
+request itself.
 
 ---
 
 ## Failure modes worth knowing
 
-- **Mailpit's message list is empty.** Either the send never happened, or the mail went somewhere else. Check that Mailpit is running (`docker ps | grep mailpit`, or `pnpm docker:up`) and that `EMAIL_SERVER` in `apps/auth/.env` is `smtp://localhost:1025` -- a stale value pointed at SendGrid will fail or, worse, deliver to a real address.
-- **You extracted a code but it's rejected.** You probably read a stale message. Codes are single-use and each send invalidates the prior one, so `.messages[0]` may be a previous run's email. Empty the mailbox (`curl -s -X DELETE "$MAILPIT"/api/v1/messages`) before triggering the send.
-- **CSRF callback returns 200 but no session cookie is set.** `verifyEmailCode()` returned null -- likely the user doesn't exist (new user flow), the code was already consumed, or the code expired. Codes have a 10-minute TTL (`CODE_TTL_MINUTES` in `email-mfa.ts`). Each new send invalidates older codes for the same email. To unblock new-user testing, seed the user before driving the flow.
-- **CSRF callback redirects to `/login?error=...`.** Add `--data-urlencode "json=true"` to the curl invocation; without it, NextAuth returns an HTTP redirect instead of JSON, and `curl -L` may follow that redirect into the error page. With JSON mode you can inspect the body directly.
-- **Magic link "works" in a browser but `curl` gets HTML and no session.** Expected -- `/login/email/verify` is a client component. Use the CSRF + callback recipe instead. If you must exercise the magic link, drive a real browser.
-- **You see emails for the wrong recipient.** Mailpit is a shared local mailbox -- every address delivers into the same inbox, so a parallel agent's message can be `.messages[0]`. Filter by recipient (`/api/v1/search?query=to:qa-bot@f3nation.test`) or use a distinct address per run.
+- **Mailpit's message list is empty.** The send was refused (check the
+  response: 429 means the address hit its hourly limit) or the mail went
+  somewhere else. Check that Mailpit is running and that `EMAIL_SERVER` in
+  `apps/auth/.env` is `smtp://localhost:1025`.
+- **The code is rejected.** It was replaced by a newer send, it expired after
+  5 minutes, or 3 wrong guesses used it up. Send a new one.
+- **403 on sign-in.** The user's `users.status` is not `active`.
+- **403 naming the origin.** Add `-H "Origin: $AUTH"`.
+- **Emails for the wrong recipient.** Mailpit is one shared mailbox; search
+  by recipient as in step 2.
 
 ---
 
 ## Production safety
 
-Because the transport is just `EMAIL_SERVER`, local safety comes from configuration rather than a code branch: `apps/auth/.env.example` ships `smtp://localhost:1025`, so a default local checkout can only ever deliver into Mailpit. Nothing is logged on send, so no message content or recipient reaches stdout in any environment.
-
-The one thing to be careful about is the inverse of the old risk: a local `.env` that carries real SendGrid credentials **will** send real email to real addresses, because nothing gates it on `NODE_ENV`. Keep `EMAIL_SERVER` pointed at Mailpit locally.
-
-`/api/verify-email` enforces its 10-requests-per-minute-per-IP cap only when `NODE_ENV === "production"`; production traffic remains capped.
+Local safety comes from configuration: `.env.example` ships
+`smtp://localhost:1025`, so a default checkout can only deliver into Mailpit.
+A local `.env` with real SendGrid credentials **will** send real email, because
+nothing gates it on `NODE_ENV`.
 
 ---
 
@@ -260,7 +190,7 @@ client is hostile.
   a test that verifies a real token.
 - Classify `jose` errors by `err.code`, not `name` or message (minification
   breaks names).
-- auth3 (Better Auth) is an OpenID Connect provider only. An authorize
+- The provider is an OpenID Connect provider only. An authorize
   request must name its scopes and include `openid`; anything else gets
   `invalid_scope`. Never fall back to a client's registered scopes:
   `offline_access` (a refresh token) is granted only when it is requested.
@@ -278,15 +208,11 @@ client is hostile.
   window. Issued access tokens stay valid until they expire. Clients must
   serialize refresh calls for a token, or concurrent refreshes force a
   re-login.
-- Attempt budgets are shared by every entry point that accepts a code. In
-  Better Auth (`src/lib/better-auth.ts`), a new endpoint that checks an
-  emailed code joins `OTP_VERIFYING_PATHS`. Only `/email-otp/send-verification-otp`
-  (type `sign-in`) may email a code; the other emailOTP send paths are in
-  `disabledPaths`. Enabling one means reserving its sends in `hooks.before`,
-  and only after the request is known to send (hooks run before the
-  endpoint's body, session and CSRF checks). Its plugin order (`emailOTP`,
-  `jwt`, `oauthProvider`, the claim-shape plugin, then `bearer`) is
-  load-bearing.
+- Only `/email-otp/send-verification-otp` (type `sign-in`) may email a code;
+  the other email-code routes are in `disabledPaths` in
+  `src/lib/provider-options.ts`. A route that sends a code counts against
+  the per-address send limit in `hooks.before`, which runs before the
+  endpoint's body, session and CSRF checks.
 - Compare secrets in constant time (`constantTimeEqual`, or `timingSafeEqual`
   behind a length check). Store OAuth client secrets and email OTP codes
   hashed, and show a generated secret once.
@@ -307,8 +233,7 @@ client is hostile.
 - Unauthenticated endpoints that accept credentials, codes or identifiers are
   rate-limited or attempt-budgeted (see the attempt-budget rule above), return
   generic errors that never echo `err.message`, and never reveal whether an
-  account exists (`/api/check-user` is the one deliberate, rate-limited
-  exception).
+  account exists.
 - Parse request bodies in `try`/`catch` (400 on bad JSON), then `safeParse`
   with Zod; no `as` casts on bodies.
 - Encode every dynamic URL part with `encodeURIComponent`, and test with
@@ -338,11 +263,6 @@ client is hostile.
 
 ### Tests
 
-- Registration stays non-submittable after confirmed account creation, including
-  while successful navigation leaves the form mounted. Preserve retries for
-  validation and non-401 failures before creation, rejected-code recovery, and
-  post-creation sign-in recovery; test clicks and native form submission for
-  both auth backends.
 - Deny-path tests discriminate: wrong value **and** missing value, a
   same-length wrong key, revoked **and** expired, a replayed token, and each
   branch of an allowlist.
@@ -352,10 +272,9 @@ client is hostile.
 
 ## See also
 
-- [`apps/auth/README.md`](README.md) -- full architecture, deployment, OAuth client registration
+- [`apps/auth/README.md`](README.md) -- environment, structure, deployment
+- [`docs/specs/sso.md`](../../docs/specs/sso.md) -- what the provider does and its deviations from Better Auth's defaults
 - [`docs/LOCAL_DEV_DOCKER.md`](../../docs/LOCAL_DEV_DOCKER.md) -- bringing up Mailpit and the rest of the Docker stack
-- [`apps/auth/src/lib/email-mfa.ts`](src/lib/email-mfa.ts) -- the source of truth for what gets emailed
-- [`apps/auth/src/lib/auth-options.ts`](src/lib/auth-options.ts) -- the NextAuth Credentials provider that the callback flow drives
 
 <!-- BEGIN:nextjs-agent-upgrade -->
 

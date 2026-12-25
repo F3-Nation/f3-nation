@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Push secrets and env vars to GCP Cloud Run for the f3-auth service.
+# Push secrets and env vars to GCP Cloud Run for the f3-auth3 service, the
+# OpenID Connect provider.
 #
 # Usage:
-#   bash apps/auth/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3-auth-staging
-#   bash apps/auth/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3-auth
+#   bash apps/auth/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3-authentication-staging
+#   bash apps/auth/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3-authentication
 #
 # Each environment is a separate GCP project. Secret names are identical in both
 # projects — isolation comes from the project boundary.
 #
 # This script:
-#   1. Creates/updates secrets in GCP Secret Manager
-#   2. Updates the Cloud Run service to reference those secrets as env vars
+#   1. Creates/updates the provider's own secret in GCP Secret Manager
+#   2. Updates the Cloud Run service to reference its secrets as env vars and
+#      removes the variables the provider no longer reads
 #
 # Requires:
 #   - gcloud CLI authenticated (`gcloud auth login`)
-#   - .env.cloud-run.prod / .env.cloud-run.staging populated
+#   - .env.cloud-run.prod / .env.cloud-run.staging populated from
+#     .env.cloud-run.example
+#   - the f3-auth3 service already deployed once (the final update needs it)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/gcloud-env-vars.sh
@@ -30,37 +34,54 @@ declare -A PROJECT_MAP=(
   [prod]="f3-authentication"
 )
 
-SERVICE_NAME="f3-auth"
+SERVICE_NAME="f3-auth3"
 REGION="us-central1"
 
-# Env vars that map to GCP secrets (var name → secret ID).
-# Only genuinely sensitive values go here.
+# Secrets this service OWNS: pushed here (created, updated on change, old
+# versions destroyed). Only the provider reads BETTER_AUTH_SECRET.
 declare -A SECRET_MAP=(
+  [BETTER_AUTH_SECRET]="better-auth-secret"
+)
+
+# Secrets this service only REFERENCES. The f3-auth service in the same
+# project reads the same secret ids, so this script never pushes a value for
+# them: pushing would rotate a secret another service depends on.
+declare -A REFERENCED_SECRET_MAP=(
   [DATABASE_HOST]="database-host"
   [DATABASE_USER]="database-user"
   [DATABASE_PASSWORD]="database-password"
   [DATABASE_NAME]="database-name"
-  [AUTH_SECRET]="auth-secret"
-  [AUTH_JWT_PRIVATE_KEY]="auth-jwt-private-key"
   [EMAIL_SERVER]="email-server"
-  [API_KEY]="api-key"
 )
 
 # Per-environment env vars read from the env file (not sensitive, set as plain
-# Cloud Run env vars)
+# Cloud Run env vars). All are required.
 ENV_FILE_VARS=(
   F3_CHANNEL
-  NEXTAUTH_URL
-  NEXT_PUBLIC_AUTH_URL
-  NEXT_PUBLIC_API_URL
+  BETTER_AUTH_URL
+  F3_API_AUDIENCE
   EMAIL_FROM
-  APPS_DIRECTORY_ENABLED
-  APPS_DIRECTORY_URL
 )
 
 # Plain env vars (hardcoded, same across environments)
 declare -A PLAIN_VARS=(
   [NODE_ENV]="production"
+)
+
+# Variables the provider no longer reads. Cloud Run keeps a variable that
+# --update-env-vars leaves out, so remove them explicitly.
+REMOVED_ENV_VARS=(
+  AUTH_USE_BETTER_AUTH
+  NEXTAUTH_URL
+  NEXT_PUBLIC_AUTH_URL
+  NEXT_PUBLIC_API_URL
+  APPS_DIRECTORY_ENABLED
+  APPS_DIRECTORY_URL
+)
+REMOVED_SECRET_VARS=(
+  AUTH_SECRET
+  AUTH_JWT_PRIVATE_KEY
+  API_KEY
 )
 
 # ---------------------------------------------------------------------------
@@ -100,10 +121,9 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
-# Source the env file. APPS_DIRECTORY_ENABLED and APPS_DIRECTORY_URL are
-# removed from the service when the file leaves them out, and F3_CHANNEL must
-# come from the file rather than an inherited shell value.
-unset F3_CHANNEL APPS_DIRECTORY_ENABLED APPS_DIRECTORY_URL
+# Source the env file. Every value must come from the file rather than an
+# inherited shell value.
+unset F3_CHANNEL BETTER_AUTH_URL F3_API_AUDIENCE EMAIL_FROM BETTER_AUTH_SECRET
 set -a
 source "$ENV_FILE"
 set +a
@@ -127,15 +147,14 @@ push_secret() {
   local var="$1" secret_id="$2" value="$3" project="$4" sa_email="$5"
   echo " [$var] Processing secret $secret_id..."
 
-  if [[ -z "$value" ]]; then
-    echo " [$var] Value not in environment. Skipping."
-    return 0
-  fi
-
   # Create secret if it doesn't exist
   echo " [$var] Checking if secret exists."
   if ! gcloud secrets describe "$secret_id" --project "$project" &>/dev/null; then
-    
+    if [[ -z "$value" ]]; then
+      echo " [$var] Value not in environment. Skipping."
+      return 0
+    fi
+
     echo " [$var] Secret $secret_id does not exist. Creating."
     gcloud secrets create "$secret_id" --project "$project" --replication-policy="automatic" 2>/dev/null || true
     echo -n "$value" | gcloud secrets versions add "$secret_id" --project "$project" --data-file=-
@@ -145,8 +164,23 @@ push_secret() {
       --project "$project" \
       --member "serviceAccount:${sa_email}" \
       --role "roles/secretmanager.secretAccessor" \
-      --quiet > /dev/null || echo " [$var] WARNING: Failed to bind $secret_id"
-    
+      --quiet > /dev/null || { echo " [$var] ERROR: Failed to bind $secret_id" >&2; exit 1; }
+
+    return 0
+  fi
+
+  # Secret already exists (e.g. created by hand in Secret Manager). Bind the
+  # service account every run, not just on creation, since a manually-created
+  # secret may not have granted it access yet.
+  echo " [$var] Granting access to Cloud Run service account."
+  gcloud secrets add-iam-policy-binding "$secret_id" \
+    --project "$project" \
+    --member "serviceAccount:${sa_email}" \
+    --role "roles/secretmanager.secretAccessor" \
+    --quiet > /dev/null || { echo " [$var] ERROR: Failed to bind $secret_id" >&2; exit 1; }
+
+  if [[ -z "$value" ]]; then
+    echo " [$var] Value not in environment. Skipping version update."
     return 0
   fi
 
@@ -191,32 +225,52 @@ done
 # Per-environment env vars (from env file, not secrets)
 for var in "${ENV_FILE_VARS[@]}"; do
   value="${!var:-}"
-  if [[ -n "$value" ]]; then
-    echo " [$var] Setting to $value"
-    UPDATE_ARGS+=("${var}=${value}")
-  elif [[ "$var" == APPS_DIRECTORY_* ]]; then
-    # Optional with a default in code. Cloud Run keeps a variable that is
-    # left out of --update-env-vars, so remove it explicitly or deleting it
-    # from the env file would leave an old value in place.
-    echo " [$var] Unset, removing from the service"
-    REMOVE_ARGS+=("$var")
-  else
-    echo " [$var] Unset, leaving the service's value as is"
+  if [[ -z "$value" ]]; then
+    echo "Error: $var is not set in $ENV_FILE." >&2
+    exit 1
   fi
+  echo " [$var] Setting to $value"
+  UPDATE_ARGS+=("${var}=${value}")
+done
+
+for var in "${REMOVED_ENV_VARS[@]}"; do
+  echo " [$var] Removing from the service"
+  REMOVE_ARGS+=("$var")
 done
 
 # "|" instead of a comma join so a comma inside EMAIL_FROM stays in the value
 # (see lib/gcloud-env-vars.sh).
 ENV_VARS_ARG="$(join_env_vars "|" "${UPDATE_ARGS[@]}")"
 
-# Get the Cloud Run service account email to grant it access to secrets. If the service doesn't exist yet, we'll default to the Compute Engine default service account, which is what Cloud Run
+# Get the Cloud Run service account to grant secret access. If the service
+# doesn't exist yet, fall back to the Compute Engine default service account,
+# which is what Cloud Run uses when none is configured. The final
+# `gcloud run services update` still requires the service to exist, so deploy
+# it once first.
 echo ""
 echo "Preparing Cloud Run service account email for granting secret permissions."
 
-SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
+SA_LOOKUP_ERR="$(mktemp)"
+if SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
   --project "$PROJECT" \
   --region "$REGION" \
-  --format='value(spec.template.spec.serviceAccountName)' 2>/dev/null)" || SA_EMAIL=""
+  --format='value(spec.template.spec.serviceAccountName)' 2>"$SA_LOOKUP_ERR")"; then
+  :
+elif grep -qi 'not found' "$SA_LOOKUP_ERR"; then
+  # Genuinely first-time setup -- fall through to the default-SA branch below.
+  SA_EMAIL=""
+else
+  # Some other failure (permissions, API outage, ...). Don't silently treat
+  # this the same as "doesn't exist yet": that would grant the broad
+  # Compute Engine default SA access to every referenced secret below
+  # (database credentials, AUTH_JWT_PRIVATE_KEY) even though the service
+  # and its real, narrower SA may already exist.
+  cat "$SA_LOOKUP_ERR" >&2
+  rm -f "$SA_LOOKUP_ERR"
+  echo "ERROR: Failed to look up Cloud Run service $SERVICE_NAME (not a 'does not exist' error -- see above)." >&2
+  exit 1
+fi
+rm -f "$SA_LOOKUP_ERR"
 
 if [[ -z "$SA_EMAIL" ]]; then
   echo "Service $SERVICE_NAME not found in project $PROJECT. Defaulting to default Compute Engine service account."
@@ -240,11 +294,24 @@ for pid in "${PIDS[@]}"; do wait "$pid"; done
 echo ""
 echo "Updating Cloud Run service env vars and secret references..."
 
-# Secret-backed env vars
+# Secret-backed env vars: owned (pushed above) and referenced (never pushed
+# here) are wired into Cloud Run the same way.
 SECRET_ARGS=()
 for var in "${!SECRET_MAP[@]}"; do
   secret_id="${SECRET_MAP[$var]}"
   echo " [$var] Mapping to secret $secret_id"
+  SECRET_ARGS+=("${var}=${secret_id}:latest")
+done
+for var in "${!REFERENCED_SECRET_MAP[@]}"; do
+  secret_id="${REFERENCED_SECRET_MAP[$var]}"
+  echo " [$var] Mapping to secret $secret_id (referenced, owned by f3-auth)"
+  # This service's runtime account may differ from f3-auth's, so grant it
+  # access without pushing a version.
+  gcloud secrets add-iam-policy-binding "$secret_id" \
+    --project "$PROJECT" \
+    --member "serviceAccount:${SA_EMAIL}" \
+    --role "roles/secretmanager.secretAccessor" \
+    --quiet > /dev/null || { echo " [$var] ERROR: Failed to bind $secret_id" >&2; exit 1; }
   SECRET_ARGS+=("${var}=${secret_id}:latest")
 done
 
@@ -254,15 +321,15 @@ done
 
 echo ""
 echo "Pushing updates to Cloud Run service $SERVICE_NAME in project $PROJECT."
-REMOVE_FLAGS=()
-if [[ ${#REMOVE_ARGS[@]} -gt 0 ]]; then
-  REMOVE_FLAGS=(--remove-env-vars "$(IFS=,; echo "${REMOVE_ARGS[*]}")")
-fi
+REMOVE_FLAGS=(
+  --remove-env-vars "$(IFS=,; echo "${REMOVE_ARGS[*]}")"
+  --remove-secrets "$(IFS=,; echo "${REMOVED_SECRET_VARS[*]}")"
+)
 gcloud run services update "$SERVICE_NAME" \
     --project "$PROJECT" \
     --region "$REGION" \
     --update-env-vars "$ENV_VARS_ARG" \
-    ${REMOVE_FLAGS[@]+"${REMOVE_FLAGS[@]}"} \
+    "${REMOVE_FLAGS[@]}" \
     --update-secrets "$(IFS=,; echo "${SECRET_ARGS[*]}")" \
     --quiet
 

@@ -9,13 +9,16 @@ export default mergeConfig(
     // jwt.ts imports ~/env; without this the tsconfig `~/*` path does not resolve.
     resolve: { tsconfigPaths: true },
     test: {
+      globalSetup: ["./vitest.global-setup.ts"],
+      // The provider tests share one database.
+      fileParallelism: false,
       coverage: {
         thresholds: {
           autoUpdate: true,
-          statements: 91.42,
-          branches: 89.94,
-          functions: 92.78,
-          lines: 91.81,
+          statements: 95.49,
+          branches: 97.15,
+          functions: 96.34,
+          lines: 95.51,
         },
       },
     },

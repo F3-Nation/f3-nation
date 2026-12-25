@@ -21,17 +21,8 @@ const SCRIPTS = [
     scriptPath: fileURLToPath(
       new URL("../../scripts/cloud-run-env.sh", import.meta.url),
     ),
-    serviceName: "f3-auth",
-    envFileName: (target: "prod" | "staging") => `.env.cloud-run.${target}`,
-  },
-  {
-    name: "cloud-run-env-auth3.sh",
-    scriptPath: fileURLToPath(
-      new URL("../../scripts/cloud-run-env-auth3.sh", import.meta.url),
-    ),
     serviceName: "f3-auth3",
-    envFileName: (target: "prod" | "staging") =>
-      `.env.cloud-run.auth3.${target}`,
+    envFileName: (target: "prod" | "staging") => `.env.cloud-run.${target}`,
   },
 ] as const;
 
@@ -48,6 +39,7 @@ function runScript(
   target: "prod" | "staging",
   fileChannel: string | undefined,
   parentEnv: Record<string, string> = {},
+  omit: string[] = [],
 ) {
   const root = mkdtempSync(join(tmpdir(), "auth-cloud-run-env-"));
   try {
@@ -66,12 +58,14 @@ function runScript(
       ...(fileChannel === undefined
         ? []
         : [`F3_CHANNEL=${shellQuote(fileChannel)}`]),
-      "NEXTAUTH_URL='https://auth.example.invalid'",
-      "NEXT_PUBLIC_AUTH_URL='https://auth.example.invalid'",
-      "NEXT_PUBLIC_API_URL='https://api.example.invalid'",
+      "BETTER_AUTH_URL='https://auth.example.invalid'",
+      "BETTER_AUTH_SECRET='test-better-auth-secret-at-least-32-chars'",
+      "F3_API_AUDIENCE='https://api.example.invalid'",
       "EMAIL_FROM='F3 Nation <noreply@example.invalid>'",
-      "",
-    ];
+      "DATABASE_PASSWORD='must-not-be-pushed'",
+    ]
+      .filter((line) => !omit.some((name) => line.startsWith(`${name}=`)))
+      .concat("");
     writeFileSync(join(app, config.envFileName(target)), envLines.join("\n"));
 
     writeFileSync(
@@ -183,5 +177,56 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("must be 'prod'");
     expect(result.calls).toEqual([]);
+  });
+
+  it.each(["BETTER_AUTH_URL", "F3_API_AUDIENCE", "EMAIL_FROM"])(
+    "exits non-zero without calling gcloud when %s is missing",
+    (name) => {
+      const result = runScript(config, "staging", "staging", {}, [name]);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(`${name} is not set`);
+      expect(result.calls).toEqual([]);
+    },
+  );
+
+  it("pushes only its own secret and removes variables it no longer reads", () => {
+    const result = runScript(config, "staging", "staging");
+    expect(result.status).toBe(0);
+    const pushed = result.calls
+      .filter((args) => args.slice(0, 3).join(" ") === "secrets versions add")
+      .map((args) => args[3]);
+    expect(pushed).toEqual(["better-auth-secret"]);
+
+    const update = result.calls.find(
+      (args) => args.slice(0, 3).join(" ") === "run services update",
+    )!;
+    const flag = (name: string) => update[update.indexOf(name) + 1];
+    expect(flag("--update-env-vars")).toContain(
+      "BETTER_AUTH_URL=https://auth.example.invalid",
+    );
+    expect(flag("--update-env-vars")).toContain(
+      "F3_API_AUDIENCE=https://api.example.invalid",
+    );
+    expect(flag("--update-secrets")?.split(",").sort()).toEqual([
+      "BETTER_AUTH_SECRET=better-auth-secret:latest",
+      "DATABASE_HOST=database-host:latest",
+      "DATABASE_NAME=database-name:latest",
+      "DATABASE_PASSWORD=database-password:latest",
+      "DATABASE_USER=database-user:latest",
+      "EMAIL_SERVER=email-server:latest",
+    ]);
+    expect(flag("--remove-env-vars")?.split(",")).toEqual([
+      "AUTH_USE_BETTER_AUTH",
+      "NEXTAUTH_URL",
+      "NEXT_PUBLIC_AUTH_URL",
+      "NEXT_PUBLIC_API_URL",
+      "APPS_DIRECTORY_ENABLED",
+      "APPS_DIRECTORY_URL",
+    ]);
+    expect(flag("--remove-secrets")?.split(",")).toEqual([
+      "AUTH_SECRET",
+      "AUTH_JWT_PRIVATE_KEY",
+      "API_KEY",
+    ]);
   });
 });

@@ -6,6 +6,11 @@
       "scope": ["apps/homepage/**"]
     },
     {
+      "path": "docs/specs/sso.md",
+      "description": "The OpenID Connect provider: issuer, claims, lifetimes, onboarding, client rules, acceptance criteria and its deviations from Better Auth's defaults.",
+      "scope": ["apps/auth/**", "packages/db/src/index.ts"]
+    },
+    {
       "path": "docs/specs/api-database-recovery.md",
       "description": "API-only database pool recovery, timeout progress tracking, bounded health probes and platform liveness. Acceptance criteria and operational boundaries.",
       "scope": [
@@ -29,9 +34,9 @@
         "packages/api/src/shared.ts",
         "packages/api/src/lib/user.ts",
         "packages/api/src/org-activity.ts",
-        "apps/auth/src/app/api/regions/**",
-        "apps/auth/src/app/api/onboarding/**",
-        "apps/api/characterization/wire/registration-regions.char.test.ts",
+        "apps/auth/src/lib/onboarding.ts",
+        "apps/auth/src/app/onboarding/**",
+        "apps/auth/__tests__/lib/provider.test.ts",
         "apps/api/characterization/wire/api-key-roles.char.test.ts",
         "apps/admin/src/app/_components/modal/admin-users-modal.tsx",
         "apps/admin/__tests__/app/_components/modal/admin-users-modal.test.tsx"
