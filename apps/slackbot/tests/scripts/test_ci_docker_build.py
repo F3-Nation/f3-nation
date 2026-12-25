@@ -217,8 +217,8 @@ def test_auth_releases_deploy_f3_auth3_with_each_environments_database():
     prod = shlex.split(arguments["prod_flags"])
     assert "--set-cloudsql-instances=f3data:us-central1:f3data-nonprod" in staging
     assert "--set-cloudsql-instances=f3data:us-central1:f3data" in prod
-    assert "--max-instances=1" in staging
-    assert "--max-instances=1" in prod
+    assert "--max-instances=default" in staging
+    assert "--max-instances=default" in prod
     assert jobs["deploy"]["needs"] == "refuse-auth2-tags"
 
 
