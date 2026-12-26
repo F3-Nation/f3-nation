@@ -414,10 +414,8 @@ def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):
 
     with (
         patch.object(nearby_events, "build_nearby_events_modal"),
-        patch.object(nearby_events, "get_target_settings", return_value=SimpleNamespace(team_id=TEAM_ID)),
-        patch.object(nearby_events, "slack_client_for_team", return_value=MagicMock()),
-        patch.object(nearby_events, "_get_event_preblast_channel", return_value="C1"),
-        patch.object(event_preblast, "post_hc_thread_reply"),
+        patch.object(event_preblast, "build_preblast_info"),
+        patch.object(home, "_update_preblast_post"),
     ):
         nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
 
@@ -442,12 +440,10 @@ def test_nearby_events_un_hc_removes_and_announces_only_a_pax_record(db, region_
 
     with (
         patch.object(nearby_events, "build_nearby_events_modal"),
-        patch.object(nearby_events, "get_target_settings", return_value=SimpleNamespace(team_id=TEAM_ID)),
-        patch.object(nearby_events, "slack_client_for_team", return_value=MagicMock()),
-        patch.object(nearby_events, "_get_event_preblast_channel", return_value="C1"),
-        patch.object(event_preblast, "post_hc_thread_reply") as announce,
+        patch.object(event_preblast, "build_preblast_info"),
+        patch.object(home, "_update_preblast_post") as update_post,
     ):
         nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
 
     assert planned_attendance(db) == expected
-    assert announce.called is (user_id == PAX_USER)
+    assert update_post.called is (user_id == PAX_USER)

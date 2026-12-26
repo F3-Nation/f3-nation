@@ -1567,9 +1567,12 @@ def update_other_region_preblast_post(
     slack_user_id: str,
     user_id: int,
     hc_action: bool | None,
+    org_meta: dict | None = None,
 ) -> None:
     """Redraw the preblast post of another region's event after a member's attendance changed, through that
     region's workspace bot, announcing an HC or Un-HC in its thread. It never posts a new copy there.
+
+    `org_meta`, when given, stands in for the event's org meta if the API returned none.
 
     The attendance is already saved, so a failure in the other workspace is logged, not raised: raising would tell
     the member their action failed.
@@ -1583,6 +1586,8 @@ def update_other_region_preblast_post(
             logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
             return
         preblast_info = build_preblast_info(None, target_client, logger, context, target_settings, event_instance_id)
+        if org_meta is not None and preblast_info.event_record.org_meta is None:
+            preblast_info.event_record.org_meta = org_meta
         _update_preblast_post(
             target_client,
             logger,
