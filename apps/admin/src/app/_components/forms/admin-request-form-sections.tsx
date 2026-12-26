@@ -20,7 +20,7 @@ import { useUpdateLocationFormContext } from "~/utils/forms";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import type { AdminRequestFormProps } from "./admin-request-form-props";
 import { DebouncedImage } from "../debounced-image";
-import { CountrySelect } from "../modal/country-select";
+import { CountrySelect } from "@acme/ui/country-select";
 import { ControlledTimeInput } from "../time-input";
 
 const formatMetaId = (value: unknown) =>
