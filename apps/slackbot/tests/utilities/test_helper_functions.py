@@ -6,6 +6,7 @@ import sys
 from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -947,6 +948,130 @@ def test_text_and_rich_text_names_use_workspace_context():
     result = helper_functions.replace_rich_text_user_channel(block, region, None, None)
     assert result["elements"][0]["elements"] == [{"type": "text", "text": "@Second Name"}]
     assert block["elements"][0]["elements"][0]["type"] == "user"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Repeat {round 1}",
+        "Keep {} and {{double}} braces",
+        "Lone { and } braces",
+        "Pairs {first} and {second} stay",
+        "Strong work :fire: — {round 1}!",
+        "  ",
+    ],
+    ids=["single", "empty_and_doubled", "lone", "paired", "emoji_and_punctuation", "whitespace"],
+)
+def test_replace_user_channel_ids_keeps_literal_braces(text):
+    region = SimpleNamespace(team_id="T_TEXT")
+    client = SimpleNamespace(conversations_list=lambda: {"channels": []})
+
+    assert helper_functions.replace_user_channel_ids(text, region, client, None) == text
+
+
+def test_replace_user_channel_ids_resolves_repeated_mentions_without_formatting_names(monkeypatch):
+    monkeypatch.setitem(
+        helper_functions.SLACK_USERS,
+        ("T_MENTIONS", "UONE"),
+        SimpleNamespace(user_name="Alpha {not-a-field}", avatar_url=None),
+    )
+    monkeypatch.setitem(
+        helper_functions.SLACK_USERS, ("T_MENTIONS", "UTWO"), SimpleNamespace(user_name="Beta", avatar_url=None)
+    )
+    region = SimpleNamespace(team_id="T_MENTIONS")
+    client = SimpleNamespace(
+        conversations_list=lambda: {"channels": [{"id": "CONE", "name": "general"}]},
+        conversations_info=lambda channel: {"channel": {}},
+    )
+    text = "Repeat {round 1}: <@UONE>, <@UTWO>, <@UONE> in <#CONE|general> and <#CMISSING> — {{round 2}} :fire:"
+
+    assert helper_functions.replace_user_channel_ids(text, region, client, None) == (
+        "Repeat {round 1}: Alpha {not-a-field}, Beta, Alpha {not-a-field} in general and CMISSING — {{round 2}} :fire:"
+    )
+
+
+def test_replace_user_channel_ids_keeps_id_when_channel_lookup_fails():
+    region = SimpleNamespace(team_id="T_PRIVATE")
+    logger = MagicMock()
+    client = SimpleNamespace(
+        conversations_list=lambda: {"channels": []},
+        conversations_info=MagicMock(
+            side_effect=SlackApiError("not found", {"ok": False, "error": "channel_not_found"})
+        ),
+    )
+
+    assert helper_functions.replace_user_channel_ids("Meet at <#CPRIVATE>", region, client, logger) == (
+        "Meet at CPRIVATE"
+    )
+    logger.warning.assert_called_once_with(
+        "slack.channel_name_lookup_failed team_id=%s channel_id=%s error=%s",
+        "T_PRIVATE",
+        "CPRIVATE",
+        "channel_not_found",
+    )
+
+
+def test_replace_user_channel_ids_lists_channels_once_for_several_mentions():
+    region = SimpleNamespace(team_id="T_MULTI")
+    logger = MagicMock()
+    client = SimpleNamespace(
+        conversations_list=MagicMock(return_value={"channels": [{"id": "CONE", "name": "one"}]}),
+        conversations_info=MagicMock(
+            side_effect=[
+                {"channel": {"name": "two"}},
+                SlackApiError("not found", {"ok": False, "error": "channel_not_found"}),
+            ]
+        ),
+    )
+
+    assert (
+        helper_functions.replace_user_channel_ids(
+            "See <#CONE>, <#CTWO>, <#CPRIVATE> and <#CONE> again", region, client, logger
+        )
+        == "See one, two, CPRIVATE and one again"
+    )
+    client.conversations_list.assert_called_once_with()
+    assert client.conversations_info.call_count == 2
+    logger.warning.assert_called_once_with(
+        "slack.channel_name_lookup_failed team_id=%s channel_id=%s error=%s",
+        "T_MULTI",
+        "CPRIVATE",
+        "channel_not_found",
+    )
+
+
+def test_replace_user_channel_ids_keeps_ids_when_channel_list_fails():
+    region = SimpleNamespace(team_id="T_LIST")
+    logger = MagicMock()
+    client = SimpleNamespace(
+        conversations_list=MagicMock(
+            side_effect=SlackApiError("not found", {"ok": False, "error": "channel_not_found"})
+        )
+    )
+
+    assert helper_functions.replace_user_channel_ids("Meet at <#CONE> or <#CTWO>", region, client, logger) == (
+        "Meet at CONE or CTWO"
+    )
+    assert logger.warning.call_count == 2
+
+
+def test_replace_rich_text_user_channel_keeps_id_when_channel_lookup_fails():
+    region = SimpleNamespace(team_id="T_PRIVATE")
+    client = SimpleNamespace(
+        conversations_list=lambda: {"channels": []},
+        conversations_info=MagicMock(
+            side_effect=SlackApiError("not found", {"ok": False, "error": "channel_not_found"})
+        ),
+    )
+    block = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "channel", "channel_id": "CPRIVATE"}]}],
+    }
+
+    result = helper_functions.replace_rich_text_user_channel(block, region, client, None)
+
+    assert result["elements"][0]["elements"] == [{"type": "text", "text": "#CPRIVATE"}]
+    assert block["elements"][0]["elements"][0]["type"] == "channel"
 
 
 @pytest.mark.parametrize("production", [False, True])
