@@ -36,6 +36,12 @@ describe("useRegionDescription", () => {
     },
   );
 
+  it("drops blank lines around the text but keeps those inside it", () => {
+    expect(renderedText("\n\nHi\n\nthere \n\n").textContent).toBe(
+      "Hi\n\nthere",
+    );
+  });
+
   it("keeps a link with no text, shown as its URL", () => {
     const container = renderedText('<a href="https://f3boone.com"></a>');
 

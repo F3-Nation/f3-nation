@@ -2429,7 +2429,7 @@ describe.each(["region", "ao"] as const)("%s logo editor", (type) => {
         screen.queryByRole("button", { name: `Deactivate ${label}` }),
       ).toBeNull(),
     );
-    expect(field("Name").value).toBe("External name");
+    await waitFor(() => expect(field("Name").value).toBe("External name"));
     expect(screen.getByAltText(`${label} Logo`).getAttribute("src")).toBe(
       "blob:preview",
     );

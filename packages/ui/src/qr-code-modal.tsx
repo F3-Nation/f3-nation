@@ -1,21 +1,15 @@
 import QRCode from "react-qr-code";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
-import { cn } from "@acme/ui";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@acme/ui/dialog";
-
-import type { DataType, ModalType } from "~/utils/store/modal";
-import { closeModal } from "~/utils/store/modal";
+import { cn } from ".";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./dialog";
 
 export const QRCodeModal = ({
   data,
+  closeModal,
 }: {
-  data: DataType[ModalType.QR_CODE];
+  closeModal: () => void;
+  data: { url: string; fileName: string; title: string };
 }) => {
   // https://github.com/rosskhanas/react-qr-code/blob/master/demo/src/components/App.js
   const onImageDownload = () => {
@@ -45,7 +39,7 @@ export const QRCodeModal = ({
         className={cn(`max-w-[90%] rounded-lg lg:max-w-[600px]`)}
       >
         <DialogHeader>
-          <DialogTitle className="text-center">
+          <DialogTitle className="px-8 text-center">
             {`${data.title} QR Code`}
           </DialogTitle>
         </DialogHeader>
