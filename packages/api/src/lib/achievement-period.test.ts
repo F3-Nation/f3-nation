@@ -11,7 +11,8 @@ describe("getAwardPeriod", () => {
     ["quarterly", "2026-04-01", 2026, 2],
     ["quarterly", "2026-12-31", 2026, 4],
     ["yearly", "2026-05-13", 2026, 1],
-    ["lifetime", "2026-05-13", 2026, 1],
+    ["lifetime", "2025-05-13", -1, -1],
+    ["lifetime", "2026-05-13", -1, -1],
     [null, "2026-05-13", 2026, -1],
   ] as const)(
     "puts a %s award earned on %s in year %i, period %i",
@@ -23,17 +24,21 @@ describe("getAwardPeriod", () => {
     },
   );
 
-  it("keeps the calendar year for early January days in the previous ISO year's last week", () => {
-    expect(getAwardPeriod("weekly", "2027-01-01")).toEqual({
-      awardYear: 2027,
-      awardPeriod: 53,
-    });
-  });
-
-  it("keeps the calendar year for late December days in the next ISO year's first week", () => {
-    expect(getAwardPeriod("weekly", "2025-12-29")).toEqual({
-      awardYear: 2025,
-      awardPeriod: 1,
-    });
-  });
+  it.each([
+    ["2025-12-28", 2025, 52],
+    ["2025-12-29", 2026, 1],
+    ["2026-01-04", 2026, 1],
+    ["2026-01-05", 2026, 2],
+    ["2026-12-31", 2026, 53],
+    ["2027-01-01", 2026, 53],
+    ["2027-01-04", 2027, 1],
+  ])(
+    "keeps a week that crosses New Year in one ISO year: %s is %i week %i",
+    (earnedOn, awardYear, awardPeriod) => {
+      expect(getAwardPeriod("weekly", earnedOn)).toEqual({
+        awardYear,
+        awardPeriod,
+      });
+    },
+  );
 });
