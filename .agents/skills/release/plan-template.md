@@ -371,7 +371,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 ### Step 6: Decide whether to proceed to Production
 
-- [ ] **Confirm Staging is ready.** Verify that the Staging tests passed and review the app error logs since the Staging deploy. Complete every drift check or observation period that a step above names for Staging. Owner: Release lead
+- [ ] **Confirm Staging is ready.** If a Staging test plan is required, verify that its tests passed. Review each app's error logs since its Staging deployment. Decide whether additional observation or infrastructure drift checks are warranted. If so, complete them before Go. Owner: Release lead
 - [ ] **Go/no-go for Production.** The Release lead posts the decision as a comment. **Go** means every box above is checked and no errors are unexplained. Production then gets its own release plan. Owner: Release lead
 
 <!-- OPTIONAL (follow-ups the release needs that aren't part of the deploy; one item each, with its command, check and rollback): -->
