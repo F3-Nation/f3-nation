@@ -66,9 +66,9 @@ const config: KnipConfig = {
       ignoreDependencies: tailwindLintDeps,
     },
     "apps/admin": {
-      // vi.mock("@f3nation/sso") in auth-login tests intercepts handleLoginRoute's
+      // vi.mock("@f3nation/sso-old") in auth-login tests intercepts handleLoginRoute's
       // internal call; no static import exists for knip to trace.
-      ignoreDependencies: ["@f3nation/sso", ...tailwindLintDeps],
+      ignoreDependencies: ["@f3nation/sso-old", ...tailwindLintDeps],
       // Nothing imports typed-routes.ts; tsc loads it through the tsconfig
       // `include` to pull in the generated typedRoutes declarations.
       entry: ["typed-routes.ts"],
@@ -76,9 +76,9 @@ const config: KnipConfig = {
     "apps/homepage": { ignoreDependencies: tailwindLintDeps },
     "apps/map": { ignoreDependencies: tailwindLintDeps },
     "apps/me": {
-      // vi.mock("@f3nation/sso") in auth-login tests intercepts handleLoginRoute's
+      // vi.mock("@f3nation/sso-old") in auth-login tests intercepts handleLoginRoute's
       // internal call; no static import exists for knip to trace.
-      ignoreDependencies: ["@f3nation/sso", ...tailwindLintDeps],
+      ignoreDependencies: ["@f3nation/sso-old", ...tailwindLintDeps],
     },
     "packages/ui": {
       // Its Tailwind lint entry point is @acme/tailwind-config/web.css.

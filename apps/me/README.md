@@ -23,19 +23,19 @@ attendance story. See [the spec](../../docs/specs/me-breakdown-page.md).
 
 ## Tech Stack
 
-| Layer         | Choice                                   |
-| ------------- | ---------------------------------------- |
-| Framework     | Next.js 15 (App Router)                  |
-| Styling       | TailwindCSS + shadcn/ui                  |
-| Auth          | F3 SSO (`@f3nation/sso`) + token cookies |
-| API Backend   | F3 Nation API (api.f3nation.com)         |
-| Image Storage | Google Cloud Storage                     |
-| Hosting       | GCP Cloud Run (via GitHub Actions)       |
-| Node          | Version in [`.nvmrc`](../../.nvmrc)      |
+| Layer         | Choice                                       |
+| ------------- | -------------------------------------------- |
+| Framework     | Next.js 15 (App Router)                      |
+| Styling       | TailwindCSS + shadcn/ui                      |
+| Auth          | F3 SSO (`@f3nation/sso-old`) + token cookies |
+| API Backend   | F3 Nation API (api.f3nation.com)             |
+| Image Storage | Google Cloud Storage                         |
+| Hosting       | GCP Cloud Run (via GitHub Actions)           |
+| Node          | Version in [`.nvmrc`](../../.nvmrc)          |
 
 ## Auth Architecture
 
-F3 Me uses [`@f3nation/sso`](../../packages/sso/README.md) for OAuth and OpenID Connect interactions with the F3 auth provider. The shared package is responsible for:
+F3 Me uses [`@f3nation/sso-old`](../../packages/sso-old/README.md) for OAuth and OpenID Connect interactions with the F3 auth provider. The shared package is responsible for:
 
 - Building the authorization URL
 - Exchanging the authorization code for tokens
@@ -46,13 +46,13 @@ F3 Me stores the OAuth access token and refresh token in `httpOnly` cookies and 
 
 Current auth flow:
 
-1. `/api/auth/login` delegates to `handleLoginRoute` from `@f3nation/sso-next`, which generates CSRF + PKCE values, stores short-lived OAuth cookies, and redirects to the auth server. The app owns the cookie names and `flowCookieMaxAge`.
-2. `/api/auth/callback` delegates to `handleCallbackRoute` from `@f3nation/sso-next`. The app supplies a custom adapter that wraps `@f3nation/sso` with structured logging, and owns cookie names/lifetimes, the error redirect target, and the `validateUser` hook.
+1. `/api/auth/login` delegates to `handleLoginRoute` from `@f3nation/sso-next-old`, which generates CSRF + PKCE values, stores short-lived OAuth cookies, and redirects to the auth server. The app owns the cookie names and `flowCookieMaxAge`.
+2. `/api/auth/callback` delegates to `handleCallbackRoute` from `@f3nation/sso-next-old`. The app supplies a custom adapter that wraps `@f3nation/sso-old` with structured logging, and owns cookie names/lifetimes, the error redirect target, and the `validateUser` hook.
 3. `src/proxy.ts` refreshes the access token when needed using the refresh token.
 4. Server-side routes call the F3 API with `Authorization: Bearer <access_token>`.
-5. `/api/auth/logout` delegates to `handleLogoutRoute` from `@f3nation/sso-next`, which revokes the refresh token, clears all auth cookies, and returns `{ ok, redirectTo }` JSON so the client can navigate to the auth-server's post-logout endpoint.
+5. `/api/auth/logout` delegates to `handleLogoutRoute` from `@f3nation/sso-next-old`, which revokes the refresh token, clears all auth cookies, and returns `{ ok, redirectTo }` JSON so the client can navigate to the auth-server's post-logout endpoint.
 
-The `@f3nation/sso-next` adapter handles the shared protocol mechanics (PKCE, state validation, token exchange, cookie writes). The app owns all policy decisions: cookie names and lifetimes, redirect targets, role/user validation, and per-event logging.
+The `@f3nation/sso-next-old` adapter handles the shared protocol mechanics (PKCE, state validation, token exchange, cookie writes). The app owns all policy decisions: cookie names and lifetimes, redirect targets, role/user validation, and per-event logging.
 
 ## Project Structure
 
@@ -274,7 +274,7 @@ This requires access to the auth provider admin. The project owner handles this.
 
 ## Security Notes
 
-- `@f3nation/sso` is used for OAuth operations only; Next.js responses, redirects, and cookie/session handling remain app-owned.
+- `@f3nation/sso-old` is used for OAuth operations only; Next.js responses, redirects, and cookie/session handling remain app-owned.
 - The app stores `access_token` and `refresh_token` in `httpOnly` cookies and never exposes them to client-side JavaScript.
 - `src/proxy.ts` refreshes expired access tokens using the refresh token before protected requests continue.
 - Profile updates are authorized using the authenticated user's OAuth access token; users can only edit their own profile.

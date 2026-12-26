@@ -1179,8 +1179,11 @@ describe("OrgTable", { timeout: 20_000 }, () => {
       />,
     );
     await screen.findByText(/Loading AOs…/);
-    expect(window.location.search).toBe(
-      "?view=table&orgs=2,3,5,7,20&positions=5",
+    // An effect writes the URL, which can come after the text is on the page
+    await waitFor(() =>
+      expect(window.location.search).toBe(
+        "?view=table&orgs=2,3,5,7,20&positions=5",
+      ),
     );
     // The AO position (5) isn't in yet: no rows, rather than every position,
     // and no download.
@@ -1458,6 +1461,8 @@ describe("OrgTable", { timeout: 20_000 }, () => {
       // Only open positions: nothing starts open.
       await screen.findByRole("list", { name: "Positions and roles by org" });
       expect(headers()).toEqual(["▶Boone (Region) false"]);
+      // `resolve` does nothing until the effect that asks for the AOs has run
+      await waitFor(() => expect(fetchLeadershipAos).toHaveBeenCalled());
       resolve({
         orgs: [org(20, "Duck Pond", "ao", 7)],
         positions: [{ id: 5, name: "AO Q", orgType: "ao", orgId: null }],
@@ -2002,7 +2007,10 @@ describe("OrgTable", { timeout: 20_000 }, () => {
       await screen.findByText(/Couldn't find a linked AO; refresh to retry/);
       expect(screen.getByText(/0 positions · 1 role/)).toBeTruthy();
       expect(screen.queryByText(/Compass/)).toBeNull();
-      expect(window.location.search).toBe("?view=table&orgs=20&positions=5");
+      // An effect writes the URL, which can come after the text is on the page
+      await waitFor(() =>
+        expect(window.location.search).toBe("?view=table&orgs=20&positions=5"),
+      );
     });
 
     it("looks each linked AO up only once", async () => {

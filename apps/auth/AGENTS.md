@@ -346,7 +346,7 @@ client is hostile.
 - Deny-path tests discriminate: wrong value **and** missing value, a
   same-length wrong key, revoked **and** expired, a replayed token, and each
   branch of an allowlist.
-- Don't mock away `jose` or `@f3nation/sso` in the only test of a verifier.
+- Don't mock away `jose` or `@f3nation/sso-old` in the only test of a verifier.
 
 ---
 

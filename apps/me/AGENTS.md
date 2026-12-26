@@ -51,7 +51,7 @@ src/
 └── lib/
     ├── auth/
     │   ├── constants.ts    — Cookie names, TTLs
-    │   ├── oauth.ts        — AuthClient wrapper (@f3nation/sso)
+    │   ├── oauth.ts        — SSO adapter (createSsoAdapter from @f3nation/sso-next-old)
     │   ├── server.ts       — getSessionUser(), checkSession(), requireAuth() (re-verify the access token)
     │   └── AuthProvider.tsx — Client-side auth context
     ├── api/client.ts       — Server-side F3 API client
@@ -85,7 +85,7 @@ OAuth 2.0 Authorization Code + PKCE via `https://auth.f3nation.com`:
 2. Auth provider authenticates user (email → 6-digit code)
 3. Redirect to `/api/auth/callback` → Validate CSRF → Exchange code for tokens → Fetch userinfo (to confirm email) → Store `access_token` + `refresh_token` cookies
 4. The proxy (`src/proxy.ts`) performs full RS256 + JWKS verification and refreshes the access token when needed using the refresh token.
-5. Server components verify the access token again with `verifyAccessToken` from `@f3nation/sso-next` (`getSessionUser()` / `requireAuth()` in `server.ts`, cached per request), so a request that bypasses the proxy still can't use a forged or expired token.
+5. Server components verify the access token again with `verifyAccessToken` from `@f3nation/sso-next-old` (`getSessionUser()` / `requireAuth()` in `server.ts`, cached per request), so a request that bypasses the proxy still can't use a forged or expired token.
 
 ## Editable Fields
 

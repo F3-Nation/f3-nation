@@ -645,7 +645,13 @@ describe("LastReviewedPage page past the end", () => {
         }),
     });
     render(<LastReviewedPage />);
-    await screen.findByRole("row", { name: /Last page row/ });
+    // Two requests one after the other (the page asked for, then the last
+    // page), so allow more than the default second on a busy runner
+    await screen.findByRole(
+      "row",
+      { name: /Last page row/ },
+      { timeout: 5000 },
+    );
     expect(lastDueQuery().offset).toBe("100");
     expect(window.location.search).toBe("?page=2");
     expect(screen.queryByText("Nothing here is due for review.")).toBeNull();

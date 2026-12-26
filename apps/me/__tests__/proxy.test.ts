@@ -6,8 +6,8 @@ import {
 } from "@/lib/auth/constants";
 
 // Mocks must be declared before imports that trigger module evaluation.
-vi.mock("@f3nation/sso-next", async () => {
-  const actual = await vi.importActual("@f3nation/sso-next");
+vi.mock("@f3nation/sso-next-old", async () => {
+  const actual = await vi.importActual("@f3nation/sso-next-old");
   return { ...(actual as object), verifyAccessToken: vi.fn() };
 });
 

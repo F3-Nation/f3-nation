@@ -1,20 +1,15 @@
 import { Z_INDEX } from "@acme/shared/app/constants";
-import { cn } from "@acme/ui";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@acme/ui/dialog";
+import { cn } from ".";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./dialog";
 
-import type { DataType, ModalType } from "~/utils/store/modal";
-import { closeModal } from "~/utils/store/modal";
-import { ImageWithFallback } from "@acme/ui/image-with-fallback";
+import { ImageWithFallback } from "./image-with-fallback";
 
 export const FullImageModal = ({
   data,
+  closeModal,
 }: {
-  data: DataType[ModalType.FULL_IMAGE];
+  closeModal: () => void;
+  data: { title: string; src: string; fallbackSrc: string; alt: string };
 }) => {
   return (
     <Dialog open={true} onOpenChange={() => closeModal()}>
@@ -23,7 +18,7 @@ export const FullImageModal = ({
         className={cn(`max-w-[90%] rounded-lg lg:max-w-[600px]`)}
       >
         <DialogHeader>
-          <DialogTitle className="text-center">{data.title}</DialogTitle>
+          <DialogTitle className="px-8 text-center">{data.title}</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col items-center">
           <ImageWithFallback

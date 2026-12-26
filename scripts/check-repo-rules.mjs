@@ -443,8 +443,7 @@ checkGrep(
   "apps/region-pages/AGENTS.md",
 );
 checkGrep(
-  (f) =>
-    /^(apps\/auth|packages\/(auth|sso|sso-next))\/src\//.test(f) && !isTest(f),
+  (f) => /^(apps\/auth|packages\/(auth|sso[^/]*))\/src\//.test(f) && !isTest(f),
   /Math\.random/,
   "never Math.random for codes or secrets; use crypto.randomInt",
   "apps/auth/AGENTS.md",

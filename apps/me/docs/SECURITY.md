@@ -29,7 +29,7 @@ Flow:
 
 1. `GET /api/auth/login` creates a CSRF token and PKCE verifier.
 2. The route stores `oauth_csrf` and `oauth_code_verifier` as short-lived `httpOnly` cookies.
-3. The browser is redirected to the auth provider using `@f3nation/sso`.
+3. The browser is redirected to the auth provider using `@f3nation/sso-old`.
 4. The provider redirects back to `GET /api/auth/callback` with `code` and `state`.
 5. The callback validates the state timestamp, CSRF token, and PKCE verifier.
 6. The callback exchanges the code for OAuth tokens.
@@ -87,7 +87,7 @@ Relevant file:
 `getSessionUser()` and `requireAuth()` work by:
 
 1. Reading the `access_token` cookie.
-2. Verifying its signature against the auth provider's JWKS with `verifyAccessToken` from `@f3nation/sso-next`.
+2. Verifying its signature against the auth provider's JWKS with `verifyAccessToken` from `@f3nation/sso-next-old`.
 3. Checking the `sub` and `email` claims and mapping them into the app's `SessionPayload` shape.
 
 If the token is missing or invalid, `requireAuth()` redirects to `/`.
