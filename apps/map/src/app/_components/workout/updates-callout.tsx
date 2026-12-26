@@ -1,9 +1,9 @@
-import { CalendarClock } from "lucide-react";
-
 import {
   START_END_TIME_DB_FORMAT,
   START_END_TIME_DISPLAY_FORMAT,
-} from "@acme/shared/app/constants";
+} from "~/map-constants";
+import { CalendarClock } from "lucide-react";
+
 import type { SeriesException } from "@acme/shared/app/enums";
 import { cn } from "@acme/ui";
 

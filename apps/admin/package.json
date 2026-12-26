@@ -1,6 +1,6 @@
 {
   "name": "f3-admin",
-  "version": "2.15.0",
+  "version": "2.15.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -26,7 +26,7 @@
     "@acme/tailwind-config": "workspace:*",
     "@acme/ui": "workspace:*",
     "@acme/validators": "workspace:*",
-    "@f3nation/sso-next": "workspace:*",
+    "@f3nation/sso-next-old": "workspace:*",
     "@orpc/client": "catalog:",
     "@orpc/server": "catalog:",
     "@orpc/tanstack-query": "catalog:",
@@ -45,7 +45,6 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-hook-form": "catalog:",
-    "react-qr-code": "catalog:",
     "server-only": "catalog:",
     "zod": "catalog:"
   },
@@ -54,7 +53,7 @@
     "@acme/prettier-config": "workspace:*",
     "@acme/tsconfig": "workspace:*",
     "@acme/vitest-config": "workspace:*",
-    "@f3nation/sso": "workspace:*",
+    "@f3nation/sso-old": "workspace:*",
     "@tailwindcss/postcss": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/google.maps": "catalog:",

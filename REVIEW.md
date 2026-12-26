@@ -108,7 +108,7 @@ one incident; remove an entry when the code it describes no longer exists.
   settings covers every variable that names the environment, including the
   `NEXT_PUBLIC_*` twin of a server variable.
 - **KP-TOKENS:** Token issuer, audience and JWKS URLs match what every verifier
-  (`packages/sso`, the API's session resolution) expects. A refresh grant
+  (`packages/sso-old`, the API's session resolution) expects. A refresh grant
   reuses the scopes originally granted, not the client's full scope list. A
   proxy (an app's `src/app/api/` route handler or `src/proxy.ts`) attaches a
   server-side API key only to routes that require a signed-in caller. A fix that stops a path from forging or inflating a credential also

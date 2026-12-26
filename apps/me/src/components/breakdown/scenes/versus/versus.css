@@ -1,0 +1,1230 @@
+/*
+ * You vs you: a title fight between this year's man and last year's.
+ * Steel in the left corner, ember in the right.
+ */
+
+.bb-versus-scene {
+  --bb-versus-steel: #aeb8c4;
+  --bb-versus-steel-dim: rgba(174, 184, 196, 0.55);
+  /* the bigger face; the smaller one is a share of it */
+  --bb-versus-face: min(calc(var(--bb-u) * 19), calc(var(--bb-v) * 10));
+  gap: calc(var(--bb-v) * 1.6);
+}
+
+.bb-versus-scene > *:not(.bb-versus-arena):not(.bb-versus-flash) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* The room: a cold light on last year, a warm one on this year        */
+/* ------------------------------------------------------------------ */
+
+.bb-versus-scene .bb-versus-arena {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      70% 36% at 0% 4%,
+      rgba(174, 184, 196, 0.2),
+      transparent 70%
+    ),
+    radial-gradient(
+      80% 42% at 100% 2%,
+      rgba(255, 122, 61, 0.34),
+      transparent 70%
+    ),
+    radial-gradient(
+      120% 46% at 50% 116%,
+      rgba(255, 122, 61, 0.16),
+      transparent 62%
+    ),
+    linear-gradient(180deg, #0b0e15, var(--bb-bg) 62%);
+}
+
+.bb-versus-scene .bb-versus-beam {
+  position: absolute;
+  top: -12%;
+  width: 46%;
+  height: 78%;
+  opacity: 0.5;
+  transform-origin: 50% 0;
+  animation: bb-versus-beam 7s ease-in-out infinite alternate;
+}
+
+.bb-versus-scene .bb-versus-beam--steel {
+  left: -4%;
+  background: linear-gradient(
+    180deg,
+    rgba(190, 205, 222, 0.2),
+    transparent 82%
+  );
+  clip-path: polygon(30% 0, 46% 0, 100% 100%, 0 100%);
+  --bb-versus-tilt: -9deg;
+}
+
+.bb-versus-scene .bb-versus-beam--ember {
+  right: -4%;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 160, 90, 0.26),
+    transparent 82%
+  );
+  clip-path: polygon(54% 0, 70% 0, 100% 100%, 0 100%);
+  --bb-versus-tilt: 9deg;
+  animation-delay: -3s;
+}
+
+/* ------------------------------------------------------------------ */
+/* The fight                                                           */
+/* ------------------------------------------------------------------ */
+
+.bb-versus-scene .bb-versus-eyebrow {
+  text-align: center;
+}
+
+.bb-versus-scene .bb-versus-eyebrow span {
+  color: var(--bb-ink-3);
+}
+
+.bb-versus-scene .bb-versus-corners {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  animation: bb-versus-shake 0.42s 0.98s both;
+}
+
+.bb-versus-scene .bb-versus-corner {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--bb-u) * 2.6);
+  min-width: 0;
+}
+
+.bb-versus-scene .bb-versus-corner--prev {
+  animation: bb-versus-from-left 0.7s 0.12s var(--bb-ease-out) both;
+}
+
+.bb-versus-scene .bb-versus-corner--cur {
+  flex-direction: row-reverse;
+  text-align: right;
+  animation: bb-versus-from-right 0.7s 0.24s var(--bb-ease-out) both;
+}
+
+.bb-versus-scene .bb-versus-ring {
+  position: relative;
+  flex: none;
+  display: block;
+  padding: 3px;
+  border-radius: 50%;
+}
+
+.bb-versus-scene .bb-versus-ring .bb-versus-face {
+  width: 100%;
+}
+
+.bb-versus-scene .bb-versus-ring--prev {
+  width: calc(var(--bb-versus-face) * 0.74);
+  border: 2px solid var(--bb-versus-steel-dim);
+}
+
+.bb-versus-scene .bb-versus-ring--prev .bb-versus-face {
+  filter: grayscale(1) contrast(0.92) brightness(0.72);
+}
+
+.bb-versus-scene .bb-versus-ring--cur {
+  width: var(--bb-versus-face);
+  border: 2px solid var(--bb-ember);
+  box-shadow:
+    0 0 0 4px rgba(255, 122, 61, 0.18),
+    0 0 34px var(--bb-ember-glow);
+}
+
+.bb-versus-scene .bb-versus-ring--cur::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+  border: 1px solid rgba(255, 179, 71, 0.5);
+  border-radius: 50%;
+  animation: bb-versus-breathe 3.2s ease-in-out infinite;
+}
+
+.bb-versus-scene .bb-versus-corner-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bb-versus-scene .bb-versus-corner-text b {
+  font: 700 calc(var(--bb-u) * 7.4) / 0.86 var(--bb-display);
+  letter-spacing: 0.01em;
+}
+
+.bb-versus-scene .bb-versus-corner-text small {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.bb-versus-scene .bb-versus-corner--prev .bb-versus-corner-text {
+  color: var(--bb-versus-steel);
+}
+
+.bb-versus-scene .bb-versus-corner--prev .bb-versus-corner-text small {
+  color: var(--bb-versus-steel-dim);
+}
+
+.bb-versus-scene .bb-versus-corner--cur .bb-versus-corner-text b {
+  color: var(--bb-ember);
+}
+
+.bb-versus-scene .bb-versus-corner--cur .bb-versus-corner-text small {
+  color: var(--bb-ember-hot);
+}
+
+/* Pinned on the corner that took it once the verdict is in */
+.bb-versus-scene .bb-versus-belt {
+  position: absolute;
+  left: 50%;
+  bottom: -9px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font: 700 12px/1 var(--bb-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  animation: bb-versus-belt 0.5s var(--bb-ease-spring) both;
+  animation-delay: calc(var(--d) + 260ms);
+}
+
+.bb-versus-scene .bb-versus-belt--cur {
+  background: linear-gradient(
+    180deg,
+    var(--bb-ember-hot),
+    var(--bb-ember) 60%,
+    var(--bb-ember-deep)
+  );
+  color: var(--bb-ember-ink);
+  box-shadow: 0 4px 14px var(--bb-ember-glow);
+}
+
+.bb-versus-scene .bb-versus-belt--prev {
+  padding: 3px 6px;
+  background: var(--bb-silver);
+  color: #10141a;
+  font-size: 11px;
+}
+
+.bb-versus-scene .bb-versus-vs {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 calc(var(--bb-u) * 0.5);
+}
+
+.bb-versus-scene .bb-versus-vs span {
+  font: 700 calc(var(--bb-u) * 11) / 1 var(--bb-display);
+  letter-spacing: -0.02em;
+  color: var(--bb-ink);
+  text-shadow:
+    0 0 22px rgba(255, 179, 71, 0.75),
+    0 2px 0 var(--bb-ember-deep);
+  transform: skewX(-9deg);
+  animation: bb-versus-slam 0.46s 0.62s both;
+}
+
+.bb-versus-scene .bb-versus-vs-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--bb-u) * 16);
+  aspect-ratio: 1;
+  margin: calc(var(--bb-u) * -8) 0 0 calc(var(--bb-u) * -8);
+  border: 2px solid var(--bb-ember-hot);
+  border-radius: 50%;
+  opacity: 0;
+  animation: bb-versus-shock 0.7s 0.9s var(--bb-ease-out) forwards;
+}
+
+/*
+ * The tape: six rows either side of a spine. It takes the height the call
+ * below leaves it, and on a short stage under a long verdict that is not
+ * much: each row's sizes are capped by a share of that height (cqh), so six
+ * always fit.
+ */
+.bb-versus-scene .bb-versus-tape {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  container-type: size;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bb-versus-scene .bb-versus-tape::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    var(--bb-line) 12%,
+    var(--bb-line) 88%,
+    transparent
+  );
+  transform-origin: 50% 0;
+  animation: bb-versus-spine 0.9s 1.1s var(--bb-ease-out) both;
+}
+
+.bb-versus-scene .bb-versus-bout {
+  --bb-versus-bar: min(clamp(8px, calc(var(--bb-v) * 1.35), 12px), 3.6cqh);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: min(clamp(2px, calc(var(--bb-v) * 0.5), 4px), 1.3cqh);
+  animation: bb-versus-row 0.5s var(--bb-ease-out) both;
+  animation-delay: var(--d);
+}
+
+.bb-versus-scene .bb-versus-bout-head,
+.bb-versus-scene .bb-versus-bout-bars {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  column-gap: 6px;
+}
+
+.bb-versus-scene .bb-versus-bout-head {
+  align-items: end;
+}
+
+.bb-versus-scene .bb-versus-bout-bars {
+  align-items: center;
+}
+
+.bb-versus-scene .bb-versus-num {
+  font: 700 min(calc(var(--bb-u) * 8.4), calc(var(--bb-v) * 4.3)) / 0.86
+    var(--bb-display);
+  /* what a sixth of the tape leaves once the bar and its chip are in */
+  font-size: min(
+    calc(var(--bb-u) * 8.4),
+    calc(var(--bb-v) * 4.3),
+    max(calc(18.8cqh - 28px), 7.4cqh)
+  );
+  font-variant-numeric: tabular-nums;
+  color: var(--bb-ink-2);
+  animation: 0.5s var(--bb-ease-out) both;
+  animation-delay: calc(var(--d) + 800ms);
+}
+
+.bb-versus-scene .bb-versus-num--prev {
+  justify-self: start;
+  transform-origin: 0 100%;
+}
+
+.bb-versus-scene .bb-versus-num--cur {
+  justify-self: end;
+  transform-origin: 100% 100%;
+}
+
+.bb-versus-scene .bb-versus-bout--cur .bb-versus-num--cur {
+  animation-name: bb-versus-win-cur;
+}
+
+.bb-versus-scene .bb-versus-bout--prev .bb-versus-num--prev {
+  animation-name: bb-versus-win-prev;
+}
+
+.bb-versus-scene .bb-versus-bout--cur .bb-versus-num--prev,
+.bb-versus-scene .bb-versus-bout--prev .bb-versus-num--cur {
+  animation-name: bb-versus-lose;
+}
+
+.bb-versus-scene .bb-versus-label {
+  padding: 0 4px min(2px, 0.6cqh);
+  background: transparent;
+  color: var(--bb-ink-2);
+  font-size: min(clamp(9.5px, calc(var(--bb-u) * 2.8), 11.5px), 4.6cqh);
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.bb-versus-scene .bb-versus-track {
+  display: flex;
+  height: var(--bb-versus-bar);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.bb-versus-scene .bb-versus-track--prev {
+  justify-content: flex-end;
+  border-radius: 999px 2px 2px 999px;
+}
+
+.bb-versus-scene .bb-versus-track--cur {
+  border-radius: 2px 999px 999px 2px;
+}
+
+.bb-versus-scene .bb-versus-bar {
+  position: relative;
+  height: 100%;
+}
+
+.bb-versus-scene .bb-versus-track--prev .bb-versus-bar {
+  width: calc(var(--pw) * 100%);
+}
+
+.bb-versus-scene .bb-versus-track--cur .bb-versus-bar {
+  width: calc(var(--cw) * 100%);
+}
+
+.bb-versus-scene .bb-versus-fill {
+  position: absolute;
+  inset: 0;
+  animation: bb-versus-grow 0.85s var(--bb-ease-out) both;
+  animation-delay: calc(var(--d) + 100ms);
+}
+
+.bb-versus-scene .bb-versus-track--prev .bb-versus-fill {
+  border-radius: 999px 2px 2px 999px;
+  background: linear-gradient(270deg, #5d6875, var(--bb-versus-steel));
+  transform-origin: 100% 50%;
+}
+
+.bb-versus-scene .bb-versus-track--cur .bb-versus-fill {
+  border-radius: 2px 999px 999px 2px;
+  background: linear-gradient(
+    90deg,
+    var(--bb-ember-deep),
+    var(--bb-ember) 55%,
+    var(--bb-ember-hot)
+  );
+  box-shadow: 0 0 12px rgba(255, 122, 61, 0.4);
+  transform-origin: 0 50%;
+}
+
+/* the loser of a row steps back once it's decided */
+.bb-versus-scene .bb-versus-bout--cur .bb-versus-track--prev .bb-versus-bar,
+.bb-versus-scene .bb-versus-bout--prev .bb-versus-track--cur .bb-versus-bar {
+  animation: bb-versus-dim 0.5s both;
+  animation-delay: calc(var(--d) + 800ms);
+}
+
+/* A four-point spark on the tip of the bar that won the row */
+.bb-versus-scene .bb-versus-spark {
+  position: absolute;
+  top: 50%;
+  width: calc(var(--bb-versus-bar) * 2.2);
+  aspect-ratio: 1;
+  margin-top: calc(var(--bb-versus-bar) * -1.1);
+  clip-path: polygon(
+    50% 0,
+    60% 40%,
+    100% 50%,
+    60% 60%,
+    50% 100%,
+    40% 60%,
+    0 50%,
+    40% 40%
+  );
+  animation: bb-versus-spark 0.6s var(--bb-ease-out) both;
+  animation-delay: calc(var(--d) + 780ms);
+}
+
+.bb-versus-scene .bb-versus-track--cur .bb-versus-spark {
+  right: calc(var(--bb-versus-bar) * -1);
+  background: #fff3dc;
+}
+
+.bb-versus-scene .bb-versus-track--prev .bb-versus-spark {
+  left: calc(var(--bb-versus-bar) * -1);
+  background: #fff;
+}
+
+.bb-versus-scene .bb-versus-delta {
+  min-width: calc(var(--bb-u) * 13.5);
+  padding: min(clamp(1px, calc(var(--bb-v) * 0.36), 3px), 0.9cqh) 6px;
+  border: 1px solid var(--bb-line);
+  border-radius: 999px;
+  background: #10141b;
+  color: var(--bb-ink-2);
+  font-size: min(clamp(9.5px, calc(var(--bb-v) * 1.6), 11px), 4.2cqh);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  text-align: center;
+  white-space: nowrap;
+  animation: bb-versus-chip 0.5s var(--bb-ease-spring) both;
+  animation-delay: calc(var(--d) + 700ms);
+}
+
+.bb-versus-scene .bb-versus-delta--up,
+.bb-versus-scene .bb-versus-delta--new {
+  border-color: rgba(255, 122, 61, 0.6);
+  background: #2a160c;
+  color: var(--bb-ember-hot);
+}
+
+.bb-versus-scene .bb-versus-delta--down {
+  border-color: rgba(174, 184, 196, 0.4);
+  background: #171c24;
+  color: var(--bb-versus-steel);
+}
+
+/* The verdict */
+.bb-versus-scene .bb-versus-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  opacity: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    90% 50% at 50% 78%,
+    rgba(255, 226, 180, 0.9),
+    rgba(255, 122, 61, 0.35) 50%,
+    transparent 75%
+  );
+  animation: bb-versus-flash 0.8s ease-out both;
+  animation-delay: calc(var(--d) + 180ms);
+}
+
+.bb-versus-scene .bb-versus-flash--loss {
+  background: radial-gradient(
+    90% 50% at 50% 78%,
+    rgba(220, 230, 240, 0.6),
+    rgba(174, 184, 196, 0.2) 50%,
+    transparent 75%
+  );
+}
+
+.bb-versus-scene .bb-versus-call {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--bb-v) * 1.3);
+  text-align: center;
+}
+
+.bb-versus-scene .bb-versus-verdict {
+  margin: 0;
+  /* by the stage's width, unless the stage is short for it */
+  font: 700 min(calc(var(--bb-u) * 10.4), calc(var(--bb-v) * 6.4)) / 0.94
+    var(--bb-display);
+  letter-spacing: 0.002em;
+  text-transform: uppercase;
+  text-wrap: balance;
+  /* not `both`: held at its first frame it is twice the width of the stage */
+  opacity: 0;
+  animation: bb-versus-verdict 0.5s forwards;
+  animation-delay: var(--d);
+}
+
+.bb-versus-scene .bb-versus-verdict--long {
+  font-size: min(calc(var(--bb-u) * 8.6), calc(var(--bb-v) * 5.2));
+}
+
+.bb-versus-scene .bb-versus-swing {
+  max-width: 34ch;
+  font-size: clamp(13px, calc(var(--bb-v) * 1.9), 16px);
+  line-height: 1.35;
+  animation: bb-versus-rise 0.7s var(--bb-ease-out) both;
+  animation-delay: calc(var(--d) + 650ms);
+}
+
+.bb-versus-scene .bb-versus-swing small {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--bb-ember);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* The small print: how far into each year the tape was read */
+.bb-versus-scene .bb-versus-through {
+  animation: bb-versus-fade 0.8s ease both;
+  animation-delay: calc(var(--d) + 1050ms);
+}
+
+.bb-versus-scene .bb-versus-through b {
+  color: var(--bb-ink-2);
+}
+
+/* ------------------------------------------------------------------ */
+/* Nobody in the other corner: the rookie, and the man with no tape    */
+/* ------------------------------------------------------------------ */
+
+.bb-versus-scene.bb-versus-scene--solo {
+  justify-content: space-between;
+  gap: calc(var(--bb-v) * 1.2);
+}
+
+.bb-versus-scene .bb-versus-solo-title {
+  font-size: calc(var(--bb-u) * 11.4);
+}
+
+.bb-versus-scene .bb-versus-solo-ring {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--bb-u) * 3);
+}
+
+.bb-versus-scene .bb-versus-empty-corner {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--bb-v) * 1.4);
+  min-width: 0;
+  animation: bb-versus-from-left 0.7s 0.3s var(--bb-ease-out) both;
+}
+
+.bb-versus-scene .bb-versus-empty-cap {
+  color: var(--bb-versus-steel-dim);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.bb-versus-scene .bb-versus-placard-hang {
+  transform-origin: 50% -10px;
+  animation: bb-versus-drop 0.9s 0.55s var(--bb-ease-spring) both;
+}
+
+.bb-versus-scene .bb-versus-placard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: calc(var(--bb-u) * 2.6) calc(var(--bb-u) * 3.4);
+  border: 1.5px dashed rgba(174, 184, 196, 0.55);
+  border-radius: 12px;
+  background: rgba(16, 20, 27, 0.85);
+  transform: rotate(-3deg);
+  transform-origin: 50% -10px;
+  animation: bb-versus-sway 4.5s 1.5s ease-in-out infinite alternate;
+}
+
+/* the pin it hangs from */
+.bb-versus-scene .bb-versus-placard::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -6px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  border-radius: 50%;
+  background: var(--bb-versus-steel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+
+.bb-versus-scene .bb-versus-placard small {
+  color: var(--bb-ember);
+  font: 700 calc(var(--bb-u) * 4.4) / 1 var(--bb-display);
+  letter-spacing: 0.08em;
+}
+
+.bb-versus-scene .bb-versus-placard b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 calc(var(--bb-u) * 6.6) / 0.95 var(--bb-display);
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.bb-versus-scene .bb-versus-arrow {
+  flex: none;
+  width: calc(var(--bb-u) * 5.4);
+  height: calc(var(--bb-u) * 5.4);
+  color: var(--bb-ember);
+  animation: bb-versus-point 1.2s 2s ease-in-out infinite;
+}
+
+.bb-versus-scene .bb-versus-champ {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  animation: bb-versus-pop 0.7s 0.2s var(--bb-ease-spring) both;
+}
+
+.bb-versus-scene .bb-versus-champ .bb-versus-ring--cur {
+  width: min(calc(var(--bb-u) * 29), calc(var(--bb-v) * 14));
+}
+
+.bb-versus-scene .bb-versus-champ-tag {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: linear-gradient(
+    180deg,
+    var(--bb-ember-hot),
+    var(--bb-ember) 60%,
+    var(--bb-ember-deep)
+  );
+  color: var(--bb-ember-ink);
+  font: 700 13px/1 var(--bb-display);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.bb-versus-scene .bb-versus-hero {
+  display: flex;
+  align-items: flex-end;
+  gap: calc(var(--bb-u) * 3);
+  animation: bb-versus-rise 0.8s 0.75s var(--bb-ease-out) both;
+}
+
+.bb-versus-scene .bb-versus-hero-num {
+  /* a number in the thousands gives up height to leave its label room */
+  font-size: min(
+    calc(var(--bb-u) * 34),
+    calc(var(--bb-v) * 15.5),
+    calc(var(--bb-u) * 120 / var(--chars, 3))
+  );
+}
+
+.bb-versus-scene .bb-versus-hero-label {
+  padding-bottom: 0.3em;
+  font: 700 calc(var(--bb-u) * 6.2) / 0.98 var(--bb-display);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+/* From day one to today, every post standing on the line */
+.bb-versus-scene .bb-versus-tl {
+  position: relative;
+  margin-top: calc(var(--bb-v) * 1.8);
+  animation: bb-versus-fade 0.5s 1.1s both;
+}
+
+.bb-versus-scene .bb-versus-tl-line {
+  --bb-versus-ticks: calc(var(--bb-v) * 5);
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  height: calc(var(--bb-versus-ticks) + 3px);
+}
+
+.bb-versus-scene .bb-versus-tl-live {
+  position: relative;
+  flex: none;
+  width: 84%;
+  height: 100%;
+}
+
+.bb-versus-scene .bb-versus-tl-draw {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  clip-path: inset(-6px 0 -6px 0);
+  animation: bb-versus-draw 1.7s 1.25s cubic-bezier(0.45, 0, 0.55, 1) both;
+}
+
+.bb-versus-scene .bb-versus-tl-seg {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.bb-versus-scene .bb-versus-tl-seg--now {
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--bb-ember-deep), var(--bb-ember-hot));
+  box-shadow: 0 0 10px rgba(255, 122, 61, 0.5);
+}
+
+.bb-versus-scene .bb-versus-tl-seg--past {
+  border-radius: 2px;
+  background: rgba(174, 184, 196, 0.4);
+}
+
+.bb-versus-scene .bb-versus-tl-tick {
+  position: absolute;
+  bottom: 4px;
+  width: 2px;
+  height: 52%;
+  margin-left: -1px;
+  border-radius: 1px;
+  transform-origin: 50% 100%;
+  animation: bb-versus-tick 0.45s var(--bb-ease-spring) both;
+  animation-delay: var(--t);
+}
+
+.bb-versus-scene .bb-versus-tl-tick--q {
+  height: 92%;
+  width: 3px;
+  margin-left: -1.5px;
+}
+
+.bb-versus-scene .bb-versus-tl-origin {
+  position: absolute;
+  left: 0;
+  bottom: 1.5px;
+  width: 11px;
+  height: 11px;
+  margin: 0 0 -5.5px -5.5px;
+  border: 2px solid var(--bb-ink);
+  border-radius: 50%;
+  background: var(--bb-bg);
+  animation: bb-versus-pop 0.5s 1.15s var(--bb-ease-spring) both;
+}
+
+/* carries the bright dot along as the line is drawn */
+.bb-versus-scene .bb-versus-tl-travel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  animation: bb-versus-travel 1.7s 1.25s cubic-bezier(0.45, 0, 0.55, 1) both;
+}
+
+.bb-versus-scene .bb-versus-tl-head {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  width: 13px;
+  height: 13px;
+  margin: -6.5px -6.5px 0 0;
+  border-radius: 50%;
+  background: #fff3dc;
+  box-shadow:
+    0 0 0 4px rgba(255, 122, 61, 0.35),
+    0 0 18px var(--bb-ember-hot);
+  animation: bb-versus-pulse 2.6s 3s ease-in-out infinite;
+}
+
+.bb-versus-scene .bb-versus-tl-next {
+  position: relative;
+  flex: 1;
+  height: 3px;
+  margin-left: 10px;
+  background: repeating-linear-gradient(
+    90deg,
+    rgba(255, 179, 71, 0.75) 0 4px,
+    transparent 4px 9px
+  );
+  -webkit-mask-image: linear-gradient(90deg, #000, rgba(0, 0, 0, 0.35));
+  mask-image: linear-gradient(90deg, #000, rgba(0, 0, 0, 0.35));
+  animation: bb-versus-fade 0.8s 3s both;
+}
+
+.bb-versus-scene .bb-versus-tl-marks {
+  position: relative;
+  width: 84%;
+  height: 14px;
+  margin-top: 5px;
+  animation: bb-versus-fade 0.8s 2.2s both;
+}
+
+.bb-versus-scene .bb-versus-tl-marks span {
+  position: absolute;
+  top: 0;
+  color: var(--bb-ink-3);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  transform: translateX(-50%);
+}
+
+.bb-versus-scene .bb-versus-tl-marks span::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -5px;
+  width: 1px;
+  height: 4px;
+  background: var(--bb-ink-3);
+}
+
+.bb-versus-scene .bb-versus-tl-ends {
+  display: grid;
+  grid-template-columns: 1fr auto minmax(16%, auto);
+  align-items: start;
+  margin-top: 4px;
+}
+
+.bb-versus-scene .bb-versus-tl-ends div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bb-versus-scene .bb-versus-tl-ends small {
+  color: var(--bb-ink-3);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.bb-versus-scene .bb-versus-tl-ends b {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.bb-versus-scene .bb-versus-tl-start {
+  animation: bb-versus-fade 0.7s 1.2s both;
+}
+
+.bb-versus-scene .bb-versus-tl-today {
+  text-align: right;
+  animation: bb-versus-fade 0.7s 2.8s both;
+}
+
+.bb-versus-scene .bb-versus-tl-then {
+  padding-left: 8px;
+  text-align: right;
+  animation: bb-versus-fade 0.7s 3.1s both;
+}
+
+.bb-versus-scene .bb-versus-tl-then small,
+.bb-versus-scene .bb-versus-tl-then b {
+  color: var(--bb-ember-hot);
+}
+
+.bb-versus-scene .bb-versus-stats {
+  display: flex;
+  gap: calc(var(--bb-u) * 6);
+}
+
+.bb-versus-scene .bb-versus-stats .bb-stat {
+  animation: bb-versus-rise 0.7s var(--bb-ease-out) both;
+  animation-delay: calc(3200ms + var(--i, 0) * 110ms);
+}
+
+.bb-versus-scene .bb-versus-stats .bb-stat span {
+  font-size: clamp(10px, calc(var(--bb-u) * 3), 12px);
+  white-space: nowrap;
+}
+
+.bb-versus-scene .bb-versus-outro {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--bb-v) * 1);
+}
+
+.bb-versus-scene .bb-versus-closing {
+  font-size: clamp(13px, calc(var(--bb-v) * 2.3), 16px);
+  animation: bb-versus-rise 0.7s 3.8s var(--bb-ease-out) both;
+}
+
+/* A short phone: say less, so that what's left has room */
+@media (max-height: 620px) {
+  .bb-versus-scene .bb-versus-swing small {
+    display: none;
+  }
+
+  .bb-versus-scene .bb-versus-call {
+    gap: 5px;
+  }
+
+  .bb-versus-scene .bb-versus-tl {
+    margin-top: 6px;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+
+@keyframes bb-versus-beam {
+  from {
+    transform: rotate(var(--bb-versus-tilt));
+    opacity: 0.35;
+  }
+
+  to {
+    transform: rotate(calc(var(--bb-versus-tilt) * 0.4));
+    opacity: 0.6;
+  }
+}
+
+@keyframes bb-versus-from-left {
+  from {
+    opacity: 0;
+    transform: translateX(-46px);
+  }
+}
+
+@keyframes bb-versus-from-right {
+  from {
+    opacity: 0;
+    transform: translateX(46px);
+  }
+}
+
+@keyframes bb-versus-slam {
+  0% {
+    opacity: 0;
+    transform: skewX(-9deg) scale(4.2);
+    animation-timing-function: cubic-bezier(0.6, 0, 1, 0.6);
+  }
+
+  62% {
+    opacity: 1;
+    transform: skewX(-9deg) scale(0.84);
+    animation-timing-function: ease-out;
+  }
+
+  82% {
+    transform: skewX(-9deg) scale(1.1);
+  }
+
+  100% {
+    opacity: 1;
+    transform: skewX(-9deg) scale(1);
+  }
+}
+
+@keyframes bb-versus-shock {
+  from {
+    opacity: 0.9;
+    transform: scale(0.3);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+@keyframes bb-versus-shake {
+  20% {
+    transform: translate(-5px, 2px);
+  }
+
+  40% {
+    transform: translate(4px, -2px);
+  }
+
+  60% {
+    transform: translate(-3px, 1px);
+  }
+
+  80% {
+    transform: translate(2px, 0);
+  }
+}
+
+@keyframes bb-versus-breathe {
+  50% {
+    opacity: 0.35;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes bb-versus-pulse {
+  50% {
+    box-shadow:
+      0 0 0 8px rgba(255, 122, 61, 0.14),
+      0 0 26px var(--bb-ember-hot);
+  }
+}
+
+@keyframes bb-versus-spine {
+  from {
+    transform: scaleY(0);
+  }
+}
+
+@keyframes bb-versus-row {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+
+@keyframes bb-versus-grow {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes bb-versus-dim {
+  to {
+    opacity: 0.5;
+  }
+}
+
+@keyframes bb-versus-win-cur {
+  40% {
+    transform: scale(1.28);
+  }
+
+  100% {
+    color: var(--bb-ember-hot);
+    text-shadow: 0 0 18px rgba(255, 122, 61, 0.55);
+    transform: scale(1);
+  }
+}
+
+@keyframes bb-versus-win-prev {
+  40% {
+    transform: scale(1.28);
+  }
+
+  100% {
+    color: #e6ecf2;
+    text-shadow: 0 0 16px rgba(174, 184, 196, 0.45);
+    transform: scale(1);
+  }
+}
+
+@keyframes bb-versus-lose {
+  to {
+    color: var(--bb-ink-3);
+  }
+}
+
+@keyframes bb-versus-spark {
+  0% {
+    opacity: 0;
+    transform: scale(0) rotate(-90deg);
+  }
+
+  45% {
+    opacity: 1;
+    transform: scale(1.9) rotate(15deg);
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+  }
+}
+
+@keyframes bb-versus-chip {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@keyframes bb-versus-belt {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.3);
+  }
+}
+
+@keyframes bb-versus-flash {
+  0% {
+    opacity: 0;
+  }
+
+  14% {
+    opacity: 0.6;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes bb-versus-verdict {
+  0% {
+    opacity: 0;
+    transform: scale(2.3);
+    animation-timing-function: cubic-bezier(0.6, 0, 1, 0.6);
+  }
+
+  60% {
+    opacity: 1;
+    transform: scale(0.95);
+    animation-timing-function: ease-out;
+  }
+
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bb-versus-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
+@keyframes bb-versus-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes bb-versus-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@keyframes bb-versus-drop {
+  from {
+    opacity: 0;
+    transform: translateY(-26px) rotate(-16deg);
+  }
+}
+
+@keyframes bb-versus-sway {
+  from {
+    transform: rotate(-3deg);
+  }
+
+  to {
+    transform: rotate(1.5deg);
+  }
+}
+
+@keyframes bb-versus-point {
+  50% {
+    transform: translateX(4px);
+  }
+}
+
+@keyframes bb-versus-draw {
+  from {
+    clip-path: inset(-6px 100% -6px 0);
+  }
+}
+
+@keyframes bb-versus-travel {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes bb-versus-tick {
+  from {
+    opacity: 0;
+    transform: scaleY(0);
+  }
+}

@@ -22,7 +22,8 @@ job's refreshed image references and posting timestamp from being saved.
 - Settings form and persistence: [config.py](../../apps/slackbot/features/calendar/config.py)
 - Settings menu access: [config.py](../../apps/slackbot/features/config.py)
 - Regression tests: [test_calendar_images.py](../../apps/slackbot/tests/scripts/test_calendar_images.py),
-  [test_home.py](../../apps/slackbot/tests/features/calendar/test_home.py) and
+  [test_home.py](../../apps/slackbot/tests/features/calendar/test_home.py),
+  [test_target_settings.py](../../apps/slackbot/tests/features/calendar/test_target_settings.py) and
   [test_nearby_regions_postgres.py](../../apps/slackbot/tests/features/calendar/test_nearby_regions_postgres.py)
 
 ## 3. User stories
@@ -75,10 +76,19 @@ job's refreshed image references and posting timestamp from being saved.
   escaped like the list's, and each is cut short after 100 characters. Nearby
   opens as a loading view before its lookups run, stacked on the view it was
   opened from, and fills in once they return.
-- **AC-10** — GIVEN a reader HCs an event from Nearby Special Events WHEN the
-  HC is announced THEN it goes to the thread of that event's preblast, in the
-  channel the preblast was posted in, using the settings of the region the
-  event is listed under.
+- **AC-10** — GIVEN a reader HCs or Un-HCs an event from Nearby Special Events
+  WHEN the attendance is saved THEN the event's posted preblast is redrawn with
+  its new HC count and roster, and the change is announced once in the
+  preblast's thread, in the channel the preblast was posted in, using the
+  settings and Slack bot of the region the event is listed under. An
+  area-level event whose area has no Slack workspace uses the reader's, and is
+  never posted again there; if that preblast was posted by another
+  workspace's bot, the update fails and is only logged, so its roster can
+  stay stale. A region- or area-level event with no other channel
+  uses its own org's channel. An event with no posted preblast gets none, and
+  another region's preblast is never posted again when it can't be updated. A
+  Q's or Co-Q's Un-HC, or an HC whose attendance fails to save, changes and
+  announces nothing.
 - **AC-11** — GIVEN the special-event lookup fails WHEN Calendar Images is
   built THEN the view still opens with its images and the Nearby Special
   Events button, and the failure is logged.
@@ -145,8 +155,15 @@ and events of their inactive AOs or regions (AC-9).
 - Against Postgres, place highlighted AO, region- and area-level events around the home
   region, its own and other regions', in and out of range; assert which are listed,
   the org each carries and the region its HC button names (AC-9, AC-10).
-- Look up the announcement channel for events whose preblast channel is stored
-  on the event, and for one that has only its org's channel (AC-10).
+- HC from Nearby on an event of the reader's own region and of another region;
+  assert the preblast is updated through that region's bot, in the channel it
+  was posted in, with one thread reply. Repeat for an event with no posted
+  preblast, a leader's Un-HC and an HC whose attendance fails to save; assert
+  nothing is posted or updated. HC on a region-level event whose channel is
+  only in its own org's meta; assert that channel's preblast is updated and
+  replied to, from both regions. HC on an area-level event whose area has no
+  Slack workspace; assert its preblast is updated and replied to in the
+  reader's workspace, and not posted again when the update fails (AC-10).
 
 These are Python tests of the posting and view paths, not browser Playwright tests. Live
 Slack delivery requires a separately configured test workspace.

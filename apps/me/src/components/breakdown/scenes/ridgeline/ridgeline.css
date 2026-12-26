@@ -1,0 +1,535 @@
+/*
+ * Your rhythm: the months as a range of hills before dawn, and the week as
+ * seven bars standing in the same ground.
+ */
+
+.bb-ridgeline {
+  /* the ground the hills stand on and the bars are planted in */
+  --bb-ridgeline-land: #07090d;
+
+  /* the sky runs edge to edge: the two halves keep their own margins */
+  &.bb-scene {
+    padding: 0;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The range                                                        */
+  /* ---------------------------------------------------------------- */
+
+  .bb-ridgeline-range {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .bb-ridgeline-sky {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      180deg,
+      #05070c 0%,
+      #0a1020 34%,
+      #151a33 58%,
+      #2a1c30 76%,
+      #5a2a1a 92%,
+      #9a4416 100%
+    );
+  }
+
+  .bb-ridgeline-stars {
+    position: absolute;
+    inset: 0 0 30% 0;
+    background-image:
+      radial-gradient(1px 1px at 9% 14%, #fff, transparent),
+      radial-gradient(1.5px 1.5px at 23% 71%, #fff, transparent),
+      radial-gradient(1px 1px at 31% 8%, #fff, transparent),
+      radial-gradient(1px 1px at 47% 58%, #fff, transparent),
+      radial-gradient(1.5px 1.5px at 62% 22%, #fff, transparent),
+      radial-gradient(1px 1px at 69% 79%, #fff, transparent),
+      radial-gradient(1px 1px at 78% 47%, #fff, transparent),
+      radial-gradient(1.5px 1.5px at 88% 12%, #fff, transparent),
+      radial-gradient(1px 1px at 94% 64%, #fff, transparent),
+      radial-gradient(1px 1px at 4% 52%, #fff, transparent),
+      radial-gradient(1px 1px at 15% 88%, #fff, transparent),
+      radial-gradient(1px 1px at 54% 92%, #fff, transparent),
+      radial-gradient(1px 1px at 83% 90%, #fff, transparent),
+      radial-gradient(1px 1px at 38% 38%, #fff, transparent);
+    opacity: 0.8;
+    animation: bb-ridgeline-twinkle 3.6s ease-in-out infinite alternate;
+  }
+
+  /* Now and then, a shooting star */
+  .bb-ridgeline-meteor {
+    position: absolute;
+    left: 58%;
+    top: 9%;
+    width: calc(var(--bb-u) * 16);
+    height: 1.5px;
+    border-radius: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.9));
+    opacity: 0;
+    transform: rotate(152deg);
+    animation: bb-ridgeline-meteor 9s 5.5s linear infinite;
+  }
+
+  /* First light, behind the summit: the scene puts it there */
+  .bb-ridgeline-glow {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: calc(var(--bb-u) * 78);
+    aspect-ratio: 1;
+    margin: calc(var(--bb-u) * -33) 0 0 calc(var(--bb-u) * -39);
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(255, 196, 110, 0.62) 0%,
+      rgba(255, 122, 61, 0.3) 26%,
+      rgba(255, 122, 61, 0.1) 48%,
+      transparent 68%
+    );
+    pointer-events: none;
+    animation:
+      bb-ridgeline-glow-in 1.6s 2s var(--bb-ease-out) both,
+      bb-ridgeline-breathe 5s 3.6s ease-in-out infinite alternate;
+  }
+
+  .bb-ridgeline-canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .bb-ridgeline-head {
+    position: relative;
+    z-index: 3;
+    padding: var(--bb-top) var(--bb-pad) 0;
+
+    .bb-title {
+      font-size: min(calc(var(--bb-u) * 12), calc(var(--bb-v) * 7.2));
+      text-shadow: 0 2px 18px rgba(5, 7, 12, 0.7);
+    }
+
+    .bb-lede {
+      margin-top: 8px;
+      font-size: 15px;
+      text-shadow: 0 1px 12px rgba(5, 7, 12, 0.9);
+    }
+  }
+
+  /* The shovel flag: placed on the summit by the scene */
+  .bb-ridgeline-summit {
+    position: absolute;
+    z-index: 2;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+  }
+
+  .bb-ridgeline-flag {
+    position: absolute;
+    left: -4px;
+    bottom: -3px;
+    width: 30px;
+    height: 46px;
+    overflow: visible;
+    transform-origin: 4px 100%;
+    animation: bb-ridgeline-plant 0.9s 2.15s var(--bb-ease-out) both;
+
+    svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+    }
+  }
+
+  /* too near the right edge for the cloth to fly right */
+  .bb-ridgeline-flag--left {
+    left: auto;
+    right: -4px;
+    transform-origin: calc(100% - 4px) 100%;
+
+    svg {
+      transform: scaleX(-1);
+    }
+  }
+
+  .bb-ridgeline-cloth {
+    transform-origin: 5px 11px;
+    animation: bb-ridgeline-wave 2.4s 3s ease-in-out infinite alternate;
+  }
+
+  .bb-ridgeline-tag {
+    position: absolute;
+    left: 0;
+    bottom: 52px;
+    margin: 0;
+    padding: 5px 10px 4px;
+    border: 1px solid rgba(255, 179, 71, 0.35);
+    border-radius: 999px;
+    background: rgba(7, 9, 13, 0.72);
+    font: 700 17px/1 var(--bb-display);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    animation: bb-ridgeline-pop 0.6s 2.6s var(--bb-ease-spring) both;
+
+    span {
+      color: var(--bb-ember-hot);
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The ground, and the week standing in it                          */
+  /* ---------------------------------------------------------------- */
+
+  .bb-ridgeline-land {
+    position: relative;
+    flex: none;
+    padding: 0 var(--bb-pad) var(--bb-bottom);
+    background: var(--bb-ridgeline-land);
+
+    /* the ground line, brightest under the summit */
+    &::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 1px;
+      background: linear-gradient(
+        90deg,
+        rgba(255, 179, 71, 0.1),
+        rgba(255, 179, 71, 0.4) var(--bb-ridgeline-summit, 50%),
+        rgba(255, 179, 71, 0.1)
+      );
+    }
+
+    /* the last of the dawn, soaking into the ground */
+    &::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 1px;
+      height: calc(var(--bb-v) * 9);
+      background: linear-gradient(
+        180deg,
+        rgba(255, 122, 61, 0.09),
+        transparent
+      );
+      pointer-events: none;
+    }
+  }
+
+  .bb-ridgeline-months {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    grid-template-columns: repeat(12, 1fr);
+    margin: 0 calc(var(--bb-pad) * -1);
+    padding: 7px 0 0;
+    list-style: none;
+
+    li {
+      color: var(--bb-ink-2);
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 16px;
+      text-align: center;
+      animation: bb-ridgeline-fade 0.5s ease both;
+      animation-delay: calc(250ms + var(--i) * 115ms);
+    }
+
+    .bb-ridgeline-month--flat {
+      color: rgba(246, 242, 234, 0.3);
+    }
+
+    .bb-ridgeline-month--future {
+      color: rgba(246, 242, 234, 0.18);
+    }
+
+    .bb-ridgeline-month--best {
+      color: var(--bb-ember-hot);
+      font-weight: 800;
+    }
+  }
+
+  .bb-ridgeline-week {
+    position: relative;
+    z-index: 1;
+    margin-top: calc(var(--bb-v) * 2.2);
+  }
+
+  .bb-ridgeline-week-title {
+    margin: 0;
+    font: 700 min(calc(var(--bb-u) * 8.4), calc(var(--bb-v) * 4.6)) / 1
+      var(--bb-display);
+    letter-spacing: 0.005em;
+    text-transform: uppercase;
+  }
+
+  .bb-ridgeline-week-sub {
+    margin: 4px 0 0;
+    color: var(--bb-ink-2);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 1.3;
+  }
+
+  .bb-ridgeline-eq {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: calc(var(--bb-u) * 2.2);
+    /* the counts stand a little above the tallest bar's column */
+    margin: calc(var(--bb-v) * 1.4 + 8px) 0 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+      --bb-ridgeline-paint: linear-gradient(
+        180deg,
+        rgba(246, 242, 234, 0.44),
+        rgba(246, 242, 234, 0.13)
+      );
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+  }
+
+  .bb-ridgeline-col {
+    position: relative;
+    height: calc(var(--bb-v) * 12);
+    border-bottom: 1px solid rgba(246, 242, 234, 0.2);
+    animation: bb-ridgeline-fade 0.6s 0.5s ease both;
+  }
+
+  /* the bar comes up out of the ground through this */
+  .bb-ridgeline-track {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+  }
+
+  /* the best day lights up once it has found its level */
+  .bb-ridgeline-halo {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: calc(var(--bb-ridgeline-level) * 100%);
+    border-radius: 6px 6px 0 0;
+    box-shadow:
+      0 0 24px 2px var(--bb-ember-glow),
+      0 0 60px rgba(255, 122, 61, 0.18);
+    animation: bb-ridgeline-fade 0.7s 4.55s ease both;
+  }
+
+  .bb-ridgeline-bar {
+    position: absolute;
+    inset: 0;
+    border-radius: 6px 6px 0 0;
+    background: var(--bb-ridgeline-paint);
+    transform: translateY(calc((1 - var(--bb-ridgeline-level)) * 100%));
+    animation: bb-ridgeline-eq 1.75s ease-in-out both;
+    animation-delay: calc(3s + var(--i) * 55ms);
+  }
+
+  /* a day he never posted on: a mark in the ground, no bar */
+  .bb-ridgeline-stub {
+    position: absolute;
+    left: 22%;
+    right: 22%;
+    bottom: 0;
+    height: 3px;
+    border-radius: 2px 2px 0 0;
+    background: rgba(246, 242, 234, 0.2);
+  }
+
+  .bb-ridgeline-count {
+    position: absolute;
+    left: -6px;
+    right: -6px;
+    bottom: calc(var(--bb-ridgeline-level) * 100% + 4px);
+    color: var(--bb-ink-3);
+    font: 700 13px/1 var(--bb-display);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    text-align: center;
+    animation: bb-ridgeline-fade 0.5s ease both;
+    animation-delay: calc(4.75s + var(--i) * 55ms);
+  }
+
+  .bb-ridgeline-day {
+    padding-top: 6px;
+    color: var(--bb-ink-3);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    line-height: 12px;
+    text-align: center;
+    text-transform: uppercase;
+    animation: bb-ridgeline-fade 0.6s 0.5s ease both;
+  }
+
+  .bb-ridgeline-eq .bb-ridgeline-slot--zero .bb-ridgeline-day {
+    color: rgba(246, 242, 234, 0.26);
+  }
+
+  .bb-ridgeline-eq .bb-ridgeline-slot--best {
+    --bb-ridgeline-paint: linear-gradient(
+      180deg,
+      var(--bb-ember-hot),
+      var(--bb-ember) 45%,
+      var(--bb-ember-deep)
+    );
+
+    .bb-ridgeline-count,
+    .bb-ridgeline-day {
+      color: var(--bb-ember-hot);
+    }
+  }
+
+  /* A short stage has no room for the second line up top */
+  @media (max-height: 620px) {
+    .bb-ridgeline-head .bb-lede {
+      display: none;
+    }
+  }
+
+  /* Less motion asked for: the sky holds still */
+  @media (prefers-reduced-motion: reduce) {
+    .bb-ridgeline-meteor {
+      display: none;
+    }
+  }
+}
+
+@keyframes bb-ridgeline-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes bb-ridgeline-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes bb-ridgeline-twinkle {
+  to {
+    opacity: 0.45;
+  }
+}
+
+@keyframes bb-ridgeline-meteor {
+  0% {
+    opacity: 0;
+    transform: rotate(152deg) translateX(-60%);
+  }
+
+  1.5% {
+    opacity: 0.9;
+  }
+
+  6% {
+    opacity: 0;
+    transform: rotate(152deg) translateX(260%);
+  }
+
+  100% {
+    opacity: 0;
+    transform: rotate(152deg) translateX(260%);
+  }
+}
+
+@keyframes bb-ridgeline-glow-in {
+  from {
+    opacity: 0;
+    transform: translateY(18%) scale(0.7);
+  }
+}
+
+@keyframes bb-ridgeline-breathe {
+  to {
+    opacity: 0.78;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes bb-ridgeline-plant {
+  0% {
+    opacity: 0;
+    transform: translateY(-46px) rotate(-16deg);
+  }
+
+  45% {
+    opacity: 1;
+    transform: translateY(4px) rotate(7deg);
+  }
+
+  68% {
+    transform: translateY(0) rotate(-4deg);
+  }
+
+  86% {
+    transform: rotate(2deg);
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes bb-ridgeline-wave {
+  from {
+    transform: skewY(-5deg) scaleX(1);
+  }
+
+  to {
+    transform: skewY(5deg) scaleX(0.92);
+  }
+}
+
+/* An equalizer finding its level: four jumps, an overshoot, and it settles */
+@keyframes bb-ridgeline-eq {
+  0% {
+    transform: translateY(100%);
+  }
+
+  14% {
+    transform: translateY(calc((1 - var(--bb-ridgeline-j1)) * 100%));
+  }
+
+  28% {
+    transform: translateY(calc((1 - var(--bb-ridgeline-j2)) * 100%));
+  }
+
+  42% {
+    transform: translateY(calc((1 - var(--bb-ridgeline-j3)) * 100%));
+  }
+
+  56% {
+    transform: translateY(calc((1 - var(--bb-ridgeline-j4)) * 100%));
+  }
+
+  74% {
+    transform: translateY(calc((1 - var(--bb-ridgeline-level) * 1.1) * 100%));
+  }
+
+  88% {
+    transform: translateY(calc((1 - var(--bb-ridgeline-level) * 0.96) * 100%));
+  }
+
+  100% {
+    transform: translateY(calc((1 - var(--bb-ridgeline-level)) * 100%));
+  }
+}

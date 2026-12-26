@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccessToken } from "@f3nation/sso-next";
+import { verifyAccessToken } from "@f3nation/sso-next-old";
 import { ACCESS_TOKEN_COOKIE_NAME } from "@/lib/auth/constants";
 import { env } from "@/env";
 import { logDebug, logWarn } from "@/lib/logging";
@@ -15,6 +15,15 @@ export interface SessionPayload {
 }
 
 /**
+ * What the access token on a request amounts to: a session, no session, or
+ * no answer, because the sign-in server's keys could not be fetched to check.
+ */
+export type SessionCheck =
+  | { status: "signed_in"; user: SessionPayload }
+  | { status: "signed_out" }
+  | { status: "unavailable" };
+
+/**
  * Verify the JWT signature and extract claims — full RS256 + expiry check via
  * JWKS.  This runs at the point of use (route handlers, Server Components) so
  * that protected resources are not reachable with a forged or expired token
@@ -23,7 +32,7 @@ export interface SessionPayload {
  * The shared verifier caches the JWKS response internally (10-minute TTL) so
  * at most one JWKS fetch occurs per 10-minute window per instance.
  */
-const getCachedSessionPayload = cache(async (accessToken: string) => {
+const checkAccessToken = cache(async (accessToken: string) => {
   const result = await verifyAccessToken(
     accessToken,
     env.AUTH_PROVIDER_URL,
@@ -40,7 +49,10 @@ const getCachedSessionPayload = cache(async (accessToken: string) => {
         message: result.error,
       });
     }
-    return null;
+    // The token may well be good: not being able to check is not "no session"
+    return {
+      status: result.code === "jwks_unavailable" ? "unavailable" : "signed_out",
+    } satisfies SessionCheck;
   }
 
   const payload = result.payload;
@@ -48,20 +60,19 @@ const getCachedSessionPayload = cache(async (accessToken: string) => {
     logWarn("me.auth.session_claims_invalid", {
       reason: !payload.sub ? "missing_sub" : "missing_email",
     });
-    return null;
+    return { status: "signed_out" } satisfies SessionCheck;
   }
 
   const userId = Number(payload.sub);
   if (!Number.isInteger(userId) || userId <= 0) {
     logWarn("me.auth.session_claims_invalid", { reason: "non_integer_sub" });
-    return null;
+    return { status: "signed_out" } satisfies SessionCheck;
   }
 
   return {
-    sub: payload.sub,
-    email: payload.email,
-    userId,
-  } satisfies SessionPayload;
+    status: "signed_in",
+    user: { sub: payload.sub, email: payload.email, userId },
+  } satisfies SessionCheck;
 });
 
 async function getAccessToken(): Promise<string | null> {
@@ -69,10 +80,20 @@ async function getAccessToken(): Promise<string | null> {
   return cookieStore.get(ACCESS_TOKEN_COOKIE_NAME)?.value ?? null;
 }
 
-export async function getSessionUser(): Promise<SessionPayload | null> {
+/**
+ * The session on this request, for a page that must tell "not signed in"
+ * from "could not check": the proxy lets a request through when the sign-in
+ * server's keys cannot be fetched, so that the page can say there is an outage.
+ */
+export async function checkSession(): Promise<SessionCheck> {
   const accessToken = await getAccessToken();
-  if (!accessToken) return null;
-  return await getCachedSessionPayload(accessToken);
+  if (!accessToken) return { status: "signed_out" };
+  return await checkAccessToken(accessToken);
+}
+
+export async function getSessionUser(): Promise<SessionPayload | null> {
+  const check = await checkSession();
+  return check.status === "signed_in" ? check.user : null;
 }
 
 export async function requireAuth(): Promise<SessionPayload> {

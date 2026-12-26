@@ -1,5 +1,6 @@
 "use client";
 
+import { RERENDER_LOGS } from "~/map-constants";
 import type { ReactNode } from "react";
 import {
   createContext,
@@ -10,7 +11,7 @@ import {
   useState,
 } from "react";
 
-import { isDevelopment, RERENDER_LOGS } from "@acme/shared/common/constants";
+import { isDevelopment } from "@acme/shared/common/constants";
 
 import { setView } from "~/utils/set-view";
 import { getUserLocationZoom } from "~/utils/user-location-zoom";
