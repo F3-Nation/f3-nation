@@ -25,6 +25,7 @@ from f3_data_models.models import (
     EventTag,
     EventType,
     SlackSpace,
+    User_Status,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.models.blocks import (
@@ -59,6 +60,7 @@ from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     current_date_cst,
     get_user,
+    parse_stored_settings,
     safe_convert,
     safe_get,
     update_local_region_records,
@@ -1147,19 +1149,22 @@ def handle_manage_overflow(body: dict, client: WebClient, logger: Logger, contex
 # =============================================================================
 # Tag Achievement Handlers (moved from weaselbot.py)
 # =============================================================================
-def _confirm_award_access(body: dict, client: WebClient, region_record: SlackSettings) -> bool:
-    # A role or Slack account link can change while the form is open.
+def _authorized_award_settings(body: dict, client: WebClient, region_record: SlackSettings) -> SlackSettings | None:
     actor = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    if (
-        actor
-        and region_record.team_id
-        and region_record.org_id in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS
-        and any(
-            identity is not None and identity.slack_id == actor
-            for _, identity in get_admin_users(region_record.org_id, region_record.team_id)
-        )
-    ):
-        return True
+    team_id = region_record.team_id
+    if actor and team_id and region_record.org_id in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS:
+        # Another instance can reassign the workspace or change its announcement channel.
+        workspace = DbManager.find_first_record(SlackSpace, filters=[SlackSpace.team_id == team_id])
+        stored = parse_stored_settings(workspace, team_id)
+        if (
+            stored
+            and stored.org_id == region_record.org_id
+            and any(
+                identity is not None and identity.slack_id == actor and user.status == User_Status.active
+                for user, identity in get_admin_users(stored.org_id, team_id)
+            )
+        ):
+            return stored
 
     message = "Only a region admin can award achievements in this workspace."
     if actor:
@@ -1173,7 +1178,7 @@ def _confirm_award_access(body: dict, client: WebClient, region_record: SlackSet
             callback_id="error-id",
             submit_button_text="None",
         )
-    return False
+    return None
 
 
 def build_tag_achievement_form(
@@ -1204,7 +1209,7 @@ def build_tag_achievement_form(
         )
         return
 
-    if not _confirm_award_access(body, client, region_record):
+    if _authorized_award_settings(body, client, region_record) is None:
         return
 
     update_view_id = safe_get(body, LOADING_ID)
@@ -1246,27 +1251,35 @@ def build_tag_achievement_form(
     )
 
 
+def _eligible_manual_achievement(achievement_id: int, org_id: int | None) -> Achievement | None:
+    badge = _find_achievement(achievement_id)
+    if badge and badge.is_active and badge.specific_org_id in (None, org_id):
+        return badge
+    return None
+
+
 def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     """Handle the tag achievement form submission."""
     from utilities.slack import actions as legacy_actions
     from utilities.slack import forms as legacy_forms
 
-    if not _confirm_award_access(body, client, region_record):
+    settings = _authorized_award_settings(body, client, region_record)
+    if settings is None:
         return
 
     achievement_data = legacy_forms.ACHIEVEMENT_FORM.get_selected_values(body)
     achievement_id = safe_convert(safe_get(achievement_data, legacy_actions.ACHIEVEMENT_SELECT), int)
-    achievement_info = _find_achievement(achievement_id) if achievement_id is not None else None
-    if (
-        achievement_info is None
-        or not achievement_info.is_active
-        or achievement_info.specific_org_id not in (None, region_record.org_id)
-    ):
+    if achievement_id is None or _eligible_manual_achievement(achievement_id, settings.org_id) is None:
         send_error_response(body, client, NOT_REGION_ACHIEVEMENT)
         return
 
     achievement_pax_list = safe_get(achievement_data, legacy_actions.ACHIEVEMENT_PAX)
-    achievement_slack_user_list = [get_user(pax, region_record, client, logger) for pax in achievement_pax_list]
+    achievement_slack_user_list = [get_user(pax, settings, client, logger) for pax in achievement_pax_list]
+    # Recipient lookups can take long enough for the achievement to change.
+    achievement_info = _eligible_manual_achievement(achievement_id, settings.org_id)
+    if achievement_info is None:
+        send_error_response(body, client, NOT_REGION_ACHIEVEMENT)
+        return
     achievement_date = datetime.strptime(safe_get(achievement_data, legacy_actions.ACHIEVEMENT_DATE), "%Y-%m-%d")
     service = AchievementService()
     achievement_name = achievement_info.name
@@ -1294,11 +1307,11 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
             award_period=achievement_period,
         )
 
-    if region_record.send_achievements:
+    if settings.send_achievements:
         achievement_description = achievement_info.description
         achievement_image_url = achievement_info.image_url
 
-        if region_record.achievement_channel and region_record.achievement_send_option == "post_individually":
+        if settings.achievement_channel and settings.achievement_send_option == "post_individually":
             for pax in achievement_slack_user_list:
                 user_tag = f"<@{pax.slack_id}>"
                 msg = f"🏆 *{achievement_name}*"
@@ -1307,15 +1320,15 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
                 msg += f"\n\nEarned by {user_tag}!"
                 if achievement_image_url:
                     msg += f"\n{achievement_image_url}"
-                client.chat_postMessage(channel=region_record.achievement_channel, text=msg)
-        elif region_record.achievement_channel and region_record.achievement_send_option == "post_summary":
+                client.chat_postMessage(channel=settings.achievement_channel, text=msg)
+        elif settings.achievement_channel and settings.achievement_send_option == "post_summary":
             earners = ", ".join(f"<@{pax.slack_id}>" for pax in achievement_slack_user_list)
             desc = f": {achievement_description}" if achievement_description else ""
             msg = f"🏆 *{achievement_name}*{desc}\nEarned by {earners}"
             if achievement_image_url:
                 msg += f"\n{achievement_image_url}"
-            client.chat_postMessage(channel=region_record.achievement_channel, text=msg)
-        elif region_record.achievement_send_option == "send_in_dms_only":
+            client.chat_postMessage(channel=settings.achievement_channel, text=msg)
+        elif settings.achievement_send_option == "send_in_dms_only":
             for pax in achievement_slack_user_list:
                 msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement_name}*"
                 if achievement_description:

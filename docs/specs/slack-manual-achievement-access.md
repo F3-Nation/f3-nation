@@ -22,19 +22,21 @@ to check the person making the request, not the recipients.
 
 - **AC-1** — In a region enabled for achievements, both `/tag-achievement` and
   the Tag an Achievement shortcut show the form only to a current region admin.
-- **AC-2** — If the submitter loses the role or linked identity after opening
-  the form, submission is refused.
+- **AC-2** — If the submitter loses the role or linked identity, or their F3
+  account is deactivated after opening the form, submission is refused.
 - **AC-3** — A valid submission accepts active regional or nationwide achievements
   and announces awards according to the region's settings.
 - **AC-4** — A missing, inactive or foreign regional achievement is refused,
-  even if its ID appears in the submission.
+  both before and after recipient lookup.
 - **AC-5** — Refusal saves no awards and announces nothing. Slackbot explains
   the refusal privately to the requester when it can reach them.
 
 ## 5. Roles & authorization (RBAC)
 
 Both opening and submitting require a Slack identity linked in the workspace to
-an F3 user with the admin role on the configured region. Membership, an admin
+an active F3 user with the admin role on the configured region. Slackbot
+checks the stored workspace settings on each request, refuses a mismatch with
+the cached region and uses the stored announcement settings. Membership, an admin
 role elsewhere and `ALL_USERS_ARE_ADMINS` do not grant access. If the bot
 cannot verify access, it refuses the request.
 
