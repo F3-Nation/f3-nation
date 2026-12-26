@@ -26,10 +26,10 @@ export function reportQueryError(
   // uses to decide whether to init posthog-js at all.
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
   // A query that opts out of the throw exists so its failure can't take down
-  // the map. A throw from captureException itself — ingest host blocked by an
-  // ad-blocker or privacy list — would do exactly that, from inside an
-  // effect, turning a degraded decoration into a broken page. Same reasoning
-  // and same shape as global-error.tsx's guard.
+  // the map. A throw from captureException would do exactly that, from inside
+  // an effect, turning a degraded decoration into a broken page. posthog-js
+  // catches its own errors there, so this guard is only a precaution. Same
+  // reasoning and same shape as reportClientError's guard.
   try {
     // PostHog takes flat properties rather than Sentry's `tags` bag.
     posthog.captureException(error, { event });
