@@ -1,5 +1,12 @@
 import kebabCase from "lodash/kebabCase";
 
+import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
+import {
+  formatSeriesCadence,
+  seriesRhythm,
+  seriesScheduleDates,
+} from "@acme/shared/app/series-schedule";
+
 /**
  * Pure shaping helpers for the public region pages (apps/region-pages). They
  * run at read time on rows from the live tables, via `regionPages.*`.
@@ -9,7 +16,12 @@ export interface RegionPageWorkoutRow {
   id: number;
   regionId: number;
   name: string;
-  dayOfWeek: string | null;
+  startDate: string;
+  endDate: string | null;
+  dayOfWeek: DayOfWeek | null;
+  recurrencePattern: EventCadence | null;
+  recurrenceInterval: number | null;
+  indexWithinInterval: number | null;
   startTime: string | null;
   endTime: string | null;
   description: string | null;
@@ -32,6 +44,8 @@ export interface RegionPageWorkout {
   type: string;
   types: string[];
   group: string;
+  /** How often it runs; null when it runs every week. */
+  cadence: string | null;
   notes: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -231,6 +245,7 @@ export function toRegionPageWorkout(
     type,
     types,
     group: row.dayOfWeek,
+    cadence: formatSeriesCadence(row),
     notes: row.description,
     latitude: row.latitude,
     longitude: row.longitude,
@@ -247,24 +262,93 @@ const scheduleKey = (workout: RegionPageWorkout): string =>
     workout.regionId,
     workout.name.trim(),
     workout.group,
+    workout.cadence,
     workout.time,
     workout.location,
   ]);
 
+/** Whether a series has a date from today (UTC) on, within two years. */
+function hasDatesAhead(row: RegionPageWorkoutRow): boolean {
+  const limit = new Date();
+  limit.setUTCFullYear(limit.getUTCFullYear() + 2);
+  const horizon = limit.toISOString().slice(0, 10);
+  // Every date up to an end date is generated, so a far-off one is cut short.
+  const endDate =
+    row.endDate !== null && row.endDate < horizon ? row.endDate : horizon;
+  return seriesScheduleDates({ ...row, endDate }).length > 0;
+}
+
 /**
- * Collapse workouts that share a schedule identity (region, name, day, time,
- * location), keeping the one with the highest event id, so a series entered
- * twice renders once.
+ * The cadence of copies of one series that can differ in which weeks or months
+ * they fall on. Copies that fill every week or month between them get the label
+ * of a series that never skips one; any others keep the newest copy's label.
+ */
+function combinedCadence(
+  newest: RegionPageWorkoutRow,
+  copies: RegionPageWorkoutRow[],
+): string | null {
+  const own = formatSeriesCadence(newest);
+  const interval = newest.recurrenceInterval ?? 1;
+  if (interval < 2 || copies.length < interval) return own;
+  // seriesRhythm counts calendar months, but a fifth-weekday series counts only
+  // the months that have one, so different beats can be the same dates.
+  if (
+    newest.recurrencePattern === "monthly" &&
+    newest.indexWithinInterval === 5
+  )
+    return own;
+
+  const beats = new Set(
+    copies
+      .filter(hasDatesAhead)
+      .map((copy) => seriesRhythm({ ...copy, endDate: null })),
+  );
+  return beats.size === interval
+    ? formatSeriesCadence({ ...newest, recurrenceInterval: 1 })
+    : own;
+}
+
+/**
+ * Shape rows as workouts and collapse those that share a schedule identity
+ * (region, name, day, cadence, time, location), keeping the one with the
+ * highest event id, so a series entered twice renders once. Copies that combine
+ * into a weekly or monthly workout then collapse into any other listing of it.
  */
 export function dedupeWorkouts(
-  workouts: RegionPageWorkout[],
+  rows: RegionPageWorkoutRow[],
 ): RegionPageWorkout[] {
-  const byKey = new Map<string, RegionPageWorkout>();
-  for (const workout of workouts) {
+  const groups = new Map<
+    string,
+    {
+      copies: RegionPageWorkoutRow[];
+      newest: RegionPageWorkoutRow;
+      workout: RegionPageWorkout;
+    }
+  >();
+  for (const row of rows) {
+    const workout = toRegionPageWorkout(row);
+    if (!workout) continue;
     const key = scheduleKey(workout);
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, { copies: [row], newest: row, workout });
+      continue;
+    }
+    group.copies.push(row);
+    if (row.id > group.newest.id) {
+      group.newest = row;
+      group.workout = workout;
+    }
+  }
+
+  // A combined cadence can match another workout's, so compare keys again.
+  const byKey = new Map<string, RegionPageWorkout>();
+  for (const { copies, newest, workout } of groups.values()) {
+    const listed = { ...workout, cadence: combinedCadence(newest, copies) };
+    const key = scheduleKey(listed);
     const existing = byKey.get(key);
-    if (!existing || Number(workout.id) > Number(existing.id)) {
-      byKey.set(key, workout);
+    if (!existing || Number(listed.id) > Number(existing.id)) {
+      byKey.set(key, listed);
     }
   }
   return [...byKey.values()].sort(
