@@ -360,11 +360,6 @@ export type UpdateRequestMeta = Partial<Record<PreservedMetaField, number>> &
 
 export type AttendanceMeta = Record<string, unknown>;
 
-export interface RoleEntry {
-  orgId: number;
-  roleName: "editor" | "admin";
-}
-
 export interface ApiKeyInfo {
   id: number;
   key: string;

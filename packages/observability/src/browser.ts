@@ -69,6 +69,13 @@ export function scrubUrls(event: CaptureResult | null): CaptureResult | null {
   return event;
 }
 
+/**
+ * PostHog's managed reverse proxy, a CNAME in the f3nation.com DNS zone.
+ * region-pages' enforced CSP must allow this same host (POSTHOG_HOST in
+ * apps/region-pages/next.config.ts), or browsers block its error reports.
+ */
+export const POSTHOG_BROWSER_HOST = "https://paduebce.f3nation.com";
+
 let enabled = false;
 
 /**
@@ -97,7 +104,13 @@ export function initErrorReporting(options: {
 
 function initPostHog(key: string, app: string, hostname?: string): void {
   posthog.init(key, {
-    api_host: "https://us.i.posthog.com",
+    api_host: POSTHOG_BROWSER_HOST,
+    // This host shares .f3nation.com with the login cookies. sendBeacon would
+    // send them to PostHog's proxy; fetch does not.
+    disable_beacon: true,
+    defaults: "2026-08-30",
+    // The preset otherwise sends a person event on every localhost page load.
+    internal_or_test_user_hostname: null,
     capture_exceptions: true,
     autocapture: false,
     capture_pageview: false,

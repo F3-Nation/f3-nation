@@ -1,18 +1,17 @@
 import type { NextConfig } from "next";
 
-// PostHog error reporting (src/instrumentation-client.ts): events go to the
-// ingest host (connect only), and posthog-js loads its exception-autocapture
-// script and remote config from the assets host (script and connect).
-const POSTHOG_INGEST = "https://us.i.posthog.com";
-const POSTHOG_ASSETS = "https://us-assets.i.posthog.com";
+// PostHog error reporting (src/instrumentation-client.ts): with a custom
+// api_host, posthog-js sends events to that host and also loads its
+// exception-autocapture script and remote config from it (script and connect).
+const POSTHOG_HOST = "https://paduebce.f3nation.com";
 
 // Next's inline RSC payload and the GA bootstrap need 'unsafe-inline' scripts
 // (no nonce pipeline); sources, framing, base and form targets stay locked down.
 // Dev adds 'unsafe-eval' for React refresh.
 const contentSecurityPolicy = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""} https://www.googletagmanager.com ${POSTHOG_ASSETS}`,
-  `connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com ${POSTHOG_INGEST} ${POSTHOG_ASSETS}`,
+  `script-src 'self' 'unsafe-inline'${process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : ""} https://www.googletagmanager.com ${POSTHOG_HOST}`,
+  `connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com ${POSTHOG_HOST}`,
   "img-src 'self' data: blob: https://storage.googleapis.com https://*.google-analytics.com https://*.googletagmanager.com",
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
