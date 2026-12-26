@@ -2,7 +2,7 @@ import { createLocalJWKSet, decodeJwt, jwtVerify } from "jose";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { eq, sql } from "@acme/db";
-import { orgs, users } from "@acme/db/schema/schema";
+import { orgs, providerSession, users } from "@acme/db/schema/schema";
 
 import {
   listActiveRegions,
@@ -691,6 +691,23 @@ describe("sign-in codes", () => {
       "198.51.100.99",
     );
     expect(refused.status).toBe(429);
+  });
+
+  it("records the address Cloud Run appended, not one the caller put in front", async () => {
+    const email = newEmail();
+    const forwarded = { "x-forwarded-for": "10.66.66.66, 203.0.113.77" };
+    await provider.sendCode(email);
+    const res = await provider.request("/sign-in/email-otp", {
+      json: { email, otp: provider.sentCodes.get(email) },
+      headers: forwarded,
+    });
+    expect(res.status).toBe(200);
+    const [session] = await provider.db
+      .select({ ipAddress: providerSession.ipAddress })
+      .from(providerSession)
+      .innerJoin(users, eq(users.id, providerSession.userId))
+      .where(eq(users.email, email));
+    expect(session?.ipAddress).toBe("203.0.113.77");
   });
 
   it("starts a new window once the old one has passed", async () => {
