@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.15.2](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.1...admin@2.15.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **admin:** keep unsaved position edits across background reloads ([#2057](https://github.com/F3-Nation/f3-nation/issues/2057)) ([1135d08](https://github.com/F3-Nation/f3-nation/commit/1135d08c5dddcf4e21f341c6c935a4b18e26e591))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.1
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+    * @acme/validators bumped to 0.7.4
+
 ## [2.15.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.0...admin@2.15.1) (2026-12-23)
 
 

@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.7.1](https://github.com/F3-Nation/f3-nation/compare/me@2.7.0...me@2.7.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **me:** build the breakdown card year label with textContent ([#2328](https://github.com/F3-Nation/f3-nation/issues/2328)) ([#2353](https://github.com/F3-Nation/f3-nation/issues/2353)) ([afbb95d](https://github.com/F3-Nation/f3-nation/commit/afbb95d4bb2820dd7536c077a51ca459f8445cdc))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.1
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+
 ## [2.7.0](https://github.com/F3-Nation/f3-nation/compare/me@2.6.2...me@2.7.0) (2026-12-23)
 
 

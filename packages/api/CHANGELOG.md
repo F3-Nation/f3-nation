@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.3.1](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.3.0...pkg-api@1.3.1) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.7
+    * @acme/db bumped to 0.16.2
+    * @acme/shared bumped to 0.11.1
+    * @acme/validators bumped to 0.7.4
+
 ## [1.3.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.2.0...pkg-api@1.3.0) (2026-12-23)
 
 

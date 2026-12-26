@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.7](https://github.com/F3-Nation/f3-nation/compare/pkg-ui@0.3.6...pkg-ui@0.3.7) (2026-12-26)
+
+
+### Bug Fixes
+
+* **ui:** keep the QR code and image dialog titles clear of the close button ([#2363](https://github.com/F3-Nation/f3-nation/issues/2363)) ([b9cda26](https://github.com/F3-Nation/f3-nation/commit/b9cda2683df368e40c3dec75be79669ac4d4e25c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.1
+
 ## [0.3.6](https://github.com/F3-Nation/f3-nation/compare/pkg-ui@0.3.5...pkg-ui@0.3.6) (2026-12-23)
 
 

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.7.4](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.3...pkg-validators@0.7.4) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.16.2
+    * @acme/shared bumped to 0.11.1
+
 ## [0.7.3](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.2...pkg-validators@0.7.3) (2026-12-23)
 
 

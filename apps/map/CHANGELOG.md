@@ -1,5 +1,26 @@
 # Changelog
 
+## [7.14.2](https://github.com/F3-Nation/f3-nation/compare/map@7.14.1...map@7.14.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **map,shared:** ignore a damaged saved map position ([#2324](https://github.com/F3-Nation/f3-nation/issues/2324)) ([1519b2c](https://github.com/F3-Nation/f3-nation/commit/1519b2cb3fa4f0b9cd08a637d9ace87ae7a4c0d3))
+* **map:** report failed place lookups to PostHog ([#2349](https://github.com/F3-Nation/f3-nation/issues/2349)) ([945f18c](https://github.com/F3-Nation/f3-nation/commit/945f18c3c04cfc42ee6c46657bada524c0ac527c))
+* **map:** skip the closeModal click restore once the document is gone ([#2330](https://github.com/F3-Nation/f3-nation/issues/2330)) ([dc456ce](https://github.com/F3-Nation/f3-nation/commit/dc456ce2a8f5fb63447ff001441f822c99e6d433))
+* **map:** stop waiting for place lookups after 10 seconds ([#2325](https://github.com/F3-Nation/f3-nation/issues/2325)) ([6110894](https://github.com/F3-Nation/f3-nation/commit/61108940f3a543a0d32bcf6cc72630e5423ae5a7))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.1
+    * @acme/auth bumped to 0.3.7
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+    * @acme/validators bumped to 0.7.4
+
 ## [7.14.1](https://github.com/F3-Nation/f3-nation/compare/map@7.14.0...map@7.14.1) (2026-12-23)
 
 

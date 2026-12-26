@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.10.4](https://github.com/F3-Nation/f3-nation/compare/auth@2.10.3...auth@2.10.4) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.1
+    * @acme/db bumped to 0.16.2
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+
 ## [2.10.3](https://github.com/F3-Nation/f3-nation/compare/auth@2.10.2...auth@2.10.3) (2026-12-23)
 
 

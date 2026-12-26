@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.16.2](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.16.1...pkg-db@0.16.2) (2026-12-26)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.1
+
 ## [0.16.1](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.16.0...pkg-db@0.16.1) (2026-12-23)
 
 
