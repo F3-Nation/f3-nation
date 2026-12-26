@@ -691,3 +691,23 @@ def test_an_ordinary_posthog_host_url_is_accepted(tmp_path: Path):
     assert result.returncode == 0, result.stdout + result.stderr
     updates = [c for c in calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]
     assert len(updates) == 2
+
+
+@pytest.mark.parametrize("workflow", ["_deploy-cloudrun.yml", "_deploy-cloudrun-job.yml"])
+def test_staging_deploy_waits_for_one_approval(workflow):
+    # Each job in an environment with required reviewers waits for its own
+    # approval, so only deploy-staging may run in the staging environment: it
+    # builds the image itself, and production promotes that image.
+    jobs = _workflow_jobs(REPO_ROOT / ".github/workflows" / workflow)
+
+    def environment(job: dict):
+        value = job.get("environment")
+        return value.get("name") if isinstance(value, dict) else value
+
+    staging_jobs = [name for name, job in jobs.items() if environment(job) == "${{ inputs.staging_environment }}"]
+    assert staging_jobs == ["deploy-staging"]
+
+    staging = _job(jobs, "deploy-staging")
+    assert any("docker push" in step.get("run", "") for step in staging["steps"])
+    needs = _job(jobs, "deploy-prod")["needs"]
+    assert "deploy-staging" in ([needs] if isinstance(needs, str) else needs)

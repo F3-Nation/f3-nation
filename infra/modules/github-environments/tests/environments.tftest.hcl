@@ -187,3 +187,42 @@ run "rejects_a_reviewer_team_without_a_team_id" {
 
   expect_failures = [var.environments]
 }
+
+run "lets_an_environment_allow_self_review" {
+  command = plan
+
+  variables {
+    teams = { deployers = 7 }
+    environments = {
+      prod    = { reviewers = [], reviewer_teams = ["deployers"], can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = { SA = "a" } }
+      staging = { reviewers = [], reviewer_teams = ["deployers"], prevent_self_review = false, can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = {} }
+    }
+  }
+
+  assert {
+    condition     = length(github_repository_environment.this["staging"].reviewers) == 1 && github_repository_environment.this["staging"].reviewers[0].teams == toset([7])
+    error_message = "Staging must still require approval from team 7."
+  }
+
+  assert {
+    condition     = !github_repository_environment.this["staging"].prevent_self_review
+    error_message = "An environment that sets prevent_self_review = false must let a reviewer approve their own deployment."
+  }
+
+  assert {
+    condition     = github_repository_environment.this["prod"].prevent_self_review
+    error_message = "An environment that leaves prevent_self_review unset must keep blocking self-review when it has reviewers."
+  }
+}
+
+run "rejects_blocking_self_review_without_reviewers" {
+  command = plan
+
+  variables {
+    environments = {
+      staging = { reviewers = [], prevent_self_review = true, can_admins_bypass = true, branches = ["main"], tags = [], variables = {} }
+    }
+  }
+
+  expect_failures = [var.environments]
+}

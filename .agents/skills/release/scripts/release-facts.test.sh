@@ -283,6 +283,13 @@ assert_eq "run from a subdirectory succeeds" "0" "$status"
 assert_eq "and finds the same migrations" "$root_migrations" "$(jq -c '.migrations' <<<"$out")"
 assert_eq "and the same tags without a waiting run" '["me@1.0.0"]' "$(jq -c '.tags_without_waiting_run' <<<"$out")"
 
+echo '[{"environment":{"name":"me-staging"}}]' >"$FAKE_DIR/pending-14.json"
+run_facts --pr 4 --no-fetch
+assert_eq "a run waiting only for its Staging approval isn't a Production approval target" \
+  '[11,13,16]' "$(jq -c '[.pending_deploys[].run_id]' <<<"$out")"
+assert_eq "and its tag has no waiting run" '["me@1.0.0"]' "$(jq -c '.tags_without_waiting_run' <<<"$out")"
+echo '[]' >"$FAKE_DIR/pending-14.json"
+
 echo '[]' >"$FAKE_DIR/homepage-runs.json"
 run_facts --pr 4 --no-fetch
 assert_eq "no Homepage run is reported as missing" "missing" "$(jq -r '.homepage_deploy' <<<"$out")"

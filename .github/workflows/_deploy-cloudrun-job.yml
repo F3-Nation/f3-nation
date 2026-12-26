@@ -101,7 +101,7 @@ on:
     outputs:
       staging_image:
         description: "Built image pinned to its digest in the staging project's Artifact Registry"
-        value: ${{ jobs.build.outputs.image }}@${{ jobs.build.outputs.digest }}
+        value: ${{ jobs.deploy-staging.outputs.image }}@${{ jobs.deploy-staging.outputs.digest }}
       release_sha:
         description: "Release commit the image was built from, after the main-ancestry check"
         value: ${{ jobs.ci-gate.outputs.sha }}
@@ -185,13 +185,29 @@ jobs:
           wait-interval: 15
           allowed-conclusions: success
 
-  build:
+  # Builds the image once and deploys it to staging. The build runs in this
+  # job rather than one of its own: the staging deploy account trusts only
+  # jobs in the staging environment, and each job in an environment with
+  # required reviewers waits for its own approval, so a separate build job
+  # would make every Staging deploy wait twice. Production promotes the image
+  # built here.
+  deploy-staging:
     needs: ci-gate
+    # Serialize deploys per target (project + region + job), not per
+    # release tag: two tags dispatched close together would otherwise both
+    # deploy this job at once and the slower, possibly older one would win.
+    # Unrelated jobs keep separate groups and still deploy in parallel.
+    # GitHub keeps at most one pending run per group (a newer one replaces it)
+    # -- see docs/RELEASE_PROCESS.md "Overlapping deploys".
+    concurrency:
+      group: cloudrun-job-deploy-${{ inputs.staging_project }}-${{ inputs.region }}-${{ inputs.staging_job_name || inputs.job_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    environment: ${{ inputs.staging_environment }}
     permissions:
       contents: read
       id-token: write
+    environment:
+      name: ${{ inputs.staging_environment }}
     outputs:
       image: ${{ steps.meta.outputs.image }}
       version: ${{ steps.meta.outputs.version }}
@@ -272,37 +288,10 @@ jobs:
 
           echo "digest=${DIGESTS[0]}" >> "$GITHUB_OUTPUT"
 
-  deploy-staging:
-    needs: build
-    # Serialize deploys per target (project + region + job), not per
-    # release tag: two tags dispatched close together would otherwise both
-    # deploy this job at once and the slower, possibly older one would win.
-    # Unrelated jobs keep separate groups and still deploy in parallel.
-    # GitHub keeps at most one pending run per group (a newer one replaces it)
-    # -- see docs/RELEASE_PROCESS.md "Overlapping deploys".
-    concurrency:
-      group: cloudrun-job-deploy-${{ inputs.staging_project }}-${{ inputs.region }}-${{ inputs.staging_job_name || inputs.job_name }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    environment:
-      name: ${{ inputs.staging_environment }}
-    steps:
-      - name: Authenticate to GCP (staging)
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
-          service_account: ${{ vars.WIF_SA }}
-
-      - name: Set up Cloud SDK
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-
       - name: Deploy Cloud Run Job (staging)
         env:
           JOB_NAME: ${{ inputs.staging_job_name || inputs.job_name }}
-          IMAGE: ${{ needs.build.outputs.image }}@${{ needs.build.outputs.digest }}
+          IMAGE: ${{ steps.meta.outputs.image }}@${{ steps.digest.outputs.digest }}
           REGION: ${{ inputs.region }}
           PROJECT_ID: ${{ inputs.staging_project }}
           FLAGS: ${{ inputs.staging_flags || inputs.flags }}
@@ -326,7 +315,7 @@ jobs:
             "${extra_flags[@]}"
 
   deploy-prod:
-    needs: [build, deploy-staging]
+    needs: deploy-staging
     if: inputs.deploy_prod
     # Same per-target serialization as deploy-staging.
     concurrency:
@@ -354,9 +343,9 @@ jobs:
           PROD_PROJECT: ${{ inputs.prod_project }}
           AR_REPO: ${{ inputs.ar_repo }}
           IMAGE_NAME: ${{ inputs.image_name }}
-          VERSION: ${{ needs.build.outputs.version }}
-          IMAGE: ${{ needs.build.outputs.image }}
-          DIGEST: ${{ needs.build.outputs.digest }}
+          VERSION: ${{ needs.deploy-staging.outputs.version }}
+          IMAGE: ${{ needs.deploy-staging.outputs.image }}
+          DIGEST: ${{ needs.deploy-staging.outputs.digest }}
         run: |
           STAGING_IMAGE="${IMAGE}@${DIGEST}"
           PROD_IMAGE="${REGION}-docker.pkg.dev/${PROD_PROJECT}/${AR_REPO}/${IMAGE_NAME}:${VERSION}"

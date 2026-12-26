@@ -93,8 +93,8 @@ difference between the config and live as a change.
 An app's release deploys its image by applying its stacks, so config and
 code reach each environment together:
 
-- The **staging** deploy job builds the image when a release tag is pushed,
-  then applies `apps/<app>/infra/staging`.
+- The **staging** deploy job, once a reviewer approves the staging
+  deployment, builds the image, then applies `apps/<app>/infra/staging`.
 - The **plan-prod** job, which needs no approval, plans
   `apps/<app>/infra/production` as `tofu-plan` and publishes its change list
   in the run summary, so the reviewer reads what the production deploy will

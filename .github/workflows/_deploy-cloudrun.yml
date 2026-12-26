@@ -218,18 +218,44 @@ jobs:
           wait-interval: 15
           allowed-conclusions: success
 
-  # ── Build container image (once) ──
-  build:
+  # ── Build the image once and deploy it to staging ──
+  # The build runs in this job rather than one of its own: the staging deploy
+  # account trusts only jobs in the staging environment, and each job in an
+  # environment with required reviewers waits for its own approval, so a
+  # separate build job would make every Staging deploy wait twice. Production
+  # promotes the image built here.
+  deploy-staging:
     needs: ci-gate
+    # Serialize deploys per target (project + region + service), not per
+    # release tag: two tags dispatched close together would otherwise both
+    # deploy this service at once and the slower, possibly older one would win.
+    # Unrelated services keep separate groups and still deploy in parallel.
+    # GitHub keeps at most one pending run per group (a newer one replaces it)
+    # -- see docs/RELEASE_PROCESS.md "Overlapping deploys".
+    concurrency:
+      group: cloudrun-deploy-${{ inputs.staging_project }}-${{ inputs.region }}-${{ inputs.service_name }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
-    environment: ${{ inputs.staging_environment }}
     permissions:
       contents: read
       id-token: write
+    environment:
+      name: ${{ inputs.staging_environment }}
+      url: ${{ inputs.staging_url }}
     outputs:
       image: ${{ steps.meta.outputs.image }}
       version: ${{ steps.meta.outputs.version }}
     steps:
+      - name: Require the apply account
+        if: inputs.infra_stack != ''
+        env:
+          SA: ${{ vars.TOFU_APPLY_SA }}
+        run: |
+          if [[ -z "${SA}" ]]; then
+            echo "::error::TOFU_APPLY_SA is not set for this environment"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.ci-gate.outputs.sha }}
@@ -313,46 +339,10 @@ jobs:
             "${BUILD_CONTEXT}"
           docker push "${IMAGE}"
 
-  # ── Deploy to staging ──
-  deploy-staging:
-    needs: [ci-gate, build]
-    # Serialize deploys per target (project + region + service), not per
-    # release tag: two tags dispatched close together would otherwise both
-    # deploy this service at once and the slower, possibly older one would win.
-    # Unrelated services keep separate groups and still deploy in parallel.
-    # GitHub keeps at most one pending run per group (a newer one replaces it)
-    # -- see docs/RELEASE_PROCESS.md "Overlapping deploys".
-    concurrency:
-      group: cloudrun-deploy-${{ inputs.staging_project }}-${{ inputs.region }}-${{ inputs.service_name }}
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-    environment:
-      name: ${{ inputs.staging_environment }}
-      url: ${{ inputs.staging_url }}
-    steps:
-      - name: Require the apply account
-        if: inputs.infra_stack != ''
-        env:
-          SA: ${{ vars.TOFU_APPLY_SA }}
-        run: |
-          if [[ -z "${SA}" ]]; then
-            echo "::error::TOFU_APPLY_SA is not set for this environment"
-            exit 1
-          fi
-
-      # The stack is applied with the release's tag, which deploys the image
-      # the build job pushed and its settings in one revision. The release
-      # tag is recorded in the stack's state, where the drift run reads it.
-      - name: Check out the release (infra)
-        if: inputs.infra_stack != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.ci-gate.outputs.sha }}
-          persist-credentials: false
-
+      # For an app deployed by its stacks, the stack is applied with the
+      # release's tag, which deploys the image pushed above and its settings
+      # in one revision. The release tag is recorded in the stack's state,
+      # where the drift run reads it.
       # The scripts come from the workflow's own commit, not the release's, so
       # a release tagged before a script change can still be redeployed.
       - name: Check out the deploy scripts
@@ -387,11 +377,6 @@ jobs:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.TOFU_APPLY_SA }}
 
-      # The stack's untracked-resource checks list APIs and log-based metrics through gcloud.
-      - name: Set up Cloud SDK (infra)
-        if: inputs.infra_stack != ''
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-
       - name: Apply the staging stack
         if: inputs.infra_stack != ''
         env:
@@ -410,17 +395,13 @@ jobs:
         uses: google-github-actions/deploy-cloudrun@2028e2d7d30a78c6910e0632e48dd561b064884d # v3.0.1
         with:
           service: ${{ inputs.service_name }}
-          image: ${{ needs.build.outputs.image }}
+          image: ${{ steps.meta.outputs.image }}
           region: ${{ inputs.region }}
           project_id: ${{ inputs.staging_project }}
           # deploy-cloudrun v3 defaults wait to false; keep waiting for the revision to be healthy
           wait: "true"
           flags: ${{ inputs.staging_flags || inputs.flags }}
           # Env vars are set via Cloud Run secrets / env config (see apps/<app>/scripts/cloud-run-env.sh)
-
-      - name: Set up Cloud SDK (staging revalidation)
-        if: inputs.revalidate_after_deploy && inputs.infra_stack == ''
-        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
 
       - name: Warm static cache (staging)
         if: inputs.revalidate_after_deploy
@@ -523,7 +504,7 @@ jobs:
 
   # ── Deploy to production (requires approval) ──
   deploy-prod:
-    needs: [ci-gate, build, deploy-staging, plan-prod]
+    needs: [ci-gate, deploy-staging, plan-prod]
     # plan-prod is skipped for an app without stacks, and a skipped need
     # skips this job unless its condition says otherwise. An app with stacks
     # deploys only after plan-prod published its list.
@@ -606,7 +587,7 @@ jobs:
           PROD_PROJECT: ${{ inputs.prod_project }}
           AR_REPO: ${{ inputs.ar_repo }}
           IMAGE_NAME: ${{ inputs.image_name }}
-          STAGING_IMAGE: ${{ needs.build.outputs.image }}
+          STAGING_IMAGE: ${{ needs.deploy-staging.outputs.image }}
         run: |
           PROD_IMAGE="${REGION}-docker.pkg.dev/${PROD_PROJECT}/${AR_REPO}/${IMAGE_NAME}:${STAGING_IMAGE##*:}"
           gcloud auth configure-docker ${REGION}-docker.pkg.dev --quiet

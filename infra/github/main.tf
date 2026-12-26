@@ -17,21 +17,28 @@ locals {
   # the repository to approve a deploy; its members are managed in GitHub.
   teams = {
     "deployment-reviewers-api" = 21308851
+    "deployment-reviewers-me"  = 21312010
   }
 
+  # Each app's staging and production environments require the same reviewer
+  # team. Staging lets a reviewer approve a deployment they started, so the
+  # Release lead can approve a Staging re-deploy alone; production doesn't.
   environments = {
     "me-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["me@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-me"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["me@*"]
       variables = {
         WIF_SA        = "github-actions-deploy@f3-me-app-staging.iam.gserviceaccount.com"
         TOFU_APPLY_SA = "tofu-me-staging@f3-github.iam.gserviceaccount.com"
       }
     }
     "me-production" = {
-      reviewers         = ["BigGillyStyle", "evanpetzoldt", "michaeldpotter", "taterhead247"]
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-me"]
       can_admins_bypass = false
       branches          = ["main"]
       tags              = ["me@*"]
@@ -41,10 +48,12 @@ locals {
       }
     }
     "api-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["api@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-api"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["api@*"]
       variables = {
         WIF_SA        = "github-actions-deploy@f3-api-app-staging.iam.gserviceaccount.com"
         TOFU_APPLY_SA = "tofu-api-staging@f3-github.iam.gserviceaccount.com"

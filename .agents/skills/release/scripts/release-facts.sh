@@ -206,7 +206,10 @@ if [ "$(jq 'length' <<<"$tags_json")" -gt 0 ]; then
     || die "can't read the deploy run lists"
   while IFS=$'\t' read -r run_id workflow tag; do
     [ -n "$run_id" ] || continue
-    environments="$(gh api "repos/$repo/actions/runs/$run_id/pending_deployments" | jq '[.[].environment.name]')" \
+    # A staging environment waiting is the run's Staging approval, which the
+    # Staging plan handles; only a Production approval makes it pending here.
+    environments="$(gh api "repos/$repo/actions/runs/$run_id/pending_deployments" \
+      | jq '[.[].environment.name | select(test("-(staging|nonprod)$") | not)]')" \
       || die "can't read the pending deployments of run $run_id"
     [ "$(jq 'length' <<<"$environments")" -gt 0 ] || continue
     pending_json="$(jq --argjson id "$run_id" --arg workflow "$workflow" --arg tag "$tag" \
@@ -232,9 +235,9 @@ deployable_json="$(git ls-tree --full-name --name-only "$release_sha" .github/wo
   | jq -R -s 'split("\n") | map(select(length > 0))')" \
   || die "can't list the deploy workflows at $release_sha"
 
-# Release tags whose deploy has no deployment waiting for approval: already
-# approved, failed, cancelled, still deploying to Staging, or started again
-# from main. The Homepage deploys without approval and Analytics is left out
+# Release tags whose deploy has no Production deployment waiting for approval:
+# already approved, failed, cancelled, still waiting for or deploying to
+# Staging, or started again from main. The Homepage deploys without approval and Analytics is left out
 # of the plans.
 missing_runs_json="$(jq -c --argjson pending "$pending_json" --argjson deployable "$deployable_json" \
   '[.[] | select(sub("@[^@]*$"; "") | IN($deployable[]))

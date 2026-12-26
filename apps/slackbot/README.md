@@ -227,9 +227,9 @@ acting user. See `docs/API_REFERENCE.md`.
 
 1. Push `slackbot@X.Y.Z` tag
 2. Workflow waits for CI checks on that commit (`build`, `lint`, `typecheck`, `format-check`, `test-coverage`)
-3. Builds and pushes staging images
-4. Deploys staging main service and staging scripts job
-5. Waits for production environment approval
+3. Waits for a `deployment-reviewers-slackbot` approval of `slackbot-staging` for the main service and the scripts job (one approval covers both when they wait at the same time)
+4. Builds and pushes each staging image and deploys the staging main service and staging scripts job
+5. Waits for a `deployment-reviewers-slackbot` approval of `slackbot-production`
 6. Promotes images and deploys production service and production job
 
 ### SMTP configuration and rollout prerequisite

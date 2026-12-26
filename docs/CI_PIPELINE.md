@@ -50,8 +50,9 @@ release-please.yml ····· accumulates merges into per-app release PRs
 tag push (e.g. map@1.2.3) → deploy-<app>.yml → _deploy-cloudrun.yml
        ├─ ci-gate ······· tag must be on main, then waits for the required
        │                  CI checks matched by check-regexp on its SHA
-       ├─ build ········· container image built once, pushed to Artifact Registry
-       ├─ deploy-staging  Cloud Run (staging project) [+ cache revalidate]
+       ├─ deploy-staging  after the staging approval: builds the image once,
+       │                  pushes it, deploys Cloud Run (staging project)
+       │                  [+ cache revalidate]
        ├─ plan-prod ····· apps with stacks only: publishes the prod plan's
        │                  change list before the prod approval
        └─ deploy-prod ··· needs staging success; Cloud Run (prod project)
@@ -230,22 +231,25 @@ that app's thin `deploy-<app>.yml` caller into the shared
    on the required checks keep their own copies; see
    [workflow conventions](../.github/AGENTS.md#workflow-conventions) for
    keeping them in step.
-2. **`build`** — the deploy image is built once and pushed to Artifact
-   Registry.
-3. **`deploy-staging`** — Cloud Run in the staging project; optional
-   post-deploy cache revalidation.
-4. **`plan-prod`** — only for an app deployed by its OpenTofu stacks: plans
+2. **`deploy-staging`** — waits for a reviewer of the app's staging
+   environment, then builds the deploy image once, pushes it to Artifact
+   Registry and deploys it to Cloud Run in the staging project; optional
+   post-deploy cache revalidation. The build is part of this job because the
+   staging deploy account trusts only jobs in that environment, and each job
+   in an environment with reviewers waits for its own approval.
+3. **`plan-prod`** — only for an app deployed by its OpenTofu stacks: plans
    the production stack with no approval and publishes its change list in the
    run summary
    ([`infra/README.md` § App stacks and releases](../infra/README.md#app-stacks-and-releases)).
-5. **`deploy-prod`** — requires staging success (and `plan-prod`'s, for an app
+4. **`deploy-prod`** — requires staging success (and `plan-prod`'s, for an app
    with stacks), then Cloud Run in the prod project.
 
 Deploy gates match emitted check-run names across workflows on the tagged
 commit. Keep those names distinct from the CI checks matched by `check-regexp`,
 so a skipped deploy check cannot replace a successful CI result and block the
 gate. Reusable-workflow jobs include the caller in their check names, such as
-`deploy / build`, so their `build` job IDs do not collide with CI's `build`.
+`deploy / deploy-staging`, so a reusable job ID never collides with a CI check
+of the same name.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes to
 GitHub Pages through `ci-check` → `build-homepage` → `deploy`. Its top-level
@@ -274,8 +278,8 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
   deploy workflow passes `app:`.
 - `docker-build` is **not** in the `main` ruleset's
   required checks — an image-only breakage can merge. `docker-cache-refresh`
-  reports it on the push to `main`, and the deploy `build` job fails on it at
-  release time (staging-refresh has no deploy build; only the manually run
+  reports it on the push to `main`, and the deploy's `deploy-staging` job
+  fails on it at release time, after the staging approval (staging-refresh has no deploy build; only the manually run
   `rebuild-staging-refresh.yml` workflow builds it).
 - The `slackbot-scripts` entry builds
   [`apps/slackbot/scripts/Dockerfile`](../apps/slackbot/scripts/Dockerfile)
