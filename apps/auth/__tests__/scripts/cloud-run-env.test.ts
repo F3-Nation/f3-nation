@@ -40,6 +40,7 @@ function runScript(
   fileChannel: string | undefined,
   parentEnv: Record<string, string> = {},
   omit: string[] = [],
+  extra: string[] = [],
 ) {
   const root = mkdtempSync(join(tmpdir(), "auth-cloud-run-env-"));
   try {
@@ -65,7 +66,7 @@ function runScript(
       "DATABASE_PASSWORD='must-not-be-pushed'",
     ]
       .filter((line) => !omit.some((name) => line.startsWith(`${name}=`)))
-      .concat("");
+      .concat(extra, "");
     writeFileSync(join(app, config.envFileName(target)), envLines.join("\n"));
 
     writeFileSync(
@@ -179,15 +180,31 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
     expect(result.calls).toEqual([]);
   });
 
-  it.each(["BETTER_AUTH_URL", "F3_API_AUDIENCE", "EMAIL_FROM"])(
-    "exits non-zero without calling gcloud when %s is missing",
-    (name) => {
-      const result = runScript(config, "staging", "staging", {}, [name]);
-      expect(result.status).toBe(1);
-      expect(result.stderr).toContain(`${name} is not set`);
-      expect(result.calls).toEqual([]);
-    },
-  );
+  it.each([
+    "BETTER_AUTH_URL",
+    "BETTER_AUTH_SECRET",
+    "F3_API_AUDIENCE",
+    "EMAIL_FROM",
+  ])("exits non-zero without calling gcloud when %s is missing", (name) => {
+    const result = runScript(config, "staging", "staging", {}, [name]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`${name} is not set`);
+    expect(result.calls).toEqual([]);
+  });
+
+  it("exits non-zero without calling gcloud when BETTER_AUTH_SECRET is short", () => {
+    const result = runScript(
+      config,
+      "staging",
+      "staging",
+      {},
+      ["BETTER_AUTH_SECRET"],
+      ["BETTER_AUTH_SECRET='only-31-characters-long-secret!'"],
+    );
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("at least 32 characters");
+    expect(result.calls).toEqual([]);
+  });
 
   it("pushes only its own secret and removes variables it no longer reads", () => {
     const result = runScript(config, "staging", "staging");

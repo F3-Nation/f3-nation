@@ -133,6 +133,17 @@ if [[ "${F3_CHANNEL:-}" != "$ENV_NAME" ]]; then
   exit 1
 fi
 
+# The provider refuses to start without it (src/env.ts asks for 32+
+# characters), so a missing or short value fails here instead of at deploy.
+if [[ -z "${BETTER_AUTH_SECRET:-}" ]]; then
+  echo "Error: BETTER_AUTH_SECRET is not set in $ENV_FILE." >&2
+  exit 1
+fi
+if (( ${#BETTER_AUTH_SECRET} < 32 )); then
+  echo "Error: BETTER_AUTH_SECRET in $ENV_FILE must be at least 32 characters." >&2
+  exit 1
+fi
+
 echo "Environment:  $ENV_NAME"
 echo "GCP Project:  $PROJECT"
 echo "Service:      $SERVICE_NAME"
