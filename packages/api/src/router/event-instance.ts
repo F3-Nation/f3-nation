@@ -30,7 +30,7 @@ import {
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
 import { paginationFields, resolvePagination } from "../lib/pagination";
-import { guardVenueWrite } from "../lib/venue-guard";
+import { guardVenueWrite, isUpcoming } from "../lib/venue-guard";
 import {
   canRestoreWorkout,
   checkWorkoutDate,
@@ -1046,18 +1046,20 @@ export const eventInstanceRouter = {
             message: "Keep canceled requires inactive status.",
           });
         const restoring = existingIsActive === false && input.isActive === true;
-        // A kept venue counts too: a move ignores past and canceled workouts,
-        // so restoring or re-dating one can race it.
-        await guardVenueWrite(tx, {
-          locationId:
-            input.locationId !== undefined
-              ? input.locationId
-              : moved || restoring
-                ? placement?.locationId
-                : undefined,
-          hostOrgId: input.orgId,
-          row: input.id ? { table: instance, id: input.id } : undefined,
-        });
+        const locationId =
+          input.locationId === undefined
+            ? placement?.locationId
+            : input.locationId;
+        const keepsVenue = locationId === placement?.locationId;
+        // A move ignores past and canceled workouts, so one that becomes
+        // upcoming needs the guard even at the venue it already has.
+        const becomesUpcoming =
+          isActive &&
+          isUpcoming(input.startDate) &&
+          (restoring || input.startDate !== placement?.startDate);
+        if (!keepsVenue || becomesUpcoming) {
+          await guardVenueWrite(tx, { locationId, hostOrgId: input.orgId });
+        }
         if ((moved || restoring) && seriesIds.length) {
           await lockSchedules(tx, seriesIds);
         }
@@ -1070,6 +1072,7 @@ export const eventInstanceRouter = {
               startDate: instance.startDate,
               slot: instance.seriesSlotDate,
               active: instance.isActive,
+              locationId: instance.locationId,
             })
             .from(instance)
             .where(eq(instance.id, input.id))
@@ -1079,6 +1082,10 @@ export const eventInstanceRouter = {
             current.orgId !== placement?.orgId ||
             current.seriesId !== existingSeriesId ||
             current.startDate !== placement.startDate ||
+            // An edit that leaves the venue out follows a move instead.
+            (keepsVenue &&
+              (input.locationId !== undefined || becomesUpcoming) &&
+              current.locationId !== locationId) ||
             (input.isActive === true && current.active !== existingIsActive)
           ) {
             throw new ORPCError("CONFLICT", {

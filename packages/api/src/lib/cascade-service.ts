@@ -31,6 +31,7 @@ import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import type { Context } from "../shared";
 import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
+import { guardSeriesVenues } from "./venue-guard";
 
 export type { SeriesSchedule } from "@acme/shared/app/series-schedule";
 export { seriesScheduleDates };
@@ -689,6 +690,10 @@ export async function syncExistingSeries(
       fields,
       previous: before,
     });
+  }
+  const oldEnd = before.endDate;
+  if (after.isActive && oldEnd && (!after.endDate || after.endDate > oldEnd)) {
+    await guardSeriesVenues(db, after.id, oldEnd);
   }
 }
 

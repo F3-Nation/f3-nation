@@ -1289,10 +1289,14 @@ const handleRequest = async <T extends HandleableRequestInput>({
           }
         }
         let notificationRegionId: number | null = null;
-        let eventSnapshot: { aoId: number } | undefined;
+        let eventSnapshot:
+          { aoId: number; locationId: number | null } | undefined;
         if (input.originalEventId) {
           const [snapshot] = await tx
-            .select({ aoId: schema.events.orgId })
+            .select({
+              aoId: schema.events.orgId,
+              locationId: schema.events.locationId,
+            })
             .from(schema.events)
             .where(eq(schema.events.id, input.originalEventId));
           if (!snapshot) {
@@ -1322,26 +1326,29 @@ const handleRequest = async <T extends HandleableRequestInput>({
           : [];
 
         // Before the event lock below, matching the order an AO move uses.
-        await guardVenueWrite(tx, {
-          locationId:
-            input.requestType === "create_event"
-              ? input.originalLocationId
-              : input.newLocationId,
-          row: input.originalEventId
-            ? { table: schema.events, id: input.originalEventId }
-            : undefined,
-        });
+        const locationId =
+          input.requestType === "create_event"
+            ? input.originalLocationId
+            : input.newLocationId;
+        const keepsVenue = locationId === eventSnapshot?.locationId;
+        if (!keepsVenue) await guardVenueWrite(tx, { locationId });
 
         if (input.originalEventId && eventSnapshot) {
           const [event] = await tx
-            .select({ aoId: schema.events.orgId })
+            .select({
+              aoId: schema.events.orgId,
+              locationId: schema.events.locationId,
+            })
             .from(schema.events)
             .where(eq(schema.events.id, input.originalEventId))
             .for("update");
-          if (event?.aoId !== eventSnapshot.aoId) {
+          if (
+            event?.aoId !== eventSnapshot.aoId ||
+            (keepsVenue && event.locationId !== locationId)
+          ) {
             throw new ORPCError("CONFLICT", {
               message:
-                "The event's AO changed while this request was being applied.",
+                "The event's AO or location changed while this request was being applied.",
             });
           }
         }

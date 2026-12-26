@@ -1,8 +1,22 @@
 import { ORPCError } from "@orpc/server";
 
-import { eq, schema } from "@acme/db";
+import { and, eq, gt, gte, inArray, isNotNull, schema } from "@acme/db";
 
 import type { Context } from "../shared";
+
+const assertActive = (venues: { isActive: boolean }[]) => {
+  if (venues.every(({ isActive }) => isActive)) return;
+  throw new ORPCError("CONFLICT", {
+    message: "This location is no longer active. Choose another location.",
+    // Lets clients tell this from other conflicts.
+    data: { reason: "location_inactive" },
+  });
+};
+
+const today = () => new Date().toISOString().slice(0, 10);
+
+/** Today or later, so the workout shows on the public calendar. */
+export const isUpcoming = (startDate: string) => startDate >= today();
 
 /**
  * Refuses to put a workout or series on a venue that is switched off. Call it
@@ -14,7 +28,8 @@ import type { Context } from "../shared";
  * FOR SHARE, because a KEY SHARE lock does not conflict with the move's NO KEY
  * UPDATE. Writers at the same venue don't block each other.
  *
- * A row that already sits on a venue switched off earlier can still be edited.
+ * A move already counts a row that stays at its venue. Skip the guard for one
+ * and check, once it is locked, that it is still there.
  *
  * @throws ORPCError CONFLICT when the venue is switched off.
  */
@@ -23,7 +38,6 @@ export async function guardVenueWrite(
   {
     locationId,
     hostOrgId,
-    row,
   }: {
     locationId: number | null | undefined;
     /**
@@ -32,11 +46,6 @@ export async function guardVenueWrite(
      * order and avoids a deadlock.
      */
     hostOrgId?: number;
-    /** The row being updated; omit it for a new one. */
-    row?: {
-      table: typeof schema.events | typeof schema.eventInstances;
-      id: number;
-    };
   },
 ): Promise<void> {
   if (locationId == null) return;
@@ -48,25 +57,53 @@ export async function guardVenueWrite(
       .for("key share");
   }
 
-  const selectVenue = () =>
-    db
-      .select({ isActive: schema.locations.isActive })
-      .from(schema.locations)
-      .where(eq(schema.locations.id, locationId));
-  const [before] = await selectVenue();
-  const [locked] = await selectVenue().for("share");
+  const venues = await db
+    .select({ isActive: schema.locations.isActive })
+    .from(schema.locations)
+    .where(eq(schema.locations.id, locationId))
+    .for("share");
   // A missing venue is reported by the caller's own check or the foreign key.
-  if (!locked || locked.isActive) return;
+  assertActive(venues);
+}
 
-  if (row && !before?.isActive) {
-    // Read after the lock: a move that just committed may have re-pointed it.
-    const [current] = await db
-      .select({ locationId: row.table.locationId })
-      .from(row.table)
-      .where(eq(row.table.id, row.id));
-    if (current?.locationId === locationId) return;
+/**
+ * The same guard for a series edit that restores or adds dates, which can each
+ * have their own venue. Call it after the edit's last write. It never waits for
+ * a venue: a move holding one may be waiting for the workouts locked here.
+ *
+ * @param after Checks only upcoming workouts later than this date.
+ * @throws ORPCError CONFLICT when a venue is switched off, BAD_REQUEST when one
+ *   is being changed right now.
+ */
+export async function guardSeriesVenues(
+  db: Pick<Context["db"], "select" | "selectDistinct">,
+  seriesId: number,
+  after?: string,
+): Promise<void> {
+  const instance = schema.eventInstances;
+  const used = await db
+    .selectDistinct({ id: instance.locationId })
+    .from(instance)
+    .where(
+      and(
+        eq(instance.seriesId, seriesId),
+        eq(instance.isActive, true),
+        gte(instance.startDate, today()),
+        after ? gt(instance.startDate, after) : undefined,
+        isNotNull(instance.locationId),
+      ),
+    );
+  const ids = used.flatMap(({ id }) => id ?? []);
+  if (!ids.length) return;
+  const venues = await db
+    .select({ isActive: schema.locations.isActive })
+    .from(schema.locations)
+    .where(inArray(schema.locations.id, ids))
+    .for("share", { skipLocked: true });
+  assertActive(venues);
+  if (venues.length !== ids.length) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: "A workout location is being updated. Retry the series edit.",
+    });
   }
-  throw new ORPCError("CONFLICT", {
-    message: "This location is no longer active. Choose another location.",
-  });
 }

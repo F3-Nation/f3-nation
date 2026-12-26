@@ -204,8 +204,10 @@ const isLocationReferenced = async (
   locationId: number,
   movingAoId: number,
 ) => {
-  // This scan only sees committed rows. The caller holds the venue's lock, and
-  // guardVenueWrite makes every writer wait for it, so no row can be pending.
+  // This scan only sees committed rows. The caller holds the venue's lock, so a
+  // write that makes a workout upcoming here waits or is refused (venue-guard).
+  // Without that, the workout could end up at an inactive venue, and the public
+  // calendar would hide it until the venue is reactivated.
   const [event] = await ctx.db
     .select({ id: schema.events.id })
     .from(schema.events)

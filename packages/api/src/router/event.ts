@@ -35,7 +35,7 @@ import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { getEditableOrgIdsForUser } from "../get-editable-org-ids";
 import { paginationFields, resolvePagination } from "../lib/pagination";
-import { guardVenueWrite } from "../lib/venue-guard";
+import { guardSeriesVenues, guardVenueWrite } from "../lib/venue-guard";
 import { notifyMapDataChange } from "../lib/webhook-events";
 import { logError } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
@@ -989,6 +989,14 @@ export const eventRouter = {
           message: "AO ID is required",
         });
       }
+      // Checked again on the locked rows below. Without this, a caller with no
+      // access could learn that a location is switched off, and lock it.
+      await requireEditorOnRescope({
+        ctx,
+        currentOrgId: existingEvent?.orgId,
+        targetOrgId: input.aoId,
+        entity: "Event",
+      });
       const {
         eventTypeIds,
         eventTagIds,
@@ -1043,10 +1051,14 @@ export const eventRouter = {
           .where(inArray(schema.orgs.id, lockedAoIds))
           .orderBy(asc(schema.orgs.id))
           .for("no key update");
-        await guardVenueWrite(transactionDb, {
-          locationId: input.locationId,
-          row: input.id ? { table: schema.events, id: input.id } : undefined,
-        });
+        // A move counts every series at a venue, so one that stays needs no
+        // guard, only the check below that it is still there.
+        const keepsVenue = input.locationId === existingEvent?.locationId;
+        if (!keepsVenue) {
+          await guardVenueWrite(transactionDb, {
+            locationId: input.locationId,
+          });
+        }
         const [transactionExistingEvent] = input.id
           ? await transactionDb
               .select()
@@ -1056,7 +1068,9 @@ export const eventRouter = {
           : [];
         if (
           transactionExistingEvent &&
-          transactionExistingEvent.orgId !== existingEvent?.orgId
+          (transactionExistingEvent.orgId !== existingEvent?.orgId ||
+            (keepsVenue &&
+              transactionExistingEvent.locationId !== input.locationId))
         ) {
           throw new ORPCError("CONFLICT", {
             message: "Event was modified concurrently; reload and retry",
@@ -1369,6 +1383,10 @@ export const eventRouter = {
                 undefined,
                 { fields: changedFields, previous: transactionExistingEvent },
               );
+            }
+            // Last, because the edit above can move the restored workouts.
+            if (result.isActive) {
+              await guardSeriesVenues(transactionDb, result.id);
             }
           } else if (!transactionExistingEvent) {
             // New series: create event instances from series start date
