@@ -1,5 +1,5 @@
 import { lockHomeRegion } from "../../lib/lock-home-region";
-import { getPgError } from "../../lib/user";
+import { getPgError, storedTimestampText } from "../../lib/user";
 import { logError } from "../../logger";
 import {
   rejectStravaMetadata,
@@ -160,8 +160,8 @@ async function fetchFullProfile(db: AppDb, userId: number) {
       emergencyPhone: schema.users.emergencyPhone,
       emergencyNotes: schema.users.emergencyNotes,
       status: schema.users.status,
-      created: schema.users.created,
-      updated: schema.users.updated,
+      created: storedTimestampText(schema.users.created),
+      updated: storedTimestampText(schema.users.updated),
     })
     .from(schema.users)
     .where(eq(schema.users.id, userId));

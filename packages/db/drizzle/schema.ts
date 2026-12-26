@@ -509,16 +509,20 @@ export const users = pgTable(
     homeRegionId: integer("home_region_id"),
     avatarUrl: varchar("avatar_url"),
     meta: jsonb().$type<UserMeta>(),
-    created: timestamp({ mode: "string" })
+    // Date mode: Better Auth writes Date objects here.
+    created: timestamp({ mode: "date" })
       .default(sql`timezone('utc'::text, now())`)
       .notNull(),
-    updated: timestamp({ mode: "string" })
+    updated: timestamp({ mode: "date" })
       .default(sql`timezone('utc'::text, now())`)
       .notNull(),
     emergencyContact: varchar("emergency_contact"),
     emergencyPhone: varchar("emergency_phone"),
     emergencyNotes: varchar("emergency_notes"),
     emailVerified: timestamp("email_verified", { mode: "string" }),
+    // Better Auth's `emailVerified` (ADR 0009). Not backfilled: set when
+    // someone first signs in with an emailed code.
+    isEmailVerified: boolean("is_email_verified").default(false).notNull(),
     status: userStatus().default("active").notNull(),
   },
   (table) => [
@@ -1400,119 +1404,52 @@ export const emailMfaCodes = authProviderSchema.table("email_mfa_codes", {
 });
 
 // ---------------------------------------------------------------------------
-// Better Auth tables. The existing oauth_* tables keep serving the
-// hand-rolled OAuth server unchanged — these are additive, not a
-// replacement, and AUTH_USE_BETTER_AUTH stays the gate for any live traffic
-// reaching them.
+// The OpenID Connect provider's tables (ADR 0009). Columns, types, defaults,
+// foreign keys and indexes are what `npx auth@<installed better-auth version>
+// generate` emits for apps/auth's config (drizzle, `generateId: "serial"`,
+// plugins emailOTP, jwt and oauthProvider, `rateLimit.storage: "database"`),
+// with `users` as Better Auth's user table, so every `user_id` is an integer
+// foreign key to `users.id`.
 //
-// Field shapes were not hand-derived from docs — they're the literal output
-// of `getAuthTables()` (from @better-auth/core/db) run against this app's
-// actual plugin stack (emailOTP + jwt + oauthProvider + bearer), so this
-// schema matches exactly what the adapter in
-// apps/auth/src/lib/better-auth.ts will read and write, not a guess at it.
-//
-// Timestamps here use `mode: "date"`, unlike the rest of this file: Better
-// Auth writes Date objects, which postgres-js rejects in "string" mode. Keep
-// it that way if pasting `drizzle-kit pull` output, which emits "string".
-// apps/auth/__tests__/lib/better-auth-drizzle-schema.test.ts enforces this.
-//
-// `betterAuthUser.id` deliberately holds the existing `users.id`, cast to
-// text, rather than a separately-generated id. See the
-// `databaseHooks.user.create.before` bridge in apps/auth/src/lib/
-// better-auth.ts — that's what keeps `sub` on a Better Auth-issued access
-// token equal to the same numeric user id every existing verifier
-// (packages/sso-old's isAccessTokenPayload, apps/auth's own /userinfo, etc.)
-// already expects, instead of minting a second, unrelated identity space
-// that nothing downstream knows how to resolve.
+// Table and index names carry a `provider_` prefix instead of Better Auth's
+// defaults (`session`, `oauth_client`, ...): prod's `auth` schema still holds
+// legacy tables named `auth.session`, `auth.oauth_client`,
+// `auth.oauth_access_token` and `auth.oauth_refresh_token` from an auth setup
+// that predates this repo (see tooling/scripts/src/obfuscate-db.ts). Better
+// Auth never sees the SQL names: the drizzle adapter finds each table by its
+// key in `betterAuthSchema` (packages/db/src/index.ts), which is the default
+// model name, so the provider's config needs no `modelName` options.
 // ---------------------------------------------------------------------------
 
-export const betterAuthUser = authProviderSchema.table(
-  "better_auth_user",
+export const providerSession = authProviderSchema.table(
+  "provider_session",
   {
-    id: text().primaryKey().notNull(), // == users.id as a string, see block comment above
-    name: text().notNull(),
-    email: text().notNull(),
-    emailVerified: boolean("email_verified").default(false).notNull(),
-    image: text(),
-    createdAt: timestamp("created_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
-      .notNull(),
-    updatedAt: timestamp("updated_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
-      .notNull(),
-    // Mirrors `id` (text) as an integer purely so Postgres can enforce a real
-    // FK to users.id below — Better Auth itself needs `id` to stay text (see
-    // block comment above), so this column exists mainly for referential
-    // integrity; nothing in application code reads or writes it directly
-    // (the email-sync trigger does query it — see the unique-constraint
-    // comment below). Without the FK, deleting/merging a `users` row (e.g.
-    // an account-merge admin action) leaves a dangling `better_auth_user`
-    // row that can sign tokens for a user id that no longer exists, or that
-    // gets reassigned to someone else.
-    f3UserId: integer("f3_user_id").generatedAlwaysAs(sql`(id)::integer`),
-  },
-  (table) => [
-    unique("better_auth_user_email_key").on(table.email),
-    // Unique, not just indexed: this is a 1:1 shadow row per real user, and
-    // a plain index wouldn't stop two different `id` text values that cast
-    // to the same integer (e.g. "1" and "01") from both pointing at the
-    // same `users.id`. The unique constraint also backs the email-sync
-    // trigger's `WHERE f3_user_id = NEW.id` lookup (see the email-sync
-    // migration's trigger function), so it stays an index scan as this
-    // table grows.
-    unique("better_auth_user_f3_user_id_key").on(table.f3UserId),
-    // The application only ever writes `id` via one code path today, but
-    // that's an app-level guarantee, not a database-level one — nothing
-    // stops a manual UPDATE/INSERT (e.g. an admin doing incident surgery)
-    // from writing a value the cast below can't handle safely. Requiring
-    // `id` to already look like a canonical positive integer (no leading
-    // zeros, no sign, no whitespace) closes that gap before it ever reaches
-    // the `f3_user_id` cast or the unique/FK constraints above.
-    check(
-      "better_auth_user_id_is_canonical_integer",
-      sql`${table.id} ~ '^[1-9][0-9]*$'`,
-    ),
-    foreignKey({
-      columns: [table.f3UserId],
-      foreignColumns: [users.id],
-      name: "better_auth_user_f3_user_id_fkey",
-    }).onDelete("cascade"),
-  ],
-);
-
-export const betterAuthSession = authProviderSchema.table(
-  "better_auth_session",
-  {
-    id: text().primaryKey().notNull(),
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
     expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
-    token: text().notNull(),
-    createdAt: timestamp("created_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
-      .notNull(),
+    token: text().notNull().unique(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
+      .$onUpdate(() => new Date())
       .notNull(),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
-    userId: text("user_id")
+    userId: integer("user_id")
       .notNull()
-      .references(() => betterAuthUser.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "cascade" }),
   },
-  (table) => [unique("better_auth_session_token_key").on(table.token)],
+  (table) => [index("provider_session_user_id_idx").on(table.userId)],
 );
 
-// Part of Better Auth's core schema unconditionally (present regardless of
-// which plugins are enabled) even though this app's plugin stack — emailOTP
-// only, no social login, no email/password — never writes to it today.
-export const betterAuthAccount = authProviderSchema.table(
-  "better_auth_account",
+// Part of Better Auth's core schema; sign-in by emailed code never writes it.
+export const providerAccount = authProviderSchema.table(
+  "provider_account",
   {
-    id: text().primaryKey().notNull(),
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
     accountId: text("account_id").notNull(),
     providerId: text("provider_id").notNull(),
-    userId: text("user_id")
+    userId: integer("user_id")
       .notNull()
-      .references(() => betterAuthUser.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "cascade" }),
     accessToken: text("access_token"),
     refreshToken: text("refresh_token"),
     idToken: text("id_token"),
@@ -1524,78 +1461,65 @@ export const betterAuthAccount = authProviderSchema.table(
     }),
     scope: text(),
     password: text(),
-    createdAt: timestamp("created_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
-      .notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
+      .$onUpdate(() => new Date())
       .notNull(),
   },
+  (table) => [index("provider_account_user_id_idx").on(table.userId)],
 );
 
-// Backs the emailOTP plugin's one-time codes (this app's Better Auth
-// equivalent of the existing email_mfa_codes table above — kept separate
-// rather than reusing it, since Better Auth owns this table's shape).
-export const betterAuthVerification = authProviderSchema.table(
-  "better_auth_verification",
+// Holds the emailed sign-in codes.
+export const providerVerification = authProviderSchema.table(
+  "provider_verification",
   {
-    id: text().primaryKey().notNull(),
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
     identifier: text().notNull(),
     value: text().notNull(),
     expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
-    createdAt: timestamp("created_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
-      .notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { mode: "date" })
-      .default(sql`timezone('utc'::text, now())`)
+      .defaultNow()
+      .$onUpdate(() => new Date())
       .notNull(),
   },
+  (table) => [
+    index("provider_verification_identifier_idx").on(table.identifier),
+  ],
 );
 
-// Backs the jwt plugin's RS256 signing key. Whether this ends up being the
-// live signing key (self-generated here) or a wrapper around the existing
-// AUTH_JWT_PRIVATE_KEY / fixed "f3-auth-1" kid the hand-rolled server uses
-// today is an open question (JWKS continuity across the two issuers), not
-// resolved by this schema.
-export const betterAuthJwks = authProviderSchema.table("better_auth_jwks", {
-  id: text().primaryKey().notNull(),
+// The jwt plugin's signing keys. Private keys are encrypted with
+// BETTER_AUTH_SECRET.
+export const providerJwks = authProviderSchema.table("provider_jwks", {
+  id: integer().generatedByDefaultAsIdentity().primaryKey(),
   publicKey: text("public_key").notNull(),
   privateKey: text("private_key").notNull(),
-  createdAt: timestamp("created_at", { mode: "date" })
-    .default(sql`timezone('utc'::text, now())`)
-    .notNull(),
+  createdAt: timestamp("created_at", { mode: "date" }).notNull(),
   expiresAt: timestamp("expires_at", { mode: "date" }),
   alg: text(),
   crv: text(),
 });
 
-// The oauthProvider plugin's own client registry — deliberately separate
-// from oauth_clients above rather than a reshape of it. oauth_clients keeps
-// serving the hand-rolled server unmodified; migrating existing client rows
-// (admin, me, Digital Weinke) into this table is a one-time data migration
-// script, not a schema change — see apps/auth/scripts/migrate-oauth-clients-
-// to-better-auth.ts. Confidential clients' secrets are NOT migrated —
-// Better Auth's own default secret hashing is preferred over matching
-// oauth_clients.client_secret_hash's sha256 scheme, so admin/me need a new
-// secret issued at cutover (open question, see that script's file comment).
-export const betterAuthOauthClient = authProviderSchema.table(
-  "better_auth_oauth_client",
+export const providerOauthClient = authProviderSchema.table(
+  "provider_oauth_client",
   {
-    id: text().primaryKey().notNull(),
-    clientId: text("client_id").notNull(),
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    clientId: text("client_id").notNull().unique(),
     clientSecret: text("client_secret"),
     clientDiscoveryId: text("client_discovery_id"),
-    disabled: boolean(),
+    disabled: boolean().default(false),
     skipConsent: boolean("skip_consent"),
     enableEndSession: boolean("enable_end_session"),
     subjectType: text("subject_type"),
     scopes: text().array(),
-    clientCredentialsScopes: text("client_credentials_scopes").array(),
-    // set null, not cascade: this is the client *owner* reference (who
-    // registered the app), not a user-owned auth artifact. Deleting the
-    // owning user shouldn't delete a registered OAuth client app out from
-    // under whoever's still using it.
-    userId: text("user_id").references(() => betterAuthUser.id, {
+    clientCredentialsScopes: text("client_credentials_scopes")
+      .array()
+      .default([]),
+    // set null, not Better Auth's cascade: user_id is the admin who
+    // registered the client, and deleting that person must not delete an app
+    // registration others still sign in through. It also lets the staging
+    // refresh keep staging's clients (tooling/scripts/src/staging-refresh.config.ts).
+    userId: integer("user_id").references(() => users.id, {
       onDelete: "set null",
     }),
     createdAt: timestamp("created_at", { mode: "date" }),
@@ -1621,33 +1545,19 @@ export const betterAuthOauthClient = authProviderSchema.table(
     jwksUri: text("jwks_uri"),
     grantTypes: text("grant_types").array(),
     responseTypes: text("response_types").array(),
-    // Every client mapped from oauth_clients gets requirePKCE: true
-    // regardless of confidential/public, matching the hand-rolled server's
-    // current behavior (validateCodeVerifier is enforced unconditionally in
-    // apps/auth/src/lib/oauth.ts, stricter than plain OAuth 2.1's
-    // public-clients-only baseline) — this column is where that decision is
-    // actually recorded per client, not assumed globally.
     requirePKCE: boolean("require_pkce"),
-    dpopBoundAccessTokens: boolean("dpop_bound_access_tokens"),
+    dpopBoundAccessTokens: boolean("dpop_bound_access_tokens").default(false),
     referenceId: text("reference_id"),
     metadata: jsonb(),
   },
-  (table) => [
-    unique("better_auth_oauth_client_client_id_key").on(table.clientId),
-  ],
+  (table) => [index("provider_oauth_client_user_id_idx").on(table.userId)],
 );
 
-// The oauthProvider plugin's protected-resource registry. This app registers
-// exactly one resource (the auth server's own issuer URL) with
-// signingAlgorithm: "RS256" — without a registered resource, oauth-provider
-// issues opaque reference access tokens instead of self-contained JWTs (see
-// apps/auth/src/lib/better-auth.ts), and the hand-rolled server has always
-// issued JWT access tokens.
-export const betterAuthOauthResource = authProviderSchema.table(
-  "better_auth_oauth_resource",
+export const providerOauthResource = authProviderSchema.table(
+  "provider_oauth_resource",
   {
-    id: text().primaryKey().notNull(),
-    identifier: text().notNull(),
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    identifier: text().notNull().unique(),
     name: text().notNull(),
     accessTokenTtl: integer("access_token_ttl"),
     refreshTokenTtl: integer("refresh_token_ttl"),
@@ -1655,59 +1565,66 @@ export const betterAuthOauthResource = authProviderSchema.table(
     signingKeyId: text("signing_key_id"),
     allowedScopes: text("allowed_scopes").array(),
     customClaims: jsonb("custom_claims"),
-    dpopBoundAccessTokensRequired: boolean("dpop_bound_access_tokens_required"),
-    disabled: boolean(),
+    dpopBoundAccessTokensRequired: boolean(
+      "dpop_bound_access_tokens_required",
+    ).default(false),
+    disabled: boolean().default(false),
     createdAt: timestamp("created_at", { mode: "date" }),
     updatedAt: timestamp("updated_at", { mode: "date" }),
-    policyVersion: integer("policy_version"),
+    policyVersion: integer("policy_version").default(1),
     metadata: jsonb(),
   },
+);
+
+export const providerOauthClientResource = authProviderSchema.table(
+  "provider_oauth_client_resource",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    clientId: text("client_id").notNull(),
+    resourceId: text("resource_id").notNull(),
+    metadata: jsonb(),
+    createdAt: timestamp("created_at", { mode: "date" }),
+  },
   (table) => [
-    unique("better_auth_oauth_resource_identifier_key").on(table.identifier),
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+      name: "provider_oauth_client_resource_client_id_fkey",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.resourceId],
+      foreignColumns: [providerOauthResource.identifier],
+      name: "provider_oauth_client_resource_resource_id_fkey",
+    }).onDelete("cascade"),
+    uniqueIndex("provider_oauth_client_resource_client_id_resource_id_uidx").on(
+      table.clientId,
+      table.resourceId,
+    ),
+    index("provider_oauth_client_resource_client_id_idx").on(table.clientId),
+    index("provider_oauth_client_resource_resource_id_idx").on(
+      table.resourceId,
+    ),
   ],
 );
 
-export const betterAuthOauthClientResource = authProviderSchema.table(
-  "better_auth_oauth_client_resource",
+export const providerOauthRefreshToken = authProviderSchema.table(
+  "provider_oauth_refresh_token",
   {
-    id: text().primaryKey().notNull(),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => betterAuthOauthClient.clientId, {
-        onDelete: "cascade",
-      }),
-    resourceId: text("resource_id")
-      .notNull()
-      .references(() => betterAuthOauthResource.identifier, {
-        onDelete: "cascade",
-      }),
-    metadata: jsonb(),
-    createdAt: timestamp("created_at", { mode: "date" }),
-  },
-);
-
-export const betterAuthOauthRefreshToken = authProviderSchema.table(
-  "better_auth_oauth_refresh_token",
-  {
-    id: text().primaryKey().notNull(),
-    token: text().notNull(),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => betterAuthOauthClient.clientId),
-    sessionId: text("session_id").references(() => betterAuthSession.id, {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    token: text().notNull().unique(),
+    clientId: text("client_id").notNull(),
+    sessionId: integer("session_id").references(() => providerSession.id, {
       onDelete: "set null",
     }),
-    // cascade: this token is a user-owned artifact — deleting the user
-    // should revoke every refresh token they hold, not block the deletion.
-    userId: text("user_id")
+    userId: integer("user_id")
       .notNull()
-      .references(() => betterAuthUser.id, { onDelete: "cascade" }),
+      .references(() => users.id, { onDelete: "cascade" }),
     referenceId: text("reference_id"),
     authorizationCodeId: text("authorization_code_id"),
     resources: text().array(),
     requestedUserInfoClaims: text("requested_user_info_claims").array(),
-    expiresAt: timestamp("expires_at", { mode: "date" }),
-    createdAt: timestamp("created_at", { mode: "date" }),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull(),
     revoked: timestamp({ mode: "date" }),
     rotatedAt: timestamp("rotated_at", { mode: "date" }),
     rotationReplayResponse: text("rotation_replay_response"),
@@ -1719,78 +1636,105 @@ export const betterAuthOauthRefreshToken = authProviderSchema.table(
     scopes: text().array().notNull(),
   },
   (table) => [
-    unique("better_auth_oauth_refresh_token_token_key").on(table.token),
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+      name: "provider_oauth_refresh_token_client_id_fkey",
+    }).onDelete("cascade"),
+    index("provider_oauth_refresh_token_client_id_idx").on(table.clientId),
+    index("provider_oauth_refresh_token_session_id_idx").on(table.sessionId),
+    index("provider_oauth_refresh_token_user_id_idx").on(table.userId),
+    index("provider_oauth_refresh_token_authorization_code_id_idx").on(
+      table.authorizationCodeId,
+    ),
   ],
 );
 
-export const betterAuthOauthAccessToken = authProviderSchema.table(
-  "better_auth_oauth_access_token",
+export const providerOauthAccessToken = authProviderSchema.table(
+  "provider_oauth_access_token",
   {
-    id: text().primaryKey().notNull(),
-    // Nullable: with a registered resource + signingAlgorithm, oauth-provider
-    // issues a self-contained JWT access token and this row is bookkeeping
-    // (for revocation/introspection), not the token's source of truth — the
-    // hand-rolled server's own oauth_access_tokens table is documented as
-    // similarly vestigial for the same reason.
-    token: text(),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => betterAuthOauthClient.clientId),
-    sessionId: text("session_id").references(() => betterAuthSession.id, {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    token: text().notNull().unique(),
+    clientId: text("client_id").notNull(),
+    sessionId: integer("session_id").references(() => providerSession.id, {
       onDelete: "set null",
     }),
-    // cascade: same reasoning as the refresh token table above.
-    userId: text("user_id").references(() => betterAuthUser.id, {
+    userId: integer("user_id").references(() => users.id, {
       onDelete: "cascade",
     }),
     referenceId: text("reference_id"),
     authorizationCodeId: text("authorization_code_id"),
     resources: text().array(),
     requestedUserInfoClaims: text("requested_user_info_claims").array(),
-    refreshId: text("refresh_id").references(
-      () => betterAuthOauthRefreshToken.id,
-    ),
-    expiresAt: timestamp("expires_at", { mode: "date" }),
-    createdAt: timestamp("created_at", { mode: "date" }),
+    refreshId: integer("refresh_id"),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull(),
     revoked: timestamp({ mode: "date" }),
     confirmation: jsonb(),
     scopes: text().array().notNull(),
   },
   (table) => [
-    unique("better_auth_oauth_access_token_token_key").on(table.token),
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+      name: "provider_oauth_access_token_client_id_fkey",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.refreshId],
+      foreignColumns: [providerOauthRefreshToken.id],
+      name: "provider_oauth_access_token_refresh_id_fkey",
+    }).onDelete("cascade"),
+    index("provider_oauth_access_token_client_id_idx").on(table.clientId),
+    index("provider_oauth_access_token_session_id_idx").on(table.sessionId),
+    index("provider_oauth_access_token_user_id_idx").on(table.userId),
+    index("provider_oauth_access_token_authorization_code_id_idx").on(
+      table.authorizationCodeId,
+    ),
+    index("provider_oauth_access_token_refresh_id_idx").on(table.refreshId),
   ],
 );
 
-export const betterAuthOauthConsent = authProviderSchema.table(
-  "better_auth_oauth_consent",
+export const providerOauthConsent = authProviderSchema.table(
+  "provider_oauth_consent",
   {
-    id: text().primaryKey().notNull(),
-    clientId: text("client_id")
-      .notNull()
-      .references(() => betterAuthOauthClient.clientId),
-    // cascade: same reasoning as the refresh/access token tables above.
-    userId: text("user_id").references(() => betterAuthUser.id, {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    clientId: text("client_id").notNull(),
+    userId: integer("user_id").references(() => users.id, {
       onDelete: "cascade",
     }),
     referenceId: text("reference_id"),
     resources: text().array(),
     requestedUserInfoClaims: text("requested_user_info_claims").array(),
     scopes: text().array().notNull(),
-    createdAt: timestamp("created_at", { mode: "date" }),
-    updatedAt: timestamp("updated_at", { mode: "date" }),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+      name: "provider_oauth_consent_client_id_fkey",
+    }).onDelete("cascade"),
+    index("provider_oauth_consent_client_id_idx").on(table.clientId),
+    index("provider_oauth_consent_user_id_idx").on(table.userId),
+  ],
+);
+
+export const providerOauthClientAssertion = authProviderSchema.table(
+  "provider_oauth_client_assertion",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
   },
 );
 
-// Backs the private_key_jwt client-authentication method's replay
-// protection (RFC 7523). Unused today — every client mapped from
-// oauth_clients uses client_secret_basic or none (public/PKCE), never
-// private_key_jwt — kept only because oauth-provider's core schema requires
-// it unconditionally.
-export const betterAuthOauthClientAssertion = authProviderSchema.table(
-  "better_auth_oauth_client_assertion",
+export const providerRateLimit = authProviderSchema.table(
+  "provider_rate_limit",
   {
-    id: text().primaryKey().notNull(),
-    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    key: text().notNull().unique(),
+    count: integer().notNull(),
+    lastRequest: bigint("last_request", { mode: "number" }).notNull(),
   },
 );
 

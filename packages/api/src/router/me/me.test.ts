@@ -247,6 +247,21 @@ describe("Me Router", () => {
       expect(result.user.positions.length).toBeGreaterThanOrEqual(1);
     });
 
+    it("returns created and updated as Postgres prints them", async () => {
+      await db
+        .update(schema.users)
+        .set({ created: sql`'2026-01-02 03:04:05.678901'::timestamp` })
+        .where(eq(schema.users.id, testUserId));
+      const client = createDirectClient();
+      const result = await client.me.profile();
+
+      expect(result.user.created).toBe("2026-01-02 03:04:05.678901");
+      // A trigger sets `updated` on every write; only its format is fixed.
+      expect(result.user.updated).toMatch(
+        /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,6})?$/,
+      );
+    });
+
     it("should throw NOT_FOUND for a non-existent user ID", async () => {
       await mockAuthWithSession(
         makeTestSession(999999, "ghost@example.com", "Ghost"),

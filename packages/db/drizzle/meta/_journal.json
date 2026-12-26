@@ -358,6 +358,20 @@
       "when": 1797860432168,
       "tag": "0050_preserve_moved_series_slot",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798142980150,
+      "tag": "0051_better_auth_provider_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798146400755,
+      "tag": "0052_drop_better_auth_tables",
+      "breakpoints": true
     }
   ]
 }

@@ -38,7 +38,7 @@ vi.mock("../logger", async (importOriginal) => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, authSchema, eq, schema } from "@acme/db";
+import { and, betterAuthSchema, eq, schema, sql } from "@acme/db";
 import { db } from "@acme/db/client";
 import type { UserRole } from "@acme/shared/app/enums";
 import { ERRORS } from "@acme/shared/app/errors";
@@ -134,6 +134,21 @@ describe("User Router", () => {
   });
 
   describe("all", () => {
+    it("refuses PII to someone who isn't a nation admin", async () => {
+      const [region] = await db
+        .select({ id: schema.orgs.id, name: schema.orgs.name })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.orgType, "region"))
+        .limit(1);
+      await mockAuthWithSession(
+        createEditorSession({ orgId: region!.id, orgName: region!.name }),
+      );
+      const client = createTestClient();
+      await expect(
+        client.user.all({ pageIndex: 0, pageSize: 10, includePii: true }),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+
     it("should return a list of users without PII by default", async () => {
       const client = createTestClient();
       const result = await client.user.all({
@@ -498,6 +513,16 @@ describe("User Router", () => {
       });
 
       expect(result.user).toBeNull();
+    });
+
+    it("grants no PII for a non-existent user", async () => {
+      const client = createTestClient();
+      const result = await client.user.byId({
+        id: 999999,
+        includePii: true,
+      });
+
+      expect(result).toEqual({ user: null, includePii: false });
     });
 
     it("should handle string ID input (coercion)", async () => {
@@ -1078,6 +1103,35 @@ describe("User Router", () => {
       await dbInstance
         .delete(schema.users)
         .where(eq(schema.users.id, result.id));
+    });
+
+    it("stores caller-supplied timestamps as given and returns them as Postgres text", async () => {
+      await mockAuthWithSession(await createNationAdminSession());
+      const result = await createTestClient().user.crupdate({
+        email: `timestamps-${uniqueId()}@example.com`,
+        firstName: "Stamp",
+        lastName: "Test",
+        created: "2020-01-02 03:04:05.678901",
+        updated: "2021-02-03 04:05:06.789012",
+        roles: [],
+      });
+      try {
+        expect(result.created).toBe("2020-01-02 03:04:05.678901");
+        expect(result.updated).toBe("2021-02-03 04:05:06.789012");
+        const [stored] = await db
+          .select({
+            created: sql<string>`${schema.users.created}::text`,
+            updated: sql<string>`${schema.users.updated}::text`,
+          })
+          .from(schema.users)
+          .where(eq(schema.users.id, result.id));
+        expect(stored).toEqual({
+          created: "2020-01-02 03:04:05.678901",
+          updated: "2021-02-03 04:05:06.789012",
+        });
+      } finally {
+        await cleanup.user(result.id);
+      }
     });
 
     it("should require email for new users", async () => {
@@ -2119,11 +2173,11 @@ describe("User Router", () => {
           });
         }
 
-        // A linked better_auth_user row must go with the user (ON DELETE CASCADE)
-        await db.insert(authSchema.betterAuthUser).values({
-          id: String(testUser.id),
-          name: "DeleteTest",
-          email: testUser.email,
+        // The user's sign-in sessions must go with the user (ON DELETE CASCADE)
+        await db.insert(betterAuthSchema.session).values({
+          token: `delete-test-session-${testUser.id}`,
+          expiresAt: new Date(Date.now() + 60_000),
+          userId: testUser.id,
         });
 
         // Delete the user
@@ -2147,16 +2201,16 @@ describe("User Router", () => {
 
         expect(roles).toHaveLength(0);
 
-        const authUsers = await db
+        const sessions = await db
           .select()
-          .from(authSchema.betterAuthUser)
-          .where(eq(authSchema.betterAuthUser.id, String(testUser.id)));
-        expect(authUsers).toHaveLength(0);
+          .from(betterAuthSchema.session)
+          .where(eq(betterAuthSchema.session.userId, testUser.id));
+        expect(sessions).toHaveLength(0);
       } finally {
         // No-ops when the delete succeeded; removes leftovers when it did not.
         await db
-          .delete(authSchema.betterAuthUser)
-          .where(eq(authSchema.betterAuthUser.id, String(testUser.id)));
+          .delete(betterAuthSchema.session)
+          .where(eq(betterAuthSchema.session.userId, testUser.id));
         await cleanup.user(testUser.id);
       }
     });

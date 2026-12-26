@@ -92,8 +92,7 @@ export async function signIn(auth: TestAuth, email: string) {
 }
 
 /**
- * A client registered the way scripts/migrate-oauth-clients-to-better-auth.ts
- * registers a confidential one once it has a secret: skipConsent, offline_access,
+ * A confidential client as it is registered once it has a secret: skipConsent, offline_access,
  * client_secret_post, linked to the issuer resource.
  */
 export async function createMigratedClient(

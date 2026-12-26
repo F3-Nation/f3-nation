@@ -3,9 +3,8 @@
  * and the only ones an OAuth client may be registered with. openid is
  * required on every client: auth3 only serves OpenID Connect requests.
  *
- * One list for every place that checks client scopes: apps/auth
- * (better-auth.ts, the oauth_clients migration, add-client) and
- * packages/api's oauth-client router (the admin PATCH).
+ * One list for every place in apps/auth that checks client scopes
+ * (better-auth.ts and add-client).
  */
 export const SUPPORTED_OAUTH_SCOPES = [
   "openid",

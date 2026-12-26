@@ -1055,6 +1055,7 @@ class User(Base):
         avatar_url (Optional[str]): The URL of the user's avatar.
         meta (Optional[Dict[str, Any]]): Additional metadata for the user.
         email_verified (Optional[datetime]): The timestamp when the user's email was verified.
+        is_email_verified (bool): Whether the user has signed in with an emailed code. Set by the sign-in provider.
         status (UserStatus): The status of the user. Default is 'active'.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
@@ -1075,6 +1076,7 @@ class User(Base):
     avatar_url: Mapped[Optional[str]]
     meta: Mapped[Optional[Dict[str, Any]]]
     email_verified: Mapped[Optional[datetime]]
+    is_email_verified: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
     status: Mapped[User_Status] = mapped_column(Enum(User_Status), default=User_Status.active)
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
