@@ -294,6 +294,8 @@ def test_each_query_uses_two_parameters_and_exact_projection():
             "convergence_ind",
             "all_types",
             "all_tags",
+            "event_type_ids",
+            "event_tag_ids",
         ],
         "future_event_info": [
             "id",
@@ -416,6 +418,36 @@ def test_event_and_future_boundary_aggregations_and_planned_q_grain():
     assert future_by_id[4][0][-1] is None
     assert future_by_id[2][0][29:31] == (30, "Area")
     assert future_by_id[5][0][29:31] == (None, None)
+
+
+def test_event_info_publishes_type_and_tag_ids_sorted_by_id(tmp_path: Path):
+    db = fixture()
+    # Event 1's links are inserted in an order that matches neither the ids nor the names.
+    db.execute("DELETE FROM pg.public.event_instances_x_event_types")
+    db.execute("DELETE FROM pg.public.event_tags_x_event_instances")
+    db.executemany("INSERT INTO pg.public.event_tags VALUES (?, ?)", [(3, "Convergence")])
+    db.executemany(
+        "INSERT INTO pg.public.event_instances_x_event_types VALUES (?, ?)", [(1, 3), (1, 1), (1, 2), (8, 2)]
+    )
+    db.executemany("INSERT INTO pg.public.event_tags_x_event_instances VALUES (?, ?)", [(1, 2), (1, 3), (1, 1), (9, 3)])
+    db.execute(
+        "INSERT INTO pg.public.event_instances (id, org_id, start_date, pax_count, is_active) VALUES "
+        "(8, 50, '2026-08-25', 3, true), (9, 50, '2026-08-25', 3, true)"
+    )
+
+    definition = next(item for item in select_materializations(None, product="analytics") if item.name == "event_info")
+    artifacts = materialize(db, tmp_path / "event_info", definition, PARAMS[0], PARAMS[1])
+    values = db.execute(
+        "SELECT id, event_type_ids, event_tag_ids, all_types, all_tags FROM read_parquet(?) ORDER BY id",
+        [str(artifacts.parquet_files[0])],
+    ).fetchall()
+
+    assert values == [
+        (1, [1, 2, 3], [1, 2, 3], ["Bootcamp", "Ruck", "Run"], ["Convergence", "Pre-Workout", "VQ"]),
+        (4, [], [], None, None),
+        (8, [2], [], ["Bootcamp"], None),
+        (9, [], [3], None, ["Convergence"]),
+    ]
 
 
 def test_attendance_and_missing_backblast_null_and_date_semantics():
