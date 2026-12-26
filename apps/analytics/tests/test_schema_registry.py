@@ -228,6 +228,19 @@ def test_schema_registry_is_complete_and_ordered_for_all_registered_datasets():
     )
 
 
+def test_event_info_v2_appends_id_columns_to_the_registered_v1_schema():
+    v1 = SCHEMAS_BY_VERSION[("event_info", "event_info.v1")]
+    v2 = SCHEMAS_BY_VERSION[("event_info", "event_info.v2")]
+    assert SCHEMAS_BY_NAME["event_info"] is v2
+    # Retained releases carry this fingerprint, so changing v1 would make them impossible to roll back to.
+    assert schema_fingerprint(v1.columns) == "1d0ed67d346151fcafd209e3dc3adc1b812a30a71a6e9fda9aab6ffe2c90fd53"
+    assert v2.columns == (
+        *v1.columns,
+        ExpectedColumn("event_type_ids", "INTEGER[]"),
+        ExpectedColumn("event_tag_ids", "INTEGER[]"),
+    )
+
+
 def test_manifest_columns_keep_projection_order_and_fingerprint_is_stable():
     columns = (ExpectedColumn("zeta", "VARCHAR", True), ExpectedColumn("alpha", "INTEGER", False))
     assert manifest_columns(columns) == [

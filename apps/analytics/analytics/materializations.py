@@ -82,6 +82,22 @@ ANALYTICS_NAMES = (
     "attendance_info",
     "missing_backblasts",
 )
+ANALYTICS_LEGACY_SCHEMA_VERSIONS = MappingProxyType(
+    {
+        "event_info": "event_info.v1",
+        "future_event_info": "future_event_info.v1",
+        "attendance_info": "attendance_info.v1",
+        "missing_backblasts": "missing_backblasts.v1",
+    }
+)
+# The one older dataset/version set per product that a retained release may have
+# and still be a rollback target. New releases must match the current versions.
+LEGACY_SCHEMA_VERSIONS_BY_PRODUCT = MappingProxyType(
+    {
+        PAX_VAULT_PRODUCT: PAX_VAULT_LEGACY_SCHEMA_VERSIONS,
+        ANALYTICS_PRODUCT: ANALYTICS_LEGACY_SCHEMA_VERSIONS,
+    }
+)
 PRODUCT_NAMES = MappingProxyType(
     {
         PAX_VAULT_PRODUCT: PAX_VAULT_NAMES,
@@ -95,6 +111,7 @@ _SCHEMA_VERSIONS = MappingProxyType(
         "pv_sectors": "pv_sectors.v2",
         "pv_areas": "pv_areas.v2",
         "pv_events": "pv_events.v3",
+        "event_info": "event_info.v2",
     }
 )
 _SORT_BY = MappingProxyType({"pv_events": ("region_org_id", "event_date"), "pv_event_details": ("event_id",)})

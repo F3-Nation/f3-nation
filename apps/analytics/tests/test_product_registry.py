@@ -60,7 +60,7 @@ def test_schema_versions_are_registered_per_product():
         "pv_events": "pv_events.v3",
         "pv_event_details": "pv_event_details.v1",
         "pv_attendance": "pv_attendance.v1",
-        "event_info": "event_info.v1",
+        "event_info": "event_info.v2",
         "future_event_info": "future_event_info.v1",
         "attendance_info": "attendance_info.v1",
         "missing_backblasts": "missing_backblasts.v1",
