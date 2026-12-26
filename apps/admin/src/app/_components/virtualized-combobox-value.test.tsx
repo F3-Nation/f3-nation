@@ -467,6 +467,8 @@ describe("VirtualizedCombobox value sync", () => {
     expect([...value.classList]).toEqual(
       expect.arrayContaining(["min-w-0", "overflow-hidden", "text-ellipsis"]),
     );
+    // A line shorter than the text would crop the tails of letters like "g".
+    expect([...value.classList]).toContain("leading-5");
     // A caller's `whitespace-normal` on the trigger must still wrap the label.
     expect([...value.classList]).not.toContain("truncate");
     expect([...value.classList]).not.toContain("whitespace-nowrap");
@@ -486,9 +488,10 @@ describe("VirtualizedCombobox value sync", () => {
     expect([...within(trigger).getByText("Alpha").classList]).toEqual(
       expect.arrayContaining(["min-w-0", "overflow-hidden", "text-ellipsis"]),
     );
-    expect([...within(trigger).getByText("+1").classList]).toContain(
-      "shrink-0",
-    );
+    const count = within(trigger).getByText("+1");
+    expect([...count.classList]).toContain("shrink-0");
+    // `shrink-0` has no effect unless the parent is a flex row.
+    expect([...(count.parentElement?.classList ?? [])]).toContain("flex");
   });
 
   it("lets the trigger shrink beside other controls in a row", () => {
