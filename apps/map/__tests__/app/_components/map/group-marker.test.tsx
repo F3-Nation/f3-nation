@@ -1,25 +1,38 @@
 import type { ReactNode } from "react";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
+  toast: { warning: vi.fn(), success: vi.fn() },
   groupMarkerClick: vi.fn(() => Promise.resolve()),
   panelLocationId: { current: null as number | null },
   selectedEventId: { current: null as number | null },
 }));
 
+vi.mock("@acme/ui/toast", () => ({ toast: h.toast }));
 vi.mock("@vis.gl/react-google-maps", () => ({
   useMap: () => null,
   AdvancedMarker: ({
     children,
     onClick,
+    onDragEnd,
   }: {
     children: ReactNode;
+    onDragEnd?: (e: {
+      stop: () => void;
+      latLng: { lat: () => number; lng: () => number };
+    }) => void;
     onClick?: (e: { stop: () => void }) => void;
   }) => (
     // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
       data-testid="marker"
+      onDragEnd={() =>
+        onDragEnd?.({
+          stop: () => undefined,
+          latLng: { lat: () => 35, lng: () => -80 },
+        })
+      }
       onClick={() => onClick?.({ stop: () => undefined })}
     >
       {children}
@@ -93,10 +106,30 @@ const renderMarker = (showDayLabels: boolean) =>
   );
 
 describe("workout markers", () => {
+  afterEach(() => {
+    mapStore.setState({ modifiedLocationMarkers: {} });
+  });
+
   beforeEach(() => {
     h.groupMarkerClick.mockClear();
     h.panelLocationId.current = null;
     h.selectedEventId.current = null;
+  });
+
+  it("keeps a dismissible warning for the unsaved pin instead of confirming a save", () => {
+    renderMarker(false);
+    fireEvent.dragEnd(screen.getByTestId("marker"));
+    expect(h.toast.success).not.toHaveBeenCalled();
+    expect(h.toast.warning).toHaveBeenCalledWith(
+      expect.stringMatching(/not saved/i),
+      expect.objectContaining({
+        id: "marker-draft-5",
+        duration: Infinity,
+        closeButton: true,
+        description:
+          'Select "Edit AO" → "Edit AO details" → "Update AO and Location" to submit the change.',
+      }),
+    );
   });
 
   it("is a plain pin below the day-label zoom", () => {

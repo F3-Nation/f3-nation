@@ -1,6 +1,11 @@
+import { CancelledError, QueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openRequestModal } from "~/utils/open-request-modal";
+import { modalStore, ModalType } from "~/utils/store/modal";
+import type { DataType } from "~/utils/store/modal";
+import { mapStore } from "~/utils/store/map";
 import { renderWithProviders } from "../setup";
 import {
   aoFields,
@@ -30,12 +35,12 @@ const { stub, clientCalls, clientRequest, closeModal, toast, refresh } =
         },
       ),
       closeModal: vi.fn(),
-      toast: { success: vi.fn(), error: vi.fn() },
+      toast: { dismiss: vi.fn(), success: vi.fn(), error: vi.fn() },
       refresh: vi.fn(),
     };
   });
 
-// Stub the field children; keep the REAL SubmitSection so submission runs.
+// Keep the real location inputs and SubmitSection to exercise edits and submission.
 vi.mock("~/app/_components/forms/dev-debug-component", () => ({
   FormDebugData: stub("form-debug"),
   DevLoadTestData: stub("dev-load-test"),
@@ -64,8 +69,8 @@ vi.mock(
 vi.mock("~/app/_components/forms/form-inputs/in-region-form", () => ({
   InRegionForm: stub("in-region"),
 }));
-vi.mock("~/app/_components/forms/form-inputs/location-details-form", () => ({
-  LocationDetailsForm: stub("location-details"),
+vi.mock("~/app/_components/modal/country-select", () => ({
+  CountrySelect: stub("country-select"),
 }));
 vi.mock("~/app/_components/forms/form-inputs/region-and-ao-selector", () => ({
   RegionAndAOSelector: stub("region-and-ao"),
@@ -82,11 +87,26 @@ vi.mock("~/orpc/client", () => ({
 }));
 
 // SubmitSection's data hooks – no permission check, no real mutation.
+const cache = new QueryClient();
+const locationKey = (id: number) => ["locationWorkout", id];
+vi.mock("next-auth/react", () => ({
+  getSession: () => Promise.resolve({ email: base.submittedBy }),
+}));
 vi.mock("~/orpc/react", () => ({
+  getQueryClient: () => cache,
+  getQueryData: (key: readonly unknown[]) => cache.getQueryData(key),
   useQuery: () => ({ data: { results: [] } }),
   useMutation: () => ({ mutateAsync: vi.fn() }),
   invalidateQueries: vi.fn(),
   orpc: {
+    map: {
+      location: {
+        locationWorkout: {
+          queryKey: ({ input }: { input: { locationId: number } }) =>
+            locationKey(input.locationId),
+        },
+      },
+    },
     request: {
       canEditRegions: { queryOptions: () => ({}) },
       rejectSubmission: { mutationOptions: () => ({}) },
@@ -299,6 +319,166 @@ describe("update modal submission", () => {
       );
       expect(toast.success).toHaveBeenCalled();
       expect(closeModal).toHaveBeenCalled();
+    },
+  );
+});
+
+describe("marker draft notice", () => {
+  const draft = { lat: 35.5, lng: -80.5 };
+  const other = { lat: 38, lng: -82 };
+  const submit = vi.fn();
+
+  beforeEach(() => {
+    mapStore.setState({ modifiedLocationMarkers: { 10: draft, 11: other } });
+    cache.setQueryData(locationKey(10), {
+      location: {
+        id: 10,
+        regionId: 5,
+        lat: 31,
+        lon: -79,
+        events: [{ id: 20, ...aoFields, eventTypes: [] }],
+        ...locationFields,
+      },
+    });
+    clientCalls.submitEditAOAndLocationRequest = submit;
+  });
+
+  afterEach(() => {
+    cache.clear();
+    modalStore.setState({ modals: [] });
+    mapStore.setState({
+      modifiedLocationMarkers: {},
+      savedLocationMarkers: {},
+    });
+  });
+
+  async function openEditor() {
+    await openRequestModal({
+      type: "edit_ao_and_location",
+      locationId: 10,
+      aoId: 30,
+      eventId: 20,
+    });
+    const modal = modalStore.get("modals").at(-1);
+    expect(modal?.type).toBe(ModalType.EDIT_AO_AND_LOCATION);
+    return modal?.data as DataType[ModalType.EDIT_AO_AND_LOCATION];
+  }
+
+  const save = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: "Update AO and Location" }),
+    );
+
+  it.each([35.5, 36])(
+    "keeps the approved latitude %s on the map and in the next edit",
+    async (lat) => {
+      submit.mockResolvedValue({ status: "approved" });
+      renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+      const input = screen.getByDisplayValue("35.5");
+      if (lat !== draft.lat)
+        fireEvent.change(input, { target: { value: String(lat) } });
+      save();
+      await waitFor(() => expect(closeModal).toHaveBeenCalled());
+      expect(submit).toHaveBeenCalledWith(
+        expect.objectContaining({ locationLat: lat, locationLng: draft.lng }),
+      );
+      expect(mapStore.get("modifiedLocationMarkers")).toEqual({ 11: other });
+      expect(toast.dismiss).toHaveBeenCalledWith("marker-draft-10");
+      expect(await openEditor()).toMatchObject({
+        locationLat: lat,
+        locationLng: draft.lng,
+      });
+      expect(mapStore.get("savedLocationMarkers")[10]).toEqual({
+        lat,
+        lng: draft.lng,
+      });
+    },
+  );
+
+  it("prevents an in-flight location read from reverting the next submission", async () => {
+    const queryKey = locationKey(10);
+    const stale = cache.getQueryData(queryKey);
+    let finishRead!: () => void;
+    const oldRead = new Promise((resolve) => {
+      finishRead = () => resolve(stale);
+    });
+    const fetching = cache
+      .query({ queryKey, queryFn: () => oldRead })
+      .catch((error: unknown) => {
+        expect(error).toBeInstanceOf(CancelledError);
+      });
+
+    submit.mockResolvedValue({ status: "approved" });
+    const first = renderWithProviders(
+      <EditAoAndLocationModal data={await openEditor()} />,
+    );
+    save();
+    await waitFor(() => expect(closeModal).toHaveBeenCalled());
+    first.unmount();
+    finishRead();
+    await fetching;
+
+    renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+    save();
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        locationLat: draft.lat,
+        locationLng: draft.lng,
+      }),
+    );
+    expect(toast.dismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("links a pending request to the submitted draft only", async () => {
+    submit.mockResolvedValue({
+      status: "pending",
+      updateRequest: { id: "request-10" },
+    });
+    renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+    save();
+    await waitFor(() => expect(closeModal).toHaveBeenCalled());
+    expect(mapStore.get("modifiedLocationMarkers")).toEqual({
+      10: { ...draft, requestId: "request-10" },
+      11: other,
+    });
+    expect(toast.dismiss).not.toHaveBeenCalled();
+  });
+
+  it.each(["rejected", "offline"])(
+    "keeps the draft when the request is %s",
+    async (status) => {
+      if (status === "offline") submit.mockRejectedValue(new Error("Offline"));
+      else submit.mockResolvedValue({ status });
+      renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+      save();
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
+      expect(submit).toHaveBeenCalled();
+      expect(toast.dismiss).not.toHaveBeenCalled();
+      expect(mapStore.get("modifiedLocationMarkers")[10]).toEqual(draft);
+      expect(mapStore.get("savedLocationMarkers")).toEqual({});
+    },
+  );
+
+  it.each([{ lat: 36, lng: -81 }, { ...draft }])(
+    "keeps a newer drag to $lat, $lng while approval is in flight",
+    async (newer) => {
+      let approve!: () => void;
+      const response = new Promise((resolve) => {
+        approve = () => resolve({ status: "approved" });
+      });
+      submit.mockReturnValue(response);
+      renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+      save();
+      await waitFor(() => expect(submit).toHaveBeenCalled());
+      mapStore.setState({ modifiedLocationMarkers: { 10: newer, 11: other } });
+      approve();
+      await waitFor(() => expect(closeModal).toHaveBeenCalled());
+      expect(mapStore.get("modifiedLocationMarkers")).toEqual({
+        10: newer,
+        11: other,
+      });
+      expect(toast.dismiss).not.toHaveBeenCalled();
     },
   );
 });

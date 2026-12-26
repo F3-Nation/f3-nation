@@ -7,6 +7,8 @@ import { FormDebugData } from "~/app/_components/forms/dev-debug-component";
 import { ContactDetailsForm } from "~/app/_components/forms/form-inputs/contact-details-form";
 import { BaseModal } from "~/app/_components/modal/base-modal";
 import { isProduction } from "@acme/shared/common/constants";
+import { mapStore } from "~/utils/store/map";
+import { applyMarkerPosition } from "~/utils/marker-positions";
 import { client } from "~/orpc/client";
 import { AODetailsForm } from "../../forms/form-inputs/ao-details-form";
 import { LocationDetailsForm } from "../../forms/form-inputs/location-details-form";
@@ -17,14 +19,38 @@ export const EditAoAndLocationModal = ({
 }: {
   data: DataType[ModalType.EDIT_AO_AND_LOCATION];
 }) => {
+  const { markerDraft, ...defaultValues } = data;
   const form = useForm({
     schema: EditAOAndLocationSchema,
-    defaultValues: data,
+    defaultValues,
     mode: "onBlur",
   });
 
   const handleSubmission = async (values: EditAOAndLocationType) => {
-    return await client.request.submitEditAOAndLocationRequest(values);
+    const result = await client.request.submitEditAOAndLocationRequest(values);
+    const {
+      originalLocationId: id,
+      locationLat: lat,
+      locationLng: lng,
+    } = values;
+    if (lat == null || lng == null) return result;
+
+    const drafts = mapStore.get("modifiedLocationMarkers");
+    if (
+      result.status === "pending" &&
+      markerDraft &&
+      drafts[id] === markerDraft
+    ) {
+      mapStore.setState({
+        modifiedLocationMarkers: {
+          ...drafts,
+          [id]: { ...markerDraft, requestId: result.updateRequest.id },
+        },
+      });
+    } else if (result.status === "approved") {
+      applyMarkerPosition(id, { lat, lng }, markerDraft);
+    }
+    return result;
   };
 
   return (

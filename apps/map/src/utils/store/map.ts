@@ -1,6 +1,8 @@
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@acme/shared/app/constants";
 import { ZustandStore } from "@acme/shared/common/classes";
 
+export type MarkerDraft = google.maps.LatLngLiteral & { requestId?: string };
+
 type NearbyLocationCenterType =
   "self" | "search" | "manual-update" | "default" | "click" | "random";
 
@@ -33,7 +35,9 @@ const initialState = {
     name: string | null;
     type: NearbyLocationCenterType;
   } | null,
-  modifiedLocationMarkers: {} as Record<number, { lat: number; lng: number }>,
+  modifiedLocationMarkers: {} as Record<number, MarkerDraft>,
+  // Approved positions still waiting for the map dataset to catch up.
+  savedLocationMarkers: {} as Record<number, google.maps.LatLngLiteral>,
   tiles: "street" as "street" | "hybrid",
   event: "idle" as "idle" | "drag" | "zoom",
   tilesLoaded: false,
@@ -81,3 +85,6 @@ export const mapStore = new ZustandStore({
     },
   },
 });
+
+export const markerDraftToastId = (locationId: number) =>
+  `marker-draft-${locationId}`;

@@ -75,6 +75,7 @@ import {
   createAdminSession,
   createEditorSession,
   createTestClient,
+  createUserSession,
   db,
   getOrCreateF3NationOrg,
   getOrCreateRoles,
@@ -216,6 +217,140 @@ describe("Request Router", () => {
     createdEventIds.push(event.id);
     return event;
   };
+
+  describe("myLocationEditStatus", () => {
+    const submitter = createUserSession({
+      userId: 9021,
+      email: "marker-editor@example.com",
+    });
+
+    it("keeps the submitter's status visible when a reviewer corrects the pin", async () => {
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const location = await createTestLocation(ao.id);
+      const edit = {
+        id: crypto.randomUUID(),
+        requestType: "edit_ao_and_location" as const,
+        originalRegionId: region.id,
+        originalAoId: ao.id,
+        originalLocationId: location.id,
+        submittedBy: "ignored@example.com",
+        aoName: ao.name,
+        locationLat: 36,
+        locationLng: -81,
+      };
+      await mockAuthWithSession(submitter);
+      const client = createTestClient();
+      const result = await client.request.submitEditAOAndLocationRequest(edit);
+      createdRequestIds.push(result.updateRequest.id);
+      expect(result.status).toBe("pending");
+      const lookup = { id: result.updateRequest.id, locationId: location.id };
+      expect(await client.request.myLocationEditStatus(lookup)).toBe("pending");
+      expect(
+        await client.request.myLocationEditStatus({
+          ...lookup,
+          id: crypto.randomUUID(),
+        }),
+      ).toBeNull();
+      expect(
+        await client.request.myLocationEditStatus({
+          ...lookup,
+          locationId: location.id + 1,
+        }),
+      ).toBeNull();
+
+      const admin = await createAdminSession();
+      await mockAuthWithSession(admin);
+      expect(await client.request.myLocationEditStatus(lookup)).toBeNull();
+      await client.request.validateSubmissionByAdmin({
+        ...edit,
+        locationLat: 37,
+      });
+      expect(await client.request.myLocationEditStatus(lookup)).toBeNull();
+
+      await mockAuthWithSession(submitter);
+      expect(await client.request.myLocationEditStatus(lookup)).toBe(
+        "approved",
+      );
+      const [saved] = await db
+        .select()
+        .from(schema.updateRequests)
+        .where(eq(schema.updateRequests.id, lookup.id));
+      expect(saved).toMatchObject({
+        submittedBy: submitter.user?.email,
+        reviewedBy: admin.user?.email,
+        locationLat: 37,
+      });
+      const [pin] = await db
+        .select({
+          lat: schema.locations.latitude,
+          lng: schema.locations.longitude,
+        })
+        .from(schema.locations)
+        .where(eq(schema.locations.id, location.id));
+      expect(pin).toEqual({ lat: 37, lng: -81 });
+    });
+
+    it("hides other request types for the same submitter and location", async () => {
+      const region = await createTestRegion();
+      const location = await createTestLocation(region.id);
+      const lookup = { id: crypto.randomUUID(), locationId: location.id };
+      await db.insert(schema.updateRequests).values({
+        ...lookup,
+        requestType: "delete_ao",
+        regionId: region.id,
+        submittedBy: "marker-editor@example.com",
+      });
+      createdRequestIds.push(lookup.id);
+      await mockAuthWithSession(submitter);
+      expect(
+        await createTestClient().request.myLocationEditStatus(lookup),
+      ).toBeNull();
+    });
+
+    it.each([0, 2147483648])(
+      "rejects out-of-range location ID %i",
+      async (locationId) => {
+        await mockAuthWithSession(submitter);
+        await expect(
+          createTestClient().request.myLocationEditStatus({
+            id: crypto.randomUUID(),
+            locationId,
+          }),
+        ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      },
+    );
+
+    it("requires a user session even when a key belongs to the submitter", async () => {
+      const lookup = { id: crypto.randomUUID(), locationId: 1 };
+      const client = createTestClient();
+      await mockAuthWithSession(null);
+      await expect(
+        client.request.myLocationEditStatus(lookup),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      await mockAuthWithSession({
+        ...submitter,
+        user: { ...submitter.user, email: null, roles: [] },
+      });
+      await expect(
+        client.request.myLocationEditStatus(lookup),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      await mockAuthWithSession({
+        ...submitter,
+        apiKey: {
+          id: 1,
+          key: "test...key",
+          ownerId: submitter.id,
+          revokedAt: null,
+          expiresAt: null,
+          orgIds: [],
+        },
+      });
+      await expect(
+        client.request.myLocationEditStatus(lookup),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    });
+  });
 
   describe("all", () => {
     it("pages tied sort values without repeats or omissions and preserves sort precedence", async () => {

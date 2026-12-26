@@ -22762,6 +22762,71 @@
         ]
       }
     },
+    "/v1/request/my-location-edit-status": {
+      "post": {
+        "description": "Returns the status of a matching location edit submitted by the signed-in user, or null when no such edit is visible.",
+        "operationId": "request.myLocationEditStatus",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "id": {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  "locationId": {
+                    "exclusiveMinimum": 0,
+                    "maximum": 2147483647,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "id",
+                  "locationId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "enum": [
+                        "pending",
+                        "approved",
+                        "rejected"
+                      ],
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Check the status of your own location edit",
+        "tags": [
+          "request"
+        ]
+      }
+    },
     "/v1/request/reject-submission": {
       "post": {
         "description": "Reject a pending map change request",
