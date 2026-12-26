@@ -11,6 +11,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from features import achievements
 from infrastructure.api_client.exceptions import F3ApiError
 from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
+from utilities import constants
+from utilities.slack import actions
 
 REGION_ID = 17
 
@@ -507,3 +509,138 @@ def test_deactivate_achievement_deletes_by_id(monkeypatch):
 
     assert achievements.deactivate_achievement(5) == {"achievementId": 5}
     api.delete.assert_called_once_with("/v1/achievement/id/5")
+
+
+@pytest.fixture
+def manual_award(monkeypatch):
+    monkeypatch.setattr(constants, "ALL_USERS_ARE_ADMINS", True)
+    monkeypatch.setattr(achievements, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [REGION_ID])
+    admins = MagicMock(return_value=[(None, None), (None, SimpleNamespace(slack_id="U_ADMIN"))])
+    monkeypatch.setattr(achievements, "get_admin_users", admins)
+    options = MagicMock(return_value=[SimpleNamespace(name="Badge", id=5, description="Monthly award")])
+    monkeypatch.setattr(achievements.AchievementService, "get_all_achievements", options)
+    write = MagicMock()
+    monkeypatch.setattr(achievements.DbManager, "create_record", write)
+    visitor = SimpleNamespace(user_id=21, slack_id="U_VISITOR")
+    resolve = MagicMock(return_value=visitor)
+    monkeypatch.setattr(achievements, "get_user", resolve)
+    region = SimpleNamespace(
+        org_id=REGION_ID,
+        team_id="T_REGION",
+        send_achievements=True,
+        achievement_channel="C_AWARDS",
+        achievement_send_option="post_summary",
+    )
+    return SimpleNamespace(
+        admins=admins, options=options, resolve=resolve, write=write, region=region, client=MagicMock()
+    )
+
+
+@pytest.mark.parametrize("actor", [{"user_id": "U_OTHER"}, {"user": {"id": "U_OTHER"}}])
+def test_only_region_admins_can_open_manual_awards(manual_award, actor):
+    bot = manual_award
+    body = {**actor, actions.LOADING_ID: "V_LOADING", "org_id": 99}
+    achievements.build_tag_achievement_form(body, bot.client, MagicMock(), {}, bot.region)
+
+    bot.options.assert_not_called()
+    bot.admins.assert_called_once_with(REGION_ID, "T_REGION")
+    view = bot.client.views_update.call_args.kwargs["view"]
+    assert "region admin" in view["blocks"][0]["text"]["text"]
+    assert "submit" not in view
+    bot.write.assert_not_called()
+    bot.client.chat_postMessage.assert_not_called()
+
+
+def _award_submission():
+    values = {
+        **_state(actions.ACHIEVEMENT_SELECT, _choice("5")),
+        **_state(actions.ACHIEVEMENT_PAX, {"type": "multi_users_select", "selected_users": ["U_VISITOR"]}),
+        **_state(actions.ACHIEVEMENT_DATE, {"type": "datepicker", "selected_date": "2026-01-12"}),
+    }
+    return {"user": {"id": "U_ADMIN"}, "view": {"blocks": [], "state": {"values": values}}}
+
+
+@pytest.mark.parametrize("actor", [{"user_id": "U_ADMIN"}, {"user": {"id": "U_ADMIN"}}])
+def test_access_revoked_after_open_prevents_awards_and_announcements(manual_award, actor, monkeypatch):
+    bot = manual_award
+    body = {**actor, actions.LOADING_ID: "V_LOADING"}
+    achievements.build_tag_achievement_form(body, bot.client, MagicMock(), {}, bot.region)
+    view = bot.client.views_update.call_args.kwargs["view"]
+    assert view["callback_id"] == actions.ACHIEVEMENT_TAG_CALLBACK_ID
+    assert view["blocks"][0]["element"]["options"][0]["value"] == "5"
+    bot.admins.return_value = []
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
+    achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
+    bot.write.assert_not_called()
+    bot.resolve.assert_not_called()
+    bot.client.chat_postMessage.assert_called_once()
+    denial = bot.client.chat_postMessage.call_args.kwargs
+    assert denial["channel"] == "U_ADMIN"
+    assert "region admin" in denial["text"]
+
+
+def _badge(owner, active=True):
+    return SimpleNamespace(
+        specific_org_id=owner,
+        is_active=active,
+        name="Badge",
+        description=None,
+        image_url=None,
+        auto_cadence=achievements.Achievement_Cadence.monthly,
+    )
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [[_badge(99)], [_badge(REGION_ID, active=False)], [], [_badge(None, active=False)]],
+    ids=["foreign", "inactive", "missing", "inactive-national"],
+)
+def test_admin_cannot_award_foreign_inactive_or_missing_achievement(manual_award, monkeypatch, rows):
+    bot = manual_award
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=rows))
+    achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
+    bot.write.assert_not_called()
+    bot.resolve.assert_not_called()
+    bot.client.chat_postMessage.assert_called_once()
+    denial = bot.client.chat_postMessage.call_args.kwargs
+    assert denial["channel"] == "U_ADMIN"
+    assert "achievement" in denial["text"].lower()
+
+
+@pytest.mark.parametrize("owner", [REGION_ID, None])
+def test_admin_can_award_a_visitor_and_announce(manual_award, monkeypatch, owner):
+    bot = manual_award
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(owner)]))
+    achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
+    bot.admins.assert_called_once_with(REGION_ID, "T_REGION")
+    bot.write.assert_called_once()
+    award = bot.write.call_args.args[0]
+    assert (award.achievement_id, award.user_id) == (5, 21)
+    bot.client.chat_postMessage.assert_called_once_with(channel="C_AWARDS", text="🏆 *Badge*\nEarned by <@U_VISITOR>")
+
+
+@pytest.mark.parametrize("missing", ["actor", "team", "region", "alpha", "other_region"])
+def test_submission_requires_verified_region_admin(manual_award, monkeypatch, missing):
+    bot = manual_award
+    body = _award_submission()
+    if missing == "actor":
+        del body["user"]
+    elif missing == "team":
+        bot.region.team_id = None
+    elif missing == "region":
+        bot.region.org_id = None
+    elif missing == "alpha":
+        monkeypatch.setattr(achievements, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [])
+    else:
+        body["org_id"] = 99
+        bot.admins.side_effect = lambda org, team: [(None, SimpleNamespace(slack_id="U_ADMIN"))] if org == 99 else []
+    lookup = MagicMock(return_value=[])
+    monkeypatch.setattr(achievements.DbManager, "find_records", lookup)
+    achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
+    lookup.assert_not_called()
+    bot.write.assert_not_called()
+    if missing == "actor":
+        bot.client.chat_postMessage.assert_not_called()
+    else:
+        bot.client.chat_postMessage.assert_called_once()
+        assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
