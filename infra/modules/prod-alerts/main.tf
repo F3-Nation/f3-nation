@@ -54,7 +54,7 @@ resource "google_monitoring_monitored_project" "production" {
 # test notification after any apply that changes this channel.
 resource "google_monitoring_notification_channel" "prod_alerts" {
   project      = var.project_id
-  display_name = "#prod-alerts"
+  display_name = "Google Cloud Monitoring"
   type         = "slack"
   labels = {
     channel_name = "#prod-alerts"
