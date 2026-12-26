@@ -7,6 +7,7 @@ requires-python = ">=3.13,<3.14"
 dependencies = [
     "duckdb==2.0.1",
     "google-cloud-storage==3.17.2",
+    "posthog==8.2.1",
     "psycopg[binary]==3.3.9",
     "pytz==2026.6",
 ]
