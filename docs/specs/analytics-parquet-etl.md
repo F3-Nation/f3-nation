@@ -101,6 +101,11 @@ Pax Vault independently publishes exactly eleven `pv_*` datasets, including
   release through the same pointer CAS. Consumers read the pointer, then the
   pinned release manifest and exactly its four dataset manifests and objects.
   Analytics and Pax Vault pointer/release chains are entirely independent.
+- That retained release may have the current dataset versions, or `event_info.v1`
+  with the current versions of the other three datasets. No other version mix can
+  be selected, and a new release always needs the current versions. What
+  consumers must tolerate and how to stay on v1 are in the
+  [producer contract](../duckdb-producer-contract.md#7-retention-rollback-and-incomplete-releases).
 
 Analytics uses the independent `analytics-release.v1` release and pointer
 contract; Pax Vault uses `pv-release.v2`. Dataset manifest `columns` is an
@@ -139,11 +144,16 @@ Columns, in order: `id`, `org_id`, `location_id`, `series_id`, `highlight`,
 `sector_org_id`, `sector_name`, `location_name`, `location_description`,
 `location_latitude`, `location_longitude`, `bootcamp_ind`, `run_ind`,
 `ruck_ind`, `first_f_ind`, `second_f_ind`, `third_f_ind`, `pre_workout_ind`,
-`off_the_books_ind`, `vq_ind`, `convergence_ind`, `all_types`, `all_tags`.
+`off_the_books_ind`, `vq_ind`, `convergence_ind`, `all_types`, `all_tags`,
+`event_type_ids`, `event_tag_ids`.
 
-Type/tag aggregations are ordered by name. The region is resolved from the event
-AO or direct region; area is the region's area; territory is the area's parent
-when it is a territory; sector uses `territory.parent_id`, falling back to
+The schema version is `event_info.v2`. `event_type_ids` and `event_tag_ids` are
+`INTEGER[]`, sorted by id, and are an empty list when the event has no types or
+tags. `all_types` and `all_tags` are ordered by name and are null in that case.
+Because the sort orders differ, never pair ids with names by position.
+
+The region is resolved from the event AO or direct region; area is the region's
+area; territory is the area's parent when it is a territory; sector uses `territory.parent_id`, falling back to
 `area.parent_id` when there is no territory. Area and territory joins are
 org-type constrained. Rows with inactive events or null `pax_count` are
 excluded. No synthetic `refreshed_at` column is projected.
