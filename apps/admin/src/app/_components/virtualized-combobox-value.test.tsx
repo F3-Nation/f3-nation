@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Dialog, DialogContent, DialogTitle } from "@acme/ui/dialog";
 import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 
 beforeEach(() => {
@@ -502,6 +503,18 @@ describe("VirtualizedCombobox value sync", () => {
     expect(screen.getByRole("combobox").title).toBe("Alpha");
     rerender(<VirtualizedCombobox options={[]} value={["a", "b"]} isMulti />);
     expect(screen.getByRole("combobox").hasAttribute("title")).toBe(false);
+  });
+
+  it("sits in a dialog column that cannot grow past the dialog", () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>Pick</DialogTitle>
+          <VirtualizedCombobox options={options} value="a" />
+        </DialogContent>
+      </Dialog>,
+    );
+    expect([...screen.getByRole("dialog").classList]).toContain("grid-cols-1");
   });
 
   it("adds no hover text when nothing is selected", () => {
