@@ -3,7 +3,7 @@
 # fixtures and logs every GraphQL request: name-to-ID resolution, that nothing
 # is written when any value or issue is unknown, TSV columns staying aligned
 # around empty cells, GraphQL `errors` and empty responses failing the run,
-# `get` output, untriaged filtering and pagination, and multi-row apply order.
+# `get` and `list` output, untriaged filtering and pagination, and multi-row apply order.
 # Run directly: bash .agents/skills/issue-triage/scripts/issue-fields.test.sh
 set -uo pipefail
 
@@ -246,6 +246,20 @@ rm "$tmp_dir/empty-response"
 assert_eq "get prints the issue's Type, Priority, Effort and App" \
   '{"type":"Bug","priority":"High","effort":"Low","app":["Map"]}' \
   "$(bash "$fields" get 1 | jq -c '{type,priority,effort,app}')"
+
+# list: every open issue, triaged or not, across pages.
+reset_log
+assert_eq "list prints triaged and untriaged issues from every page" "1 High
+2 null
+3 High" "$(bash "$fields" list | jq -r '"\(.number) \(.priority)"')"
+assert_eq "list requests each page once" "2" "$(grep -c 'issues(first' "$REQUEST_LOG")"
+
+# list: a page that says more follow but repeats the cursor fails the run.
+reset_log
+touch "$tmp_dir/stuck-cursor"
+bash "$fields" list >/dev/null 2>&1
+assert_eq "list fails when the cursor doesn't advance" "1" "$?"
+rm -f "$tmp_dir/stuck-cursor"
 
 # untriaged: only issues missing a type or any triage field, across pages.
 reset_log
