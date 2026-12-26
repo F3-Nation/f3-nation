@@ -1,10 +1,11 @@
 "use client";
 
+import { RERENDER_LOGS } from "~/map-constants";
 import Link from "next/link";
 import { Maximize2, X } from "lucide-react";
 
 import { getReadableDayOfWeek } from "@acme/shared/app/functions";
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
+
 import { TestId } from "@acme/shared/common/enums";
 import { cn } from "@acme/ui";
 

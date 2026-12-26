@@ -1,10 +1,10 @@
 "use client";
 
-import * as React from "react";
+import { FeedbackType } from "~/map-constants";
+import type { FeedbackSchema } from "~/map-constants";
 
-import type { FeedbackSchema } from "@acme/shared/app/constants";
 import { feedbackSchema } from "@acme/shared/app/constants";
-import { FeedbackType } from "@acme/shared/app/enums";
+
 import { Button } from "@acme/ui/button";
 import {
   Card,
@@ -16,6 +16,7 @@ import {
 } from "@acme/ui/card";
 import {
   Form,
+  FormControl,
   FormField,
   FormItem,
   FormLabel,
@@ -49,7 +50,6 @@ const typeToTitle = (type: FeedbackType) => {
 };
 
 export const SubmitBugReportCard = () => {
-  const id = React.useId();
   const submitFeedback = useMutation(orpc.map.submitFeedback.mutationOptions());
   const form = useForm({
     schema: feedbackSchema,
@@ -104,9 +104,11 @@ export const SubmitBugReportCard = () => {
                   <FormItem className="py-1">
                     <FormLabel>Type</FormLabel>
                     <Select value={field.value} onValueChange={field.onChange}>
-                      <SelectTrigger id={`area-${id}`} aria-label="Area">
-                        <SelectValue placeholder="Select" />
-                      </SelectTrigger>
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="Select" />
+                        </SelectTrigger>
+                      </FormControl>
                       <SelectContent>
                         {FeedbackType.map((type) => (
                           <SelectItem key={type} value={type}>
@@ -128,20 +130,21 @@ export const SubmitBugReportCard = () => {
               render={({ field }) => (
                 <FormItem className="py-1">
                   <FormLabel>Subject</FormLabel>
-                  <Input
-                    id={`subject-${id}`}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder={
-                      type === "bug"
-                        ? "When I do x, y happens, but I expected z"
-                        : type === "feature request"
-                          ? "I would like to see ..."
-                          : type === "feedback"
-                            ? "I have feedback about ..."
-                            : "Other"
-                    }
-                  />
+                  <FormControl>
+                    <Input
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder={
+                        type === "bug"
+                          ? "When I do x, y happens, but I expected z"
+                          : type === "feature request"
+                            ? "I would like to see ..."
+                            : type === "feedback"
+                              ? "I have feedback about ..."
+                              : "Other"
+                      }
+                    />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
@@ -154,12 +157,13 @@ export const SubmitBugReportCard = () => {
               render={({ field }) => (
                 <FormItem className="py-1">
                   <FormLabel>Description</FormLabel>
-                  <Textarea
-                    id={`description-${id}`}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Please include all information relevant to your issue."
-                  />
+                  <FormControl>
+                    <Textarea
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Please include all information relevant to your issue."
+                    />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
@@ -172,12 +176,13 @@ export const SubmitBugReportCard = () => {
               render={({ field }) => (
                 <FormItem className="py-1">
                   <FormLabel>Email</FormLabel>
-                  <Input
-                    id={`email-${id}`}
-                    value={field.value}
-                    onChange={field.onChange}
-                    placeholder="Please include your email if you'd like us to follow up with you."
-                  />
+                  <FormControl>
+                    <Input
+                      value={field.value}
+                      onChange={field.onChange}
+                      placeholder="Please include your email if you'd like us to follow up with you."
+                    />
+                  </FormControl>
                   <FormMessage />
                 </FormItem>
               )}
