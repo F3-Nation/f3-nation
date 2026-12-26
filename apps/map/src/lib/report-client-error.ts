@@ -17,8 +17,8 @@ export function reportClientError(error: unknown) {
   } catch (reportErr) {
     // console.error, not logError: @acme/logger is pino and does not run
     // in the browser, so there is no approved alternative here. Swallowing
-    // instead would make a failure to report look identical to "no errors
-    // occurred". A documented exception to AGENTS.md's no-console rule — see
+    // instead would hide a throw that escapes posthog-js. A documented
+    // exception to AGENTS.md's no-console rule — see
     // docs/OBSERVABILITY_PLAN.md §6.
     console.error("posthog.capture_exception_failed", reportErr);
   }
