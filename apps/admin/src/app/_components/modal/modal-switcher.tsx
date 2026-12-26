@@ -15,9 +15,10 @@ import AdminRequestsModal from "./admin-requests-modal";
 import AdminUsersModal from "./admin-users-modal";
 import AdminWorkoutsModal from "./admin-workouts-modal";
 import DeleteModal from "./delete-modal";
+import { AuthContent } from "~/app/auth/components/auth-components";
 import { FullImageModal } from "@acme/ui/full-image-modal";
 import { QRCodeModal } from "@acme/ui/qr-code-modal";
-import SignInModal from "./sign-in-modal";
+import SignInModal from "@acme/ui/sign-in-modal";
 
 interface ModalRuntimeConfig {
   googleApiKey: string;
@@ -119,8 +120,14 @@ export const ModalSwitcher = ({
           data={data as DataType[ModalType.FULL_IMAGE]}
         />
       );
-    case ModalType.SIGN_IN:
-      return <SignInModal data={data as DataType[ModalType.SIGN_IN]} />;
+    case ModalType.SIGN_IN: {
+      const signIn = data as DataType[ModalType.SIGN_IN];
+      return (
+        <SignInModal closeModal={closeModal}>
+          <AuthContent callbackUrl={signIn.callbackUrl} withWrapper={false} />
+        </SignInModal>
+      );
+    }
     default:
       console.error(`Modal type ${type} not found`);
       return null;
