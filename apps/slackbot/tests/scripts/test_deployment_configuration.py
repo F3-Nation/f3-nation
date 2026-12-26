@@ -691,3 +691,64 @@ def test_an_ordinary_posthog_host_url_is_accepted(tmp_path: Path):
     assert result.returncode == 0, result.stdout + result.stderr
     updates = [c for c in calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]
     assert len(updates) == 2
+
+
+@pytest.mark.parametrize(
+    "target,url",
+    [
+        ("staging", "https://api.f3nation.com"),
+        ("staging", "https://api.f3nation.com/"),
+        ("staging", "http://staging.api.f3nation.com"),
+        ("staging", "https://staging.api.f3nation.com/v1"),
+        ("staging", "   "),
+        ("prod", "https://staging.api.f3nation.com"),
+        ("prod", "https://staging.api.f3nation.com/"),
+        ("prod", "http://api.f3nation.com"),
+    ],
+)
+def test_mismatched_api_base_url_aborts_before_any_cloud_call(tmp_path: Path, target: str, url: str):
+    result, calls = _run_cloud_run_env(
+        tmp_path,
+        target,
+        f"F3_API_BASE_URL={url}\nEMAIL_FROM=n@example.test\n",
+        secret_exists=True,
+    )
+    assert result.returncode != 0
+    assert f"F3_API_BASE_URL for --env {target}" in result.stdout
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "target,url",
+    [
+        ("staging", "https://staging.api.f3nation.com"),
+        ("staging", "https://staging.api.f3nation.com/"),
+        ("prod", "https://api.f3nation.com"),
+        ("prod", "https://api.f3nation.com/"),
+    ],
+)
+def test_matching_api_base_url_is_accepted(tmp_path: Path, target: str, url: str):
+    result, calls = _run_cloud_run_env(
+        tmp_path,
+        target,
+        f"F3_API_BASE_URL={url}\nEMAIL_FROM=n@example.test\n",
+        secret_exists=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    updates = [c for c in calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]
+    assert len(updates) == 2
+    for call in updates:
+        env_assignments = [
+            part.lstrip("^") for part in call[call.index("--update-env-vars") + 1].split("__F3_ENV_DELIM__")
+        ]
+        assert f"F3_API_BASE_URL={url}" in env_assignments
+
+
+def test_cloud_run_example_points_api_base_url_at_staging():
+    example = (REPO_ROOT / "apps/slackbot/.env.cloud-run.example").read_text()
+    assignments = dict(
+        line.split("=", maxsplit=1) for line in example.splitlines() if line and not line.startswith("#")
+    )
+    assert assignments["F3_API_BASE_URL"] == "https://staging.api.f3nation.com"
+    assert assignments["MAP_REVALIDATION_URL"].startswith("https://staging.api.f3nation.com/")
+    assert assignments["FILE_BUCKET_PREFIX"].endswith("-staging")
