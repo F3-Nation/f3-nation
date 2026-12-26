@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -449,6 +450,49 @@ describe("VirtualizedCombobox value sync", () => {
     expect(
       screen.getByRole("combobox", { name: "Pick" }).textContent,
     ).toContain("Pick");
+  });
+
+  it("cuts a long selected label short and shows it in full on hover", () => {
+    render(
+      <VirtualizedCombobox
+        options={options}
+        value="a"
+        searchPlaceholder="Pick"
+      />,
+    );
+    const trigger = screen.getByRole("combobox");
+    expect(trigger.title).toBe("Alpha");
+    const value = within(trigger).getByText("Alpha");
+    expect([...value.classList]).toEqual(
+      expect.arrayContaining(["min-w-0", "overflow-hidden", "text-ellipsis"]),
+    );
+    // A caller's `whitespace-normal` on the trigger must still wrap the label.
+    expect([...value.classList]).not.toContain("truncate");
+    expect([...value.classList]).not.toContain("whitespace-nowrap");
+  });
+
+  it("cuts only the first of several labels short, never the count", () => {
+    render(
+      <VirtualizedCombobox
+        options={options}
+        value={["a", "c"]}
+        isMulti
+        searchPlaceholder="Pick"
+      />,
+    );
+    const trigger = screen.getByRole("combobox");
+    expect(trigger.title).toBe("Alpha, Charlie");
+    expect([...within(trigger).getByText("Alpha").classList]).toEqual(
+      expect.arrayContaining(["min-w-0", "overflow-hidden", "text-ellipsis"]),
+    );
+    expect([...within(trigger).getByText("+1").classList]).toContain(
+      "shrink-0",
+    );
+  });
+
+  it("adds no hover text when nothing is selected", () => {
+    render(<VirtualizedCombobox options={options} searchPlaceholder="Pick" />);
+    expect(screen.getByRole("combobox").hasAttribute("title")).toBe(false);
   });
 
   it("follows the `value` prop when it changes (string and array)", () => {

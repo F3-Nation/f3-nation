@@ -347,11 +347,15 @@ export function VirtualizedCombobox<T>({
     }
   };
 
+  const selectedLabels = selectedOptions
+    .map((value) => valueToLabel[value])
+    .join(", ");
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       {selectedOptions.length > 1 ? (
         <span id={selectionDescriptionId} className="sr-only">
-          {selectedOptions.map((value) => valueToLabel[value]).join(", ")}
+          {selectedLabels}
         </span>
       ) : null}
       <PopoverTrigger asChild className="group relative w-full">
@@ -361,6 +365,7 @@ export function VirtualizedCombobox<T>({
           role="combobox"
           aria-label={label ?? searchPlaceholder ?? "Select an option"}
           aria-describedby={selectionDescriptionId}
+          title={selectedLabels || undefined}
           className={cn(
             "relative flex w-full items-center rounded-md border px-3 py-1 pr-8 text-left ring-offset-white placeholder:text-slate-500",
             "dark:border-slate-800 dark:bg-slate-950 dark:ring-offset-slate-950 dark:placeholder:text-slate-400 dark:focus-visible:ring-slate-300",
@@ -377,18 +382,22 @@ export function VirtualizedCombobox<T>({
             {label}
             {required ? <span className="text-red-500">*</span> : null}
           </label>
+          {/* The button sets nowrap, so a caller can pass whitespace-normal to
+              wrap a long label instead of cutting it short. */}
           <div
             id={selectedOptions.length > 1 ? undefined : selectionDescriptionId}
-            className={cn("w-full text-left text-sm leading-3 font-normal")}
+            className="w-full min-w-0 overflow-hidden text-left text-sm leading-5 font-normal text-ellipsis"
           >
             {!selectedOptions.length ? (
               searchPlaceholder
             ) : selectedOptions.length === 1 ? (
               valueToLabel[selectedOptions[0]!]
             ) : selectedOptions.length > 1 ? (
-              <div>
-                {valueToLabel[selectedOptions[0]!]}{" "}
-                <span className="">+{selectedOptions.length - 1} </span>
+              <div className="flex gap-1">
+                <span className="min-w-0 overflow-hidden text-ellipsis">
+                  {valueToLabel[selectedOptions[0]!]}
+                </span>
+                <span className="shrink-0">+{selectedOptions.length - 1}</span>
               </div>
             ) : null}
           </div>
