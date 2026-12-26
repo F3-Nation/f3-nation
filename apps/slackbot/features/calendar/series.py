@@ -259,6 +259,15 @@ def build_series_add_form(
         form.delete_block(actions.CALENDAR_ADD_SERIES_START_DATE)
         parent_metadata.setdefault("original_end", edit_event.end_date)
         parent_metadata["series_start"] = edit_event.start_date
+        # Submit compares against these so a stale form only changes the flags this editor toggled.
+        parent_metadata.setdefault(
+            "original_meta_flags",
+            [
+                key
+                for key in (META_EXCLUDE_FROM_PAX_VAULT, META_DO_NOT_SEND_AUTO_PREBLASTS)
+                if safe_get(edit_event, "meta") and safe_get(edit_event.meta, key)
+            ],
+        )
         initial_values = {
             actions.CALENDAR_ADD_SERIES_NAME: edit_event.name,
             actions.CALENDAR_ADD_SERIES_DESCRIPTION: edit_event.description,
@@ -478,14 +487,18 @@ def handle_series_add(body: dict, client: WebClient, logger: Logger, context: di
         if (end_date is not None or clear_end_date) and metadata.get("original_end") != existing_series.end_date:
             raise SeriesEditError("The series end date changed. Reopen the series and try again.")
         merged_meta = dict(safe_get(existing_series, "meta") or {})
-        if exclude_from_pax_vault:
-            merged_meta[META_EXCLUDE_FROM_PAX_VAULT] = True
-        else:
-            merged_meta.pop(META_EXCLUDE_FROM_PAX_VAULT, None)
-        if do_not_send_auto_preblasts:
-            merged_meta[META_DO_NOT_SEND_AUTO_PREBLASTS] = True
-        else:
-            merged_meta.pop(META_DO_NOT_SEND_AUTO_PREBLASTS, None)
+        original_flags = metadata.get("original_meta_flags")
+        for key, checked in (
+            (META_EXCLUDE_FROM_PAX_VAULT, exclude_from_pax_vault),
+            (META_DO_NOT_SEND_AUTO_PREBLASTS, do_not_send_auto_preblasts),
+        ):
+            # Keep the stored value for a flag this editor left as it was when the form opened.
+            if original_flags is not None and checked == (key in original_flags):
+                continue
+            if checked:
+                merged_meta[key] = True
+            else:
+                merged_meta.pop(key, None)
 
         series_service.update_series(
             series_id=series_id,

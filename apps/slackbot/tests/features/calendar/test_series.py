@@ -876,6 +876,36 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         call_kwargs = svc.update_series.call_args.kwargs
         self.assertEqual(call_kwargs["meta"], {})
 
+    def test_update_stale_form_keeps_flags_it_did_not_toggle(self):
+        from features.calendar.series import build_series_add_form
+
+        # The form opens with only the Pax Vault exclusion set.
+        svc = _make_series_service(by_id=_make_series(id=1, meta={"exclude_from_pax_vault": True}))
+        body = self._make_body(series_id=1, description="Unrelated change", selected_options=[])
+        body["actions"] = [{"action_id": actions.CALENDAR_ADD_SERIES_AO}]
+        body["view"]["hash"] = "revision"
+        client = MagicMock()
+        self.aos.get_ao_by_id.return_value = None
+        with (
+            patch("features.calendar.series._build_series_service", return_value=svc),
+            patch("features.calendar.series._build_location_service"),
+            patch("features.calendar.series._build_event_type_service"),
+            patch("features.calendar.series._build_event_tag_service"),
+            patch("features.calendar.series.build_series_list_form"),
+            patch("features.calendar.series.trigger_map_revalidation"),
+        ):
+            build_series_add_form(body, client, MagicMock(), {}, _make_region_record())
+            body["view"]["private_metadata"] = client.views_update.call_args.kwargs["view"]["private_metadata"]
+
+            # Another editor opts out of auto-preblasts before this editor saves with both boxes unchecked.
+            svc.get_by_id.return_value = _make_series(
+                id=1, meta={"exclude_from_pax_vault": True, "do_not_send_auto_preblasts": True}
+            )
+            handle_series_add(body, client, MagicMock(), {}, _make_region_record())
+
+        # The opt-out added after the form opened survives; the exclusion this editor unchecked is cleared.
+        self.assertEqual(svc.update_series.call_args.kwargs["meta"], {"do_not_send_auto_preblasts": True})
+
 
 class BuildSeriesServiceTest(unittest.TestCase):
     @patch("features.calendar.series.get_api_series_repository")
