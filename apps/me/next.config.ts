@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 import { nextSecurityHeaders } from "@acme/security-headers";
 
 const nextConfig: NextConfig = {
+  reactStrictMode: true,
   output: "standalone",
   poweredByHeader: false,
   headers: nextSecurityHeaders({ frame: "deny" }),
