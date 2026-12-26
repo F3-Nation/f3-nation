@@ -1,4 +1,5 @@
-import { CLOSE_ZOOM, USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
+import { CLOSE_ZOOM } from "~/map-constants";
+import { USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
 import { safeParseFloat } from "@acme/shared/common/functions";
 
 // Google Maps zoom range

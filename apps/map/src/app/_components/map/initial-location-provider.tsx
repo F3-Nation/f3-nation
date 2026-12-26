@@ -1,5 +1,6 @@
 "use client";
 
+import { DEFAULT_ZOOM } from "~/map-constants";
 import type { ReactNode } from "react";
 import {
   createContext,
@@ -11,11 +12,7 @@ import {
 } from "react";
 import { useSearchParams } from "next/navigation";
 
-import {
-  DEFAULT_CENTER,
-  DEFAULT_ZOOM,
-  USER_LOCATION_ZOOM,
-} from "@acme/shared/app/constants";
+import { DEFAULT_CENTER, USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 import { safeParseFloat, safeParseInt } from "@acme/shared/common/functions";
 

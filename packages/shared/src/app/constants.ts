@@ -2,13 +2,9 @@ import { z } from "zod";
 
 export const F3_NATION_ORG_ID = 1;
 
-export const SHORT_DAY_ORDER = ["Su", "M", "Tu", "W", "Th", "F", "Sa"] as const;
-
-export const DEFAULT_ZOOM = 2.9;
 export const BOONE_CENTER = [36.211104, -81.660849] as [number, number];
 export const DEFAULT_CENTER = BOONE_CENTER;
 
-export const CLOSE_ZOOM = 13;
 // Map pins show their workout days ("Tu Th Sa") from this zoom (about a
 // 15–25 mile view); below it each location is a plain pin.
 export const DAY_LABEL_ZOOM = 12;
@@ -16,7 +12,6 @@ export const DAY_LABEL_ZOOM = 12;
 export const USER_LOCATION_ZOOM = 10;
 // Map theme for visitors who haven't picked one in Settings
 export const MAP_DEFAULT_THEME = "dark";
-export const COUNTRY_ZOOM = 5; // below 5 it is red
 
 export enum BreakPoints {
   MD = 640,
@@ -42,8 +37,6 @@ export const ADMIN_SIDEBAR_WIDTH = 240;
 export const ADMIN_HEADER_HEIGHT = 64;
 
 export const MAX_PLACES_AUTOCOMPLETE_RADIUS = 50000;
-
-export const SELECTED_ITEM_DEBOUNCE_TIME_MS = 100;
 
 export const Z_INDEX = {
   NAVIGATION_MENU: 1,
@@ -114,8 +107,6 @@ export const Z_INDEX = {
   LOADING_MODAL: 9001,
 } as const;
 
-export const MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS = 3;
-
 // Length caps mirror packages/api/src/router/map/index.ts's feedbackSchema so
 // the form flags an over-length field inline instead of round-tripping to an
 // API validation error.
@@ -125,8 +116,6 @@ export const feedbackSchema = z.object({
   email: z.string().max(320),
   description: z.string().max(5000),
 });
-
-export type FeedbackSchema = z.infer<typeof feedbackSchema>;
 
 // Descriptive access level per route; nothing reads it to enforce access.
 // Real checks live in apps/admin/src/proxy.ts and the API procedures.
@@ -245,9 +234,6 @@ export const routes = {
     },
   },
 } as const satisfies Routes;
-
-export const START_END_TIME_DB_FORMAT = "HHmm";
-export const START_END_TIME_DISPLAY_FORMAT = "h:mmA";
 
 export const COUNTRIES = [
   { name: "Afghanistan", code: "AF" },

@@ -1,10 +1,11 @@
 "use client";
 
+import { FeedbackType } from "~/map-constants";
+import type { FeedbackSchema } from "~/map-constants";
 import * as React from "react";
 
-import type { FeedbackSchema } from "@acme/shared/app/constants";
 import { feedbackSchema } from "@acme/shared/app/constants";
-import { FeedbackType } from "@acme/shared/app/enums";
+
 import { Button } from "@acme/ui/button";
 import {
   Card,

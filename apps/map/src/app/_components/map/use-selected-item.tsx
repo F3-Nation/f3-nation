@@ -1,9 +1,7 @@
+import { CLOSE_ZOOM, RERENDER_LOGS } from "~/map-constants";
 import { useEffect, useMemo, useState } from "react";
 import { useMap } from "@vis.gl/react-google-maps";
 import debounce from "lodash/debounce";
-
-import { CLOSE_ZOOM } from "@acme/shared/app/constants";
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 
 import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { dateToDayOfWeek } from "~/utils/date";

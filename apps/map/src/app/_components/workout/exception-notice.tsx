@@ -1,7 +1,7 @@
 import {
   START_END_TIME_DB_FORMAT,
   START_END_TIME_DISPLAY_FORMAT,
-} from "@acme/shared/app/constants";
+} from "~/map-constants";
 import { cn } from "@acme/ui";
 
 import type { ExceptionNotice as Notice } from "~/utils/event-status-map";
