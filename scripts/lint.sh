@@ -25,6 +25,7 @@ lint_fix_status=0
 local_ports_status=0
 review_links_status=0
 skill_frontmatter_status=0
+repo_rules_status=0
 gh_check_status=0
 release_protections_status=0
 dockerfile_installs_status=0
@@ -67,6 +68,8 @@ node scripts/check-review-links.mjs || review_links_status=$?
 bash scripts/check-review-links.test.sh || review_links_status=$?
 node scripts/check-skill-frontmatter.mjs || skill_frontmatter_status=$?
 bash scripts/check-skill-frontmatter.test.sh || skill_frontmatter_status=$?
+node scripts/check-repo-rules.mjs || repo_rules_status=$?
+bash scripts/check-repo-rules.test.sh || repo_rules_status=$?
 bash scripts/gh-check.test.sh || gh_check_status=$?
 bash scripts/release-protections.test.sh || release_protections_status=$?
 node scripts/check-dockerfile-global-installs.mjs || dockerfile_installs_status=$?
@@ -169,6 +172,10 @@ fi
 
 if [ "$skill_frontmatter_status" -ne 0 ]; then
   exit "$skill_frontmatter_status"
+fi
+
+if [ "$repo_rules_status" -ne 0 ]; then
+  exit "$repo_rules_status"
 fi
 
 if [ "$gh_check_status" -ne 0 ]; then

@@ -51,8 +51,7 @@ Relevant files:
 
 - `apps/me/src/lib/auth/constants.ts`
 - `apps/me/src/lib/auth/server.ts`
-- `apps/me/src/lib/auth/tokens.ts`
-- `apps/me/middleware.ts`
+- `apps/me/src/proxy.ts`
 
 Cookie set:
 
@@ -60,24 +59,24 @@ Cookie set:
 - `refresh_token`: longer-lived token used only for server-side refresh
 - `oauth_csrf`, `oauth_code_verifier`: short-lived login-flow cookies
 
-The access and refresh tokens are never exposed to client-side JavaScript. They are only read in route handlers, server components, and middleware.
+The access and refresh tokens are never exposed to client-side JavaScript. They are only read in route handlers, server components, and the proxy.
 
-### Middleware Refresh
+### Proxy Refresh
 
 Relevant file:
 
-- `apps/me/middleware.ts`
+- `apps/me/src/proxy.ts`
 
-Middleware protects non-public routes and handles token refresh:
+The proxy protects non-public routes and handles token refresh:
 
-1. Allow public routes and static assets.
+1. Allow public routes, `/api/auth/*` and static assets.
 2. Read `access_token` and `refresh_token` cookies.
-3. If the access token is still usable, continue.
-4. If the access token is missing or expired but a refresh token exists, request a fresh token set from the auth provider.
+3. If the access token passes signature (against the auth provider's JWKS) and expiry verification, continue. If the token hasn't expired but the JWKS can't be fetched, also continue, so an auth-server outage doesn't log users out.
+4. If the access token is missing, expired or invalid but a refresh token exists, request a fresh token set from the auth provider.
 5. Rotate cookies on success.
-6. Clear auth cookies and redirect to `/` on failure.
+6. When refresh fails on a navigation request, clear auth cookies and redirect to `/`; `/<year>` is let through instead, to show its sign-in invitation. Other requests get a 401 and keep their cookies, because concurrent requests race to redeem the same refresh token and only one wins.
 
-Middleware uses lightweight JWT payload inspection only to determine whether refresh is needed. Final identity validation still happens server-side through the provider `userinfo` endpoint.
+Server components verify the access token again through `requireAuth()`, so a protected page is not reachable with a forged or expired token even if the proxy is bypassed.
 
 ### Server-Side User Resolution
 
@@ -85,13 +84,13 @@ Relevant file:
 
 - `apps/me/src/lib/auth/server.ts`
 
-`getSessionUser()` and `requireAuth()` now work by:
+`getSessionUser()` and `requireAuth()` work by:
 
 1. Reading the `access_token` cookie.
-2. Calling the auth provider `userinfo` endpoint.
-3. Mapping that response into the app's `SessionPayload` shape.
+2. Verifying its signature against the auth provider's JWKS with `verifyAccessToken` from `@f3nation/sso-next-old`.
+3. Checking the `sub` and `email` claims and mapping them into the app's `SessionPayload` shape.
 
-If the token is missing or invalid, `requireAuth()` redirects to `/`.
+If the token is missing or invalid, or the auth provider's keys can't be fetched to check it, `requireAuth()` redirects to `/`. `checkSession()` reports that last case separately, as `unavailable`.
 
 ### API Calls
 
@@ -148,24 +147,22 @@ The API still has its own auth and secret requirements, but apps/me no longer de
 | `oauth_csrf`          | CSRF protection for callback | `httpOnly`, `secure` in production, `sameSite=lax`, short-lived |
 | `oauth_code_verifier` | PKCE verifier                | `httpOnly`, `secure` in production, `sameSite=lax`, short-lived |
 
-The OAuth flow cookies are cleared immediately after callback handling. Auth cookies are cleared on logout and when refresh fails.
+The OAuth flow cookies are cleared immediately after callback handling. Auth cookies are cleared on logout and when refresh fails on a navigation request.
 
-## Middleware & Route Protection
+## Proxy & Route Protection
 
 Public routes:
 
 - `/`
-- `/api/auth/login`
-- `/api/auth/callback`
-- `/api/auth/logout`
-- `/api/auth/me`
+- `/health`
+- every route under `/api/auth/`
 - `/<year>` (four digits), for a visitor with no session only: the Beatdown
   Breakdown's sign-in invitation and its link-preview tags. It renders no
   user data and makes no API call; see
   [the page spec](../../../docs/specs/me-breakdown-page.md), AC-4.
 - static assets and framework internals
 
-Protected routes require a valid token path. Missing or stale tokens lead to either a middleware refresh or a redirect back to the login page.
+Protected routes require a valid token path. A missing or stale token leads to a refresh in the proxy. If there is no refresh token or the refresh fails, a page load redirects to the login page (`/<year>` shows its sign-in invitation instead) and an API request gets a 401.
 
 ## Known Risks & Watch Points
 
@@ -177,7 +174,7 @@ Mitigation:
 
 - store refresh tokens only in `httpOnly` cookies
 - revoke refresh tokens on logout
-- clear auth cookies immediately when refresh fails
+- clear auth cookies when refresh fails on a navigation request; other requests keep them, because a concurrent request may have just rotated the token
 
 ### Access token theft
 
@@ -214,7 +211,7 @@ Mitigation: keep provider identity data and F3 records aligned.
 
 ### Adding a New Protected Route
 
-1. Use `requireAuth()` or `requireAccessToken()` in server-side handlers.
+1. Use `requireAuth()` from `apps/me/src/lib/auth/server.ts` in server-side handlers. If a page must tell a signed-out visitor from a sign-in outage, use `checkSession()` instead and handle each status: it never redirects.
 2. If the route calls the API, use `apps/me/src/lib/api/client.ts` so the access token is forwarded consistently.
 3. Add tests for missing auth, expired auth, and successful auth.
 
@@ -227,5 +224,5 @@ Mitigation: keep provider identity data and F3 records aligned.
 ### Changing Cookie Behavior
 
 1. Update `apps/me/src/lib/auth/constants.ts`.
-2. Confirm callback, middleware, and logout all still agree on cookie names and TTLs.
+2. Confirm callback, proxy, and logout all still agree on cookie names and TTLs.
 3. Re-run app tests and typecheck.
