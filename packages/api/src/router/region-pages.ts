@@ -26,6 +26,12 @@ const workoutSchema = z.object({
   type: z.string().describe("Primary event type"),
   types: z.array(z.string()).describe("All event types"),
   group: z.string().describe("Day of week (lowercase)"),
+  cadence: z
+    .string()
+    .nullable()
+    .describe(
+      'How often it runs, e.g. "Monthly · 3rd Wednesday"; null when it runs every week',
+    ),
   notes: z.string().nullable().describe("Event description"),
   latitude: z.number().nullable(),
   longitude: z.number().nullable(),
@@ -111,6 +117,9 @@ async function selectWorkouts(
       regionId: regionOrg.id,
       name: schema.events.name,
       dayOfWeek: schema.events.dayOfWeek,
+      recurrencePattern: schema.events.recurrencePattern,
+      recurrenceInterval: schema.events.recurrenceInterval,
+      indexWithinInterval: schema.events.indexWithinInterval,
       startTime: schema.events.startTime,
       endTime: schema.events.endTime,
       description: schema.events.description,

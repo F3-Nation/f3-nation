@@ -13,6 +13,7 @@ const at = (id: string, group: string): Workout =>
     type: "Run",
     types: ["Run"],
     group,
+    cadence: null,
     notes: null,
     latitude: null,
     longitude: null,

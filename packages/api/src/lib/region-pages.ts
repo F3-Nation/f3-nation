@@ -1,5 +1,8 @@
 import kebabCase from "lodash/kebabCase";
 
+import type { DayOfWeek, EventCadence } from "@acme/shared/app/enums";
+import { formatSeriesCadence } from "@acme/shared/app/series-schedule";
+
 /**
  * Pure shaping helpers for the public region pages (apps/region-pages). They
  * run at read time on rows from the live tables, via `regionPages.*`.
@@ -9,7 +12,10 @@ export interface RegionPageWorkoutRow {
   id: number;
   regionId: number;
   name: string;
-  dayOfWeek: string | null;
+  dayOfWeek: DayOfWeek | null;
+  recurrencePattern: EventCadence | null;
+  recurrenceInterval: number | null;
+  indexWithinInterval: number | null;
   startTime: string | null;
   endTime: string | null;
   description: string | null;
@@ -32,6 +38,8 @@ export interface RegionPageWorkout {
   type: string;
   types: string[];
   group: string;
+  /** How often it runs; null when it runs every week. */
+  cadence: string | null;
   notes: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -231,6 +239,7 @@ export function toRegionPageWorkout(
     type,
     types,
     group: row.dayOfWeek,
+    cadence: formatSeriesCadence(row),
     notes: row.description,
     latitude: row.latitude,
     longitude: row.longitude,
@@ -247,14 +256,15 @@ const scheduleKey = (workout: RegionPageWorkout): string =>
     workout.regionId,
     workout.name.trim(),
     workout.group,
+    workout.cadence,
     workout.time,
     workout.location,
   ]);
 
 /**
- * Collapse workouts that share a schedule identity (region, name, day, time,
- * location), keeping the one with the highest event id, so a series entered
- * twice renders once.
+ * Collapse workouts that share a schedule identity (region, name, day, cadence,
+ * time, location), keeping the one with the highest event id, so a series
+ * entered twice renders once.
  */
 export function dedupeWorkouts(
   workouts: RegionPageWorkout[],

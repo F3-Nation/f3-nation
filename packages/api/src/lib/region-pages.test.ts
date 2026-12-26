@@ -24,6 +24,9 @@ const row = (
   regionId: 1,
   name: "The Foundry",
   dayOfWeek: "friday",
+  recurrencePattern: "weekly",
+  recurrenceInterval: 1,
+  indexWithinInterval: 1,
   startTime: "0515",
   endTime: "0600",
   description: "Meet in the lot",
@@ -162,6 +165,7 @@ describe("toRegionPageWorkout", () => {
       type: "Run",
       types: ["Run", "Ruck"],
       group: "friday",
+      cadence: null,
       notes: "Meet in the lot",
       latitude: 35.2,
       longitude: -106.6,
@@ -171,6 +175,14 @@ describe("toRegionPageWorkout", () => {
       zip: "87124",
       country: "US",
     });
+  });
+
+  it("labels a workout that doesn't run every week", () => {
+    expect(
+      toRegionPageWorkout(
+        row({ recurrencePattern: "monthly", indexWithinInterval: 3 }),
+      )?.cadence,
+    ).toBe("Monthly · 3rd Friday");
   });
 
   it("skips rows without an event type or day of week", () => {
@@ -199,6 +211,50 @@ describe("dedupeWorkouts", () => {
       workout({ id: "3", location: "Somewhere else" }),
     ]);
     expect(result).toHaveLength(3);
+  });
+});
+
+describe("dedupeWorkouts by cadence", () => {
+  const shaped = (overrides: Partial<RegionPageWorkoutRow>) => {
+    const result = toRegionPageWorkout(row(overrides));
+    if (!result) throw new Error("fixture row must be valid");
+    return result;
+  };
+
+  it("keeps workouts that run on different weeks of the month", () => {
+    const monthly = { recurrencePattern: "monthly" } as const;
+    const result = dedupeWorkouts([
+      shaped({ ...monthly, id: 1, indexWithinInterval: 1 }),
+      shaped({ ...monthly, id: 2, indexWithinInterval: 3 }),
+      shaped({ id: 3 }),
+    ]);
+    expect(result.map((w) => w.id)).toEqual(["1", "2", "3"]);
+  });
+
+  it.each<
+    [string, Partial<RegionPageWorkoutRow>, Partial<RegionPageWorkoutRow>]
+  >([
+    [
+      "weekly, whatever its week index",
+      { indexWithinInterval: 1 },
+      { indexWithinInterval: 0 },
+    ],
+    [
+      "weekly, stored or left unset",
+      { recurrencePattern: "weekly", recurrenceInterval: 1 },
+      { recurrencePattern: null, recurrenceInterval: null },
+    ],
+    [
+      "monthly, with the first week stored or left unset",
+      { recurrencePattern: "monthly", indexWithinInterval: 1 },
+      { recurrencePattern: "monthly", indexWithinInterval: null },
+    ],
+  ])("collapses one schedule stored two ways: %s", (_name, a, b) => {
+    const result = dedupeWorkouts([
+      shaped({ ...a, id: 1 }),
+      shaped({ ...b, id: 2 }),
+    ]);
+    expect(result.map((w) => w.id)).toEqual(["2"]);
   });
 });
 

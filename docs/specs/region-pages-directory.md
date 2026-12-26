@@ -66,10 +66,21 @@ without an import.
   non-private series whose date window is current (starts within 6 days, not
   ended), at an active location, owned by an active AO directly under the
   region, with at least one event type and a day of week.
-- **AC-8** — GIVEN two series with the same region, name, day, time and
-  address THEN only the one with the higher id is listed.
+- **AC-7a** — GIVEN a workout that doesn't run every week THEN its card says how
+  often it does beside the day: `Every 2 weeks`, `Monthly · 3rd Wednesday`,
+  `Monthly · last Friday`, `Every 2 months · 1st Monday`. A fifth weekday reads
+  `5th Wednesday`, without "Monthly", because most months have none; one that
+  skips some of them reads `5th Wednesday · every 2 months that have one`. A
+  workout that runs every week shows only its day; a series with no recurrence
+  pattern counts as weekly.
+- **AC-8** — GIVEN two series with the same region, name, day, cadence (AC-7a),
+  time and address THEN only the one with the higher id is listed. The same
+  workout on the 1st and 3rd Wednesday is listed twice; two every-2-weeks series
+  on opposite weeks are listed once.
 - **AC-9** — GIVEN a workout with start `0530` and end `0615` THEN its time
-  renders as `5:30 AM - 6:15 AM`, and workouts are ordered by next occurrence.
+  renders as `5:30 AM - 6:15 AM`, and workouts are ordered by the next such
+  weekday and time. Ordering and day headings ignore cadence, so a monthly
+  workout can be listed under a week it doesn't run.
 - **AC-10** — GIVEN an active region with no qualifying workouts THEN the
   page shows the "just getting started" state instead of a workout list,
   with the region's website and contact links.
@@ -106,6 +117,7 @@ page's contact link.
 
 ## 6. Out of scope / non-goals
 
+- The dates a workout runs next. The card gives the schedule, not dates.
 - Editing region data here (it is edited in admin / slackbot).
 - Storing curated region events in the database. They stay in a JSON file in
   the repo (`apps/region-pages/src/data/region-events.json`), edited by hand.

@@ -24,6 +24,7 @@ const workout = {
   type: "Bootcamp",
   types: ["Bootcamp"],
   group: "monday",
+  cadence: null,
   notes: null,
   latitude: 35.2,
   longitude: -80.8,

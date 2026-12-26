@@ -11,6 +11,7 @@ const makeWorkout = (overrides: Partial<Workout> = {}): Workout => ({
   type: "Bootcamp",
   types: ["Bootcamp", "Running"],
   group: "thursday",
+  cadence: null,
   notes: null,
   latitude: null,
   longitude: null,
@@ -42,6 +43,24 @@ describe("WorkoutCard", () => {
 
     expect(screen.getByText("thursday")).toBeInTheDocument();
     expect(screen.getByText("5:30 AM - 6:15 AM")).toBeInTheDocument();
+  });
+
+  it("says how often a workout runs beside its day", () => {
+    render(
+      <WorkoutCard
+        workout={makeWorkout({ cadence: "Monthly · 3rd Thursday" })}
+      />,
+    );
+
+    const label = screen.getByText("Monthly · 3rd Thursday");
+    expect(label.parentElement).toContainElement(screen.getByText("thursday"));
+  });
+
+  it("shows only the day for a weekly workout", () => {
+    render(<WorkoutCard workout={makeWorkout({ cadence: null })} />);
+
+    const day = screen.getByText("thursday");
+    expect(day.parentElement?.textContent).toBe("thursday");
   });
 
   it("renders each workout type as a badge", () => {
