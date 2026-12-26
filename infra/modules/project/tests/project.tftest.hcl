@@ -203,6 +203,29 @@ run "warns_on_a_bucket_not_declared" {
   expect_failures = [check.untracked_buckets]
 }
 
+# storage-api.googleapis.com alone lets buckets be created and listed.
+# storage-component.googleapis.com stays off here so the run shows which API
+# turns the listing on.
+run "warns_on_a_bucket_not_declared_with_only_storage_api" {
+  command = plan
+
+  override_data {
+    target = data.external.enabled_services
+    values = { result = { services = "iam.googleapis.com,logging.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage-api.googleapis.com" } }
+  }
+
+  variables {
+    services = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage-api.googleapis.com"]
+  }
+
+  override_data {
+    target = data.google_storage_buckets.live[0]
+    values = { buckets = [{ name = "stray-bucket", labels = null, location = null, self_link = null, storage_class = null }] }
+  }
+
+  expect_failures = [check.untracked_buckets]
+}
+
 run "skips_the_bucket_check_without_the_storage_api" {
   command = plan
 
