@@ -42,12 +42,13 @@ The date earned and the achievement's cadence set the period:
 | Lifetime  | -1            | -1              |
 | None      | calendar year | -1              |
 
-Awards given by hand and automatic ones follow the same table, so a PAX who
-holds an award one way can't get it the other way for the same period.
+Awards given by hand and automatic ones are saved under the same table, so an
+award saved one way blocks the other for the same period.
 
 - A week that crosses New Year is one period. December 29, 2025 and January 4,
   2026 are both 2026 week 1, and January 1, 2027 is 2026 week 53.
-- A PAX can hold a lifetime achievement once, whatever the date.
+- A lifetime award is saved under one key whatever the date, so a second one is
+  reported as already awarded.
 
 ## 3. User stories
 
