@@ -259,8 +259,9 @@ def _reassign_failed_message(error: F3ApiError, reassigned: int, total: int) -> 
     """What the user is told when a batch failed after `reassigned` of the `total` events were moved."""
     done = f"{reassigned} of {total}" if reassigned else f"None of the {total}"
     if _is_refusal(error):
+        contact = "Please contact the dev team. " if _is_bot_fault(error) else ""
         return (
-            f"{done} events were reassigned. {_refusal_reason(error)}. "
+            f"{done} events were reassigned. {_refusal_reason(error)}. {contact}"
             "Once that is fixed, if nobody has mapped this channel again since, "
             "submit the same mapping again to finish."
         )

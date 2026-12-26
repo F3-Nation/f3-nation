@@ -54,7 +54,8 @@ reads it: the API takes event instance ids and knows nothing about the channel.
 - **AC-7 — Slack, refusal:** GIVEN the API refuses a call, WHEN earlier calls
   succeeded or not, THEN the admin is told how many events were reassigned,
   the API's reason, and that submitting the mapping again finishes it if
-  nobody has mapped the channel again since.
+  nobody has mapped the channel again since. WHEN the bot's access or the API
+  route is at fault, THEN the admin is also told to contact the dev team.
 - **AC-8 — Slack, unknown outcome:** GIVEN the API doesn't answer or answers
   with a server error, THEN the admin is told the result couldn't be confirmed
   and that submitting the mapping again is safe if nobody has mapped the

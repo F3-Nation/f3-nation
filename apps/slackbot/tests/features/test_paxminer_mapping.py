@@ -164,12 +164,15 @@ def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
         (404, json.dumps({"code": "NOT_FOUND", "message": "AO not found"}), "warning"),
     ],
 )
-def test_a_refusal_the_admin_cannot_fix_is_logged_as_an_error(bot, status, detail, level):
+def test_a_refusal_the_admin_cannot_fix_goes_to_the_dev_team(bot, status, detail, level):
     bot.api.post.side_effect = F3ApiError(status, detail)
 
     bot.submit(_submission())
 
-    assert "None of the 2 events were reassigned" in bot.told()
+    message = bot.told()
+    assert "None of the 2 events were reassigned" in message
+    assert ("contact the dev team" in message) == (level == "error")
+    assert "nobody has mapped this channel again since" in message
     assert [call[0] for call in bot.logger.method_calls] == [level]
 
 
