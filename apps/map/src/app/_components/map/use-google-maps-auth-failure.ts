@@ -31,9 +31,9 @@ const listeners = new Set<() => void>();
 
 function reportAuthFailure() {
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
-  // A throw from captureException (ingest host blocked by an ad blocker) must
-  // not escape into Google's callback, or the map would never switch to its
-  // fallback. Dropping this one report is the right trade.
+  // The try/catch is a defensive guard: an exception from captureException
+  // must not escape into Google's callback, or the map would never switch to
+  // its fallback. Dropping this one report is the right trade.
   try {
     posthog.captureException(
       new Error("Google Maps rejected the API key (gm_authFailure)"),
