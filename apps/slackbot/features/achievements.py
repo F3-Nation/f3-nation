@@ -55,6 +55,7 @@ from utilities.builders import add_loading_form, send_error_response
 from utilities.constants import ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS
 from utilities.database.orm import SlackSettings
 from utilities.database.settings import settings_patch
+from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     current_date_cst,
     get_user,
@@ -62,6 +63,7 @@ from utilities.helper_functions import (
     safe_get,
     update_local_region_records,
 )
+from utilities.slack.actions import LOADING_ID
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
 # =============================================================================
@@ -1145,6 +1147,35 @@ def handle_manage_overflow(body: dict, client: WebClient, logger: Logger, contex
 # =============================================================================
 # Tag Achievement Handlers (moved from weaselbot.py)
 # =============================================================================
+def _confirm_award_access(body: dict, client: WebClient, region_record: SlackSettings) -> bool:
+    # A role or Slack account link can change while the form is open.
+    actor = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    if (
+        actor
+        and region_record.team_id
+        and region_record.org_id in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS
+        and any(
+            identity is not None and identity.slack_id == actor
+            for _, identity in get_admin_users(region_record.org_id, region_record.team_id)
+        )
+    ):
+        return True
+
+    message = "Only a region admin can award achievements in this workspace."
+    if actor:
+        send_error_response(body, client, message)
+    elif view_id := safe_get(body, LOADING_ID):
+        # Without a recipient, only the private loading view can show the refusal.
+        SdkBlockView(blocks=[SectionBlock(text=MarkdownTextObject(text=message))]).update_modal(
+            client=client,
+            view_id=view_id,
+            title_text="Tag achievements",
+            callback_id="error-id",
+            submit_button_text="None",
+        )
+    return False
+
+
 def build_tag_achievement_form(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
@@ -1173,7 +1204,10 @@ def build_tag_achievement_form(
         )
         return
 
-    update_view_id = safe_get(body, legacy_actions.LOADING_ID)
+    if not _confirm_award_access(body, client, region_record):
+        return
+
+    update_view_id = safe_get(body, LOADING_ID)
     achievement_form = copy.deepcopy(legacy_forms.ACHIEVEMENT_FORM)
     callback_id = ACHIEVEMENT_TAG_CALLBACK_ID
 
@@ -1217,15 +1251,24 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
     from utilities.slack import actions as legacy_actions
     from utilities.slack import forms as legacy_forms
 
+    if not _confirm_award_access(body, client, region_record):
+        return
+
     achievement_data = legacy_forms.ACHIEVEMENT_FORM.get_selected_values(body)
+    achievement_id = safe_convert(safe_get(achievement_data, legacy_actions.ACHIEVEMENT_SELECT), int)
+    achievement_info = _find_achievement(achievement_id) if achievement_id is not None else None
+    if (
+        achievement_info is None
+        or not achievement_info.is_active
+        or achievement_info.specific_org_id not in (None, region_record.org_id)
+    ):
+        send_error_response(body, client, NOT_REGION_ACHIEVEMENT)
+        return
+
     achievement_pax_list = safe_get(achievement_data, legacy_actions.ACHIEVEMENT_PAX)
     achievement_slack_user_list = [get_user(pax, region_record, client, logger) for pax in achievement_pax_list]
-    achievement_pax_list = [pax.user_id for pax in achievement_slack_user_list]
-    achievement_id = safe_convert(safe_get(achievement_data, legacy_actions.ACHIEVEMENT_SELECT), int)
     achievement_date = datetime.strptime(safe_get(achievement_data, legacy_actions.ACHIEVEMENT_DATE), "%Y-%m-%d")
-
     service = AchievementService()
-    achievement_info = service.get_achievement(achievement_id)
     achievement_name = achievement_info.name
 
     # Figure out which period this achievement falls into for the year (week, month, quarter, etc.) based on the achievement date # noqa
