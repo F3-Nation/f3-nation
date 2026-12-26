@@ -74,12 +74,9 @@ export const moveAOLocsToNewRegion = async (
   // Lock every location this move might switch off, lowest id first, before
   // checking what still uses it. NO KEY UPDATE on the venue avoids the KEY
   // SHARE deadlock: FOR UPDATE would wait on a workout's foreign-key check
-  // while that workout waits on a row this move updates. A workout or series
-  // written onto the venue while the move runs can leave the venue inactive.
-  // Its upcoming workouts then drop off the public calendar, which filters
-  // out inactive venues (publicInstanceFilter in router/event-instance.ts).
-  // Reactivating the venue recovers them. The full fix is a guard on the
-  // writers that put a workout or series onto a venue.
+  // while that workout waits on a row this move updates. Writers that put a
+  // workout or series onto a venue take a conflicting lock first
+  // (guardVenueWrite), so none can land between the check and the switch-off.
   const locationIdsToLock = [
     ...new Set([
       ...aoEventsLocationIds,
@@ -207,13 +204,8 @@ const isLocationReferenced = async (
   locationId: number,
   movingAoId: number,
 ) => {
-  // This scan only sees committed rows. NO KEY UPDATE on the venue avoids
-  // the KEY SHARE deadlock. A workout or series written onto the venue while
-  // the move runs can leave the venue inactive. Its upcoming workouts then
-  // drop off the public calendar, which filters out inactive venues
-  // (publicInstanceFilter in router/event-instance.ts). Reactivating the
-  // venue recovers them. The full fix is a guard on the writers that put a
-  // workout or series onto a venue.
+  // This scan only sees committed rows. The caller holds the venue's lock, and
+  // guardVenueWrite makes every writer wait for it, so no row can be pending.
   const [event] = await ctx.db
     .select({ id: schema.events.id })
     .from(schema.events)

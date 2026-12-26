@@ -30,6 +30,7 @@ import {
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import { guardVenueWrite } from "../lib/venue-guard";
 import {
   canRestoreWorkout,
   checkWorkoutDate,
@@ -869,12 +870,15 @@ export const eventInstanceRouter = {
       let existingHighlight: boolean | null = null;
       let existingIsPrivate: boolean | null = null;
       let existingSeriesId: number | null = null;
-      let placement: { orgId: number; startDate: string } | undefined;
+      let placement:
+        | { orgId: number; startDate: string; locationId: number | null }
+        | undefined;
       if (input.id) {
         const [existing] = await ctx.db
           .select({
             orgId: schema.eventInstances.orgId,
             startDate: schema.eventInstances.startDate,
+            locationId: schema.eventInstances.locationId,
             name: schema.eventInstances.name,
             isActive: schema.eventInstances.isActive,
             highlight: schema.eventInstances.highlight,
@@ -1042,6 +1046,18 @@ export const eventInstanceRouter = {
             message: "Keep canceled requires inactive status.",
           });
         const restoring = existingIsActive === false && input.isActive === true;
+        // A kept venue counts too: a move ignores past and canceled workouts,
+        // so restoring or re-dating one can race it.
+        await guardVenueWrite(tx, {
+          locationId:
+            input.locationId !== undefined
+              ? input.locationId
+              : moved || restoring
+                ? placement?.locationId
+                : undefined,
+          hostOrgId: input.orgId,
+          row: input.id ? { table: instance, id: input.id } : undefined,
+        });
         if ((moved || restoring) && seriesIds.length) {
           await lockSchedules(tx, seriesIds);
         }

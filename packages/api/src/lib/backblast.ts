@@ -14,6 +14,7 @@ import { logError } from "../logger";
 import { requireEditorOnRescope } from "../require-editor-on-rescope";
 import type { Context } from "../shared";
 import { getPgError, isForeignKeyViolationError } from "./user";
+import { guardVenueWrite } from "./venue-guard";
 import { captureWeather } from "./weather/capture";
 import { feelsLikeF, gloomMiseryIndex } from "./weather/gmi";
 
@@ -304,6 +305,10 @@ export async function saveBackblast(
     return await ctx.db.transaction(async (tx) => {
       let storedMeta: unknown = null;
       let seriesSlotDate: string | null | undefined;
+      await guardVenueWrite(tx, {
+        locationId: locationToCheck,
+        hostOrgId: input.orgId,
+      });
       if (
         !formKeys &&
         existing?.seriesId != null &&

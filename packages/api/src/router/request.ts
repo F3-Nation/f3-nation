@@ -60,6 +60,7 @@ import {
   handleMoveEventToNewLocation,
   recordUpdateRequest,
 } from "../lib/update-request-handlers";
+import { guardVenueWrite } from "../lib/venue-guard";
 import { notifyMapDataChange } from "../lib/webhook-events";
 import { logDebug, logError } from "../logger";
 import { notifyMapChangeRequest } from "../services/map-request-notification";
@@ -1319,6 +1320,17 @@ const handleRequest = async <T extends HandleableRequestInput>({
               .orderBy(asc(schema.orgs.id))
               .for("no key update")
           : [];
+
+        // Before the event lock below, matching the order an AO move uses.
+        await guardVenueWrite(tx, {
+          locationId:
+            input.requestType === "create_event"
+              ? input.originalLocationId
+              : input.newLocationId,
+          row: input.originalEventId
+            ? { table: schema.events, id: input.originalEventId }
+            : undefined,
+        });
 
         if (input.originalEventId && eventSnapshot) {
           const [event] = await tx
