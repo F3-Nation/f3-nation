@@ -25,7 +25,7 @@ export function WorkoutCard({ workout }: WorkoutCardProps) {
 
   return (
     <div className="rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
-      <div className="mb-2 flex items-start justify-between">
+      <div className="mb-2 flex items-start justify-between gap-3">
         <h3 className="text-lg font-semibold">{workout.name}</h3>
         <div className="flex flex-col items-end text-right text-sm text-gray-500 dark:text-gray-400">
           <span>{workout.group}</span>
