@@ -155,11 +155,29 @@ def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
     assert "reason" not in logged.kwargs["extra"]["json_fields"]
 
 
+@pytest.mark.parametrize(
+    ("status", "detail", "level"),
+    [
+        (401, json.dumps({"code": "UNAUTHORIZED", "message": "Not authorized"}), "error"),
+        (403, json.dumps({"code": "FORBIDDEN", "message": "Not allowed"}), "error"),
+        (404, "Not found", "error"),
+        (404, json.dumps({"code": "NOT_FOUND", "message": "AO not found"}), "warning"),
+    ],
+)
+def test_a_refusal_the_admin_cannot_fix_is_logged_as_an_error(bot, status, detail, level):
+    bot.api.post.side_effect = F3ApiError(status, detail)
+
+    bot.submit(_submission())
+
+    assert "None of the 2 events were reassigned" in bot.told()
+    assert [call[0] for call in bot.logger.method_calls] == [level]
+
+
 def _form_view(monkeypatch, event_types, aos=((AO_ID, "AO"),)) -> dict:
     """The form for a region with these (id, name, is_active) event types and (id, name) active AOs."""
     region = SimpleNamespace(
         id=7,
-        name="Region",
+        name="R&D Region",
         event_types=[SimpleNamespace(id=i, name=name, is_active=active) for i, name, active in event_types],
     )
     monkeypatch.setattr(paxminer_mapping.DbManager, "get", lambda *args, **kwargs: region)
@@ -183,11 +201,19 @@ def _event_type_element(monkeypatch, *event_types) -> dict:
     return next(b for b in blocks if b.get("block_id") == paxminer_mapping.PAXMINER_EVENT_TYPE)["element"]
 
 
+def test_the_form_can_be_submitted_with_the_regions_aos(monkeypatch):
+    view = _form_view(monkeypatch, ((3, "Run", True),), aos=((AO_ID, "AO"), (23, "Other AO")))
+
+    picker = next(b for b in view["blocks"] if b.get("block_id") == paxminer_mapping.PAXMINER_AO)["element"]
+    assert [option["value"] for option in picker["options"]] == [str(AO_ID), "23"]
+    assert view["submit"]["text"] == "Submit"
+
+
 @pytest.mark.parametrize(
     ("event_types", "aos", "missing"),
     [
-        (((2, "Retired", False),), ((AO_ID, "AO"),), "Region has no active event types"),
-        (((3, "Run", True),), (), "Region has no active AOs"),
+        (((2, "Retired", False),), ((AO_ID, "AO"),), "R&amp;D Region has no active event types"),
+        (((3, "Run", True),), (), "R&amp;D Region has no active AOs"),
     ],
 )
 def test_a_region_with_nothing_to_pick_can_still_be_changed(monkeypatch, event_types, aos, missing):

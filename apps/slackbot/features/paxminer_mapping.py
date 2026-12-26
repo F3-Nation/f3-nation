@@ -19,7 +19,7 @@ from infrastructure.api_client.exceptions import F3ApiError
 from infrastructure.api_client.refusal import describe_refusal
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import safe_convert, safe_get
+from utilities.helper_functions import escape_mrkdwn, safe_convert, safe_get
 from utilities.slack.sdk_orm import SdkBlockView
 
 # Action IDs
@@ -123,7 +123,8 @@ def build_paxminer_mapping_form(
             form.delete_block(PAXMINER_EVENT_TYPE)
             form.add_block(
                 SectionBlock(
-                    text=f"{org_record.name} has no {missing}, so events can't be assigned to it. Pick another region."
+                    text=f"{escape_mrkdwn(org_record.name)} has no {missing}, so events can't be assigned to it. "
+                    "Pick another region."
                 )
             )
         else:
@@ -244,6 +245,13 @@ def _is_refusal(error: F3ApiError) -> bool:
     return 400 <= error.status_code < 500
 
 
+def _is_bot_fault(error: F3ApiError) -> bool:
+    """The bot's access or the API's route is wrong, not the mapping, so the admin can't fix it."""
+    if error.status_code == 404:
+        return describe_refusal(error, {}, "")[2] != "NOT_FOUND"
+    return error.status_code in (401, 403)
+
+
 def _refusal_reason(error: F3ApiError) -> str:
     reason, _, _ = describe_refusal(error, {}, "The F3 Nation API refused the change.")
     return reason.rstrip(".")
@@ -279,7 +287,7 @@ def handle_paxminer_mapping_post(
                 reassign_event_instances(event_instance_ids[start : start + REASSIGN_BATCH_SIZE], ao_id, event_type_id)
             except F3ApiError as error:
                 refused = _is_refusal(error)
-                log = logger.warning if refused else logger.error
+                log = logger.warning if refused and not _is_bot_fault(error) else logger.error
                 log(
                     "slack.paxminer_mapping.reassign_refused"
                     if refused

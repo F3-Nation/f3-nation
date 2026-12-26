@@ -8,8 +8,8 @@ A region that moved to the F3 Nation bot from PAXminer has old backblasts
 that were imported from a Slack channel, sometimes without the right AO. In
 Slack, a region admin matches that channel to an AO and an event type, and
 every event imported from the channel moves there. The API makes the change,
-so it follows the same rules and permission checks as any other edit to an
-event.
+so it checks that the caller may edit the events and the AO, and that the AO
+and the event type can be used.
 
 ## 2. Context & links
 
@@ -104,7 +104,8 @@ has a region picker.
 
 ## 8. Observability
 
-- `slack.paxminer_mapping.reassign_refused` (warning) and
+- `slack.paxminer_mapping.reassign_refused` (warning, or error when the bot's
+  access or the API route is at fault) and
   `slack.paxminer_mapping.reassign_outcome_unknown` (error): a call failed,
   with the AO and event type ids, how many events were already reassigned, the
   total, the HTTP status (0 for no answer) and the cause's type. A refusal also
