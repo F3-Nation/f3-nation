@@ -29,6 +29,7 @@ import {
 
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
+import { reassignEventInstances } from "../lib/event-instance-reassign";
 import { paginationFields, resolvePagination } from "../lib/pagination";
 import {
   canRestoreWorkout,
@@ -164,6 +165,8 @@ const dbIdSchema = z.coerce.number().int().min(1).max(2_147_483_647);
 // Above any region or AO selection the admin filters can make, while keeping
 // an anonymous request's IN list small.
 const MAX_FILTER_IDS = 1000;
+// Bounds how many rows one reassign call locks and rewrites.
+const MAX_REASSIGN_IDS = 1000;
 
 // A YYYY-MM-DD date Postgres can store: it rejects year 0000, which the ISO
 // format allows, and would fail the query with a 500.
@@ -1402,6 +1405,41 @@ export const eventInstanceRouter = {
     .handler(async ({ context: ctx, input }) => ({
       weather: await captureEventWeather(ctx, input),
     })),
+
+  reassign: editorProcedure
+    .input(
+      z.object({
+        eventInstanceIds: z
+          .array(dbIdSchema)
+          .min(1)
+          .max(MAX_REASSIGN_IDS)
+          .describe(
+            `The event instances to move, active or not (at most ${MAX_REASSIGN_IDS}). A repeated id counts once.`,
+          ),
+        aoId: dbIdSchema.describe("Org ID of the AO to move them to"),
+        eventTypeId: dbIdSchema.describe(
+          "The event type that replaces all of their current ones",
+        ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/reassign",
+      tags: ["event-instance"],
+      summary: "Reassign event instances to an AO",
+      description:
+        "Moves the listed event instances to an AO and replaces each one's event types with the one sent, in one transaction: if any of them is refused, none changes. Every event instance must exist, the AO must be active, and the event type must be active and either nation-wide or from the AO's region. The caller must be an editor of the AO and of every org the event instances are in now. Nothing else on an event instance changes. Repeating a call has no further effect.",
+    })
+    .output(
+      z.object({
+        reassignedCount: z
+          .number()
+          .describe(
+            "How many event instances now have that AO and event type through this call",
+          ),
+      }),
+    )
+    .handler(({ context: ctx, input }) => reassignEventInstances(ctx, input)),
 
   delete: editorProcedure
     .input(z.object({ id: z.coerce.number() }))
