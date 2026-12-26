@@ -300,6 +300,33 @@ def upcoming_qs_awaiting_preblast(user_id: int, home_region_id: int, from_date: 
     )
 
 
+def past_qs_awaiting_backblast(user_id: int, home_region_id: int, through_date: date) -> List[EventInstance]:
+    """The active events up to `through_date` that the user is planned to Q or Co-Q, whose backblast isn't posted and
+    whose backblast reminder wasn't dismissed: those of the home region and its AOs, and other regions' events open to
+    other regions."""
+    return event_attendance_query(
+        attendance_filter=[
+            Attendance.user_id == user_id,
+            Attendance.is_planned,
+            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
+        ],
+        event_filter=[
+            EventInstance.start_date <= through_date,
+            EventInstance.backblast_ts.is_(None),
+            EventInstance.is_active,
+            or_(
+                EventInstance.org_id == home_region_id,
+                EventInstance.org.has(Org.parent_id == home_region_id),
+                open_to_other_regions(),
+            ),
+            or_(
+                EventInstance.meta.is_(None),
+                func.coalesce(EventInstance.meta["backblast_reminder_dismissed"].as_boolean(), False).is_(False),
+            ),
+        ],
+    )
+
+
 def has_other_planned_q(event_instance_id: int, user_id: int) -> bool:
     """Whether someone other than `user_id` is a planned Q or Co-Q of the event."""
     with get_session() as session:

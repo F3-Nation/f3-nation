@@ -25,6 +25,7 @@ from f3_data_models.models import (
     User_Status,
 )
 from f3_data_models.utils import DbManager
+from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import case, literal, or_
 from sqlalchemy.dialects.postgresql import JSONB
@@ -40,20 +41,23 @@ from utilities.constants import LEADER_ATTENDANCE_TYPES
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import (
     MissingBackblastQuery,
-    event_attendance_query,
     get_admin_users,
     get_aoq_users,
+    get_event_region_id,
     missing_backblasts_query,
+    past_qs_awaiting_backblast,
 )
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
+    escape_mrkdwn,
     fix_from_llm_tags,
     get_location_display_name,
     get_pax,
     get_user,
     log_error_event,
     parse_rich_block,
+    parse_stored_settings,
     remove_keys_from_dict,
     replace_rich_text_user_channel,
     replace_user_channel_ids,
@@ -67,6 +71,9 @@ from utilities.slack_tokens.client import slack_client_for_team
 from utilities.weather import weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
+# The free-text names a backblast form takes, kept so a saved draft reopens with them.
+META_FNGS = "backblast_fngs"
+META_UNTAGGABLE_PAX = "backblast_untaggable_pax"
 META_WEATHER = "weather"
 META_GLOOM_MISERY_INDEX = "gloom_misery_index"
 # Set by the API on every save; the edit form never shows them in a same-named custom field.
@@ -78,6 +85,10 @@ WEATHER_TIMEOUT_SECONDS = 12.0
 SAVE_TIMEOUT_SECONDS = 20.0
 # Slack's maximum length for a section block's text.
 SLACK_SECTION_TEXT_LIMIT = 3000
+SLACK_STATIC_SELECT_MAX_OPTIONS = 100
+# Slack's errors for a message whose blocks it won't accept; the message can still be sent as text.
+SLACK_BLOCK_REJECTION_ERRORS = {"invalid_blocks", "msg_blocks_too_long", "msg_too_long"}
+SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
 
 
 def add_custom_field_blocks(
@@ -194,29 +205,8 @@ def backblast_middleware(
     else:
         user = get_user(safe_get(body, "user", "id") or safe_get(body, "user_id"), region_record, client, logger)
         user_id = user.user_id
-        event_records = event_attendance_query(
-            attendance_filter=[
-                Attendance.user_id == user_id,
-                Attendance.is_planned,
-                Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
-            ],
-            event_filter=[
-                EventInstance.start_date <= current_date_cst(),
-                EventInstance.backblast_ts.is_(None),
-                EventInstance.is_active,
-                or_(
-                    EventInstance.org_id == region_record.org_id,
-                    EventInstance.org.has(Org.parent_id == region_record.org_id),
-                ),
-                or_(
-                    EventInstance.meta.is_(None),
-                    func.coalesce(
-                        EventInstance.meta["backblast_reminder_dismissed"].as_boolean(),
-                        False,
-                    ).is_(False),
-                ),
-            ],
-        )
+        # Other regions' events are listed too: their Q writes the backblast from here (see other_region_backblast).
+        event_records = past_qs_awaiting_backblast(user_id, region_record.org_id, current_date_cst())
 
         if event_records:
             # sort by most recent date first
@@ -235,6 +225,8 @@ def backblast_middleware(
                 ),
             ]
             if len(event_records) > 4:
+                # Slack rejects a static select with more options than this, which would stop the picker opening.
+                menu_records = event_records[:SLACK_STATIC_SELECT_MAX_OPTIONS]
                 select_blocks.append(
                     slack_orm.InputBlock(
                         label="All past Qs",
@@ -246,9 +238,9 @@ def backblast_middleware(
                             options=slack_orm.as_selector_options(
                                 names=[
                                     f"{r.start_date} {r.org.name} {' / '.join([t.name for t in r.event_types])}"[:50]
-                                    for r in event_records
+                                    for r in menu_records
                                 ],
-                                values=[str(r.id) for r in event_records],
+                                values=[str(r.id) for r in menu_records],
                             ),
                         ),
                         hint="If not listed above",
@@ -597,6 +589,23 @@ def build_backblast_form(
     else:
         event_instance_id = safe_get(backblast_metadata, "event_instance_id")
     update_view_id = safe_get(body, actions.LOADING_ID) or safe_get(body, "view", "id")
+    if (
+        event_instance_id
+        and get_event_region_id(event_instance_id) not in (None, region_record.org_id)
+        and (
+            action_id != actions.BACKBLAST_EDIT_BUTTON
+            or getattr(DbManager.get(EventInstance, event_instance_id), "backblast_ts", None) is None
+        )
+    ):
+        # Another region's event: its Q gets the form that posts in that region's Slack, which checks they are its Q
+        # and refuses a posted backblast. The Edit button on a posted one is pressed in the workspace it was posted
+        # in, under the region its AO belonged to then, so that edit opens the regular form.
+        from features.calendar.other_region_backblast import open_other_region_backblast_form
+
+        open_other_region_backblast_form(
+            body, client, logger, region_record, event_instance_id, update_view_id=update_view_id
+        )
+        return
 
     backblast_form = copy.deepcopy(forms.BACKBLAST_FORM)
     attendance_non_slack_users = []
@@ -677,8 +686,13 @@ def build_backblast_form(
             actions.BACKBLAST_COQ: coq_list,
             actions.BACKBLAST_PAX: slack_pax_list,
             actions.BACKBLAST_MOLESKIN: moleskin_block or region_record.backblast_moleskin_template,
-            actions.BACKBLAST_FNGS: safe_get(backblast_metadata, actions.BACKBLAST_FNGS) or "",
-            actions.BACKBLAST_NONSLACK_PAX: safe_get(backblast_metadata, actions.BACKBLAST_NONSLACK_PAX) or "",
+            # A draft saved without posting has no message to carry these, so they come from the event's meta.
+            actions.BACKBLAST_FNGS: safe_get(backblast_metadata, actions.BACKBLAST_FNGS)
+            or safe_get(event_metadata, META_FNGS)
+            or "",
+            actions.BACKBLAST_NONSLACK_PAX: safe_get(backblast_metadata, actions.BACKBLAST_NONSLACK_PAX)
+            or safe_get(event_metadata, META_UNTAGGABLE_PAX)
+            or "",
             actions.BACKBLAST_COUNT: safe_get(backblast_metadata, actions.BACKBLAST_COUNT) or None,
             # actions.BACKBLAST_EVENT_TYPE: str(event_record.event_types[0].id),  # picking the first for now
             # TODO: non-slack pax
@@ -909,7 +923,8 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
     """What the user is told when a save didn't go through.
 
     `outcome` is `removed` (a new post was taken down), `edited` (the message was
-    already updated) or `unposted` (nothing was posted).
+    already updated), `unposted` (nothing was posted) or `left_posted` (a new post
+    couldn't be taken down).
     """
     if not _is_refusal(error):
         return (
@@ -922,6 +937,11 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
         message += " It has been removed from Slack."
     elif outcome == "edited":
         message += " The posted message shows your changes, but they were not saved."
+    elif outcome == "left_posted":
+        return message + (
+            " Its post in that region's Slack couldn't be removed, so ask one of that region's admins to delete it"
+            " before trying again."
+        )
     return message + " Please try again."
 
 
@@ -1207,6 +1227,9 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         if (field[: len(actions.CUSTOM_FIELD_PREFIX)] == actions.CUSTOM_FIELD_PREFIX) and value:
             custom_text += f"\n*{field[len(actions.CUSTOM_FIELD_PREFIX) :]}*: {str(value)}"
             custom_fields[field[len(actions.CUSTOM_FIELD_PREFIX) :]] = value
+    for key, value in ((META_FNGS, fngs), (META_UNTAGGABLE_PAX, non_slack_pax)):
+        if value:
+            custom_fields[key] = value
 
     # Slack rejects a section longer than its text limit, which would stop the post and
     # the save. Weather is best effort, so its lines give way rather than push it over.
@@ -1524,32 +1547,95 @@ COUNT: {count}
         logger=logger,
     )
 
-    # ── Downrange cross-posting ────────────────────────────────────────────────
-    # Find PAX who have a home region different from the current region and cross-post
-    # backblasts to those regions if they have cross-posting enabled.
+    cross_post_downrange(
+        logger,
+        event_instance_id=event_instance_id,
+        event_region_id=region_record.org_id,
+        region_name=None,
+        user_ids=[u.user_id for u in db_users if u.user_id],
+        existing_posts=safe_get(event.meta if event else {}, "downrange_posts") or [],
+        update_existing=create_or_edit == "edit",
+        title=title,
+        the_date=the_date,
+        ao_name=event_org.name,
+        q_name=q_name,
+        coqs_names=the_coqs_names,
+        pax_names=pax_names,
+        fngs_formatted=fngs_formatted,
+        count=count,
+        custom_fields=custom_fields,
+        moleskin=moleskin_w_names,
+        image_urls=low_rez_file_list or [],
+        icon_url=q_url,
+        fallback_region_name=region_record.workspace_name,
+    )
 
-    all_user_ids = [u.user_id for u in db_users if u.user_id]
-    if all_user_ids:
-        pax_user_records = DbManager.find_records(
-            User,
-            [User.id.in_(all_user_ids), User.home_region_id.isnot(None)],
-        )
-        foreign_region_ids = {
-            u.home_region_id for u in pax_user_records if u.home_region_id and u.home_region_id != region_record.org_id
-        }
-        foreign_user_names: Dict[int, List[str]] = defaultdict(list)  # region_id -> list of f3_names
-        for u in pax_user_records:
-            if u.home_region_id and u.home_region_id != region_record.org_id:
-                foreign_user_names[u.home_region_id].append(u.f3_name)
 
-        existing_dr_posts = safe_get(event.meta if event else {}, "downrange_posts") or []
-        existing_by_team = {p["team_id"]: p for p in existing_dr_posts}
-        new_dr_posts = list(existing_by_team.values())  # preserve existing; updated in-place below
+def _send_with_text_fallback(send, blocks: list, fallback_text: str, logger: Logger, **kwargs) -> dict:
+    """Send a message with its blocks, or as ``fallback_text`` alone when Slack rejects the blocks."""
+    try:
+        return send(**kwargs, blocks=blocks)
+    except SlackApiError as error:
+        if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
+            raise
+        logger.warning(f"Slack rejected a downrange copy's blocks ({error.response.get('error')}); sending text")
+        return send(**{**kwargs, "text": fallback_text})
 
-        region_org = DbManager.get(Org, region_record.org_id)
-        region_name = region_org.name if region_org else region_record.workspace_name
 
-        for home_region_id in foreign_region_ids:
+def cross_post_downrange(
+    logger: Logger,
+    *,
+    event_instance_id: int,
+    event_region_id: int,
+    region_name: str | None,
+    user_ids: List[int],
+    existing_posts: List[dict],
+    update_existing: bool,
+    title: str,
+    the_date,
+    ao_name: str,
+    q_name: str,
+    coqs_names: str,
+    pax_names: str,
+    fngs_formatted: str,
+    count,
+    custom_fields: dict,
+    moleskin: dict,
+    image_urls: List[str],
+    icon_url: str | None,
+    fallback_region_name: str | None = None,
+) -> None:
+    """Post a copy of a backblast in the downrange channel of each attendee's home region other than the event's, for
+    the regions that accept them, and record the posts in the event's `meta.downrange_posts`.
+
+    `moleskin` must already name people and channels in plain text, since it is posted in other workspaces. With
+    `update_existing`, a region that already has a copy gets it updated instead of a new one. Each region's post or
+    update is best effort: a failed one is logged and the rest still get theirs; a region whose settings or bot client
+    can't be loaded is skipped.
+    """
+    if not user_ids:
+        return
+    pax_user_records = DbManager.find_records(
+        User,
+        [User.id.in_(user_ids), User.home_region_id.isnot(None)],
+    )
+    foreign_region_ids = {
+        u.home_region_id for u in pax_user_records if u.home_region_id and u.home_region_id != event_region_id
+    }
+    foreign_user_names: Dict[int, List[str]] = defaultdict(list)  # region_id -> list of f3_names
+    for u in pax_user_records:
+        if u.home_region_id and u.home_region_id != event_region_id:
+            foreign_user_names[u.home_region_id].append(escape_mrkdwn(u.f3_name or "Unnamed"))
+
+    existing_by_team = {p["team_id"]: p for p in existing_posts}
+    new_dr_posts = list(existing_by_team.values())  # preserve existing; updated in-place below
+
+    if region_name is None:
+        region_org = DbManager.get(Org, event_region_id)
+        region_name = region_org.name if region_org else fallback_region_name
+
+    for home_region_id in foreign_region_ids:
+        try:
             ox = DbManager.find_first_record(Org_x_SlackSpace, [Org_x_SlackSpace.org_id == home_region_id])
             if not ox:
                 continue
@@ -1557,12 +1643,10 @@ COUNT: {count}
             if not dr_slack_space:
                 continue
 
-            dr_settings = REGION_RECORDS.get(dr_slack_space.team_id)
-            if not dr_settings and dr_slack_space.settings:
-                try:
-                    dr_settings = SlackSettings.from_stored(dr_slack_space.settings)
-                except Exception:
-                    continue
+            # Saved settings first, so a region that turned copies off through another instance gets none.
+            dr_settings = parse_stored_settings(dr_slack_space, dr_slack_space.team_id) or REGION_RECORDS.get(
+                dr_slack_space.team_id
+            )
 
             if not dr_settings:
                 continue
@@ -1570,27 +1654,36 @@ COUNT: {count}
                 continue
 
             cross_post_msg = f""":airplane: *Downrange! {title}*
-*DATE*: {the_date}
-*REGION*: {region_name}
-*AO*: {event_org.name}
-*Q*: {q_name}{the_coqs_names}
-*PAX*: {pax_names}
-*FNGs*: {fngs_formatted}
-*COUNT*: {count}"""
+    *DATE*: {the_date}
+    *REGION*: {region_name}
+    *AO*: {ao_name}
+    *Q*: {q_name}{coqs_names}
+    *PAX*: {pax_names}
+    *FNGs*: {fngs_formatted}
+    *COUNT*: {count}"""
             for field, value in custom_fields.items():
                 if (
-                    field not in ("files", "file_ids", "downrange_posts", META_WEATHER, META_GLOOM_MISERY_INDEX)
+                    field
+                    not in (
+                        "files",
+                        "file_ids",
+                        "downrange_posts",
+                        META_WEATHER,
+                        META_GLOOM_MISERY_INDEX,
+                        META_FNGS,
+                        META_UNTAGGABLE_PAX,
+                    )
                     and not field.endswith("_low_rez")
                     and value
                 ):
-                    cross_post_msg += f"\n*{field}*: {str(value)}"
+                    cross_post_msg += f"\n*{escape_mrkdwn(field)}*: {str(value)}"
 
             cross_blocks = [
                 slack_orm.SectionBlock(label=cross_post_msg).as_form_field(),
-                moleskin_w_names,
+                moleskin,
             ]
 
-            for url in low_rez_file_list or []:
+            for url in image_urls:
                 cross_blocks.append(
                     slack_orm.image_or_link_block(
                         alt_text=title,
@@ -1606,45 +1699,54 @@ COUNT: {count}
                 ).as_form_field()
             )
 
-            try:
-                dr_client = slack_client_for_team(dr_slack_space.team_id)
-                if dr_client is None:
-                    continue
-                existing_post = existing_by_team.get(dr_slack_space.team_id)
+            # Shown alone when Slack won't take the blocks, so it carries the moleskine too.
+            fallback_text = f"{cross_post_msg}\n\n{parse_rich_block(moleskin, escape_text=True)}"[
+                :SLACK_TEXT_FALLBACK_MAX_CHARS
+            ]
+            dr_client = slack_client_for_team(dr_slack_space.team_id)
+            if dr_client is None:
+                continue
+            existing_post = existing_by_team.get(dr_slack_space.team_id)
 
-                if create_or_edit == "edit" and existing_post:
-                    dr_client.chat_update(
-                        channel=existing_post["channel"],
-                        ts=existing_post["ts"],
-                        text=cross_post_msg[:1500],
-                        username=f"{q_name} (via F3 Nation)",
-                        icon_url=q_url,
-                        blocks=cross_blocks,
-                    )
+            if update_existing and existing_post:
+                _send_with_text_fallback(
+                    dr_client.chat_update,
+                    cross_blocks,
+                    fallback_text,
+                    logger,
+                    channel=existing_post["channel"],
+                    ts=existing_post["ts"],
+                    text=cross_post_msg[:1500],
+                    username=f"{q_name} (via F3 Nation)",
+                    icon_url=icon_url,
+                )
+            else:
+                dr_res = _send_with_text_fallback(
+                    dr_client.chat_postMessage,
+                    cross_blocks,
+                    fallback_text,
+                    logger,
+                    channel=dr_settings.downrange_channel,
+                    text=cross_post_msg[:1500],
+                    username=f"{q_name} (via F3 Nation)",
+                    icon_url=icon_url,
+                )
+                new_post_entry = {
+                    "team_id": dr_slack_space.team_id,
+                    "channel": dr_settings.downrange_channel,
+                    "ts": dr_res["ts"],
+                }
+                idx = next((i for i, p in enumerate(new_dr_posts) if p["team_id"] == dr_slack_space.team_id), None)
+                if idx is not None:
+                    new_dr_posts[idx] = new_post_entry
                 else:
-                    dr_res = dr_client.chat_postMessage(
-                        channel=dr_settings.downrange_channel,
-                        text=cross_post_msg[:1500],
-                        username=f"{q_name} (via F3 Nation)",
-                        icon_url=q_url,
-                        blocks=cross_blocks,
-                    )
-                    new_post_entry = {
-                        "team_id": dr_slack_space.team_id,
-                        "channel": dr_settings.downrange_channel,
-                        "ts": dr_res["ts"],
-                    }
-                    idx = next((i for i, p in enumerate(new_dr_posts) if p["team_id"] == dr_slack_space.team_id), None)
-                    if idx is not None:
-                        new_dr_posts[idx] = new_post_entry
-                    else:
-                        new_dr_posts.append(new_post_entry)
-            except Exception as e:
-                logger.warning(f"Downrange cross-post failed for team {dr_slack_space.team_id}: {e}")
-                time.sleep(1)
+                    new_dr_posts.append(new_post_entry)
+        except Exception as e:
+            logger.warning(f"Downrange cross-post failed for region {home_region_id}: {e}")
+            time.sleep(1)
 
-        if new_dr_posts:
-            record_downrange_posts(event_instance_id, new_dr_posts)
+    if new_dr_posts:
+        record_downrange_posts(event_instance_id, new_dr_posts)
 
 
 def handle_backblast_edit_button(
