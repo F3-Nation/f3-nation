@@ -52,14 +52,22 @@ case "$repo_permission" in
     WRITE|MAINTAIN|ADMIN)
         echo "SUCCESS: gh CLI is installed, authenticated, and has write access to ${repo_label}."
         ;;
-    READ)
+    READ|TRIAGE)
         if [[ "$require_write" == true ]]; then
-            echo "ERROR: Access to ${repo_label} is read-only. Write operations are not permitted."
+            if [[ "$repo_permission" == "TRIAGE" ]]; then
+                echo "ERROR: Access to ${repo_label} is triage-only; write operations are not permitted."
+            else
+                echo "ERROR: Access to ${repo_label} is read-only. Write operations are not permitted."
+            fi
             exit 1
         fi
-        echo "SUCCESS: gh CLI is installed, authenticated, and ${repo_label} is accessible in read-only mode."
+        if [[ "$repo_permission" == "TRIAGE" ]]; then
+            echo "SUCCESS: gh CLI is installed, authenticated, and ${repo_label} is accessible with triage access."
+        else
+            echo "SUCCESS: gh CLI is installed, authenticated, and ${repo_label} is accessible in read-only mode."
+        fi
         ;;
-    NONE|NULL|TRIAGE|"")
+    NONE|NULL|"")
         echo "ERROR: Cannot access ${repo_label} or it has insufficient permissions."
         exit 1
         ;;
