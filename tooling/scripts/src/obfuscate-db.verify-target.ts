@@ -7,8 +7,8 @@
  * real-data path. It is read-only.
  *
  * Checks:
- *   1. Email sweep — no email-shaped string anywhere in public, auth or
- *      slackbot outside the shared email sink (sink+<tag>@) (json columns are
+ *   1. Email sweep — no email-shaped string anywhere in public, auth,
+ *      identity or slackbot outside the shared email sink (sink+<tag>@) (json columns are
  *      walked structurally; the serialized form false-positives on
  *      escape-adjacent Slack handles).
  *   2. Secret/session/token tables and prod's Slack tables are empty — both
@@ -102,15 +102,15 @@ const EMPTY_TABLES = [
   "auth.session",
   "auth.verification_tokens",
   "auth.verificationToken",
-  "auth.provider_oauth_access_token",
-  "auth.provider_oauth_refresh_token",
-  "auth.provider_oauth_consent",
-  "auth.provider_oauth_client_assertion",
-  "auth.provider_session",
-  "auth.provider_account",
-  "auth.provider_verification",
-  "auth.provider_jwks",
-  "auth.provider_rate_limit",
+  "identity.oauth_access_token",
+  "identity.oauth_refresh_token",
+  "identity.oauth_consent",
+  "identity.oauth_client_assertion",
+  "identity.session",
+  "identity.account",
+  "identity.verification",
+  "identity.jwks",
+  "identity.rate_limit",
 ];
 
 type Sql = postgres.Sql;
@@ -191,11 +191,11 @@ async function sweepForEmails(sql: Sql): Promise<void> {
     FROM information_schema.columns c
     JOIN information_schema.tables t
       ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-    WHERE c.table_schema IN ('public', 'auth', 'slackbot')
+    WHERE c.table_schema IN ('public', 'auth', 'identity', 'slackbot')
       AND t.table_type = 'BASE TABLE'
       AND (c.data_type IN ('text', 'character varying', 'json', 'jsonb')
         OR c.udt_name = 'citext'
-        -- Arrays of strings/JSON too (e.g. provider_oauth_client.contacts
+        -- Arrays of strings/JSON too (e.g. identity.oauth_client.contacts
         -- is a text[] of real addresses): their ::text form is an array
         -- literal the email regex still scans.
         OR (c.data_type = 'ARRAY'
@@ -497,10 +497,10 @@ async function main(): Promise<void> {
       singularSecretsLive = singularSecrets?.n ?? 0;
     }
     let providerSecretsLive = 0;
-    if (await tableExists(sql, "auth.provider_oauth_client")) {
+    if (await tableExists(sql, "identity.oauth_client")) {
       checkedAny = true;
       const [providerSecrets] = await sql<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM auth.provider_oauth_client
+        SELECT count(*)::int AS n FROM identity.oauth_client
         WHERE client_secret IS NOT NULL AND client_secret NOT LIKE 'revoked:%'`;
       providerSecretsLive = providerSecrets?.n ?? 0;
     }
@@ -517,11 +517,11 @@ async function main(): Promise<void> {
     // No kept OAuth client may still send a code, logout, or CORS grant to a
     // production F3 host (anything under f3nation.com not prefixed staging.).
     const clientTargets: string[] = [];
-    if (await tableExists(sql, "auth.provider_oauth_client")) {
+    if (await tableExists(sql, "identity.oauth_client")) {
       const rows = await sql<{ u: string | null }[]>`
         SELECT unnest(redirect_uris || coalesce(post_logout_redirect_uris, '{}')
           || ARRAY[backchannel_logout_uri]) AS u
-        FROM auth.provider_oauth_client`;
+        FROM identity.oauth_client`;
       for (const r of rows) if (r.u) clientTargets.push(r.u);
     }
     for (const table of ["auth.oauth_clients", "auth.oauth_client"]) {

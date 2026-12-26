@@ -124,15 +124,15 @@ const EMPTY_TABLES = [
   "auth.oauth_access_tokens",
   "auth.oauth_refresh_tokens",
   "auth.email_mfa_codes",
-  "auth.provider_oauth_access_token",
-  "auth.provider_oauth_refresh_token",
-  "auth.provider_oauth_consent",
-  "auth.provider_oauth_client_assertion",
-  "auth.provider_session",
-  "auth.provider_account",
-  "auth.provider_verification",
-  "auth.provider_jwks",
-  "auth.provider_rate_limit",
+  "identity.oauth_access_token",
+  "identity.oauth_refresh_token",
+  "identity.oauth_consent",
+  "identity.oauth_client_assertion",
+  "identity.session",
+  "identity.account",
+  "identity.verification",
+  "identity.jwks",
+  "identity.rate_limit",
 ];
 
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
@@ -711,7 +711,7 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
   // only array column this script scrubs, so it is the least-like-anything-
   // else code path in the file.
   await sql`
-    INSERT INTO auth.provider_oauth_client (client_id, client_secret,
+    INSERT INTO identity.oauth_client (client_id, client_secret,
       name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri,
       contacts, metadata)
     VALUES ('synthetic-client', 'super-secret-value',
@@ -802,7 +802,7 @@ async function sweepForEmails(
     FROM information_schema.columns c
     JOIN information_schema.tables t
       ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-    WHERE c.table_schema IN ('public', 'auth', 'slackbot')
+    WHERE c.table_schema IN ('public', 'auth', 'identity', 'slackbot')
       AND t.table_type = 'BASE TABLE'
       AND (c.data_type IN ('text', 'character varying', 'json', 'jsonb')
         OR c.udt_name = 'citext')`;
@@ -1172,7 +1172,7 @@ async function verifySnapshotMode(
         SELECT n.nspname || '.' || c.relname AS t FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
-          AND n.nspname IN ('public', 'auth', 'slackbot', 'public_history')`
+          AND n.nspname IN ('public', 'auth', 'identity', 'slackbot', 'public_history')`
     )
       .map((r) => r.t)
       .filter((t) => !SNAPSHOT_TABLES.includes(t));
@@ -2554,7 +2554,7 @@ async function main(): Promise<void> {
       }[]
     >`
       SELECT contacts, metadata::text AS metadata, client_secret
-      FROM auth.provider_oauth_client WHERE client_id = 'synthetic-client' LIMIT 1`;
+      FROM identity.oauth_client WHERE client_id = 'synthetic-client' LIMIT 1`;
     const clientOk =
       !!client &&
       (client.contacts ?? []).length === 2 &&
@@ -2564,7 +2564,7 @@ async function main(): Promise<void> {
       client.metadata.includes(SINK_PREFIX) &&
       secretRevoked(client.client_secret);
     check(
-      "provider_oauth_client contacts[]/metadata scrubbed, secret invalidated",
+      "identity.oauth_client contacts[]/metadata scrubbed, secret invalidated",
       clientOk,
       client
         ? `${(client.contacts ?? []).join(",")} | ${client.metadata} | secret ${secretRevoked(client.client_secret) ? "invalidated" : "INTACT"}`
@@ -2581,7 +2581,7 @@ async function main(): Promise<void> {
       }[]
     >`
       SELECT redirect_uris, post_logout_redirect_uris, backchannel_logout_uri
-      FROM auth.provider_oauth_client WHERE client_id = 'synthetic-client'`;
+      FROM identity.oauth_client WHERE client_id = 'synthetic-client'`;
     const [legacy] = await sql<
       { redirect_uris: string; allowed_origin: string }[]
     >`
@@ -2692,9 +2692,9 @@ async function main(): Promise<void> {
     // back into the provider client's contacts[] and expect a FAIL that
     // names that column (location only), then undo it.
     const [contactsBefore] = await sql<{ contacts: string[] | null }[]>`
-      SELECT contacts FROM auth.provider_oauth_client LIMIT 1`;
+      SELECT contacts FROM identity.oauth_client LIMIT 1`;
     await sql`
-      UPDATE auth.provider_oauth_client
+      UPDATE identity.oauth_client
       SET contacts = array_append(contacts, 'array.leak@example.com')`;
     const arraySuite = spawnSync(
       "pnpm",
@@ -2709,15 +2709,15 @@ async function main(): Promise<void> {
     );
     const arrayOut = arraySuite.stdout.toString();
     await sql`
-      UPDATE auth.provider_oauth_client
+      UPDATE identity.oauth_client
       SET contacts = ${contactsBefore?.contacts ?? null}`;
     check(
       "verify-target catches an email left in an array column",
       arraySuite.status !== 0 &&
-        arrayOut.includes("auth.provider_oauth_client.contacts") &&
+        arrayOut.includes("identity.oauth_client.contacts") &&
         !arrayOut.includes("array.leak@example.com"),
       arraySuite.status !== 0
-        ? "FAIL names auth.provider_oauth_client.contacts, value withheld"
+        ? "FAIL names identity.oauth_client.contacts, value withheld"
         : "verify-target passed with a real address in contacts[]",
     );
 
@@ -2833,7 +2833,7 @@ async function main(): Promise<void> {
     // every loaded table pointing into a preserved one must be empty here (it
     // would name prod's rows), so a migration that breaks either fails on its
     // own PR instead of at the next refresh's FK validation.
-    const loadSchemas = ["public", "auth", "slackbot"];
+    const loadSchemas = ["public", "auth", "identity", "slackbot"];
     const allTables = (
       await sql<{ t: string }[]>`
         SELECT n.nspname || '.' || c.relname AS t FROM pg_class c
@@ -3401,7 +3401,7 @@ async function main(): Promise<void> {
         ('plural-prod', 'Plural (prod)', 'plural-prod-hash', '[]', '',
           'openid', true)`;
     await sql`
-      INSERT INTO auth.provider_oauth_client (client_id, client_secret,
+      INSERT INTO identity.oauth_client (client_id, client_secret,
         redirect_uris)
       VALUES ('provider-local', 'provider-local-secret', ARRAY['http://localhost:3002/cb']),
              ('provider-prod', 'provider-prod-secret', ARRAY['https://example.com/cb'])`;
@@ -3529,7 +3529,7 @@ async function main(): Promise<void> {
         await sql<{ k: string; s: string | null }[]>`
           SELECT 'legacy:' || id AS k, client_secret AS s FROM auth.oauth_client
           UNION ALL SELECT 'plural:' || id, client_secret_hash FROM auth.oauth_clients
-          UNION ALL SELECT 'provider:' || client_id, client_secret FROM auth.provider_oauth_client
+          UNION ALL SELECT 'provider:' || client_id, client_secret FROM identity.oauth_client
             WHERE client_id IN ('provider-local', 'provider-prod')`
       ).map((r) => [r.k, r.s]),
     );

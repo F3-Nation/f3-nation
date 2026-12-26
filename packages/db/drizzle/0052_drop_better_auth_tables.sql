@@ -1,6 +1,6 @@
 -- The better_auth_* tables belonged to an earlier Better Auth setup that was
--- never put into service. The OpenID Connect provider uses the provider_*
--- tables instead. The email sync trigger only wrote to better_auth_user.
+-- never put into service. The OpenID Connect provider uses the identity
+-- schema instead. The email sync trigger only wrote to better_auth_user.
 DROP TRIGGER IF EXISTS users_email_sync_better_auth ON public.users;--> statement-breakpoint
 DROP FUNCTION IF EXISTS auth.sync_better_auth_user_email();--> statement-breakpoint
 DROP TABLE "auth"."better_auth_account" CASCADE;--> statement-breakpoint

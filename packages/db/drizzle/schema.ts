@@ -1411,18 +1411,19 @@ export const emailMfaCodes = authProviderSchema.table("email_mfa_codes", {
 // with `users` as Better Auth's user table, so every `user_id` is an integer
 // foreign key to `users.id`.
 //
-// Table and index names carry a `provider_` prefix instead of Better Auth's
-// defaults (`session`, `oauth_client`, ...): prod's `auth` schema still holds
-// legacy tables named `auth.session`, `auth.oauth_client`,
-// `auth.oauth_access_token` and `auth.oauth_refresh_token` from an auth setup
-// that predates this repo (see tooling/scripts/src/obfuscate-db.ts). Better
-// Auth never sees the SQL names: the drizzle adapter finds each table by its
-// key in `betterAuthSchema` (packages/db/src/index.ts), which is the default
-// model name, so the provider's config needs no `modelName` options.
+// They live in their own `identity` schema, under the generator's own table,
+// index and constraint names, so a Better Auth upgrade can be regenerated and
+// diffed as is. The `auth` schema keeps auth2's tables and, on prod, legacy
+// tables named `auth.session`, `auth.oauth_client`, `auth.oauth_access_token`
+// and `auth.oauth_refresh_token` that predate this repo (see
+// tooling/scripts/src/obfuscate-db.ts). The drizzle adapter finds each table by
+// its key in `betterAuthSchema` (packages/db/src/index.ts), never by schema.
 // ---------------------------------------------------------------------------
 
-export const providerSession = authProviderSchema.table(
-  "provider_session",
+export const identitySchema = pgSchema("identity");
+
+export const providerSession = identitySchema.table(
+  "session",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
@@ -1437,12 +1438,12 @@ export const providerSession = authProviderSchema.table(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
   },
-  (table) => [index("provider_session_user_id_idx").on(table.userId)],
+  (table) => [index("session_user_id_idx").on(table.userId)],
 );
 
 // Part of Better Auth's core schema; sign-in by emailed code never writes it.
-export const providerAccount = authProviderSchema.table(
-  "provider_account",
+export const providerAccount = identitySchema.table(
+  "account",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     accountId: text("account_id").notNull(),
@@ -1466,12 +1467,12 @@ export const providerAccount = authProviderSchema.table(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [index("provider_account_user_id_idx").on(table.userId)],
+  (table) => [index("account_user_id_idx").on(table.userId)],
 );
 
 // Holds the emailed sign-in codes.
-export const providerVerification = authProviderSchema.table(
-  "provider_verification",
+export const providerVerification = identitySchema.table(
+  "verification",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     identifier: text().notNull(),
@@ -1483,14 +1484,12 @@ export const providerVerification = authProviderSchema.table(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [
-    index("provider_verification_identifier_idx").on(table.identifier),
-  ],
+  (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
 // The jwt plugin's signing keys. Private keys are encrypted with
 // BETTER_AUTH_SECRET.
-export const providerJwks = authProviderSchema.table("provider_jwks", {
+export const providerJwks = identitySchema.table("jwks", {
   id: integer().generatedByDefaultAsIdentity().primaryKey(),
   publicKey: text("public_key").notNull(),
   privateKey: text("private_key").notNull(),
@@ -1500,8 +1499,8 @@ export const providerJwks = authProviderSchema.table("provider_jwks", {
   crv: text(),
 });
 
-export const providerOauthClient = authProviderSchema.table(
-  "provider_oauth_client",
+export const providerOauthClient = identitySchema.table(
+  "oauth_client",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     clientId: text("client_id").notNull().unique(),
@@ -1550,34 +1549,31 @@ export const providerOauthClient = authProviderSchema.table(
     referenceId: text("reference_id"),
     metadata: jsonb(),
   },
-  (table) => [index("provider_oauth_client_user_id_idx").on(table.userId)],
+  (table) => [index("oauth_client_user_id_idx").on(table.userId)],
 );
 
-export const providerOauthResource = authProviderSchema.table(
-  "provider_oauth_resource",
-  {
-    id: integer().generatedByDefaultAsIdentity().primaryKey(),
-    identifier: text().notNull().unique(),
-    name: text().notNull(),
-    accessTokenTtl: integer("access_token_ttl"),
-    refreshTokenTtl: integer("refresh_token_ttl"),
-    signingAlgorithm: text("signing_algorithm"),
-    signingKeyId: text("signing_key_id"),
-    allowedScopes: text("allowed_scopes").array(),
-    customClaims: jsonb("custom_claims"),
-    dpopBoundAccessTokensRequired: boolean(
-      "dpop_bound_access_tokens_required",
-    ).default(false),
-    disabled: boolean().default(false),
-    createdAt: timestamp("created_at", { mode: "date" }),
-    updatedAt: timestamp("updated_at", { mode: "date" }),
-    policyVersion: integer("policy_version").default(1),
-    metadata: jsonb(),
-  },
-);
+export const providerOauthResource = identitySchema.table("oauth_resource", {
+  id: integer().generatedByDefaultAsIdentity().primaryKey(),
+  identifier: text().notNull().unique(),
+  name: text().notNull(),
+  accessTokenTtl: integer("access_token_ttl"),
+  refreshTokenTtl: integer("refresh_token_ttl"),
+  signingAlgorithm: text("signing_algorithm"),
+  signingKeyId: text("signing_key_id"),
+  allowedScopes: text("allowed_scopes").array(),
+  customClaims: jsonb("custom_claims"),
+  dpopBoundAccessTokensRequired: boolean(
+    "dpop_bound_access_tokens_required",
+  ).default(false),
+  disabled: boolean().default(false),
+  createdAt: timestamp("created_at", { mode: "date" }),
+  updatedAt: timestamp("updated_at", { mode: "date" }),
+  policyVersion: integer("policy_version").default(1),
+  metadata: jsonb(),
+});
 
-export const providerOauthClientResource = authProviderSchema.table(
-  "provider_oauth_client_resource",
+export const providerOauthClientResource = identitySchema.table(
+  "oauth_client_resource",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     clientId: text("client_id").notNull(),
@@ -1589,26 +1585,22 @@ export const providerOauthClientResource = authProviderSchema.table(
     foreignKey({
       columns: [table.clientId],
       foreignColumns: [providerOauthClient.clientId],
-      name: "provider_oauth_client_resource_client_id_fkey",
     }).onDelete("cascade"),
     foreignKey({
       columns: [table.resourceId],
       foreignColumns: [providerOauthResource.identifier],
-      name: "provider_oauth_client_resource_resource_id_fkey",
     }).onDelete("cascade"),
-    uniqueIndex("provider_oauth_client_resource_client_id_resource_id_uidx").on(
+    uniqueIndex("oauth_client_resource_client_id_resource_id_uidx").on(
       table.clientId,
       table.resourceId,
     ),
-    index("provider_oauth_client_resource_client_id_idx").on(table.clientId),
-    index("provider_oauth_client_resource_resource_id_idx").on(
-      table.resourceId,
-    ),
+    index("oauth_client_resource_client_id_idx").on(table.clientId),
+    index("oauth_client_resource_resource_id_idx").on(table.resourceId),
   ],
 );
 
-export const providerOauthRefreshToken = authProviderSchema.table(
-  "provider_oauth_refresh_token",
+export const providerOauthRefreshToken = identitySchema.table(
+  "oauth_refresh_token",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     token: text().notNull().unique(),
@@ -1639,19 +1631,18 @@ export const providerOauthRefreshToken = authProviderSchema.table(
     foreignKey({
       columns: [table.clientId],
       foreignColumns: [providerOauthClient.clientId],
-      name: "provider_oauth_refresh_token_client_id_fkey",
     }).onDelete("cascade"),
-    index("provider_oauth_refresh_token_client_id_idx").on(table.clientId),
-    index("provider_oauth_refresh_token_session_id_idx").on(table.sessionId),
-    index("provider_oauth_refresh_token_user_id_idx").on(table.userId),
-    index("provider_oauth_refresh_token_authorization_code_id_idx").on(
+    index("oauth_refresh_token_client_id_idx").on(table.clientId),
+    index("oauth_refresh_token_session_id_idx").on(table.sessionId),
+    index("oauth_refresh_token_user_id_idx").on(table.userId),
+    index("oauth_refresh_token_authorization_code_id_idx").on(
       table.authorizationCodeId,
     ),
   ],
 );
 
-export const providerOauthAccessToken = authProviderSchema.table(
-  "provider_oauth_access_token",
+export const providerOauthAccessToken = identitySchema.table(
+  "oauth_access_token",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     token: text().notNull().unique(),
@@ -1677,25 +1668,23 @@ export const providerOauthAccessToken = authProviderSchema.table(
     foreignKey({
       columns: [table.clientId],
       foreignColumns: [providerOauthClient.clientId],
-      name: "provider_oauth_access_token_client_id_fkey",
     }).onDelete("cascade"),
     foreignKey({
       columns: [table.refreshId],
       foreignColumns: [providerOauthRefreshToken.id],
-      name: "provider_oauth_access_token_refresh_id_fkey",
     }).onDelete("cascade"),
-    index("provider_oauth_access_token_client_id_idx").on(table.clientId),
-    index("provider_oauth_access_token_session_id_idx").on(table.sessionId),
-    index("provider_oauth_access_token_user_id_idx").on(table.userId),
-    index("provider_oauth_access_token_authorization_code_id_idx").on(
+    index("oauth_access_token_client_id_idx").on(table.clientId),
+    index("oauth_access_token_session_id_idx").on(table.sessionId),
+    index("oauth_access_token_user_id_idx").on(table.userId),
+    index("oauth_access_token_authorization_code_id_idx").on(
       table.authorizationCodeId,
     ),
-    index("provider_oauth_access_token_refresh_id_idx").on(table.refreshId),
+    index("oauth_access_token_refresh_id_idx").on(table.refreshId),
   ],
 );
 
-export const providerOauthConsent = authProviderSchema.table(
-  "provider_oauth_consent",
+export const providerOauthConsent = identitySchema.table(
+  "oauth_consent",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     clientId: text("client_id").notNull(),
@@ -1713,30 +1702,26 @@ export const providerOauthConsent = authProviderSchema.table(
     foreignKey({
       columns: [table.clientId],
       foreignColumns: [providerOauthClient.clientId],
-      name: "provider_oauth_consent_client_id_fkey",
     }).onDelete("cascade"),
-    index("provider_oauth_consent_client_id_idx").on(table.clientId),
-    index("provider_oauth_consent_user_id_idx").on(table.userId),
+    index("oauth_consent_client_id_idx").on(table.clientId),
+    index("oauth_consent_user_id_idx").on(table.userId),
   ],
 );
 
-export const providerOauthClientAssertion = authProviderSchema.table(
-  "provider_oauth_client_assertion",
+export const providerOauthClientAssertion = identitySchema.table(
+  "oauth_client_assertion",
   {
     id: integer().generatedByDefaultAsIdentity().primaryKey(),
     expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
   },
 );
 
-export const providerRateLimit = authProviderSchema.table(
-  "provider_rate_limit",
-  {
-    id: integer().generatedByDefaultAsIdentity().primaryKey(),
-    key: text().notNull().unique(),
-    count: integer().notNull(),
-    lastRequest: bigint("last_request", { mode: "number" }).notNull(),
-  },
-);
+export const providerRateLimit = identitySchema.table("rate_limit", {
+  id: integer().generatedByDefaultAsIdentity().primaryKey(),
+  key: text().notNull().unique(),
+  count: integer().notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
 
 // ─── codex schema ────────────────────────────────────────────────────────────
 // Mirrors the standalone Codex database's `codex` schema, plus a primary key

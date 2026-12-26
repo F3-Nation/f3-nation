@@ -1,6 +1,6 @@
 // The Drizzle definitions of the tables behind AUTH_USE_BETTER_AUTH. Those
 // tables are no longer in the database: the OpenID Connect provider uses the
-// auth.provider_* tables in @acme/db instead. This code path stays off, and
+// identity.* tables in @acme/db instead. This code path stays off, and
 // the tests drive it through memoryAdapter or a mock Drizzle client, so the
 // definitions only keep it compiling until the provider replaces this app.
 import { sql } from "drizzle-orm";

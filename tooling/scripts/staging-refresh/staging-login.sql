@@ -4,7 +4,7 @@
 --
 -- The refresh truncates, loads, drops and re-adds FKs, and analyzes staging's tables,
 -- which takes their owners' rights: staging_refresh is made a member of every role
--- that owns a table, sequence or schema in public / auth / slackbot / drizzle (on
+-- that owns a table, sequence or schema in public / auth / identity / slackbot / drizzle (on
 -- 2026-10-07: tackle, dev_generic, app_auth). Re-run after a migration adds a schema
 -- owned by a new role. Plus CREATE on the database for the refresh_keep* holding
 -- schemas staging-api-keys / staging-slack create.
@@ -42,9 +42,9 @@ BEGIN
     SELECT DISTINCT o FROM (
       SELECT pg_get_userbyid(c.relowner) AS o FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname IN ('public', 'auth', 'slackbot', 'drizzle') AND c.relkind IN ('r', 'p', 'm', 'S')
+      WHERE n.nspname IN ('public', 'auth', 'identity', 'slackbot', 'drizzle') AND c.relkind IN ('r', 'p', 'm', 'S')
       UNION SELECT pg_get_userbyid(nspowner) FROM pg_namespace
-      WHERE nspname IN ('public', 'auth', 'slackbot', 'drizzle')
+      WHERE nspname IN ('public', 'auth', 'identity', 'slackbot', 'drizzle')
     ) x
   LOOP
     -- Never superuser-level roles: membership there is far more than a refresh needs.
@@ -66,7 +66,7 @@ BEGIN
   SELECT string_agg(n.nspname || '.' || c.relname || ' (owner ' || pg_get_userbyid(c.relowner) || ')', ', ')
   INTO unowned
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname IN ('public', 'auth', 'slackbot') AND c.relkind = 'r'
+  WHERE n.nspname IN ('public', 'auth', 'identity', 'slackbot') AND c.relkind = 'r'
     AND NOT pg_has_role('staging_refresh', c.relowner, 'USAGE');
   IF unowned IS NOT NULL THEN
     RAISE EXCEPTION 'staging_refresh does not own (through a role) these tables: %', unowned;
@@ -75,4 +75,4 @@ END $$;
 SELECT r AS owner_role, pg_has_role('staging_refresh', r, 'USAGE') AS staging_refresh_has_it
 FROM (SELECT DISTINCT pg_get_userbyid(c.relowner) AS r FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace
-      WHERE n.nspname IN ('public', 'auth', 'slackbot') AND c.relkind = 'r') x ORDER BY 1;
+      WHERE n.nspname IN ('public', 'auth', 'identity', 'slackbot') AND c.relkind = 'r') x ORDER BY 1;
