@@ -35,6 +35,7 @@ import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { getEditableOrgIdsForUser } from "../get-editable-org-ids";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import { guardVenueWrite } from "../lib/venue-guard";
 import { notifyMapDataChange } from "../lib/webhook-events";
 import { logError } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
@@ -1042,6 +1043,10 @@ export const eventRouter = {
           .where(inArray(schema.orgs.id, lockedAoIds))
           .orderBy(asc(schema.orgs.id))
           .for("no key update");
+        await guardVenueWrite(transactionDb, {
+          locationId: input.locationId,
+          row: input.id ? { table: schema.events, id: input.id } : undefined,
+        });
         const [transactionExistingEvent] = input.id
           ? await transactionDb
               .select()

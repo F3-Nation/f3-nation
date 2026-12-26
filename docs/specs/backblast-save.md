@@ -82,7 +82,8 @@ rules.
   event's region, or the event moves to an inactive org, THEN it is refused as
   a bad request. A location or event type the event already has, or the org
   it is already under, is not re-checked unless the save moves the event to
-  another org.
+  another org. WHEN an AO region move switches the added location off during
+  the save, THEN it is refused as a conflict.
 - **AC-6 — Weather keys:** GIVEN a save that sends `weather` or
   `gloom_misery_index` in `meta`, WHEN it is saved, THEN the stored values are
   the API's, not the caller's.

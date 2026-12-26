@@ -156,6 +156,10 @@ accurate while regions retain control over their own data.
   `create_ao_and_location_and_event` request THEN the new series gets its
   dates, with its event types, from today or its start date, whichever is
   later.
+- **AC-21** — GIVEN a request that puts a series on an existing location WHEN
+  that location is switched off by the time it is applied, including by an AO
+  region move running at the same moment, THEN the API responds CONFLICT and
+  nothing is applied. An event already at that location can stay there.
 
 ## 5. Roles & authorization (RBAC)
 
