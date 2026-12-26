@@ -14397,6 +14397,7 @@
                 "properties": {
                   "description": {
                     "maxLength": 5000,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "email": {
@@ -14405,6 +14406,7 @@
                   },
                   "subject": {
                     "maxLength": 200,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "type": {
