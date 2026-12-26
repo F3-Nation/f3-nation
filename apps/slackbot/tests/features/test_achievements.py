@@ -521,8 +521,9 @@ def manual_award(monkeypatch):
     monkeypatch.setattr(achievements, "get_admin_users", admins)
     options = MagicMock(return_value=[SimpleNamespace(name="Badge", id=5, description="Monthly award")])
     monkeypatch.setattr(achievements.AchievementService, "get_all_achievements", options)
-    write = MagicMock()
-    monkeypatch.setattr(achievements.DbManager, "create_record", write)
+    transaction = MagicMock()
+    session = transaction.return_value.__enter__.return_value
+    monkeypatch.setattr(achievements, "session_scope", transaction)
     visitor = SimpleNamespace(user_id=21, slack_id="U_VISITOR")
     resolve = MagicMock(return_value=visitor)
     monkeypatch.setattr(achievements, "get_user", resolve)
@@ -534,6 +535,7 @@ def manual_award(monkeypatch):
         achievement_send_option="post_summary",
     )
     workspace = SimpleNamespace(settings=vars(region).copy())
+    session.scalar.return_value = workspace
     monkeypatch.setattr(achievements.DbManager, "find_first_record", MagicMock(return_value=workspace))
     return SimpleNamespace(
         workspace=workspace,
@@ -541,7 +543,7 @@ def manual_award(monkeypatch):
         admins=admins,
         options=options,
         resolve=resolve,
-        write=write,
+        write=session.add_all,
         region=region,
         client=MagicMock(),
     )
@@ -669,6 +671,23 @@ def test_achievement_deactivated_during_recipient_lookup_is_refused(manual_award
 
 
 @pytest.mark.parametrize("owner", [REGION_ID, None])
+def test_reassignment_during_recipient_lookup_prevents_award(manual_award, monkeypatch, owner):
+    bot = manual_award
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(owner)]))
+
+    def reassign(*args):
+        bot.workspace.settings["org_id"] = 99
+        return bot.resolve.return_value
+
+    bot.resolve.side_effect = reassign
+    achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
+    bot.resolve.assert_called_once()
+    bot.write.assert_not_called()
+    bot.client.chat_postMessage.assert_called_once()
+    assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
+
+
+@pytest.mark.parametrize("owner", [REGION_ID, None])
 def test_admin_can_award_a_visitor_and_announce(manual_award, monkeypatch, owner):
     bot = manual_award
     bot.region.achievement_channel = "C_STALE"
@@ -676,7 +695,7 @@ def test_admin_can_award_a_visitor_and_announce(manual_award, monkeypatch, owner
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
     bot.admins.assert_called_once_with(REGION_ID, "T_REGION")
     bot.write.assert_called_once()
-    award = bot.write.call_args.args[0]
+    (award,) = bot.write.call_args.args[0]
     assert (award.achievement_id, award.user_id) == (5, 21)
     bot.client.chat_postMessage.assert_called_once_with(channel="C_AWARDS", text="🏆 *Badge*\nEarned by <@U_VISITOR>")
 

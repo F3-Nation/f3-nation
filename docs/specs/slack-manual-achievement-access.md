@@ -36,7 +36,12 @@ to check the person making the request, not the recipients.
 Both opening and submitting require a Slack identity linked in the workspace to
 an active F3 user with the admin role on the configured region. Slackbot
 checks the stored workspace settings on each request, refuses a mismatch with
-the cached region and uses the stored announcement settings. Membership, an admin
+the cached region and uses the stored announcement settings. Before saving,
+it checks the workspace binding under a shared row lock. A reassignment that
+commits first prevents the award; otherwise it waits for the entire batch to
+commit or roll back. Slack delivery happens after the transaction ends.
+
+Membership, an admin
 role elsewhere and `ALL_USERS_ARE_ADMINS` do not grant access. If the bot
 cannot verify access, it refuses the request.
 

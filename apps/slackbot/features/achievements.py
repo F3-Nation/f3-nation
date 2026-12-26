@@ -27,7 +27,7 @@ from f3_data_models.models import (
     SlackSpace,
     User_Status,
 )
-from f3_data_models.utils import DbManager
+from f3_data_models.utils import DbManager, session_scope
 from slack_sdk.models.blocks import (
     ContextBlock,
     DividerBlock,
@@ -48,7 +48,7 @@ from slack_sdk.models.blocks.block_elements import (
     StaticSelectElement,
 )
 from slack_sdk.web import WebClient
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 
 from infrastructure.api_client.client import get_f3_api_client
 from infrastructure.api_client.exceptions import F3ApiError
@@ -226,23 +226,18 @@ class AchievementService:
         )
 
     @staticmethod
-    def tag_achievement(
-        user_id: int,
-        achievement_id: int,
-        date_awarded: datetime,
-        award_year: Optional[int] = -1,
-        award_period: Optional[int] = -1,
-    ) -> Achievement_x_User:
-        """Tag a user with an achievement."""
-        return DbManager.create_record(
-            Achievement_x_User(
-                user_id=user_id,
-                date_awarded=date_awarded,
-                achievement_id=achievement_id,
-                award_year=award_year,
-                award_period=award_period,
+    def tag_achievements(settings: SlackSettings, awards: list[Achievement_x_User]) -> SlackSettings | None:
+        """Save the batch only while the workspace still belongs to the authorized region."""
+        with session_scope() as session:
+            # FOR SHARE blocks reassignment until commit without holding a lock during Slack calls.
+            workspace = session.scalar(
+                select(SlackSpace).where(SlackSpace.team_id == settings.team_id).with_for_update(read=True)
             )
-        )
+            current = parse_stored_settings(workspace, settings.team_id)
+            if current is None or current.org_id != settings.org_id:
+                return None
+            session.add_all(awards)
+            return current
 
     @staticmethod
     def get_user_achievements_for_year(user_ids: List[int], year: int) -> List[Achievement_x_User]:
@@ -1298,20 +1293,26 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
     elif achievement_info.auto_cadence == Achievement_Cadence.lifetime:
         achievement_period = 1  # Lifetime achievements don't have periods, but we can set it to 1 for consistency
 
-    for pax in achievement_slack_user_list:
-        service.tag_achievement(
+    awards = [
+        Achievement_x_User(
             user_id=pax.user_id,
             achievement_id=achievement_id,
             date_awarded=current_date_cst(),
             award_year=achievement_year,
             award_period=achievement_period,
         )
+        for pax in achievement_slack_user_list
+    ]
+    current = service.tag_achievements(settings, awards)
+    if current is None:
+        send_error_response(body, client, "Workspace settings changed. Reopen the achievement form.")
+        return
 
-    if settings.send_achievements:
+    if current.send_achievements:
         achievement_description = achievement_info.description
         achievement_image_url = achievement_info.image_url
 
-        if settings.achievement_channel and settings.achievement_send_option == "post_individually":
+        if current.achievement_channel and current.achievement_send_option == "post_individually":
             for pax in achievement_slack_user_list:
                 user_tag = f"<@{pax.slack_id}>"
                 msg = f"🏆 *{achievement_name}*"
@@ -1320,15 +1321,15 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
                 msg += f"\n\nEarned by {user_tag}!"
                 if achievement_image_url:
                     msg += f"\n{achievement_image_url}"
-                client.chat_postMessage(channel=settings.achievement_channel, text=msg)
-        elif settings.achievement_channel and settings.achievement_send_option == "post_summary":
+                client.chat_postMessage(channel=current.achievement_channel, text=msg)
+        elif current.achievement_channel and current.achievement_send_option == "post_summary":
             earners = ", ".join(f"<@{pax.slack_id}>" for pax in achievement_slack_user_list)
             desc = f": {achievement_description}" if achievement_description else ""
             msg = f"🏆 *{achievement_name}*{desc}\nEarned by {earners}"
             if achievement_image_url:
                 msg += f"\n{achievement_image_url}"
-            client.chat_postMessage(channel=settings.achievement_channel, text=msg)
-        elif settings.achievement_send_option == "send_in_dms_only":
+            client.chat_postMessage(channel=current.achievement_channel, text=msg)
+        elif current.achievement_send_option == "send_in_dms_only":
             for pax in achievement_slack_user_list:
                 msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement_name}*"
                 if achievement_description:
