@@ -657,7 +657,7 @@ describe("sign-in codes", () => {
     await provider.sendCode(email);
     const code = provider.sentCodes.get(email)!;
     const rows = await provider.db.execute<{ value: string }>(
-      sql`SELECT value FROM auth.provider_verification WHERE identifier LIKE ${`%${email}`}`,
+      sql`SELECT value FROM identity.verification WHERE identifier LIKE ${`%${email}`}`,
     );
     expect(rows.length).toBe(1);
     expect(rows[0]!.value).not.toContain(code);
@@ -699,7 +699,7 @@ describe("sign-in codes", () => {
       await provider.sendCode(email);
     }
     await provider.db.execute(
-      sql`UPDATE auth.provider_rate_limit SET last_request = 0 WHERE key = ${`code-send:${email}`}`,
+      sql`UPDATE identity.rate_limit SET last_request = 0 WHERE key = ${`code-send:${email}`}`,
     );
     expect((await provider.sendCode(email)).status).toBe(200);
   });

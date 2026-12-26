@@ -778,18 +778,18 @@ const TOUCHED_TABLES = new Set([
   "auth.oauth_refresh_token",
   // The OpenID Connect provider (ADR 0009). Every table is classified below;
   // see docs/STAGING_REFRESH.md for the per-column call.
-  "auth.provider_session",
-  "auth.provider_account",
-  "auth.provider_verification",
-  "auth.provider_jwks",
-  "auth.provider_rate_limit",
-  "auth.provider_oauth_client",
-  "auth.provider_oauth_resource",
-  "auth.provider_oauth_client_resource",
-  "auth.provider_oauth_refresh_token",
-  "auth.provider_oauth_access_token",
-  "auth.provider_oauth_consent",
-  "auth.provider_oauth_client_assertion",
+  "identity.session",
+  "identity.account",
+  "identity.verification",
+  "identity.jwks",
+  "identity.rate_limit",
+  "identity.oauth_client",
+  "identity.oauth_resource",
+  "identity.oauth_client_resource",
+  "identity.oauth_refresh_token",
+  "identity.oauth_access_token",
+  "identity.oauth_consent",
+  "identity.oauth_client_assertion",
   "auth.email_mfa_codes",
   "auth.email_mfa_code",
   "auth.oauth_clients",
@@ -892,29 +892,29 @@ async function obfuscate(sql: Sql): Promise<void> {
   // reason as the singular family above: the token tables reference the
   // session table and each other.
   //
-  // - provider_session:            token + ip_address + user_agent
-  // - provider_account:            access_token/refresh_token/id_token AND
+  // - identity.session:            token + ip_address + user_agent
+  // - identity.account:            access_token/refresh_token/id_token AND
   //                                a `password` column
-  // - provider_verification:       `identifier` is the email, `value` the
+  // - identity.verification:       `identifier` is the email, `value` the
   //                                emailed code
-  // - provider_jwks:               `private_key`, the signing keys for every
+  // - identity.jwks:               `private_key`, the signing keys for every
   //                                token the provider issues. These must never
   //                                exist outside prod; Better Auth generates a
   //                                fresh keypair when the table is empty.
-  // - provider_oauth_consent:      per-user grant state, meaningless once the
+  // - identity.oauth_consent:      per-user grant state, meaningless once the
   //                                tokens it authorised are gone
-  // - provider_oauth_client_assertion: JTI replay guard, ephemeral by design
-  // - provider_rate_limit:         counters keyed by IP address and path
+  // - identity.oauth_client_assertion: JTI replay guard, ephemeral by design
+  // - identity.rate_limit:         counters keyed by IP address and path
   await truncateTables(sql, [
-    "auth.provider_oauth_access_token",
-    "auth.provider_oauth_refresh_token",
-    "auth.provider_oauth_consent",
-    "auth.provider_oauth_client_assertion",
-    "auth.provider_session",
-    "auth.provider_account",
-    "auth.provider_verification",
-    "auth.provider_jwks",
-    "auth.provider_rate_limit",
+    "identity.oauth_access_token",
+    "identity.oauth_refresh_token",
+    "identity.oauth_consent",
+    "identity.oauth_client_assertion",
+    "identity.session",
+    "identity.account",
+    "identity.verification",
+    "identity.jwks",
+    "identity.rate_limit",
   ]);
 
   // ---- api_keys: delete (cascades roles_x_api_keys_x_org) -------------------
@@ -970,7 +970,7 @@ async function obfuscate(sql: Sql): Promise<void> {
           SET client_secret_hash = 'revoked:' || encode(sha256((gen_random_uuid()::text || gen_random_uuid()::text)::bytea), 'hex')`,
   });
 
-  // Same prod -> staging repoint as provider_oauth_client (toStagingUri),
+  // Same prod -> staging repoint as identity.oauth_client (toStagingUri),
   // for both the plural table and the legacy singular one (same columns).
   // redirect_uris is a JSON array in a text column; allowed_origin is NOT
   // NULL, so an F3 origin with no staging twin becomes '' (matches no origin).
@@ -1543,7 +1543,7 @@ async function obfuscate(sql: Sql): Promise<void> {
     },
   });
 
-  // ---- auth.provider_oauth_client -------------------------------------------
+  // ---- identity.oauth_client ------------------------------------------------
   // Registered OAuth clients are kept (staging needs its client registrations
   // to exist), with the secret invalidated the same way auth.oauth_clients is.
   // `contacts` is RFC 7591's administrative-contact array — real email
@@ -1552,7 +1552,7 @@ async function obfuscate(sql: Sql): Promise<void> {
   // public by definition and left alone. Redirect and logout URIs are
   // repointed at staging (see toStagingUri).
   await transformTable(sql, {
-    table: "auth.provider_oauth_client",
+    table: "identity.oauth_client",
     pk: "id",
     columns: [
       "contacts",
@@ -1603,27 +1603,27 @@ async function obfuscate(sql: Sql): Promise<void> {
   // A Better Auth client's OAuth identifier is client_id (id is a row key),
   // so that's where a *-local dev client is recognised.
   await runSetBased(sql, {
-    table: "auth.provider_oauth_client",
+    table: "identity.oauth_client",
     column: "client_secret",
     action: PRESERVE_LOCAL_SEED ? "invalidate (except *-local)" : "invalidate",
     countWhere: PRESERVE_LOCAL_SEED
       ? sql`client_secret IS NOT NULL AND client_id NOT LIKE '%-local'`
       : sql`client_secret IS NOT NULL`,
     update: PRESERVE_LOCAL_SEED
-      ? sql`UPDATE auth.provider_oauth_client
+      ? sql`UPDATE identity.oauth_client
           SET client_secret = 'revoked:' || encode(sha256((gen_random_uuid()::text || gen_random_uuid()::text)::bytea), 'hex')
           WHERE client_secret IS NOT NULL AND client_id NOT LIKE '%-local'`
-      : sql`UPDATE auth.provider_oauth_client
+      : sql`UPDATE identity.oauth_client
           SET client_secret = 'revoked:' || encode(sha256((gen_random_uuid()::text || gen_random_uuid()::text)::bytea), 'hex')
           WHERE client_secret IS NOT NULL`,
   });
 
-  // ---- auth.provider_oauth_resource / _client_resource ------------------------
+  // ---- identity.oauth_resource / oauth_client_resource ---------------------
   // Resource-server and client-resource registrations: configuration, not
   // personal data, but both carry free-form jsonb that operators can put
   // anything into, so the json columns get the same scrub as every other meta.
   await transformTable(sql, {
-    table: "auth.provider_oauth_resource",
+    table: "identity.oauth_resource",
     pk: "id",
     columns: ["custom_claims", "metadata"],
     actions: {
@@ -1642,7 +1642,7 @@ async function obfuscate(sql: Sql): Promise<void> {
   });
 
   await transformTable(sql, {
-    table: "auth.provider_oauth_client_resource",
+    table: "identity.oauth_client_resource",
     pk: "id",
     columns: ["metadata"],
     actions: { metadata: "scrub emails (json)" },

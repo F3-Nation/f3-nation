@@ -1,6 +1,6 @@
 {
-  "id": "6372774f-8650-41e1-b63e-1a2ce725b75b",
-  "prevId": "18895eca-9fbb-4e2b-b4fd-50455d80086d",
+  "id": "be8e30ab-14be-4b80-992e-a6688105e43b",
+  "prevId": "a9b29aa6-4cc4-4f04-a5d6-3101d65ba4c1",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -3704,9 +3704,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_account": {
-      "name": "provider_account",
-      "schema": "auth",
+    "identity.account": {
+      "name": "account",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -3715,8 +3715,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_account_id_seq",
-            "schema": "auth",
+            "name": "account_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -3800,8 +3800,8 @@
         }
       },
       "indexes": {
-        "provider_account_user_id_idx": {
-          "name": "provider_account_user_id_idx",
+        "account_user_id_idx": {
+          "name": "account_user_id_idx",
           "columns": [
             {
               "expression": "user_id",
@@ -3817,9 +3817,9 @@
         }
       },
       "foreignKeys": {
-        "provider_account_user_id_users_id_fk": {
-          "name": "provider_account_user_id_users_id_fk",
-          "tableFrom": "provider_account",
+        "account_user_id_users_id_fk": {
+          "name": "account_user_id_users_id_fk",
+          "tableFrom": "account",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -3837,9 +3837,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_jwks": {
-      "name": "provider_jwks",
-      "schema": "auth",
+    "identity.jwks": {
+      "name": "jwks",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -3848,8 +3848,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_jwks_id_seq",
-            "schema": "auth",
+            "name": "jwks_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -3903,9 +3903,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_oauth_access_token": {
-      "name": "provider_oauth_access_token",
-      "schema": "auth",
+    "identity.oauth_access_token": {
+      "name": "oauth_access_token",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -3914,8 +3914,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_oauth_access_token_id_seq",
-            "schema": "auth",
+            "name": "oauth_access_token_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -4010,8 +4010,8 @@
         }
       },
       "indexes": {
-        "provider_oauth_access_token_client_id_idx": {
-          "name": "provider_oauth_access_token_client_id_idx",
+        "oauth_access_token_client_id_idx": {
+          "name": "oauth_access_token_client_id_idx",
           "columns": [
             {
               "expression": "client_id",
@@ -4025,8 +4025,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_access_token_session_id_idx": {
-          "name": "provider_oauth_access_token_session_id_idx",
+        "oauth_access_token_session_id_idx": {
+          "name": "oauth_access_token_session_id_idx",
           "columns": [
             {
               "expression": "session_id",
@@ -4040,8 +4040,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_access_token_user_id_idx": {
-          "name": "provider_oauth_access_token_user_id_idx",
+        "oauth_access_token_user_id_idx": {
+          "name": "oauth_access_token_user_id_idx",
           "columns": [
             {
               "expression": "user_id",
@@ -4055,8 +4055,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_access_token_authorization_code_id_idx": {
-          "name": "provider_oauth_access_token_authorization_code_id_idx",
+        "oauth_access_token_authorization_code_id_idx": {
+          "name": "oauth_access_token_authorization_code_id_idx",
           "columns": [
             {
               "expression": "authorization_code_id",
@@ -4070,8 +4070,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_access_token_refresh_id_idx": {
-          "name": "provider_oauth_access_token_refresh_id_idx",
+        "oauth_access_token_refresh_id_idx": {
+          "name": "oauth_access_token_refresh_id_idx",
           "columns": [
             {
               "expression": "refresh_id",
@@ -4087,11 +4087,11 @@
         }
       },
       "foreignKeys": {
-        "provider_oauth_access_token_session_id_provider_session_id_fk": {
-          "name": "provider_oauth_access_token_session_id_provider_session_id_fk",
-          "tableFrom": "provider_oauth_access_token",
-          "tableTo": "provider_session",
-          "schemaTo": "auth",
+        "oauth_access_token_session_id_session_id_fk": {
+          "name": "oauth_access_token_session_id_session_id_fk",
+          "tableFrom": "oauth_access_token",
+          "tableTo": "session",
+          "schemaTo": "identity",
           "columnsFrom": [
             "session_id"
           ],
@@ -4101,9 +4101,9 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
-        "provider_oauth_access_token_user_id_users_id_fk": {
-          "name": "provider_oauth_access_token_user_id_users_id_fk",
-          "tableFrom": "provider_oauth_access_token",
+        "oauth_access_token_user_id_users_id_fk": {
+          "name": "oauth_access_token_user_id_users_id_fk",
+          "tableFrom": "oauth_access_token",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -4114,11 +4114,11 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "provider_oauth_access_token_client_id_fkey": {
-          "name": "provider_oauth_access_token_client_id_fkey",
-          "tableFrom": "provider_oauth_access_token",
-          "tableTo": "provider_oauth_client",
-          "schemaTo": "auth",
+        "oauth_access_token_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_access_token_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_access_token",
+          "tableTo": "oauth_client",
+          "schemaTo": "identity",
           "columnsFrom": [
             "client_id"
           ],
@@ -4128,11 +4128,11 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "provider_oauth_access_token_refresh_id_fkey": {
-          "name": "provider_oauth_access_token_refresh_id_fkey",
-          "tableFrom": "provider_oauth_access_token",
-          "tableTo": "provider_oauth_refresh_token",
-          "schemaTo": "auth",
+        "oauth_access_token_refresh_id_oauth_refresh_token_id_fk": {
+          "name": "oauth_access_token_refresh_id_oauth_refresh_token_id_fk",
+          "tableFrom": "oauth_access_token",
+          "tableTo": "oauth_refresh_token",
+          "schemaTo": "identity",
           "columnsFrom": [
             "refresh_id"
           ],
@@ -4145,8 +4145,8 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "provider_oauth_access_token_token_unique": {
-          "name": "provider_oauth_access_token_token_unique",
+        "oauth_access_token_token_unique": {
+          "name": "oauth_access_token_token_unique",
           "nullsNotDistinct": false,
           "columns": [
             "token"
@@ -4157,9 +4157,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_oauth_client": {
-      "name": "provider_oauth_client",
-      "schema": "auth",
+    "identity.oauth_client": {
+      "name": "oauth_client",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -4168,8 +4168,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_oauth_client_id_seq",
-            "schema": "auth",
+            "name": "oauth_client_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -4393,8 +4393,8 @@
         }
       },
       "indexes": {
-        "provider_oauth_client_user_id_idx": {
-          "name": "provider_oauth_client_user_id_idx",
+        "oauth_client_user_id_idx": {
+          "name": "oauth_client_user_id_idx",
           "columns": [
             {
               "expression": "user_id",
@@ -4410,9 +4410,9 @@
         }
       },
       "foreignKeys": {
-        "provider_oauth_client_user_id_users_id_fk": {
-          "name": "provider_oauth_client_user_id_users_id_fk",
-          "tableFrom": "provider_oauth_client",
+        "oauth_client_user_id_users_id_fk": {
+          "name": "oauth_client_user_id_users_id_fk",
+          "tableFrom": "oauth_client",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -4426,8 +4426,8 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "provider_oauth_client_client_id_unique": {
-          "name": "provider_oauth_client_client_id_unique",
+        "oauth_client_client_id_unique": {
+          "name": "oauth_client_client_id_unique",
           "nullsNotDistinct": false,
           "columns": [
             "client_id"
@@ -4438,9 +4438,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_oauth_client_assertion": {
-      "name": "provider_oauth_client_assertion",
-      "schema": "auth",
+    "identity.oauth_client_assertion": {
+      "name": "oauth_client_assertion",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -4449,8 +4449,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_oauth_client_assertion_id_seq",
-            "schema": "auth",
+            "name": "oauth_client_assertion_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -4474,9 +4474,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_oauth_client_resource": {
-      "name": "provider_oauth_client_resource",
-      "schema": "auth",
+    "identity.oauth_client_resource": {
+      "name": "oauth_client_resource",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -4485,8 +4485,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_oauth_client_resource_id_seq",
-            "schema": "auth",
+            "name": "oauth_client_resource_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -4521,8 +4521,8 @@
         }
       },
       "indexes": {
-        "provider_oauth_client_resource_client_id_resource_id_uidx": {
-          "name": "provider_oauth_client_resource_client_id_resource_id_uidx",
+        "oauth_client_resource_client_id_resource_id_uidx": {
+          "name": "oauth_client_resource_client_id_resource_id_uidx",
           "columns": [
             {
               "expression": "client_id",
@@ -4542,8 +4542,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_client_resource_client_id_idx": {
-          "name": "provider_oauth_client_resource_client_id_idx",
+        "oauth_client_resource_client_id_idx": {
+          "name": "oauth_client_resource_client_id_idx",
           "columns": [
             {
               "expression": "client_id",
@@ -4557,8 +4557,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_client_resource_resource_id_idx": {
-          "name": "provider_oauth_client_resource_resource_id_idx",
+        "oauth_client_resource_resource_id_idx": {
+          "name": "oauth_client_resource_resource_id_idx",
           "columns": [
             {
               "expression": "resource_id",
@@ -4574,11 +4574,11 @@
         }
       },
       "foreignKeys": {
-        "provider_oauth_client_resource_client_id_fkey": {
-          "name": "provider_oauth_client_resource_client_id_fkey",
-          "tableFrom": "provider_oauth_client_resource",
-          "tableTo": "provider_oauth_client",
-          "schemaTo": "auth",
+        "oauth_client_resource_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_client_resource_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_client_resource",
+          "tableTo": "oauth_client",
+          "schemaTo": "identity",
           "columnsFrom": [
             "client_id"
           ],
@@ -4588,11 +4588,11 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "provider_oauth_client_resource_resource_id_fkey": {
-          "name": "provider_oauth_client_resource_resource_id_fkey",
-          "tableFrom": "provider_oauth_client_resource",
-          "tableTo": "provider_oauth_resource",
-          "schemaTo": "auth",
+        "oauth_client_resource_resource_id_oauth_resource_identifier_fk": {
+          "name": "oauth_client_resource_resource_id_oauth_resource_identifier_fk",
+          "tableFrom": "oauth_client_resource",
+          "tableTo": "oauth_resource",
+          "schemaTo": "identity",
           "columnsFrom": [
             "resource_id"
           ],
@@ -4609,9 +4609,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_oauth_consent": {
-      "name": "provider_oauth_consent",
-      "schema": "auth",
+    "identity.oauth_consent": {
+      "name": "oauth_consent",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -4620,8 +4620,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_oauth_consent_id_seq",
-            "schema": "auth",
+            "name": "oauth_consent_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -4680,8 +4680,8 @@
         }
       },
       "indexes": {
-        "provider_oauth_consent_client_id_idx": {
-          "name": "provider_oauth_consent_client_id_idx",
+        "oauth_consent_client_id_idx": {
+          "name": "oauth_consent_client_id_idx",
           "columns": [
             {
               "expression": "client_id",
@@ -4695,8 +4695,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_consent_user_id_idx": {
-          "name": "provider_oauth_consent_user_id_idx",
+        "oauth_consent_user_id_idx": {
+          "name": "oauth_consent_user_id_idx",
           "columns": [
             {
               "expression": "user_id",
@@ -4712,9 +4712,9 @@
         }
       },
       "foreignKeys": {
-        "provider_oauth_consent_user_id_users_id_fk": {
-          "name": "provider_oauth_consent_user_id_users_id_fk",
-          "tableFrom": "provider_oauth_consent",
+        "oauth_consent_user_id_users_id_fk": {
+          "name": "oauth_consent_user_id_users_id_fk",
+          "tableFrom": "oauth_consent",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -4725,11 +4725,11 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "provider_oauth_consent_client_id_fkey": {
-          "name": "provider_oauth_consent_client_id_fkey",
-          "tableFrom": "provider_oauth_consent",
-          "tableTo": "provider_oauth_client",
-          "schemaTo": "auth",
+        "oauth_consent_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_consent_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_consent",
+          "tableTo": "oauth_client",
+          "schemaTo": "identity",
           "columnsFrom": [
             "client_id"
           ],
@@ -4746,9 +4746,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_oauth_refresh_token": {
-      "name": "provider_oauth_refresh_token",
-      "schema": "auth",
+    "identity.oauth_refresh_token": {
+      "name": "oauth_refresh_token",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -4757,8 +4757,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_oauth_refresh_token_id_seq",
-            "schema": "auth",
+            "name": "oauth_refresh_token_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -4871,8 +4871,8 @@
         }
       },
       "indexes": {
-        "provider_oauth_refresh_token_client_id_idx": {
-          "name": "provider_oauth_refresh_token_client_id_idx",
+        "oauth_refresh_token_client_id_idx": {
+          "name": "oauth_refresh_token_client_id_idx",
           "columns": [
             {
               "expression": "client_id",
@@ -4886,8 +4886,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_refresh_token_session_id_idx": {
-          "name": "provider_oauth_refresh_token_session_id_idx",
+        "oauth_refresh_token_session_id_idx": {
+          "name": "oauth_refresh_token_session_id_idx",
           "columns": [
             {
               "expression": "session_id",
@@ -4901,8 +4901,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_refresh_token_user_id_idx": {
-          "name": "provider_oauth_refresh_token_user_id_idx",
+        "oauth_refresh_token_user_id_idx": {
+          "name": "oauth_refresh_token_user_id_idx",
           "columns": [
             {
               "expression": "user_id",
@@ -4916,8 +4916,8 @@
           "method": "btree",
           "with": {}
         },
-        "provider_oauth_refresh_token_authorization_code_id_idx": {
-          "name": "provider_oauth_refresh_token_authorization_code_id_idx",
+        "oauth_refresh_token_authorization_code_id_idx": {
+          "name": "oauth_refresh_token_authorization_code_id_idx",
           "columns": [
             {
               "expression": "authorization_code_id",
@@ -4933,11 +4933,11 @@
         }
       },
       "foreignKeys": {
-        "provider_oauth_refresh_token_session_id_provider_session_id_fk": {
-          "name": "provider_oauth_refresh_token_session_id_provider_session_id_fk",
-          "tableFrom": "provider_oauth_refresh_token",
-          "tableTo": "provider_session",
-          "schemaTo": "auth",
+        "oauth_refresh_token_session_id_session_id_fk": {
+          "name": "oauth_refresh_token_session_id_session_id_fk",
+          "tableFrom": "oauth_refresh_token",
+          "tableTo": "session",
+          "schemaTo": "identity",
           "columnsFrom": [
             "session_id"
           ],
@@ -4947,9 +4947,9 @@
           "onDelete": "set null",
           "onUpdate": "no action"
         },
-        "provider_oauth_refresh_token_user_id_users_id_fk": {
-          "name": "provider_oauth_refresh_token_user_id_users_id_fk",
-          "tableFrom": "provider_oauth_refresh_token",
+        "oauth_refresh_token_user_id_users_id_fk": {
+          "name": "oauth_refresh_token_user_id_users_id_fk",
+          "tableFrom": "oauth_refresh_token",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -4960,11 +4960,11 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "provider_oauth_refresh_token_client_id_fkey": {
-          "name": "provider_oauth_refresh_token_client_id_fkey",
-          "tableFrom": "provider_oauth_refresh_token",
-          "tableTo": "provider_oauth_client",
-          "schemaTo": "auth",
+        "oauth_refresh_token_client_id_oauth_client_client_id_fk": {
+          "name": "oauth_refresh_token_client_id_oauth_client_client_id_fk",
+          "tableFrom": "oauth_refresh_token",
+          "tableTo": "oauth_client",
+          "schemaTo": "identity",
           "columnsFrom": [
             "client_id"
           ],
@@ -4977,8 +4977,8 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "provider_oauth_refresh_token_token_unique": {
-          "name": "provider_oauth_refresh_token_token_unique",
+        "oauth_refresh_token_token_unique": {
+          "name": "oauth_refresh_token_token_unique",
           "nullsNotDistinct": false,
           "columns": [
             "token"
@@ -4989,9 +4989,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_oauth_resource": {
-      "name": "provider_oauth_resource",
-      "schema": "auth",
+    "identity.oauth_resource": {
+      "name": "oauth_resource",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -5000,8 +5000,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_oauth_resource_id_seq",
-            "schema": "auth",
+            "name": "oauth_resource_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -5102,8 +5102,8 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "provider_oauth_resource_identifier_unique": {
-          "name": "provider_oauth_resource_identifier_unique",
+        "oauth_resource_identifier_unique": {
+          "name": "oauth_resource_identifier_unique",
           "nullsNotDistinct": false,
           "columns": [
             "identifier"
@@ -5114,9 +5114,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_rate_limit": {
-      "name": "provider_rate_limit",
-      "schema": "auth",
+    "identity.rate_limit": {
+      "name": "rate_limit",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -5125,8 +5125,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_rate_limit_id_seq",
-            "schema": "auth",
+            "name": "rate_limit_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -5158,8 +5158,8 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "provider_rate_limit_key_unique": {
-          "name": "provider_rate_limit_key_unique",
+        "rate_limit_key_unique": {
+          "name": "rate_limit_key_unique",
           "nullsNotDistinct": false,
           "columns": [
             "key"
@@ -5170,9 +5170,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_session": {
-      "name": "provider_session",
-      "schema": "auth",
+    "identity.session": {
+      "name": "session",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -5181,8 +5181,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_session_id_seq",
-            "schema": "auth",
+            "name": "session_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -5236,8 +5236,8 @@
         }
       },
       "indexes": {
-        "provider_session_user_id_idx": {
-          "name": "provider_session_user_id_idx",
+        "session_user_id_idx": {
+          "name": "session_user_id_idx",
           "columns": [
             {
               "expression": "user_id",
@@ -5253,9 +5253,9 @@
         }
       },
       "foreignKeys": {
-        "provider_session_user_id_users_id_fk": {
-          "name": "provider_session_user_id_users_id_fk",
-          "tableFrom": "provider_session",
+        "session_user_id_users_id_fk": {
+          "name": "session_user_id_users_id_fk",
+          "tableFrom": "session",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -5269,8 +5269,8 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "provider_session_token_unique": {
-          "name": "provider_session_token_unique",
+        "session_token_unique": {
+          "name": "session_token_unique",
           "nullsNotDistinct": false,
           "columns": [
             "token"
@@ -5281,9 +5281,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "auth.provider_verification": {
-      "name": "provider_verification",
-      "schema": "auth",
+    "identity.verification": {
+      "name": "verification",
+      "schema": "identity",
       "columns": {
         "id": {
           "name": "id",
@@ -5292,8 +5292,8 @@
           "notNull": true,
           "identity": {
             "type": "byDefault",
-            "name": "provider_verification_id_seq",
-            "schema": "auth",
+            "name": "verification_id_seq",
+            "schema": "identity",
             "increment": "1",
             "startWith": "1",
             "minValue": "1",
@@ -5336,8 +5336,8 @@
         }
       },
       "indexes": {
-        "provider_verification_identifier_idx": {
-          "name": "provider_verification_identifier_idx",
+        "verification_identifier_idx": {
+          "name": "verification_identifier_idx",
           "columns": [
             {
               "expression": "identifier",
@@ -6610,6 +6610,7 @@
   "schemas": {
     "auth": "auth",
     "codex": "codex",
+    "identity": "identity",
     "slackbot": "slackbot"
   },
   "sequences": {},

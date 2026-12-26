@@ -13,7 +13,7 @@ who may do what and how it's verified is in the
 - **Issuer**: `<BETTER_AUTH_URL>/api/auth`; discovery at
   `<issuer>/.well-known/openid-configuration`
 - **Database**: the shared `@acme/db` schema: `users` plus the
-  `auth.provider_*` tables
+  tables in the `identity` schema
 - **Runtime**: Next.js (App Router, standalone output) on Cloud Run
 
 ---
@@ -102,7 +102,7 @@ Apps sign out by redirecting to the discovery document's
 Clients are registered by nation admins on the OAuth Clients page; the
 plugin's own client endpoints refuse every caller. A client that calls the
 API must be linked to the `F3_API_AUDIENCE` resource
-(`auth.provider_oauth_client_resource`), or its authorization requests get
+(`identity.oauth_client_resource`), or its authorization requests get
 `invalid_target`. A web client is registered without `offline_access` in its
 scopes, which is what keeps it from getting refresh tokens.
 

@@ -49,15 +49,15 @@ export const STAGING_API_KEYS_TO_KEEP = [
  *
  * Adding a table here: if it has an FK into a loaded table, the refresh
  * re-points it after the load only when that FK is a single nullable
- * column with ON DELETE SET NULL (provider_oauth_client.user_id is), and
+ * column with ON DELETE SET NULL (identity.oauth_client.user_id is), and
  * refuses before touching staging otherwise.
  */
 export const PRESERVED_TABLES = [
   "auth.oauth_clients",
   "auth.oauth_client",
-  "auth.provider_oauth_client",
-  "auth.provider_oauth_resource",
-  "auth.provider_oauth_client_resource",
+  "identity.oauth_client",
+  "identity.oauth_resource",
+  "identity.oauth_client_resource",
 ];
 
 /**
