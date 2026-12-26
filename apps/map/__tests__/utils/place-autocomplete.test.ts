@@ -45,7 +45,6 @@ describe("debouncedPlacesAutocomplete", () => {
       () => Promise.resolve({ ok: false, status: 500 }),
     ],
   ])("calls back with [] when %s", async (reason, respond) => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.stubGlobal("fetch", vi.fn(respond));
     const callback = vi.fn();
 
@@ -56,7 +55,6 @@ describe("debouncedPlacesAutocomplete", () => {
   });
 
   it("gives up with [] when Google never answers", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
     // Fake timers don't drive the real AbortSignal.timeout.
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
       const controller = new AbortController();

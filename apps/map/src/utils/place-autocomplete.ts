@@ -1,7 +1,10 @@
+import posthog from "posthog-js";
+
 import type { PlaceResult } from "@acme/shared/app/types";
 import { MAX_PLACES_AUTOCOMPLETE_RADIUS } from "@acme/shared/app/constants";
 import { zoomToRadius } from "@acme/shared/app/functions";
 
+import { env } from "~/env";
 import { getGoogleApiKey } from "./runtime-config";
 
 // Cache for autocomplete results (key: input+center+zoom, value: results)
@@ -44,6 +47,59 @@ function checkRateLimit(): boolean {
   return true;
 }
 
+// One report per cause per minute is enough to see an outage, and keeps a
+// visitor who types through one from flooding error tracking.
+const REPORT_INTERVAL_MS = 60_000;
+const lastReported = new Map<string, number>();
+// Failures not reported, per cause, since the last report captured: repeats
+// dropped by the rate limit, and reports PostHog didn't capture.
+const suppressed = new Map<string, number>();
+
+/**
+ * Sends a failed lookup to PostHog, since the visitor sees only cached places
+ * or none. Timeouts get their own `event` property, so slow answers can be told
+ * apart from errors. Each report carries `places_lookup_suppressed`: how many
+ * failures of its cause went unreported since the last one. Failures while the
+ * page is hidden or the browser is offline are neither sent nor counted,
+ * because they say nothing about Google.
+ */
+function reportLookupFailure(error: unknown, timedOut: boolean) {
+  if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
+  if (document.visibilityState === "hidden" || !navigator.onLine) return;
+
+  // A JSON parse error can quote the answer, which may hold an address, and
+  // would make each bad answer look like a new cause.
+  const reported =
+    error instanceof SyntaxError
+      ? new SyntaxError("Places Autocomplete API answer is not valid JSON")
+      : error;
+  const cause = String(reported);
+  // Monotonic, so a system-clock change can't stretch or shorten the minute.
+  const now = performance.now();
+  if (now - (lastReported.get(cause) ?? -Infinity) < REPORT_INTERVAL_MS) {
+    suppressed.set(cause, (suppressed.get(cause) ?? 0) + 1);
+    return;
+  }
+  lastReported.set(cause, now);
+  const dropped = suppressed.get(cause) ?? 0;
+
+  let captured = false;
+  try {
+    captured =
+      posthog.captureException(reported, {
+        event: timedOut
+          ? "map.places_lookup.timed_out"
+          : "map.places_lookup.failed",
+        places_lookup_suppressed: dropped,
+      }) !== undefined;
+  } catch {
+    // Reporting must never stop the search from getting an answer.
+  }
+  // captureException returns undefined when PostHog captured nothing.
+  if (captured) suppressed.delete(cause);
+  else suppressed.set(cause, dropped + 1);
+}
+
 async function placesAutocomplete({
   input,
   center,
@@ -84,7 +140,11 @@ async function placesAutocomplete({
           },
         };
 
+  let timeout: AbortSignal | undefined;
   try {
+    // Throws in a browser without AbortSignal.timeout; the search still has to
+    // get an answer, or its spinner never stops.
+    timeout = AbortSignal.timeout(LOOKUP_TIMEOUT_MS);
     const response = await fetch(
       `https://places.googleapis.com/v1/places:autocomplete`,
       {
@@ -94,7 +154,7 @@ async function placesAutocomplete({
           "X-Goog-Api-Key": googleApiKey,
         },
         body: JSON.stringify({ input, locationBias }),
-        signal: AbortSignal.timeout(LOOKUP_TIMEOUT_MS),
+        signal: timeout,
       },
     );
 
@@ -124,7 +184,8 @@ async function placesAutocomplete({
 
     return results;
   } catch (error) {
-    console.error("Error fetching places autocomplete:", error);
+    // The signal, not the error's name: Safari throws AbortError on a timeout.
+    reportLookupFailure(error, timeout?.aborted ?? false);
     // Return cached result on error if available
     return cached?.results ?? [];
   }
