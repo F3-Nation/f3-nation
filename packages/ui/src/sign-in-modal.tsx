@@ -1,22 +1,17 @@
 "use client";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
-import { cn } from "@acme/ui";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@acme/ui/dialog";
-
-import type { DataType, ModalType } from "~/utils/store/modal";
-import { AuthContent } from "~/app/auth/components/auth-components";
-import { closeModal } from "~/utils/store/modal";
+import { cn } from ".";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./dialog";
 
 export default function SignInModal({
-  data,
+  children,
+  message,
+  closeModal,
 }: {
-  data: DataType[ModalType.SIGN_IN];
+  children: React.ReactNode;
+  message?: string;
+  closeModal: () => void;
 }) {
   return (
     <Dialog open={true} onOpenChange={() => closeModal()}>
@@ -29,9 +24,10 @@ export default function SignInModal({
             Sign in to F3 Nation
           </DialogTitle>
         </DialogHeader>
-        <div className="flex flex-col px-6 py-2">
-          <AuthContent callbackUrl={data.callbackUrl} withWrapper={false} />
-        </div>
+        {message ? (
+          <p className="text-center text-sm text-muted-foreground">{message}</p>
+        ) : null}
+        <div className="flex flex-col px-6 py-2">{children}</div>
       </DialogContent>
     </Dialog>
   );

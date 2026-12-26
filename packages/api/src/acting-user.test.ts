@@ -432,6 +432,48 @@ describe("which credentials may send the acting-user header", () => {
 });
 
 describe("the delegation's scope", () => {
+  it("only recognizes a delegated Q inside the key's scope", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: regionId },
+    ]);
+    const leader = await createUser();
+    const member = await createUser();
+    const inside = await createEventInstance(aoId);
+    const outside = await createEventInstance(otherRegionAoId);
+    await db.insert(schema.attendance).values(
+      [inside, outside].map((eventInstanceId) => ({
+        eventInstanceId,
+        userId: leader,
+        isPlanned: true,
+        attendanceType: "q" as const,
+      })),
+    );
+    const client = clientWith(delegatedHeaders(key, leader));
+    const assign = (eventInstanceId: number) =>
+      client.attendance.createPlanned({
+        eventInstanceId,
+        userId: member,
+        attendanceType: "co_q",
+      });
+    await expect(assign(outside)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(await plannedAttendance(outside, member)).toEqual([]);
+    const { attendanceId } = await assign(inside);
+    expect(
+      await db
+        .select({
+          userId: schema.attendance.userId,
+          attendanceType: schema.attendance.attendanceType,
+          eventInstanceId: schema.attendance.eventInstanceId,
+        })
+        .from(schema.attendance)
+        .where(eq(schema.attendance.id, attendanceId)),
+    ).toEqual([
+      { userId: member, attendanceType: "co_q", eventInstanceId: inside },
+    ]);
+  });
+
   it("lets a member HC an event inside the scope and refuses one outside it", async () => {
     const { key } = await createKey([
       { role: "act_for_users", orgId: regionId },
