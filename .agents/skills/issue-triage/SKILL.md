@@ -365,10 +365,11 @@ that already have one. Change nothing but Priority.
    or label changed. Separately, list the issues you dropped because of a
    changed Priority or Convergence label, with their current label and
    Priority; they are not failures. If `apply` failed partway, also list the
-   issues with no `set` line as not written, and ask the user whether to leave
-   them or retry them, repeating the check in step 4 before a retry. Report how
-   many issues changed and how many now sit at each Priority.
+   issues with no `set` line as not written, leaving out any that already have
+   the intended Priority, and ask the user whether to leave them or retry them.
+   Before a retry, repeat the check in step 4; after it, repeat this step for
+   the retried issues. Then report how many issues changed and how many now sit
+   at each Priority.
 6. Show the user only the exceptions: the current Priority, what the rule would
    make it, your pick and why. Once the user answers, repeat the check in step 4
-   and write the ones that pass it. Then compare them with `before.jsonl` and
-   the intended values, and list any you dropped, as in step 5.
+   and write the ones that pass it, then repeat step 5 for the exceptions.
