@@ -1134,6 +1134,36 @@ describe("User Router", () => {
       }
     });
 
+    it("lists and fetches stored timestamps as Postgres text", async () => {
+      await mockAuthWithSession(await createNationAdminSession());
+      const client = createTestClient();
+      const lastName = `Stamp${uniqueId()}`;
+      const created = await client.user.crupdate({
+        email: `timestamps-${uniqueId()}@example.com`,
+        firstName: "Stamp",
+        lastName,
+        created: "2020-01-02 03:04:05.678901",
+        updated: "2021-02-03 04:05:06.789012",
+        roles: [],
+      });
+      try {
+        const stamps = {
+          created: "2020-01-02 03:04:05.678901",
+          updated: "2021-02-03 04:05:06.789012",
+        };
+        const { user } = await client.user.byId({ id: created.id });
+        expect(user).toMatchObject(stamps);
+        const { users } = await client.user.all({
+          pageIndex: 0,
+          pageSize: 10,
+          searchTerm: lastName,
+        });
+        expect(users.find((u) => u.id === created.id)).toMatchObject(stamps);
+      } finally {
+        await cleanup.user(created.id);
+      }
+    });
+
     it("should require email for new users", async () => {
       const dbInstance = db;
 
