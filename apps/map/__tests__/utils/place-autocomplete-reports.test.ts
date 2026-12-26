@@ -167,23 +167,34 @@ describe("place lookup failure reports", () => {
     );
   });
 
-  it("counts a report PostHog did not capture, and keeps the dropped repeats", async () => {
-    await lookUp(status(500));
-    await lookUp(status(500));
+  it.each([
+    ["PostHog did not capture", () => undefined],
+    [
+      "captureException threw",
+      () => {
+        throw new Error("blocked");
+      },
+    ],
+  ])(
+    "counts a report %s, and keeps the dropped repeats",
+    async (_name, send) => {
+      await lookUp(status(500));
+      await lookUp(status(500));
 
-    captureException.mockReturnValueOnce(undefined);
-    await vi.advanceTimersByTimeAsync(60_000);
-    await lookUp(status(500));
-    expect(captureException).toHaveBeenCalledTimes(2);
+      captureException.mockImplementationOnce(send);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await lookUp(status(500));
+      expect(captureException).toHaveBeenCalledTimes(2);
 
-    await vi.advanceTimersByTimeAsync(60_000);
-    await lookUp(status(500));
-    expect(captureException).toHaveBeenCalledTimes(3);
-    expect(captureException).toHaveBeenLastCalledWith(expect.any(Error), {
-      ...FAILED,
-      places_lookup_suppressed: 2,
-    });
-  });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await lookUp(status(500));
+      expect(captureException).toHaveBeenCalledTimes(3);
+      expect(captureException).toHaveBeenLastCalledWith(expect.any(Error), {
+        ...FAILED,
+        places_lookup_suppressed: 2,
+      });
+    },
+  );
 
   it("keeps the one-minute limit when the system clock changes", async () => {
     await lookUp(status(500));
