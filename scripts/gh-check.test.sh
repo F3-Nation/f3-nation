@@ -31,8 +31,8 @@ trap 'if [[ -n "$tmp_dir" ]]; then rm -rf "$tmp_dir"; fi' EXIT
 tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/gh-check-test.XXXXXX")" || exit 1
 
 # The checkout's own repository (no argument) is read-only; fork/repo is admin;
-# anything else does not exist. A `gh` call the stub doesn't model is logged to
-# stub.log, which assert_eq prints on failure.
+# fork/triage is triage; anything else does not exist. A `gh` call the stub
+# doesn't model is logged to stub.log, which assert_eq prints on failure.
 cat >"$tmp_dir/gh" <<'STUB'
 #!/usr/bin/env bash
 if [[ "$1 $2" == "auth status" ]]; then
@@ -49,6 +49,7 @@ fi
 case "$repo" in
   "") echo READ ;;
   fork/repo) echo ADMIN ;;
+  fork/triage) echo TRIAGE ;;
   *)
     echo "HTTP 404: Not Found" >&2
     exit 1
@@ -80,6 +81,12 @@ assert_eq "read-only checkout passes without --require-write" \
 assert_eq "read-only checkout fails with --require-write" \
   "1: ERROR: Access to the current repository is read-only. Write operations are not permitted." \
   "$(run_check "" --require-write)"
+assert_eq "triage checkout passes without --require-write" \
+  "0: SUCCESS: gh CLI is installed, authenticated, and fork/triage is accessible with triage access." \
+  "$(run_check fork/triage)"
+assert_eq "triage checkout fails with --require-write" \
+  "1: ERROR: Access to fork/triage is triage-only; write operations are not permitted." \
+  "$(run_check fork/triage --require-write)"
 assert_eq "GH_REPO naming a writable repository passes --require-write" \
   "0: SUCCESS: gh CLI is installed, authenticated, and has write access to fork/repo." \
   "$(run_check fork/repo --require-write)"
