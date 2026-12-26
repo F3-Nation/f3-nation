@@ -165,6 +165,16 @@
       "scope": ["apps/admin/**", "packages/api/**"]
     },
     {
+      "path": "docs/specs/achievement-awards.md",
+      "description": "Feature spec: Awarding an achievement by hand. Award periods, repeat awards, who may award and what Slack announces.",
+      "scope": [
+        "packages/api/src/router/achievement*",
+        "packages/api/src/lib/achievement-period*",
+        "apps/slackbot/features/achievements.py",
+        "apps/slackbot/scripts/award_achievements.py"
+      ]
+    },
+    {
       "path": "docs/specs/admin-generic-org-management.md",
       "description": "Feature spec: Shared organization administration. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [

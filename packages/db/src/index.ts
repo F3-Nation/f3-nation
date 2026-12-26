@@ -1,5 +1,6 @@
 import {
   achievements,
+  achievementsXUsers,
   apiKeys,
   attendance,
   authAccounts,
@@ -41,6 +42,7 @@ import {
 
 export const schema = {
   achievements,
+  achievementsXUsers,
   attendance,
   apiKeys,
   authAccounts,

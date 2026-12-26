@@ -5,12 +5,15 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from features import achievements
 from infrastructure.api_client.exceptions import F3ApiError
 from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
+from utilities.builders import send_error_response
+from utilities.slack import actions
 
 REGION_ID = 17
 
@@ -507,3 +510,284 @@ def test_deactivate_achievement_deletes_by_id(monkeypatch):
 
     assert achievements.deactivate_achievement(5) == {"achievementId": 5}
     api.delete.assert_called_once_with("/v1/achievement/id/5")
+
+
+# The fixture below replaces award_achievement; this is the real one.
+AWARD_ACHIEVEMENT = achievements.award_achievement
+
+
+@pytest.fixture
+def award_bot(monkeypatch):
+    """Drives the real tag handler with a raw payload; the API call and the reads are patched."""
+    award = MagicMock(return_value={"awardedUserIds": [101, 102], "alreadyAwardedUserIds": []})
+    send_error = MagicMock()
+    client = MagicMock()
+    logger = MagicMock()
+    inactive_names = MagicMock(return_value=[])
+    users = {"U1": 101, "U2": 102}
+    stored = {
+        5: SimpleNamespace(id=5, name="Iron <PAX>", description="Synthetic", image_url="https://example.test/b.png"),
+    }
+    monkeypatch.setattr(achievements, "award_achievement", award)
+    monkeypatch.setattr(achievements, "inactive_user_names", inactive_names)
+    monkeypatch.setattr(achievements, "send_error_response", send_error)
+    monkeypatch.setattr(achievements.AchievementService, "get_achievement", staticmethod(stored.get))
+    monkeypatch.setattr(
+        achievements,
+        "get_user",
+        lambda slack_id, *_: SimpleNamespace(slack_id=slack_id, user_id=users[slack_id]),
+    )
+
+    def submit(send_option="post_individually", org_id=REGION_ID, send=1):
+        body = {
+            "user": {"id": "UADMIN"},
+            "view": {
+                "blocks": [],
+                "state": {
+                    "values": {
+                        **_state(actions.ACHIEVEMENT_SELECT, _choice("5")),
+                        **_state(
+                            actions.ACHIEVEMENT_PAX, {"type": "multi_users_select", "selected_users": ["U1", "U2"]}
+                        ),
+                        **_state(actions.ACHIEVEMENT_DATE, {"type": "datepicker", "selected_date": "2026-04-15"}),
+                    }
+                },
+            },
+        }
+        region = SimpleNamespace(
+            org_id=org_id,
+            send_achievements=send,
+            achievement_channel="C1",
+            achievement_send_option=send_option,
+        )
+        achievements.handle_tag_achievement(body, client, logger, {}, region)
+        return [(call.kwargs["channel"], call.kwargs["text"]) for call in client.chat_postMessage.call_args_list]
+
+    return SimpleNamespace(
+        award=award,
+        inactive_names=inactive_names,
+        send_error=send_error,
+        client=client,
+        logger=logger,
+        submit=submit,
+    )
+
+
+def test_tagging_awards_every_pax_in_one_call_with_the_picked_date(award_bot):
+    award_bot.submit()
+
+    award_bot.award.assert_called_once_with(5, REGION_ID, [101, 102], "2026-04-15")
+
+
+@pytest.mark.parametrize(
+    "send_option,channels",
+    [("post_individually", ["C1", "C1"]), ("post_summary", ["C1"]), ("send_in_dms_only", ["U1", "U2"])],
+)
+def test_tagging_announces_every_new_award_and_sends_no_notice(award_bot, send_option, channels):
+    messages = award_bot.submit(send_option)
+
+    assert [channel for channel, _ in messages] == channels
+    assert all("*Iron" in text for _, text in messages)
+
+
+@pytest.mark.parametrize(
+    "send_option,announced_in", [("post_individually", "C1"), ("post_summary", "C1"), ("send_in_dms_only", "U2")]
+)
+def test_tagging_announces_only_new_awards_and_tells_the_submitter_who_already_had_it(
+    award_bot, send_option, announced_in
+):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+
+    (channel, announcement), (notice_channel, notice) = award_bot.submit(send_option)
+
+    assert channel == announced_in
+    assert "<@U1>" not in announcement
+    assert notice_channel == "UADMIN"
+    assert "<@U1>" in notice and "<@U2>" not in notice
+    assert "Iron &lt;PAX&gt;" in notice
+
+
+def test_tagging_announces_nothing_when_everyone_already_had_the_award(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [], "alreadyAwardedUserIds": [101, 102]}
+
+    messages = award_bot.submit("post_summary")
+
+    assert [channel for channel, _ in messages] == ["UADMIN"]
+
+
+def test_tagging_with_announcements_off_still_tells_the_submitter_who_already_had_it(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+
+    assert [channel for channel, _ in award_bot.submit(send=0)] == ["UADMIN"]
+
+
+def test_tagging_refuses_a_workspace_without_a_region(award_bot):
+    assert award_bot.submit(org_id=None) == []
+
+    award_bot.award.assert_not_called()
+    assert award_bot.send_error.call_args.args[2] == achievements.UNLINKED_WORKSPACE
+
+
+def test_an_inactive_pax_is_named_and_nobody_is_awarded(award_bot):
+    award_bot.inactive_names.return_value = ["Synthetic Two"]
+
+    assert award_bot.submit() == []
+
+    assert [pax.user_id for pax in award_bot.inactive_names.call_args.args[0]] == [101, 102]
+    award_bot.award.assert_not_called()
+    assert award_bot.send_error.call_args.args[2] == (
+        "Nobody was awarded: these PAX have inactive F3 accounts: Synthetic Two. "
+        "Remove them, or have them reactivate their account, then try again."
+    )
+
+
+def test_a_long_list_of_inactive_pax_still_fits_a_slack_section(award_bot):
+    award_bot.inactive_names.return_value = [f"<{n:03}>" + "x" * 35 for n in range(200)]
+    award_bot.send_error.side_effect = send_error_response
+
+    ((channel, text),) = award_bot.submit()
+
+    (block,) = award_bot.client.chat_postMessage.call_args.kwargs["blocks"]
+    assert channel == "UADMIN"
+    assert len(block["text"]["text"]) <= 3000
+    assert "&lt;000&gt;" in text and " more. Remove them" in text
+    award_bot.award.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "detail,shown",
+    [
+        (
+            '{"code": "BAD_REQUEST", "message": "This region can\'t award this achievement"}',
+            "This region can't award this achievement",
+        ),
+        (
+            '{"code": "BAD_REQUEST", "message": "x", "data": {"issues": [{"path": ["userIds"], "code": "too_big"}]}}',
+            "The achievement couldn't be awarded. Reopen the form and try again.",
+        ),
+    ],
+)
+def test_a_refused_award_shows_a_reason_and_announces_nothing(award_bot, detail, shown):
+    award_bot.award.side_effect = F3ApiError(400, detail)
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == shown
+    logged = award_bot.logger.warning.call_args.args[0]
+    assert "slackbot.achievement.award_refused" in logged
+    assert "code=BAD_REQUEST" in logged and f"org_id={REGION_ID}" in logged and "achievement_id=5" in logged
+
+
+def test_a_failed_announcement_does_not_stop_the_others_or_look_like_a_failed_award(award_bot):
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None, None]
+
+    messages = award_bot.submit("send_in_dms_only")
+
+    assert [channel for channel, _ in messages] == ["U1", "U2", "UADMIN"]
+    notice = messages[-1][1]
+    assert "saved" in notice and "couldn't be sent" in notice
+    assert "<@U1>" in notice and "<@U2>" not in notice
+    award_bot.logger.log.assert_called_once()
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "slackbot.achievement.announce_failed" in logged and "user_ids=101 " in logged
+    award_bot.send_error.assert_not_called()
+
+
+def test_a_failed_summary_names_every_new_award(award_bot):
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None]
+
+    _, (_, notice) = award_bot.submit("post_summary")
+
+    assert "<@U1>" in notice and "<@U2>" in notice
+    assert "user_ids=101,102 " in award_bot.logger.log.call_args.args[2]
+
+
+def test_a_failed_announcement_still_tells_the_submitter_who_already_had_it(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None]
+
+    (_, _), (channel, notice) = award_bot.submit("post_summary")
+
+    assert channel == "UADMIN"
+    assert "couldn't be sent" in notice and "<@U1>" in notice
+
+
+def test_a_failed_notice_to_the_submitter_does_not_look_like_a_failed_award(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+    award_bot.client.chat_postMessage.side_effect = [None, RuntimeError("synthetic")]
+
+    messages = award_bot.submit("post_summary")
+
+    assert [channel for channel, _ in messages] == ["C1", "UADMIN"]
+    assert "slackbot.achievement.notice_failed" in award_bot.logger.log.call_args.args[2]
+    award_bot.send_error.assert_not_called()
+
+
+def test_other_award_failures_go_to_the_shared_error_handler(award_bot):
+    award_bot.award.side_effect = F3ApiError(403, "{}")
+
+    with pytest.raises(F3ApiError):
+        award_bot.submit()
+    award_bot.client.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [0, 500, 504])
+def test_an_award_with_an_unknown_outcome_is_not_called_a_failure(award_bot, status):
+    award_bot.award.side_effect = F3ApiError(status, "synthetic")
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "slackbot.achievement.award_unconfirmed" in logged and f"status={status}" in logged
+
+
+def test_an_unconfirmed_award_logs_why_no_answer_came(award_bot):
+    error = F3ApiError(0, "synthetic")
+    error.__cause__ = requests.ReadTimeout("synthetic detail")
+    award_bot.award.side_effect = error
+
+    award_bot.submit()
+
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "cause=ReadTimeout" in logged and "synthetic detail" not in logged
+
+
+@pytest.mark.parametrize("already", [False, True])
+def test_two_slack_accounts_for_one_pax_count_once(award_bot, monkeypatch, already):
+    monkeypatch.setattr(achievements, "get_user", lambda slack_id, *_: SimpleNamespace(slack_id=slack_id, user_id=101))
+    award_bot.award.return_value = {
+        "awardedUserIds": [] if already else [101],
+        "alreadyAwardedUserIds": [101] if already else [],
+    }
+
+    ((_, text),) = award_bot.submit()
+
+    assert award_bot.award.call_args.args[2] == [101]
+    assert "<@U1>" in text and "<@U2>" not in text
+
+
+def test_award_achievement_posts_to_the_award_endpoint_as_the_bot(monkeypatch):
+    api = MagicMock()
+    api.post.return_value = {"awardedUserIds": [101], "alreadyAwardedUserIds": []}
+    monkeypatch.setattr(achievements, "get_f3_api_client", lambda: api)
+
+    assert achievements.award_achievement(5, REGION_ID, [101], "2026-04-15") == api.post.return_value
+    api.post.assert_called_once_with(
+        "/v1/achievement/id/5/award",
+        json={"orgId": REGION_ID, "userIds": [101], "earnedOn": "2026-04-15"},
+        timeout_seconds=20.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [None, "", "<html>", [], {}, {"awardedUserIds": [101]}, {"awardedUserIds": None, "alreadyAwardedUserIds": []}],
+)
+def test_an_unreadable_award_reply_is_an_unknown_outcome(award_bot, monkeypatch, reply):
+    api = MagicMock()
+    api.post.return_value = reply
+    monkeypatch.setattr(achievements, "get_f3_api_client", lambda: api)
+    award_bot.award.side_effect = AWARD_ACHIEVEMENT
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    assert "slackbot.achievement.award_unconfirmed" in award_bot.logger.log.call_args.args[2]
