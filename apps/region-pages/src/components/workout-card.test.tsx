@@ -45,7 +45,7 @@ describe("WorkoutCard", () => {
     expect(screen.getByText("5:30 AM - 6:15 AM")).toBeInTheDocument();
   });
 
-  it("says how often a workout runs beside its day", () => {
+  it("says how often a workout runs under its day", () => {
     render(
       <WorkoutCard
         workout={makeWorkout({ cadence: "Monthly · 3rd Thursday" })}
