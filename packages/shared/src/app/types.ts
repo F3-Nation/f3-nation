@@ -35,47 +35,6 @@ export interface GroupedMapData {
   Groups: WorkoutData[];
 }
 
-type PlaceType = "street_address" | "geocode";
-
-export interface PlaceResult {
-  // Absent on query predictions.
-  placePrediction?: {
-    place: string; //"places/ChIJvfn0MnyAhYARNjY8LxCHdyY",
-    placeId: string; //"ChIJvfn0MnyAhYARNjY8LxCHdyY",
-    text: {
-      text: string; //"687 Folsom Street, San Francisco, CA, USA",
-      matches: {
-        endOffset: number;
-      }[];
-    };
-    structuredFormat: {
-      mainText: {
-        text: string; //"687 Folsom Street",
-        matches: {
-          endOffset: number;
-        }[];
-      };
-      // Absent for some places, e.g. countries.
-      secondaryText?: {
-        text: string; //"San Francisco, CA, USA";
-      };
-    };
-    types: PlaceType[];
-  };
-}
-
-export interface PlaceDetails {
-  id: string;
-  location: {
-    latitude: number;
-    longitude: number;
-  };
-  displayName: {
-    text: string;
-    languageCode: string;
-  };
-}
-
 export const Location = {
   High_Country: "High_Country",
   Alabama: "Alabama",

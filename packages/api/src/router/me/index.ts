@@ -251,7 +251,7 @@ export const meRouter = {
       tags: ["Me"],
       summary: "Get own Beatdown Breakdown",
       description:
-        "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year.",
+        "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year. Needs a user session or an Auth access token: API keys are refused, including a key acting for a user.",
     })
     .input(breakdownInputSchema)
     .output(
