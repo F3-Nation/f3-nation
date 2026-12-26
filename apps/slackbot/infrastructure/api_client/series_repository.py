@@ -139,8 +139,9 @@ def _build_crupdate_payload(
         payload["recurrenceInterval"] = recurrence_interval
     if index_within_interval is not None:
         payload["indexWithinInterval"] = index_within_interval
-    if meta:
-        payload["meta"] = meta
+    # None leaves the stored meta alone; an empty dict clears it (the last flag was unchecked).
+    if meta is not None:
+        payload["meta"] = meta or None
     # Updates must send [] so the API can distinguish clearing tags from an
     # omitted optional field.  Preserve the historical omission for creates.
     if event_tag_ids or series_id is not None:

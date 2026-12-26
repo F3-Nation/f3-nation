@@ -403,6 +403,37 @@ class ApiSeriesRepositoryTest(unittest.TestCase):
         payload = self.client.post.call_args.kwargs["json"]
         self.assertEqual(payload["eventTagIds"], [])
 
+    def test_update_meta_none_omitted_and_empty_meta_cleared(self):
+        self.client.post.return_value = _raw_crupdate_response(id=1)
+        args = {
+            "series_id": 1,
+            "region_id": 5,
+            "ao_id": 10,
+            "name": "Series",
+            "start_date": "2025-01-06",
+            "start_time": "0530",
+            "end_time": "0615",
+            "description": None,
+            "location_id": None,
+            "end_date": None,
+            "event_type_ids": [],
+            "event_tag_ids": [],
+            "is_active": True,
+            "is_private": False,
+            "highlight": False,
+        }
+        self.repo.update(**args, meta=None)
+        self.assertNotIn("meta", self.client.post.call_args.kwargs["json"])
+
+        # Unchecking the last meta flag must reach the API as an explicit clear.
+        self.repo.update(**args, meta={})
+        payload = self.client.post.call_args.kwargs["json"]
+        self.assertIn("meta", payload)
+        self.assertIsNone(payload["meta"])
+
+        self.repo.update(**args, meta={"exclude_from_pax_vault": True})
+        self.assertEqual(self.client.post.call_args.kwargs["json"]["meta"], {"exclude_from_pax_vault": True})
+
     # ------------------------------------------------------------------
     # delete
     # ------------------------------------------------------------------
