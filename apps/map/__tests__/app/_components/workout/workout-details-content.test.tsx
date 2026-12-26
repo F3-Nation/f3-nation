@@ -10,6 +10,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RouterOutputs } from "~/orpc/types";
+import { clearQueryErrorReport } from "~/utils/report-query-error";
 import * as modal from "~/utils/store/modal";
 import * as selectedItem from "~/utils/store/selected-item";
 
@@ -21,6 +22,7 @@ interface QueryState {
   data?: unknown;
   isLoading?: boolean;
   isError?: boolean;
+  isSuccess?: boolean;
   error?: Error | null;
 }
 
@@ -31,7 +33,7 @@ const { queryStates, enabledCalls, captureException } = vi.hoisted(() => ({
     enabled?: boolean;
     throwOnError?: boolean;
   }[],
-  captureException: vi.fn(),
+  captureException: vi.fn(() => ({ uuid: "captured-event" })),
 }));
 
 // One fake query per oRPC procedure the panel calls, keyed by the tag its
@@ -189,6 +191,12 @@ describe("WorkoutDetailsContent event resolution", () => {
     queryStates.clear();
     enabledCalls.length = 0;
     captureException.mockClear();
+    // Reports are remembered per series id for the life of the page, so start
+    // each test from recovered queries.
+    for (const id of [998, 999]) {
+      clearQueryErrorReport(`map.event_by_id.fetch_failed:${id}`);
+    }
+    clearQueryErrorReport("map.location_workout.fetch_failed:10");
     // Most locations carry a series event. An empty events array alongside a
     // non-null location means the location's only workouts are upcoming
     // instances; that case has its own describe block below.
@@ -315,6 +323,42 @@ describe("WorkoutDetailsContent event resolution", () => {
     expect(captureException).toHaveBeenCalledWith(error, {
       event: "map.event_by_id.fetch_failed",
     });
+  });
+
+  it("reports a failed parent-series fallback for each series id", () => {
+    const first = new Error("first series");
+    const second = new Error("second series");
+    queryStates.set("upcomingInstances", { data: [] });
+
+    queryStates.set("eventById", { isError: true, error: first });
+    renderPanel(999);
+    queryStates.set("eventById", { isError: true, error: second });
+    renderPanel(998);
+
+    expect(captureException).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenNthCalledWith(1, first, {
+      event: "map.event_by_id.fetch_failed",
+    });
+    expect(captureException).toHaveBeenNthCalledWith(2, second, {
+      event: "map.event_by_id.fetch_failed",
+    });
+  });
+
+  it("reports a parent-series fallback that fails again after it succeeded", () => {
+    queryStates.set("upcomingInstances", { data: [] });
+
+    queryStates.set("eventById", { isError: true, error: new Error("first") });
+    renderPanel(999);
+    queryStates.set("eventById", { isError: true, error: new Error("retry") });
+    renderPanel(999);
+    expect(captureException).toHaveBeenCalledTimes(1);
+
+    queryStates.set("eventById", { isSuccess: true });
+    renderPanel(999);
+    queryStates.set("eventById", { isError: true, error: new Error("later") });
+    renderPanel(999);
+
+    expect(captureException).toHaveBeenCalledTimes(2);
   });
 
   it("opts the location lookup out of the app-wide throwOnError", () => {
