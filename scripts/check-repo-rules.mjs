@@ -62,9 +62,9 @@ function stripJsComments(path, text) {
   const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
   let out = "";
   const visit = (node) => {
-    // JSDoc nodes repeat text that is also the next token's leading trivia.
-    if (ts.isJSDoc(node)) return;
-    const children = node.getChildren(source);
+    // JSDoc nodes repeat text that is also the next token's leading trivia. At
+    // the end of a file, that token's only children are JSDoc nodes.
+    const children = node.getChildren(source).filter((c) => !ts.isJSDoc(c));
     if (children.length > 0) {
       children.forEach(visit);
       return;

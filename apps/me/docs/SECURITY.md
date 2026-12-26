@@ -147,7 +147,7 @@ The API still has its own auth and secret requirements, but apps/me no longer de
 | `oauth_csrf`          | CSRF protection for callback | `httpOnly`, `secure` in production, `sameSite=lax`, short-lived |
 | `oauth_code_verifier` | PKCE verifier                | `httpOnly`, `secure` in production, `sameSite=lax`, short-lived |
 
-The OAuth flow cookies are cleared immediately after callback handling. Auth cookies are cleared on logout and when refresh fails.
+The OAuth flow cookies are cleared immediately after callback handling. Auth cookies are cleared on logout and when refresh fails on a navigation request.
 
 ## Proxy & Route Protection
 
@@ -174,7 +174,7 @@ Mitigation:
 
 - store refresh tokens only in `httpOnly` cookies
 - revoke refresh tokens on logout
-- clear auth cookies immediately when refresh fails
+- clear auth cookies when refresh fails on a navigation request; other requests keep them, because a concurrent request may have just rotated the token
 
 ### Access token theft
 

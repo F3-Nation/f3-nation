@@ -136,6 +136,7 @@ expect "comment before use client still checked" 1 "apps/web/src/a.tsx" $'// Cli
 expect "use client after another directive still checked" 1 "apps/web/src/a.tsx" $'"use strict";\n"use client";\nimport { logError } from "~/lib/logging";' "use client"
 expect "use client after a statement is not a directive" 0 "apps/web/src/a.tsx" $'import { logError } from "~/lib/logging";\n"use client";'
 expect "JSDoc line naming a banned API passes" 0 "apps/region-pages/src/a.tsx" $'/**\n * Never use dangerouslySetInnerHTML here.\n */\nexport {};'
+expect "JSDoc comment at the end of a file passes" 0 "packages/api/src/r.ts" $'export const a = 1;\n/** z.coerce.boolean() is not used here */'
 
 # A tracked symlink is not followed, so a file outside the checkout is never read.
 link_dir="$(mktemp -d "$tmp_dir/case.XXXXXX")" || exit 1
