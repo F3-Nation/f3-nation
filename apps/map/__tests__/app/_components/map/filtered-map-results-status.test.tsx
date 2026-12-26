@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import dayjs from "dayjs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("posthog-js", () => ({ default: { captureException: vi.fn() } }));
 vi.mock("~/env", () => ({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } }));
@@ -33,6 +33,7 @@ vi.mock("~/orpc/react", () => {
   };
 });
 
+import { mapStore } from "~/utils/store/map";
 import {
   FilteredMapResultsProvider,
   useFilteredMapResults,
@@ -152,5 +153,44 @@ describe("FilteredMapResultsProvider status details", () => {
       statusDetail: { closedThrough: string };
     };
     expect(event.statusDetail.closedThrough).toBe(later);
+  });
+});
+
+describe("approved marker positions", () => {
+  afterEach(() => {
+    mapStore.setState({ savedLocationMarkers: {} });
+    queryStates.clear();
+  });
+
+  it("ignores stale map data until a refresh confirms the saved position", () => {
+    function Pin() {
+      const pin =
+        useFilteredMapResults().allLocationMarkersWithLatLngAndFilterData?.[0];
+      return (
+        <span>
+          {pin?.lat},{pin?.lon}
+        </span>
+      );
+    }
+    function view(lat: number, lon: number) {
+      const row = [...marker];
+      row[3] = lat;
+      row[4] = lon;
+      queryStates.set("eventsAndLocations", { data: [row] });
+      return (
+        <FilteredMapResultsProvider>
+          <Pin />
+        </FilteredMapResultsProvider>
+      );
+    }
+    mapStore.setState({ savedLocationMarkers: { 10: { lat: 36, lng: -81 } } });
+    const { rerender } = render(view(35.5, -80.5));
+    expect(screen.getByText("36,-81")).toBeInTheDocument();
+    rerender(view(36, -80.5));
+    expect(screen.getByText("36,-81")).toBeInTheDocument();
+    rerender(view(36, -81));
+    expect(mapStore.get("savedLocationMarkers")).toEqual({});
+    rerender(view(37, -82));
+    expect(screen.getByText("37,-82")).toBeInTheDocument();
   });
 });

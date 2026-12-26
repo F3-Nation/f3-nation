@@ -55,7 +55,7 @@ export interface DataType {
     | "originalAoId"
     | "originalLocationId"
     | "submittedBy"
-  >;
+  > & { markerDraft?: google.maps.LatLngLiteral };
   [ModalType.EDIT_EVENT]: PartialBy<EditEventType, "submittedBy">;
   [ModalType.CREATE_EVENT]: PartialBy<
     CreateEventType,

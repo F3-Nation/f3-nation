@@ -34,6 +34,8 @@ const initialState = {
     type: NearbyLocationCenterType;
   } | null,
   modifiedLocationMarkers: {} as Record<number, { lat: number; lng: number }>,
+  // Approved positions still waiting for the map dataset to catch up.
+  savedLocationMarkers: {} as Record<number, google.maps.LatLngLiteral>,
   tiles: "street" as "street" | "hybrid",
   event: "idle" as "idle" | "drag" | "zoom",
   tilesLoaded: false,

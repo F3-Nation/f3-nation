@@ -10,6 +10,7 @@ import { isProduction } from "@acme/shared/common/constants";
 import { toast } from "@acme/ui/toast";
 import { mapStore, markerDraftToastId } from "~/utils/store/map";
 import { client } from "~/orpc/client";
+import { getQueryClient, orpc } from "~/orpc/react";
 import { AODetailsForm } from "../../forms/form-inputs/ao-details-form";
 import { LocationDetailsForm } from "../../forms/form-inputs/location-details-form";
 import { SubmitSection } from "../../forms/submit-section";
@@ -19,30 +20,50 @@ export const EditAoAndLocationModal = ({
 }: {
   data: DataType[ModalType.EDIT_AO_AND_LOCATION];
 }) => {
+  const { markerDraft, ...defaultValues } = data;
   const form = useForm({
     schema: EditAOAndLocationSchema,
-    defaultValues: data,
+    defaultValues,
     mode: "onBlur",
   });
 
   const handleSubmission = async (values: EditAOAndLocationType) => {
     const result = await client.request.submitEditAOAndLocationRequest(values);
-    if (result.status === "approved") {
-      const id = values.originalLocationId;
-      const markers = mapStore.get("modifiedLocationMarkers");
-      const draft = markers[id];
-      // A later drag may have moved this pin while the request was in flight.
-      if (
-        draft &&
-        draft.lat === values.locationLat &&
-        draft.lng === values.locationLng
-      ) {
-        const remaining = { ...markers };
-        delete remaining[id];
-        mapStore.setState({ modifiedLocationMarkers: remaining });
-        toast.dismiss(markerDraftToastId(id));
-      }
-    }
+    if (result.status !== "approved") return result;
+
+    const {
+      originalLocationId: id,
+      locationLat: lat,
+      locationLng: lng,
+    } = values;
+    if (lat == null || lng == null) return result;
+    const saved = mapStore.get("savedLocationMarkers");
+    if (!markerDraft && !saved[id]) return result;
+
+    // Each drag creates a new object, even when it lands at the same point.
+    // A correction in the form still belongs to the original draft.
+    const drafts = mapStore.get("modifiedLocationMarkers");
+    if (markerDraft && drafts[id] !== markerDraft) return result;
+
+    // The editor reads location details separately from the map dataset.
+    const queryClient = getQueryClient();
+    const queryKey = orpc.map.location.locationWorkout.queryKey({
+      input: { locationId: id },
+    });
+    void queryClient.cancelQueries({ queryKey, exact: true });
+    queryClient.setQueryData(queryKey, (data) =>
+      data?.location
+        ? { ...data, location: { ...data.location, lat, lon: lng } }
+        : data,
+    );
+
+    const remaining = { ...drafts };
+    if (markerDraft) delete remaining[id];
+    mapStore.setState({
+      modifiedLocationMarkers: remaining,
+      savedLocationMarkers: { ...saved, [id]: { lat, lng } },
+    });
+    if (markerDraft) toast.dismiss(markerDraftToastId(id));
     return result;
   };
 

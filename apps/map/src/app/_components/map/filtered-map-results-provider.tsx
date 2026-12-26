@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { createContext, useContext, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo } from "react";
 import dayjs from "dayjs";
 
 import { DEFAULT_CENTER } from "@acme/shared/app/constants";
@@ -163,7 +163,7 @@ export const FilteredMapResultsProvider = (params: { children: ReactNode }) => {
   /**
    * Get the location markers with the lat and lng and filter data
    */
-  const allLocationMarkersWithLatLngAndFilterData = useMemo(() => {
+  const serverMarkers = useMemo(() => {
     if (!mapEventAndLocationData) return undefined;
 
     const todayIso = dayjs().format("YYYY-MM-DD");
@@ -227,6 +227,35 @@ export const FilteredMapResultsProvider = (params: { children: ReactNode }) => {
 
     return allLocationMarkerFilterData;
   }, [mapEventAndLocationData, upcomingInstancesData]);
+
+  // A refresh can still return an older cached dataset. Keep the approved
+  // position until both coordinates agree, then follow server updates again.
+  const saved = mapStore.use.savedLocationMarkers();
+  const allLocationMarkersWithLatLngAndFilterData = useMemo(() => {
+    if (!Object.keys(saved).length) return serverMarkers;
+    return serverMarkers?.map((marker) => {
+      const position = saved[marker.id];
+      return position
+        ? { ...marker, lat: position.lat, lon: position.lng }
+        : marker;
+    });
+  }, [serverMarkers, saved]);
+
+  useEffect(() => {
+    if (!serverMarkers || !Object.keys(saved).length) return;
+    const remaining = { ...saved };
+    let changed = false;
+    for (const { id, lat, lon } of serverMarkers) {
+      const position = saved[id];
+      if (position?.lat === lat && position.lng === lon) {
+        delete remaining[id];
+        changed = true;
+      }
+    }
+    if (changed && mapStore.get("savedLocationMarkers") === saved) {
+      mapStore.setState({ savedLocationMarkers: remaining });
+    }
+  }, [serverMarkers, saved]);
 
   /**
    * Filter the location markers by the filters
