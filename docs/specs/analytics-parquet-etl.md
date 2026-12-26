@@ -103,9 +103,9 @@ Pax Vault independently publishes exactly eleven `pv_*` datasets, including
   Analytics and Pax Vault pointer/release chains are entirely independent.
 - That retained release may have the current dataset versions, or `event_info.v1`
   with the current versions of the other three datasets. No other version mix can
-  be selected, and a new release always needs the current versions. What
-  consumers must tolerate and how to stay on v1 are in the
-  [producer contract](../duckdb-producer-contract.md#7-retention-rollback-and-incomplete-releases).
+  be selected, and a new release always needs the current versions. The producer
+  contract says [what consumers must tolerate](../duckdb-producer-contract.md#6-compatibility-source-parity-and-registry)
+  and [how to stay on v1](../duckdb-producer-contract.md#7-retention-rollback-and-incomplete-releases).
 
 Analytics uses the independent `analytics-release.v1` release and pointer
 contract; Pax Vault uses `pv-release.v2`. Dataset manifest `columns` is an
