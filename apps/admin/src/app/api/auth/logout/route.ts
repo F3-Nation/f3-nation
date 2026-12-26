@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
-import { handleLogoutRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next";
+import { handleLogoutRoute, SSO_COOKIE_NAMES } from "@f3nation/sso-next-old";
 
 import { env } from "~/env";
 import { sso } from "~/lib/auth/oauth";

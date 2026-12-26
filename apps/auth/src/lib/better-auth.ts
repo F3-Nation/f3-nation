@@ -85,7 +85,7 @@ import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 // additive (can't override an AS-owned/reserved claim) and is only
 // registrable from a companion plugin's own init() hook — there's no
 // top-level `oauthProvider({ claims })` shortcut. This is that companion
-// plugin, reproducing the claim shape packages/sso's isAccessTokenPayload /
+// plugin, reproducing the claim shape packages/sso-old's isAccessTokenPayload /
 // apps/auth/src/lib/jwt.ts's signAccessToken already expect.
 const accessTokenClaimShapePlugin: BetterAuthPlugin = {
   id: "f3-access-token-claim-shape",
@@ -390,7 +390,7 @@ export function buildBetterAuthOptions(options: CreateAuthInstanceOptions) {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === "/oauth2/authorize") {
           // Without a resource the plugin sets no `aud` and issues an opaque
-          // access token that no relying party can verify; packages/sso never
+          // access token that no relying party can verify; packages/sso-old never
           // sends one. An empty nonce gives no replay protection and would be
           // echoed into the id_token as "nonce": ""; the hand-rolled
           // authorize route treats it as omitted, and so does this.
@@ -872,7 +872,7 @@ export async function getAuth() {
   }
 
   // The bare origin, same as the hand-rolled server's issuer. Relying
-  // parties (packages/sso, packages/api) expect iss === their auth URL and
+  // parties (packages/sso-old, packages/api) expect iss === their auth URL and
   // fetch keys from <origin>/.well-known/jwks.json, which also serves this
   // instance's keys while the flag is on (see that route). The flag is only
   // turned on for f3-auth3, which has its own origin (see

@@ -1,0 +1,610 @@
+/*
+ * Your orbit: a solar system of the men he posted with.
+ *
+ * Everything in the system is sized from --od, its diameter in px, which the
+ * scene sets from the room it has. A ring turns; the face on it is turned
+ * back by the same amount, so it stays upright.
+ */
+
+.bb-scene.bb-orbit-scene {
+  background:
+    radial-gradient(
+      90% 60% at 50% 42%,
+      rgba(255, 122, 61, 0.1),
+      transparent 70%
+    ),
+    linear-gradient(180deg, #05070c 0%, var(--bb-night) 55%, #0a0c14 100%);
+}
+
+.bb-orbit-scene {
+  .bb-orbit-dust {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .bb-orbit-head {
+    position: relative;
+    z-index: 2;
+  }
+
+  /* The room the system has: the full width of the stage */
+  .bb-orbit-space {
+    flex: 1 1 0;
+    min-height: 0;
+    margin: 6px calc(var(--bb-pad) * -1) 4px;
+  }
+
+  /*
+   * The system is drawn on a layer exactly the size of the stage and placed
+   * over that room by the scene, so the men flying in are clipped at the
+   * stage's edge and nowhere else.
+   */
+  .bb-orbit-field {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .bb-orbit-sys {
+    --od: 300px;
+    position: absolute;
+    left: 50%;
+    top: 45%;
+    width: var(--od);
+    height: var(--od);
+    margin: calc(var(--od) / -2) 0 0 calc(var(--od) / -2);
+  }
+
+  .bb-orbit-glow {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(255, 122, 61, 0.22) 0%,
+      rgba(255, 122, 61, 0.08) 40%,
+      transparent 70%
+    );
+    pointer-events: none;
+    animation: bb-orbit-breathe 6s ease-in-out infinite alternate;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The orbits                                                        */
+  /* ---------------------------------------------------------------- */
+
+  .bb-orbit-ring {
+    --rad: calc(var(--od) * var(--r));
+    --sz: calc(var(--od) * var(--s));
+    --sweep: 150deg;
+    /* a point at the sun, not a box: a turning box would stick out of the stage */
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 0;
+    height: 0;
+    pointer-events: none;
+    animation: bb-orbit-spin var(--dur) linear infinite;
+  }
+
+  .bb-orbit-ring--back {
+    --sweep: -150deg;
+    animation-direction: reverse;
+  }
+
+  .bb-orbit-trace {
+    --rad: calc(var(--od) * var(--r));
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: calc(var(--rad) * 2);
+    height: calc(var(--rad) * 2);
+    margin: calc(var(--rad) * -1) 0 0 calc(var(--rad) * -1);
+    box-sizing: border-box;
+    border: 1px solid rgba(246, 242, 234, 0.1);
+    border-radius: 50%;
+    pointer-events: none;
+    animation: bb-orbit-trace 1.6s var(--bb-ease-out) both;
+  }
+
+  .bb-orbit-trace--mystery {
+    border: 1px dashed rgba(255, 122, 61, 0.55);
+    animation:
+      bb-orbit-trace 1.6s var(--bb-ease-out) both,
+      bb-orbit-spin 50s 1.6s linear infinite;
+  }
+
+  /*
+   * A face's place on its ring. It arrives on a spiral: swung back along the
+   * orbit and far out, and the wrapper inside undoes the swing so the face
+   * never tips over on the way in.
+   */
+  .bb-orbit-slot {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+    transform: rotate(var(--a)) translateX(var(--rad));
+    animation: bb-orbit-arrive 1.5s var(--bb-ease-out) both;
+    animation-delay: var(--d);
+  }
+
+  .bb-orbit-unslot {
+    transform: rotate(calc(var(--a) * -1));
+    animation: bb-orbit-arrive-undo 1.5s var(--bb-ease-out) both;
+    animation-delay: var(--d);
+  }
+
+  .bb-orbit-unslot,
+  .bb-orbit-upright {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 0;
+    height: 0;
+  }
+
+  .bb-orbit-upright {
+    animation: bb-orbit-spin var(--dur) linear infinite reverse;
+  }
+
+  .bb-orbit-ring--back .bb-orbit-upright {
+    animation-direction: normal;
+  }
+
+  /* The secret one doesn't fly in: he appears where he always was */
+  .bb-orbit-ring--mystery {
+    .bb-orbit-slot,
+    .bb-orbit-unslot {
+      animation: none;
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* A man                                                             */
+  /* ---------------------------------------------------------------- */
+
+  .bb-orbit-body {
+    position: absolute;
+    left: calc(var(--sz) / -2);
+    top: calc(var(--sz) / -2);
+    width: var(--sz);
+    height: var(--sz);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    pointer-events: auto;
+    -webkit-tap-highlight-color: transparent;
+    animation: bb-orbit-land 0.6s ease-out both;
+    animation-delay: var(--d);
+
+    /* a finger is bigger than the smallest face */
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -7px;
+      border-radius: 50%;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--bb-ember-hot);
+      outline-offset: 3px;
+    }
+  }
+
+  .bb-orbit-face {
+    width: 100%;
+    box-shadow:
+      0 0 0 1.5px rgba(246, 242, 234, 0.22),
+      0 0 0 3.5px rgba(7, 9, 13, 0.85);
+    transition:
+      transform 0.25s var(--bb-ease-spring),
+      box-shadow 0.25s;
+  }
+
+  .bb-orbit-body--on .bb-orbit-face {
+    transform: scale(1.18);
+    box-shadow:
+      0 0 0 2px var(--bb-ember-hot),
+      0 0 0 3.5px rgba(7, 9, 13, 0.85),
+      0 0 18px var(--bb-ember-glow);
+  }
+
+  /*
+   * His name and how many times, riding under his face. Never wider than
+   * the stage has room for when he is out at its side.
+   */
+  .bb-orbit-chip {
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    z-index: 2;
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    box-sizing: border-box;
+    max-width: min(
+      calc(var(--od) * 0.34),
+      calc(var(--od) * (0.5 - var(--r)) * 2 - 12px)
+    );
+    padding: 2px 7px;
+    border: 1px solid rgba(246, 242, 234, 0.16);
+    border-radius: 999px;
+    background: rgba(9, 12, 18, 0.92);
+    color: var(--bb-ink);
+    font: 700 max(10px, calc(var(--od) * 0.03)) / 1.25 var(--bb-display);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translate(calc(-50% + var(--nx, 0px)), -55%) scale(0.8);
+    transition:
+      opacity 0.2s,
+      transform 0.3s var(--bb-ease-spring);
+    pointer-events: none;
+
+    b {
+      flex: none;
+      color: var(--bb-ember-hot);
+    }
+  }
+
+  .bb-orbit-chip-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bb-orbit-body--label .bb-orbit-chip {
+    opacity: 1;
+    transform: translate(-50%, -55%);
+    animation: bb-orbit-chip 0.5s var(--bb-ease-out) both;
+    animation-delay: calc(var(--d) + 1150ms);
+  }
+
+  .bb-orbit-body--on .bb-orbit-chip {
+    max-width: calc(var(--od) * 0.4);
+    border-color: var(--bb-ember);
+    opacity: 1;
+    transform: translate(calc(-50% + var(--nx, 0px)), -30%);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The one who isn't named yet                                       */
+  /* ---------------------------------------------------------------- */
+
+  .bb-orbit-body--mystery {
+    animation: bb-orbit-appear 0.9s var(--bb-ease-spring) both;
+    animation-delay: var(--d);
+  }
+
+  .bb-orbit-who {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 35%, #4a1f0b, #1a0b05 75%);
+    box-shadow:
+      0 0 0 1.5px var(--bb-ember),
+      0 0 0 3.5px rgba(7, 9, 13, 0.85),
+      0 0 18px 2px var(--bb-ember-glow);
+    animation: bb-orbit-pulse 2.2s ease-in-out infinite alternate;
+
+    svg {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    text {
+      fill: var(--bb-ember-hot);
+      font: 700 23px var(--bb-display);
+    }
+  }
+
+  .bb-orbit-who-man {
+    fill: rgba(255, 122, 61, 0.3);
+  }
+
+  /* A ripple off him, now and then */
+  .bb-orbit-ping {
+    position: absolute;
+    inset: 0;
+    border: 1.5px solid var(--bb-ember-hot);
+    border-radius: 50%;
+    opacity: 0;
+    pointer-events: none;
+    animation: bb-orbit-ping 2.8s ease-out infinite;
+    animation-delay: calc(var(--d) + 300ms);
+  }
+
+  .bb-orbit-body--mystery .bb-orbit-chip {
+    border-color: var(--bb-ember);
+    color: var(--bb-ember-hot);
+  }
+
+  .bb-orbit-body--mystery.bb-orbit-body--on .bb-orbit-who {
+    animation: bb-orbit-shake 0.4s ease-in-out;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Him                                                               */
+  /* ---------------------------------------------------------------- */
+
+  .bb-orbit-sun,
+  .bb-orbit-fire {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: calc(var(--od) * var(--sun));
+    height: calc(var(--od) * var(--sun));
+    margin: calc(var(--od) * var(--sun) / -2) 0 0
+      calc(var(--od) * var(--sun) / -2);
+    pointer-events: none;
+    animation: bb-orbit-ignite 0.9s var(--bb-ease-spring) both;
+    animation-delay: 80ms;
+  }
+
+  .bb-orbit-sun {
+    z-index: 6;
+  }
+
+  /* His fire sits under the orbits, so it lights the closest men from behind */
+  .bb-orbit-corona {
+    position: absolute;
+    inset: -75%;
+    border-radius: 50%;
+    background: repeating-conic-gradient(
+      rgba(255, 179, 71, 0) 0deg,
+      rgba(255, 160, 70, 0.75) 6deg,
+      rgba(255, 179, 71, 0) 13deg,
+      rgba(255, 179, 71, 0) 20deg,
+      rgba(255, 122, 61, 0.5) 25deg,
+      rgba(255, 179, 71, 0) 31deg,
+      rgba(255, 179, 71, 0) 40deg
+    );
+    -webkit-mask: radial-gradient(circle, #000 36%, transparent 68%);
+    mask: radial-gradient(circle, #000 36%, transparent 68%);
+    filter: blur(calc(var(--od) * 0.008));
+    animation: bb-orbit-spin 80s linear infinite;
+  }
+
+  .bb-orbit-halo {
+    position: absolute;
+    inset: -34%;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(255, 179, 71, 0.6) 30%,
+      rgba(255, 122, 61, 0.3) 48%,
+      transparent 70%
+    );
+    animation: bb-orbit-breathe 3.6s ease-in-out infinite alternate;
+  }
+
+  .bb-orbit-sun-face {
+    position: relative;
+    width: 100%;
+    box-shadow:
+      0 0 0 2px var(--bb-ember-hot),
+      0 0 0 5px rgba(255, 122, 61, 0.28),
+      0 0 26px 4px rgba(255, 122, 61, 0.55);
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The words                                                         */
+  /* ---------------------------------------------------------------- */
+
+  .bb-orbit-say {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+
+  .bb-orbit-headline {
+    display: flex;
+    align-items: center;
+    gap: calc(var(--bb-u) * 3.2);
+    margin: 0 0 2px;
+    font: inherit;
+  }
+
+  .bb-orbit-met {
+    flex: none;
+    font-size: calc(var(--bb-u) * 25);
+    line-height: 0.8;
+  }
+
+  .bb-orbit-words {
+    font: 700 calc(var(--bb-u) * 7.6) / 0.94 var(--bb-display);
+    letter-spacing: 0.004em;
+    text-transform: uppercase;
+    text-wrap: balance;
+  }
+
+  .bb-orbit-tease {
+    margin: 0;
+    color: var(--bb-ember-hot);
+    font-size: 15px;
+    font-style: italic;
+    font-weight: 600;
+    line-height: 1.35;
+    text-shadow: 0 0 18px var(--bb-ember-glow);
+    animation: bb-orbit-tease 0.9s var(--bb-ease-out) both;
+    animation-delay: var(--d);
+  }
+
+  .bb-orbit-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 16px;
+    margin-top: 1px;
+
+    span {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+    }
+  }
+
+  .bb-orbit-key {
+    flex: none;
+    display: block;
+    width: 4px;
+    height: 4px;
+    margin: 0 2px;
+    border-radius: 50%;
+    background: var(--bb-ink);
+    box-shadow: 0 0 5px rgba(246, 242, 234, 0.8);
+  }
+}
+
+/* -------------------------------------------------------------------- */
+
+@keyframes bb-orbit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bb-orbit-arrive {
+  from {
+    transform: rotate(calc(var(--a) - var(--sweep)))
+      translateX(calc(var(--od) * 1.05));
+  }
+}
+
+@keyframes bb-orbit-arrive-undo {
+  from {
+    transform: rotate(calc(var(--sweep) - var(--a)));
+  }
+}
+
+@keyframes bb-orbit-land {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@keyframes bb-orbit-appear {
+  from {
+    opacity: 0;
+    transform: scale(0);
+  }
+}
+
+@keyframes bb-orbit-chip {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -90%) scale(0.7);
+  }
+}
+
+@keyframes bb-orbit-trace {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+}
+
+@keyframes bb-orbit-ignite {
+  from {
+    opacity: 0;
+    transform: scale(0.3);
+  }
+}
+
+@keyframes bb-orbit-breathe {
+  from {
+    opacity: 0.7;
+    transform: scale(0.94);
+  }
+
+  to {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes bb-orbit-pulse {
+  from {
+    transform: scale(0.94);
+    filter: brightness(0.9);
+  }
+
+  to {
+    transform: scale(1.08);
+    filter: brightness(1.25);
+  }
+}
+
+@keyframes bb-orbit-ping {
+  0% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
+
+  60%,
+  100% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+@keyframes bb-orbit-shake {
+  25% {
+    transform: translateX(-3px) rotate(-8deg);
+  }
+
+  75% {
+    transform: translateX(3px) rotate(8deg);
+  }
+}
+
+@keyframes bb-orbit-tease {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    letter-spacing: 0.08em;
+  }
+}
+
+/*
+ * Less motion asked for: the frame already lands every entrance at once.
+ * The orbits and his fire, which would otherwise turn for ever, hold still.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .bb-orbit-scene {
+    .bb-orbit-ring,
+    .bb-orbit-upright,
+    .bb-orbit-corona,
+    .bb-orbit-glow,
+    .bb-orbit-halo {
+      animation: none;
+    }
+
+    /* the secret one sits where he would have come into view */
+    .bb-orbit-ring--mystery .bb-orbit-slot {
+      transform: rotate(60deg) translateX(var(--rad));
+    }
+
+    .bb-orbit-ring--mystery .bb-orbit-unslot {
+      transform: rotate(-60deg);
+    }
+  }
+}

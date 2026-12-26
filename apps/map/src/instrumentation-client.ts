@@ -20,15 +20,22 @@ function environmentFromHostname(hostname: string): string {
 
 if (env.NEXT_PUBLIC_POSTHOG_KEY) {
   posthog.init(env.NEXT_PUBLIC_POSTHOG_KEY, {
-    api_host: "https://us.i.posthog.com",
+    api_host: "https://paduebce.f3nation.com",
+    // The proxy doesn't serve the PostHog app, which the toolbar signs in to.
+    ui_host: "https://us.posthog.com",
+    // This host shares .f3nation.com with the login cookies. sendBeacon would
+    // send them to PostHog's proxy; fetch does not.
+    disable_beacon: true,
 
     // PostHog's current recommended Next.js setup. Without this, capture_pageview
     // falls back to its legacy default (true), which only fires a pageview on
     // the initial page load — for the map's heavily-navigated in-app routing,
     // every subsequent client-side transition would produce no pageview event
-    // at all. "2025-05-24" switches capture_pageview to "history_change",
+    // at all. The defaults preset switches capture_pageview to "history_change",
     // which correctly fires on client-side navigations too.
-    defaults: "2025-05-24",
+    defaults: "2026-08-30",
+    // The preset otherwise sends a person event on every localhost page load.
+    internal_or_test_user_hostname: null,
 
     // Error tracking: autocapture unhandled exceptions / unhandled promise
     // rejections as $exception events.

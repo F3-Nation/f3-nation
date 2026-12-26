@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import { verifyAccessToken } from "@f3nation/sso-next";
+import { verifyAccessToken } from "@f3nation/sso-next-old";
 
 import { routes } from "@acme/shared/app/constants";
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";

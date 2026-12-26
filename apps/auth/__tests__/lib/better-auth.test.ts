@@ -10,7 +10,7 @@ import {
 import { betterAuth } from "better-auth";
 import { getAuthTables } from "@better-auth/core/db";
 import { getIP } from "@better-auth/core/utils/ip";
-import { isAccessTokenPayload, verifyAccessToken } from "@f3nation/sso";
+import { isAccessTokenPayload, verifyAccessToken } from "@f3nation/sso-old";
 
 import {
   allowProductionClientAction,
@@ -257,7 +257,7 @@ describe("Better Auth instance (#876 Phase 3) — apps/auth/src/lib/better-auth.
     const payload = decodeJwt(tokenBody.access_token);
     const header = decodeProtectedHeader(tokenBody.access_token);
 
-    // The real production verifier — @f3nation/sso — not a reimplementation.
+    // The real production verifier — @f3nation/sso-old — not a reimplementation.
     expect(isAccessTokenPayload(payload)).toBe(true);
     expect(payload.token_use).toBe("access");
     // The bridged identity, not a Better Auth-internal id — this is the
@@ -302,7 +302,7 @@ describe("Better Auth instance (#876 Phase 3) — apps/auth/src/lib/better-auth.
       scope: "openid profile email",
     });
 
-    // packages/sso fetches <origin>/.well-known/jwks.json, which with the
+    // packages/sso-old fetches <origin>/.well-known/jwks.json, which with the
     // flag on serves the hand-rolled f3-auth-1 key followed by Better Auth's
     // (app/.well-known/jwks.json). Serve that same shape here.
     const { publicKey } = await generateKeyPair("RS256");

@@ -177,12 +177,12 @@ export const breakdownSchema = z.object({
         .number()
         .int()
         .describe(
-          "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted.",
+          "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted. A profile start date still to come on the last date counted is ignored.",
         ),
       isFirstYear: z
         .boolean()
         .describe(
-          "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none.",
+          "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none or it is still to come. False if he had not started by the last date counted.",
         ),
     })
     .describe("Where the year sits in all his time in F3."),
