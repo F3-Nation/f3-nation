@@ -313,6 +313,8 @@ describe("signIdToken", () => {
     // raw Postgres wire text through unchanged, not a re-serialized ISO
     // string. Guards against new Date() silently parsing this as local
     // server time instead of UTC.
+    vi.stubEnv("TZ", "America/New_York");
+    expect(new Date().getTimezoneOffset()).not.toBe(0);
     const token = await signSampleId({ authTime: "2026-01-01 00:00:00.000" });
     const keySet = createLocalJWKSet(await jwt.getJWKS());
 
