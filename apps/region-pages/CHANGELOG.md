@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.4](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.3.3...region-pages@0.3.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **region-pages:** show line breaks in region descriptions ([#2364](https://github.com/F3-Nation/f3-nation/issues/2364)) ([879f759](https://github.com/F3-Nation/f3-nation/commit/879f75926c3836e262912c702d82b1c12bbb2a77))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.1
+  * devDependencies
+    * @acme/api bumped to 1.3.1
+
 ## [0.3.3](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.3.2...region-pages@0.3.3) (2026-12-23)
 
 

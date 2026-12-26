@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.11.0...pkg-shared@0.11.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **map,shared:** ignore a damaged saved map position ([#2324](https://github.com/F3-Nation/f3-nation/issues/2324)) ([1519b2c](https://github.com/F3-Nation/f3-nation/commit/1519b2cb3fa4f0b9cd08a637d9ace87ae7a4c0d3))
+
 ## [0.11.0](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.10.0...pkg-shared@0.11.0) (2026-12-21)
 
 

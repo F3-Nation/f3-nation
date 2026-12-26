@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/F3-Nation/f3-nation/compare/analytics@1.4.0...analytics@1.5.0) (2026-12-26)
+
+
+### Features
+
+* **analytics:** report ETL errors to PostHog ([#2157](https://github.com/F3-Nation/f3-nation/issues/2157)) ([d6fc68c](https://github.com/F3-Nation/f3-nation/commit/d6fc68ca11eafff94839a3d7d1350a460923d956))
+
 ## [1.4.0](https://github.com/F3-Nation/f3-nation/compare/analytics@1.3.0...analytics@1.4.0) (2026-12-01)
 
 
