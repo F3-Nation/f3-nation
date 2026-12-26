@@ -881,11 +881,6 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
 
         # The form opens with only the Pax Vault exclusion set.
         svc = _make_series_service(by_id=_make_series(id=1, meta={"exclude_from_pax_vault": True}))
-        body = self._make_body(series_id=1, description="Unrelated change", selected_options=[])
-        body["actions"] = [{"action_id": actions.CALENDAR_ADD_SERIES_AO}]
-        body["view"]["hash"] = "revision"
-        client = MagicMock()
-        self.aos.get_ao_by_id.return_value = None
         with (
             patch("features.calendar.series._build_series_service", return_value=svc),
             patch("features.calendar.series._build_location_service"),
@@ -894,8 +889,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             patch("features.calendar.series.build_series_list_form"),
             patch("features.calendar.series.trigger_map_revalidation"),
         ):
-            build_series_add_form(body, client, MagicMock(), {}, _make_region_record())
-            body["view"]["private_metadata"] = client.views_update.call_args.kwargs["view"]["private_metadata"]
+            body, client = self._open_edit_form([])
 
             # Another editor opts out of auto-preblasts before this editor saves with both boxes unchecked.
             svc.get_by_id.return_value = _make_series(
@@ -909,7 +903,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
         # The opt-out added after the form opened survives; the exclusion this editor unchecked is cleared.
         self.assertEqual(svc.update_series.call_args.kwargs["meta"], {"do_not_send_auto_preblasts": True})
 
-    def _open_edit_form(self, svc, selected_options):
+    def _open_edit_form(self, selected_options):
         from features.calendar.series import build_series_add_form
 
         body = self._make_body(series_id=1, description="Unrelated change", selected_options=selected_options)
@@ -931,7 +925,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             patch("features.calendar.series.build_series_list_form"),
             patch("features.calendar.series.trigger_map_revalidation"),
         ):
-            body, client = self._open_edit_form(svc, ["no_auto_preblasts"])
+            body, client = self._open_edit_form(["no_auto_preblasts"])
             handle_series_add(body, client, MagicMock(), {}, _make_region_record())
 
         self.assertEqual(svc.update_series.call_args.kwargs["meta"], {"do_not_send_auto_preblasts": True})
@@ -946,7 +940,7 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
             patch("features.calendar.series.build_series_list_form"),
             patch("features.calendar.series.trigger_map_revalidation"),
         ):
-            body, client = self._open_edit_form(svc, ["exclude_from_pax_vault"])
+            body, client = self._open_edit_form(["exclude_from_pax_vault"])
             # Another editor clears the exclusion; this editor submits with the box left as it opened.
             svc.get_by_id.return_value = _make_series(id=1, meta={})
             handle_series_add(body, client, MagicMock(), {}, _make_region_record())
