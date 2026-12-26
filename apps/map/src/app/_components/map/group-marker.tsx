@@ -17,7 +17,7 @@ import {
   getStatusTextColor,
 } from "~/utils/map-status-colors";
 import { appStore } from "~/utils/store/app";
-import { mapStore } from "~/utils/store/map";
+import { mapStore, markerDraftToastId } from "~/utils/store/map";
 import {
   delayedDeselect,
   selectedItemStore,
@@ -94,10 +94,13 @@ export const FeatureMarker = ({
         },
       });
 
-      toast.success(
-        'Marker moved! Latitude and longitude updated in draft. Click "Edit AO" → "Edit AO details" and Save to persist these changes to the database.',
-        { duration: 10000 },
-      );
+      toast.warning("New marker position not saved", {
+        id: markerDraftToastId(id),
+        description:
+          'Select "Edit AO" → "Edit AO details" → "Update AO and Location" to submit the change.',
+        duration: Infinity,
+        closeButton: true,
+      });
     },
     [id],
   );

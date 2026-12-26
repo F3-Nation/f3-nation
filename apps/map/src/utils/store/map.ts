@@ -81,3 +81,6 @@ export const mapStore = new ZustandStore({
     },
   },
 });
+
+export const markerDraftToastId = (locationId: number) =>
+  `marker-draft-${locationId}`;

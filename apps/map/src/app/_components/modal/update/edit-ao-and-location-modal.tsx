@@ -7,6 +7,8 @@ import { FormDebugData } from "~/app/_components/forms/dev-debug-component";
 import { ContactDetailsForm } from "~/app/_components/forms/form-inputs/contact-details-form";
 import { BaseModal } from "~/app/_components/modal/base-modal";
 import { isProduction } from "@acme/shared/common/constants";
+import { toast } from "@acme/ui/toast";
+import { mapStore, markerDraftToastId } from "~/utils/store/map";
 import { client } from "~/orpc/client";
 import { AODetailsForm } from "../../forms/form-inputs/ao-details-form";
 import { LocationDetailsForm } from "../../forms/form-inputs/location-details-form";
@@ -24,7 +26,24 @@ export const EditAoAndLocationModal = ({
   });
 
   const handleSubmission = async (values: EditAOAndLocationType) => {
-    return await client.request.submitEditAOAndLocationRequest(values);
+    const result = await client.request.submitEditAOAndLocationRequest(values);
+    if (result.status === "approved") {
+      const id = values.originalLocationId;
+      const markers = mapStore.get("modifiedLocationMarkers");
+      const draft = markers[id];
+      // A later drag may have moved this pin while the request was in flight.
+      if (
+        draft &&
+        draft.lat === values.locationLat &&
+        draft.lng === values.locationLng
+      ) {
+        const remaining = { ...markers };
+        delete remaining[id];
+        mapStore.setState({ modifiedLocationMarkers: remaining });
+        toast.dismiss(markerDraftToastId(id));
+      }
+    }
+    return result;
   };
 
   return (

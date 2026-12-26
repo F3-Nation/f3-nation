@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { mapStore } from "~/utils/store/map";
 import { renderWithProviders } from "../setup";
 import {
   aoFields,
@@ -30,7 +31,7 @@ const { stub, clientCalls, clientRequest, closeModal, toast, refresh } =
         },
       ),
       closeModal: vi.fn(),
-      toast: { success: vi.fn(), error: vi.fn() },
+      toast: { dismiss: vi.fn(), success: vi.fn(), error: vi.fn() },
       refresh: vi.fn(),
     };
   });
@@ -299,6 +300,56 @@ describe("update modal submission", () => {
       );
       expect(toast.success).toHaveBeenCalled();
       expect(closeModal).toHaveBeenCalled();
+    },
+  );
+});
+
+describe("marker draft notice", () => {
+  afterEach(() => {
+    mapStore.setState({ modifiedLocationMarkers: {} });
+  });
+
+  it.each([
+    ["approved", 35.5, true],
+    ["pending", 35.5, false],
+    ["rejected", 35.5, false],
+    ["approved", 36, false],
+  ] as const)(
+    "status %s with draft latitude %s",
+    async (status, lat, saved) => {
+      const draft = { lat, lng: -80.5 };
+      mapStore.setState({ modifiedLocationMarkers: { 10: draft, 11: draft } });
+      const submit = vi.fn().mockResolvedValue({ status });
+      clientCalls.submitEditAOAndLocationRequest = submit;
+      renderWithProviders(
+        <EditAoAndLocationModal
+          data={{
+            ...base,
+            ...aoFields,
+            ...locationFields,
+            requestType: "edit_ao_and_location",
+            originalAoId: 30,
+            originalLocationId: 10,
+            currentValues: {},
+          }}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "Update AO and Location" }),
+      );
+      await waitFor(() =>
+        expect(
+          status === "rejected" ? toast.error : closeModal,
+        ).toHaveBeenCalled(),
+      );
+      if (saved) {
+        expect(toast.dismiss).toHaveBeenCalledWith("marker-draft-10");
+        expect(mapStore.get("modifiedLocationMarkers")[10]).toBeUndefined();
+      } else {
+        expect(toast.dismiss).not.toHaveBeenCalled();
+        expect(mapStore.get("modifiedLocationMarkers")[10]).toEqual(draft);
+      }
+      expect(mapStore.get("modifiedLocationMarkers")[11]).toEqual(draft);
     },
   );
 });
