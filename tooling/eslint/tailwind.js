@@ -21,6 +21,8 @@ const ignoredClasses = [
   "^test$",
   "^toaster$",
   "^lucide(-.*)?$",
+  // The Beatdown Breakdown's own stylesheet (apps/me), all under one prefix.
+  "^bb-.+$",
 ];
 
 /**

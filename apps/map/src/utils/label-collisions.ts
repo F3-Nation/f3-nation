@@ -24,7 +24,7 @@ export interface LabelCandidate {
   raised?: boolean;
 }
 
-/** Day label size in CSS pixels: 26px per segment, 24px pill + 8px tail. */
+/** Approximate pill-and-tail bounds used for label collisions. */
 const LABEL_SEGMENT_WIDTH = 27;
 const LABEL_HEIGHT = 32;
 /** Space kept between two labels so their edges don't touch. */
@@ -53,10 +53,10 @@ function toPixel(lat: number, lng: number, zoom: number) {
 }
 
 /**
- * Which pins get their day label at this zoom. A label that would overlap one
- * already placed stays a plain pin until the map is zoomed in far enough to
- * fit it, so labels never cover each other. Pinned pins go first, then pins
- * with more workout days, then by id so the result is stable.
+ * Which pins get their day label at this zoom. A label that would cover another
+ * pin or label stays plain until it fits. The top-ranked selection always
+ * gets its label. Rank selections first, then prefer more workout days
+ * and break ties by id so the result is stable.
  */
 export function pickLabeledPins(
   candidates: readonly LabelCandidate[],
@@ -68,11 +68,21 @@ export function pickLabeledPins(
       b.segments - a.segments ||
       a.id - b.id,
   );
-  const placed: { left: number; right: number; top: number; bottom: number }[] =
-    [];
+  // Reserve each plain pin's 18×24px tap target before placing wider labels.
+  const pixels = order.map((pin) => ({
+    pin,
+    ...toPixel(pin.lat, pin.lng, zoom),
+  }));
+  const boxes = pixels.map(({ x, y }) => ({
+    x,
+    plain: true,
+    halfWidth: 9,
+    top: y - 24,
+    bottom: y,
+  }));
   const labeled = new Set<number>();
-  for (const pin of order) {
-    const { x, y } = toPixel(pin.lat, pin.lng, zoom);
+  const world = 256 * 2 ** zoom;
+  for (const [index, { pin, x, y }] of pixels.entries()) {
     const raised = pin.raised === true;
     const scale = raised ? RAISED_SCALE : 1;
     const pad = raised ? RAISED_RING : 0;
@@ -83,26 +93,34 @@ export function pickLabeledPins(
     // own center.
     const centerY = y - LABEL_HEIGHT / 2 - (raised ? RAISED_LIFT : 0);
     const box = {
-      left: x - halfWidth,
-      right: x + halfWidth,
+      x,
+      plain: false,
+      halfWidth,
       top: centerY - halfHeight,
       bottom: centerY + halfHeight,
     };
     // The map repeats every world width, so a label just east of ±180° sits
-    // beside one just west of it: check each placed label one world over too.
-    const world = 256 * 2 ** zoom;
-    const hits = placed.some((p) =>
-      [-world, 0, world].some(
-        (shift) =>
-          box.left < p.right + shift + GAP &&
-          box.right > p.left + shift - GAP &&
-          box.top < p.bottom + GAP &&
-          box.bottom > p.top - GAP,
-      ),
-    );
-    // Pinned pins are placed first, so the top-ranked one never hits.
-    if (hits) continue;
-    placed.push(box);
+    // beside one just west of it. Use the shorter horizontal distance.
+    const hits = boxes.some((other, i) => {
+      if (
+        i === index ||
+        box.top >= other.bottom + GAP ||
+        box.bottom <= other.top - GAP
+      ) {
+        return false;
+      }
+      const dx = Math.abs(x - other.x);
+      const distanceX = Math.min(dx, world - dx);
+      // Plain pins at the same pixel already overlap. Allow one label there,
+      // but never ignore the label that won that spot.
+      if (other.plain && distanceX < 1 && Math.abs(y - other.bottom) < 1) {
+        return false;
+      }
+      return distanceX < halfWidth + other.halfWidth + GAP;
+    });
+    // The highest-ranked selection must stay labeled even in a dense group.
+    if (hits && !(index === 0 && pin.pinRank != null)) continue;
+    boxes[index] = box;
     labeled.add(pin.id);
   }
   return labeled;

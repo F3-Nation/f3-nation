@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { SparseF3Marker } from "~/utils/types";
@@ -54,12 +54,18 @@ vi.mock("~/utils/hooks/use-is-mobile-width", () => ({
   useIsMobileWidth: () => ({ isMobileWidth: false }),
 }));
 
+vi.mock("~/utils/on-click-place-row-map", () => ({
+  onClickPlaceRowMap: vi.fn(),
+}));
+
 vi.mock("~/utils/store/map", () => ({
   mapStore: {
     get: (key: string) => (key === "zoom" ? 10 : { lat: 0, lng: 0 }),
   },
 }));
 
+import { MapSearchBox } from "~/app/_components/map/map-searchbox-desktop";
+import { MapSearchBoxMobile } from "~/app/_components/map/map-searchbox-mobile";
 import {
   TextSearchResultsProvider,
   useTextSearchResults,
@@ -194,5 +200,104 @@ describe("TextSearchResultsProvider", () => {
       expect(keys(testId)).toBe("");
     }
     expect(h.calls.some((call) => call.input === "da")).toBe(false);
+  });
+});
+
+describe("search box place lookups", () => {
+  const renderBox = (box: React.ReactNode) =>
+    render(<TextSearchResultsProvider>{box}</TextSearchResultsProvider>);
+  const typeInBox = (value: string) => {
+    const input = screen.getByRole("textbox");
+    act(() => input.focus());
+    fireEvent.change(input, { target: { value } });
+  };
+  const answer = (input: string, results = [place("p1")]) => {
+    const call = h.calls.filter((item) => item.input === input).at(-1);
+    if (!call) throw new Error(`No place lookup for "${input}"`);
+    act(() => call.cb(results));
+  };
+
+  it("spins on desktop only until places for the current text arrive", () => {
+    renderBox(<MapSearchBox />);
+    expect(screen.queryByRole("status")).toBeNull();
+
+    typeInBox("ab");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    typeInBox("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    typeInBox("abcd");
+    answer("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    answer("abcd");
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("stops spinning when no places match", () => {
+    renderBox(<MapSearchBox />);
+
+    typeInBox("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    answer("abc", []);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("spins again when an earlier search is repeated, keeping its places", () => {
+    renderBox(
+      <>
+        <MapSearchBox />
+        <Probe />
+      </>,
+    );
+    typeInBox("abc");
+    answer("abc");
+    typeInBox("abcd");
+
+    typeInBox("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(keys("geo")).toBe("geo-p1");
+
+    answer("abc", [place("p2")]);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(keys("geo")).toBe("geo-p2");
+  });
+
+  it("does not spin after Enter picks a result", () => {
+    renderBox(<MapSearchBox />);
+    typeInBox("aust");
+    answer("aust", [place("Austin")]);
+
+    const input = screen.getByRole("textbox");
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyPress(input, { key: "Enter", charCode: 13 });
+    fireEvent.keyUp(input, { key: "Enter" });
+
+    expect(input).toHaveValue("Austin");
+    expect(input).not.toHaveFocus();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("stops spinning when the search is cleared before places arrive", () => {
+    renderBox(<MapSearchBox />);
+
+    typeInBox("abc");
+    expect(screen.getByRole("status")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it.each([
+    ["desktop", <MapSearchBox key="desktop" />],
+    ["mobile", <MapSearchBoxMobile key="mobile" />],
+  ])("requests places once per change from the %s box", (_name, box) => {
+    renderBox(box);
+
+    typeInBox("abc");
+
+    expect(h.calls.map((call) => call.input)).toEqual(["abc"]);
   });
 });

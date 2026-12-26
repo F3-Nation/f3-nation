@@ -1,10 +1,10 @@
 "use client";
 
+import { RERENDER_LOGS } from "~/map-constants";
 import type { ComponentProps, ReactNode } from "react";
 import { useMemo } from "react";
 import { X } from "lucide-react";
 
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 import { cn } from "@acme/ui";
 import {
   Select,

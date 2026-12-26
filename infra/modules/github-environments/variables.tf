@@ -13,10 +13,17 @@ variable "users" {
   type        = map(number)
 }
 
+variable "teams" {
+  description = "Reviewer teams by slug => GitHub team ID; the API takes the ID."
+  type        = map(number)
+  default     = {}
+}
+
 variable "environments" {
-  description = "Environment name => its reviewers (logins in users), whether admins may bypass them, the branches and tags that may deploy, and its plain variables."
+  description = "Environment name => its reviewers (logins in users) and reviewer teams (slugs in teams), whether admins may bypass them, the branches and tags that may deploy, and its plain variables."
   type = map(object({
     reviewers         = list(string)
+    reviewer_teams    = optional(list(string), [])
     can_admins_bypass = bool
     branches          = list(string)
     tags              = list(string)
@@ -26,6 +33,11 @@ variable "environments" {
   validation {
     condition     = alltrue([for e in values(var.environments) : alltrue([for login in e.reviewers : contains(keys(var.users), login)])])
     error_message = "Every reviewer must have an entry in users."
+  }
+
+  validation {
+    condition     = alltrue([for e in values(var.environments) : alltrue([for slug in e.reviewer_teams : contains(keys(var.teams), slug)])])
+    error_message = "Every reviewer team must have an entry in teams."
   }
 }
 

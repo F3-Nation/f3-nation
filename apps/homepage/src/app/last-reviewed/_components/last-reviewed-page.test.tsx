@@ -645,7 +645,13 @@ describe("LastReviewedPage page past the end", () => {
         }),
     });
     render(<LastReviewedPage />);
-    await screen.findByRole("row", { name: /Last page row/ });
+    // Two requests one after the other (the page asked for, then the last
+    // page), so allow more than the default second on a busy runner
+    await screen.findByRole(
+      "row",
+      { name: /Last page row/ },
+      { timeout: 5000 },
+    );
     expect(lastDueQuery().offset).toBe("100");
     expect(window.location.search).toBe("?page=2");
     expect(screen.queryByText("Nothing here is due for review.")).toBeNull();
@@ -861,6 +867,44 @@ describe("Review progress", () => {
     expect(card.getByText("AOs").closest("li")?.textContent).toContain(
       "1 due · 99.9%",
     );
+    expect(card.getByText("Area & Above").closest("li")?.textContent).toContain(
+      "0 of 0 · 0 due · —",
+    );
+  });
+
+  it("explains an empty filtered breakdown", async () => {
+    setUrl("?org=7");
+    mockApi({
+      orgById: () => ({ org: { id: 7, name: "Prairie", orgType: "area" } }),
+    });
+    render(<LastReviewedPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "By type" }));
+    expect(screen.getByText("No active records in this scope.")).toBeTruthy();
+    expect(
+      screen.queryByRole("list", {
+        name: /Meets requirement out of total active/,
+      }),
+    ).toBeNull();
+  });
+
+  it("shows a completed Area without empty categories when filtered", async () => {
+    setUrl("?org=7");
+    mockApi({
+      orgById: () => ({ org: { id: 7, name: "Prairie", orgType: "area" } }),
+      progress: () => ({
+        ...emptyProgress,
+        groups: [{ type: "other", total: 1, qualifying: 1 }],
+      }),
+    });
+    render(<LastReviewedPage />);
+    const card = within(
+      await screen.findByRole("region", { name: "Review progress" }),
+    );
+    fireEvent.click(await card.findByRole("button", { name: "By type" }));
+    expect(card.getByRole("listitem").textContent).toContain("Area & Above");
+    expect(card.getByRole("listitem").textContent).toContain(
+      "1 of 1 · 0 due · 100.0%",
+    );
   });
 
   it("reports the entire scope and switches between totals and type breakdowns without fetching a page", async () => {
@@ -908,8 +952,10 @@ describe("Review progress", () => {
     expect(card.getByText("Workouts").closest("li")?.textContent).toContain(
       "250 of 500 · 250 due · 50.0%",
     );
-    expect(card.getByText("Other orgs").closest("li")?.textContent).toContain(
-      "0 of 0 · 0 due · —",
+    expect(card.queryByText("Area & Above")).toBeNull();
+    expect(card.getAllByRole("listitem")).toHaveLength(4);
+    expect(card.getByText("Regions").closest("li")?.textContent).toContain(
+      "1 of 1 · 0 due · 100.0%",
     );
     fireEvent.click(card.getByRole("button", { name: "Overview" }));
     expect(card.getByText("33.0%")).toBeTruthy();

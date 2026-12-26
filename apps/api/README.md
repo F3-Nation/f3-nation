@@ -114,7 +114,7 @@ Open [http://localhost:3001/docs](http://localhost:3001/docs) to browse the inte
 
 - The mock user has **no roles**, so editor, admin and nation-admin endpoints (e.g. `GET /v1/user`) still return 401. For those, send a credential, such as a seeded local API key: `-H "Authorization: Bearer local-slackbot-key" -H "Client: local"` (admin on F3 Nation; see `LOCAL_API_KEYS` in `packages/db/src/local-seed-lib/data.ts`).
 - To exercise unauthenticated behavior locally, turn the mock off: `ALLOW_DEV_MOCK_SESSION=false pnpm dev`. Set it in the shell, not in `.env`: the `dev` script defaults it to `true` before `.env` is loaded, and `.env` never overrides a variable that is already set.
-- Personal `/v1/me` endpoints (profile, update, delete) refuse the mock user, because they act on the signed-in person.
+- Personal `/v1/me` endpoints (those built on `personalUserProcedure`) refuse the mock user, because they act on the signed-in person.
 
 See [docs/LOCAL_DEV_DOCKER.md](../../docs/LOCAL_DEV_DOCKER.md) for the full local Docker setup (Postgres, GCS emulator, Mailpit).
 
@@ -136,6 +136,20 @@ The characterization suite in `characterization/` pins the API's request/respons
 ## Deployment
 
 Deployed to GCP Cloud Run via tag-based deploys (tag `api@X.Y.Z` on `main` triggers `.github/workflows/deploy-api.yml`), same pattern as [`apps/me`](../me/README.md#deployment). Staging and production deploy the same Cloud Run service (`f3-api`) into separate GCP projects (`f3-api-app-staging`, `f3-api-app`).
+
+The service's env vars, secrets, accounts and image repository, each project's APIs and IAM, and production's log-based alert counters are declared in the OpenTofu stacks in [`infra/staging/`](infra/staging/) and [`infra/production/`](infra/production/). Each release's deploy applies its environment's stack, so a setting changes the way code does: edit the stack in a PR, and the next `api@` release applies it. How the stacks work: [`infra/README.md`](../../infra/README.md#app-stacks-and-releases).
+
+- **A plain env var:** edit `env` in the environment's `main.tf`.
+- **A new secret:** takes two releases, because a revision that mounts a secret with no version can't start. The first declares it in `secrets`. After that release has deployed to an environment, add its value there:
+
+  ```bash
+  printf '%s' "$VALUE" | gcloud secrets versions add <SECRET> --project=<project> --data-file=-
+  ```
+
+  A later release mounts it in `env_secrets`.
+
+- **Rotating a secret:** the `gcloud secrets versions add` command alone. Each instance reads the latest version when it starts, so new instances get the new value at once and running ones keep the old one until they're replaced; the next `api@` release replaces them all. Once it has, disable the previous version, so a leaked copy of it can't be read back: `gcloud secrets versions disable <VERSION> --secret=<SECRET> --project=<project>`.
+- **Access for people:** the `gcp.managers.api@f3nation.com` group, whose members are managed in Google Workspace.
 
 ## Related Documentation
 

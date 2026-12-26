@@ -47,7 +47,7 @@
  *   - skipConsent, because there is no consent page (see consentPage in
  *     better-auth.ts) and the hand-rolled server never asked;
  *   - confidential clients authenticate with client_secret_post, which is
- *     what packages/sso sends; Better Auth rejects any other method than
+ *     what packages/sso-old sends; Better Auth rejects any other method than
  *     the one registered;
  *   - a link to the issuer resource (--resource, default NEXT_PUBLIC_AUTH_URL
  *     from the env file). Better Auth defaults every authorize and token
@@ -169,7 +169,7 @@ export function buildClientRow(client: OAuthClientRow, now: Date) {
     // migrate active.
     clientSecret: null,
     disabled: !client.isPublic,
-    // packages/sso sends the secret in the form body.
+    // packages/sso-old sends the secret in the form body.
     tokenEndpointAuthMethod: client.isPublic ? "none" : "client_secret_post",
     applicationType: client.isPublic ? ("native" as const) : ("web" as const),
     // Every migrated client is F3-managed: this shared owner lets any nation

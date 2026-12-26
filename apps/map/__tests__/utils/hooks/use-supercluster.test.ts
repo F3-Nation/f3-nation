@@ -26,6 +26,7 @@ describe("useSupercluster", () => {
   it("returns clusters once data is loaded", () => {
     const options = { radius: 64, maxZoom: 12 };
     const { result } = renderHook(() => useSupercluster(geojson, options));
+    expect(result.current.zoom).toBe(4);
     expect(result.current.clusters.length).toBeGreaterThan(0);
   });
 

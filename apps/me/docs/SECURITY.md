@@ -29,7 +29,7 @@ Flow:
 
 1. `GET /api/auth/login` creates a CSRF token and PKCE verifier.
 2. The route stores `oauth_csrf` and `oauth_code_verifier` as short-lived `httpOnly` cookies.
-3. The browser is redirected to the auth provider using `@f3nation/sso`.
+3. The browser is redirected to the auth provider using `@f3nation/sso-old`.
 4. The provider redirects back to `GET /api/auth/callback` with `code` and `state`.
 5. The callback validates the state timestamp, CSRF token, and PKCE verifier.
 6. The callback exchanges the code for OAuth tokens.
@@ -159,6 +159,10 @@ Public routes:
 - `/api/auth/callback`
 - `/api/auth/logout`
 - `/api/auth/me`
+- `/<year>` (four digits), for a visitor with no session only: the Beatdown
+  Breakdown's sign-in invitation and its link-preview tags. It renders no
+  user data and makes no API call; see
+  [the page spec](../../../docs/specs/me-breakdown-page.md), AC-4.
 - static assets and framework internals
 
 Protected routes require a valid token path. Missing or stale tokens lead to either a middleware refresh or a redirect back to the login page.

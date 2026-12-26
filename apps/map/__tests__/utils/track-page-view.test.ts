@@ -19,6 +19,7 @@ describe("trackPageView", () => {
     trackPageView("/nation/some-region");
 
     expect(gtag).toHaveBeenCalledWith("config", "G-TEST123", {
+      page_location: window.location.origin + "/nation/some-region",
       page_path: "/nation/some-region",
     });
   });

@@ -23,12 +23,13 @@ resource "github_repository_environment" "this" {
   repository          = var.repository
   environment         = each.key
   can_admins_bypass   = each.value.can_admins_bypass
-  prevent_self_review = length(each.value.reviewers) > 0
+  prevent_self_review = length(each.value.reviewers) + length(each.value.reviewer_teams) > 0
 
   dynamic "reviewers" {
-    for_each = length(each.value.reviewers) > 0 ? [1] : []
+    for_each = length(each.value.reviewers) + length(each.value.reviewer_teams) > 0 ? [1] : []
     content {
       users = [for login in each.value.reviewers : var.users[login]]
+      teams = [for slug in each.value.reviewer_teams : var.teams[slug]]
     }
   }
 

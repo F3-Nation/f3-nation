@@ -26,7 +26,13 @@ variable "secrets" {
 }
 
 variable "buckets" {
-  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other. Checked while storage.googleapis.com is enabled."
+  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other. Checked while storage.googleapis.com or storage-api.googleapis.com is enabled."
+  type        = set(string)
+  default     = []
+}
+
+variable "log_metrics" {
+  description = "Names of every user-defined log-based metric the project may hold. The plan warns while the project has any other. Checked while logging.googleapis.com is enabled."
   type        = set(string)
   default     = []
 }

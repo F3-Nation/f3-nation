@@ -9,7 +9,7 @@ An API instance whose database connections stop answering must recover its conne
 ## 2. Context & links
 
 - Apps affected: API; shared database client consumers retain their existing timeout and transaction behavior.
-- Key code: [database client construction](../../packages/db/src/utils/functions.ts), [query timeout](../../packages/db/src/utils/query-timeout.ts), [API health](../../apps/api/src/app.ts), [API deployment](../../.github/workflows/deploy-api.yml).
+- Key code: [database client construction](../../packages/db/src/utils/functions.ts), [query timeout](../../packages/db/src/utils/query-timeout.ts), [API health](../../apps/api/src/app.ts), [API service configuration](../../apps/api/infra/).
 - The [health contract](health-contract-and-status.md) requires `/health` to return HTTP 200 even when a dependency is down. Platform liveness therefore uses a separate route.
 
 ## 3. User stories
