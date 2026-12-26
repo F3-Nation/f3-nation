@@ -499,11 +499,12 @@ describe("VirtualizedCombobox value sync", () => {
     expect([...screen.getByRole("combobox").classList]).toContain("min-w-0");
   });
 
-  it("leaves selected values that have no option out of the hover text", () => {
+  it("leaves selected values that have no option out of the spoken and hover text", () => {
     const { rerender } = render(
       <VirtualizedCombobox options={options} value={["a", "gone"]} isMulti />,
     );
-    expect(screen.getByRole("combobox").title).toBe("Alpha");
+    const trigger = screen.getByRole("combobox", { description: "Alpha" });
+    expect(trigger.title).toBe("Alpha");
     rerender(<VirtualizedCombobox options={[]} value={["a", "b"]} isMulti />);
     expect(screen.getByRole("combobox").hasAttribute("title")).toBe(false);
   });
