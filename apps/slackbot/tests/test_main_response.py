@@ -235,3 +235,18 @@ def test_slack_handler_failure_logs_only_sanitized_error_code():
     assert type(safe).__name__ == "SlackApiError"
     assert safe.__traceback__ is slack_error.__traceback__
     assert marker not in str(safe)
+
+
+def test_http_retry_does_not_reverse_a_preblast_toggle():
+    toggle = actions.EVENT_PREBLAST_HC_UN_HC
+    body = {"type": "block_actions", "team": {"id": "T_TEST"}, "actions": [{"action_id": toggle}]}
+    handler, ack, req = MagicMock(), MagicMock(), MagicMock()
+    with (
+        patch("main.MAIN_MAPPER", {"block_actions": {toggle: (handler, False, False)}}),
+        patch("main.get_region_record", return_value=MagicMock()),
+    ):
+        for headers in ({}, {"x-slack-retry-num": ["1"]}, {}):
+            req.headers = headers
+            main_response(body, MagicMock(), MagicMock(), ack, {}, req=req)
+    assert ack.call_count == 3
+    assert handler.call_count == 2

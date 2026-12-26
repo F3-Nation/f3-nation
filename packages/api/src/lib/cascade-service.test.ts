@@ -1030,7 +1030,8 @@ describe("Cascade Service", () => {
 
       const deletedCount = await softDeleteFutureInstancesForSeries(
         db,
-        series.id,
+        series,
+        null,
         "2026-05-01",
       );
 

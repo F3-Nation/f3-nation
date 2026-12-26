@@ -1,0 +1,180 @@
+/*
+ * Where You Roamed: his AOs as a night sky. The map runs edge to edge, and
+ * every star and line on it is drawn on one canvas behind the words.
+ */
+
+.bb-scene.bb-roam {
+  /* a deeper, bluer night than the other scenes: this one is a sky */
+  background: #05070c;
+}
+
+.bb-roam {
+  .bb-roam-sky {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(
+        90% 34% at 50% 104%,
+        rgba(255, 122, 61, 0.16),
+        transparent 70%
+      ),
+      radial-gradient(
+        110% 50% at 60% 46%,
+        rgba(52, 76, 150, 0.26),
+        transparent 72%
+      ),
+      linear-gradient(
+        180deg,
+        #05070c 0%,
+        var(--bb-night) 42%,
+        #0a0e1a 74%,
+        var(--bb-bg) 100%
+      );
+    pointer-events: none;
+  }
+
+  .bb-roam-stars {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .bb-roam-head,
+  .bb-roam-foot {
+    position: relative;
+    z-index: 2;
+    flex: none;
+  }
+
+  /* "13 AOs in 2026": the number enormous, the rest stacked beside it */
+  .bb-roam-count {
+    display: flex;
+    align-items: flex-end;
+    gap: calc(var(--bb-u) * 2.6);
+    margin: calc(var(--bb-v) * 0.9) 0 0;
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  .bb-roam-count-n {
+    display: block;
+    min-width: 0.9ch;
+    font: 700 calc(var(--bb-u) * 27) / 0.8 var(--bb-display);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.01em;
+    transform-origin: 30% 70%;
+  }
+
+  .bb-roam-count-of {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 0.08em;
+    font: 700 calc(var(--bb-u) * 8.6) / 0.94 var(--bb-display);
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+
+    span:last-child {
+      color: var(--bb-ink-2);
+    }
+  }
+
+  .bb-roam-map {
+    position: relative;
+    z-index: 1;
+    flex: 1;
+    min-height: 0;
+    /* edge to edge: the map needs all the width there is */
+    margin: 0 calc(var(--bb-pad) * -1);
+  }
+
+  .bb-roam-label {
+    position: absolute;
+    color: var(--bb-ink);
+    font: 600 11px / 1.1 var(--bb-display);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    text-shadow:
+      0 0 3px #05070c,
+      0 0 7px #05070c,
+      0 1px 2px #05070c;
+    opacity: 0;
+    /* --bb-roam-shift hangs it from its left edge, its middle or its right */
+    transform: translate(var(--bb-roam-shift, 0), 4px);
+    transition:
+      opacity 0.45s ease,
+      transform 0.45s var(--bb-ease-out);
+  }
+
+  .bb-roam-label--on {
+    opacity: 0.9;
+    transform: translate(var(--bb-roam-shift, 0), 0);
+  }
+
+  .bb-roam-label--home {
+    font-size: 14px;
+    font-weight: 700;
+
+    &.bb-roam-label--on {
+      opacity: 1;
+    }
+  }
+
+  .bb-roam-region {
+    position: absolute;
+    color: var(--bb-ice);
+    font: 700 12px / 1.1 var(--bb-display);
+    letter-spacing: 0.26em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    opacity: 0.4;
+    --bb-delay: 500ms;
+  }
+
+  .bb-roam-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 4px;
+  }
+
+  .bb-roam-lede {
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .bb-roam-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .bb-roam-chip {
+    min-width: 0;
+    max-width: 100%;
+    gap: 5px;
+    padding: 5px 9px;
+    font-size: 12px;
+    background: rgba(10, 14, 26, 0.7);
+
+    /* a long name gives way; what follows it stays whole */
+    span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    b {
+      flex: none;
+      color: var(--bb-ink-3);
+      font-weight: 600;
+    }
+  }
+
+  .bb-roam-chip--off {
+    border-style: dashed;
+    color: var(--bb-ink-2);
+  }
+}

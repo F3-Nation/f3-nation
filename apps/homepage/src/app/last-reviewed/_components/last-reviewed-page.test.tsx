@@ -26,7 +26,6 @@ function row(overrides: Partial<DueRow>): DueRow {
     ownerOrgId: 5,
     ownerOrgName: "Boone",
     lastAnnualReview: null,
-    inInactiveBranch: false,
     isPrivate: false,
     ...overrides,
   };
@@ -46,7 +45,19 @@ function dueResponse(
 
 type DueAnswer = DueRowsResponse | number;
 
+const asOf = new Date(2026, 11, 19, 16).toISOString();
+const cycle = { thresholdDate: "2026-01-01", deactivationDate: "2027-03-01" };
+const emptyProgress = { ...cycle, asOf, groups: [] };
+const activity = {
+  ...cycle,
+  asOf,
+  campaignStart: "2026-12-19T04:39:19Z",
+  campaign: { qualifying: 393, withEdits: 89, emailAdded: 63, logistics: 3 },
+  weeks: [65, 84, 61, 92, 75, 86, 198],
+};
 interface Routes {
+  activity?: (url: URL) => unknown;
+  progress?: (url: URL) => unknown;
   dueRows?: (url: URL) => DueAnswer | Promise<DueAnswer>;
   orgSearch?: (url: URL) => unknown;
   orgById?: (url: URL) => unknown;
@@ -60,6 +71,10 @@ function mockApi(routes: Routes) {
     let body: unknown = 404;
     if (url.pathname === "/v1/last-reviewed")
       body = (await routes.dueRows?.(url)) ?? dueResponse();
+    else if (url.pathname === "/v1/last-reviewed/progress")
+      body = (await routes.progress?.(url)) ?? emptyProgress;
+    else if (url.pathname === "/v1/last-reviewed/activity")
+      body = (await routes.activity?.(url)) ?? activity;
     else if (url.pathname === "/v1/org") body = routes.orgSearch?.(url);
     else if (url.pathname.startsWith("/v1/org/id/"))
       body = routes.orgById?.(url);
@@ -94,6 +109,12 @@ async function flush() {
   });
 }
 
+function deferred<T>() {
+  let resolve: (value: T) => void = () => undefined;
+  const promise = new Promise<T>((r) => (resolve = r));
+  return { promise, resolve };
+}
+
 function setUrl(search: string) {
   window.history.replaceState(null, "", `/last-reviewed${search}`);
 }
@@ -118,11 +139,24 @@ describe("LastReviewedPage heading", () => {
     vi.setSystemTime(new Date(2027, 2, 1, 23, 59));
     mockApi({});
     render(<LastReviewedPage />);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
+      "Annual data review",
+    );
+    expect(await screen.findByText("March 1, 2027")).toBeTruthy();
+    expect(screen.getByText("2026 review cycle")).toBeTruthy();
     expect(
-      await screen.findByRole("heading", {
-        name: "Not reviewed since January 1, 2026: due for deactivation on March 1, 2027",
-      }),
+      screen.getByText(
+        "Unreviewed items will be deactivated. SectorQs make the final decision.",
+      ),
     ).toBeTruthy();
+    expect(
+      screen.getByText(/These records need a review date of January 1, 2026/),
+    ).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: /View records due/ })
+        .getAttribute("href"),
+    ).toBe("#records");
   });
 
   it("judges the tense by the viewer's local date, not UTC", async () => {
@@ -133,9 +167,7 @@ describe("LastReviewedPage heading", () => {
     mockApi({});
     render(<LastReviewedPage />);
     expect(
-      await screen.findByRole("heading", {
-        name: "Not reviewed since January 1, 2026: due for deactivation on March 1, 2027",
-      }),
+      await screen.findByText(/^Unreviewed items will be deactivated/),
     ).toBeTruthy();
   });
 
@@ -151,9 +183,13 @@ describe("LastReviewedPage heading", () => {
     });
     render(<LastReviewedPage />);
     expect(
-      await screen.findByRole("heading", {
-        name: "Not reviewed since June 1, 2025: were due for deactivation on March 1, 2027",
-      }),
+      await screen.findByText(
+        "The review deadline has passed. SectorQs make the final decision.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("2025 review cycle")).toBeTruthy();
+    expect(
+      screen.getByText(/These records need a review date of June 1, 2025/),
     ).toBeTruthy();
   });
 });
@@ -179,7 +215,6 @@ describe("LastReviewedPage table", () => {
               id: 13,
               name: "Tuesday Ruck",
               orgType: null,
-              inInactiveBranch: true,
             }),
           ],
         }),
@@ -200,14 +235,12 @@ describe("LastReviewedPage table", () => {
     expect(within(lot).getByText("Location")).toBeTruthy();
     expect(within(lot).getByText("April 15, 2025")).toBeTruthy();
     expect(within(lot).getByText("Private")).toBeTruthy();
-    expect(within(lot).queryByText("Inactive branch")).toBeNull();
     expect(
       within(lot).getByRole("link", { name: "Park Lot" }).getAttribute("href"),
     ).toBe("https://admin.f3nation.com/locations?id=12&search=Park+Lot");
 
     const ruck = screen.getByRole("row", { name: /Tuesday Ruck/ });
     expect(within(ruck).getByText("Event")).toBeTruthy();
-    expect(within(ruck).getByText("Inactive branch")).toBeTruthy();
     expect(within(ruck).queryByText("Private")).toBeNull();
     expect(
       within(ruck)
@@ -298,7 +331,9 @@ describe("LastReviewedPage table", () => {
     });
     render(<LastReviewedPage />);
     await screen.findByRole("row", { name: /Zulu/ });
-    const names = screen.getAllByRole("link").map((link) => link.textContent);
+    const names = within(screen.getByRole("table"))
+      .getAllByRole("link")
+      .map((link) => link.textContent);
     expect(names).toEqual(["Zulu", "Alpha"]);
   });
 });
@@ -338,39 +373,19 @@ describe("LastReviewedPage filters", () => {
     expect(window.location.search).toBe("?org=5&subs=0");
   });
 
-  it("asks the API to leave out inactive branches when the box is checked", async () => {
+  it("offers no inactive-branch filter", async () => {
     mockApi({
-      dueRows: (url) =>
-        dueResponse({
-          total: 2,
-          rows:
-            url.searchParams.get("hideInactiveBranches") === "true"
-              ? [row({ id: 1, name: "Live AO" })]
-              : [
-                  row({ id: 1, name: "Live AO" }),
-                  row({ id: 2, name: "Orphan AO", inInactiveBranch: true }),
-                ],
-        }),
+      dueRows: () => dueResponse({ rows: [row({ name: "Live AO" })] }),
     });
     render(<LastReviewedPage />);
-    await screen.findByRole("row", { name: /Orphan AO/ });
+    await screen.findByRole("row", { name: /Live AO/ });
 
-    const box = screen.getByRole<HTMLInputElement>("checkbox", {
-      name: "Hide inactive branches",
-    });
-    expect(box.checked).toBe(false);
-    fireEvent.click(box);
-
-    await waitFor(() => {
-      expect(screen.queryByRole("row", { name: /Orphan AO/ })).toBeNull();
-    });
-    expect(screen.getByRole("row", { name: /Live AO/ })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /inactive/i })).toBeNull();
     expect(screen.queryByText("Inactive branch")).toBeNull();
-    expect(lastDueQuery().hideInactiveBranches).toBe("true");
-    expect(window.location.search).toBe("?hideInactive=1");
+    expect(lastDueQuery()).not.toHaveProperty("hideInactiveBranches");
   });
 
-  it("restores the org, toggles, sort and page from the URL", async () => {
+  it("restores the org, sub-org toggle, sort and page from the URL, ignoring hideInactive", async () => {
     setUrl("?org=5&subs=0&hideInactive=1&sort=owner&dir=desc&page=2");
     mockApi({
       orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
@@ -383,7 +398,6 @@ describe("LastReviewedPage filters", () => {
     expect(lastDueQuery()).toEqual({
       orgId: "5",
       includeDescendants: "false",
-      hideInactiveBranches: "true",
       sortBy: "owner",
       sortDir: "desc",
       limit: "100",
@@ -394,11 +408,6 @@ describe("LastReviewedPage filters", () => {
         name: "Include sub-orgs",
       }).checked,
     ).toBe(false);
-    expect(
-      screen.getByRole<HTMLInputElement>("checkbox", {
-        name: "Hide inactive branches",
-      }).checked,
-    ).toBe(true);
     expect(
       screen
         .getByRole("columnheader", { name: /Owning org/ })
@@ -587,15 +596,16 @@ describe("LastReviewedPage pagination", () => {
   });
 
   it("goes back to the first page when a filter changes", async () => {
-    setUrl("?page=2");
-    mockApi({ dueRows: () => dueResponse({ total: 150, rows: [row({})] }) });
+    setUrl("?org=5&page=2");
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
+      dueRows: () => dueResponse({ total: 150, rows: [row({})] }),
+    });
     render(<LastReviewedPage />);
     await screen.findByText("Page 2 of 2 · 150 rows");
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Hide inactive branches" }),
-    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include sub-orgs" }));
     await screen.findByText("Page 1 of 2 · 150 rows");
-    expect(window.location.search).toBe("?hideInactive=1");
+    expect(window.location.search).toBe("?org=5&subs=0");
   });
 
   it("follows the browser's back and forward buttons", async () => {
@@ -614,7 +624,7 @@ describe("LastReviewedPage prerender", () => {
     setUrl("?org=5&sort=name&dir=desc&page=3");
     const { renderToString } = await import("react-dom/server");
     const html = renderToString(<LastReviewedPage />);
-    expect(html).toContain("Rows due for annual review");
+    expect(html).toContain("Annual data review");
     expect(html).toContain("Whole nation");
     expect(html).not.toContain('aria-sort="descending"');
     expect(html).toContain('aria-sort="ascending"');
@@ -635,7 +645,13 @@ describe("LastReviewedPage page past the end", () => {
         }),
     });
     render(<LastReviewedPage />);
-    await screen.findByRole("row", { name: /Last page row/ });
+    // Two requests one after the other (the page asked for, then the last
+    // page), so allow more than the default second on a busy runner
+    await screen.findByRole(
+      "row",
+      { name: /Last page row/ },
+      { timeout: 5000 },
+    );
     expect(lastDueQuery().offset).toBe("100");
     expect(window.location.search).toBe("?page=2");
     expect(screen.queryByText("Nothing here is due for review.")).toBeNull();
@@ -643,12 +659,6 @@ describe("LastReviewedPage page past the end", () => {
 });
 
 describe("LastReviewedPage overlapping requests", () => {
-  function deferred<T>() {
-    let resolve: (value: T) => void = () => undefined;
-    const promise = new Promise<T>((r) => (resolve = r));
-    return { promise, resolve };
-  }
-
   it("keeps the heading and page bar while a page loads, and shows only the latest page", async () => {
     const pages = new Map<string, ReturnType<typeof deferred<DueAnswer>>>();
     mockApi({
@@ -666,7 +676,7 @@ describe("LastReviewedPage overlapping requests", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByText("Loading…")).toBeTruthy();
-    expect(screen.getByRole("heading").textContent).toMatch(/^Not reviewed/);
+    expect(screen.getByText("March 1, 2027")).toBeTruthy();
     expect(screen.getByText("Page 2 of 3 · 250 rows")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
@@ -716,7 +726,7 @@ describe("LastReviewedPage overlapping requests", () => {
     await screen.findByText("Page 1 of 3 · 250 rows");
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
-    expect(screen.getByRole("heading").textContent).toMatch(/^Not reviewed/);
+    expect(screen.getByText("March 1, 2027")).toBeTruthy();
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: "Previous" })
         .disabled,
@@ -744,8 +754,8 @@ describe("LastReviewedPage hydration", () => {
     await waitFor(() => {
       expect(lastDueQuery().orgId).toBe("5");
     });
-    const dueCalls = fetchMock.mock.calls.filter((call) =>
-      String(call[0]).includes("/v1/last-reviewed"),
+    const dueCalls = fetchMock.mock.calls.filter(
+      (call) => new URL(String(call[0])).pathname === "/v1/last-reviewed",
     );
     expect(dueCalls).toHaveLength(1);
     act(() => root?.unmount());
@@ -771,21 +781,21 @@ describe("LastReviewedPage counts per filter", () => {
   });
 
   it("hides the page bar when another filter's rows fail to load", async () => {
+    setUrl("?org=5");
     mockApi({
+      orgById: () => ({ org: { id: 5, name: "Boone", orgType: "region" } }),
       dueRows: (url) =>
-        url.searchParams.get("hideInactiveBranches") === "true"
+        url.searchParams.get("includeDescendants") === "false"
           ? 500
           : dueResponse({ total: 250, rows: [row({})] }),
     });
     render(<LastReviewedPage />);
     await screen.findByText("Page 1 of 3 · 250 rows");
-    fireEvent.click(
-      screen.getByRole("checkbox", { name: "Hide inactive branches" }),
-    );
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include sub-orgs" }));
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.queryByText(/250 rows/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Next" })).toBeNull();
-    expect(screen.getByRole("heading").textContent).toMatch(/^Not reviewed/);
+    expect(screen.getByText("March 1, 2027")).toBeTruthy();
   });
 });
 
@@ -814,7 +824,11 @@ describe("LastReviewedPage org lookups", () => {
           const body =
             url.pathname === "/v1/org/id/6"
               ? { org: { id: 6, name: "Metrolina", orgType: "region" } }
-              : dueResponse();
+              : url.pathname.endsWith("/progress")
+                ? emptyProgress
+                : url.pathname.endsWith("/activity")
+                  ? activity
+                  : dueResponse();
           return Promise.resolve({
             ok: true,
             status: 200,
@@ -824,12 +838,377 @@ describe("LastReviewedPage org lookups", () => {
       );
       render(<LastReviewedPage />);
       await screen.findByText("Loading…");
-      window.history.pushState(null, "", "/last-reviewed?org=6");
-      window.dispatchEvent(new PopStateEvent("popstate"));
+      await act(async () => {
+        window.history.pushState(null, "", "/last-reviewed?org=6");
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      });
       await screen.findByText("Metrolina (Region)");
       answerFirst();
       await flush();
       expect(screen.getByText("Metrolina (Region)")).toBeTruthy();
     },
   );
+});
+
+describe("Review progress", () => {
+  it("reserves 100% for fully qualifying scopes and groups", async () => {
+    mockApi({
+      progress: () => ({
+        ...emptyProgress,
+        groups: [{ type: "ao", total: 20000, qualifying: 19999 }],
+      }),
+    });
+    render(<LastReviewedPage />);
+    const card = within(
+      await screen.findByRole("region", { name: "Review progress" }),
+    );
+    expect(await card.findByText("99.9%")).toBeTruthy();
+    fireEvent.click(card.getByRole("button", { name: "By type" }));
+    expect(card.getByText("AOs").closest("li")?.textContent).toContain(
+      "1 due · 99.9%",
+    );
+    expect(card.getByText("Area & Above").closest("li")?.textContent).toContain(
+      "0 of 0 · 0 due · —",
+    );
+  });
+
+  it("explains an empty filtered breakdown", async () => {
+    setUrl("?org=7");
+    mockApi({
+      orgById: () => ({ org: { id: 7, name: "Prairie", orgType: "area" } }),
+    });
+    render(<LastReviewedPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "By type" }));
+    expect(screen.getByText("No active records in this scope.")).toBeTruthy();
+    expect(
+      screen.queryByRole("list", {
+        name: /Meets requirement out of total active/,
+      }),
+    ).toBeNull();
+  });
+
+  it("shows a completed Area without empty categories when filtered", async () => {
+    setUrl("?org=7");
+    mockApi({
+      orgById: () => ({ org: { id: 7, name: "Prairie", orgType: "area" } }),
+      progress: () => ({
+        ...emptyProgress,
+        groups: [{ type: "other", total: 1, qualifying: 1 }],
+      }),
+    });
+    render(<LastReviewedPage />);
+    const card = within(
+      await screen.findByRole("region", { name: "Review progress" }),
+    );
+    fireEvent.click(await card.findByRole("button", { name: "By type" }));
+    expect(card.getByRole("listitem").textContent).toContain("Area & Above");
+    expect(card.getByRole("listitem").textContent).toContain(
+      "1 of 1 · 0 due · 100.0%",
+    );
+  });
+
+  it("reports the entire scope and switches between totals and type breakdowns without fetching a page", async () => {
+    setUrl("?org=5&subs=0&sort=name&page=2");
+    const progress = vi.fn(() => ({
+      ...cycle,
+      asOf,
+      groups: [
+        { type: "region", total: 1, qualifying: 1 },
+        { type: "ao", total: 399, qualifying: 79 },
+        { type: "location", total: 100, qualifying: 0 },
+        { type: "event", total: 500, qualifying: 250 },
+      ],
+    }));
+    mockApi({
+      progress,
+      orgById: () => ({ org: { id: 5, name: "Prairie", orgType: "region" } }),
+      dueRows: () =>
+        dueResponse({ total: 670, rows: [row({ name: "One row" })] }),
+    });
+    render(<LastReviewedPage />);
+    const card = within(
+      await screen.findByRole("region", { name: "Review progress" }),
+    );
+    expect(await card.findByText("33.0%")).toBeTruthy();
+    for (const n of ["330", "670", "1,000"])
+      expect(card.getByText(n)).toBeTruthy();
+    expect(card.getByText(/stored review date/).textContent).toMatch(
+      /manual verification/,
+    );
+    const url = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input)))
+      .find((u) => u.pathname.endsWith("/progress"));
+    expect(Object.fromEntries(url!.searchParams)).toEqual({
+      orgId: "5",
+      includeDescendants: "false",
+    });
+    fireEvent.click(card.getByRole("button", { name: "By type" }));
+    expect(
+      card.getByRole("button", { name: "By type", pressed: true }),
+    ).toBeTruthy();
+    expect(card.getByText("AOs").closest("li")?.textContent).toContain(
+      "79 of 399 · 320 due · 19.7%",
+    );
+    expect(card.getByText("Workouts").closest("li")?.textContent).toContain(
+      "250 of 500 · 250 due · 50.0%",
+    );
+    expect(card.queryByText("Area & Above")).toBeNull();
+    expect(card.getAllByRole("listitem")).toHaveLength(4);
+    expect(card.getByText("Regions").closest("li")?.textContent).toContain(
+      "1 of 1 · 0 due · 100.0%",
+    );
+    fireEvent.click(card.getByRole("button", { name: "Overview" }));
+    expect(card.getByText("33.0%")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByText("Page 3 of 7 · 670 rows");
+    expect(progress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Review activity", () => {
+  it("distinguishes the last week from the six-week mean and explains same-save changes", async () => {
+    setUrl("?org=8&subs=0&sort=owner");
+    mockApi({
+      orgById: () => ({ org: { id: 8, name: "Hill", orgType: "ao" } }),
+    });
+    render(<LastReviewedPage />);
+    const weekly = within(
+      await screen.findByRole("region", { name: "Records edited per week" }),
+    );
+    expect(
+      (await weekly.findByText(/Prior six-week average/)).textContent,
+    ).toContain("77.2 records per week");
+    expect(weekly.getAllByRole("listitem").map((el) => el.textContent)).toEqual(
+      [
+        "65Nov 7",
+        "84Nov 14",
+        "61Nov 21",
+        "92Nov 28",
+        "75Dec 5",
+        "86Dec 12",
+        "198Dec 19",
+      ],
+    );
+    expect(weekly.getByText(/most recent week/).textContent).toContain("198");
+    const url = fetchMock.mock.calls
+      .map(([input]) => new URL(String(input)))
+      .find((u) => u.pathname.endsWith("/activity"));
+    expect(Object.fromEntries(url!.searchParams)).toEqual({
+      orgId: "8",
+      includeDescendants: "false",
+    });
+    const campaign = within(
+      screen.getByRole("region", { name: "Changes during review" }),
+    );
+    expect(
+      campaign.getByText("Newly qualifying records").nextElementSibling
+        ?.textContent,
+    ).toBe("393");
+    expect(
+      campaign.getByText("Reviews with edits").nextElementSibling?.textContent,
+    ).toBe("89 22.6%");
+    expect(
+      campaign.getByText("Email addresses added").nextElementSibling
+        ?.textContent,
+    ).toBe("63");
+    expect(
+      campaign.getByText("Location or schedule edits").nextElementSibling
+        ?.textContent,
+    ).toBe("3");
+    expect(campaign.getByText(/counts overlap/)).toBeTruthy();
+    const explain = campaign.getByText("How we count");
+    fireEvent.click(explain);
+    expect(explain.closest("details")?.open).toBe(true);
+    expect(campaign.getByText(/same save/).textContent).toMatch(
+      /name or description/,
+    );
+    expect(campaign.getByText(/not necessarily corrections/)).toBeTruthy();
+    expect(campaign.getByText(/January 1, 2026/)).toBeTruthy();
+  });
+});
+
+describe("Independent dashboard requests", () => {
+  it("marks missing weeks, suppresses an incomplete mean and distinguishes no reviews from a measured zero", async () => {
+    mockApi({
+      activity: () => ({
+        ...activity,
+        campaign: null,
+        weeks: [null, 0, 0, 0, 0, 0, 0],
+      }),
+    });
+    render(<LastReviewedPage />);
+    expect(
+      await screen.findByText("Campaign history unavailable."),
+    ).toBeTruthy();
+    expect(screen.getByText(/Prior six-week average/).textContent).toContain(
+      "Unavailable",
+    );
+    expect(screen.getByText(/most recent week/).textContent).toContain("0");
+    expect(screen.getByText("— = history unavailable")).toBeTruthy();
+    expect(screen.getByText("No active records in this scope.")).toBeTruthy();
+    expect(screen.queryByText(/0.0%/)).toBeNull();
+  });
+
+  it("refreshes the list and hides mismatched figures across a cycle change", async () => {
+    vi.useFakeTimers();
+    const next = {
+      thresholdDate: "2027-01-01",
+      deactivationDate: "2028-03-01",
+    };
+    const dueRows = vi
+      .fn()
+      .mockResolvedValueOnce(dueResponse())
+      .mockResolvedValue(dueResponse(next));
+    mockApi({
+      dueRows,
+      progress: vi
+        .fn()
+        .mockResolvedValueOnce(emptyProgress)
+        .mockResolvedValue({
+          ...emptyProgress,
+          ...next,
+          groups: [{ type: "ao", total: 2, qualifying: 1 }],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("2026 review cycle")).toBeTruthy();
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(dueRows).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("2027 review cycle")).toBeTruthy();
+    expect(screen.getByText("50.0%")).toBeTruthy();
+    expect(screen.queryByText("393")).toBeNull();
+  });
+
+  it("keeps same-query rows when automatic cycle reconciliation fails", async () => {
+    vi.useFakeTimers();
+    const dueRows = vi
+      .fn()
+      .mockResolvedValueOnce(
+        dueResponse({ total: 1, rows: [row({ name: "Still due" })] }),
+      )
+      .mockResolvedValue(503);
+    mockApi({
+      dueRows,
+      progress: vi
+        .fn()
+        .mockResolvedValueOnce(emptyProgress)
+        .mockResolvedValue({
+          ...emptyProgress,
+          thresholdDate: "2027-01-01",
+          groups: [{ type: "ao", total: 2, qualifying: 1 }],
+        }),
+    });
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(dueRows).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Still due")).toBeTruthy();
+    expect(screen.getByText(/List refresh failed/)).toBeTruthy();
+    expect(screen.queryByText("50.0%")).toBeNull();
+    expect(screen.getByText("2026 review cycle")).toBeTruthy();
+  });
+
+  it("keeps figures marked stale after refresh failure until recovery", async () => {
+    vi.useFakeTimers();
+    mockApi({
+      progress: vi
+        .fn()
+        .mockResolvedValueOnce(emptyProgress)
+        .mockResolvedValueOnce(429)
+        .mockResolvedValue(emptyProgress),
+      activity: vi
+        .fn()
+        .mockResolvedValueOnce(activity)
+        .mockResolvedValueOnce(500)
+        .mockResolvedValue(activity),
+    });
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(screen.getByText("393")).toBeTruthy();
+    expect(screen.getByText("No active records in this scope.")).toBeTruthy();
+    expect(screen.getAllByText(/refresh failed/i)).toHaveLength(2);
+    expect(captureException).toHaveBeenCalledTimes(1);
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(screen.queryByText(/refresh failed/i)).toBeNull();
+  });
+
+  it("refreshes both cards without waiting for history or blocking records", async () => {
+    vi.useFakeTimers();
+    const progress = vi.fn(() => ({
+      ...cycle,
+      asOf,
+      groups: [{ type: "ao", total: 8, qualifying: 5 }],
+    }));
+    const history = vi
+      .fn()
+      .mockResolvedValueOnce(429)
+      .mockResolvedValue({
+        ...activity,
+        campaign: { qualifying: 0, withEdits: 0, emailAdded: 0, logistics: 0 },
+        weeks: [0, 0, 0, 0, 0, 0, null],
+      });
+    mockApi({
+      activity: history,
+      progress,
+      dueRows: () => dueResponse({ total: 3, rows: [row({ name: "Track" })] }),
+    });
+    render(<LastReviewedPage />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByText("62.5%")).toBeTruthy();
+    expect(screen.getByText("Weekly history unavailable.")).toBeTruthy();
+    expect(screen.getByRole("row", { name: /Track/ })).toBeTruthy();
+    expect(captureException).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(300000));
+    expect(history).toHaveBeenCalledTimes(2);
+    expect(progress).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/most recent week/).textContent).toContain(
+      "Unavailable",
+    );
+    expect(screen.getByText(/Prior six-week average/).textContent).toContain(
+      "0.0 records per week",
+    );
+    expect(
+      screen.getByText("Reviews with edits").nextElementSibling?.textContent,
+    ).toBe("0 —");
+  });
+
+  it("reports progress errors without hiding campaign results", async () => {
+    mockApi({ progress: () => 500 });
+    render(<LastReviewedPage />);
+    expect(await screen.findByText("Progress unavailable.")).toBeTruthy();
+    expect(screen.getByText("22.6%")).toBeTruthy();
+    expect(captureException).toHaveBeenCalledTimes(1);
+  });
+
+  it("never displays late results from another geography", async () => {
+    const slowProgress = deferred<unknown>();
+    const slowActivity = deferred<unknown>();
+    mockApi({
+      orgById: () => ({ org: { id: 5, name: "Hill", orgType: "region" } }),
+      progress: (url) =>
+        url.searchParams.has("orgId") ? emptyProgress : slowProgress.promise,
+      activity: (url) =>
+        url.searchParams.has("orgId") ? activity : slowActivity.promise,
+    });
+    render(<LastReviewedPage />);
+    await screen.findByText("Nothing here is due for review.");
+    expect(screen.getByText("Loading progress…")).toBeTruthy();
+    expect(screen.getByText("Loading activity…")).toBeTruthy();
+    await act(async () => {
+      window.history.pushState(null, "", "/last-reviewed?org=5");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await screen.findByText("22.6%");
+    slowActivity.resolve(500);
+    slowProgress.resolve({
+      ...cycle,
+      asOf,
+      groups: [{ type: "ao", total: 8, qualifying: 5 }],
+    });
+    await flush();
+    expect(screen.getByText("No active records in this scope.")).toBeTruthy();
+    expect(screen.getByText("22.6%")).toBeTruthy();
+    expect(captureException).not.toHaveBeenCalled();
+  });
 });

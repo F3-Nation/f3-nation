@@ -690,6 +690,8 @@ const str = (v: unknown): string | null =>
  * run, not leak.
  */
 const KEPT_TABLES = new Set([
+  // A singleton flag and reload time only. Staging keeps its own cutoff.
+  "audit.review_activity_boundary",
   "public.achievements_x_users",
   "public.alembic_version",
   "public.event_instances_x_event_types",
@@ -1258,6 +1260,7 @@ async function obfuscate(sql: Sql): Promise<void> {
 
   // ---- event_instances -------------------------------------------------------------
   await transformTable(sql, {
+    // Keep deactivated_by_series_end and series_slot_date: they record scheduling state, not user data.
     table: "event_instances",
     pk: "id",
     columns: [

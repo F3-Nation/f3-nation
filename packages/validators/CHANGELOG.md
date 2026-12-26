@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.7.3](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.2...pkg-validators@0.7.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.16.1
+
+## [0.7.2](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.1...pkg-validators@0.7.2) (2026-12-21)
+
+
+### Bug Fixes
+
+* **api:** reject future annual review dates ([#2205](https://github.com/F3-Nation/f3-nation/issues/2205)) ([10320fe](https://github.com/F3-Nation/f3-nation/commit/10320fe94f9280517aee1263a77b24b736430645))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.16.0
+    * @acme/shared bumped to 0.11.0
+
 ## [0.7.1](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.0...pkg-validators@0.7.1) (2026-12-17)
 
 

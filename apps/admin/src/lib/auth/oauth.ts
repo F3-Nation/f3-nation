@@ -1,4 +1,4 @@
-import { createSsoAdapter } from "@f3nation/sso-next";
+import { createSsoAdapter } from "@f3nation/sso-next-old";
 import { env } from "~/env";
 
 export const sso = createSsoAdapter(() => {

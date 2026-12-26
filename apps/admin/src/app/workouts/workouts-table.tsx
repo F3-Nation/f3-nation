@@ -276,6 +276,13 @@ const columns: TableOptions<MdTableFeatures, WorkoutEvent>["columns"] = [
     },
   },
   {
+    accessorKey: "lastAnnualReview",
+    accessorFn: (row) => formatDateOrEmpty(row.lastAnnualReview),
+    meta: { name: "Last Annual Review" },
+    header: Header,
+    cell: Cell,
+  },
+  {
     accessorKey: "created",
     accessorFn: (row) => new Date(row.created).toLocaleDateString(),
     meta: { name: "Created At" },

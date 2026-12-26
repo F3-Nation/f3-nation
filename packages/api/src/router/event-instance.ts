@@ -30,6 +30,12 @@ import {
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import {
+  canRestoreWorkout,
+  checkWorkoutDate,
+  lockSchedules,
+  originalSlot,
+} from "../lib/workout-placement";
 import { logWarn } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
@@ -810,6 +816,12 @@ export const eventInstanceRouter = {
           ),
         description: z.string().nullish(),
         isActive: z.boolean().optional(),
+        keepCanceled: z
+          .boolean()
+          .optional()
+          .describe(
+            "Cancel a cutoff-hidden workout on extension. Requires isActive: false.",
+          ),
         locationId: z.coerce.number().nullish(),
         orgId: z.coerce.number(),
         seriesId: z.coerce.number().nullish(), // Link to series if this is a series instance
@@ -862,10 +874,12 @@ export const eventInstanceRouter = {
       let existingHighlight: boolean | null = null;
       let existingIsPrivate: boolean | null = null;
       let existingSeriesId: number | null = null;
+      let placement: { orgId: number; startDate: string } | undefined;
       if (input.id) {
         const [existing] = await ctx.db
           .select({
             orgId: schema.eventInstances.orgId,
+            startDate: schema.eventInstances.startDate,
             name: schema.eventInstances.name,
             isActive: schema.eventInstances.isActive,
             highlight: schema.eventInstances.highlight,
@@ -913,6 +927,7 @@ export const eventInstanceRouter = {
         existingHighlight = existing.highlight;
         existingIsPrivate = existing.isPrivate;
         existingSeriesId = existing.seriesId;
+        placement = existing;
       } else {
         const createAuth = await checkHasRoleOnOrg({
           orgId: input.orgId,
@@ -1030,12 +1045,75 @@ export const eventInstanceRouter = {
         eventTagId,
         name: _inputName,
         isActive: _inputIsActive,
+        keepCanceled,
         highlight: _inputHighlight,
         isPrivate: _inputIsPrivate,
         ...eventData
       } = input;
 
       const result = await ctx.db.transaction(async (tx) => {
+        const target =
+          input.seriesId === undefined ? existingSeriesId : input.seriesId;
+        const instance = schema.eventInstances;
+        const moved =
+          target !== existingSeriesId ||
+          input.startDate !== placement?.startDate;
+        const seriesIds = [existingSeriesId, target].filter((id) => id != null);
+        if (keepCanceled && input.isActive !== false)
+          throw new ORPCError("BAD_REQUEST", {
+            message: "Keep canceled requires inactive status.",
+          });
+        const restoring = existingIsActive === false && input.isActive === true;
+        if ((moved || restoring) && seriesIds.length) {
+          await lockSchedules(tx, seriesIds);
+        }
+        let seriesSlotDate: string | null | undefined;
+        if (input.id) {
+          const [current] = await tx
+            .select({
+              orgId: instance.orgId,
+              seriesId: instance.seriesId,
+              startDate: instance.startDate,
+              slot: instance.seriesSlotDate,
+              active: instance.isActive,
+            })
+            .from(instance)
+            .where(eq(instance.id, input.id))
+            .for("no key update");
+          if (
+            !current ||
+            current.orgId !== placement?.orgId ||
+            current.seriesId !== existingSeriesId ||
+            current.startDate !== placement.startDate ||
+            (input.isActive === true && current.active !== existingIsActive)
+          ) {
+            throw new ORPCError("CONFLICT", {
+              message: "Workout changed. Reload before saving.",
+            });
+          }
+          if (restoring && target != null) {
+            void logIfOrgTreeExceedsMaxDepth(ctx.db);
+            const eligible = await canRestoreWorkout(
+              tx,
+              target,
+              input.orgId,
+              input.startDate,
+            );
+            if (!eligible)
+              throw new ORPCError("BAD_REQUEST", {
+                message:
+                  "Check the series end date and activate the series and host AO before restoring this workout.",
+              });
+          }
+          seriesSlotDate =
+            target != null && target === existingSeriesId
+              ? originalSlot(current, input.startDate)
+              : null;
+        }
+        if (moved && target != null) {
+          void logIfOrgTreeExceedsMaxDepth(ctx.db);
+          await checkWorkoutDate(tx, ctx.session, target, input);
+        }
         // Create or update the event instance
         const [upserted] = await tx
           .insert(schema.eventInstances)
@@ -1048,7 +1126,30 @@ export const eventInstanceRouter = {
           })
           .onConflictDoUpdate({
             target: [schema.eventInstances.id],
-            set: { ...eventData, name, isActive, highlight, isPrivate },
+            set: {
+              ...eventData,
+              name,
+              isActive: input.isActive,
+              highlight,
+              isPrivate,
+              seriesSlotDate,
+              deactivatedBySeriesEnd:
+                input.isActive === true ||
+                keepCanceled ||
+                (input.seriesId !== undefined &&
+                  input.seriesId !== existingSeriesId)
+                  ? false
+                  : undefined,
+              // An edit without a timestamp must not move the current post to a stale channel.
+              ...(input.meta !== undefined && input.preblastTs === undefined
+                ? {
+                    meta: sql`CASE WHEN ${schema.eventInstances.preblastTs} IS NOT NULL THEN
+                  (coalesce(excluded.meta, '{}'::jsonb) - 'preblast_post_channel_id') ||
+                  jsonb_strip_nulls(jsonb_build_object('preblast_post_channel_id', ${schema.eventInstances.meta} -> 'preblast_post_channel_id'))
+                  ELSE excluded.meta END`,
+                  }
+                : {}),
+            },
           })
           .returning();
 
@@ -1095,11 +1196,111 @@ export const eventInstanceRouter = {
           }
         }
 
-        return upserted;
+        const {
+          deactivatedBySeriesEnd: _cutoff,
+          seriesSlotDate: _slot,
+          ...saved
+        } = upserted;
+        return saved;
       });
 
       return result;
     }),
+
+  setClosure: editorProcedure
+    .input(
+      z.object({
+        id: dbIdSchema.describe("The workout to close or reopen"),
+        expectedOrgId: dbIdSchema.describe(
+          "The host organization when the workout was selected",
+        ),
+        regionId: dbIdSchema.describe(
+          "The region in which the action was requested",
+        ),
+        closed: z
+          .boolean()
+          .describe(
+            "Close the workout when true; clear its exception when false",
+          ),
+        reason: z
+          .string()
+          .max(3000)
+          .nullish()
+          .describe("Optional closing reason; ignored on reopen"),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/closure",
+      tags: ["event-instance"],
+      summary: "Close or reopen a workout without changing its schedule",
+      description:
+        "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
+    })
+    .output(z.object({ id: dbIdSchema.describe("The updated workout") }))
+    .handler(async ({ context: ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        const event = schema.eventInstances;
+        const org = schema.orgs;
+        // AO moves lock the host before upcoming workouts. Lock only the host
+        // in this join, then recheck ownership on the locked workout.
+        const [host] = await tx
+          .select({ id: org.id, orgType: org.orgType, parentId: org.parentId })
+          .from(org)
+          .innerJoin(event, eq(event.orgId, org.id))
+          .where(eq(event.id, input.id))
+          .for("share", { of: org });
+        if (!host)
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        const [current] = await tx
+          .select({
+            orgId: event.orgId,
+            active: event.isActive,
+          })
+          .from(event)
+          .where(eq(event.id, input.id))
+          .for("no key update");
+        if (!current)
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        const access = await checkHasRoleOnOrg({
+          orgId: current.orgId,
+          session: ctx.session,
+          db: tx,
+          roleName: "editor",
+        });
+        if (!access.success)
+          throw new ORPCError("UNAUTHORIZED", {
+            message: "You cannot edit this workout.",
+          });
+        const regionId =
+          host.orgType === "region"
+            ? current.orgId
+            : host.orgType === "ao"
+              ? host.parentId
+              : null;
+        if (
+          !current.active ||
+          current.orgId !== host.id ||
+          current.orgId !== input.expectedOrgId ||
+          regionId !== input.regionId
+        )
+          throw new ORPCError("CONFLICT", {
+            message: "Workout changed. Reload before saving.",
+          });
+
+        await tx
+          .update(event)
+          .set({
+            seriesException: input.closed ? "closed" : null,
+            meta: input.closed
+              ? sql`(case when jsonb_typeof(${event.meta}) = 'object' then ${event.meta} else '{}'::jsonb end)
+                  || jsonb_build_object('series_exception_reason', ${input.reason ?? null}::text)`
+              : undefined,
+          })
+          .where(eq(event.id, input.id));
+        return { id: input.id };
+      }),
+    ),
 
   saveBackblast: editorProcedure
     .input(
@@ -1115,7 +1316,7 @@ export const eventInstanceRouter = {
         locationId: dbIdSchema
           .nullish()
           .describe(
-            "The event's location. Omit to leave it unchanged; null clears it.",
+            "Omit to keep the location or send null to clear it. An existing event with `formMetaKeys` always keeps its location.",
           ),
         eventTypeId: dbIdSchema
           .optional()
@@ -1149,7 +1350,14 @@ export const eventInstanceRouter = {
         meta: z
           .record(z.string(), z.unknown())
           .describe(
-            "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+            "Replaces the event's `meta`, except that for an existing event with `formMetaKeys` only the listed keys change. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+          ),
+        formMetaKeys: z
+          .array(z.string())
+          .max(MAX_FILTER_IDS)
+          .optional()
+          .describe(
+            "For an existing event, keep its date and location and update only these metadata keys. Listed keys absent from meta are cleared. Ignored on creation.",
           ),
         qUserId: dbIdSchema.describe("The Q"),
         coQUserIds: z
@@ -1255,7 +1463,7 @@ export const eventInstanceRouter = {
       // Soft delete for event instances
       await ctx.db
         .update(schema.eventInstances)
-        .set({ isActive: false })
+        .set({ isActive: false, deactivatedBySeriesEnd: false })
         .where(eq(schema.eventInstances.id, input.id));
 
       return { eventInstanceId: input.id };

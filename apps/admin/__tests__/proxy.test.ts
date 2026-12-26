@@ -33,7 +33,7 @@ const {
   };
 });
 
-vi.mock("@f3nation/sso-next", async (importActual) => ({
+vi.mock("@f3nation/sso-next-old", async (importActual) => ({
   ...(await importActual<Record<string, unknown>>()),
   verifyAccessToken: verifyAccessTokenMock,
   AuthError,

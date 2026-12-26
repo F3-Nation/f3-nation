@@ -1,5 +1,53 @@
 # Changelog
 
+## [1.3.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.2.0...pkg-api@1.3.0) (2026-12-23)
+
+
+### Features
+
+* **api:** add me.breakdown, a man's own year in review ([#2282](https://github.com/F3-Nation/f3-nation/issues/2282)) ([c275e3e](https://github.com/F3-Nation/f3-nation/commit/c275e3e9d14363eaaf2ed5a798d968fddc8b571c))
+* **homepage,api:** restore an AO from a Table link that names only the AO ([#2143](https://github.com/F3-Nation/f3-nation/issues/2143)) ([538735c](https://github.com/F3-Nation/f3-nation/commit/538735c9b92034a0fca23e2aaf5c62446994f4da))
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+* **slackbot,api:** preserve concurrent event edits on backblast saves ([#2274](https://github.com/F3-Nation/f3-nation/issues/2274)) ([4169614](https://github.com/F3-Nation/f3-nation/commit/41696142598dc9f5d65f756bb2bd615079414292))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.6
+    * @acme/db bumped to 0.16.1
+    * @acme/validators bumped to 0.7.3
+
+## [1.2.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.1.0...pkg-api@1.2.0) (2026-12-21)
+
+
+### Features
+
+* **admin,homepage,api,db:** simplify annual review ([#2219](https://github.com/F3-Nation/f3-nation/issues/2219)) ([3942ac8](https://github.com/F3-Nation/f3-nation/commit/3942ac84b34324577549f8d811922dd415168643))
+* **homepage,api,db:** show annual review progress and maintenance activity ([#2228](https://github.com/F3-Nation/f3-nation/issues/2228)) ([8000fed](https://github.com/F3-Nation/f3-nation/commit/8000fedf39bec60fa8b3f09032dc5a22ad02e089))
+
+
+### Bug Fixes
+
+* **api:** reject future annual review dates ([#2205](https://github.com/F3-Nation/f3-nation/issues/2205)) ([10320fe](https://github.com/F3-Nation/f3-nation/commit/10320fe94f9280517aee1263a77b24b736430645))
+* **slackbot:** retire superseded preblasts and check live attendance ([#2211](https://github.com/F3-Nation/f3-nation/issues/2211)) ([8112dfd](https://github.com/F3-Nation/f3-nation/commit/8112dfd08625b88a47bad982b877c6e82f5e4be2))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.5
+    * @acme/db bumped to 0.16.0
+    * @acme/shared bumped to 0.11.0
+    * @acme/validators bumped to 0.7.2
+
 ## [1.1.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.0.0...pkg-api@1.1.0) (2026-12-17)
 
 

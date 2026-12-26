@@ -1,6 +1,6 @@
 {
   "name": "f3-api",
-  "version": "7.1.0",
+  "version": "7.3.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -38,7 +38,7 @@
     "@acme/prettier-config": "workspace:*",
     "@acme/tsconfig": "workspace:*",
     "@acme/vitest-config": "workspace:*",
-    "@f3nation/sso": "workspace:*",
+    "@f3nation/sso-old": "workspace:*",
     "@orpc/client": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",

@@ -118,7 +118,13 @@ class MapUpdate:
     data: MapUpdateData
 
 
-def trigger_map_revalidation(logger: Logger, action: str = None, map_update_data: MapUpdateData = None) -> bool:
+def trigger_map_revalidation(
+    logger: Logger,
+    action: str = None,
+    map_update_data: MapUpdateData = None,
+    *,
+    timeout: tuple[float, float] | None = None,
+) -> bool:
     if action and map_update_data:
         update_info = MapUpdate(
             version="1.0",
@@ -144,10 +150,16 @@ def trigger_map_revalidation(logger: Logger, action: str = None, map_update_data
                 "x-api-key": os.environ.get("MAP_REVALIDATION_KEY"),
             },
             data=json.dumps(dataclasses.asdict(update_info)) if update_info else None,
+            timeout=timeout,
         )
         response.raise_for_status()
     except requests.exceptions.RequestException as e:
-        print(f"Error triggering map revalidation: {e}")
+        logger.warning(
+            "slack.map.revalidation_failed event_id=%s reason=%s status=%s",
+            map_update_data.eventId if map_update_data else None,
+            type(e).__name__,
+            e.response.status_code if e.response is not None else None,
+        )
         return False
     return True
 
@@ -568,7 +580,7 @@ def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> Slack
         error_type = "team_id_mismatch" if isinstance(settings, Mapping) else "not_an_object"
     if error_type is None:
         try:
-            return SlackSettings(**settings)
+            return SlackSettings.from_stored(settings)
         except (TypeError, ValueError) as e:
             error_type = type(e).__name__
     event = "slack.settings.invalid"
@@ -751,7 +763,7 @@ def update_local_region_records() -> None:
                 continue
 
             try:
-                region_records.append(SlackSettings(**settings))
+                region_records.append(SlackSettings.from_stored(settings))
             except (TypeError, ValueError):
                 logging.getLogger(__name__).warning("Skipping Slack workspace with invalid settings")
 

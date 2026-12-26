@@ -19,6 +19,7 @@ import type { SortingSchema } from "@acme/validators";
 
 import { orpc, useQuery } from "~/orpc/react";
 import type { RouterOutputs } from "~/orpc/types";
+import { formatDateOrEmpty } from "~/utils/event-dates";
 import { DeleteType, ModalType, openModal } from "~/utils/store/modal";
 import { MobileFilterSheet } from "../_components/mobile-filter-sheet";
 import { RegionFilter } from "../_components/region-filter";
@@ -226,6 +227,13 @@ const columns: TableOptions<
     meta: { name: "Country" },
     header: Header,
     cell: (cell) => <Cell {...cell} />,
+  },
+  {
+    accessorKey: "lastAnnualReview",
+    accessorFn: (row) => formatDateOrEmpty(row.lastAnnualReview),
+    meta: { name: "Last Annual Review" },
+    header: Header,
+    cell: Cell,
   },
   {
     accessorKey: "created",

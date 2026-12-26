@@ -5,9 +5,10 @@
 
 ## Amendments
 
-| #   | Date       | Amended by             | What changed                                                                                                                                                                                                                                                                                                                                                                                                        |
-| --- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | 2026-09-26 | Correction to this ADR | The Hono server does not use `hono/compress`. The premise that Next standalone compresses responses was wrong: the deployed Next service served them uncompressed, and the Hono server matches that. Compression also broke the map, whose `/api/orpc` proxy passed the upstream `Content-Encoding` header through after its own `fetch()` had already decoded the body, so browsers failed to decode the response. |
+| #   | Date       | Amended by                                | What changed                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --- | ---------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2026-09-26 | Correction to this ADR                    | The Hono server does not use `hono/compress`. The premise that Next standalone compresses responses was wrong: the deployed Next service served them uncompressed, and the Hono server matches that. Compression also broke the map, whose `/api/orpc` proxy passed the upstream `Content-Encoding` header through after its own `fetch()` had already decoded the body, so browsers failed to decode the response. |
+| 2   | 2026-12-23 | [ADR 0009](0009-vanilla-oidc-provider.md) | NextAuth is replaced by one OIDC provider. Once the Map moves to it, Map users sign in through the provider and the API no longer accepts the next-auth cookie.                                                                                                                                                                                                                                                     |
 
 ## Context
 
@@ -66,7 +67,7 @@ model — an architecture that misleads readers into treating this as a web app.
 
 ### What actually couples the code to Next.js (verified)
 
-1. **Cookie sessions are load-bearing.** `getSession()` in
+1. **Cookie sessions are load-bearing.** (see [Amendment 2](#amendments)) `getSession()` in
    `packages/api/src/shared.ts` tries next-auth's no-arg `auth()` _first_.
    The session cookie domain is deliberately `.f3nation.com`
    (`packages/auth/src/config.ts`), and the map app's oRPC proxy forwards the
@@ -132,12 +133,12 @@ independently shippable phases (epic
 The API accepts several kinds of credentials today. Surface by surface, what
 the migration changes:
 
-| Who                                           | How they authenticate today                                                          | After the migration                                                                                                                         |
-| --------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Map users (map.f3nation.com)                  | next-auth session cookie, forwarded to the API by the map's proxy                    | Unchanged — the same cookie is accepted. Phase 0b (#646) re-implements the cookie decode without Next.js, proven identical before it ships. |
-| Bare API tokens (scripts, integrations)       | `Authorization: Bearer <key>` + `Client` header, checked against the database        | Unchanged — this code lives in `packages/api` and never touched Next.js.                                                                    |
-| me / admin (via `packages/sso` + `apps/auth`) | OAuth login against `apps/auth`, which issues an RS256 JWT the API verifies via JWKS | Unchanged — the JWT verification moves to Hono verbatim. `apps/auth` and `packages/sso` are not touched at all.                             |
-| API `/docs` (Scalar UI) + `openapi.json`      | Public, no authentication                                                            | Still public — the route moves to Hono with no auth added or removed.                                                                       |
+| Who                                           | How they authenticate today                                                          | After the migration                                                                                                                                                              |
+| --------------------------------------------- | ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Map users (map.f3nation.com)                  | next-auth session cookie, forwarded to the API by the map's proxy                    | ~~Unchanged — the same cookie is accepted.~~ (see [Amendment 2](#amendments)) Phase 0b (#646) re-implements the cookie decode without Next.js, proven identical before it ships. |
+| Bare API tokens (scripts, integrations)       | `Authorization: Bearer <key>` + `Client` header, checked against the database        | Unchanged — this code lives in `packages/api` and never touched Next.js.                                                                                                         |
+| me / admin (via `packages/sso` + `apps/auth`) | OAuth login against `apps/auth`, which issues an RS256 JWT the API verifies via JWKS | Unchanged — the JWT verification moves to Hono verbatim. `apps/auth` and `packages/sso` are not touched at all.                                                                  |
+| API `/docs` (Scalar UI) + `openapi.json`      | Public, no authentication                                                            | Still public — the route moves to Hono with no auth added or removed.                                                                                                            |
 
 Two further points:
 

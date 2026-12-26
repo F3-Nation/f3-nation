@@ -29,13 +29,18 @@ from features.backblast import build_backblast_form
 from features.calendar import event_instance, get_preblast_action_blocks
 from features.calendar.event_preblast import (
     _build_attendance_service,
+    _build_event_instance_service,
     _build_preblast_service,
+    _destination,
     _insert_preblast_image,
     _send_preblast_blocks,
     build_event_preblast_form,
     build_preblast_info,
     get_preblast_channel,
+    post_hc_ephemeral,
     post_hc_thread_reply,
+    reconcile_post,
+    retire_previous_post,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
 from features.calendar.other_region_preblast import (
@@ -43,6 +48,7 @@ from features.calendar.other_region_preblast import (
     open_other_region_preblast_form,
     user_label_in_workspace,
 )
+from infrastructure.api_client.event_instance_repository import get_api_event_instance_repository
 from infrastructure.api_client.exceptions import F3ApiError
 from scripts.calendar_images import mrkdwn_sections, special_events_text
 from utilities import constants, storage
@@ -629,12 +635,7 @@ def build_home_form(
     metadata = safe_convert(safe_get(body, "view", "metadata", "event_payload"), json.loads) or {}
     user_is_admin = safe_get(metadata, "user_is_admin")
     if user_is_admin is None:
-        admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-        aoq_users = get_aoq_users(region_record.org_id)
-        if constants.ALL_USERS_ARE_ADMINS:
-            user_is_admin = True
-        else:
-            user_is_admin = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
+        user_is_admin = _is_home_admin(user_id, region_record)
         metadata["user_is_admin"] = user_is_admin
 
     view_id = update_view_id or safe_get(body, actions.LOADING_ID) or safe_get(body, "view", "id")
@@ -1186,6 +1187,8 @@ def _update_preblast_post(
     hc_action: bool | None,
     user_label: str | None = None,
     repost: bool = True,
+    context: dict | None = None,
+    retry: bool = True,
 ) -> None:
     """Redraw a posted preblast after its attendance changed, and announce an HC or Un-HC in its thread.
 
@@ -1215,6 +1218,20 @@ def _update_preblast_post(
         preblast_info.event_record, get_preblast_channel(region_record, preblast_info)
     )
     thread_channel, thread_ts = posted_channel, preblast_ts
+
+    def warn_unannounced():
+        if hc_action is not None and repost:
+            post_hc_ephemeral(
+                {},
+                client,
+                logger,
+                {"preblast_channel_id": thread_channel},
+                slack_user_id,
+                "Your attendance was saved, but we couldn't announce it. Check the calendar.",
+            )
+
+    check_destination = True
+    conflict = False
     try:
         _send_preblast_blocks(
             client.chat_update,
@@ -1240,32 +1257,92 @@ def _update_preblast_post(
             text="Event Preblast",
             metadata={"event_type": "preblast", "event_payload": metadata},
         )
-        # The HC announcement belongs in the new post's thread, since the old one is gone.
         thread_channel, thread_ts = safe_get(response, "channel") or new_channel, safe_get(response, "ts")
         try:
-            # No existing_event: the repository reads the event again, so edits made since it was loaded survive.
-            _build_preblast_service().persist_posted_preblast(
+            saved = _build_preblast_service().persist_posted_preblast(
                 instance_id=event_instance_id,
                 preblast_ts=float(thread_ts),
                 channel_id=thread_channel,
+                expected=_destination(preblast_info.event_record),
             )
         except Exception as persist_error:
-            logger.error(
-                f"Error persisting the replacement preblast {thread_channel}/{thread_ts} of event instance "
-                f"{event_instance_id}: {type(persist_error).__name__}: {persist_error}",
-                exc_info=True,
-            )
-            try:
-                client.chat_postEphemeral(
-                    channel=thread_channel,
-                    user=slack_user_id,
-                    text=(
-                        "The preblast was posted again but couldn't be linked to the event, "
-                        "so a later update may post another copy."
-                    ),
+            conflict = isinstance(persist_error, F3ApiError) and persist_error.status_code == 409
+            check_destination = conflict
+            if not conflict:
+                log_error_event(
+                    logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
                 )
-            except Exception as notice_error:
-                logger.error(f"Error telling {slack_user_id} the replacement preblast wasn't saved: {notice_error}")
+                post_hc_ephemeral(
+                    {},
+                    client,
+                    logger,
+                    {"preblast_channel_id": thread_channel},
+                    slack_user_id,
+                    "This post couldn't be linked to the event. Use the calendar instead of its buttons.",
+                )
+        else:
+            check_destination = False
+            if not retire_previous_post(
+                client,
+                logger,
+                region_record,
+                saved,
+                posted_channel,
+                thread_channel,
+                thread_ts,
+            ):
+                post_hc_ephemeral(
+                    {},
+                    client,
+                    logger,
+                    {"preblast_channel_id": thread_channel},
+                    slack_user_id,
+                    "The previous preblast could not be updated. Use the new post.",
+                )
+    if check_destination:
+        try:
+            latest = _build_event_instance_service().get_by_id(event_instance_id)
+            if not latest or not latest.preblast_ts:
+                logger.warning("slack.preblast.destination_missing event_instance_id=%s", event_instance_id)
+                warn_unannounced()
+                return
+            if conflict or _destination(latest) != _destination(preblast_info.event_record):
+                if (
+                    not reconcile_post(
+                        client, logger, region_record, event_instance_id, thread_channel, thread_ts, latest
+                    )
+                    and repost
+                ):
+                    post_hc_ephemeral(
+                        {},
+                        client,
+                        logger,
+                        {"preblast_channel_id": thread_channel},
+                        slack_user_id,
+                        "The previous preblast could not be updated. Use the new post.",
+                    )
+                if not retry:
+                    logger.warning("slack.preblast.retry_limit event_instance_id=%s", event_instance_id)
+                    warn_unannounced()
+                    return
+                fresh = build_preblast_info(None, client, logger, context or {}, region_record, event_instance_id)
+                return _update_preblast_post(
+                    client,
+                    logger,
+                    region_record,
+                    fresh,
+                    event_instance_id,
+                    slack_user_id,
+                    hc_action,
+                    user_label=user_label,
+                    repost=repost,
+                    context=context,
+                    retry=False,
+                )
+        except Exception as error:
+            log_error_event(logger, "slack.preblast.destination_failed", error, event_instance_id=event_instance_id)
+            warn_unannounced()
+            return
     if hc_action is not None:
         post_hc_thread_reply(
             client,
@@ -1279,6 +1356,16 @@ def _update_preblast_post(
             event_instance_id=event_instance_id,
             user_label=user_label,
         )
+
+
+def _is_home_admin(user_id: int | None, region_record: SlackSettings) -> bool:
+    return constants.ALL_USERS_ARE_ADMINS or (
+        user_id is not None
+        and (
+            any(user.id == user_id for user, *_ in get_admin_users(region_record.org_id, region_record.team_id))
+            or any(user.id == user_id for user in get_aoq_users(region_record.org_id))
+        )
+    )
 
 
 def handle_home_event(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -1342,14 +1429,22 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
             close_button_text="Cancel",
         )
     elif action == "Reopen Event":
-        DbManager.update_record(EventInstance, event_instance_id, fields={EventInstance.series_exception: None})
+        if not _save_home_state(body, client, logger, region_record, user_id, event_instance_id, reopen=True):
+            return
         update_post = True
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
 
     if update_post:
         preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
         _update_preblast_post(
-            client, logger, region_record, preblast_info, event_instance_id, safe_get(body, "user", "id"), hc_action
+            client,
+            logger,
+            region_record,
+            preblast_info,
+            event_instance_id,
+            safe_get(body, "user", "id"),
+            hc_action,
+            context=context,
         )
 
 
@@ -1498,6 +1593,7 @@ def update_other_region_preblast_post(
             hc_action,
             user_label=user_label_in_workspace(user_id, target_settings.team_id) if hc_action is not None else None,
             repost=False,
+            context=context,
         )
     except Exception as e:
         logger.error(
@@ -1512,16 +1608,103 @@ def handle_event_instance_close(
     metadata = _parse_view_private_metadata(body)
     event_instance_id = safe_get(metadata, "event_instance_id")
     close_reason = event_instance.EVENT_CLOSE_FORM.get_selected_values(body).get(event_instance.EVENT_CLOSE_REASON)
-    event_instance_meta = safe_get(DbManager.get(EventInstance, event_instance_id), "meta") or {}
-    event_instance_meta["series_exception_reason"] = close_reason
+    user_id = get_user(safe_get(body, "user", "id"), region_record, client, logger).user_id
+    if not _save_home_state(
+        body, client, logger, region_record, user_id, event_instance_id, reopen=False, reason=close_reason
+    ):
+        return
     prior_view_id = safe_get(body, "view", "previous_view_id")
-
-    DbManager.update_record(
-        EventInstance,
-        event_instance_id,
-        fields={
-            EventInstance.series_exception: Series_Exception.closed,
-            EventInstance.meta: event_instance_meta,
-        },
-    )
     build_home_form(body, client, logger, context, region_record, update_view_id=prior_view_id)
+
+
+def _save_home_state(
+    body: dict,
+    client: WebClient,
+    logger: Logger,
+    region_record: SlackSettings,
+    user_id: int,
+    event_instance_id: int,
+    *,
+    reopen: bool,
+    reason: str | None = None,
+) -> bool:
+    if region_record.org_id is None:
+        send_error_response(body=body, client=client, error="This workspace is not connected to a region.")
+        return False
+    if not _is_home_admin(user_id, region_record):
+        send_error_response(body=body, client=client, error="Only a region admin or Site Q can change this workout.")
+        return False
+    try:
+        repo = get_api_event_instance_repository()
+        instance = repo.get_by_id(event_instance_id)
+        if (
+            instance is None
+            or instance.id != event_instance_id
+            or not instance.is_active
+            or get_event_region_id(event_instance_id) != region_record.org_id
+        ):
+            logger.warning(
+                "slack.calendar.state_change_refused event_instance_id=%s region_id=%s found=%s active=%s",
+                event_instance_id,
+                region_record.org_id,
+                instance is not None,
+                instance.is_active if instance is not None else None,
+            )
+            send_error_response(body=body, client=client, error="This workout is no longer available in your region.")
+            return False
+        try:
+            if reopen:
+                repo.reopen(instance, home_region_id=region_record.org_id)
+            else:
+                repo.close(instance, {"series_exception_reason": reason}, home_region_id=region_record.org_id)
+        except F3ApiError as error:
+            if 400 <= error.status_code < 500 and error.status_code != 408:
+                raise
+            # A lost response can follow a commit. Check current state instead of replaying a stale decision.
+            log_error_event(
+                logger,
+                "slack.calendar.state_change_unconfirmed",
+                error,
+                event_instance_id=event_instance_id,
+                status=error.status_code,
+            )
+            try:
+                saved = repo.get_by_id(event_instance_id)
+                if (
+                    saved is not None
+                    and saved.id == instance.id
+                    and saved.is_active
+                    and saved.org_id == instance.org_id
+                    and get_event_region_id(event_instance_id) == region_record.org_id
+                    and saved.series_exception == (None if reopen else "closed")
+                    and (
+                        reopen or (isinstance(saved.meta, dict) and saved.meta.get("series_exception_reason") == reason)
+                    )
+                ):
+                    return True
+            except (F3ApiError, ValueError) as read_error:
+                log_error_event(
+                    logger,
+                    "slack.calendar.state_check_failed",
+                    read_error,
+                    event_instance_id=event_instance_id,
+                    status=getattr(read_error, "status_code", None),
+                )
+            send_error_response(
+                body=body, client=client, error="Could not confirm the change. Reload Home to check the workout."
+            )
+            return False
+    except (F3ApiError, ValueError) as error:
+        status = error.status_code if isinstance(error, F3ApiError) else None
+        log_error_event(
+            logger, "slack.calendar.state_change_failed", error, event_instance_id=event_instance_id, status=status
+        )
+        if status == 409:
+            advice = "Reload Home and check the workout before you try again."
+        elif status is not None and (status in (0, 408) or status >= 500):
+            advice = "Please try again."
+        else:
+            advice = "Contact your region admin if this continues."
+        send_error_response(body=body, client=client, error=f"Could not save the workout. {advice}")
+        return False
+    return True

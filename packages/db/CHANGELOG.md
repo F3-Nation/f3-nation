@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.16.1](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.16.0...pkg-db@0.16.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+
+## [0.16.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.15.0...pkg-db@0.16.0) (2026-12-21)
+
+
+### Features
+
+* **admin,homepage,api,db:** simplify annual review ([#2219](https://github.com/F3-Nation/f3-nation/issues/2219)) ([3942ac8](https://github.com/F3-Nation/f3-nation/commit/3942ac84b34324577549f8d811922dd415168643))
+* **homepage,api,db:** show annual review progress and maintenance activity ([#2228](https://github.com/F3-Nation/f3-nation/issues/2228)) ([8000fed](https://github.com/F3-Nation/f3-nation/commit/8000fedf39bec60fa8b3f09032dc5a22ad02e089))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.0
+
 ## [0.15.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.14.0...pkg-db@0.15.0) (2026-12-17)
 
 

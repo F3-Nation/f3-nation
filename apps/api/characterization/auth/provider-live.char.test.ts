@@ -11,7 +11,7 @@ import {
   isAccessTokenPayload,
   verifyAccessToken,
   verifyJwtWithJwks,
-} from "@f3nation/sso";
+} from "@f3nation/sso-old";
 
 import type { AuthLiveTarget } from "../targets/auth-live";
 import { authFetch, authTarget } from "../targets/auth-live";
@@ -33,14 +33,14 @@ import {
  *   - discovery (`<issuer>/.well-known/openid-configuration`): issuer echo,
  *     the endpoints relying parties use, RS256 and S256 PKCE advertised;
  *   - the JWKS shape at discovery's jwks_uri (public RSA keys with a kid);
- *   - that packages/sso and packages/api find those keys where they look
- *     for them: neither reads discovery. packages/sso fetches
+ *   - that packages/sso-old and packages/api find those keys where they look
+ *     for them: neither reads discovery. packages/sso-old fetches
  *     `<origin>/.well-known/jwks.json`, packages/api
  *     `<issuer>/.well-known/jwks.json`;
  *   - the token endpoint's error envelope for a missing and an unknown client;
- *   - packages/sso rejecting a token forged under a live kid and issuer;
+ *   - packages/sso-old rejecting a token forged under a live kid and issuer;
  *   - with a client_credentials client configured: a real token, verified by
- *     packages/sso's verifier at the JWKS path it uses in production
+ *     packages/sso-old's verifier at the JWKS path it uses in production
  *     (`<issuer>/.well-known/jwks.json`, not discovery's jwks_uri) and checked
  *     against the frozen claim contract (access-token-contract.ts);
  *   - with a user token supplied: the same, plus the call apps/admin and
@@ -69,13 +69,13 @@ import {
  *   - Known gap, not a test bug: the apps pass AUTH_PROVIDER_URL (the bare
  *     origin, which AuthClient also builds /api/oauth/* from) as the expected
  *     `iss`. Better Auth's issuer is `<origin>/api/auth2`, so against it the
- *     apps' call fails with issuer_mismatch until the apps or packages/sso
+ *     apps' call fails with issuer_mismatch until the apps or packages/sso-old
  *     take an explicit issuer. Like the JWKS location, this has to be fixed
  *     before the cutover, not here.
- *   - @f3nation/sso-next's re-export of verifyAccessToken, which apps/admin
+ *   - @f3nation/sso-next-old's re-export of verifyAccessToken, which apps/admin
  *     and apps/me import: it pulls in next/server, which apps/api doesn't
- *     have. The calls here use @f3nation/sso directly, so a future wrapper in
- *     sso-next would not be caught.
+ *     have. The calls here use @f3nation/sso-old directly, so a future wrapper in
+ *     the Next.js adapter would not be caught.
  */
 
 interface Discovery {
@@ -95,7 +95,7 @@ const SETUP_TIMEOUT_MS = 20_000;
 /** RFC 7517 private-key members; a published JWKS must carry none of them. */
 const PRIVATE_JWK_MEMBERS = ["d", "p", "q", "dp", "dq", "qi", "oth", "k"];
 
-/** packages/sso's DEFAULT_JWKS_PATH, resolved the way it resolves it. */
+/** packages/sso-old's DEFAULT_JWKS_PATH, resolved the way it resolves it. */
 function ssoJwksUrl(issuer: string): string {
   return new URL("/.well-known/jwks.json", issuer).toString();
 }
@@ -120,7 +120,7 @@ function useProvider(live: AuthLiveTarget) {
 }
 
 /**
- * The checks verifyAccessToken composes, with no jwksPath: packages/sso then
+ * The checks verifyAccessToken composes, with no jwksPath: packages/sso-old then
  * fetches `<issuer>/.well-known/jwks.json`, the production path, so this fails
  * wherever relying parties would.
  */
@@ -131,7 +131,7 @@ async function verifyLikeRelyingParties(token: string, issuer: string) {
   });
   if (!result.ok) {
     throw new Error(
-      `packages/sso rejected the token: ${result.code}: ${result.message}`,
+      `packages/sso-old rejected the token: ${result.code}: ${result.message}`,
     );
   }
   return result.payload;
@@ -220,16 +220,16 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
       }
     });
 
-    // packages/sso (and so apps/admin and apps/me) and packages/api never
+    // packages/sso-old (and so apps/admin and apps/me) and packages/api never
     // read discovery: they build a JWKS URL themselves, each its own way.
     // A server whose discovery points elsewhere still breaks them unless that
-    // URL serves the same keys. As of this writing the packages/sso case fails
+    // URL serves the same keys. As of this writing the packages/sso-old case fails
     // against the Better Auth instance (issuer <origin>/api/auth2): its keys
     // are at /api/auth2/jwks, and <origin>/.well-known/jwks.json serves the
     // hand-rolled server's key.
     it.each([
       // new URL("/.well-known/jwks.json", issuer): drops the issuer's path.
-      ["packages/sso", () => ssoJwksUrl(live.issuer)],
+      ["packages/sso-old", () => ssoJwksUrl(live.issuer)],
       // `${NEXT_PUBLIC_AUTH_URL}/.well-known/jwks.json`, where that same value
       // is the expected `iss`, so it has to be the issuer: keeps the path.
       ["packages/api", () => `${live.issuer}/.well-known/jwks.json`],
@@ -293,7 +293,7 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
 
   // Uses discovery's JWKS on purpose: this checks signature rejection, and the
   // JWKS location tests above already cover the relying parties' paths.
-  it("is rejected by packages/sso when forged under a live kid", async () => {
+  it("is rejected by packages/sso-old when forged under a live kid", async () => {
     const { privateKey } = await generateKeyPair(ACCESS_TOKEN_ALG);
     const kid = provider.jwks.keys[0]?.kid;
     const forged = await new SignJWT({
@@ -361,7 +361,7 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
       expectSignedWithPublishedKey(token, provider.jwks);
     });
 
-    it("verifies with packages/sso's verifier", async () => {
+    it("verifies with packages/sso-old's verifier", async () => {
       const payload = await verifyLikeRelyingParties(token, live.issuer);
       expect(isAccessTokenPayload(payload)).toBe(true);
     });
@@ -381,12 +381,12 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
       expectSignedWithPublishedKey(user.token, provider.jwks);
     });
 
-    it("verifies with packages/sso's verifier", async () => {
+    it("verifies with packages/sso-old's verifier", async () => {
       const payload = await verifyLikeRelyingParties(user.token, live.issuer);
       expect(isAccessTokenPayload(payload)).toBe(true);
     });
 
-    it("verifies the way apps/admin and apps/me call packages/sso", async () => {
+    it("verifies the way apps/admin and apps/me call packages/sso-old", async () => {
       const result = await verifyAccessToken(
         user.token,
         live.authProviderUrl,

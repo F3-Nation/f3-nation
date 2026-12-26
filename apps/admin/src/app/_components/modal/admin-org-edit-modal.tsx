@@ -45,6 +45,8 @@ import gte from "lodash/gte";
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
 import { orgEditorConfig, orgEditorSchema } from "./org-editor-config";
 import { PasswordVaultField } from "./password-vault-field";
+import { AnnualReviewField } from "./annual-review-field";
+import { todayLocalIsoDate } from "~/utils/event-dates";
 import type { EditableOrgType } from "./org-editor-config";
 import {
   invalidateQueries,
@@ -231,6 +233,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   );
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [reviewConfirmed, setReviewConfirmed] = useState(false);
   const [saveCompleted, setSaveCompleted] = useState(false);
   const submittingRef = useRef(false);
   const createdOrgId = useRef<number | "unknown" | null>(null);
@@ -262,7 +265,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
       twitter: org?.twitter ?? null,
       facebook: org?.facebook ?? null,
       instagram: org?.instagram ?? null,
-      lastAnnualReview: org?.lastAnnualReview ?? null,
       meta:
         org?.meta ?? (isRegionEditor ? {} : config.defaultMetaNull ? null : {}),
       ...(config.logoPosition ? { badImage: false } : {}),
@@ -296,7 +298,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
         twitter: org?.twitter ?? null,
         facebook: org?.facebook ?? null,
         instagram: org?.instagram ?? null,
-        lastAnnualReview: org?.lastAnnualReview ?? null,
         meta: org?.meta ?? (isRegionEditor ? {} : null),
       },
       { keepDirtyValues: true, keepIsSubmitted: true },
@@ -477,8 +478,14 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   let saved = false;
                   let step: "upload" | "update" = "update";
                   try {
+                    // The stored review date is never sent back, so saving
+                    // other fields can't undo a review recorded since.
+                    const { lastAnnualReview: _, ...fields } = data;
                     const payload = {
-                      ...data,
+                      ...fields,
+                      ...(reviewConfirmed && {
+                        lastAnnualReview: todayLocalIsoDate(),
+                      }),
                       // Empty metadata is sent as null without saved Region metadata,
                       // including on create.
                       ...(isRegionEditor &&
@@ -826,26 +833,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   )}
                 />
               </div>
-              <div className={fieldClass}>
-                <FormField
-                  control={form.control}
-                  name="lastAnnualReview"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Last Annual Review</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder="Last Annual Review"
-                          type="date"
-                          {...field}
-                          value={field.value ?? ""}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              </div>
               {config.locationDescription && (
                 <div className={fieldClass}>
                   <FormField
@@ -944,6 +931,15 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   )}
                 />
               </div>
+              {isEditing && (
+                <div className="mb-4 w-full px-2">
+                  <AnnualReviewField
+                    checked={reviewConfirmed}
+                    onCheckedChange={setReviewConfirmed}
+                    lastAnnualReview={org.lastAnnualReview}
+                  />
+                </div>
+              )}
               <div
                 className={
                   config.devFakeData
@@ -1026,7 +1022,6 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                           "instagram",
                           `https://instagram.com/fake${orgType}`,
                         );
-                        form.setValue("lastAnnualReview", "2024-01-01");
                         form.setValue("isActive", true);
                         form.setValue(
                           "description",

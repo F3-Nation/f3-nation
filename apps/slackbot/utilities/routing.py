@@ -129,6 +129,8 @@ ACTION_MAPPER = {
     actions.CONFIG_GENERAL: (config.build_config_general_form, False, False),
     actions.CONFIG_WELCOME_MESSAGE: (welcome.build_welcome_config_form, False, False),
     actions.CONFIG_CALENDAR: (calendar_config.build_calendar_config_form, False, False),
+    actions.SERIES_SET_END_DATE: (series.update_series_dates, False, False),
+    actions.CALENDAR_ADD_SERIES_END_DATE: (series.update_series_dates, False, False),
     actions.CALENDAR_ADD_SERIES_AO: (series.build_series_add_form, False, False),
     actions.SERIES_EDIT_DELETE: (series.handle_series_edit_delete, False, False),
     location.LOCATION_EDIT_DELETE: (location.handle_location_edit_delete, False, False),

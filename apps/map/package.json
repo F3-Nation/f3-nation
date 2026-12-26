@@ -1,6 +1,6 @@
 {
   "name": "f3-map",
-  "version": "7.13.1",
+  "version": "7.14.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -51,7 +51,6 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-hook-form": "catalog:",
-    "react-qr-code": "catalog:",
     "react-responsive": "catalog:",
     "server-only": "catalog:",
     "supercluster": "catalog:",
