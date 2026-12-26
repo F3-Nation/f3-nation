@@ -6,6 +6,7 @@ import sys
 from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 import requests
@@ -1694,3 +1695,32 @@ def test_map_refresh_warning_identifies_failed_event_without_request_details(mon
     reason = "HTTPError" if status else "ConnectionError"
     assert caplog.messages == [f"slack.map.revalidation_failed event_id=42 reason={reason} status={status}"]
     assert SENSITIVE_TEXT not in caplog.text
+
+
+def test_inactive_user_names_asks_only_for_the_given_users_who_are_not_active(monkeypatch):
+    find_records = MagicMock(
+        return_value=[SimpleNamespace(id=2, f3_name="Stored Two"), SimpleNamespace(id=1, f3_name="Stored One")]
+    )
+    monkeypatch.setattr(helper_functions.DbManager, "find_records", find_records)
+    users = [
+        SimpleNamespace(user_id=1, user_name="Synthetic One"),
+        SimpleNamespace(user_id=2, user_name=None),
+        SimpleNamespace(user_id=None, user_name="Unlinked"),
+    ]
+
+    assert helper_functions.inactive_user_names(users) == ["Stored Two", "Synthetic One"]
+
+    model, filters = find_records.call_args.args
+    assert model is helper_functions.User
+    assert [str(f.compile(compile_kwargs={"literal_binds": True})) for f in filters] == [
+        "users.id IN (1, 2)",
+        "users.status != 'active'",
+    ]
+
+
+def test_inactive_user_names_skips_the_lookup_without_linked_users(monkeypatch):
+    find_records = MagicMock()
+    monkeypatch.setattr(helper_functions.DbManager, "find_records", find_records)
+
+    assert helper_functions.inactive_user_names([SimpleNamespace(user_id=None, user_name="Unlinked")]) == []
+    find_records.assert_not_called()
