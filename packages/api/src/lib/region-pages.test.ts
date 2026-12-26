@@ -346,6 +346,15 @@ describe("dedupeWorkouts by cadence", () => {
     ]);
     expect(result.map((w) => [w.id, w.cadence])).toEqual([["3", null]]);
   });
+
+  it("lists the higher id when combined copies collapse into a weekly workout", () => {
+    const result = dedupeWorkouts([
+      row({ id: 3 }),
+      row({ ...everyOtherWeek, id: 4, startDate: "2026-01-02" }),
+      row({ ...everyOtherWeek, id: 5, startDate: "2026-01-09" }),
+    ]);
+    expect(result.map((w) => [w.id, w.cadence])).toEqual([["5", null]]);
+  });
 });
 
 describe("summarizeRegionArea", () => {
