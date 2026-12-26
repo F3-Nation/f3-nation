@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 from features import achievements
 from infrastructure.api_client.exceptions import F3ApiError
 from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
+from utilities.builders import send_error_response
 from utilities.slack import actions
 
 REGION_ID = 17
@@ -638,6 +639,19 @@ def test_an_inactive_pax_is_named_and_nobody_is_awarded(award_bot):
         "Nobody was awarded: these PAX have inactive F3 accounts: Synthetic Two. "
         "Remove them, or have them reactivate their account, then try again."
     )
+
+
+def test_a_long_list_of_inactive_pax_still_fits_a_slack_section(award_bot):
+    award_bot.inactive_names.return_value = [f"<{n:03}>" + "x" * 35 for n in range(200)]
+    award_bot.send_error.side_effect = send_error_response
+
+    ((channel, text),) = award_bot.submit()
+
+    (block,) = award_bot.client.chat_postMessage.call_args.kwargs["blocks"]
+    assert channel == "UADMIN"
+    assert len(block["text"]["text"]) <= 3000
+    assert "&lt;000&gt;" in text and " more. Remove them" in text
+    award_bot.award.assert_not_called()
 
 
 @pytest.mark.parametrize(

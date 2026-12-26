@@ -1724,3 +1724,16 @@ def test_inactive_user_names_skips_the_lookup_without_linked_users(monkeypatch):
 
     assert helper_functions.inactive_user_names([SimpleNamespace(user_id=None, user_name="Unlinked")]) == []
     find_records.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "names,limit,expected",
+    [
+        ([], 20, ""),
+        (["One", "Two", "Six"], 13, "One, Two, Six"),
+        (["One", "Two", "Six"], 12, "One, Two and 1 more"),
+        (["<A>", "Two"], 9, "&lt;A&gt; and 1 more"),
+    ],
+)
+def test_listed_names_names_as_many_as_fit_and_counts_the_rest(names, limit, expected):
+    assert helper_functions.listed_names(names, limit) == expected

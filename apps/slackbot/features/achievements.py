@@ -60,6 +60,7 @@ from utilities.helper_functions import (
     escape_mrkdwn,
     get_user,
     inactive_user_names,
+    listed_names,
     log_error_event,
     safe_convert,
     safe_get,
@@ -1249,7 +1250,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         send_error_response(
             body,
             client,
-            f"Nobody was awarded: these PAX have inactive F3 accounts: {', '.join(inactive_names)}. "
+            f"Nobody was awarded: these PAX have inactive F3 accounts: {listed_names(inactive_names)}. "
             "Remove them, or have them reactivate their account, then try again.",
         )
         return

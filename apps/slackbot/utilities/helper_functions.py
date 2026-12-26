@@ -1078,6 +1078,22 @@ def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
     return escape_mrkdwn(name[:limit]) + "…"
 
 
+# Leaves room in a Slack section for the sentence around the names.
+LISTED_NAMES_LIMIT = 2000
+
+
+def listed_names(names: List[str], limit: int = LISTED_NAMES_LIMIT) -> str:
+    """The names escaped for mrkdwn and joined with commas: as many as fit in `limit` characters, then how many
+    were left out."""
+    shown = ""
+    for index, name in enumerate(names):
+        longer = f"{shown}, {listed_name(name)}" if shown else listed_name(name)
+        if len(longer) > limit:
+            return f"{shown} and {len(names) - index} more"
+        shown = longer
+    return shown
+
+
 def upload_files_to_storage(
     files: List[Dict[str, str]],
     client: WebClient,
