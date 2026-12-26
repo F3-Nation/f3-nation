@@ -67,7 +67,7 @@ without an import.
   ended), at an active location, owned by an active AO directly under the
   region, with at least one event type and a day of week.
 - **AC-7a** — GIVEN a workout that doesn't run every week THEN its card says how
-  often it does beside the day: `Every 2 weeks`, `Monthly · 3rd Wednesday`,
+  often it does under the day: `Every 2 weeks`, `Monthly · 3rd Wednesday`,
   `Monthly · last Friday`, `Every 2 months · 1st Monday`. A fifth weekday reads
   `5th Wednesday`, without "Monthly", because most months have none; one that
   skips some of them reads `5th Wednesday · every 2 months that have one`. A
