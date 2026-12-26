@@ -142,7 +142,6 @@ def build_paxminer_mapping_form(
             }
         )
         update_view_id = safe_get(body, "view", "id")
-        submit_button_text = "None" if missing else "Submit"
     else:
         form = copy.deepcopy(PAXMINER_MAPPING_FORM)
         form.blocks = form.blocks[:2]  # only keep the channel select block
@@ -156,7 +155,6 @@ def build_paxminer_mapping_form(
             view_id=update_view_id,
             title_text="Paxminer Data Mapping",
             callback_id=PAXMINER_MAPPING_ID,
-            submit_button_text=submit_button_text,
         )
     else:
         form.post_modal(

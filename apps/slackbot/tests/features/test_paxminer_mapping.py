@@ -224,7 +224,19 @@ def test_a_region_with_nothing_to_pick_can_still_be_changed(monkeypatch, event_t
     assert paxminer_mapping.PAXMINER_AO not in block_ids
     assert paxminer_mapping.PAXMINER_EVENT_TYPE not in block_ids
     assert missing in view["blocks"][-1]["text"]["text"]
-    assert "submit" not in view
+    # Slack requires a submit button on a modal that has input blocks.
+    assert view["submit"]["text"] == "Submit"
+
+
+def test_a_submission_without_the_ao_and_event_type_pickers_calls_nothing(bot):
+    body = _submission()
+    del body["view"]["state"]["values"][paxminer_mapping.PAXMINER_AO]
+    del body["view"]["state"]["values"][paxminer_mapping.PAXMINER_EVENT_TYPE]
+
+    bot.submit(body)
+
+    bot.api.post.assert_not_called()
+    bot.client.chat_postMessage.assert_not_called()
 
 
 def test_the_form_offers_only_active_event_types(monkeypatch):
