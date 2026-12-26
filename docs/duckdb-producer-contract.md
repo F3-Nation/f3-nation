@@ -371,9 +371,6 @@ and `event_tag_ids` (both `INTEGER[]`). Consumers must:
   different schema fingerprints, because a rollback can select a v1 release;
 - if they read the id columns, handle a v1 release that doesn't have them.
 
-Every Analytics consumer must confirm this before the first `event_info.v2`
-release is published to it.
-
 The eleven Pax Vault datasets and four analytics datasets are read sequentially,
 with independent per-dataset read boundaries; they are not one PostgreSQL or
 BigQuery snapshot. Record each dataset's actual source read timestamp and the
