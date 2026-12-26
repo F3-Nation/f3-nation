@@ -279,8 +279,17 @@ shared "anonymous" bucket) — a per-instance limit, not a global cap.
   - **Warn**: one middleware warning can occur on map API calls if bearer
     token API-key lookup fails (`api.auth.api_key_not_found` in `packages/api`
     shared auth middleware).
-- Browser exceptions captured in PostHog:
+- Browser exceptions captured in PostHog as `$exception` events, told apart by
+  their `event` property:
   - `map.google_maps.auth_failure` — Google Maps rejected the API key on a
     visitor's page (AC-19); captured once per page load. Google's own scripts
     keep throwing after the map is removed, and PostHog's exception autocapture
     records those as separate, untagged `$exception` events.
+  - `map.places_lookup.failed` — a Places lookup for the search box couldn't
+    reach Google, got an error back or got an answer that isn't valid JSON, or
+    the browser has no `AbortSignal.timeout`. The report never quotes Google's
+    answer, which can hold an address. `map.places_lookup.timed_out` is the
+    same for a lookup unanswered after 10 seconds (AC-27). Each page sends at
+    most one per cause per minute, and none while it is hidden or offline.
+    `places_lookup_suppressed` on each report counts the failures of its cause
+    since the last one that the limit dropped or that PostHog didn't capture.
