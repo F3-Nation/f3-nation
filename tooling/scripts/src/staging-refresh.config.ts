@@ -41,7 +41,7 @@ export const STAGING_API_KEYS_TO_KEEP = [
  * loading the copy's (revoked) rows instead broke admin login on 2026-09-24.
  *
  * Both generations of client registration: the legacy oauth_clients /
- * oauth_client, and the OpenID Connect provider's provider_* (ADR 0009). The
+ * oauth_client, and the OpenID Connect provider's tables in identity (ADR 0009). The
  * provider set is a unit: a client_resource row FKs to both a client
  * (client_id) and a resource (identifier), so the three are kept together. The token,
  * consent and assertion tables that point at clients are loaded from the
