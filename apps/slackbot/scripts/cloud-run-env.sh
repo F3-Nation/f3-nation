@@ -26,6 +26,12 @@ declare -A PROJECT_MAP=(
   [staging]="f3-slackbot-staging"
 )
 
+# Environment → expected F3 API base URL mapping
+declare -A API_BASE_URL_MAP=(
+  [prod]="https://api.f3nation.com"
+  [staging]="https://staging.api.f3nation.com"
+)
+
 SERVICE_NAME="f3-slackbot"
 SCRIPTS_JOB_NAME="f3-slackbot-scripts"
 REGION="us-central1"
@@ -192,6 +198,23 @@ validate_token_encryption_key() {
   done
 }
 validate_token_encryption_key || exit 1
+
+# Refuse an F3_API_BASE_URL that does not match --env before any cloud call,
+# so a Staging bot can't be pointed at the Production API (or vice versa).
+validate_api_base_url() {
+  local value="${F3_API_BASE_URL:-}"
+  [[ -z "$value" ]] && return 0
+  local expected="${API_BASE_URL_MAP[$ENV_NAME]}"
+  local normalized="${value,,}"
+  while [[ "$normalized" == */ ]]; do
+    normalized="${normalized%/}"
+  done
+  if [[ "$normalized" != "$expected" ]]; then
+    echo "Error: F3_API_BASE_URL for --env $ENV_NAME must be $expected; got '$value'."
+    return 1
+  fi
+}
+validate_api_base_url || exit 1
 
 # An empty key keeps the existing secret, so one must already exist: without it
 # the IAM grant and the Cloud Run secret reference below would both fail.

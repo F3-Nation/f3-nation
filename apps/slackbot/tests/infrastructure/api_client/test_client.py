@@ -28,6 +28,51 @@ class F3ApiClientTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "F3_API_KEY"):
                 F3ApiClient()
 
+    def test_requires_base_url_outside_local_and_test_environments(self):
+        for deployment_env in ("staging", "production", "prod", ""):
+            for base_url in (None, "", "   "):
+                env = {"F3_API_KEY": "test-key", "SLACKBOT_ENV": deployment_env}
+                if base_url is not None:
+                    env["F3_API_BASE_URL"] = base_url
+                with patch.dict(os.environ, env, clear=True):
+                    with self.assertRaisesRegex(ValueError, "F3_API_BASE_URL"):
+                        F3ApiClient()
+
+    def test_allows_default_base_url_in_local_and_test_environments(self):
+        for deployment_env in ("local", "test"):
+            with patch("infrastructure.api_client.client.requests.Session"):
+                with patch.dict(
+                    os.environ,
+                    {"F3_API_KEY": "test-key", "SLACKBOT_ENV": deployment_env},
+                    clear=True,
+                ):
+                    client = F3ApiClient()
+            self.assertEqual(client._base_url, "https://api.f3nation.com")
+
+    def test_uses_configured_base_url_in_deployed_environment(self):
+        with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
+            mock_session = MagicMock()
+            mock_session_cls.return_value = mock_session
+            mock_session.get.return_value = self._make_response(json_payload={"ok": True})
+
+            with patch.dict(
+                os.environ,
+                {
+                    "F3_API_KEY": "test-key",
+                    "SLACKBOT_ENV": "staging",
+                    "F3_API_BASE_URL": " https://staging.api.f3nation.com/ ",
+                },
+                clear=True,
+            ):
+                client = F3ApiClient()
+                client.get("/v1/event-tag")
+
+        mock_session.get.assert_called_once_with(
+            "https://staging.api.f3nation.com/v1/event-tag",
+            timeout=8.0,
+            params=None,
+        )
+
     def test_get_uses_base_url_params_and_timeout(self):
         with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
             mock_session = MagicMock()
