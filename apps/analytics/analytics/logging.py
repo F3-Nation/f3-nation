@@ -91,13 +91,16 @@ class JsonLogger:
     def _write(self, level: str, event: str, context: dict[str, Any], error: BaseException | None = None) -> None:
         if not _EVENT.fullmatch(event):
             raise ValueError(f"invalid log event: {event}")
-        record: dict[str, Any] = {"level": level, "event": event, "context": _safe(context)}
+        # Cloud Logging filters on "severity"; it does not read "level".
+        record: dict[str, Any] = {"severity": level, "level": level, "event": event, "context": _safe(context)}
+        detail = "logged_error"
         if error is not None:
             error_record: dict[str, Any] = {
                 "type": type(error).__name__,
                 "module": type(error).__module__,
                 "detail": _safe_error_detail(error),
             }
+            detail = error_record["detail"]
             frames = traceback.extract_tb(error.__traceback__) if error.__traceback__ else ()
             if frames:
                 frame = frames[-1]
@@ -110,9 +113,33 @@ class JsonLogger:
         stream = self._stream or (sys.stderr if level == "ERROR" else sys.stdout)
         stream.write(json.dumps(record, separators=(",", ":"), default=str) + "\n")
         stream.flush()
+        if level == "ERROR":
+            try:
+                from .error_tracking import report_logged_error
+
+                product = context.get("product")
+                report_logged_error(
+                    event=event,
+                    error=error,
+                    detail=detail,
+                    product=product if isinstance(product, str) else None,
+                )
+            except Exception as error:
+                # Warning stays below ERROR, so this cannot re-enter report_logged_error.
+                try:
+                    self.warning(
+                        "analytics.error_tracking.report_failed",
+                        error_type=type(error).__name__,
+                    )
+                except Exception:
+                    return
+                return
 
     def info(self, event: str, **context: Any) -> None:
         self._write("INFO", event, context)
+
+    def warning(self, event: str, **context: Any) -> None:
+        self._write("WARNING", event, context)
 
     def error(self, event: str, error: BaseException | None = None, **context: Any) -> None:
         self._write("ERROR", event, context, error)

@@ -59,6 +59,22 @@ path and data until consumer owners sign off; after cutover, do not continue
 dual-publishing pointers. A synthetic DuckDB/fake-GCS integration test is not
 live SQL, IAM, or GCS evidence.
 
+## Error reporting
+
+ETL `ERROR` logs can be forwarded to PostHog. Reporting stays off unless
+`POSTHOG_KEY` is set and `ANALYTICS_ENVIRONMENT` is `production` or `nonprod`.
+A blank or unset key turns reporting off. `local` and `test` never report.
+`POSTHOG_HOST` is optional; blank or unset uses `https://us.i.posthog.com`.
+
+Set the key, and a host only when it should differ from that default, as Cloud
+Run environment variables on the analytics job. The nonprod and production job
+flags in `.github/workflows/deploy-analytics.yml` update the listed environment
+variables in place (`--update-env-vars`) and replace the job's secret bindings
+(`--set-secrets`) with only the Postgres user and password. A secret binding
+added beside those is removed on the next deploy. An environment variable that
+is not in the update list is left as it was, which is why the PostHog key is an
+environment variable.
+
 ## Local testing (safe and offline by default)
 
 The normal local path does not need cloud credentials, a database, Cloud SQL,
