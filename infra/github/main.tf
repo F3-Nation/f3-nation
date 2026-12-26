@@ -1,6 +1,7 @@
 # This repository's GitHub Actions environments, managed through
-# modules/github-environments. Secrets are added by hand (infra/README.md)
-# and never reach state.
+# modules/github-environments. Secrets are added by hand and never reach
+# state (MANUAL_SETTINGS.md). The repository's own settings are in
+# repository.tf.
 
 locals {
   repository = "f3-nation"
@@ -14,9 +15,17 @@ locals {
   }
 
   # Reviewer teams by slug => GitHub team ID. Each team needs read access to
-  # the repository to approve a deploy; its members are managed in GitHub.
+  # the repository to approve a deploy, which repository.tf grants; its
+  # members are managed in GitHub.
   teams = {
-    "deployment-reviewers-api" = 21308851
+    "deployment-reviewers-admin"        = 21311996
+    "deployment-reviewers-analytics"    = 21311997
+    "deployment-reviewers-api"          = 21308851
+    "deployment-reviewers-auth"         = 21312004
+    "deployment-reviewers-map"          = 21312007
+    "deployment-reviewers-me"           = 21312010
+    "deployment-reviewers-region-pages" = 21312013
+    "deployment-reviewers-slackbot"     = 21312017
   }
 
   environments = {
@@ -61,6 +70,165 @@ locals {
         TOFU_APPLY_SA = "tofu-api-production@f3-github.iam.gserviceaccount.com"
       }
     }
+    "admin-staging" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["admin@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-admin-portal-staging.iam.gserviceaccount.com"
+      }
+    }
+    "admin-production" = {
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-admin"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["admin@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-admin-portal.iam.gserviceaccount.com"
+      }
+    }
+    "analytics-nonprod" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["analytics@*"]
+      variables = {
+        WIF_SA = "ANALYTICS-NONPROD-DEPLOY@f3data.iam.gserviceaccount.com"
+      }
+    }
+    "analytics-production" = {
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-analytics"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["analytics@*"]
+      variables = {
+        WIF_SA = "ANALYTICS-PROD-DEPLOY@f3data.iam.gserviceaccount.com"
+      }
+    }
+    "auth-staging" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["auth@*", "auth3@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-authentication-staging.iam.gserviceaccount.com"
+      }
+    }
+    "auth-production" = {
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-auth"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["auth@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-authentication.iam.gserviceaccount.com"
+      }
+    }
+    "map-staging" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["map@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-map-app-staging.iam.gserviceaccount.com"
+      }
+    }
+    "map-production" = {
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-map"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["map@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-map-app.iam.gserviceaccount.com"
+      }
+    }
+    "region-pages-staging" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["region-pages@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-region-pages-app-staging.iam.gserviceaccount.com"
+      }
+    }
+    "region-pages-production" = {
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-region-pages"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["region-pages@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-region-pages-app.iam.gserviceaccount.com"
+      }
+    }
+    "slackbot-staging" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["slackbot@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-slackbot-staging.iam.gserviceaccount.com"
+      }
+    }
+    "slackbot-production" = {
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-slackbot"]
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = ["slackbot@*"]
+      variables = {
+        WIF_SA = "github-actions-deploy@f3-slackbot.iam.gserviceaccount.com"
+      }
+    }
+    # Copilot's cloud agent runs its jobs here, on the branches it creates.
+    "copilot" = {
+      reviewers         = []
+      can_admins_bypass = true
+      any_ref           = true
+      branches          = []
+      tags              = []
+      variables         = {}
+    }
+    # Homepage's deploy job publishes to GitHub Pages through this one.
+    "github-pages" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = ["homepage@*"]
+      # Holds an API key.
+      unmanaged_variables = ["NEXT_PUBLIC_ORG_MAP_API_KEY"]
+      variables           = {}
+    }
+    # Holds the key posthog-alerts.yml writes the alert config with.
+    "posthog-production" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = []
+      variables         = {}
+    }
+    # Holds the Release Please app's private key. No reviewers: the release
+    # workflow runs on every push to main and must never wait for approval.
+    "release-please" = {
+      reviewers         = []
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = []
+      variables         = {}
+    }
+    # Only main may deploy here, so the Google Cloud workload identity trust
+    # can't admit another ref.
+    "staging-refresh" = {
+      reviewers         = []
+      can_admins_bypass = true
+      branches          = ["main"]
+      tags              = []
+      variables         = {}
+    }
     # The daily drift run plans as this environment's account, and reads the
     # "F3 Nation Tofu Plan" app's private key and the Cloudflare read token
     # from secrets set by hand (infra/README.md). Each release of an app
@@ -79,27 +247,14 @@ locals {
       }
     }
   }
-
-  # Environments this root doesn't manage yet: other apps' (each app's own
-  # adoption adds them to local.environments) and the release and docs
-  # workflows'. Listing them keeps a new environment from going unnoticed.
-  unmanaged_environments = [
-    "admin-production", "admin-staging", "analytics-nonprod", "analytics-production",
-    "auth-production", "auth-staging",
-    "copilot", "github-pages",
-    "map-production", "map-staging", "posthog-production", "region-pages-production", "region-pages-staging",
-    "release-plan", "release-please", "slackbot-production", "slackbot-staging",
-    "staging-refresh",
-  ]
 }
 
 module "environments" {
   source = "../modules/github-environments"
 
-  owner                  = "F3-Nation"
-  repository             = local.repository
-  users                  = local.users
-  teams                  = local.teams
-  environments           = local.environments
-  unmanaged_environments = local.unmanaged_environments
+  owner        = "F3-Nation"
+  repository   = local.repository
+  users        = local.users
+  teams        = local.teams
+  environments = local.environments
 }

@@ -101,13 +101,10 @@ Deployment is tag-based via Release Please. When a `homepage@*` tag is pushed (e
 
 No staging environment — GitHub Pages has one deployment target. Review changes carefully before merging a Release Please PR for this app.
 
-### First-time GitHub Pages setup
+### GitHub Pages setup
 
-A one-time repo setting is required before the first deploy:
-
-1. Go to **Settings → Pages** on the `F3-Nation/f3-nation` repo
-2. Set **Source** to **GitHub Actions**
-3. Set the custom domain to `apps.f3nation.com`
+The Pages source (GitHub Actions) and the custom domain are set in
+[`infra/github/repository.tf`](../../infra/github/repository.tf).
 
 The DNS CNAME record for `apps.f3nation.com` must point to `f3-nation.github.io`.
 

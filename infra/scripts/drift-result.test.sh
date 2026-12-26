@@ -34,14 +34,15 @@ check() {
 }
 changes='"resource_changes":[{"address":"google_storage_bucket.state","change":{"actions":["update"]}}]'
 
-# Runs drift-result.sh, with $3 as the plan's -json log when given; sets
+# Runs drift-result.sh, with $3 as the plan's -json log and $4 as the stack
+# directory when given; sets
 # $result, $status and $summary.
 run() {
   local code="$1"
   : >"$tmp_dir/summary"
   printf '%s\n' "${3-}" >"$tmp_dir/plan.log"
   status=0
-  result="$(PATH="$tmp_dir:$PATH" PLAN_JSON="${2-}" bash "$script_dir/drift-result.sh" infra/bootstrap "$code" tfplan "$tmp_dir/summary" "$tmp_dir/plan.log" 2>/dev/null)" || status=$?
+  result="$(PATH="$tmp_dir:$PATH" PLAN_JSON="${2-}" bash "$script_dir/drift-result.sh" "${4:-infra/bootstrap}" "$code" tfplan "$tmp_dir/summary" "$tmp_dir/plan.log" 2>/dev/null)" || status=$?
   summary="$(cat "$tmp_dir/summary")"
 }
 
@@ -126,6 +127,59 @@ assert_contains "the summary says the checks weren't read" "The checks couldn't 
 
 run 0 ""
 assert_eq "an unreadable plan with no changes is an error" "1 error" "$status $result"
+
+# A stack whose token can't read everything: $tmp_dir/stack lists the hidden
+# attributes. Prints a plan with one change to repo.this, whose actions are $1
+# and whose before and after are $2 and $3.
+mkdir -p "$tmp_dir/stack"
+echo '{"repo.this": ["merge", "title"]}' >"$tmp_dir/stack/drift-unreadable.json"
+stack_plan() {
+  printf '{"resource_changes":[{"address":"repo.this","change":{"actions":%s,"before":%s,"after":%s}}%s],"checks":[%s]}' \
+    "$1" "$2" "$3" "${4-}" "$(check "${5:-pass}" untracked_apis)"
+}
+
+run 2 "$(stack_plan '["update"]' '{"merge":null,"title":"","wiki":true}' '{"merge":true,"title":"PR","wiki":true}')" "" "$tmp_dir/stack"
+assert_eq "an update of hidden attributes alone is clean" "0 clean" "$status $result"
+assert_contains "the summary says what wasn't compared" "drift-unreadable.json" "$summary"
+
+run 2 "$(stack_plan '["update"]' '{"merge":null,"title":"","wiki":true}' '{"merge":true,"title":"PR","wiki":false}')" "" "$tmp_dir/stack"
+assert_eq "an update that also changes a readable attribute is drift" "1 drift" "$status $result"
+assert_contains "and it is listed" "update repo.this" "$summary"
+
+run 2 "$(stack_plan '["update"]' '{"merge":null}' '{"merge":true}' ',{"address":"repo.other","change":{"actions":["update"],"before":{"merge":null},"after":{"merge":true}}}')" "" "$tmp_dir/stack"
+assert_eq "the same attribute on a resource that isn't listed is drift" "1 drift" "$status $result"
+assert_contains "the unlisted resource is listed" "update repo.other" "$summary"
+if [[ "$summary" == *"update repo.this"* ]]; then
+  echo "FAIL: a hidden update is listed beside a real change"
+  failures=$((failures + 1))
+else
+  echo "PASS: a hidden update isn't listed beside a real change"
+fi
+
+run 2 "$(stack_plan '["delete","create"]' '{"merge":null}' '{"merge":true}')" "" "$tmp_dir/stack"
+assert_eq "replacing a listed resource is drift" "1 drift" "$status $result"
+
+run 2 "$(stack_plan '["update"]' '{"merge":null}' '{"merge":true}' '' fail)" "" "$tmp_dir/stack"
+assert_eq "a failed check still counts beside a hidden update" "1 untracked" "$status $result"
+
+run 2 '{"resource_changes":[{"address":"repo.this","change":{"actions":["update"],"before":{"merge":null},"after":{"merge":true}}}],"checks":[]}' "" "$tmp_dir/stack"
+assert_eq "a hidden update whose checks can't be read is an error" "1 error" "$status $result"
+
+run 2 "$(stack_plan '["update"]' '{"merge":false}' '{"merge":true}')" "" "$tmp_dir/stack"
+assert_eq "a hidden attribute read as false is clean" "0 clean" "$status $result"
+
+run 2 "$(stack_plan '["update"]' '{"title":"other"}' '{"title":"PR"}')" "" "$tmp_dir/stack"
+assert_eq "a listed attribute with a readable live value is drift" "1 drift" "$status $result"
+
+run 2 '{"resource_changes":[{"address":"repo.this","change":{"actions":["update"],"before":{"merge":null,"id":null},"after":{"merge":true},"after_unknown":{"id":true}}}],"checks":[{"address":{"name":"untracked_apis"},"status":"pass"}]}' "" "$tmp_dir/stack"
+assert_eq "an unlisted attribute not known until apply is drift" "1 drift" "$status $result"
+
+run 2 "{\"checks\":[$(check pass untracked_apis)]}" "" "$tmp_dir/stack"
+assert_eq "changes that can't be listed are drift" "1 drift" "$status $result"
+
+echo 'not json' >"$tmp_dir/stack/drift-unreadable.json"
+run 2 "$(stack_plan '["update"]' '{"merge":null}' '{"merge":true}')" "" "$tmp_dir/stack"
+assert_eq "an unreadable list hides nothing" "1 drift" "$status $result"
 
 if [[ "$failures" -ne 0 ]]; then
   echo "${failures} test(s) failed"

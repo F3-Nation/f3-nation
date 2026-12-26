@@ -72,11 +72,9 @@ If multiple PRs are merged to `main` before the Release Please PR is merged, Rel
 
 The PR is purely mechanical (version + changelog). Review the changelog entries to make sure they're accurate. When ready, merge it into `main`.
 
-When the release PR merges, [`release-please.yml`](../.github/workflows/release-please.yml) starts [`release-plan.yml`](../.github/workflows/release-plan.yml), which runs the [`release`](../.agents/skills/release/SKILL.md) skill unattended with Claude Code. It files the Staging release plan and, when the release ships an app, the Staging test plan, linked to each other. The plans can appear before the Staging deploys finish, so the release plan's first step checks that they succeeded. A run that ends without those plans, linked, fails and comments on the release PR with a link to it. Run **Release Plan** again from the Actions page: it plans only the latest merged release PR, never refiles a plan that release already has, and files a missing release plan or link. It doesn't file a test plan for a release plan that already exists; have an agent run the skill for that. After the Staging go/no-go, have an agent run the same skill for the Production release plan; nothing files that one automatically. The skill works only from a merged release PR, never an open one, which is only a running changelog.
+After the release PR merges, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. It drafts the Staging release plan and, when the release ships an app, the Staging test plan, and files them, linked to each other, once you approve the drafts. After the Staging go/no-go, run the same skill for the Production release plan. The skill works only from a merged release PR: an open one is only a running changelog.
 
-Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. Each release plan gets one step per PR in the release whose section lists steps, or whose body predates the section and asks for some. A plan drafted interactively rebuilds those steps as checked commands in the plan itself. An unattended run, which nobody checks while it drafts, links the PR as one step for the Release lead to check against its diff.
-
-The workflow runs in the `release-plan` environment, which accepts runs from `main` alone. It authenticates to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation): the job exchanges its GitHub OIDC token for a short-lived token that acts as a Claude Console service account, so the workflow reads no stored Claude credential. The federation rule is set up on the Console's [Workload identity](https://platform.claude.com/settings/workload-identity-federation) page and acts as a service account (the Console's Service accounts page) that is a member of the workflow's workspace. The rule, organization, service account and workspace IDs are the `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` variables on the `release-plan` environment. The rule accepts only the subject `repo:F3-Nation/f3-nation:environment:release-plan`, so only a run in that environment, and therefore only from `main`, gets a token; renaming the repository or the environment means updating that subject in the Console. The service account belongs to a workspace with a spend limit that nothing else uses, so the limit caps only this workflow. When a run can't sign in, the Claude step fails and the run shows a warning; start from that step's log. If the token exchange reached the Console, the Authentication events tab on the Workload identity page also shows the rejected exchange and its reason. A failure before the exchange, such as a job that got no GitHub OIDC token, leaves no event there. What the run may do is set in [`release-plan.yml`](../.github/workflows/release-plan.yml): its `--allowedTools` list and each job's `permissions:`.
+Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. The release plan covers each PR in the release whose section lists steps, or whose body has no such section and asks for some, and rebuilds those steps as checked commands in the plan itself.
 
 ### 4. Release Please creates the tag
 
@@ -234,7 +232,7 @@ deploy behind reviewed code and a second person:
 
 - **Release tags.** The `release-tags` tag ruleset limits who can create, move
   or delete release tags to the release automation and org admins;
-  [`scripts/release-protections.sh`](../scripts/release-protections.sh) sets
+  [`infra/github/repository.tf`](../infra/github/repository.tf) sets
   the exact pattern and bypass list. A writer can't tag an unreviewed commit
   and trigger a deploy workflow.
 - **Release PR branch.** The `release-branches` ruleset limits who can create,
@@ -257,10 +255,12 @@ deploy behind reviewed code and a second person:
   least two people who can approve: two reviewers, or a reviewer team with at
   least two members.
 
-The ruleset and environment settings live in GitHub.
+The rulesets, environments and reviewers are declared in
+[`infra/github`](../infra/github), so change them there and apply that stack.
 [`scripts/release-protections.sh`](../scripts/release-protections.sh) checks
-them and exits non-zero on drift; a repo admin runs it with `--apply` to set
-them, keeping each environment's reviewers. `--apply` can't move a secret, so
+these protections, and which environment holds the app key, and exits non-zero
+on drift. A repo admin can run it with `--apply` to restore them without
+OpenTofu, keeping each environment's reviewers. `--apply` can't move a secret, so
 an admin moves the app key into the `release-please` environment by hand. It
 also stops with an error, before touching the production environments, if the
 `release-please` environment has required reviewers or a wait timer; an admin
@@ -287,12 +287,11 @@ The changelogs live alongside each app's source and can be referenced during rel
 
 ## Configuration Files
 
-| File                                   | Purpose                                                                                             |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `.github/workflows/release-please.yml` | Runs on push to `main`; creates/updates release PRs and tags                                        |
-| `.github/workflows/release-plan.yml`   | Started by `release-please.yml` when a release is cut; files the Staging test plan and release plan |
-| `release-please-config.json`           | Defines which packages are tracked, tag format, changelog sections                                  |
-| `.release-please-manifest.json`        | Tracks the last-released version of each app; updated automatically by Release Please               |
+| File                                   | Purpose                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| `.github/workflows/release-please.yml` | Runs on push to `main`; creates/updates release PRs and tags                          |
+| `release-please-config.json`           | Defines which packages are tracked, tag format, changelog sections                    |
+| `.release-please-manifest.json`        | Tracks the last-released version of each app; updated automatically by Release Please |
 
 **Do not manually edit `.release-please-manifest.json`.** Release Please owns this file.
 
