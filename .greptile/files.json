@@ -332,6 +332,11 @@
       "scope": ["apps/slackbot/**"]
     },
     {
+      "path": "docs/specs/slack-manual-achievement-access.md",
+      "description": "Feature spec: manual achievement access in Slack. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-user-resolution.md",
       "description": "Feature spec: Slack user resolution. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["packages/api/**"]

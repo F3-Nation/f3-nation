@@ -63,6 +63,7 @@ from utilities.helper_functions import (
     safe_get,
     update_local_region_records,
 )
+from utilities.slack.actions import LOADING_ID
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
 # =============================================================================
@@ -1160,8 +1161,18 @@ def _confirm_award_access(body: dict, client: WebClient, region_record: SlackSet
     ):
         return True
 
+    message = "Only a region admin can award achievements in this workspace."
     if actor:
-        send_error_response(body, client, "Only a region admin can award achievements in this workspace.")
+        send_error_response(body, client, message)
+    elif view_id := safe_get(body, LOADING_ID):
+        # Without a recipient, only the private loading view can show the refusal.
+        SdkBlockView(blocks=[SectionBlock(text=MarkdownTextObject(text=message))]).update_modal(
+            client=client,
+            view_id=view_id,
+            title_text="Tag achievements",
+            callback_id="error-id",
+            submit_button_text="None",
+        )
     return False
 
 
@@ -1196,7 +1207,7 @@ def build_tag_achievement_form(
     if not _confirm_award_access(body, client, region_record):
         return
 
-    update_view_id = safe_get(body, legacy_actions.LOADING_ID)
+    update_view_id = safe_get(body, LOADING_ID)
     achievement_form = copy.deepcopy(legacy_forms.ACHIEVEMENT_FORM)
     callback_id = ACHIEVEMENT_TAG_CALLBACK_ID
 

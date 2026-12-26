@@ -644,3 +644,34 @@ def test_submission_requires_verified_region_admin(manual_award, monkeypatch, mi
     else:
         bot.client.chat_postMessage.assert_called_once()
         assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
+
+
+def test_missing_actor_replaces_loading_view_without_sending_a_dm(manual_award):
+    bot = manual_award
+    body = {actions.LOADING_ID: "V_LOADING"}
+    achievements.build_tag_achievement_form(body, bot.client, MagicMock(), {}, bot.region)
+    bot.client.views_update.assert_called_once()
+    update = bot.client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_LOADING"
+    assert "region admin" in update["view"]["blocks"][0]["text"]["text"]
+    assert "submit" not in update["view"]
+    bot.options.assert_not_called()
+    bot.write.assert_not_called()
+    bot.client.chat_postMessage.assert_not_called()
+
+
+def test_no_achievements_placeholder_is_refused_before_lookup(manual_award, monkeypatch):
+    bot = manual_award
+    body = _award_submission()
+    key = actions.ACHIEVEMENT_SELECT
+    body["view"]["state"]["values"][key][key] = _choice("None")
+    lookup = MagicMock(return_value=[])
+    monkeypatch.setattr(achievements.DbManager, "find_records", lookup)
+    achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
+    lookup.assert_not_called()
+    bot.resolve.assert_not_called()
+    bot.write.assert_not_called()
+    bot.client.chat_postMessage.assert_called_once()
+    denial = bot.client.chat_postMessage.call_args.kwargs
+    assert denial["channel"] == "U_ADMIN"
+    assert denial["text"] == achievements.NOT_REGION_ACHIEVEMENT
