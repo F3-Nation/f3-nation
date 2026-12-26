@@ -349,6 +349,7 @@ export function VirtualizedCombobox<T>({
 
   const selectedLabels = selectedOptions
     .map((value) => valueToLabel[value])
+    .filter(Boolean)
     .join(", ");
 
   return (
@@ -367,7 +368,7 @@ export function VirtualizedCombobox<T>({
           aria-describedby={selectionDescriptionId}
           title={selectedLabels || undefined}
           className={cn(
-            "relative flex w-full items-center rounded-md border px-3 py-1 pr-8 text-left ring-offset-white placeholder:text-slate-500",
+            "relative flex w-full min-w-0 items-center rounded-md border px-3 py-1 pr-8 text-left ring-offset-white placeholder:text-slate-500",
             "dark:border-slate-800 dark:bg-slate-950 dark:ring-offset-slate-950 dark:placeholder:text-slate-400 dark:focus-visible:ring-slate-300",
             "focus-visible:ring-2 focus-visible:ring-slate-700 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50",
             "file:border-0 file:bg-transparent file:text-sm file:font-medium",
@@ -382,8 +383,8 @@ export function VirtualizedCombobox<T>({
             {label}
             {required ? <span className="text-red-500">*</span> : null}
           </label>
-          {/* The button sets nowrap, so a caller can pass whitespace-normal to
-              wrap a long label instead of cutting it short. */}
+          {/* The label inherits nowrap from the button, so a caller can wrap a
+              long label by passing whitespace-normal with h-auto. */}
           <div
             id={selectedOptions.length > 1 ? undefined : selectionDescriptionId}
             className="w-full min-w-0 overflow-hidden text-left text-sm leading-5 font-normal text-ellipsis"

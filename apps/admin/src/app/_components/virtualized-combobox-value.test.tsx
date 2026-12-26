@@ -490,6 +490,20 @@ describe("VirtualizedCombobox value sync", () => {
     );
   });
 
+  it("lets the trigger shrink beside other controls in a row", () => {
+    render(<VirtualizedCombobox options={options} value="a" />);
+    expect([...screen.getByRole("combobox").classList]).toContain("min-w-0");
+  });
+
+  it("leaves selected values that have no option out of the hover text", () => {
+    const { rerender } = render(
+      <VirtualizedCombobox options={options} value={["a", "gone"]} isMulti />,
+    );
+    expect(screen.getByRole("combobox").title).toBe("Alpha");
+    rerender(<VirtualizedCombobox options={[]} value={["a", "b"]} isMulti />);
+    expect(screen.getByRole("combobox").hasAttribute("title")).toBe(false);
+  });
+
   it("adds no hover text when nothing is selected", () => {
     render(<VirtualizedCombobox options={options} searchPlaceholder="Pick" />);
     expect(screen.getByRole("combobox").hasAttribute("title")).toBe(false);
