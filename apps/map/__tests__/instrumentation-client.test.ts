@@ -79,7 +79,7 @@ describe("instrumentation-client", () => {
         event: name,
         properties: {
           $elements: [
-            { tag_name: "div" },
+            { tag_name: "div", attr__title: "12 Main St" },
             {
               tag_name: "button",
               attr__role: "combobox",
@@ -87,7 +87,7 @@ describe("instrumentation-client", () => {
             },
           ],
           $elements_chain:
-            'div:nth-child="1";button:attr__role="combobox"attr__title="The \\"Tower\\", 12 Main St"nth-child="2"',
+            'div:attr__title="12 Main St"nth-child="1";button:attr__role="combobox"attr__title="The \\"Tower\\", 12 Main St"nth-child="2"',
         },
       });
       expect(sent).toEqual({
