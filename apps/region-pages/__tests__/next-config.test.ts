@@ -8,6 +8,7 @@ import type { NextConfig } from "next";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 
+import { POSTHOG_BROWSER_HOST } from "@acme/observability/browser";
 import type { NextConfigLike } from "@acme/security-headers/testing";
 import { nextSecurityHeaderProblems } from "@acme/security-headers/testing";
 
@@ -42,9 +43,9 @@ it("allows remote images only from the logo and public image buckets", async () 
   ]);
 });
 
-// posthog-js sends error events to the ingest host and loads its
-// exception-autocapture script and remote config from the assets host. If the
-// enforced CSP blocks either, browser error reporting fails silently.
+// posthog-js sends error events to its api_host (packages/observability's
+// browser.ts) and loads its exception-autocapture script and remote config from
+// it. If the enforced CSP blocks either, browser error reporting fails silently.
 it("lets the PostHog error reporter load its scripts and send events", async () => {
   const routes = (await (await loadConfig()).headers?.()) ?? [];
   const csp = routes
@@ -57,13 +58,6 @@ it("lets the PostHog error reporter load its scripts and send events", async () 
       .find(([key]) => key === name)
       ?.slice(1) ?? [];
 
-  expect(directive("connect-src")).toEqual(
-    expect.arrayContaining([
-      "https://us.i.posthog.com",
-      "https://us-assets.i.posthog.com",
-    ]),
-  );
-  expect(directive("script-src")).toContain("https://us-assets.i.posthog.com");
-  // The ingest host only receives events; it never serves scripts.
-  expect(directive("script-src")).not.toContain("https://us.i.posthog.com");
+  expect(directive("connect-src")).toContain(POSTHOG_BROWSER_HOST);
+  expect(directive("script-src")).toContain(POSTHOG_BROWSER_HOST);
 });
