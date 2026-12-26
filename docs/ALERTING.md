@@ -370,12 +370,13 @@ owner first runs
 `tofu state rm module.alerts.google_monitoring_notification_channel.prod_alerts`
 in `infra/monitoring`.
 
-Set `display_name` in the [alerts module](../infra/modules/prod-alerts/main.tf)
-to the channel's display name in Cloud Monitoring. The Slack destination
-belongs in `labels.channel_name`. Before applying, verify that the plan imports
-the channel **without updating it** and points all three policies at it.
-Even a rename can resend the masked token that the API returns instead of
-the real Slack token.
+Set `display_name`, `labels.channel_name` and `labels.team` in the
+[alerts module](../infra/modules/prod-alerts/main.tf) to the channel's
+values in Cloud Monitoring, and update the matching assertion in
+`infra/modules/prod-alerts/tests/prod_alerts.tftest.hcl`. Before applying,
+verify that the plan imports the channel **without updating it** and points
+all three policies at it. Even a rename can resend the masked token that the
+API returns instead of the real Slack token.
 
 Do not point a webhook notification channel at a Slack incoming webhook.
 Slack rejects the payload Cloud Monitoring sends.
