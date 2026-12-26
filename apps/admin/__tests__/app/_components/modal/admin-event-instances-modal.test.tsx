@@ -671,6 +671,23 @@ describe("AdminEventInstancesModal", () => {
       });
     });
 
+    // The API keeps the stored name only when `name` is omitted; an empty
+    // string asks it to regenerate the default.
+    it("sends an empty string for a cleared name so the API resets it", async () => {
+      renderEditing({ name: "Closed for the holiday" });
+      await waitFor(() => {
+        expect(field("Name (optional)").value).toBe("Closed for the holiday");
+      });
+
+      fireEvent.change(field("Name (optional)"), { target: { value: "  " } });
+      save();
+
+      await waitFor(() => {
+        expect(crupdateMutateAsync).toHaveBeenCalledTimes(1);
+      });
+      expect(submittedPayload()).toHaveProperty("name", "");
+    });
+
     it("sends null rather than an empty string for an absent end date", async () => {
       renderEditing({ endDate: null });
       await waitFor(() => {
