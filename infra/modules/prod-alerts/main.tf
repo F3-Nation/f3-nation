@@ -52,9 +52,11 @@ resource "google_monitoring_monitored_project" "production" {
 # state never holds it. Ignoring the label keeps it out of the plan's
 # changes, but an update sends every label, the masked token included: send a
 # test notification after any apply that changes this channel.
+# Keep display_name equal to the console's display name to avoid a rename
+# that resends the masked token. labels.channel_name is the Slack destination.
 resource "google_monitoring_notification_channel" "prod_alerts" {
   project      = var.project_id
-  display_name = "#prod-alerts"
+  display_name = "Google Cloud Monitoring"
   type         = "slack"
   labels = {
     channel_name = "#prod-alerts"

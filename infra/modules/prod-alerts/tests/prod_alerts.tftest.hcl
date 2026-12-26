@@ -14,6 +14,18 @@ override_resource {
   values = { name = "projects/f3nation-monitoring/notificationChannels/1" }
 }
 
+run "preserves_the_imported_slack_channel" {
+  command = plan
+
+  assert {
+    condition = (
+      google_monitoring_notification_channel.prod_alerts.display_name == "Google Cloud Monitoring" &&
+      google_monitoring_notification_channel.prod_alerts.labels["channel_name"] == "#prod-alerts"
+    )
+    error_message = "Keep the imported display name separate from the Slack destination: renaming the channel resubmits a masked token."
+  }
+}
+
 run "watches_every_production_project" {
   command = plan
 
