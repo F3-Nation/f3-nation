@@ -133,6 +133,8 @@ expect "fixed /tmp path after a mktemp template fails" 1 "scripts/a.sh" $'#!/usr
 expect "code after a block comment is still checked" 1 "packages/api/src/r.ts" '/* query flag */ const flag = z.coerce.boolean();' "queryBooleanSchema"
 expect "indented FROM still needs a digest" 1 "apps/x/Dockerfile" "  FROM python:3.13-slim" "@sha256"
 expect "comment before use client still checked" 1 "apps/web/src/a.tsx" $'// Client panel.\n"use client";\nimport { logError } from "~/lib/logging";' "use client"
+expect "use client after another directive still checked" 1 "apps/web/src/a.tsx" $'"use strict";\n"use client";\nimport { logError } from "~/lib/logging";' "use client"
+expect "use client after a statement is not a directive" 0 "apps/web/src/a.tsx" $'import { logError } from "~/lib/logging";\n"use client";'
 expect "JSDoc line naming a banned API passes" 0 "apps/region-pages/src/a.tsx" $'/**\n * Never use dangerouslySetInnerHTML here.\n */\nexport {};'
 
 # A tracked symlink is not followed, so a file outside the checkout is never read.
@@ -235,6 +237,9 @@ expect "code after JSX text with a comment marker fails" 1 "apps/region-pages/sr
 expect "glob in a string hides nothing" 1 "apps/auth/src/code.ts" $'const g = "src/**/*.ts";\nconst c = Math.random();' "code.ts:2"
 expect "short node tag fails" 1 "apps/x/Dockerfile" "FROM node:24-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24 differs"
 expect "untagged node image fails" 1 "apps/x/Dockerfile" "FROM node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag (none) differs"
+expect "untagged image with a digest fails" 1 "apps/x/Dockerfile" "FROM python@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "name:version"
+expect "registry port is not a tag" 1 "apps/x/Dockerfile" "FROM localhost:5000/python@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "name:version"
+expect "tagged image from a registry passes" 0 "apps/x/Dockerfile" "FROM localhost:5000/python:3.13@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 expect "commented logger import in a client module passes" 0 "apps/web/src/a.tsx" $'"use client";\n// import { logError } from "~/lib/logging";\nexport {};'
 
 if [[ "$failures" -gt 0 ]]; then

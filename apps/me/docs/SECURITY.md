@@ -90,7 +90,7 @@ Relevant file:
 2. Verifying its signature against the auth provider's JWKS with `verifyAccessToken` from `@f3nation/sso-next-old`.
 3. Checking the `sub` and `email` claims and mapping them into the app's `SessionPayload` shape.
 
-If the token is missing or invalid, `requireAuth()` redirects to `/`.
+If the token is missing or invalid, or the auth provider's keys can't be fetched to check it, `requireAuth()` redirects to `/`. `checkSession()` reports that last case separately, as `unavailable`.
 
 ### API Calls
 
@@ -211,7 +211,7 @@ Mitigation: keep provider identity data and F3 records aligned.
 
 ### Adding a New Protected Route
 
-1. Use `requireAuth()` from `apps/me/src/lib/auth/server.ts` in server-side handlers.
+1. Use `requireAuth()` from `apps/me/src/lib/auth/server.ts` in server-side handlers. If a page must tell a signed-out visitor from a sign-in outage, use `checkSession()` instead and handle each status: it never redirects.
 2. If the route calls the API, use `apps/me/src/lib/api/client.ts` so the access token is forwarded consistently.
 3. Add tests for missing auth, expired auth, and successful auth.
 
