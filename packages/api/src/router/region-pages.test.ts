@@ -313,6 +313,42 @@ describe("Region Pages Router", () => {
       );
     });
 
+    it.each([
+      ["opposite weeks", "2020-01-13", null],
+      ["the same weeks", "2020-01-20", "Every 2 weeks"],
+    ])(
+      "lists and counts every-2-weeks copies on %s once",
+      async (_name, startDate, cadence) => {
+        const { region, ao, location, eventType } = await createRegionFixture();
+        const series = {
+          name: `RP Every Other ${uniqueId()}`,
+          recurrencePattern: "weekly",
+          recurrenceInterval: 2,
+        } as const;
+        await createEvent(ao.id, location.id, [eventType.id], {
+          ...series,
+          startDate: "2020-01-06",
+        });
+        const newer = await createEvent(ao.id, location.id, [eventType.id], {
+          ...series,
+          startDate,
+        });
+
+        const client = createTestClient();
+        const result = await client.regionPages.region({
+          slug: kebabCase(region.name),
+        });
+        const listed = await client.regionPages.regions();
+
+        expect(result?.workouts.map((w) => [w.id, w.cadence])).toEqual([
+          [String(newer.id), cadence],
+        ]);
+        expect(
+          listed.find((r) => r.id === String(region.id))?.workoutCount,
+        ).toBe(1);
+      },
+    );
+
     it("returns one workout per series with every event type, ordered by id", async () => {
       const { region, ao, location, eventType } = await createRegionFixture();
       const second = await createEventType();

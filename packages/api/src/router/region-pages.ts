@@ -3,13 +3,15 @@ import { z } from "zod";
 
 import { aliasedTable, and, asc, eq, isNotNull, schema, sql } from "@acme/db";
 
-import type { RegionPageWorkout } from "../lib/region-pages";
+import type {
+  RegionPageWorkout,
+  RegionPageWorkoutRow,
+} from "../lib/region-pages";
 import type { Context } from "../shared";
 import {
   dedupeWorkouts,
   regionSlug,
   toRegionPageRegion,
-  toRegionPageWorkout,
   uniqueBySlug,
 } from "../lib/region-pages";
 import { cachedMapData } from "../lib/map-data-cache";
@@ -104,18 +106,20 @@ const selectActiveRegions = (db: Context["db"]) =>
  * an active AO whose parent is an active region with active ancestors. Scoped
  * to one region when `regionId` is set.
  */
-async function selectWorkouts(
+function selectWorkouts(
   db: Context["db"],
   regionId?: number,
-): Promise<RegionPageWorkout[]> {
+): Promise<RegionPageWorkoutRow[]> {
   const aoOrg = aliasedTable(schema.orgs, "ao_org");
   const regionOrg = aliasedTable(schema.orgs, "region_org");
 
-  const rows = await db
+  return db
     .select({
       id: schema.events.id,
       regionId: regionOrg.id,
       name: schema.events.name,
+      startDate: schema.events.startDate,
+      endDate: schema.events.endDate,
       dayOfWeek: schema.events.dayOfWeek,
       recurrencePattern: schema.events.recurrencePattern,
       recurrenceInterval: schema.events.recurrenceInterval,
@@ -178,8 +182,6 @@ async function selectWorkouts(
       ),
     )
     .groupBy(schema.events.id, regionOrg.id, schema.locations.id);
-
-  return rows.map(toRegionPageWorkout).filter((w) => w !== null);
 }
 
 export const regionPagesRouter = os.router({

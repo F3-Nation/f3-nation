@@ -75,8 +75,14 @@ without an import.
   pattern counts as weekly.
 - **AC-8** — GIVEN two series with the same region, name, day, cadence (AC-7a),
   time and address THEN only the one with the higher id is listed. The same
-  workout on the 1st and 3rd Wednesday is listed twice; two every-2-weeks series
-  on opposite weeks are listed once.
+  workout on the 1st and 3rd Wednesday is listed twice.
+- **AC-8a** — GIVEN series that AC-8 lists once and that run on different weeks
+  or months THEN the listed cadence is true of them together: two every-2-weeks
+  series on opposite weeks show as weekly, and two every-2-months series on
+  alternate months show as `Monthly · 1st Monday`. AC-8 then applies again with
+  that cadence. A series with no dates left doesn't count. If some weeks or
+  months are still left out, or the series run on a fifth weekday, the cadence
+  of the one with the higher id shows.
 - **AC-9** — GIVEN a workout with start `0530` and end `0615` THEN its time
   renders as `5:30 AM - 6:15 AM`, and workouts are ordered by the next such
   weekday and time. Ordering and day headings ignore cadence, so a monthly
