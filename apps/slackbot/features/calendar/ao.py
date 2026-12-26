@@ -387,7 +387,7 @@ def handle_ao_add(body: dict, client: WebClient, logger: Logger, context: dict, 
 
     file = safe_get(form_data, actions.CALENDAR_ADD_AO_LOGO, 0)
     if file:
-        file_list, _, _, _ = upload_files_to_storage(
+        file_list, _, _, _, _failed_files = upload_files_to_storage(
             files=[file],
             logger=logger,
             client=client,

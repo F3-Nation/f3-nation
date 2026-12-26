@@ -108,6 +108,15 @@ rules.
   with a server error, WHEN the save may still have committed, THEN the post
   stays and the Q is told to check the event before trying again, so it isn't
   saved twice.
+- **AC-10 — Slack, photo uploads.** After a successful save, the bot privately
+  names any photo it could not store. If it replaced the full-size photo but
+  could not write the preview, it keeps the new photo, omits the stale preview
+  and tells the submitter which copy failed. If a replacement fails and
+  Slack rejects the previous preview, the bot retries the same edit without
+  the preview and retains the previous full-size URL and file ID. A failed
+  save confirmation does not prevent the private photo warning. The bot logs
+  either delivery failure and continues with the Edit button update, email
+  and cross-posts as applicable.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -140,6 +149,8 @@ edit a backblast stays in the Slack app, as
   message can be edited.
 - AC-8 and AC-9: a refused save takes the new post down, and a save with an
   unknown outcome keeps it.
+- AC-10 covers immediate posts, edits and saves for later. A refused save
+  produces only the save error, even when the upload also failed.
 
 ## 8. Observability
 
@@ -156,3 +167,7 @@ edit a backblast stays in the Slack app, as
   save couldn't be deleted.
 - `slack.backblast.edit_button_update_failed` (error): an unscheduled
   backblast saved but its Edit button couldn't get the new event's id.
+- `slack.backblast.image_warning_failed` (warning) records the event id
+  and error type when Slack cannot deliver the photo warning.
+- `slack.backblast.confirmation_failed` (warning) records the event id and
+  error type when Slack cannot deliver the save confirmation.

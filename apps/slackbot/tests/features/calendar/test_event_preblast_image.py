@@ -123,7 +123,7 @@ def _posted_meta(api_client):
 
 def test_upload_uses_event_image_bucket_and_preblast_object_name():
     with patch.object(
-        event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL])
+        event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL], [])
     ) as upload:
         meta = event_preblast._upload_preblast_image(SLACK_FILE, EVENT_ID, MagicMock(), MagicMock())
 
@@ -140,14 +140,14 @@ def test_upload_uses_event_image_bucket_and_preblast_object_name():
 
 def test_preblast_object_name_differs_from_backblast_object_name():
     # The backblast flow names its object str(event_instance_id); see features/backblast.py.
-    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], [], [])) as upload:
+    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], [], [], [])) as upload:
         event_preblast._upload_preblast_image(SLACK_FILE, EVENT_ID, MagicMock(), MagicMock())
 
     assert upload.call_args.kwargs["file_name"] != str(EVENT_ID)
 
 
 def test_preblast_object_name_starts_with_event_id_so_it_sorts_by_event():
-    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], [], [])) as upload:
+    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], [], [], [])) as upload:
         event_preblast._upload_preblast_image(SLACK_FILE, EVENT_ID, MagicMock(), MagicMock())
 
     assert upload.call_args.kwargs["file_name"].startswith(f"{EVENT_ID}_")
@@ -155,7 +155,7 @@ def test_preblast_object_name_starts_with_event_id_so_it_sorts_by_event():
 
 
 def test_replacement_photo_gets_a_new_object_name():
-    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], [], [])) as upload:
+    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], [], [], [])) as upload:
         event_preblast._upload_preblast_image(SLACK_FILE, EVENT_ID, MagicMock(), MagicMock())
         event_preblast._upload_preblast_image({**SLACK_FILE, "id": "F_OTHER"}, EVENT_ID, MagicMock(), MagicMock())
 
@@ -164,7 +164,7 @@ def test_replacement_photo_gets_a_new_object_name():
 
 
 def test_upload_without_thumbnail_falls_back_to_full_url():
-    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [])):
+    with patch.object(event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [], [])):
         meta = event_preblast._upload_preblast_image(SLACK_FILE, EVENT_ID, MagicMock(), MagicMock())
 
     assert meta[constants.PREBLAST_IMAGE_LOW_REZ_URL] == FULL_URL
@@ -172,7 +172,7 @@ def test_upload_without_thumbnail_falls_back_to_full_url():
 
 def test_gif_uses_full_size_url_so_it_still_animates():
     with patch.object(
-        event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL])
+        event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL], [])
     ):
         meta = event_preblast._upload_preblast_image(
             {**SLACK_FILE, "filetype": "gif"}, EVENT_ID, MagicMock(), MagicMock()
@@ -183,7 +183,7 @@ def test_gif_uses_full_size_url_so_it_still_animates():
 
 def test_upload_producing_no_file_returns_none_and_logs():
     logger = MagicMock()
-    with patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], ["F_NEW"], [])):
+    with patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], ["F_NEW"], [], [])):
         meta = event_preblast._upload_preblast_image(SLACK_FILE, EVENT_ID, MagicMock(), logger)
 
     assert meta is None
@@ -219,7 +219,7 @@ def test_storage_helper_returns_low_res_url_only_when_thumbnail_download_succeed
         patch("builtins.open", mock_open()) as opened,
         patch.object(constants, "FILE_BUCKET_PREFIX", "f3nation"),
     ):
-        file_list, _, _, low_res = helper_functions.upload_files_to_storage(
+        file_list, _, _, low_res, failed = helper_functions.upload_files_to_storage(
             files=[SLACK_FILE],
             client=MagicMock(token="xoxb"),
             logger=MagicMock(),
@@ -229,6 +229,7 @@ def test_storage_helper_returns_low_res_url_only_when_thumbnail_download_succeed
 
     assert file_list == ["https://storage.googleapis.com/f3nation/event_instance_images/42_F_NEW_preblast.png"]
     assert low_res == expected_low_res
+    assert failed == []
     written_paths = [c.args[0] for c in opened.call_args_list]
     assert ("/mnt/event_instance_images/42_F_NEW_preblast_low_res.png" in written_paths) is thumb_ok
 
@@ -244,7 +245,7 @@ def test_storage_helper_stores_full_size_file_when_thumbnail_request_raises():
         patch("builtins.open", mock_open()),
         patch.object(constants, "FILE_BUCKET_PREFIX", "f3nation"),
     ):
-        file_list, _, _, low_res = helper_functions.upload_files_to_storage(
+        file_list, _, _, low_res, failed = helper_functions.upload_files_to_storage(
             files=[SLACK_FILE],
             client=MagicMock(token="xoxb"),
             logger=logger,
@@ -254,6 +255,7 @@ def test_storage_helper_stores_full_size_file_when_thumbnail_request_raises():
 
     assert file_list == ["https://storage.googleapis.com/f3nation/event_instance_images/42_F_NEW_preblast.png"]
     assert low_res == []
+    assert failed == []
     assert "Error downloading thumbnail" in logger.error.call_args.args[0]
 
 
@@ -302,7 +304,7 @@ def test_image_block_is_none_without_preblast_photo(meta):
 @pytest.mark.usefixtures("wired_services")
 def test_new_photo_is_merged_into_meta_preserving_other_keys(api_client, wait_view):
     with patch.object(
-        event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL])
+        event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL], [])
     ) as upload:
         event_preblast.handle_event_preblast_edit(
             _submission_body(files=[SLACK_FILE]), MagicMock(), MagicMock(), {}, MagicMock()
@@ -334,7 +336,7 @@ def test_edit_without_new_photo_keeps_current_photo(api_client, wait_view, files
 @pytest.mark.usefixtures("wired_services")
 def test_failed_upload_keeps_current_photo_and_reports_error(api_client, wait_view):
     logger = MagicMock()
-    with patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], ["F_NEW"], [])):
+    with patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], ["F_NEW"], [], [])):
         event_preblast.handle_event_preblast_edit(
             _submission_body(files=[SLACK_FILE]), MagicMock(), logger, {}, MagicMock()
         )
@@ -352,7 +354,7 @@ def test_failed_upload_warning_is_passed_to_send_preblast(wired_services):
         "selected_option"
     ]["value"] = "Send now"
     with (
-        patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], [], [])),
+        patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], [], [], [])),
         patch.object(event_preblast, "send_preblast") as send,
     ):
         event_preblast.handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
@@ -364,7 +366,7 @@ def test_failed_upload_on_already_posted_preblast_passes_warning_to_send_preblas
     body = _submission_body(files=[SLACK_FILE])
     body["view"]["private_metadata"] = json.dumps({"event_instance_id": EVENT_ID, "preblast_ts": "1761800000.000100"})
     with (
-        patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], [], [])),
+        patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], [], [], [])),
         patch.object(event_preblast, "send_preblast") as send,
     ):
         event_preblast.handle_event_preblast_edit(body, MagicMock(), MagicMock(), {}, MagicMock())
@@ -394,7 +396,7 @@ def test_failed_upload_warning_survives_truncation_when_coqs_also_fail(coq_failu
         else patch.object(event_preblast, "_build_attendance_service", side_effect=RuntimeError("api down"))
     )
     with (
-        patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], [], [])),
+        patch.object(event_preblast, "upload_files_to_storage", return_value=([], [], [], [], [])),
         patch.object(event_preblast, "get_user", return_value=MagicMock(user_id=7)),
         coq_patch,
     ):
@@ -435,7 +437,7 @@ def test_send_now_posts_the_photo_uploaded_in_the_same_submission(api_client, wi
     client.chat_postMessage.return_value = {"ts": "1761800000.000100"}
     with (
         patch.object(
-            event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL])
+            event_preblast, "upload_files_to_storage", return_value=([FULL_URL], [], ["F_NEW"], [LOW_REZ_URL], [])
         ),
         patch.object(event_preblast, "build_preblast_info", side_effect=_info),
         patch.object(event_preblast, "get_preblast_channel", return_value="C_AO"),
