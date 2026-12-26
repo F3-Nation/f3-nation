@@ -11,6 +11,7 @@
 
 import { vi } from "vitest";
 import type { checkHasRolesOnOrgs } from "../check-has-role-on-org";
+import * as requestHandlers from "../lib/update-request-handlers";
 import { waitForRegionNotificationTasks } from "./request";
 
 // Use vi.hoisted to ensure mockLimit is available when vi.mock runs (mocks are hoisted)
@@ -224,7 +225,7 @@ describe("Request Router", () => {
       email: "marker-editor@example.com",
     });
 
-    it("keeps the submitter's status visible when a reviewer corrects the pin", async () => {
+    const submitLocationEdit = async () => {
       const region = await createTestRegion();
       const ao = await createTestAO(region.id);
       const location = await createTestLocation(ao.id);
@@ -244,7 +245,153 @@ describe("Request Router", () => {
       const result = await client.request.submitEditAOAndLocationRequest(edit);
       createdRequestIds.push(result.updateRequest.id);
       expect(result.status).toBe("pending");
-      const lookup = { id: result.updateRequest.id, locationId: location.id };
+      return { client, edit, location };
+    };
+
+    it("rejects an ordinary submission that reuses a pending edit ID", async () => {
+      const { client, edit, location } = await submitLocationEdit();
+      await mockAuthWithSession(await createAdminSession());
+      await expect(
+        client.request.submitEditAOAndLocationRequest({
+          ...edit,
+          aoName: "Changed AO",
+          locationLat: 39,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+
+      const [saved] = await db
+        .select()
+        .from(schema.updateRequests)
+        .where(eq(schema.updateRequests.id, edit.id));
+      expect(saved).toMatchObject({
+        status: "pending",
+        submittedBy: submitter.user?.email,
+        reviewedBy: null,
+        locationLat: edit.locationLat,
+        aoName: edit.aoName,
+      });
+      const [pin] = await db
+        .select()
+        .from(schema.locations)
+        .where(eq(schema.locations.id, location.id));
+      expect(pin?.latitude).toBe(location.latitude);
+      const [ao] = await db
+        .select()
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, edit.originalAoId));
+      expect(ao?.name).toBe(edit.aoName);
+      expect(mockNotifyMapDataChange).not.toHaveBeenCalled();
+    });
+
+    it("checks the filed region as well as the reviewer's corrected destination", async () => {
+      const { client, edit } = await submitLocationEdit();
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const location = await createTestLocation(ao.id);
+      const correction = {
+        ...edit,
+        originalRegionId: region.id,
+        originalAoId: ao.id,
+        originalLocationId: location.id,
+        aoName: ao.name,
+      };
+
+      await mockAuthWithSession(
+        createEditorSession({
+          orgId: region.id,
+          orgName: region.name,
+        }),
+      );
+      await expect(
+        client.request.validateSubmissionByAdmin(correction),
+      ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      expect(mockNotifyMapDataChange).not.toHaveBeenCalled();
+      const [row] = await db
+        .select()
+        .from(schema.updateRequests)
+        .where(eq(schema.updateRequests.id, edit.id));
+      expect(row).toMatchObject({
+        status: "pending",
+        regionId: edit.originalRegionId,
+        reviewedBy: null,
+      });
+
+      await mockAuthWithSession(await createAdminSession());
+      const approval =
+        await client.request.validateSubmissionByAdmin(correction);
+      expect(approval.status).toBe("approved");
+    });
+
+    it.each(["location", "AO"])(
+      "credits the reviewer when the %s changes",
+      async (changed) => {
+        const { client, edit } = await submitLocationEdit();
+        const admin = await createAdminSession();
+        await mockAuthWithSession(admin);
+        const target =
+          changed === "location"
+            ? {
+                originalLocationId: (
+                  await createTestLocation(edit.originalAoId)
+                ).id,
+              }
+            : { originalAoId: (await createTestAO(edit.originalRegionId)).id };
+        await client.request.validateSubmissionByAdmin({ ...edit, ...target });
+        const [saved] = await db
+          .select()
+          .from(schema.updateRequests)
+          .where(eq(schema.updateRequests.id, edit.id));
+        expect(saved).toMatchObject({
+          status: "approved",
+          submittedBy: admin.user?.email,
+          reviewedBy: admin.user?.email,
+        });
+      },
+    );
+
+    it.each(["edit_ao_and_location", "delete_ao"] as const)(
+      "%s cannot replace a pending edit inserted after the initial ID check",
+      async (requestType) => {
+        const { client, edit } = await submitLocationEdit();
+        const id = crypto.randomUUID();
+        createdRequestIds.push(id);
+        mockNotifyMapChangeRequest.mockClear();
+
+        // Let the competing submission commit between the preflight read and insert.
+        const record = requestHandlers.recordUpdateRequest;
+        const spy = vi
+          .spyOn(requestHandlers, "recordUpdateRequest")
+          .mockImplementationOnce(async (params) => {
+            await client.request.submitEditAOAndLocationRequest({
+              ...edit,
+              id,
+              locationLat: 38,
+            });
+            return record(params);
+          });
+        onTestFinished(() => spy.mockRestore());
+
+        const submission =
+          requestType === "delete_ao"
+            ? client.request.submitDeleteAORequest({ ...edit, id, requestType })
+            : client.request.submitEditAOAndLocationRequest({
+                ...edit,
+                id,
+                locationLat: 37,
+              });
+        await expect(submission).rejects.toMatchObject({ code: "CONFLICT" });
+        expect(mockNotifyMapChangeRequest).toHaveBeenCalledTimes(1);
+        const [saved] = await db
+          .select()
+          .from(schema.updateRequests)
+          .where(eq(schema.updateRequests.id, id));
+        expect(saved?.locationLat).toBe(38);
+      },
+    );
+
+    it("keeps the submitter's status visible when a reviewer corrects the pin", async () => {
+      const { client, edit, location } = await submitLocationEdit();
+      const lookup = { id: edit.id, locationId: location.id };
       expect(await client.request.myLocationEditStatus(lookup)).toBe("pending");
       expect(
         await client.request.myLocationEditStatus({

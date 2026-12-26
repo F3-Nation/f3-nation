@@ -15,7 +15,7 @@ import type {
   MoveEventToNewAOType,
   MoveEventToNewLocationType,
 } from "@acme/validators/request-schemas";
-import { eq, schema } from "@acme/db";
+import { eq, ne, schema } from "@acme/db";
 import { PRESERVED_META_FIELDS } from "@acme/shared/app/types";
 import { RequestInsertSchema } from "@acme/validators";
 
@@ -175,6 +175,7 @@ export const recordUpdateRequest = async (params: {
   updateRequest: Pick<UpdateRequestData, "requestType" | "submittedBy"> &
     Record<string, unknown>;
   status: "approved" | "pending" | "rejected";
+  lockedLocationEdit?: boolean;
 }): Promise<typeof dbSchema.updateRequests.$inferSelect> => {
   const reviewedAt =
     params.status === "pending" ? undefined : new Date().toISOString();
@@ -286,27 +287,34 @@ export const recordUpdateRequest = async (params: {
   const { id: requestId, ...updateData } = updateRequestInsertData;
 
   try {
-    const [updated] = await params.ctx.db
+    // A concurrent insert can claim an ID that the lock check found unused.
+    // Only a locked review can replace a location edit. Fresh edits never upsert.
+    const insert = params.ctx.db
       .insert(schema.updateRequests)
-      .values(updateRequestInsertData)
-      .onConflictDoUpdate({
-        target: [schema.updateRequests.id],
-        set: updateData, // Don't include id in set clause
-      })
-      .returning();
-
-    logInfo("api.update_request.recorded", { requestId });
-
+      .values(updateRequestInsertData);
+    const target = schema.updateRequests.id;
+    const [updated] = await (
+      updateRequestInsertData.requestType === "edit_ao_and_location" &&
+      !params.lockedLocationEdit
+        ? insert.onConflictDoNothing({ target })
+        : insert.onConflictDoUpdate({
+            target,
+            set: updateData,
+            setWhere: params.lockedLocationEdit
+              ? undefined
+              : ne(schema.updateRequests.requestType, "edit_ao_and_location"),
+          })
+    ).returning();
     if (!updated) {
-      throw new ORPCError("INTERNAL_SERVER_ERROR", {
-        message: "Failed to update request record",
+      throw new ORPCError("CONFLICT", {
+        message: "This request ID is already in use.",
       });
     }
-
+    logInfo("api.update_request.recorded", { requestId });
     return updated;
   } catch (error) {
-    logError("api.update_request.db_error", { requestId }, error);
     if (error instanceof ORPCError) throw error;
+    logError("api.update_request.db_error", { requestId }, error);
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
       message: "Failed to record update request",
     });

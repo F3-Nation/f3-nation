@@ -1003,6 +1003,7 @@ export const requestRouter = {
             ctx,
             input,
             handler: handleEditAOAndLocation,
+            reviewingLocationEdit: true,
           });
         case "move_ao_to_different_region":
           return await handleRequest({
@@ -1270,6 +1271,7 @@ type HandleableRequestInput = CheckRequestInput & {
 
 interface HandleRequestInput<T extends HandleableRequestInput> {
   ctx: Context;
+  reviewingLocationEdit?: boolean;
   input: T;
   handler: (ctx: Context, input: T) => Promise<CreatedEntityIds | void>;
 }
@@ -1278,6 +1280,7 @@ const handleRequest = async <T extends HandleableRequestInput>({
   ctx,
   input,
   handler,
+  reviewingLocationEdit = false,
 }: HandleRequestInput<T>): Promise<{
   status: "approved" | "pending" | "rejected";
   updateRequest: { id: string };
@@ -1307,12 +1310,14 @@ const handleRequest = async <T extends HandleableRequestInput>({
         // for the submit path. Without this, a second approve re-runs the apply
         // handler — duplicating created entities — while onConflictDoUpdate reuses
         // the same audit row. (#11)
+        let lockedLocationEdit = false;
         const existingId = typeof input.id === "string" ? input.id : undefined;
         if (existingId) {
           const [existing] = await tx
             .select({
               status: schema.updateRequests.status,
               requestType: schema.updateRequests.requestType,
+              regionId: schema.updateRequests.regionId,
               locationId: schema.updateRequests.locationId,
               aoId: schema.updateRequests.aoId,
               submittedBy: schema.updateRequests.submittedBy,
@@ -1325,15 +1330,43 @@ const handleRequest = async <T extends HandleableRequestInput>({
               message: `This request has already been ${existing.status}.`,
             });
           }
-          // A reviewer may correct the pin. Preserve the original submitter
-          // from the locked row so only they can follow this edit's status.
           if (
-            existing?.requestType === "edit_ao_and_location" &&
-            input.requestType === existing.requestType &&
-            input.originalLocationId === existing.locationId &&
-            input.originalAoId === existing.aoId
+            existing &&
+            (existing.requestType === "edit_ao_and_location" ||
+              input.requestType === "edit_ao_and_location")
           ) {
-            updateRequestData.submittedBy = existing.submittedBy;
+            if (
+              !reviewingLocationEdit ||
+              input.requestType !== existing.requestType
+            ) {
+              throw new ORPCError("CONFLICT", {
+                message: "This request ID is already in use.",
+              });
+            }
+            // The review form can point at a different region. The reviewer
+            // still needs edit rights where the original request was filed.
+            if (existing.regionId !== input.originalRegionId) {
+              const { success } = await checkHasRoleOnOrg({
+                orgId: existing.regionId,
+                session: txCtx.session,
+                db: txCtx.db,
+                roleName: "editor",
+              });
+              if (!success) {
+                throw new ORPCError("UNAUTHORIZED", {
+                  message: "You are not authorized to edit this region",
+                });
+              }
+            }
+            lockedLocationEdit = true;
+            // Approval would otherwise record the reviewer as the submitter, and
+            // the original submitter could no longer look up their edit's status.
+            if (
+              input.originalLocationId === existing.locationId &&
+              input.originalAoId === existing.aoId
+            ) {
+              updateRequestData.submittedBy = existing.submittedBy;
+            }
           }
         }
         let notificationRegionId: number | null = null;
@@ -1437,6 +1470,7 @@ const handleRequest = async <T extends HandleableRequestInput>({
         }
         const updateRequest = await recordUpdateRequest({
           ctx: txCtx,
+          lockedLocationEdit,
           updateRequest: {
             ...updateRequestData,
             reviewedBy: email,

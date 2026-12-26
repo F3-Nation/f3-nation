@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useMemo } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef } from "react";
 import dayjs from "dayjs";
 
 import { DEFAULT_CENTER } from "@acme/shared/app/constants";
@@ -23,8 +23,9 @@ import { filterData } from "~/utils/filtered-data";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
 import { filterStore } from "~/utils/store/filter";
 import { mapStore } from "~/utils/store/map";
+import type { MarkerRetry } from "~/utils/marker-positions";
 import {
-  checkMarkerRequest,
+  watchMarkerRequest,
   reconcileSavedMarker,
 } from "~/utils/marker-positions";
 
@@ -255,28 +256,23 @@ export const FilteredMapResultsProvider = (params: { children: ReactNode }) => {
   }, [serverMarkers, saved, dataUpdatedAt]);
 
   const drafts = mapStore.use.modifiedLocationMarkers();
+  const retries = useRef(new Map<string, MarkerRetry>());
   useEffect(() => {
-    const pending = Object.entries(drafts).filter(
-      ([, draft]) => draft.requestId,
-    );
-    if (!pending.length) return;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    async function checkPending() {
-      if (!document.hidden) {
-        await Promise.all(
-          pending.map(([id, draft]) =>
-            checkMarkerRequest(Number(id), draft, controller.signal),
-          ),
-        );
-      }
-      if (!controller.signal.aborted)
-        timer = setTimeout(() => void checkPending(), 60_000);
+    const active = new Map<string, MarkerRetry>();
+    const stop: (() => void)[] = [];
+    for (const [id, draft] of Object.entries(drafts)) {
+      if (!draft.requestId) continue;
+      const retry = retries.current.get(draft.requestId) ?? {
+        delay: 0,
+        retryAt: 0,
+        reported: false,
+      };
+      active.set(draft.requestId, retry);
+      stop.push(watchMarkerRequest(Number(id), draft, retry));
     }
-    void checkPending();
+    retries.current = active;
     return () => {
-      controller.abort();
-      clearTimeout(timer);
+      for (const cancel of stop) cancel();
     };
   }, [drafts, serverMarkers, dataUpdatedAt]);
 

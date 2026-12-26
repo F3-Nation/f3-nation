@@ -1,9 +1,14 @@
+import { ORPCError } from "@orpc/client";
 import { QueryClient } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import dayjs from "dayjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("posthog-js", () => ({ default: { captureException: vi.fn() } }));
+const { captureException, invalidateQueries } = vi.hoisted(() => ({
+  captureException: vi.fn(),
+  invalidateQueries: vi.fn(),
+}));
+vi.mock("posthog-js", () => ({ default: { captureException } }));
 vi.mock("~/env", () => ({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } }));
 
 const { queryStates, readStatus, readLocation, dismiss } = vi.hoisted(() => ({
@@ -25,6 +30,7 @@ vi.mock("~/orpc/react", () => {
   const queryOptions = (key: string) => () => ({ key });
   return {
     getQueryClient: () => cache,
+    invalidateQueries,
     useQuery: ({ key }: { key: string }) => ({
       data: queryStates.get(key)?.data,
       isError: false,
@@ -171,19 +177,40 @@ describe("FilteredMapResultsProvider status details", () => {
 });
 
 describe("approved marker positions", () => {
-  const draft = { lat: 36, lng: -81, requestId: "request-10" };
-  const confirmed = { lat: 37, lon: -82 };
+  const pin = { lat: 36, lng: -81, dragId: "drag-10" };
+  const draft = { ...pin, requestId: "request-10" };
+  const confirmed = {
+    id: 10,
+    lat: 37,
+    lon: -82,
+    locationAddress: "456 Main St",
+    events: [{ aoName: "New AO" }],
+  };
+  const live = { location: confirmed };
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const minute = 60_000;
+
   beforeEach(() => {
     readStatus.mockReset().mockResolvedValue("pending");
     readLocation
       .mockReset()
       .mockResolvedValue({ location: { id: 10, lat: 36, lon: -81 } });
     dismiss.mockClear();
+    captureException.mockClear();
+    invalidateQueries.mockClear();
     cache.setQueryData(["location", 10], {
-      location: { id: 10, lat: 35.5, lon: -80.5 },
+      location: {
+        id: 10,
+        lat: 35.5,
+        lon: -80.5,
+        locationAddress: "123 Main St",
+        events: [{ aoName: "Old AO" }],
+      },
     });
   });
   afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
     cache.clear();
     mapStore.setState({
       savedLocationMarkers: {},
@@ -216,81 +243,91 @@ describe("approved marker positions", () => {
     mapStore.setState({ savedLocationMarkers: { 10: { lat: 36, lng: -81 } } });
     const { rerender } = render(view(35.5, -80.5));
     expect(screen.getByText("36,-81")).toBeInTheDocument();
-    readLocation.mockResolvedValue({ location: { id: 10, ...confirmed } });
+    readLocation.mockResolvedValue(live);
     rerender(view(37, -82));
     expect(await screen.findByText("37,-82")).toBeInTheDocument();
     expect(mapStore.get("savedLocationMarkers")).toEqual({});
-    expect(cache.getQueryData(["location", 10])).toMatchObject({
-      location: confirmed,
-    });
+    expect(cache.getQueryData(["location", 10])).toEqual(live);
   });
 
-  it("retires a queued draft after approval with the admin's corrected coordinates", async () => {
-    mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
-    const { rerender } = render(view(35.5, -80.5));
-    await waitFor(() =>
-      expect(readStatus).toHaveBeenCalledWith(
-        {
-          id: draft.requestId,
-          locationId: 10,
-        },
-        expect.anything(),
-      ),
-    );
-    expect(dismiss).not.toHaveBeenCalled();
-    readStatus.mockResolvedValue("approved");
-    readLocation.mockResolvedValue({ location: { id: 10, ...confirmed } });
-    rerender(view(37, -82));
-    await waitFor(() =>
-      expect(dismiss).toHaveBeenCalledWith("marker-draft-10"),
-    );
-    expect(mapStore.get("modifiedLocationMarkers")).toEqual({});
-    expect(cache.getQueryData(["location", 10])).toMatchObject({
-      location: confirmed,
-    });
-  });
+  it.each(["stale", "empty"])(
+    "caches the full admin correction when approving with a %s cache",
+    async (initial) => {
+      if (initial === "empty") cache.clear();
+      mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
+      const { rerender } = render(view(35.5, -80.5));
+      await waitFor(() =>
+        expect(readStatus).toHaveBeenCalledWith(
+          {
+            id: draft.requestId,
+            locationId: 10,
+          },
+          expect.anything(),
+        ),
+      );
+      expect(dismiss).not.toHaveBeenCalled();
+      readStatus.mockResolvedValue("approved");
+      readLocation.mockResolvedValue(live);
+      rerender(view(37, -82));
+      await waitFor(() =>
+        expect(dismiss).toHaveBeenCalledWith("marker-draft-10"),
+      );
+      expect(mapStore.get("modifiedLocationMarkers")).toEqual({});
+      expect(cache.getQueryData(["location", 10])).toEqual(live);
+    },
+  );
 
   it.each(["pending", "rejected", null])(
     "keeps a draft when another editor moves the pin and its status is %s",
     async (status) => {
+      vi.useFakeTimers();
       readStatus.mockResolvedValue(status);
       mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
       render(view(37, -82));
-      await waitFor(() => expect(readStatus).toHaveBeenCalled());
-      expect(mapStore.get("modifiedLocationMarkers")[10]).toMatchObject({
-        lat: 36,
-        lng: -81,
-      });
+      await advance(0);
+      expect(mapStore.get("modifiedLocationMarkers")[10]).toEqual(
+        status === "pending" ? draft : pin,
+      );
+      await advance(minute);
+      expect(readStatus).toHaveBeenCalledTimes(status === "pending" ? 2 : 1);
       expect(dismiss).not.toHaveBeenCalled();
     },
   );
 
-  it("never clears a newer drag when a delayed approval arrives", async () => {
-    let resolve!: (status: string) => void;
-    const response = new Promise<string>((done) => {
-      resolve = done;
-    });
-    readStatus.mockReturnValue(response);
-    mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
-    render(view(37, -82));
-    await waitFor(() => expect(readStatus).toHaveBeenCalled());
-    const newer = { lat: 36, lng: -81 };
-    await act(async () => {
-      mapStore.setState({ modifiedLocationMarkers: { 10: newer } });
-      resolve("approved");
-      await response;
-    });
-    expect(mapStore.get("modifiedLocationMarkers")[10]).toBe(newer);
-    expect(dismiss).not.toHaveBeenCalled();
-  });
+  it.each([
+    { ...pin, dragId: "second-drag" },
+    { ...pin, requestId: "second-submission" },
+  ])(
+    "protects a newer draft or submission from a delayed approval (%o)",
+    async (newer) => {
+      let resolve!: (status: string) => void;
+      const response = new Promise<string>((done) => {
+        resolve = done;
+      });
+      readStatus.mockReturnValueOnce(response);
+      mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
+      render(view(37, -82));
+      await waitFor(() => expect(readStatus).toHaveBeenCalled());
+      await act(async () => {
+        mapStore.setState({ modifiedLocationMarkers: { 10: newer } });
+        resolve("approved");
+        await response;
+      });
+      expect(mapStore.get("modifiedLocationMarkers")[10]).toBe(newer);
+      expect(dismiss).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps the saved pin on a failed read and retries on refresh", async () => {
     mapStore.setState({ savedLocationMarkers: { 10: { lat: 36, lng: -81 } } });
-    readLocation.mockRejectedValueOnce(new Error("Offline"));
+    readLocation.mockRejectedValueOnce(
+      new ORPCError("SERVICE_UNAVAILABLE", { status: 503 }),
+    );
     const { rerender } = render(view(37, -82));
     await waitFor(() => expect(readLocation).toHaveBeenCalledTimes(1));
+    expect(captureException).not.toHaveBeenCalled();
     expect(screen.getByText("36,-81")).toBeInTheDocument();
-    readLocation.mockResolvedValue({ location: { id: 10, ...confirmed } });
+    readLocation.mockResolvedValue(live);
     rerender(view(37, -82));
     expect(await screen.findByText("37,-82")).toBeInTheDocument();
   });
@@ -298,7 +335,7 @@ describe("approved marker positions", () => {
   it("ignores a late location read after another save", async () => {
     let finish!: () => void;
     const delayed = new Promise((resolve) => {
-      finish = () => resolve({ location: { id: 10, ...confirmed } });
+      finish = () => resolve(live);
     });
     const next = { lat: 38, lng: -83 };
     readLocation.mockReturnValueOnce(delayed);
@@ -313,29 +350,113 @@ describe("approved marker positions", () => {
     expect(screen.getByText("38,-83")).toBeInTheDocument();
     expect(mapStore.get("savedLocationMarkers")[10]).toBe(next);
     expect(cache.getQueryData(["location", 10])).not.toMatchObject({
-      location: confirmed,
+      location: { lat: confirmed.lat, lon: confirmed.lon },
     });
   });
 
-  it("checks a queued move while the map is open and stops on approval", async () => {
+  it("retries a status outage without reporting it and stops after approval", async () => {
     vi.useFakeTimers();
+    readStatus
+      .mockRejectedValueOnce(
+        new ORPCError("SERVICE_UNAVAILABLE", { status: 503 }),
+      )
+      .mockResolvedValue("approved");
+    readLocation.mockResolvedValue(live);
+    mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
+    render(view(35.5, -80.5));
+    await advance(minute);
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(captureException).not.toHaveBeenCalled();
+    await advance(minute);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("37,-82")).toBeInTheDocument();
+    await advance(minute);
+    expect(readStatus).toHaveBeenCalledTimes(2);
+  });
+
+  it("backs off on repeated 401s, reports once, and resumes normal checks after sign-in", async () => {
+    vi.useFakeTimers();
+    readStatus.mockImplementation(async () => {
+      throw new ORPCError("UNAUTHORIZED", { status: 401 });
+    });
+    mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
+    render(view(35.5, -80.5));
+    await advance(0);
+    for (const [index, minutes] of [2, 4, 8, 15, 15].entries()) {
+      await advance(minutes * minute - 1);
+      expect(readStatus).toHaveBeenCalledTimes(index + 1);
+      await advance(1);
+      expect(readStatus).toHaveBeenCalledTimes(index + 2);
+    }
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(dismiss).not.toHaveBeenCalled();
+    readStatus
+      .mockResolvedValueOnce("pending")
+      .mockResolvedValueOnce("approved");
+    await advance(15 * minute);
+    expect(dismiss).not.toHaveBeenCalled();
+    await advance(minute);
+    expect(dismiss).toHaveBeenCalledWith("marker-draft-10");
+  });
+
+  it("keeps a failing pin's retry delay across a refresh without delaying other pins", async () => {
+    vi.useFakeTimers();
+    readStatus.mockImplementation(
+      async ({ locationId }: { locationId: number }) => {
+        if (locationId === 10) throw new ORPCError("UNAUTHORIZED");
+        return "pending";
+      },
+    );
+    const other = { ...pin, dragId: "drag-11", requestId: "request-11" };
+    mapStore.setState({ modifiedLocationMarkers: { 10: draft, 11: other } });
+    const { rerender } = render(view(35.5, -80.5));
+    await advance(0);
+    await advance(minute);
+    expect(readStatus).toHaveBeenCalledTimes(3);
+    expect(readStatus).toHaveBeenLastCalledWith(
+      { id: other.requestId, locationId: 11 },
+      expect.anything(),
+    );
+    rerender(view(37, -82));
+    await advance(0);
+    expect(readStatus).toHaveBeenCalledTimes(4);
+    expect(readStatus).toHaveBeenLastCalledWith(
+      { id: other.requestId, locationId: 11 },
+      expect.anything(),
+    );
+    await advance(minute);
+    expect(readStatus).toHaveBeenCalledTimes(6);
+    expect(captureException).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not poll while hidden and resumes when visible", async () => {
+    vi.useFakeTimers();
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
     try {
-      readStatus
-        .mockRejectedValueOnce(new Error("Offline"))
-        .mockResolvedValue("approved");
-      readLocation.mockResolvedValue({ location: { id: 10, ...confirmed } });
       mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
       render(view(35.5, -80.5));
-      await act(() => vi.advanceTimersByTimeAsync(0));
-      expect(dismiss).not.toHaveBeenCalled();
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
-      expect(dismiss).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("37,-82")).toBeInTheDocument();
-      await act(() => vi.advanceTimersByTimeAsync(60_000));
-      expect(readStatus).toHaveBeenCalledTimes(2);
+      await advance(minute);
+      expect(readStatus).not.toHaveBeenCalled();
+      hidden.mockReturnValue(false);
+      await advance(minute);
+      expect(readStatus).toHaveBeenCalledTimes(1);
     } finally {
-      vi.useRealTimers();
+      hidden.mockRestore();
     }
+  });
+
+  it("clears an approved pin with no current workouts and refreshes the map", async () => {
+    vi.useFakeTimers();
+    readStatus.mockResolvedValue("approved");
+    readLocation.mockResolvedValue({ location: null });
+    mapStore.setState({ modifiedLocationMarkers: { 10: draft } });
+    render(view(35.5, -80.5));
+    await advance(0);
+    expect(mapStore.get("modifiedLocationMarkers")).toEqual({});
+    expect(dismiss).toHaveBeenCalledWith("marker-draft-10");
+    expect(invalidateQueries).toHaveBeenCalledWith("map");
+    await advance(minute);
+    expect(readStatus).toHaveBeenCalledTimes(1);
   });
 
   it("ignores stale map data until a refresh confirms the saved position", () => {

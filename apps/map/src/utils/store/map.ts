@@ -1,7 +1,10 @@
 import { DEFAULT_CENTER, DEFAULT_ZOOM } from "@acme/shared/app/constants";
 import { ZustandStore } from "@acme/shared/common/classes";
 
-export type MarkerDraft = google.maps.LatLngLiteral & { requestId?: string };
+export type MarkerDraft = google.maps.LatLngLiteral & {
+  dragId: string;
+  requestId?: string;
+};
 
 type NearbyLocationCenterType =
   "self" | "search" | "manual-update" | "default" | "click" | "random";

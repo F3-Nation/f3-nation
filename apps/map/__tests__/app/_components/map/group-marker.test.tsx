@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const h = vi.hoisted(() => ({
@@ -107,6 +107,7 @@ const renderMarker = (showDayLabels: boolean) =>
 
 describe("workout markers", () => {
   afterEach(() => {
+    cleanup();
     mapStore.setState({ modifiedLocationMarkers: {} });
   });
 
@@ -130,6 +131,16 @@ describe("workout markers", () => {
           'Select "Edit AO" → "Edit AO details" → "Update AO and Location" to submit the change.',
       }),
     );
+  });
+
+  it("assigns a new drag ID even if the pin lands at the same coordinates", () => {
+    renderMarker(false);
+    fireEvent.dragEnd(screen.getByTestId("marker"));
+    const first = mapStore.get("modifiedLocationMarkers")[5];
+    expect(first?.dragId).toBeTruthy();
+    fireEvent.dragEnd(screen.getByTestId("marker"));
+    const second = mapStore.get("modifiedLocationMarkers")[5];
+    expect(second?.dragId).not.toBe(first?.dragId);
   });
 
   it("is a plain pin below the day-label zoom", () => {

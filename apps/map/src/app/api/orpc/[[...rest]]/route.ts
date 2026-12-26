@@ -46,6 +46,7 @@ export const PUBLIC_PATHS = new Set([
 // UNAUTHORIZED from the API itself, since these remain `protectedProcedure`.
 export const SIGNED_IN_ONLY_PATHS = new Set([
   "/v1/request/canEditRegions",
+  "/v1/request/myLocationEditStatus",
   "/v1/request/rejectSubmission",
   "/v1/request/submitCreateAOAndLocationAndEventRequest",
   "/v1/request/submitCreateEventRequest",

@@ -92,7 +92,7 @@ export const FeatureMarker = ({
       mapStore.setState({
         modifiedLocationMarkers: {
           ...mapStore.get("modifiedLocationMarkers"),
-          [id]: { lat, lng },
+          [id]: { lat, lng, dragId: crypto.randomUUID() },
         },
       });
 

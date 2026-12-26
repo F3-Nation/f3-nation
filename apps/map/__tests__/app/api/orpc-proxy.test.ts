@@ -11,13 +11,13 @@ const fetchSpy = vi
   // A fresh Response per call: the proxy takes its own reader on every body,
   // which locks it, so a shared Response would fail on the next request.
   .mockImplementation(() => Promise.resolve(new Response("ok")));
-vi.stubGlobal("fetch", fetchSpy);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("oRPC proxy route", () => {
   beforeEach(() => {
     vi.resetModules();
+    vi.stubGlobal("fetch", fetchSpy);
     fetchSpy.mockClear();
     logWarn.mockClear();
     vi.stubEnv("F3_API_BASE_URL", "http://localhost:3001");
@@ -26,6 +26,7 @@ describe("oRPC proxy route", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   });
 
@@ -62,6 +63,70 @@ describe("oRPC proxy route", () => {
     const headers = fetchSpy.mock.calls[0]![1].headers as Headers;
 
     expect(headers.get("cookie")).toContain("authjs.session-token");
+  });
+
+  it("forwards the map client's location edit status call with the user's cookie", async () => {
+    const { POST } = await import("~/app/api/orpc/[[...rest]]/route");
+    const { client } = await import("~/orpc/client");
+    vi.stubGlobal("window", { location: new URL("http://localhost:3000") });
+    const input = {
+      id: "83e69060-8618-40b3-95da-2d9e07a2e0ed",
+      locationId: 10,
+    };
+    const cookie = "authjs.session-token=user-session-abc123";
+    // The browser sends the session cookie on the first hop to the map.
+    fetchSpy
+      .mockImplementationOnce((request) => {
+        const browserRequest = new NextRequest(request);
+        browserRequest.headers.set("cookie", cookie);
+        return POST(browserRequest);
+      })
+      .mockResolvedValueOnce(Response.json({ json: "approved" }));
+
+    await expect(client.request.myLocationEditStatus(input)).resolves.toBe(
+      "approved",
+    );
+
+    const [url, init] = fetchSpy.mock.calls[1]!;
+    expect(url.href).toBe(
+      "http://localhost:3001/v1/request/myLocationEditStatus",
+    );
+    expect(init.method).toBe("POST");
+    expect(await new Response(init.body).json()).toEqual({ json: input });
+    const headers = new Headers(init.headers);
+    expect(headers.get("cookie")).toBe(cookie);
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.has("x-api-key")).toBe(false);
+  });
+
+  it("passes through the API's denial of a signed-out status check", async () => {
+    const { POST } = await import("~/app/api/orpc/[[...rest]]/route");
+    fetchSpy.mockResolvedValueOnce(
+      Response.json({ code: "UNAUTHORIZED" }, { status: 401 }),
+    );
+    const response = await POST(
+      new NextRequest(
+        "http://localhost:3000/api/orpc/v1/request/myLocationEditStatus?batch=1",
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer crafted-token",
+            "x-api-key": "crafted-key",
+          },
+        },
+      ),
+    );
+
+    expect(response.status).toBe(401);
+    expect(response.headers.get("cache-control")).toBe(
+      "no-store, no-transform",
+    );
+    const [url, init] = fetchSpy.mock.calls[0]!;
+    expect(url.search).toBe("?batch=1");
+    const headers = new Headers(init.headers);
+    expect(headers.has("cookie")).toBe(false);
+    expect(headers.has("authorization")).toBe(false);
+    expect(headers.has("x-api-key")).toBe(false);
   });
 
   it("forwards a public path with no Authorization header", async () => {
@@ -185,7 +250,12 @@ describe("oRPC proxy route", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it.each(["/v1/User/byId", "/v1/user/byId/", "/v1//user/byId"])(
+  it.each([
+    "/v1/User/byId",
+    "/v1/user/byId/",
+    "/v1//user/byId",
+    "/v1/request/myLocationEditStatus/unknown",
+  ])(
     "rejects near-miss variant %s of an off-list path without calling fetch",
     async (path) => {
       const { POST } =

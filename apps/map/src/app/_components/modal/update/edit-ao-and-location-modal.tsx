@@ -36,10 +36,11 @@ export const EditAoAndLocationModal = ({
     if (lat == null || lng == null) return result;
 
     const drafts = mapStore.get("modifiedLocationMarkers");
+    const current = drafts[id];
     if (
       result.status === "pending" &&
       markerDraft &&
-      drafts[id] === markerDraft
+      (!current || current.dragId === markerDraft.dragId)
     ) {
       mapStore.setState({
         modifiedLocationMarkers: {

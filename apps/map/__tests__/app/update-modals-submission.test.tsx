@@ -324,8 +324,8 @@ describe("update modal submission", () => {
 });
 
 describe("marker draft notice", () => {
-  const draft = { lat: 35.5, lng: -80.5 };
-  const other = { lat: 38, lng: -82 };
+  const draft = { lat: 35.5, lng: -80.5, dragId: "first" };
+  const other = { lat: 38, lng: -82, dragId: "other" };
   const submit = vi.fn();
 
   beforeEach(() => {
@@ -460,19 +460,102 @@ describe("marker draft notice", () => {
     },
   );
 
-  it.each([{ lat: 36, lng: -81 }, { ...draft }])(
-    "keeps a newer drag to $lat, $lng while approval is in flight",
-    async (newer) => {
-      let approve!: () => void;
+  it.each([
+    ["rejected", "approved"],
+    ["rejected", "pending"],
+    ["approved", "approved"],
+    ["approved", "pending"],
+  ])(
+    "tracks the open form when a prior request is %s before a new %s response",
+    async (previous, status) => {
+      const queued = { ...draft, requestId: "previous" };
+      mapStore.setState({ modifiedLocationMarkers: { 10: queued, 11: other } });
+      submit.mockResolvedValue({ status, updateRequest: { id: "next" } });
+      renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+      // The status poll settles without a new drag while the editor is open.
+      if (previous === "approved") {
+        mapStore.setState({
+          modifiedLocationMarkers: { 11: other },
+          savedLocationMarkers: { 10: { lat: 36, lng: -81 } },
+        });
+      } else {
+        mapStore.setState({
+          modifiedLocationMarkers: { 10: { ...draft }, 11: other },
+        });
+      }
+      fireEvent.change(screen.getByDisplayValue("35.5"), {
+        target: { value: "36.5" },
+      });
+      save();
+      await waitFor(() => expect(closeModal).toHaveBeenCalled());
+      if (status === "approved") {
+        expect(mapStore.get("modifiedLocationMarkers")).toEqual({ 11: other });
+        expect(mapStore.get("savedLocationMarkers")[10]).toEqual({
+          lat: 36.5,
+          lng: draft.lng,
+        });
+        expect(toast.dismiss).toHaveBeenCalledWith("marker-draft-10");
+      } else {
+        expect(mapStore.get("modifiedLocationMarkers")).toEqual({
+          10: { ...draft, requestId: "next" },
+          11: other,
+        });
+        expect(toast.dismiss).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("updates a saved pin on a second edit without another drag", async () => {
+    submit.mockResolvedValue({ status: "approved" });
+    const first = renderWithProviders(
+      <EditAoAndLocationModal data={await openEditor()} />,
+    );
+    save();
+    await waitFor(() => expect(closeModal).toHaveBeenCalled());
+    first.unmount();
+
+    renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+    fireEvent.change(screen.getByDisplayValue("35.5"), {
+      target: { value: "36.5" },
+    });
+    save();
+    await waitFor(() => expect(closeModal).toHaveBeenCalledTimes(2));
+    expect(mapStore.get("savedLocationMarkers")[10]).toEqual({
+      lat: 36.5,
+      lng: -80.5,
+    });
+    expect(await openEditor()).toMatchObject({ locationLat: 36.5 });
+  });
+
+  it("does not create a saved position for a normal edit without a marker move", async () => {
+    mapStore.setState({ modifiedLocationMarkers: { 11: other } });
+    submit.mockResolvedValue({ status: "approved" });
+    renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+    save();
+    await waitFor(() => expect(closeModal).toHaveBeenCalled());
+    expect(mapStore.get("savedLocationMarkers")).toEqual({});
+    expect(toast.dismiss).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: "approved", lat: 36, lng: -81 },
+    { status: "approved", lat: draft.lat, lng: draft.lng },
+    { status: "pending", lat: 36, lng: -81 },
+    { status: "pending", lat: draft.lat, lng: draft.lng },
+  ])(
+    "keeps a newer drag to $lat, $lng while a $status response is in flight",
+    async ({ status, lat, lng }) => {
+      const newer = { lat, lng, dragId: "newer" };
+      let finish!: () => void;
       const response = new Promise((resolve) => {
-        approve = () => resolve({ status: "approved" });
+        finish = () => resolve({ status, updateRequest: { id: "request-10" } });
       });
       submit.mockReturnValue(response);
       renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
       save();
       await waitFor(() => expect(submit).toHaveBeenCalled());
       mapStore.setState({ modifiedLocationMarkers: { 10: newer, 11: other } });
-      approve();
+      finish();
       await waitFor(() => expect(closeModal).toHaveBeenCalled());
       expect(mapStore.get("modifiedLocationMarkers")).toEqual({
         10: newer,
