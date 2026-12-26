@@ -174,6 +174,15 @@ accurate while regions retain control over their own data.
 - **AC-24** — GIVEN a user drags the marker again while the request is in
   flight WHEN the earlier edit is approved THEN the newer position and its
   warning remain. Other locations' drafts and warnings are unaffected.
+- **AC-25** — GIVEN a submitted move is pending WHEN an admin approves it
+  with or without corrections THEN the submitter's open map clears the
+  matching draft and warning and uses the current location. Only the
+  submitter can check that edit's status through the map. Another person's
+  move alone does not count as approval.
+- **AC-26** — GIVEN a saved position WHEN the next map refresh skips it
+  and shows a later edit THEN the map and editor use the newer position
+  once confirmed by the location record. A stale dataset or failed lookup
+  must not undo the save.
 
 ## 5. Roles & authorization (RBAC)
 

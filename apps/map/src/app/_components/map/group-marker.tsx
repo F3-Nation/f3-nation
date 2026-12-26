@@ -54,7 +54,9 @@ export const FeatureMarker = ({
   const modifiedLocation = mapStore.useBoundStore(
     (s) => s.modifiedLocationMarkers[id],
   );
-  const position = modifiedLocation ?? _position;
+  const position = modifiedLocation
+    ? { lat: modifiedLocation.lat, lng: modifiedLocation.lng }
+    : _position;
 
   const events = filteredLocationMarkers?.find(
     (marker) => marker.id === id,

@@ -430,18 +430,29 @@ describe("marker draft notice", () => {
     expect(toast.dismiss).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["pending", "rejected", "offline"])(
+  it("links a pending request to the submitted draft only", async () => {
+    submit.mockResolvedValue({
+      status: "pending",
+      updateRequest: { id: "request-10" },
+    });
+    renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
+    save();
+    await waitFor(() => expect(closeModal).toHaveBeenCalled());
+    expect(mapStore.get("modifiedLocationMarkers")).toEqual({
+      10: { ...draft, requestId: "request-10" },
+      11: other,
+    });
+    expect(toast.dismiss).not.toHaveBeenCalled();
+  });
+
+  it.each(["rejected", "offline"])(
     "keeps the draft when the request is %s",
     async (status) => {
       if (status === "offline") submit.mockRejectedValue(new Error("Offline"));
       else submit.mockResolvedValue({ status });
       renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
       save();
-      await waitFor(() =>
-        expect(
-          status === "pending" ? closeModal : toast.error,
-        ).toHaveBeenCalled(),
-      );
+      await waitFor(() => expect(toast.error).toHaveBeenCalled());
       expect(submit).toHaveBeenCalled();
       expect(toast.dismiss).not.toHaveBeenCalled();
       expect(mapStore.get("modifiedLocationMarkers")[10]).toEqual(draft);

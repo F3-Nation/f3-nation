@@ -677,6 +677,39 @@ export const requestRouter = {
         );
       return { request: request ?? null };
     }),
+  myLocationEditStatus: protectedProcedure
+    .input(
+      z.object({
+        id: z.uuid(),
+        locationId: z.number().int().positive().max(2147483647),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/my-location-edit-status",
+      tags: ["request"],
+      summary: "Check the status of your own location edit",
+      description:
+        "Returns the status of a matching location edit submitted by the signed-in user, or null when no such edit is visible.",
+    })
+    .output(z.enum(UpdateRequestStatus).nullable())
+    .handler(async ({ context: ctx, input }) => {
+      const email = ctx.session?.user?.email;
+      if (!email || ctx.session?.apiKey) throw missingIdentityError(ctx);
+
+      const [request] = await ctx.db
+        .select({ status: schema.updateRequests.status })
+        .from(schema.updateRequests)
+        .where(
+          and(
+            eq(schema.updateRequests.id, input.id),
+            eq(schema.updateRequests.locationId, input.locationId),
+            eq(schema.updateRequests.requestType, "edit_ao_and_location"),
+            eq(schema.updateRequests.submittedBy, email),
+          ),
+        );
+      return request?.status ?? null;
+    }),
   canDeleteEvent: protectedProcedure
     .input(z.object({ eventId: z.coerce.number() }))
     .route({
@@ -1277,7 +1310,13 @@ const handleRequest = async <T extends HandleableRequestInput>({
         const existingId = typeof input.id === "string" ? input.id : undefined;
         if (existingId) {
           const [existing] = await tx
-            .select({ status: schema.updateRequests.status })
+            .select({
+              status: schema.updateRequests.status,
+              requestType: schema.updateRequests.requestType,
+              locationId: schema.updateRequests.locationId,
+              aoId: schema.updateRequests.aoId,
+              submittedBy: schema.updateRequests.submittedBy,
+            })
             .from(schema.updateRequests)
             .where(eq(schema.updateRequests.id, existingId))
             .for("update");
@@ -1285,6 +1324,16 @@ const handleRequest = async <T extends HandleableRequestInput>({
             throw new ORPCError("CONFLICT", {
               message: `This request has already been ${existing.status}.`,
             });
+          }
+          // A reviewer may correct the pin. Preserve the original submitter
+          // from the locked row so only they can follow this edit's status.
+          if (
+            existing?.requestType === "edit_ao_and_location" &&
+            input.requestType === existing.requestType &&
+            input.originalLocationId === existing.locationId &&
+            input.originalAoId === existing.aoId
+          ) {
+            updateRequestData.submittedBy = existing.submittedBy;
           }
         }
         let notificationRegionId: number | null = null;

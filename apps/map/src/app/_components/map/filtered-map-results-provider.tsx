@@ -23,6 +23,10 @@ import { filterData } from "~/utils/filtered-data";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
 import { filterStore } from "~/utils/store/filter";
 import { mapStore } from "~/utils/store/map";
+import {
+  checkMarkerRequest,
+  reconcileSavedMarker,
+} from "~/utils/marker-positions";
 
 export type LocationMarkerWithDistance = SparseF3Marker & {
   distance: number | null;
@@ -149,7 +153,7 @@ const FilteredMapResultsContext = createContext<{
 export const FilteredMapResultsProvider = (params: { children: ReactNode }) => {
   RERENDER_LOGS && console.log("FilteredMapResultsProvider rerender");
   const nearbyLocationCenter = mapStore.use.nearbyLocationCenter();
-  const { data: mapEventAndLocationData } = useQuery(
+  const { data: mapEventAndLocationData, dataUpdatedAt } = useQuery(
     orpc.map.location.eventsAndLocations.queryOptions({
       input: undefined,
       staleTime: MAP_DATASET_STALE_TIME_MS,
@@ -228,8 +232,6 @@ export const FilteredMapResultsProvider = (params: { children: ReactNode }) => {
     return allLocationMarkerFilterData;
   }, [mapEventAndLocationData, upcomingInstancesData]);
 
-  // A refresh can still return an older cached dataset. Keep the approved
-  // position until both coordinates agree, then follow server updates again.
   const saved = mapStore.use.savedLocationMarkers();
   const allLocationMarkersWithLatLngAndFilterData = useMemo(() => {
     if (!Object.keys(saved).length) return serverMarkers;
@@ -243,19 +245,40 @@ export const FilteredMapResultsProvider = (params: { children: ReactNode }) => {
 
   useEffect(() => {
     if (!serverMarkers || !Object.keys(saved).length) return;
-    const remaining = { ...saved };
-    let changed = false;
+    const controller = new AbortController();
     for (const { id, lat, lon } of serverMarkers) {
       const position = saved[id];
-      if (position?.lat === lat && position.lng === lon) {
-        delete remaining[id];
-        changed = true;
+      if (position)
+        void reconcileSavedMarker(id, position, lat, lon, controller.signal);
+    }
+    return () => controller.abort();
+  }, [serverMarkers, saved, dataUpdatedAt]);
+
+  const drafts = mapStore.use.modifiedLocationMarkers();
+  useEffect(() => {
+    const pending = Object.entries(drafts).filter(
+      ([, draft]) => draft.requestId,
+    );
+    if (!pending.length) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function checkPending() {
+      if (!document.hidden) {
+        await Promise.all(
+          pending.map(([id, draft]) =>
+            checkMarkerRequest(Number(id), draft, controller.signal),
+          ),
+        );
       }
+      if (!controller.signal.aborted)
+        timer = setTimeout(() => void checkPending(), 60_000);
     }
-    if (changed && mapStore.get("savedLocationMarkers") === saved) {
-      mapStore.setState({ savedLocationMarkers: remaining });
-    }
-  }, [serverMarkers, saved]);
+    void checkPending();
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [drafts, serverMarkers, dataUpdatedAt]);
 
   /**
    * Filter the location markers by the filters
