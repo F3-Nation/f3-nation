@@ -38,9 +38,6 @@ export const getSidebarWidth = (windowWidth: number) =>
       ? SIDEBAR_WIDTH_NARROW
       : 0;
 
-export const ADMIN_SIDEBAR_WIDTH = 240;
-export const ADMIN_HEADER_HEIGHT = 64;
-
 export const MAX_PLACES_AUTOCOMPLETE_RADIUS = 50000;
 
 export const SELECTED_ITEM_DEBOUNCE_TIME_MS = 100;
@@ -468,13 +465,10 @@ export const TEST_ADMIN_USER_ID = 2;
 export const TEST_EDITOR_ROLE_ID = 1;
 export const TEST_ADMIN_ROLE_ID = 2;
 
-export const EVENT_CATEGORY_OPTIONS = [
-  { label: "1st F", value: "first_f" },
-  { label: "2nd F", value: "second_f" },
-  { label: "3rd F", value: "third_f" },
-] as const;
-
-export const EVENT_CATEGORY_LABEL_MAP: Record<string, string> =
-  Object.fromEntries(EVENT_CATEGORY_OPTIONS.map((o) => [o.value, o.label]));
+export const EVENT_CATEGORY_LABEL_MAP: Record<string, string> = {
+  first_f: "1st F",
+  second_f: "2nd F",
+  third_f: "3rd F",
+};
 
 export const API_PREFIX_V1 = "/v1";
