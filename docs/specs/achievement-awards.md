@@ -8,7 +8,10 @@ Someone in a region's Slack workspace can give an achievement to one or more
 PAX with `/tag-achievement`. They pick the achievement, the PAX and the date it
 was earned. The F3 API works out which week, month, quarter or year the award
 counts toward, saves an award for every PAX or for none, and says who already
-had it. The Slack app then announces the new awards.
+had it. The Slack app then announces the new awards the way the region's
+achievement settings choose: one channel post per PAX, one channel summary, or a
+direct message to each PAX. It announces nothing when the region has
+announcements off, or when a channel option is chosen and no channel is saved.
 
 Achievements are not live: the screens open only for the regions listed in
 `ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS`.
@@ -63,11 +66,11 @@ Two results of this table are easy to misread as errors in the data:
   to several PAX THEN each gets one award for the period in the table above.
 - **AC-2** — GIVEN one PAX already holds the award for that period WHEN it is
   awarded to them and others THEN the others get it, the existing award is
-  unchanged, and only the new awards are announced.
+  unchanged, and any announcement covers only the new awards.
 - **AC-3** — GIVEN at least one PAX already held the award WHEN the form is
   submitted THEN the person who submitted it gets a direct message naming them.
 - **AC-4** — GIVEN one of the users doesn't exist or is inactive WHEN the award is requested
-  THEN nobody is awarded.
+  THEN nobody is awarded. In Slack, the person sees the names of the inactive PAX.
 - **AC-5** — GIVEN the achievement is deleted or belongs to another region WHEN
   the award is requested THEN it is refused, nobody is awarded or announced,
   and the person sees the reason.
@@ -77,7 +80,7 @@ Two results of this table are easy to misread as errors in the data:
 
 - **AC-7** — GIVEN the awards are saved WHEN a Slack announcement fails THEN the
   other announcements still go out, and the person who submitted is told the
-  awards were saved but some announcements weren't sent.
+  awards were saved and which PAX weren't announced.
 
 - **AC-8** — GIVEN the API's answer to an award is lost, unreadable or a server
   error THEN the person who submitted is told the awards may have been saved, that
@@ -110,13 +113,16 @@ The PAX must be active but can be from any region, so a region can award a visit
 
 ## 8. Observability
 
-- `slackbot.achievement.award_refused` (warning): the API turned an award down;
-  carries the error code, org id and achievement id.
+- `slackbot.achievement.award_refused` (warning): the API rejected an award with
+  a 400; carries the error code, org id and achievement id. Any other 4xx, such
+  as a missing permission, goes to the bot's shared error handler instead and
+  doesn't log this event.
 - `slackbot.achievement.award_unconfirmed` (error): the API's answer was lost,
   unreadable or a server error, so the awards may or may not be saved; carries the status,
-  org id and achievement id.
+  the class name of the network error if there was one, org id and achievement id.
 - `slackbot.achievement.announce_failed` (error): an award was saved but one of
-  its announcements wasn't sent; carries the org id and achievement id.
+  its announcements wasn't sent; carries the user ids it covered, org id and
+  achievement id.
 - `slackbot.achievement.notice_failed` (error): the message telling the person
   who submitted about failed announcements or repeat awards wasn't sent. They
   see no error, because the awards were saved. Carries the org id and

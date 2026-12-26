@@ -1568,14 +1568,19 @@ describe("Achievement Router", () => {
     });
 
     it.each([
-      ["no users", { userIds: [] }],
+      ["no users", "userIds", { userIds: [] }],
       [
         "over 500 users",
+        "userIds",
         { userIds: Array.from({ length: 501 }, (_, i) => i + 1) },
       ],
-      ["a date that isn't on the calendar", { earnedOn: "2026-02-30" }],
-      ["a date before 2000", { earnedOn: "0026-04-15" }],
-    ])("rejects %s", async (_, override) => {
+      [
+        "a date that isn't on the calendar",
+        "earnedOn",
+        { earnedOn: "2026-02-30" },
+      ],
+      ["a date before 2000", "earnedOn", { earnedOn: "0026-04-15" }],
+    ])("rejects %s", async (_, field, override) => {
       const region = await createOrg("region");
       const row = await insertAchievement({ specificOrgId: region.id });
       const userIds = await createUsers(1);
@@ -1589,7 +1594,10 @@ describe("Achievement Router", () => {
           earnedOn: "2026-08-01",
           ...override,
         }),
-      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        cause: { issues: [expect.objectContaining({ path: [field] })] },
+      });
       expect(await readAwards(row.id)).toEqual([]);
     });
 

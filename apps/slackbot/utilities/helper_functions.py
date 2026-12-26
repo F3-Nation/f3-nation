@@ -27,6 +27,7 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
+    User_Status,
 )
 from f3_data_models.utils import DbManager, session_scope
 from slack_bolt.oauth.oauth_settings import OAuthSettings
@@ -416,6 +417,18 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
         return slack_user_record
     else:
         return user
+
+
+def inactive_user_names(users: List[SlackUser]) -> List[str]:
+    """The names of the users whose F3 accounts are inactive, which the API refuses."""
+    names = {user.user_id: user.user_name for user in users if user.user_id}
+    if not names:
+        return []
+    inactive = DbManager.find_records(
+        User,
+        [User.id.in_(list(names)), User.status != User_Status.active],
+    )
+    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
 
 
 def _parse_view_private_metadata(body: dict) -> dict:

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -521,11 +522,13 @@ def award_bot(monkeypatch):
     send_error = MagicMock()
     client = MagicMock()
     logger = MagicMock()
+    inactive_names = MagicMock(return_value=[])
     users = {"U1": 101, "U2": 102}
     stored = {
         5: SimpleNamespace(id=5, name="Iron <PAX>", description="Synthetic", image_url="https://example.test/b.png"),
     }
     monkeypatch.setattr(achievements, "award_achievement", award)
+    monkeypatch.setattr(achievements, "inactive_user_names", inactive_names)
     monkeypatch.setattr(achievements, "send_error_response", send_error)
     monkeypatch.setattr(achievements.AchievementService, "get_achievement", staticmethod(stored.get))
     monkeypatch.setattr(
@@ -559,7 +562,14 @@ def award_bot(monkeypatch):
         achievements.handle_tag_achievement(body, client, logger, {}, region)
         return [(call.kwargs["channel"], call.kwargs["text"]) for call in client.chat_postMessage.call_args_list]
 
-    return SimpleNamespace(award=award, send_error=send_error, client=client, logger=logger, submit=submit)
+    return SimpleNamespace(
+        award=award,
+        inactive_names=inactive_names,
+        send_error=send_error,
+        client=client,
+        logger=logger,
+        submit=submit,
+    )
 
 
 def test_tagging_awards_every_pax_in_one_call_with_the_picked_date(award_bot):
@@ -617,6 +627,19 @@ def test_tagging_refuses_a_workspace_without_a_region(award_bot):
     assert award_bot.send_error.call_args.args[2] == achievements.UNLINKED_WORKSPACE
 
 
+def test_an_inactive_pax_is_named_and_nobody_is_awarded(award_bot):
+    award_bot.inactive_names.return_value = ["Synthetic Two"]
+
+    assert award_bot.submit() == []
+
+    assert [pax.user_id for pax in award_bot.inactive_names.call_args.args[0]] == [101, 102]
+    award_bot.award.assert_not_called()
+    assert award_bot.send_error.call_args.args[2] == (
+        "Nobody was awarded: these PAX have inactive F3 accounts: Synthetic Two. "
+        "Remove them, or have them reactivate their account, then try again."
+    )
+
+
 @pytest.mark.parametrize(
     "detail,shown",
     [
@@ -646,9 +669,22 @@ def test_a_failed_announcement_does_not_stop_the_others_or_look_like_a_failed_aw
     messages = award_bot.submit("send_in_dms_only")
 
     assert [channel for channel, _ in messages] == ["U1", "U2", "UADMIN"]
-    assert "saved" in messages[-1][1] and "couldn't be sent" in messages[-1][1]
+    notice = messages[-1][1]
+    assert "saved" in notice and "couldn't be sent" in notice
+    assert "<@U1>" in notice and "<@U2>" not in notice
     award_bot.logger.log.assert_called_once()
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "slackbot.achievement.announce_failed" in logged and "user_ids=101 " in logged
     award_bot.send_error.assert_not_called()
+
+
+def test_a_failed_summary_names_every_new_award(award_bot):
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None]
+
+    _, (_, notice) = award_bot.submit("post_summary")
+
+    assert "<@U1>" in notice and "<@U2>" in notice
+    assert "user_ids=101,102 " in award_bot.logger.log.call_args.args[2]
 
 
 def test_a_failed_announcement_still_tells_the_submitter_who_already_had_it(award_bot):
@@ -688,6 +724,17 @@ def test_an_award_with_an_unknown_outcome_is_not_called_a_failure(award_bot, sta
     assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
     logged = award_bot.logger.log.call_args.args[2]
     assert "slackbot.achievement.award_unconfirmed" in logged and f"status={status}" in logged
+
+
+def test_an_unconfirmed_award_logs_why_no_answer_came(award_bot):
+    error = F3ApiError(0, "synthetic")
+    error.__cause__ = requests.ReadTimeout("synthetic detail")
+    award_bot.award.side_effect = error
+
+    award_bot.submit()
+
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "cause=ReadTimeout" in logged and "synthetic detail" not in logged
 
 
 @pytest.mark.parametrize("already", [False, True])
