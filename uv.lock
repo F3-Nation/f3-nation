@@ -619,7 +619,7 @@ dev = [
 
 [[package]]
 name = "f3-nation-analytics"
-version = "1.4.0"
+version = "1.5.0"
 source = { editable = "apps/analytics" }
 dependencies = [
     { name = "duckdb" },
