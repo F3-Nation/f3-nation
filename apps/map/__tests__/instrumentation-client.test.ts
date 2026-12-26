@@ -66,6 +66,88 @@ describe("instrumentation-client", () => {
     });
   });
 
+  it.each(["$autocapture", "$dead_click"])(
+    "removes hover text from %s events",
+    async (name) => {
+      await loadWith({ NEXT_PUBLIC_POSTHOG_KEY: "phc_test" });
+
+      const [, options] = init.mock.calls[0] as [
+        string,
+        { before_send: (event: unknown) => unknown },
+      ];
+      const sent = options.before_send({
+        event: name,
+        properties: {
+          $elements: [
+            { tag_name: "div" },
+            {
+              tag_name: "button",
+              attr__role: "combobox",
+              attr__title: 'The "Tower", 12 Main St',
+            },
+          ],
+          $elements_chain:
+            'div:nth-child="1";button:attr__role="combobox"attr__title="The \\"Tower\\", 12 Main St"nth-child="2"',
+        },
+      });
+      expect(sent).toEqual({
+        event: name,
+        properties: {
+          $elements: [
+            { tag_name: "div" },
+            { tag_name: "button", attr__role: "combobox" },
+          ],
+          $elements_chain:
+            'div:nth-child="1";button:attr__role="combobox"nth-child="2"',
+        },
+      });
+    },
+  );
+
+  it.each([
+    ["a quote", 'The "Tower", 12 Main St'],
+    ["backslashes before a quote", String.raw`The \\"Tower", 12 Main St`],
+    ["a line break", "The Tower\n12 Main St"],
+  ])("removes a whole title containing %s", async (_, title) => {
+    await loadWith({ NEXT_PUBLIC_POSTHOG_KEY: "phc_test" });
+
+    const [, options] = init.mock.calls[0] as [
+      string,
+      {
+        before_send: (event: unknown) => {
+          properties: { $elements_chain: string };
+        };
+      },
+    ];
+    // PostHog escapes quotes this way and leaves other backslashes alone.
+    const escaped = title.replace(/"|\\"/g, '\\"');
+    const sent = options.before_send({
+      event: "$autocapture",
+      properties: {
+        $elements_chain: `button:attr__role="combobox"attr__title="${escaped}"nth-child="2"`,
+      },
+    });
+    expect(sent.properties.$elements_chain).toBe(
+      'button:attr__role="combobox"nth-child="2"',
+    );
+  });
+
+  it("masks hover text, and no other attribute, in recordings", async () => {
+    await loadWith({ NEXT_PUBLIC_POSTHOG_KEY: "phc_test" });
+
+    const [, options] = init.mock.calls[0] as [
+      string,
+      {
+        session_recording: {
+          maskAttributeFn: (name: string, value: string) => string;
+        };
+      },
+    ];
+    const { maskAttributeFn } = options.session_recording;
+    expect(maskAttributeFn("title", "12 Main St")).toBe("*");
+    expect(maskAttributeFn("class", "flex")).toBe("flex");
+  });
+
   it("throttles API-unavailable exceptions before they are sent", async () => {
     await loadWith({ NEXT_PUBLIC_POSTHOG_KEY: "phc_test" });
 
@@ -98,6 +180,7 @@ describe("instrumentation-client", () => {
     expect(options.session_recording).toEqual({
       maskAllInputs: true,
       maskTextSelector: "*",
+      maskAttributeFn: expect.any(Function) as unknown,
     });
   });
 
