@@ -21,6 +21,8 @@ Achievements are not live: the screens open only for the regions listed in
     `achievement.award`
   - [`packages/api/src/lib/achievement-period.ts`](../../packages/api/src/lib/achievement-period.ts):
     the period rule
+  - [`apps/slackbot/scripts/award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py):
+    the same rule for automatic awards
   - [`apps/slackbot/features/achievements.py`](../../apps/slackbot/features/achievements.py):
     `handle_tag_achievement`
 - Storage: one `achievements_x_users` row per award, keyed by achievement, user,
@@ -33,22 +35,19 @@ The date earned and the achievement's cadence set the period:
 
 | Cadence   | `award_year`  | `award_period`  |
 | --------- | ------------- | --------------- |
-| Weekly    | calendar year | ISO week number |
+| Weekly    | ISO year      | ISO week number |
 | Monthly   | calendar year | month, 1–12     |
 | Quarterly | calendar year | quarter, 1–4    |
 | Yearly    | calendar year | 1               |
-| Lifetime  | calendar year | 1               |
+| Lifetime  | -1            | -1              |
 | None      | calendar year | -1              |
 
-Two results of this table are easy to misread as errors in the data:
+Awards given by hand and automatic ones follow the same table, so a PAX who
+holds an award one way can't get it the other way for the same period.
 
-- A weekly award around New Year keeps its calendar year even when its ISO week
-  belongs to the neighboring year. December 29, 2025 is 2025 week 1, the same
-  period as early January 2025.
-- A lifetime award given by hand is keyed to a calendar year, so the same PAX
-  can be given it again with a date in another year. The automatic award job
-  ([`award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py))
-  stores lifetime as year -1, period -1, so the two don't block each other.
+- A week that crosses New Year is one period. December 29, 2025 and January 4,
+  2026 are both 2026 week 1, and January 1, 2027 is 2026 week 53.
+- A PAX can hold a lifetime achievement once, whatever the date.
 
 ## 3. User stories
 

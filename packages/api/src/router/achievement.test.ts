@@ -1338,11 +1338,11 @@ describe("Achievement Router", () => {
     });
 
     it.each([
-      ["weekly", "2025-12-29", 2025, 1],
-      ["weekly", "2027-01-01", 2027, 53],
+      ["weekly", "2025-12-29", 2026, 1],
+      ["weekly", "2027-01-01", 2026, 53],
       ["quarterly", "2026-08-01", 2026, 3],
       ["yearly", "2026-08-01", 2026, 1],
-      ["lifetime", "2026-08-01", 2026, 1],
+      ["lifetime", "2026-08-01", -1, -1],
       [null, "2026-08-01", 2026, -1],
     ] as const)(
       "stores a %s award earned on %s as year %i, period %i",
