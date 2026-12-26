@@ -89,6 +89,8 @@ has a region picker.
 - Resuming a mapping by itself when the bot stops between two calls. The form
   shows how many of the channel's events each AO has, and submitting the
   mapping again finishes it.
+- Telling apart AOs with the same name in those counts. The form groups them by
+  name, so it adds their events together.
 - Ordering two mappings of the same channel submitted at the same time. When
   they need several calls each, the channel's events can end up split between
   the two AOs. The form shows the split, and submitting one of the mappings
