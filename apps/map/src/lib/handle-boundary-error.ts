@@ -63,6 +63,7 @@ async function recoverFromChunkError(error: Error, signal: AbortSignal) {
     if (signal.aborted) return;
   } finally {
     clearTimeout(timeout);
+    signal.removeEventListener("abort", cancelServerCheck);
   }
   reportClientError(error);
 }

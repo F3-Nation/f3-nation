@@ -256,6 +256,7 @@ Status values:
 - **Applied:** not yet.
 - **Re-check by:** 3 months after it's applied. Set it back to `active` for a
   week and look at what arrives. Events on days without a map deploy are
-  expected (a dropped connection); one person producing many, or about as many
-  events as before the automatic reload, means the reload isn't working. Never
+  expected (a dropped connection), and one person producing many may be
+  tapping "Try again" while the server check keeps failing. About as many
+  events as before the automatic reload means the reload isn't working. Never
   suppress `ChunkReloadError`: it is the only sign that a reload didn't help.
