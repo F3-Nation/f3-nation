@@ -27,6 +27,7 @@ from features.backblast import (
     handle_missing_backblasts_overflow,
 )
 from infrastructure.api_client.exceptions import F3ApiError
+from utilities.helper_functions import UnlinkedSlackIdentityError
 from utilities.slack import actions, forms
 
 
@@ -1483,3 +1484,21 @@ def test_backblast_sends_the_q_co_qs_and_every_attendee(submission_body, posting
     assert fields["qUserId"] == 1
     assert fields["coQUserIds"] == [2]
     assert sorted(fields["paxUserIds"]) == [1, 2, 3]
+
+
+def test_backblast_form_does_not_open_for_an_unlinked_member(region_record):
+    client = MagicMock()
+    body = {
+        "user": {"id": "U_TEST"},
+        "trigger_id": "T_TRIGGER",
+        "actions": [{"action_id": actions.BACKBLAST_NEW_BLANK_BUTTON}],
+    }
+    with (
+        patch("features.backblast.DbManager"),
+        patch("features.backblast.get_user", side_effect=UnlinkedSlackIdentityError()),
+        pytest.raises(UnlinkedSlackIdentityError),
+    ):
+        build_backblast_form(body, client, MagicMock(), {}, region_record)
+
+    client.views_open.assert_not_called()
+    client.views_update.assert_not_called()

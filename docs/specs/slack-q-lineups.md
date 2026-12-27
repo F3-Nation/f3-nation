@@ -114,9 +114,10 @@ its channel.
 - **AC-15 — Sign up from the lineup:** GIVEN an event with no Q, WHEN a member
   taps its sign-up button, THEN the F3 API makes them the Q, changing the
   sign-up they already had if there is one, and the lineup is redrawn. GIVEN
-  someone else became the Q first, THEN the member is told so privately and
-  nothing changes. GIVEN the API fails for any other reason, THEN the member
-  gets the bot's error message and is not told they signed up.
+  someone else became the Q first, THEN the member is told so privately, no
+  sign-up changes, and the lineup is redrawn to show that Q. GIVEN the API
+  fails for any other reason, THEN the member gets the bot's error message and
+  is not told they signed up.
 
 ## 5. Roles & authorization (RBAC)
 

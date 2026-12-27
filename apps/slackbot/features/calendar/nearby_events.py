@@ -20,6 +20,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 from sqlalchemy import or_
 
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_event_region_id, open_to_other_regions, region_midpoints
 from utilities.helper_functions import (
@@ -527,8 +528,16 @@ def handle_nearby_events_hc_action(
     # A failed write is left to raise, so the dispatcher tells the user and nothing is announced.
     if is_hc:
         announce = home._hc(event_instance_id, user_id, logger)
+    elif not home._has_planned_record(event_instance_id, user_id):
+        announce = False
     else:
-        announce = home._has_planned_record(event_instance_id, user_id) and home._un_hc(event_instance_id, user_id)
+        try:
+            announce = home._un_hc(event_instance_id, user_id)
+        except F3ApiError:
+            # The removal may have been saved even though its response was lost.
+            if home._has_planned_record(event_instance_id, user_id):
+                raise
+            announce = True
 
     # Redraw the event's posted preblast with its new HC count and roster, and announce the HC or Un-HC once in its
     # thread. A preblast not yet posted is left alone. A region- or area-level event with no other preblast channel
