@@ -153,13 +153,6 @@ def send_home_region_nudges(force: bool = False):
     for ss, oxss in slack_space_records:
         org_to_team_id[oxss.org_id] = ss.team_id
 
-    opted_out_user_ids = {
-        state.user_id
-        for state in DbManager.find_records(
-            UserReminderState, filters=[UserReminderState.home_region_nudge_opt_out.is_(True)]
-        )
-    }
-
     api_client = get_f3_api_client()
     # The protected lookup fails closed and preserves names for inactive current homes.
     all_regions = api_client.get("/v1/me/regions")["orgs"]
@@ -179,9 +172,6 @@ def send_home_region_nudges(force: bool = False):
     failed_team_ids: set[str] = set()
 
     for user_id, activity_rows in user_rows.items():
-        if user_id in opted_out_user_ids:
-            continue
-
         home_region_id = activity_rows[0].home_region_id
         total_90 = sum(r.posts_90 for r in activity_rows)
         total_30 = sum(r.posts_30 for r in activity_rows)
@@ -209,6 +199,10 @@ def send_home_region_nudges(force: bool = False):
 
         user_record = DbManager.get(User, user_id)
         if not user_record:
+            continue
+        # Read per member, not once up front, so an opt-out saved while the job runs still counts.
+        reminder_state = DbManager.find_first_record(UserReminderState, filters=[UserReminderState.user_id == user_id])
+        if reminder_state and reminder_state.home_region_nudge_opt_out:
             continue
 
         team_id = org_to_team_id.get(home_region_id)

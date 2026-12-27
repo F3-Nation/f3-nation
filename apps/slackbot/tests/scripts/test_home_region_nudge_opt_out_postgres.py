@@ -116,6 +116,22 @@ def test_member_who_opts_out_is_not_nudged_again(engine, monkeypatch):
     assert _nudged(monkeypatch) == {"U_TRAVELS"}
 
 
+def test_member_who_opts_out_while_the_job_runs_is_not_nudged(engine, monkeypatch):
+    user_ids = {slack_id: user_id for user_id, slack_id in SLACK_IDS.items()}
+    client = MagicMock()
+
+    def opt_the_other_member_out(channel, **kwargs):
+        (other,) = SLACK_IDS.keys() - {user_ids[channel]}
+        nudge.save_nudge_opt_out(other)
+
+    client.chat_postMessage.side_effect = opt_the_other_member_out
+    monkeypatch.setattr(nudge, "slack_client_for_team", lambda team_id: client)
+
+    nudge.send_home_region_nudges(force=True)
+
+    assert client.chat_postMessage.call_count == 1
+
+
 def test_opting_out_leaves_the_profile_and_reminder_counts_alone(engine):
     with Session(engine) as session:
         session.get(User, STAYS).meta = {"battle_buddy": 7}

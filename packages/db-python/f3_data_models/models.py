@@ -478,8 +478,6 @@ class UserReminderState(Base):
         home_region_nudge_opt_out (bool): Whether the user asked not to be nudged about their home region again.
         fng_reminders_sent (Dict[str, int]): For a user added with /fng, how many follow-up reminders about them each
             contact has received, keyed by the contact's user id.
-        created_at (datetime): The timestamp when the record was created.
-        updated_at (datetime): The timestamp when the record was last updated.
     """
 
     __tablename__ = "user_reminder_state"

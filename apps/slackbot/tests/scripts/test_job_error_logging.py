@@ -907,7 +907,9 @@ def test_failed_home_region_nudge_dm_logs_ids_privately_and_nudges_the_next_memb
     monkeypatch.setattr(
         db,
         "find_first_record",
-        lambda cls, filters: SimpleNamespace(slack_id=f"U_SYNTHETIC_{len(client.chat_postMessage.call_args_list)}"),
+        lambda cls, filters: SimpleNamespace(
+            slack_id=f"U_SYNTHETIC_{len(client.chat_postMessage.call_args_list)}", home_region_nudge_opt_out=False
+        ),
     )
     client = MagicMock()
     client.chat_postMessage.side_effect = [log_privacy.slack_error("user_not_found"), {"ok": True}]

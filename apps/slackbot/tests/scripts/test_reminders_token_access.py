@@ -125,7 +125,7 @@ def test_home_region_nudge_serves_next_workspace_then_reports_failure(monkeypatc
     monkeypatch.setattr(
         db,
         "find_first_record",
-        lambda *args, **kwargs: SimpleNamespace(slack_id="U_NEXT", user_name=None),
+        lambda *args, **kwargs: SimpleNamespace(slack_id="U_NEXT", user_name=None, home_region_nudge_opt_out=False),
     )
     installed_client = MagicMock()
     monkeypatch.setattr(home_region_nudge, "slack_client_for_team", _client_for(installed_client))
