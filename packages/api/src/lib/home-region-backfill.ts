@@ -1,4 +1,4 @@
-import { and, inArray, isNull, schema, sql } from "@acme/db";
+import { and, asc, inArray, isNull, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
 
@@ -114,31 +114,37 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
       ...fromFallback,
     ];
 
+    // Ordered locks keep overlapping backfills from deadlocking. A home region
+    // saved since the read above wins.
+    const locked = await tx
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(
+        and(
+          inArray(
+            schema.users.id,
+            planned.map(({ userId }) => userId),
+          ),
+          isNull(schema.users.homeRegionId),
+        ),
+      )
+      .orderBy(asc(schema.users.id))
+      .for("no key update");
+    const lockedIds = new Set(locked.map(({ id }) => id));
+    const assigned = planned.filter(({ userId }) => lockedIds.has(userId));
+
     const usersByRegion = new Map<number, number[]>();
-    for (const { userId, homeRegionId } of planned)
+    for (const { userId, homeRegionId } of assigned)
       usersByRegion.set(homeRegionId, [
         ...(usersByRegion.get(homeRegionId) ?? []),
         userId,
       ]);
 
-    const updated = new Set<number>();
-    for (const [homeRegionId, userIds] of usersByRegion) {
-      const rows = await tx
+    for (const [homeRegionId, userIds] of usersByRegion)
+      await tx
         .update(schema.users)
         .set({ homeRegionId })
-        .where(
-          and(
-            inArray(schema.users.id, userIds),
-            // A home region saved since the read above wins.
-            isNull(schema.users.homeRegionId),
-          ),
-        )
-        .returning({ id: schema.users.id });
-      for (const { id } of rows) updated.add(id);
-    }
+        .where(inArray(schema.users.id, userIds));
 
-    return {
-      assigned: planned.filter(({ userId }) => updated.has(userId)),
-      ineligibleFallbackUserIds,
-    };
+    return { assigned, ineligibleFallbackUserIds };
   });

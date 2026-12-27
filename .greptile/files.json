@@ -27,7 +27,9 @@
         "packages/api/src/router/user*",
         "packages/api/src/lib/home-region-backfill.ts",
         "packages/api/src/lib/lock-home-region.ts",
-        "apps/slackbot/scripts/update_slack_users.py"
+        "apps/slackbot/scripts/update_slack_users.py",
+        "apps/slackbot/scripts/hourly_runner.py",
+        "apps/slackbot/tests/scripts/test_home_region_backfill_postgres.py"
       ]
     },
     {

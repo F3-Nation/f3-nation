@@ -48,6 +48,7 @@ Members are not notified.
 - **AC-7** — A request lists each user once and at most 500 users. A longer list
   returns `PAYLOAD_TOO_LARGE` and changes nothing.
 - **AC-8** — All of a request's changes commit together or not at all.
+  Overlapping requests for the same users never deadlock on those users.
 - **AC-9** — The bot sends every user with no home region. The fallbacks
   are the regions served by the workspaces of the user's Slack accounts, ordered
   by the account with the greatest `slack_updated` (NULL last, then lowest

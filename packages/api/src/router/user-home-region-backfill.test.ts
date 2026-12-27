@@ -453,6 +453,56 @@ describe("user.backfillHomeRegions", () => {
     expect(await homeRegionOf(userId)).toBe(chosen.id);
   });
 
+  it("locks users in ID order, so overlapping backfills cannot deadlock", async () => {
+    const other = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    const lower = await createUser();
+    const higher = await createUser();
+    const users = [
+      { userId: higher, fallbackRegionIds: [other.id] },
+      { userId: lower, fallbackRegionIds: [orgs.region.id] },
+    ];
+    const running: ReturnType<typeof backfill>[] = [];
+
+    await db.transaction(async (holder) => {
+      await holder
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, lower))
+        .for("no key update");
+      const [blocker] = await holder.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`,
+      );
+
+      running.push(backfill(users));
+      await vi.waitFor(
+        async () => {
+          const waiting = await db.execute(
+            sql`SELECT pid FROM pg_stat_activity WHERE ${blocker!.pid}::int = ANY(pg_blocking_pids(pid))`,
+          );
+          expect(waiting).toHaveLength(1);
+        },
+        { timeout: 5000 },
+      );
+
+      const free = await holder
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, higher))
+        .for("no key update", { skipLocked: true });
+      expect(free).toEqual([{ id: higher }]);
+      running.push(backfill([...users].reverse()));
+    });
+    const results = await Promise.all(running);
+
+    expect(results.flatMap(({ assigned }) => assigned)).toHaveLength(2);
+
+    expect(await homeRegionOf(lower)).toBe(orgs.region.id);
+    expect(await homeRegionOf(higher)).toBe(other.id);
+  });
+
   it("accepts 500 users and rejects 501 without changing anyone", async () => {
     const userId = await createUser();
     const listOf = (size: number) => [
