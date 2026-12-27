@@ -1548,6 +1548,24 @@ def test_downrange_copies_go_only_to_attendees_home_regions_other_than_the_event
     record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
 
 
+def test_every_line_of_a_downrange_copy_starts_at_the_left_edge():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client})
+
+    assert client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"].split("\n") == [
+        ":airplane: *Downrange! Workout*",
+        "*DATE*: 2026-10-05",
+        "*REGION*: Home Region",
+        "*AO*: The AO",
+        "*Q*: Q",
+        "*PAX*: User 1, User 2",
+        "*FNGs*: ",
+        "*COUNT*: 2",
+    ]
+
+
 def test_an_edit_updates_the_downrange_copy_already_posted():
     client = MagicMock()
     record = MagicMock()

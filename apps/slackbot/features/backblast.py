@@ -1623,13 +1623,13 @@ def cross_post_downrange(
                 continue
 
             cross_post_msg = f""":airplane: *Downrange! {title}*
-    *DATE*: {the_date}
-    *REGION*: {region_name}
-    *AO*: {ao_name}
-    *Q*: {q_name}{coqs_names}
-    *PAX*: {pax_names}
-    *FNGs*: {fngs_formatted}
-    *COUNT*: {count}"""
+*DATE*: {the_date}
+*REGION*: {region_name}
+*AO*: {ao_name}
+*Q*: {q_name}{coqs_names}
+*PAX*: {pax_names}
+*FNGs*: {fngs_formatted}
+*COUNT*: {count}"""
             for field, value in custom_fields.items():
                 if (
                     field
