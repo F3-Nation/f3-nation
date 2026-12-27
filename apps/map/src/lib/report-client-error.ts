@@ -2,7 +2,9 @@ import posthog from "posthog-js";
 
 import { env } from "~/env";
 
-export function reportClientError(error: unknown) {
+export function reportClientError(
+  ...args: Parameters<typeof posthog.captureException>
+) {
   // Gate on the env flag (the same stable signal instrumentation-client.ts
   // uses to decide whether to init), not posthog.__loaded — that's an
   // internal SDK flag, not a documented readiness contract, and can be
@@ -12,7 +14,7 @@ export function reportClientError(error: unknown) {
   // captureException itself throws (e.g. the ingest host is blocked by an
   // ad-blocker/privacy list), the throw must not escape.
   try {
-    posthog.captureException(error);
+    posthog.captureException(...args);
   } catch (reportErr) {
     // console.error, not logError: @acme/logger is pino and does not run
     // in the browser, so there is no approved alternative here. Swallowing

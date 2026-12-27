@@ -8,7 +8,7 @@ import { ErrorScreen } from "@acme/ui/status-screen";
 
 import "~/app/globals.css";
 
-import { reportClientError } from "~/lib/report-client-error";
+import { handleBoundaryError } from "~/lib/handle-boundary-error";
 import { montserrat } from "./fonts";
 
 // Replaces the root layout when it throws, so it renders its own document
@@ -21,7 +21,7 @@ export default function GlobalError({
   retry: () => void;
 }) {
   useEffect(() => {
-    reportClientError(error);
+    return handleBoundaryError(error);
   }, [error]);
 
   return (
