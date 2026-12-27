@@ -5,8 +5,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from f3_data_models.models import PLANNED_Q_INDEX
-from sqlalchemy.exc import IntegrityError
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -43,53 +41,6 @@ def test_lineup_accessory_uses_placeholder_when_slack_cannot_download_avatar(mon
     assert [block["accessory"]["image_url"] for block in blocks] == [expected or q_avatar_url]
 
 
-def _integrity_error(constraint: str) -> IntegrityError:
-    """The IntegrityError SQLAlchemy raises when Postgres refuses a write under `constraint`."""
-    return IntegrityError(
-        "INSERT", {}, SimpleNamespace(pgcode="23505", diag=SimpleNamespace(constraint_name=constraint))
-    )
-
-
-def _sign_up_with_write_failing(monkeypatch, error: IntegrityError) -> MagicMock:
-    """Sign up for an event with no Q yet, where saving the user's Q raises `error`. Returns the Slack client."""
-    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
-
-    class OpenEvent:
-        def __init__(self):
-            self.items = []
-
-        def pull_data(self, *_a, **_k):
-            self.items = [SimpleNamespace(q_name=None, q_user_id=None, org=SimpleNamespace(id=2))]
-
-    monkeypatch.setattr(q_lineups, "PreblastList", OpenEvent)
-    database = MagicMock()
-    database.find_records.return_value = []
-    database.create_record.side_effect = error
-    monkeypatch.setattr(q_lineups, "DbManager", database)
-    client = MagicMock()
-    body = {"actions": [{"value": "100"}], "user": {"id": "U42"}, "channel": {"id": "C1"}, "message": {"ts": "1.0"}}
-
-    q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id="T1"))
-    return client
-
-
-def test_lineup_signup_refused_by_the_one_planned_q_index_says_someone_else_signed_up(monkeypatch):
-    client = _sign_up_with_write_failing(monkeypatch, _integrity_error(PLANNED_Q_INDEX))
-
-    assert client.chat_postEphemeral.call_args.kwargs == {
-        "user": "U42",
-        "channel": "C1",
-        "text": "Sorry, someone else already signed up for this event.",
-    }
-
-
-def test_lineup_signup_lets_any_other_integrity_error_through(monkeypatch):
-    with pytest.raises(IntegrityError):
-        _sign_up_with_write_failing(
-            monkeypatch, _integrity_error("attendance_event_instance_id_user_id_is_planned_key")
-        )
-
-
 def test_signing_up_on_a_long_two_week_lineup_refreshes_it_within_slacks_block_limit(monkeypatch):
     monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
     ao = SimpleNamespace(id=2, name="Synthetic AO", parent_id=1, meta={"slack_channel_id": "C1"})
@@ -115,9 +66,8 @@ def test_signing_up_on_a_long_two_week_lineup_refreshes_it_within_slacks_block_l
             self.items = list(lineup) if len(filters) > 1 else [lineup[0]]
 
     monkeypatch.setattr(q_lineups, "PreblastList", Events)
-    database = MagicMock()
-    database.find_records.return_value = []
-    monkeypatch.setattr(q_lineups, "DbManager", database)
+    repository = MagicMock()
+    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", lambda: repository)
     slack = MagicMock()
     monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda _team_id, **_kwargs: slack)
     body = {
@@ -139,6 +89,8 @@ def test_signing_up_on_a_long_two_week_lineup_refreshes_it_within_slacks_block_l
     q_lineups.handle_lineup_signup(
         body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T1", send_q_lineups_method="yes_per_ao")
     )
+
+    repository.take_q.assert_called_once_with(1, 42)
 
     blocks = slack.chat_update.call_args.kwargs["blocks"]
     assert len(blocks) == 50
@@ -193,9 +145,8 @@ def test_signing_up_on_a_combined_lineup_refreshes_it_with_ao_names_shown_litera
             self.items = [open_event]
 
     monkeypatch.setattr(q_lineups, "PreblastList", Events)
-    database = MagicMock()
-    database.find_records.return_value = []
-    monkeypatch.setattr(q_lineups, "DbManager", database)
+    repository = MagicMock()
+    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", lambda: repository)
     sent = MagicMock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", sent)
     body = {
@@ -215,6 +166,8 @@ def test_signing_up_on_a_combined_lineup_refreshes_it_with_ao_names_shown_litera
     }
 
     q_lineups.handle_lineup_signup(body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T1"))
+
+    repository.take_q.assert_called_once_with(1, 42)
 
     blocks = sent.call_args.args[1]
     text = " ".join(block.get("text", {}).get("text", "") for block in blocks)

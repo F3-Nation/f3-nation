@@ -930,8 +930,8 @@ def _insert_preblast_image(blocks: list[dict[str, Any]], meta: dict[str, Any] | 
         blocks.insert(-1, image_block)
 
 
-SLACK_BLOCK_REJECTION_ERRORS = {"invalid_blocks", "msg_blocks_too_long", "msg_too_long"}
-SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
+SLACK_BLOCK_REJECTION_ERRORS = backblast.SLACK_BLOCK_REJECTION_ERRORS
+SLACK_TEXT_FALLBACK_MAX_CHARS = backblast.SLACK_TEXT_FALLBACK_MAX_CHARS
 
 
 def _preblast_plain_text(blocks: list[dict[str, Any]]) -> str:
@@ -1881,9 +1881,10 @@ def handle_event_preblast_action(
 
     if view_id:
         # In-modal actions
+        is_hc = {actions.EVENT_PREBLAST_HC: True, actions.EVENT_PREBLAST_UN_HC: False}.get(action_id)
         if action_id == actions.EVENT_PREBLAST_HC:
             try:
-                svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
+                saved = svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
             except Exception as e:
                 # The API's error body says why, e.g. ACTING_USER_NOT_ALLOWED.
                 logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
@@ -1896,6 +1897,8 @@ def handle_event_preblast_action(
                     "Sorry, we couldn't record your HC — please try again.",
                 )
                 return
+            if saved.attendance_type in LEADER_ATTENDANCE_TYPES:
+                is_hc = None  # They were made a leader meanwhile and keep that role, so there is no HC to announce.
         elif action_id == actions.EVENT_PREBLAST_UN_HC:
             try:
                 kept = svc.remove_hc(event_instance_id, user_id)
@@ -1934,7 +1937,6 @@ def handle_event_preblast_action(
             except Exception as e:
                 logger.error(f"Error removing Q for event {event_instance_id}: {e}")
 
-        hc_actions = {actions.EVENT_PREBLAST_HC: True, actions.EVENT_PREBLAST_UN_HC: False}
         _refresh_posted_preblast(
             body,
             client,
@@ -1943,7 +1945,7 @@ def handle_event_preblast_action(
             region_record,
             event_instance_id,
             slack_user_id,
-            hc_actions.get(action_id),
+            is_hc,
         )
         build_event_preblast_form(
             body,
@@ -1981,6 +1983,7 @@ def handle_event_preblast_action(
                 )
                 return
             already_hcd = bool(roles)
+            is_hc: bool | None = not already_hcd
             if already_hcd:
                 try:
                     kept = svc.remove_hc(event_instance_id, user_id)
@@ -2005,7 +2008,7 @@ def handle_event_preblast_action(
                     return
             else:
                 try:
-                    svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
+                    saved = svc.add_hc(event_instance_id, user_id, acting_user_id=user_id)
                 except Exception as e:
                     logger.warning(f"Error HC for event {event_instance_id}: {e} {getattr(e, 'detail', '')}")
                     post_hc_ephemeral(
@@ -2017,9 +2020,11 @@ def handle_event_preblast_action(
                         "Sorry, we couldn't record your HC — please try again.",
                     )
                     return
+                if saved.attendance_type in LEADER_ATTENDANCE_TYPES:
+                    is_hc = None  # They were made a leader meanwhile and keep that role; there is no HC to announce.
 
             _refresh_posted_preblast(
-                body, client, logger, context, region_record, event_instance_id, slack_user_id, not already_hcd
+                body, client, logger, context, region_record, event_instance_id, slack_user_id, is_hc
             )
 
         elif action_id == actions.EVENT_PREBLAST_EDIT:

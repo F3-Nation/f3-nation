@@ -15,9 +15,8 @@ from urllib.error import URLError
 
 import pytest
 import requests
-from f3_data_models.models import PLANNED_Q_INDEX
-from sqlalchemy.exc import IntegrityError
 
+from infrastructure.api_client.exceptions import F3ApiError
 from scripts import auto_preblast_send, backblast_reminders, home_region_nudge, preblast_reminders, q_lineups
 from tests import log_privacy
 from utilities.database.orm import SlackSettings
@@ -545,9 +544,8 @@ def unjoinable_lineup_signup(monkeypatch):
 
     monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data)
     monkeypatch.setattr(q_lineups, "get_user", lambda *args, **kwargs: SimpleNamespace(user_id=7))
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: [])
-    create = MagicMock()
-    monkeypatch.setattr(q_lineups.DbManager, "create_record", create)
+    take_q = MagicMock()
+    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", lambda: SimpleNamespace(take_q=take_q))
     client = MagicMock()
     client.chat_update.side_effect = log_privacy.slack_error("not_in_channel")
     client.conversations_join.side_effect = log_privacy.slack_error(JOIN_REFUSED)
@@ -564,7 +562,7 @@ def unjoinable_lineup_signup(monkeypatch):
     settings = SlackSettings(team_id="T123", send_q_lineups_method="yes_for_all", send_q_lineups_channel="C123")
     return (
         client,
-        create,
+        take_q,
         lambda: q_lineups.handle_lineup_signup(body, client, logging.getLogger("tests.signup"), {}, settings),
     )
 
@@ -572,13 +570,12 @@ def unjoinable_lineup_signup(monkeypatch):
 def test_lineup_signup_is_kept_and_the_member_is_told_by_dm_when_the_lineup_channel_cannot_be_joined(
     unjoinable_lineup_signup, caplog, capsys
 ):
-    client, create, click = unjoinable_lineup_signup
+    client, take_q, click = unjoinable_lineup_signup
 
     click()
 
     log_privacy.assert_private(caplog, capsys)
-    create.assert_called_once()
-    assert create.call_args.args[0].event_instance_id == 100
+    take_q.assert_called_once_with(100, 7)
     client.chat_update.assert_called_once()
     client.chat_postEphemeral.assert_not_called()
     client.chat_postMessage.assert_called_once_with(channel="U_SYNTHETIC_Q", text=q_lineups.LINEUP_NOT_REFRESHED_TEXT)
@@ -589,12 +586,12 @@ def test_lineup_signup_is_kept_and_the_member_is_told_by_dm_when_the_lineup_chan
 
 def test_yes_per_ao_lineup_failure_still_dms_and_keeps_the_signup(monkeypatch, caplog, capsys):
     """Removing the yes_per_ao `refreshed = send_q_lineup_message(...)` assignment leaves this red."""
-    client, create, click = _signup(monkeypatch, method="yes_per_ao", q_name=None)
+    client, take_q, click = _signup(monkeypatch, method="yes_per_ao", q_name=None)
 
     click()
 
     log_privacy.assert_private(caplog, capsys)
-    create.assert_called_once()
+    take_q.assert_called_once_with(100, 7)
     client.chat_postMessage.assert_called_once_with(channel="U_SYNTHETIC_Q", text=q_lineups.LINEUP_NOT_REFRESHED_TEXT)
     (failed,) = log_privacy.error_events(caplog, "slack.q_lineups.send_failed")
     assert failed.json_fields["slack_error"] == JOIN_REFUSED
@@ -602,12 +599,12 @@ def test_yes_per_ao_lineup_failure_still_dms_and_keeps_the_signup(monkeypatch, c
 
 def test_filled_event_refresh_failure_does_not_sign_up_or_send_the_success_dm(monkeypatch, caplog, capsys):
     """Dropping the `signed_up` guard would DM a member who was not signed up."""
-    client, create, click = _signup(monkeypatch, method="yes_for_all", q_name="Synthetic Q")
+    client, take_q, click = _signup(monkeypatch, method="yes_for_all", q_name="Synthetic Q")
 
     click()
 
     log_privacy.assert_private(caplog, capsys)
-    create.assert_not_called()
+    take_q.assert_not_called()
     client.chat_postMessage.assert_not_called()
     client.chat_postEphemeral.assert_called_once()
     assert "already signed up" in client.chat_postEphemeral.call_args.kwargs["text"]
@@ -680,9 +677,8 @@ def _signup(monkeypatch, method, q_name, *, refresh_fails=True):
 
     monkeypatch.setattr(q_lineups.PreblastList, "pull_data", pull_data)
     monkeypatch.setattr(q_lineups, "get_user", lambda *args, **kwargs: SimpleNamespace(user_id=7))
-    monkeypatch.setattr(q_lineups.DbManager, "find_records", lambda *args, **kwargs: [])
-    create = MagicMock()
-    monkeypatch.setattr(q_lineups.DbManager, "create_record", create)
+    take_q = MagicMock()
+    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", lambda: SimpleNamespace(take_q=take_q))
     client = MagicMock()
     if refresh_fails:
         client.chat_update.side_effect = log_privacy.slack_error("not_in_channel")
@@ -702,7 +698,7 @@ def _signup(monkeypatch, method, q_name, *, refresh_fails=True):
     settings = SlackSettings(team_id="T123", send_q_lineups_method=method, send_q_lineups_channel="C123")
     return (
         client,
-        create,
+        take_q,
         lambda: q_lineups.handle_lineup_signup(body, client, logging.getLogger("tests.signup"), {}, settings),
     )
 
@@ -714,12 +710,12 @@ def test_lineup_signup_whose_refresh_succeeds_does_not_dm(monkeypatch, caplog, c
     monkeypatch.setattr(q_lineups, "_record_lineup_ts", record_ts)
     update = MagicMock()
     monkeypatch.setattr(q_lineups.DbManager, "update_record", update)
-    client, create, click = _signup(monkeypatch, method=method, q_name=None, refresh_fails=False)
+    client, take_q, click = _signup(monkeypatch, method=method, q_name=None, refresh_fails=False)
 
     click()
 
     log_privacy.assert_private(caplog, capsys)
-    create.assert_called_once()
+    take_q.assert_called_once()
     client.chat_update.assert_called_once()
     client.conversations_join.assert_not_called()
     client.chat_postMessage.assert_not_called()
@@ -731,13 +727,13 @@ def test_lineup_signup_whose_refresh_succeeds_does_not_dm(monkeypatch, caplog, c
 @pytest.mark.parametrize("method", ["yes_per_ao", "yes_for_all"])
 def test_truncated_lineup_update_tells_the_member_their_signup_was_saved(monkeypatch, caplog, capsys, method):
     """Both update attempts cut off: the signup stands and the member gets the notice, not an error."""
-    client, create, click = _signup(monkeypatch, method=method, q_name=None, refresh_fails=False)
+    client, take_q, click = _signup(monkeypatch, method=method, q_name=None, refresh_fails=False)
     client.chat_update.side_effect = IncompleteRead(b"partial")
 
     click()
 
     log_privacy.assert_private(caplog, capsys)
-    create.assert_called_once()
+    take_q.assert_called_once()
     assert client.chat_update.call_count == 2
     client.chat_postEphemeral.assert_not_called()
     client.chat_postMessage.assert_called_once_with(channel="U_SYNTHETIC_Q", text=q_lineups.LINEUP_NOT_REFRESHED_TEXT)
@@ -745,12 +741,8 @@ def test_truncated_lineup_update_tells_the_member_their_signup_was_saved(monkeyp
 
 def test_losing_the_planned_q_race_is_not_told_they_are_signed_up(monkeypatch, caplog, capsys):
     """signed_up = True before the write DMs the loser when the refresh then fails."""
-    client, create, click = _signup(monkeypatch, method="yes_for_all", q_name=None)
-    create.side_effect = IntegrityError(
-        "INSERT",
-        {},
-        SimpleNamespace(pgcode="23505", diag=SimpleNamespace(constraint_name=PLANNED_Q_INDEX)),
-    )
+    client, take_q, click = _signup(monkeypatch, method="yes_for_all", q_name=None)
+    take_q.side_effect = F3ApiError(409, "Event already has a Q assigned")
 
     click()
 
@@ -762,13 +754,13 @@ def test_losing_the_planned_q_race_is_not_told_they_are_signed_up(monkeypatch, c
 
 
 def test_failed_lineup_signup_dm_is_logged_and_the_signup_kept(unjoinable_lineup_signup, caplog, capsys):
-    client, create, click = unjoinable_lineup_signup
+    client, take_q, click = unjoinable_lineup_signup
     client.chat_postMessage.side_effect = log_privacy.slack_error("cannot_dm_bot")
 
     click()
 
     log_privacy.assert_private(caplog, capsys)
-    create.assert_called_once()
+    take_q.assert_called_once()
     (notice,) = log_privacy.error_events(caplog, "slack.q_lineups.signup_notice_failed")
     assert (notice.json_fields["team_id"], notice.json_fields["event_id"]) == ("T123", 100)
     assert notice.json_fields["slack_error"] == "cannot_dm_bot"
