@@ -29,6 +29,9 @@ class _Suggestions(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(b"private")
             return
+        if self.path == "/silent":
+            sleep(2)
+            return
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", "/fast")
@@ -54,30 +57,68 @@ class _Suggestions(BaseHTTPRequestHandler):
             return
 
 
-def test_trickled_headers_chunk_framing_and_body_release_workers(monkeypatch):
+@pytest.fixture
+def local_client(monkeypatch):
     with ThreadingHTTPServer(("127.0.0.1", 0), _Suggestions) as server:
         monkeypatch.setenv("F3_API_BASE_URL", f"http://127.0.0.1:{server.server_port}")
         monkeypatch.setenv("F3_API_KEY", "synthetic")
         monkeypatch.setenv("F3_API_TIMEOUT_SECONDS", "8")
-        client = F3ApiClient()
         thread = Thread(target=server.serve_forever)
         thread.start()
         try:
-            with ThreadPoolExecutor(max_workers=4) as workers:
-                slow = [
-                    workers.submit(client.get_suggestion_json, path)
-                    for path in ("/headers", "/chunk", "/body", "/headers")
-                ]
-                _, pending = wait(slow, timeout=2.5)
-                assert not pending
-                for request in slow:
-                    assert isinstance(request.exception(), TimeoutError)
-                assert workers.submit(client.get_suggestion_json, "/fast").result(timeout=2) == {"orgs": []}
-            for path, status in [("/redirect", 302), ("/forbidden", 403), ("/malformed", 200)]:
-                with pytest.raises(F3ApiError) as error:
-                    client.get_suggestion_json(path)
-                assert error.value.status_code == status
-                assert "private" not in error.value.detail
+            yield F3ApiClient()
         finally:
             server.shutdown()
             thread.join()
+
+
+def test_trickled_headers_chunk_framing_and_body_release_workers(local_client):
+    with ThreadPoolExecutor(max_workers=4) as workers:
+        slow = [
+            workers.submit(local_client.get_suggestion_json, path)
+            for path in ("/headers", "/chunk", "/body", "/headers")
+        ]
+        _, pending = wait(slow, timeout=2.5)
+        assert not pending
+        for request in slow:
+            assert isinstance(request.exception(), TimeoutError)
+        assert workers.submit(local_client.get_suggestion_json, "/fast").result(timeout=2) == {"orgs": []}
+    for path, status in [("/redirect", 302), ("/forbidden", 403), ("/malformed", 200)]:
+        with pytest.raises(F3ApiError) as error:
+            local_client.get_suggestion_json(path)
+        assert error.value.status_code == status
+        assert "private" not in error.value.detail
+
+
+def test_silent_socket_is_reported_as_a_timeout(local_client):
+    with pytest.raises(TimeoutError):
+        local_client.get_suggestion_json("/silent")
+
+
+def test_blocked_dns_releases_all_workers(monkeypatch, tmp_path, local_client):
+    from infrastructure.api_client import client
+
+    # Stall the real child at name resolution, without relying on external DNS.
+    script = tmp_path / "slow_resolver.py"
+    script.write_text(f"""
+import os, pathlib, runpy, socket, time
+def blocked(*args, **kwargs):
+    pathlib.Path({str(tmp_path)!r}, str(os.getpid()) + ".started").touch()
+    time.sleep(4)
+    raise OSError
+socket.getaddrinfo = blocked
+runpy.run_path({str(client._SUGGESTION_REQUEST)!r}, run_name="__main__")
+""")
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        with monkeypatch.context() as blocked:
+            blocked.setattr(client, "_SUGGESTION_REQUEST", script)
+            lookups = [pool.submit(local_client.get_suggestion_json, "/fast") for _ in range(4)]
+            _, pending = wait(lookups, timeout=2.5)
+            assert not pending
+            assert all(isinstance(f.exception(), TimeoutError) for f in lookups)
+            started = list(tmp_path.glob("*.started"))
+            assert len(started) == 4
+            for marker in started:
+                with pytest.raises(ProcessLookupError):
+                    os.kill(int(marker.stem), 0)
+        assert pool.submit(local_client.get_suggestion_json, "/fast").result(timeout=2) == {"orgs": []}

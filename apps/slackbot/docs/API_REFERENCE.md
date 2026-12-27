@@ -29,9 +29,10 @@ changes.
 `get_f3_api_client()` in
 [`infrastructure/api_client/client.py`](../infrastructure/api_client/client.py)
 returns one shared client per process. Ordinary calls share a connection
-pool. Home-region suggestions use dedicated connections so cancelling a
-slow read cannot interrupt another request. It sends the API key and the bot's client name on every
-request, and reads its configuration from the environment:
+pool. Home-region suggestions run in isolated processes so a stalled DNS
+lookup or response read can be stopped without interrupting other requests.
+The client sends the API key and the bot's client name on every request,
+and reads its configuration from the environment:
 
 - `F3_API_KEY`: the bot's API key. The client won't start without it, and
   the key's role decides which operations succeed.
@@ -64,7 +65,7 @@ Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
 the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
 authorize URL. Those two calls wait 20 seconds so they outlast the API's
 Strava request. Ordinary calls use `F3_API_TIMEOUT_SECONDS`. Home-region
-suggestions [cap the socket timeout](../infrastructure/api_client/client.py)
+suggestions [bound the whole request](../infrastructure/api_client/client.py)
 and [limit how long the handler waits](../utilities/options.py) so it can
 acknowledge Slack promptly.
 

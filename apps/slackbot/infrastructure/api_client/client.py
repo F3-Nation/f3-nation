@@ -25,13 +25,10 @@ from __future__ import annotations
 
 import json
 import os
-import socket
-from contextlib import closing, suppress
-from http.client import HTTPConnection, HTTPException, HTTPSConnection
-from threading import Timer
-from time import monotonic
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 import requests
 
@@ -40,6 +37,7 @@ from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3A
 _DEFAULT_BASE_URL = "https://api.f3nation.com"
 _CLIENT_IDENTIFIER = "f3-nation-slack-bot"
 _DEFAULT_TIMEOUT_SECONDS = 8.0
+_SUGGESTION_REQUEST = Path(__file__).with_name("suggestion_request.py")
 _ACTING_USER_HEADER = "acting-user-id"
 
 
@@ -89,47 +87,34 @@ class F3ApiClient:
         return self._request("get", path, params=params, timeout_seconds=timeout_seconds)
 
     def get_suggestion_json(self, path: str) -> Any:
-        """Interrupt slow header and body reads without touching pooled profile requests."""
-        deadline = monotonic() + 1.0
-        url = urlsplit(f"{self._base_url}{path}")
-        if url.scheme not in ("http", "https") or not url.hostname:
-            raise F3ApiError(0, "Invalid suggestion URL")
-        transport = HTTPSConnection if url.scheme == "https" else HTTPConnection
+        """Bound DNS, connection setup and response reads without touching pooled requests."""
+        # A socket timeout cannot cancel getaddrinfo. Run only this lookup in
+        # a child that subprocess.run kills and reaps on timeout. Credentials
+        # travel through stdin, not the process list or the inherited environment.
+        payload = (f"{self._base_url}{path}", self._headers, min(self._timeout_seconds, 0.5))
         try:
-            with closing(transport(url.hostname, url.port, timeout=min(self._timeout_seconds, 0.5))) as connection:
-                connection.connect()
-                sock = connection.sock
-                if sock is None or monotonic() >= deadline:
-                    raise TimeoutError
-                # HTTPConnection can close its socket while the response still
-                # owns a reader. Keep a separate handle to interrupt either read.
-                with socket.fromfd(sock.fileno(), sock.family, sock.type) as interrupt:
-
-                    def abort():
-                        with suppress(OSError):
-                            interrupt.shutdown(socket.SHUT_RDWR)
-
-                    timer = Timer(deadline - monotonic(), abort)
-                    timer.start()
-                    try:
-                        connection.request("GET", url.path, headers=self._headers)
-                        with connection.getresponse() as response:
-                            if response.status != 200:
-                                raise F3ApiError(response.status, "Suggestion lookup failed")
-                            body = response.read()
-                    finally:
-                        timer.cancel()
-                        timer.join()
-                        if monotonic() >= deadline:
-                            raise TimeoutError
-        except TimeoutError:
-            raise
-        except (OSError, HTTPException) as exc:
-            raise F3ApiError(0, "Suggestion network error") from exc
+            result = subprocess.run(
+                [sys.executable, "-I", "-S", str(_SUGGESTION_REQUEST)],
+                input=json.dumps(payload).encode(),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                env={key: os.environ[key] for key in ("SSL_CERT_FILE", "SSL_CERT_DIR") if key in os.environ},
+                timeout=1.0,
+                check=True,
+            )
+        except subprocess.TimeoutExpired:
+            raise TimeoutError from None
+        except (OSError, subprocess.CalledProcessError):
+            raise F3ApiError(0, "Suggestion network error") from None
+        status, _, body = result.stdout.partition(b"\n")
+        if status == b"timeout":
+            raise TimeoutError
+        if status != b"200":
+            raise F3ApiError(int(status), "Suggestion lookup failed")
         try:
             return json.loads(body)
-        except ValueError as exc:
-            raise F3ApiError(200, "Invalid suggestion JSON") from exc
+        except ValueError:
+            raise F3ApiError(200, "Invalid suggestion JSON") from None
 
     def post(
         self,
