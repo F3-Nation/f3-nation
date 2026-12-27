@@ -93,7 +93,7 @@ export function RegionSelect({ regions, value, onChange }: RegionSelectProps) {
                   type="button"
                   className={`relative flex w-full cursor-pointer items-center rounded-sm px-2 py-1.5 text-sm outline-hidden select-none hover:bg-accent ${
                     region.id === value ? "bg-accent font-medium" : ""
-                  }${!region.isHomeRegionEligible ? "opacity-50" : ""}`}
+                  } ${!region.isHomeRegionEligible ? "opacity-50" : ""}`}
                   onClick={() => {
                     onChange(region.id);
                     selectAndClose();

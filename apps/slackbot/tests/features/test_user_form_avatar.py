@@ -59,3 +59,10 @@ def test_user_form_keeps_the_saved_inactive_region(monkeypatch):
     initial = picker.element.as_form_field()["initial_option"]
     assert initial["value"] == "7"
     assert initial["text"]["text"] == "Retired"
+
+
+def test_home_region_is_optional_only_without_a_saved_region(monkeypatch):
+    for region, optional in [(None, True), (SimpleNamespace(id=7, name="North"), False)]:
+        blocks = _posted_blocks(monkeypatch, None, region)
+        picker = next(block for block in blocks if block.action == user.USER_FORM_HOME_REGION)
+        assert picker.as_form_field()["optional"] is optional

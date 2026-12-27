@@ -28,8 +28,9 @@ changes.
 
 `get_f3_api_client()` in
 [`infrastructure/api_client/client.py`](../infrastructure/api_client/client.py)
-returns one shared client per process, so every call reuses the same
-connection pool. It sends the API key and the bot's client name on every
+returns one shared client per process. Ordinary calls share a connection
+pool. Home-region suggestions use dedicated connections so cancelling a
+slow read cannot interrupt another request. It sends the API key and the bot's client name on every
 request, and reads its configuration from the environment:
 
 - `F3_API_KEY`: the bot's API key. The client won't start without it, and
@@ -51,6 +52,9 @@ request, and reads its configuration from the environment:
   inactive ancestor can disqualify an active region. Unlike a profile save, a suggestion
   request cannot show an error in the form. If the lookup fails or times out,
   the bot logs the failure and offers no new choices. The saved region stays visible.
+  Members without a saved region can still submit other edits, including
+  a sharing opt-out. A blank picker omits the region from the update so it
+  cannot clear an assignment made while the form was open.
 
 Strava connections are
 [`POST /v1/strava/connection`](../../../packages/api/src/router/strava.ts) and

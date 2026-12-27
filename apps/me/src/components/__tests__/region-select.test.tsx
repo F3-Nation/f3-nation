@@ -23,6 +23,10 @@ it.each([
   );
   await user.click(screen.getByRole("button", { name: "North" }));
   expect(screen.getByText(label).closest("button")).toBeEnabled();
+  expect(screen.getByText(label).closest("button")).toHaveClass(
+    "font-medium",
+    "opacity-50",
+  );
   expect(screen.queryByText("Hidden")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "South" })).toBeEnabled();
 });

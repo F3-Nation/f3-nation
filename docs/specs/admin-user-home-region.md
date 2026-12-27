@@ -68,7 +68,9 @@ the correction event records who made the change.
   ancestors so offered choices satisfy the same destination rule. Onboarding
   validates submitted regions against this rule before updating the profile.
   Me and Slack User Settings offer only eligible destinations while displaying
-  the saved region even if it is no longer eligible. The regions response
+  the saved region even if it is no longer eligible. Slack members without a
+  saved region can submit unrelated edits without selecting one. A blank
+  picker leaves the stored region unchanged. The regions response
   reports eligibility separately from the region’s own activity because an
   inactive ancestor can disqualify an otherwise active region.
 - **AC-5** — GIVEN a permitted correction, WHEN the request also attempts an

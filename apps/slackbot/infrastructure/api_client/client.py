@@ -2,9 +2,8 @@
 F3 Nation REST API HTTP client.
 
 Injects the required ``Authorization`` and ``Client`` headers on every
-request.  A single module-level instance is shared across all callers
-(created lazily on first use) so that the underlying ``requests.Session``
-connection pool is reused.
+request. Ordinary requests share a connection pool. Suggestions use a
+dedicated connection so a deadline can interrupt an in-flight read.
 
 Required environment variable:
     F3_API_KEY  –  Bearer token / API key for the F3 Nation API.
@@ -26,11 +25,15 @@ from __future__ import annotations
 
 import json
 import os
+import socket
+from contextlib import closing, suppress
+from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from threading import Timer
 from time import monotonic
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
-from urllib3.exceptions import HTTPError
 
 from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3ApiNotFoundError
 
@@ -41,13 +44,16 @@ _ACTING_USER_HEADER = "acting-user-id"
 
 
 class F3ApiClient:
-    """Thin wrapper around ``requests.Session`` that handles auth headers and
-    maps HTTP error codes to typed exceptions."""
+    """Attach API credentials and map HTTP failures to typed exceptions."""
 
     def __init__(self) -> None:
         api_key = os.environ.get("F3_API_KEY")
         if not api_key:
             raise ValueError("F3_API_KEY is required for F3ApiClient")
+
+        # Header validation errors can include the full bearer token in a traceback.
+        if "\r" in api_key or "\n" in api_key:
+            raise ValueError("Invalid F3_API_KEY")
 
         base_url = os.environ.get("F3_API_BASE_URL", _DEFAULT_BASE_URL).rstrip("/")
         timeout_raw = os.environ.get("F3_API_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT_SECONDS))
@@ -61,13 +67,12 @@ class F3ApiClient:
             self._timeout_seconds = _DEFAULT_TIMEOUT_SECONDS
 
         self._session = requests.Session()
-        self._session.headers.update(
-            {
-                "Authorization": f"Bearer {api_key}",
-                "Client": _CLIENT_IDENTIFIER,
-                "Content-Type": "application/json",
-            }
-        )
+        self._headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Client": _CLIENT_IDENTIFIER,
+            "Content-Type": "application/json",
+        }
+        self._session.headers.update(self._headers)
 
     # ------------------------------------------------------------------
     # Public verb methods
@@ -84,29 +89,45 @@ class F3ApiClient:
         return self._request("get", path, params=params, timeout_seconds=timeout_seconds)
 
     def get_suggestion_json(self, path: str) -> Any:
-        """Bound Slack suggestion reads without changing the timeout for ordinary API calls."""
+        """Interrupt slow header and body reads without touching pooled profile requests."""
         deadline = monotonic() + 1.0
+        url = urlsplit(f"{self._base_url}{path}")
+        if url.scheme not in ("http", "https") or not url.hostname:
+            raise F3ApiError(0, "Invalid suggestion URL")
+        transport = HTTPSConnection if url.scheme == "https" else HTTPConnection
         try:
-            with self._session.get(
-                f"{self._base_url}{path}",
-                timeout=min(self._timeout_seconds, 0.5),
-                stream=True,
-                allow_redirects=False,
-                headers={"Accept-Encoding": "identity"},
-            ) as response:
-                if response.status_code != 200:
-                    raise F3ApiError(response.status_code, "Suggestion lookup failed")
-                # A socket timeout resets on each read. Check elapsed time
-                # between packets even when a slow server keeps sending data.
-                body = bytearray()
-                while monotonic() < deadline:
-                    chunk = response.raw.read1(65536)
-                    if not chunk:
-                        return json.loads(body)
-                    body.extend(chunk)
-                raise TimeoutError
-        except (requests.RequestException, HTTPError) as exc:
+            with closing(transport(url.hostname, url.port, timeout=min(self._timeout_seconds, 0.5))) as connection:
+                connection.connect()
+                sock = connection.sock
+                if sock is None or monotonic() >= deadline:
+                    raise TimeoutError
+                # HTTPConnection can close its socket while the response still
+                # owns a reader. Keep a separate handle to interrupt either read.
+                with socket.fromfd(sock.fileno(), sock.family, sock.type) as interrupt:
+
+                    def abort():
+                        with suppress(OSError):
+                            interrupt.shutdown(socket.SHUT_RDWR)
+
+                    timer = Timer(deadline - monotonic(), abort)
+                    timer.start()
+                    try:
+                        connection.request("GET", url.path, headers=self._headers)
+                        with connection.getresponse() as response:
+                            if response.status != 200:
+                                raise F3ApiError(response.status, "Suggestion lookup failed")
+                            body = response.read()
+                    finally:
+                        timer.cancel()
+                        timer.join()
+                        if monotonic() >= deadline:
+                            raise TimeoutError
+        except TimeoutError:
+            raise
+        except (OSError, HTTPException) as exc:
             raise F3ApiError(0, "Suggestion network error") from exc
+        try:
+            return json.loads(body)
         except ValueError as exc:
             raise F3ApiError(200, "Invalid suggestion JSON") from exc
 
