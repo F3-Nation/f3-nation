@@ -221,14 +221,22 @@ describe("API client (oRPC)", () => {
   it.each([undefined, "false"])(
     "keeps unverified regions for display only (%s)",
     async (flag) => {
+      const eligible = {
+        id: 2,
+        name: "South",
+        isActive: true,
+        isHomeRegionEligible: true,
+      };
       mockMe.regions.mockResolvedValueOnce({
         orgs: [
           { id: 1, name: "North", isActive: true, isHomeRegionEligible: flag },
+          eligible,
         ],
       });
       const { getRegions } = await import("@/lib/api/client");
       expect(await getRegions()).toEqual([
         { id: 1, name: "North", isActive: true, isHomeRegionEligible: false },
+        eligible,
       ]);
       expect(logWarn).toHaveBeenCalledWith(
         "me.regions.invalid_eligibility",

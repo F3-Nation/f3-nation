@@ -95,3 +95,13 @@ def test_home_region_search_stops_waiting_before_slack_ack_deadline():
             assert options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1)) == []
         finally:
             release.set()
+
+
+def test_home_region_search_limits_matches_after_filtering_in_api_order():
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
+    with patch.object(options, "get_f3_api_client") as client:
+        client.return_value.get.return_value = {
+            "orgs": [{"id": i, "name": f"North {i:02}", "isHomeRegionEligible": i > 1} for i in range(1, 53)]
+        }
+        result = options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+    assert [option["value"] for option in result] == [str(i) for i in range(2, 52)]
