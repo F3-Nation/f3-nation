@@ -42,7 +42,7 @@ def test_non_profile_lookups_still_offer_inactive_regions(action_id):
 def test_user_settings_search_offers_only_matching_home_region_destinations():
     body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "BROO"}
     with patch.object(options, "get_f3_api_client") as client:
-        get = client.return_value.get
+        get = client.return_value.get_suggestion_json
         get.return_value = {
             "orgs": [
                 {"id": 1, "name": "Brook Retired", "isActive": False, "isHomeRegionEligible": False},
@@ -60,8 +60,10 @@ def test_user_settings_search_offers_only_matching_home_region_destinations():
 def test_user_settings_does_not_offer_unverified_regions_when_the_api_fails():
     body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
     with patch.object(options, "get_f3_api_client") as client:
-        client.return_value.get.side_effect = options.F3ApiError(503, "Unavailable")
-        assert options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1)) == []
+        logger = MagicMock()
+        client.return_value.get_suggestion_json.side_effect = options.F3ApiError(503, "Unavailable")
+        assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
+        logger.warning.assert_called_once_with("Home region lookup failed: status=%s", 503)
 
 
 @pytest.mark.parametrize(
@@ -77,7 +79,7 @@ def test_home_region_search_warns_and_fails_closed_on_invalid_responses(response
     logger = MagicMock()
     body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
     with patch.object(options, "get_f3_api_client") as client:
-        client.return_value.get.return_value = response
+        client.return_value.get_suggestion_json.return_value = response
         assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
     logger.warning.assert_called_once()
 
@@ -88,7 +90,7 @@ def test_home_region_search_stops_waiting_before_slack_ack_deadline():
     release = Event()
     body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
     with patch.object(options, "get_f3_api_client") as client:
-        client.return_value.get.side_effect = lambda path: (
+        client.return_value.get_suggestion_json.side_effect = lambda path, **kwargs: (
             release.wait(3) or {"orgs": [{"id": 1, "name": "North", "isHomeRegionEligible": True}]}
         )
         try:
@@ -100,8 +102,52 @@ def test_home_region_search_stops_waiting_before_slack_ack_deadline():
 def test_home_region_search_limits_matches_after_filtering_in_api_order():
     body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
     with patch.object(options, "get_f3_api_client") as client:
-        client.return_value.get.return_value = {
+        client.return_value.get_suggestion_json.return_value = {
             "orgs": [{"id": i, "name": f"North {i:02}", "isHomeRegionEligible": i > 1} for i in range(1, 53)]
         }
         result = options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
     assert [option["value"] for option in result] == [str(i) for i in range(2, 52)]
+
+
+def test_home_region_search_drops_excess_requests_and_recovers():
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, Event
+
+    started = Barrier(5, timeout=5)
+    release = Event()
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
+    logger = MagicMock()
+
+    def search():
+        return options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1))
+
+    def stalled(*args, **kwargs):
+        started.wait()
+        release.wait(5)
+        raise TimeoutError()
+
+    with patch.object(options, "get_f3_api_client") as client, ThreadPoolExecutor(max_workers=4) as callers:
+        client.return_value.get_suggestion_json.side_effect = stalled
+        pending = [callers.submit(search) for _ in range(4)]
+        try:
+            started.wait()
+            assert search() == []
+            logger.warning.assert_called_with("Home region lookup at capacity")
+        finally:
+            release.set()
+        for request in pending:
+            assert request.result() == []
+        assert logger.warning.call_count == 5
+        client.return_value.get_suggestion_json.side_effect = None
+        client.return_value.get_suggestion_json.return_value = {
+            "orgs": [{"id": 1, "name": "North", "isHomeRegionEligible": True}]
+        }
+        assert search() == [{"text": {"type": "plain_text", "text": "North"}, "value": "1"}]
+
+
+def test_missing_home_region_client_configuration_is_not_logged_verbatim():
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
+    logger = MagicMock()
+    with patch.object(options, "get_f3_api_client", side_effect=ValueError("sensitive configuration")):
+        assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
+    logger.warning.assert_called_once_with("Home region lookup configuration error")

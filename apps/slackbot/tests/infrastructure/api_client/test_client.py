@@ -115,6 +115,43 @@ class F3ApiClientTest(unittest.TestCase):
                     params=None,
                 )
 
+    def test_suggestions_limit_socket_time_and_close_slow_bodies(self):
+        with (
+            patch("infrastructure.api_client.client.requests.Session") as session,
+            patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_TIMEOUT_SECONDS": "8"}, clear=True),
+        ):
+            client = F3ApiClient()
+            get = session.return_value.get
+            response = get.return_value.__enter__.return_value
+            response.status_code = 200
+            response.raw.read1.side_effect = [b'{"orgs":', b"[]}", b""]
+            with patch("infrastructure.api_client.client.monotonic", side_effect=[0, 0.2, 1.1]):
+                with self.assertRaises(TimeoutError):
+                    client.get_suggestion_json("/v1/me/regions")
+            get.return_value.__exit__.assert_called_once()
+            response.raw.read1.side_effect = [b'{"orgs":', b"[]}", b""]
+            self.assertEqual(client.get_suggestion_json("/v1/me/regions"), {"orgs": []})
+            client.get("/v1/me/regions")
+            self.assertEqual([call.kwargs["timeout"] for call in get.call_args_list], [0.5, 0.5, 8.0])
+
+    def test_suggestion_failures_do_not_include_the_response_body(self):
+        with (
+            patch("infrastructure.api_client.client.requests.Session") as session,
+            patch.dict(os.environ, {"F3_API_KEY": "test-key"}, clear=True),
+        ):
+            client = F3ApiClient()
+            get = session.return_value.get
+            response = get.return_value.__enter__.return_value
+            response.raw.read1.side_effect = [b"private", b""]
+            for status in [403, 200, 0]:
+                response.status_code = status
+                if not status:
+                    get.side_effect = requests.Timeout()
+                with self.assertRaises(F3ApiError) as error:
+                    client.get_suggestion_json("/v1/me/regions")
+                self.assertEqual(error.exception.status_code, status)
+                self.assertNotIn("private", error.exception.detail)
+
     def test_invalid_timeout_falls_back_to_default(self):
         with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
             mock_session = MagicMock()

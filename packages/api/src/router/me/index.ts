@@ -403,18 +403,17 @@ export const meRouter = {
       }),
     )
     .handler(async ({ context: ctx }) => {
-      // Only a path from an active root proves the chain is complete. A cycle
-      // cannot reach a root because each organization has at most one parent.
+      // Walk only region ancestry. A cycle or truncated path never reaches
+      // a root, so it cannot qualify even if every visited row is active.
       const eligible = sql`(
-        WITH RECURSIVE active_path(id, depth) AS (
-          SELECT id, 0 FROM ${schema.orgs} WHERE parent_id IS NULL AND is_active
+        WITH RECURSIVE active_path(region_id, parent_id, depth) AS (
+          SELECT id, parent_id, 0 FROM ${schema.orgs} WHERE org_type = 'region' AND is_active
           UNION ALL
-          SELECT child.id, active_path.depth + 1
-          FROM ${schema.orgs} AS child
-          JOIN active_path ON child.parent_id = active_path.id
-          WHERE child.is_active AND active_path.depth < ${ORG_TREE_MAX_DEPTH}
+          SELECT active_path.region_id, parent.parent_id, active_path.depth + 1
+          FROM active_path JOIN ${schema.orgs} AS parent ON parent.id = active_path.parent_id
+          WHERE parent.is_active AND active_path.depth < ${ORG_TREE_MAX_DEPTH}
         )
-        SELECT id FROM active_path
+        SELECT region_id AS id FROM active_path WHERE parent_id IS NULL
       ) AS eligible`;
       const regions = await ctx.db
         .select({

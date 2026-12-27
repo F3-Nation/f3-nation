@@ -91,19 +91,18 @@ export function RegionSelect({ regions, value, onChange }: RegionSelectProps) {
                 <button
                   key={region.id}
                   type="button"
-                  disabled={!region.isHomeRegionEligible && region.id !== value}
                   className={`relative flex w-full cursor-pointer items-center rounded-sm px-2 py-1.5 text-sm outline-hidden select-none hover:bg-accent ${
                     region.id === value ? "bg-accent font-medium" : ""
-                  }${!region.isActive ? "opacity-50" : ""}`}
+                  }${!region.isHomeRegionEligible ? "opacity-50" : ""}`}
                   onClick={() => {
                     onChange(region.id);
                     selectAndClose();
                   }}
                 >
                   {region.name}
-                  {!region.isActive && (
+                  {!region.isHomeRegionEligible && (
                     <span className="ml-auto text-xs text-muted-foreground">
-                      Inactive
+                      {region.isActive ? "Unavailable" : "Inactive"}
                     </span>
                   )}
                 </button>

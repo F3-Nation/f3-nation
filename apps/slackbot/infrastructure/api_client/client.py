@@ -24,10 +24,13 @@ Optional:
 
 from __future__ import annotations
 
+import json
 import os
+from time import monotonic
 from typing import Any
 
 import requests
+from urllib3.exceptions import HTTPError
 
 from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3ApiNotFoundError
 
@@ -79,6 +82,33 @@ class F3ApiClient:
         """``timeout_seconds`` replaces the client's timeout for an endpoint known to
         take longer, when it is the longer of the two."""
         return self._request("get", path, params=params, timeout_seconds=timeout_seconds)
+
+    def get_suggestion_json(self, path: str) -> Any:
+        """Bound Slack suggestion reads without changing the timeout for ordinary API calls."""
+        deadline = monotonic() + 1.0
+        try:
+            with self._session.get(
+                f"{self._base_url}{path}",
+                timeout=min(self._timeout_seconds, 0.5),
+                stream=True,
+                allow_redirects=False,
+                headers={"Accept-Encoding": "identity"},
+            ) as response:
+                if response.status_code != 200:
+                    raise F3ApiError(response.status_code, "Suggestion lookup failed")
+                # A socket timeout resets on each read. Check elapsed time
+                # between packets even when a slow server keeps sending data.
+                body = bytearray()
+                while monotonic() < deadline:
+                    chunk = response.raw.read1(65536)
+                    if not chunk:
+                        return json.loads(body)
+                    body.extend(chunk)
+                raise TimeoutError
+        except (requests.RequestException, HTTPError) as exc:
+            raise F3ApiError(0, "Suggestion network error") from exc
+        except ValueError as exc:
+            raise F3ApiError(200, "Invalid suggestion JSON") from exc
 
     def post(
         self,

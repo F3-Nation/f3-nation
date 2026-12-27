@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from logging import Logger
+from threading import BoundedSemaphore
 from typing import Optional
 
 from f3_data_models.models import Org, Org_Type, User, User_Status
@@ -18,7 +19,9 @@ from utilities.slack import actions
 
 USER_SEARCH_LIMIT = 50
 # Bound concurrent lookups that may outlive Slack's acknowledgement window.
-_region_lookups = ThreadPoolExecutor(max_workers=4)
+_REGION_LOOKUP_LIMIT = 4
+_region_lookups = ThreadPoolExecutor(max_workers=_REGION_LOOKUP_LIMIT)
+_region_slots = BoundedSemaphore(_REGION_LOOKUP_LIMIT)
 
 
 def _parse_search_value(value: str) -> tuple[str, Optional[str]]:
@@ -103,14 +106,30 @@ def handle_request(
     elif action_id == user_form.USER_FORM_HOME_REGION:
         # The form supplies the saved region as its initial option, even when it can no longer be chosen.
         try:
-            lookup = _region_lookups.submit(get_f3_api_client().get, "/v1/me/regions")
+            api = get_f3_api_client()
+        except ValueError:
+            logger.warning("Home region lookup configuration error")
+            return []
+        if not _region_slots.acquire(blocking=False):
+            logger.warning("Home region lookup at capacity")
+            return []
+        try:
+            lookup = _region_lookups.submit(api.get_suggestion_json, "/v1/me/regions")
+        except RuntimeError:
+            _region_slots.release()
+            logger.warning("Home region lookup unavailable")
+            return []
+        # A caller timing out does not stop a running request. Release its
+        # slot only when the worker finishes, never queue behind a slow API.
+        lookup.add_done_callback(lambda _: _region_slots.release())
+        try:
             response = lookup.result(timeout=1.5)
         except TimeoutError:
             lookup.cancel()
             logger.warning("Home region lookup timed out")
             return []
-        except (F3ApiError, ValueError):
-            logger.warning("Home region choices unavailable")
+        except F3ApiError as exc:
+            logger.warning("Home region lookup failed: status=%s", exc.status_code)
             return []
         regions = response.get("orgs") if isinstance(response, dict) else None
         if not isinstance(regions, list) or not all(
