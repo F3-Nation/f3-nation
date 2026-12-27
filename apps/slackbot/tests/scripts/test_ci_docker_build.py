@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -200,8 +201,40 @@ def test_deploys_of_the_shared_nextjs_dockerfile_name_their_app():
     assert shared == {
         "deploy-admin.yml": "admin",
         "deploy-auth.yml": "auth",
-        "deploy-auth3.yml": "auth",
         "deploy-map.yml": "map",
         "deploy-me.yml": "me",
         "deploy-region-pages.yml": "region-pages",
     }
+
+
+def test_auth_releases_deploy_f3_auth3_with_each_environments_database():
+    # A swap would attach the production database to the staging service.
+    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-auth.yml").read_text())["jobs"]
+    arguments = jobs["deploy"]["with"]
+    assert arguments["image_name"] == arguments["service_name"] == "f3-auth3"
+    assert "flags" not in arguments
+    staging = shlex.split(arguments["staging_flags"])
+    prod = shlex.split(arguments["prod_flags"])
+    assert "--set-cloudsql-instances=f3data:us-central1:f3data-nonprod" in staging
+    assert "--set-cloudsql-instances=f3data:us-central1:f3data" in prod
+    assert "--max-instances=1" in staging
+    assert "--max-instances=1" in prod
+    assert jobs["deploy"]["needs"] == "refuse-auth2-tags"
+
+
+@pytest.mark.parametrize(
+    ("tag", "refused"),
+    [
+        ("auth@2.10.3", True),
+        ("auth@2.9.1", True),
+        ("auth@2.1.0", True),
+        ("auth@2.10.4", False),
+        ("auth@3.0.0", False),
+        ("auth@10.0.0", False),
+    ],
+)
+def test_deploy_auth_refuses_auth2_release_tags(tag, refused):
+    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-auth.yml").read_text())["jobs"]
+    [step] = jobs["refuse-auth2-tags"]["steps"]
+    result = subprocess.run(["bash", "-c", step["run"]], env={**os.environ, "TAG": tag}, capture_output=True, text=True)
+    assert (result.returncode != 0) == refused, result.stdout

@@ -114,7 +114,7 @@ class BackblastList:
                 parent_org=r[3],
                 q_name=r[4],
                 slack_user_id=r[5],
-                slack_settings=SlackSettings(**r[6]),
+                slack_settings=SlackSettings.from_stored(r[6]),
             )
             for r in records
         ]

@@ -6,8 +6,8 @@ import {
 } from "@/lib/auth/constants";
 
 // Mocks must be declared before imports that trigger module evaluation.
-vi.mock("@f3nation/sso-next", async () => {
-  const actual = await vi.importActual("@f3nation/sso-next");
+vi.mock("@f3nation/sso-next-old", async () => {
+  const actual = await vi.importActual("@f3nation/sso-next-old");
   return { ...(actual as object), verifyAccessToken: vi.fn() };
 });
 
@@ -111,5 +111,51 @@ describe("proxy middleware", () => {
     expect(setCookieHeader).toContain(`${ACCESS_TOKEN_COOKIE_NAME}=`);
     expect(setCookieHeader).toContain(`${REFRESH_TOKEN_COOKIE_NAME}=`);
     expect(setCookieHeader).toContain("Max-Age=0");
+  });
+
+  describe("a Breakdown address", () => {
+    it("lets a visitor with no session through to the page", async () => {
+      const { proxy } = await import("../src/proxy");
+      for (const path of ["/2026", "/2026/", "/2011?from=slack"]) {
+        const response = await proxy(makeRequest(path));
+
+        expect(response.status).toBe(200);
+        expect(response.headers.get("location")).toBeNull();
+      }
+    });
+
+    it("clears a dead session on the way through", async () => {
+      const { sso } = await import("@/lib/auth/oauth");
+      // eslint-disable-next-line @typescript-eslint/unbound-method
+      const refreshToken = sso.refreshToken as ReturnType<typeof vi.fn>;
+      refreshToken.mockRejectedValueOnce(new Error("invalid_grant"));
+
+      const { proxy } = await import("../src/proxy");
+      const response = await proxy(
+        makeRequest("/2026", {
+          headers: {
+            cookie: `${REFRESH_TOKEN_COOKIE_NAME}=stale-token`,
+            "sec-fetch-mode": "navigate",
+          },
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      const setCookieHeader = response.headers.get("set-cookie");
+      expect(setCookieHeader).toContain(`${ACCESS_TOKEN_COOKIE_NAME}=`);
+      expect(setCookieHeader).toContain(`${REFRESH_TOKEN_COOKIE_NAME}=`);
+      expect(setCookieHeader).toContain("Max-Age=0");
+    });
+
+    it("opens nothing else that only looks like one", async () => {
+      const { proxy } = await import("../src/proxy");
+      for (const path of ["/2026/profile", "/20261", "/202", "/profile/2026"]) {
+        const response = await proxy(makeRequest(path));
+
+        expect(response.status).toBe(307);
+        expect(response.headers.get("location")).toContain("/?redirect=");
+      }
+      expect((await proxy(makeRequest("/api/2026"))).status).toBe(401);
+    });
   });
 });

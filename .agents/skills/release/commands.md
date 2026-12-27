@@ -56,7 +56,8 @@ stops the release before anything changes:
   `<app>-production` environment of each released app whose deploy workflow
   names one (Homepage deploys through `github-pages` and gets no reviewer
   check):
-  `test "$(gh api repos/<owner>/<repo>/environments/<env> --jq '[.protection_rules[].reviewers[]?.reviewer.login] | index("<login>") != null')" = true && echo "<env> reviewer: true" || echo "<env> reviewer: false"`.
+  `approvers="$(set -eo pipefail; gh api repos/<owner>/<repo>/environments/<env> --jq '.protection_rules[].reviewers[]? | if .type == "Team" then "team:\(.reviewer.slug)" else .reviewer.login end' | while read -r r; do case "$r" in (team:*) gh api --paginate "orgs/<owner>/teams/${r#team:}/members" --jq '.[].login' || exit ;; (*) echo "$r" ;; esac; done | sort -u)" && { grep -qx '<login>' <<<"$approvers" && echo "<env> reviewer: true" || echo "<env> reviewer: false"; } || echo "<env> reviewer: false (lookup failed)"`.
+  A reviewer team counts through its members.
 - With a migration, the migration login's secret is readable
   (`gcloud secrets versions access latest --secret <MIGRATE_DATABASE_URL_…> --project f3data >/dev/null`).
 - With a stacks-deployed app in a Production plan, its state bucket is
@@ -356,8 +357,8 @@ as `secrets.NAME` and variables as `vars.NAME`. Leave out:
 
 - `GITHUB_TOKEN`, which GitHub gives every run;
 - a name read with a fallback (`${{ vars.NAME || 'false' }}`);
-- a name only a step the app doesn't run reads (`TOFU_APPLY_SA` is read only
-  when the workflow passes `infra_stack`);
+- a name only a step the app doesn't run reads (`TOFU_APPLY_SA` and
+  `TOFU_PLAN_SA` are read only when the workflow passes `infra_stack`);
 - the names a reusable workflow declares under `on.workflow_call.secrets`:
   check the caller's `secrets.NAME` that feeds each one instead.
 

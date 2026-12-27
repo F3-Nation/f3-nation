@@ -27,7 +27,7 @@ async function loadModuleWithEnv(envOverrides: {
 }) {
   vi.resetModules();
 
-  vi.doMock("@f3nation/sso", () => ({
+  vi.doMock("@f3nation/sso-old", () => ({
     AuthClient: AuthClientMock,
   }));
 

@@ -56,7 +56,7 @@ def update_special_events():
     )
 
     for region in regions:
-        slack_settings = SlackSettings(**region.slack_space.settings)
+        slack_settings = SlackSettings.from_stored(region.slack_space.settings)
         if slack_settings.special_events_enabled:
             number_of_days = slack_settings.special_events_post_days or 30
             events: List[EventInstance] = DbManager.find_records(

@@ -228,6 +228,39 @@ const publicInstanceFilter = () =>
 // Bounds the number of events one public request can return.
 const MAX_CALENDAR_HOME_LIMIT = 200;
 
+/** The saved row, without the columns that only track series cutoffs. */
+const savedInstanceSchema = z.object({
+  id: z.number().describe("Event instance ID"),
+  orgId: z.number().describe("Host organization ID"),
+  locationId: z.number().nullable().describe("Location ID"),
+  seriesId: z.number().nullable().describe("Series the instance belongs to"),
+  seriesException: z
+    .enum(SeriesException)
+    .nullable()
+    .describe("How the instance departs from its series"),
+  name: z.string().describe("Event instance name"),
+  description: z.string().nullable().describe("Event instance description"),
+  email: z.string().nullable().describe("Contact email"),
+  isActive: z.boolean().describe("Whether the instance is active"),
+  isPrivate: z.boolean().describe("Whether the instance is private"),
+  highlight: z.boolean().describe("Whether the instance is highlighted"),
+  startDate: z.string().describe("Start date"),
+  endDate: z.string().nullable().describe("End date"),
+  startTime: z.string().nullable().describe("Start time"),
+  endTime: z.string().nullable().describe("End time"),
+  preblast: z.string().nullable().describe("Preblast text"),
+  preblastRich: z.unknown().describe("Preblast as Slack rich text"),
+  preblastTs: z.number().nullable().describe("Preblast post timestamp"),
+  backblast: z.string().nullable().describe("Backblast text"),
+  backblastRich: z.unknown().describe("Backblast as Slack rich text"),
+  backblastTs: z.number().nullable().describe("Backblast post timestamp"),
+  paxCount: z.number().nullable().describe("Number of PAX who attended"),
+  fngCount: z.number().nullable().describe("Number of FNGs who attended"),
+  meta: z.unknown().describe("Additional metadata"),
+  created: z.string().describe("When the instance was created"),
+  updated: z.string().describe("When the instance was last updated"),
+});
+
 /**
  * Event Instance Router
  * Event instances are individual event occurrences stored in the event_instances table.
@@ -808,7 +841,12 @@ export const eventInstanceRouter = {
     .input(
       z.object({
         id: z.coerce.number().optional(),
-        name: z.string().optional(),
+        name: z
+          .string()
+          .optional()
+          .describe(
+            "Event instance name. On update, omit the field to keep the stored name. A blank name, or no name on create, sets the default, '<AO name> - <event type name>', from the first active event type sent, or from the stored active event type with the lowest id when an update leaves event types untouched. Without one, the event type name is 'Event'.",
+          ),
         description: z.string().nullish(),
         isActive: z.boolean().optional(),
         keepCanceled: z
@@ -861,6 +899,7 @@ export const eventInstanceRouter = {
       summary: "Create or update event instance",
       description: "Create a new event instance or update an existing one",
     })
+    .output(savedInstanceSchema)
     .handler(async ({ context: ctx, input }) => {
       // When updating, load the persisted instance and authorize against
       // its actual org — never trust the submitted orgId alone.
@@ -979,14 +1018,15 @@ export const eventInstanceRouter = {
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
 
-      // Generate a default name if not provided or empty
+      // An omitted name keeps the stored one; an empty or blank name asks for
+      // the default, so callers can reset a custom name.
       let name = input.name;
       if (!name || name.trim() === "") {
-        if (existingName) {
+        if (input.name === undefined && existingName) {
           name = existingName;
         }
 
-        // If still no name (new record or existing had no name), generate default
+        // Still no name (new record, blank name, none stored): generate default
         if (!name || name.trim() === "") {
           // Get AO name
           const [ao] = await ctx.db
@@ -995,15 +1035,39 @@ export const eventInstanceRouter = {
             .where(eq(schema.orgs.id, input.orgId));
           const aoName = ao?.name ?? "Workout";
 
-          let eventTypeName = "Event";
-          const firstEventTypeId = resolvedEventTypeIds[0];
-          if (firstEventTypeId != null) {
-            const [eventType] = await ctx.db
-              .select({ name: schema.eventTypes.name })
-              .from(schema.eventTypes)
-              .where(eq(schema.eventTypes.id, firstEventTypeId));
-            eventTypeName = eventType?.name ?? "Event";
-          }
+          // An update that leaves the event types untouched uses the stored ones.
+          // Names are public, so skip types an anonymous caller may not see.
+          const types = await ctx.db
+            .select({ id: schema.eventTypes.id, name: schema.eventTypes.name })
+            .from(schema.eventTypes)
+            .where(
+              and(
+                inArray(
+                  schema.eventTypes.id,
+                  shouldUpdateEventType || !input.id
+                    ? resolvedEventTypeIds
+                    : ctx.db
+                        .select({
+                          id: schema.eventInstancesXEventTypes.eventTypeId,
+                        })
+                        .from(schema.eventInstancesXEventTypes)
+                        .where(
+                          eq(
+                            schema.eventInstancesXEventTypes.eventInstanceId,
+                            input.id,
+                          ),
+                        ),
+                ),
+                publicEventTypeFilter(),
+              ),
+            )
+            .orderBy(asc(schema.eventTypes.id));
+          const firstSentId = resolvedEventTypeIds.find((id) =>
+            types.some((type) => type.id === id),
+          );
+          const eventTypeName =
+            (types.find((type) => type.id === firstSentId) ?? types[0])?.name ??
+            "Event";
 
           name = `${aoName} - ${eventTypeName}`;
         }
@@ -1185,6 +1249,101 @@ export const eventInstanceRouter = {
       return result;
     }),
 
+  setClosure: editorProcedure
+    .input(
+      z.object({
+        id: dbIdSchema.describe("The workout to close or reopen"),
+        expectedOrgId: dbIdSchema.describe(
+          "The host organization when the workout was selected",
+        ),
+        regionId: dbIdSchema.describe(
+          "The region in which the action was requested",
+        ),
+        closed: z
+          .boolean()
+          .describe(
+            "Close the workout when true; clear its exception when false",
+          ),
+        reason: z
+          .string()
+          .max(3000)
+          .nullish()
+          .describe("Optional closing reason; ignored on reopen"),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/closure",
+      tags: ["event-instance"],
+      summary: "Close or reopen a workout without changing its schedule",
+      description:
+        "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
+    })
+    .output(z.object({ id: dbIdSchema.describe("The updated workout") }))
+    .handler(async ({ context: ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        const event = schema.eventInstances;
+        const org = schema.orgs;
+        // AO moves lock the host before upcoming workouts. Lock only the host
+        // in this join, then recheck ownership on the locked workout.
+        const [host] = await tx
+          .select({ id: org.id, orgType: org.orgType, parentId: org.parentId })
+          .from(org)
+          .innerJoin(event, eq(event.orgId, org.id))
+          .where(eq(event.id, input.id))
+          .for("share", { of: org });
+        if (!host)
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        const [current] = await tx
+          .select({
+            orgId: event.orgId,
+            active: event.isActive,
+          })
+          .from(event)
+          .where(eq(event.id, input.id))
+          .for("no key update");
+        if (!current)
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        const access = await checkHasRoleOnOrg({
+          orgId: current.orgId,
+          session: ctx.session,
+          db: tx,
+          roleName: "editor",
+        });
+        if (!access.success)
+          throw new ORPCError("UNAUTHORIZED", {
+            message: "You cannot edit this workout.",
+          });
+        const regionId =
+          host.orgType === "region"
+            ? current.orgId
+            : host.orgType === "ao"
+              ? host.parentId
+              : null;
+        if (
+          !current.active ||
+          current.orgId !== host.id ||
+          current.orgId !== input.expectedOrgId ||
+          regionId !== input.regionId
+        )
+          throw new ORPCError("CONFLICT", {
+            message: "Workout changed. Reload before saving.",
+          });
+
+        await tx
+          .update(event)
+          .set({
+            seriesException: input.closed ? "closed" : null,
+            meta: input.closed
+              ? sql`(case when jsonb_typeof(${event.meta}) = 'object' then ${event.meta} else '{}'::jsonb end)
+                  || jsonb_build_object('series_exception_reason', ${input.reason ?? null}::text)`
+              : undefined,
+          })
+          .where(eq(event.id, input.id));
+        return { id: input.id };
+      }),
+    ),
+
   saveBackblast: editorProcedure
     .input(
       z.object({
@@ -1199,7 +1358,7 @@ export const eventInstanceRouter = {
         locationId: dbIdSchema
           .nullish()
           .describe(
-            "The event's location. Omit to leave it unchanged; null clears it.",
+            "Omit to keep the location or send null to clear it. An existing event with `formMetaKeys` always keeps its location.",
           ),
         eventTypeId: dbIdSchema
           .optional()
@@ -1233,7 +1392,14 @@ export const eventInstanceRouter = {
         meta: z
           .record(z.string(), z.unknown())
           .describe(
-            "Replaces the event's `meta`. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+            "Replaces the event's `meta`, except that for an existing event with `formMetaKeys` only the listed keys change. The `weather` and `gloom_misery_index` keys are set by the API and ignored here.",
+          ),
+        formMetaKeys: z
+          .array(z.string())
+          .max(MAX_FILTER_IDS)
+          .optional()
+          .describe(
+            "For an existing event, keep its date and location and update only these metadata keys. Listed keys absent from meta are cleared. Ignored on creation.",
           ),
         qUserId: dbIdSchema.describe("The Q"),
         coQUserIds: z

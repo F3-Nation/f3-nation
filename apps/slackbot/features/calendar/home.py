@@ -31,6 +31,8 @@ from features.calendar.event_preblast import (
     _build_attendance_service,
     _build_event_instance_service,
     _build_preblast_service,
+    _confirmed_ao_channel,
+    _confirmed_ao_edit,
     _destination,
     _insert_preblast_image,
     _send_preblast_blocks,
@@ -43,11 +45,13 @@ from features.calendar.event_preblast import (
     retire_previous_post,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
+from features.calendar.other_region_backblast import open_other_region_backblast_form
 from features.calendar.other_region_preblast import (
     foreign_references_as_text,
     open_other_region_preblast_form,
     user_label_in_workspace,
 )
+from infrastructure.api_client.event_instance_repository import get_api_event_instance_repository
 from infrastructure.api_client.exceptions import F3ApiError
 from scripts.calendar_images import mrkdwn_sections, special_events_text
 from utilities import constants, storage
@@ -428,13 +432,16 @@ def _hc_option_names(event: CalendarHomeQuery) -> list[str]:
 
 def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting: _Visiting | None) -> list[str]:
     """Every action the viewer can take on an open event, most common first: Take Q and HC lead the menu. Another
-    region's event never offers admin actions, and offers Take Q only when that region allows it."""
+    region's event never offers admin actions, offers Take Q only when that region allows it, and offers its Q Edit
+    Backblast from the event's date on until it is posted."""
     option_names: list[str] = []
     if visiting:
         if not event.planned_qs and visiting.allow_take_q:
             option_names.append("Take Q")
         option_names.extend(_hc_option_names(event))
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
+        if event.user_q and event.event.start_date <= current_date_cst() and event.event.backblast_ts is None:
+            option_names.append("Edit Backblast")
         return option_names
     if not event.planned_qs:
         option_names.append("Take Q")
@@ -634,12 +641,7 @@ def build_home_form(
     metadata = safe_convert(safe_get(body, "view", "metadata", "event_payload"), json.loads) or {}
     user_is_admin = safe_get(metadata, "user_is_admin")
     if user_is_admin is None:
-        admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-        aoq_users = get_aoq_users(region_record.org_id)
-        if constants.ALL_USERS_ARE_ADMINS:
-            user_is_admin = True
-        else:
-            user_is_admin = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
+        user_is_admin = _is_home_admin(user_id, region_record)
         metadata["user_is_admin"] = user_is_admin
 
     view_id = update_view_id or safe_get(body, actions.LOADING_ID) or safe_get(body, "view", "id")
@@ -1138,7 +1140,7 @@ def handle_assign_q_form(
 
 
 # What the viewer may do to another region's event; everything else is that region's admins' to do.
-OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast"}
+OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast", "Edit Backblast"}
 Q_TAKEN_TEXT = "Someone has already taken this Q."
 ASSIGN_Q_TAKEN_TEXT = "Someone else took this Q while you were assigning it, so nothing was changed. Please try again."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
@@ -1236,8 +1238,9 @@ def _update_preblast_post(
 
     check_destination = True
     conflict = False
+    confirmed_ao_channel = None
     try:
-        _send_preblast_blocks(
+        edit_response, _ = _send_preblast_blocks(
             client.chat_update,
             blocks,
             logger,
@@ -1272,6 +1275,10 @@ def _update_preblast_post(
         except Exception as persist_error:
             conflict = isinstance(persist_error, F3ApiError) and persist_error.status_code == 409
             check_destination = conflict
+            if conflict:
+                confirmed_ao_channel = _confirmed_ao_channel(
+                    region_record, preblast_info.event_record, new_channel, response
+                )
             if not conflict:
                 log_error_event(
                     logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
@@ -1294,6 +1301,8 @@ def _update_preblast_post(
                 posted_channel,
                 thread_channel,
                 thread_ts,
+                event=preblast_info.event_record,
+                post_response=response if thread_channel == new_channel else None,
             ):
                 post_hc_ephemeral(
                     {},
@@ -1303,6 +1312,10 @@ def _update_preblast_post(
                     slack_user_id,
                     "The previous preblast could not be updated. Use the new post.",
                 )
+    else:
+        confirmed_ao_channel = _confirmed_ao_edit(
+            region_record, preblast_info.event_record, posted_channel, preblast_ts, edit_response
+        )
     if check_destination:
         try:
             latest = _build_event_instance_service().get_by_id(event_instance_id)
@@ -1313,7 +1326,14 @@ def _update_preblast_post(
             if conflict or _destination(latest) != _destination(preblast_info.event_record):
                 if (
                     not reconcile_post(
-                        client, logger, region_record, event_instance_id, thread_channel, thread_ts, latest
+                        client,
+                        logger,
+                        region_record,
+                        event_instance_id,
+                        thread_channel,
+                        thread_ts,
+                        latest,
+                        confirmed_ao_channel=confirmed_ao_channel,
                     )
                     and repost
                 ):
@@ -1360,6 +1380,16 @@ def _update_preblast_post(
             event_instance_id=event_instance_id,
             user_label=user_label,
         )
+
+
+def _is_home_admin(user_id: int | None, region_record: SlackSettings) -> bool:
+    return constants.ALL_USERS_ARE_ADMINS or (
+        user_id is not None
+        and (
+            any(user.id == user_id for user, *_ in get_admin_users(region_record.org_id, region_record.team_id))
+            or any(user.id == user_id for user in get_aoq_users(region_record.org_id))
+        )
+    )
 
 
 def handle_home_event(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -1423,7 +1453,8 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
             close_button_text="Cancel",
         )
     elif action == "Reopen Event":
-        DbManager.update_record(EventInstance, event_instance_id, fields={EventInstance.series_exception: None})
+        if not _save_home_state(body, client, logger, region_record, user_id, event_instance_id, reopen=True):
+            return
         update_post = True
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
 
@@ -1473,8 +1504,8 @@ def _handle_other_region_event(
     action: str,
     event_region_id: int,
 ):
-    """HC, Un-HC, Take Q, or read or edit the preblast of another region's event, updating its post in that region's
-    Slack."""
+    """HC, Un-HC, Take Q, read or edit the preblast, or write the backblast of another region's event, updating its
+    post in that region's Slack."""
     if action == "Event Closed":
         return  # The menu item a closed event shows; it does nothing.
     if action not in OTHER_REGION_ACTIONS:
@@ -1487,6 +1518,9 @@ def _handle_other_region_event(
         return
     if action == "Edit Preblast":
         open_other_region_preblast_form(body, client, logger, region_record, event_instance_id)
+        return
+    if action == "Edit Backblast":
+        open_other_region_backblast_form(body, client, logger, region_record, event_instance_id)
         return
 
     if action == "View Preblast":
@@ -1560,9 +1594,12 @@ def update_other_region_preblast_post(
     slack_user_id: str,
     user_id: int,
     hc_action: bool | None,
+    org_meta: dict | None = None,
 ) -> None:
     """Redraw the preblast post of another region's event after a member's attendance changed, through that
     region's workspace bot, announcing an HC or Un-HC in its thread. It never posts a new copy there.
+
+    `org_meta`, when given, stands in for the event's org meta if the API returned none.
 
     The attendance is already saved, so a failure in the other workspace is logged, not raised: raising would tell
     the member their action failed.
@@ -1576,6 +1613,8 @@ def update_other_region_preblast_post(
             logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
             return
         preblast_info = build_preblast_info(None, target_client, logger, context, target_settings, event_instance_id)
+        if org_meta is not None and preblast_info.event_record.org_meta is None:
+            preblast_info.event_record.org_meta = org_meta
         _update_preblast_post(
             target_client,
             logger,
@@ -1601,16 +1640,103 @@ def handle_event_instance_close(
     metadata = _parse_view_private_metadata(body)
     event_instance_id = safe_get(metadata, "event_instance_id")
     close_reason = event_instance.EVENT_CLOSE_FORM.get_selected_values(body).get(event_instance.EVENT_CLOSE_REASON)
-    event_instance_meta = safe_get(DbManager.get(EventInstance, event_instance_id), "meta") or {}
-    event_instance_meta["series_exception_reason"] = close_reason
+    user_id = get_user(safe_get(body, "user", "id"), region_record, client, logger).user_id
+    if not _save_home_state(
+        body, client, logger, region_record, user_id, event_instance_id, reopen=False, reason=close_reason
+    ):
+        return
     prior_view_id = safe_get(body, "view", "previous_view_id")
-
-    DbManager.update_record(
-        EventInstance,
-        event_instance_id,
-        fields={
-            EventInstance.series_exception: Series_Exception.closed,
-            EventInstance.meta: event_instance_meta,
-        },
-    )
     build_home_form(body, client, logger, context, region_record, update_view_id=prior_view_id)
+
+
+def _save_home_state(
+    body: dict,
+    client: WebClient,
+    logger: Logger,
+    region_record: SlackSettings,
+    user_id: int,
+    event_instance_id: int,
+    *,
+    reopen: bool,
+    reason: str | None = None,
+) -> bool:
+    if region_record.org_id is None:
+        send_error_response(body=body, client=client, error="This workspace is not connected to a region.")
+        return False
+    if not _is_home_admin(user_id, region_record):
+        send_error_response(body=body, client=client, error="Only a region admin or Site Q can change this workout.")
+        return False
+    try:
+        repo = get_api_event_instance_repository()
+        instance = repo.get_by_id(event_instance_id)
+        if (
+            instance is None
+            or instance.id != event_instance_id
+            or not instance.is_active
+            or get_event_region_id(event_instance_id) != region_record.org_id
+        ):
+            logger.warning(
+                "slack.calendar.state_change_refused event_instance_id=%s region_id=%s found=%s active=%s",
+                event_instance_id,
+                region_record.org_id,
+                instance is not None,
+                instance.is_active if instance is not None else None,
+            )
+            send_error_response(body=body, client=client, error="This workout is no longer available in your region.")
+            return False
+        try:
+            if reopen:
+                repo.reopen(instance, home_region_id=region_record.org_id)
+            else:
+                repo.close(instance, {"series_exception_reason": reason}, home_region_id=region_record.org_id)
+        except F3ApiError as error:
+            if 400 <= error.status_code < 500 and error.status_code != 408:
+                raise
+            # A lost response can follow a commit. Check current state instead of replaying a stale decision.
+            log_error_event(
+                logger,
+                "slack.calendar.state_change_unconfirmed",
+                error,
+                event_instance_id=event_instance_id,
+                status=error.status_code,
+            )
+            try:
+                saved = repo.get_by_id(event_instance_id)
+                if (
+                    saved is not None
+                    and saved.id == instance.id
+                    and saved.is_active
+                    and saved.org_id == instance.org_id
+                    and get_event_region_id(event_instance_id) == region_record.org_id
+                    and saved.series_exception == (None if reopen else "closed")
+                    and (
+                        reopen or (isinstance(saved.meta, dict) and saved.meta.get("series_exception_reason") == reason)
+                    )
+                ):
+                    return True
+            except (F3ApiError, ValueError) as read_error:
+                log_error_event(
+                    logger,
+                    "slack.calendar.state_check_failed",
+                    read_error,
+                    event_instance_id=event_instance_id,
+                    status=getattr(read_error, "status_code", None),
+                )
+            send_error_response(
+                body=body, client=client, error="Could not confirm the change. Reload Home to check the workout."
+            )
+            return False
+    except (F3ApiError, ValueError) as error:
+        status = error.status_code if isinstance(error, F3ApiError) else None
+        log_error_event(
+            logger, "slack.calendar.state_change_failed", error, event_instance_id=event_instance_id, status=status
+        )
+        if status == 409:
+            advice = "Reload Home and check the workout before you try again."
+        elif status is not None and (status in (0, 408) or status >= 500):
+            advice = "Please try again."
+        else:
+            advice = "Contact your region admin if this continues."
+        send_error_response(body=body, client=client, error=f"Could not save the workout. {advice}")
+        return False
+    return True

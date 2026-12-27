@@ -1,3 +1,5 @@
+import type { Viewport } from "next";
+
 import RegisterForm from "./register-form";
 import { env } from "~/env";
 
@@ -11,6 +13,15 @@ import { env } from "~/env";
 // the Docker build, so always false) — the runtime env var toggle would
 // then silently never take effect in the deployed image.
 export const dynamic = "force-dynamic";
+
+// Below Tailwind's `sm` breakpoint the form fills the page with the white card
+// color, so the browser bar follows it there.
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(width < 40rem)", color: "white" },
+    { media: "(width >= 40rem)", color: "hsl(39 33% 94%)" },
+  ],
+};
 
 export default function RegisterPage() {
   return <RegisterForm useBetterAuth={env.AUTH_USE_BETTER_AUTH} />;

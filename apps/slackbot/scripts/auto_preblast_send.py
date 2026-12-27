@@ -127,7 +127,7 @@ class PreblastList:
                 q_name=r[4],
                 slack_user_id=r[5],
                 q_avatar_url=r[6],
-                slack_settings=SlackSettings(**r[7]),
+                slack_settings=SlackSettings.from_stored(r[7]),
                 has_planned_leader=bool(r[8]),
             )
             for r in records

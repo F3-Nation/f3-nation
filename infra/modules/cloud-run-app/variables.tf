@@ -50,6 +50,12 @@ variable "extra_service_accounts" {
   default     = []
 }
 
+variable "alert_metrics" {
+  description = "Declare the log-based counters the production alert policies read (modules/log-metrics). Set in production stacks only: infra/monitoring alerts on production projects."
+  type        = bool
+  default     = false
+}
+
 variable "secrets" {
   description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read the secrets env_secrets and retained_secrets name. Values are added outside tofu so they never reach state."
   type        = map(set(string))
@@ -128,7 +134,7 @@ variable "image_tag" {
 }
 
 variable "placeholder_image" {
-  description = "Set only for an environment's first apply, while its cloud-run-builds repository holds no release image yet (for example us-docker.pkg.dev/cloudrun/container/hello); the next release apply, without it, deploys the release's image. The placeholder mounts no secrets; add their versions before that release."
+  description = "Set for an environment's first apply, while its cloud-run-builds repository holds no release image yet (for example us-docker.pkg.dev/cloudrun/container/hello), and by release-apply.sh --plan-only, which plans before the release's image reaches the repository; a release apply, without it, deploys the release's image. The placeholder mounts no secrets; add their versions before that release."
   type        = string
   default     = null
 }
@@ -142,4 +148,26 @@ variable "artifact_readers" {
   description = "Members that may pull from this environment's image repository, such as the next environment's deploy account promoting an image."
   type        = set(string)
   default     = []
+}
+
+variable "cloudsql_instances" {
+  description = "Cloud SQL connection names (project:region:instance) the service connects to through its /cloudsql socket. The runtime account also needs roles/cloudsql.client on the instance's project, which this module doesn't grant: for f3data, add the account to cloudsql_clients in infra/bootstrap/main.tf."
+  type        = set(string)
+  default     = []
+}
+
+variable "liveness_probe" {
+  description = "An HTTP liveness check: Cloud Run restarts an instance after failure_threshold failed GETs of path in a row. Null for none."
+  type = object({
+    path              = string
+    period_seconds    = number
+    timeout_seconds   = number
+    failure_threshold = number
+  })
+  default = null
+
+  validation {
+    condition     = var.liveness_probe == null || try(var.liveness_probe.timeout_seconds <= var.liveness_probe.period_seconds, false)
+    error_message = "liveness_probe.timeout_seconds must not exceed period_seconds."
+  }
 }

@@ -262,8 +262,8 @@ ENV_VARS_ARG="$(join_env_vars "|" "${UPDATE_ARGS[@]}")"
 # Get the Cloud Run service account to grant secret access. If the service
 # doesn't exist yet, fall back to the Compute Engine default service account,
 # which is what Cloud Run uses when none is configured. The final
-# `gcloud run services update` still requires the service to exist, so deploy
-# it once via deploy-auth3.yml first.
+# `gcloud run services update` still requires the service to exist; an auth@
+# release (deploy-auth.yml) creates it.
 echo ""
 echo "Preparing Cloud Run service account email for granting secret permissions."
 

@@ -5997,7 +5997,7 @@ describe("Event Router", () => {
           .returning();
         if (!leader) throw new Error("Missing leader");
         createdUserIds.push(leader.id);
-        const move = (startDate: string) =>
+        const save = (startDate: string, formMetaKeys?: string[]) =>
           client.eventInstance.saveBackblast({
             eventInstanceId: drifted.id,
             orgId: unchangedInput.aoId,
@@ -6008,15 +6008,22 @@ describe("Event Router", () => {
             backblastTs: null,
             paxCount: 1,
             fngCount: 0,
-            meta: {},
+            meta: formMetaKeys ? { Notes: "edited" } : {},
+            formMetaKeys,
             qUserId: leader.id,
             coQUserIds: [],
             paxUserIds: [],
           });
-        await move(nextFutureMonday(6));
-        await move(nextFutureMonday(7));
-        await expect(move(plain.startDate)).rejects.toMatchObject({
+        await save(nextFutureMonday(6));
+        await save(nextFutureMonday(7));
+        await expect(save(plain.startDate)).rejects.toMatchObject({
           code: "CONFLICT",
+        });
+        await save(plain.startDate, ["Notes"]);
+        expect((await rowsById()).get(drifted.id)).toMatchObject({
+          seriesSlotDate: drifted.startDate,
+          startDate: nextFutureMonday(7),
+          meta: { Notes: "edited" },
         });
         await client.event.crupdate({
           ...unchangedInput,

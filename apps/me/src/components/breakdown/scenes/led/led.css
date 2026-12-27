@@ -1,0 +1,763 @@
+/* You Led: the ranks formed up on the man out front. */
+
+.bb-led {
+  /* the man out front: everything up there is sized from his face */
+  --q: calc(var(--bb-u) * 11);
+  /* the small-stage rules at the end go by the room the scene has */
+  container: bb-led / size;
+
+  > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .bb-led-sky {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: linear-gradient(
+      180deg,
+      var(--bb-bg) 0%,
+      var(--bb-night) 42%,
+      var(--bb-bg) 78%
+    );
+    pointer-events: none;
+  }
+
+  .bb-led-confetti {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The headline                                                      */
+  /* ---------------------------------------------------------------- */
+
+  .bb-led-head {
+    z-index: 2;
+    display: flex;
+    align-items: flex-end;
+    gap: calc(var(--bb-u) * 3);
+    margin: 6px 0 0;
+  }
+
+  .bb-led-count {
+    display: inline-block;
+    font-size: calc(var(--bb-u) * 30);
+    transform-origin: 0 100%;
+  }
+
+  .bb-led-count--done {
+    animation: bb-led-bump 0.5s var(--bb-ease-spring);
+  }
+
+  .bb-led-head-text {
+    padding-bottom: calc(var(--bb-u) * 0.5);
+    font: 700 calc(var(--bb-u) * 8.4) / 0.95 var(--bb-display);
+    letter-spacing: 0.005em;
+    text-transform: uppercase;
+  }
+
+  .bb-led-vq-line {
+    margin-top: 6px;
+    font-size: 15px;
+    text-wrap: balance;
+  }
+
+  .bb-led-open-title {
+    margin-top: 8px;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The ranks, and the man out front                                  */
+  /* ---------------------------------------------------------------- */
+
+  .bb-led-hero {
+    flex: 1 1 0;
+    min-height: 0;
+    margin: 6px calc(-1 * var(--bb-pad)) 0;
+  }
+
+  /* his light on the men nearest him */
+  .bb-led-hero::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: calc(8px + var(--q) * 0.8);
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(
+      closest-side,
+      rgba(255, 122, 61, 0.4),
+      rgba(255, 122, 61, 0.13) 46%,
+      transparent 96%
+    );
+    transform: translate(-50%, -50%);
+    animation: bb-led-breathe 3.8s ease-in-out infinite alternate;
+    pointer-events: none;
+  }
+
+  .bb-led-hero canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .bb-led-hero--open {
+    --q: calc(var(--bb-u) * 14);
+  }
+
+  /* Nobody in the ranks to draw: he stands there larger, mid-field */
+  .bb-led-hero--alone {
+    --q: calc(var(--bb-u) * 20);
+  }
+
+  .bb-led-hero--alone::before {
+    top: 50%;
+  }
+
+  .bb-led-hero--alone .bb-led-front {
+    top: calc(50% - var(--q) * 0.74);
+  }
+
+  .bb-led-front {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: var(--q);
+    transform: translateX(-50%);
+  }
+
+  .bb-led-q {
+    will-change: transform;
+  }
+
+  .bb-led-q-in {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    isolation: isolate;
+    --bb-delay: 450ms;
+  }
+
+  .bb-led-q-face {
+    position: relative;
+    z-index: 1;
+    width: var(--q);
+    box-shadow:
+      0 0 0 2px var(--bb-ember),
+      0 0 0 5px rgba(255, 122, 61, 0.22),
+      0 0 26px var(--bb-ember-glow);
+  }
+
+  .bb-led-q-body {
+    width: calc(var(--q) * 0.66);
+    height: calc(var(--q) * 0.58);
+    margin-top: calc(var(--q) * -0.1);
+    border-radius: 50% 50% 16% 16% / 62% 62% 12% 12%;
+    background: linear-gradient(
+      180deg,
+      var(--bb-ember-hot),
+      var(--bb-ember) 50%,
+      var(--bb-ember-deep)
+    );
+    box-shadow: 0 0 18px var(--bb-ember-glow);
+  }
+
+  /* The shovel flag, planted beside him */
+  .bb-led-flag {
+    position: absolute;
+    left: 100%;
+    bottom: calc(var(--q) * -0.06);
+    height: calc(var(--q) * 1.84);
+    margin-left: calc(var(--q) * 0.24);
+    overflow: visible;
+    animation: bb-led-plant 0.6s 0.25s both;
+  }
+
+  .bb-led-flag-dirt {
+    fill: #2a1a12;
+  }
+
+  .bb-led-flag-blade {
+    fill: var(--bb-silver);
+  }
+
+  .bb-led-flag-shaft {
+    fill: #b98a5a;
+  }
+
+  .bb-led-flag-grip {
+    fill: none;
+    stroke: #b98a5a;
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+
+  .bb-led-flag-cloth {
+    transform-origin: 10px 22px;
+    animation: bb-led-wave 2.6s ease-in-out infinite alternate;
+
+    path {
+      fill: var(--bb-ink);
+    }
+
+    text {
+      fill: var(--bb-ember-ink);
+      font: 700 13px var(--bb-display);
+    }
+  }
+
+  /* Nobody out front yet: the outline of the man who will be */
+  .bb-led-ghost {
+    display: block;
+    width: calc(var(--q) * 0.92);
+    margin-top: calc(var(--q) * 0.1);
+    overflow: visible;
+    animation: bb-fade 0.9s 0.5s both;
+
+    ellipse {
+      fill: rgba(255, 179, 71, 0.3);
+      filter: blur(3px);
+      transform-origin: 20px 62px;
+      animation: bb-led-pulse 2.4s ease-in-out infinite alternate;
+    }
+  }
+
+  .bb-led-ghost-man {
+    fill: rgba(255, 122, 61, 0.1);
+    stroke: var(--bb-ember-hot);
+    stroke-width: 1.6;
+    stroke-dasharray: 4 3.4;
+    stroke-linecap: round;
+    animation: bb-led-wait 2.4s ease-in-out infinite alternate;
+  }
+
+  /* The light on the open spot, and who it's waiting on */
+  .bb-led-beam {
+    position: absolute;
+    left: 50%;
+    top: calc(var(--q) * -0.5);
+    width: calc(var(--q) * 3.4);
+    height: calc(var(--q) * 2.3);
+    background: conic-gradient(
+      from 180deg at 50% 0,
+      rgba(255, 179, 71, 0.34) 0deg,
+      transparent 27deg,
+      transparent 333deg,
+      rgba(255, 179, 71, 0.34) 360deg
+    );
+    -webkit-mask-image: linear-gradient(
+      180deg,
+      transparent 8%,
+      #000 50%,
+      #000 82%,
+      transparent
+    );
+    mask-image: linear-gradient(
+      180deg,
+      transparent 8%,
+      #000 50%,
+      #000 82%,
+      transparent
+    );
+    transform: translateX(-50%);
+    animation: bb-led-pulse 2.4s ease-in-out infinite alternate;
+    pointer-events: none;
+  }
+
+  .bb-led-you {
+    position: absolute;
+    right: 100%;
+    top: 34%;
+    margin-right: calc(var(--q) * 0.3);
+    padding: 3px 8px 2px;
+    border: 1.5px dashed var(--bb-ember-hot);
+    border-radius: 7px;
+    color: var(--bb-ember-hot);
+    font: 700 calc(var(--q) * 0.3) / 1 var(--bb-display);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transform: rotate(-8deg);
+    animation: bb-pop 0.6s 2.2s var(--bb-ease-spring) both;
+  }
+
+  /* His first Q, stamped */
+  .bb-led-vq {
+    position: absolute;
+    top: calc(var(--q) * 0.2);
+    left: calc(var(--bb-pad) + 2px);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    width: calc(var(--bb-u) * 20);
+    aspect-ratio: 1;
+    border: 2px solid var(--bb-ember-hot);
+    border-radius: 50%;
+    outline: 1px solid var(--bb-ember-hot);
+    outline-offset: 3px;
+    background: rgba(255, 122, 61, 0.1);
+    color: var(--bb-ember-hot);
+    text-transform: uppercase;
+    transform: rotate(-11deg);
+    animation: bb-led-stamp 0.5s 3.3s cubic-bezier(0.5, 0, 0.9, 0.4) both;
+
+    small {
+      font-size: calc(var(--bb-u) * 2.2);
+      font-weight: 700;
+      letter-spacing: 0.16em;
+    }
+
+    b {
+      font: 700 calc(var(--bb-u) * 9) / 0.9 var(--bb-display);
+      letter-spacing: 0.02em;
+    }
+
+    span {
+      font: 700 calc(var(--bb-u) * 3.6) / 1 var(--bb-display);
+      letter-spacing: 0.1em;
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The tally                                                         */
+  /* ---------------------------------------------------------------- */
+
+  .bb-led-tally {
+    text-align: center;
+    --bb-delay: 600ms;
+
+    .bb-note {
+      margin-top: 4px;
+      text-wrap: balance;
+    }
+  }
+
+  .bb-led-tally-line {
+    margin: 0;
+    font: 700 calc(var(--bb-u) * 8.6) / 1 var(--bb-display);
+    letter-spacing: 0.01em;
+    text-transform: uppercase;
+
+    b {
+      display: inline-block;
+      font-variant-numeric: tabular-nums;
+      text-align: right;
+    }
+  }
+
+  .bb-led-solo {
+    text-align: center;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The set list: a stub for each Q                                   */
+  /* ---------------------------------------------------------------- */
+
+  .bb-led-set {
+    margin: calc(var(--bb-v) * 1.5) calc(-1 * var(--bb-pad)) 0;
+    --bb-delay: 1200ms;
+  }
+
+  .bb-led-label {
+    margin: 0 var(--bb-pad) 6px;
+    color: var(--bb-ink-3);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+  }
+
+  .bb-led-set-view {
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 7%,
+      #000 93%,
+      transparent
+    );
+    mask-image: linear-gradient(
+      90deg,
+      transparent,
+      #000 7%,
+      #000 93%,
+      transparent
+    );
+  }
+
+  .bb-led-set-track {
+    display: flex;
+    justify-content: center;
+    width: max-content;
+    min-width: 100%;
+    margin: 0;
+    padding: 0 0 0 8px;
+    list-style: none;
+  }
+
+  /* more stubs than fit: they roll by, the second set following the first */
+  .bb-led-set-track[data-run] {
+    justify-content: flex-start;
+    min-width: 0;
+    padding: 0;
+    animation: bb-led-ticker 60s linear infinite;
+  }
+
+  .bb-led-stub {
+    flex: none;
+    display: flex;
+    align-items: stretch;
+    height: 42px;
+    margin-right: 8px;
+    border: 1px solid var(--bb-line);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.07);
+    overflow: hidden;
+  }
+
+  .bb-led-stub::before {
+    content: "";
+    flex: none;
+    width: 4px;
+    background: var(--c, var(--bb-ember));
+  }
+
+  .bb-led-stub--echo {
+    display: none;
+  }
+
+  .bb-led-set-track[data-run] .bb-led-stub--echo {
+    display: flex;
+  }
+
+  .bb-led-stub-main {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    padding: 0 12px 0 9px;
+
+    b {
+      max-width: 230px;
+      font: 700 17px/1.05 var(--bb-display);
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    span {
+      max-width: 230px;
+      color: var(--bb-ink-3);
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  }
+
+  .bb-led-stub-date {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 40px;
+    padding: 0 8px;
+    border-left: 1.5px dashed rgba(255, 255, 255, 0.24);
+    font: 700 17px/1 var(--bb-display);
+
+    small {
+      color: var(--bb-ink-3);
+      font: 700 9.5px/1 var(--bb-body);
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+  }
+
+  /* where the stub tears off */
+  .bb-led-stub-date::before,
+  .bb-led-stub-date::after {
+    content: "";
+    position: absolute;
+    left: -6px;
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--bb-line);
+    border-radius: 50%;
+    background: #090c14;
+  }
+
+  .bb-led-stub-date::before {
+    top: -6px;
+  }
+
+  .bb-led-stub-date::after {
+    bottom: -6px;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* A few facts                                                       */
+  /* ---------------------------------------------------------------- */
+
+  .bb-led-facts {
+    display: flex;
+    gap: 14px;
+    margin-top: calc(var(--bb-v) * 1.7);
+    --bb-delay: 2600ms;
+  }
+
+  .bb-led-fact {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin: 0;
+
+    b {
+      font: 700 calc(var(--bb-u) * 8) / 1 var(--bb-display);
+      font-variant-numeric: tabular-nums;
+    }
+
+    span,
+    small {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    span {
+      margin-top: 3px;
+      color: var(--bb-ink-2);
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+
+    small {
+      margin-top: 2px;
+      color: var(--bb-ink-3);
+      font-size: 10.5px;
+      font-weight: 500;
+    }
+
+    .bb-led-fact-wrap {
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      line-clamp: 2;
+      line-height: 1.25;
+      white-space: normal;
+    }
+  }
+
+  .bb-led-fact--wide {
+    flex-grow: 1.45;
+  }
+
+  /* as wide as the longest month's name needs, and no wider */
+  .bb-led-fact--months {
+    flex: none;
+    max-width: 40%;
+  }
+
+  .bb-led-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: calc(var(--bb-u) * 8);
+
+    i {
+      flex: 1;
+      min-height: 2px;
+      border-radius: 2px 2px 0 0;
+      background: rgba(255, 255, 255, 0.3);
+      transform-origin: 50% 100%;
+      animation: bb-led-grow 0.7s var(--bb-ease-out) both;
+      animation-delay: calc(2800ms + var(--i, 0) * 45ms);
+    }
+
+    .bb-led-bars-peak {
+      background: linear-gradient(180deg, var(--bb-ember-hot), var(--bb-ember));
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* No Q this year: the spot is open                                  */
+  /* ---------------------------------------------------------------- */
+
+  .bb-led-open {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding-bottom: calc(var(--bb-v) * 1.5);
+    --bb-delay: 2600ms;
+
+    .bb-lede {
+      font-size: 17px;
+    }
+  }
+
+  /* how to take it, in the same dashed hand as the tag on the open spot */
+  .bb-led-ask {
+    margin: 0;
+    padding: 14px 18px 13px;
+    border: 1.5px dashed var(--bb-ember-hot);
+    border-radius: 16px;
+    background: rgba(255, 122, 61, 0.1);
+    color: var(--bb-ink-2);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 1.35;
+
+    b {
+      display: block;
+      margin-bottom: 4px;
+      color: var(--bb-ember-hot);
+      font: 700 24px/1 var(--bb-display);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* A small stage: the facts give their room to the ranks             */
+  /* ---------------------------------------------------------------- */
+
+  /* the room inside the scene's padding: a stage about 660px tall */
+  @container bb-led (max-height: 560px) {
+    .bb-led-facts {
+      display: none;
+    }
+
+    .bb-led-count {
+      font-size: calc(var(--bb-u) * 25);
+    }
+
+    .bb-led-head-text {
+      font-size: calc(var(--bb-u) * 7.4);
+    }
+
+    .bb-led-tally-line {
+      font-size: calc(var(--bb-u) * 7.4);
+    }
+
+    .bb-led-set {
+      margin-top: calc(var(--bb-v) * 1.1);
+    }
+  }
+
+  /* Less motion asked for: the stubs stay put */
+  @media (prefers-reduced-motion: reduce) {
+    .bb-led-set-track[data-run] {
+      animation: none;
+    }
+
+    /* The row doesn't roll, so it scrolls */
+    .bb-led-set-view {
+      overflow-x: auto;
+    }
+  }
+}
+
+@keyframes bb-led-bump {
+  40% {
+    transform: scale(1.09);
+  }
+}
+
+@keyframes bb-led-breathe {
+  from {
+    opacity: 0.7;
+  }
+}
+
+@keyframes bb-led-plant {
+  0% {
+    opacity: 0;
+    transform: translateY(-120%);
+    animation-timing-function: cubic-bezier(0.6, 0, 0.9, 0.5);
+  }
+
+  20% {
+    opacity: 1;
+  }
+
+  62% {
+    transform: translateY(4%);
+  }
+
+  80% {
+    transform: translateY(-3%);
+  }
+
+  100% {
+    transform: none;
+  }
+}
+
+@keyframes bb-led-wave {
+  from {
+    transform: skewY(-6deg) scaleX(0.92);
+  }
+
+  to {
+    transform: skewY(5deg) scaleX(1.03);
+  }
+}
+
+@keyframes bb-led-pulse {
+  from {
+    opacity: 0.45;
+  }
+}
+
+@keyframes bb-led-wait {
+  from {
+    opacity: 0.5;
+    stroke-dashoffset: 7.4;
+  }
+}
+
+@keyframes bb-led-stamp {
+  from {
+    opacity: 0;
+    transform: rotate(-26deg) scale(2.6);
+  }
+
+  70% {
+    opacity: 1;
+    transform: rotate(-11deg) scale(0.94);
+  }
+}
+
+@keyframes bb-led-ticker {
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes bb-led-grow {
+  from {
+    transform: scaleY(0);
+  }
+}

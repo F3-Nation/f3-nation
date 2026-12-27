@@ -71,7 +71,7 @@ def _get_target_region_info(org_id: int, logger: Logger) -> tuple:
     settings = REGION_RECORDS.get(team_id)
     if not settings and slack_space.settings:
         try:
-            settings = SlackSettings(**slack_space.settings)
+            settings = SlackSettings.from_stored(slack_space.settings)
         except Exception as e:
             logger.warning(f"Could not load SlackSettings for team {team_id}: {e}")
     return team_id, settings

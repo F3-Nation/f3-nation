@@ -274,7 +274,7 @@ def cycle_all_orgs(run_org_id: int = None):
             # Region reports
             for org, slack in zip(region_orgs, slack_spaces, strict=False):
                 try:
-                    settings = SlackSettings(**slack.settings)
+                    settings = SlackSettings.from_stored(slack.settings)
                     upload_files = []
                     # if org.id in org_leaderboard_dict:
                     #     if settings.reporting_region_leaderboard_enabled and settings.reporting_region_channel:

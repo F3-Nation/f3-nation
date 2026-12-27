@@ -99,11 +99,29 @@ def test_get_region_record_keeps_settings_configured_elsewhere(isolated_postgres
     assert stored["org_id"] == 77 and stored["canvas_channel"] == "C_CANVAS"
 
 
+def test_get_region_record_ignores_unknown_settings_keys(isolated_postgres):
+    # A newer release saved a setting this build doesn't define.
+    _seed(isolated_postgres, expires_in=None, refresh_token=None)
+    stored = {"team_id": TEAM_ID, "org_id": 77, "unexpected_key": True}
+    with Session(isolated_postgres) as session:
+        session.execute(
+            text("UPDATE slack_spaces SET settings = CAST(:s AS json) WHERE team_id = :t"),
+            {"s": json.dumps(stored), "t": TEAM_ID},
+        )
+        session.commit()
+    helper_functions.REGION_RECORDS["T_OTHER"] = SlackSettings(team_id="T_OTHER")
+
+    record = helper_functions.get_region_record(TEAM_ID, {}, {}, _slack_client(), MagicMock())
+
+    assert record.org_id == 77
+    assert json.loads(_space_rows(isolated_postgres)[0][2]) == stored
+
+
 @pytest.mark.parametrize(
     "stored, error_type",
     [
         ({"team_id": "T_OTHER", "org_id": 5}, "team_id_mismatch"),
-        ({"team_id": TEAM_ID, "unexpected_key": True}, "TypeError"),
+        ([{"team_id": TEAM_ID}], "not_an_object"),
     ],
 )
 def test_get_region_record_leaves_unreadable_settings_for_repair(isolated_postgres, caplog, stored, error_type):

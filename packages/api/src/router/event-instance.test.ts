@@ -23,7 +23,7 @@ vi.mock("../logger", async (importOriginal) => ({
   logWarn: vi.fn(),
 }));
 
-import { eq, schema } from "@acme/db";
+import { eq, schema, sql } from "@acme/db";
 import type { AttendanceType, SeriesException } from "@acme/shared/app/enums";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { logWarn } from "../logger";
@@ -1349,6 +1349,217 @@ describe("Event Instance Router", () => {
     });
   });
 
+  describe("setClosure", () => {
+    const setup = async () => {
+      const region = (await createTestRegion())!;
+      const ao = (await createTestAO(region.id))!;
+      const event = (await createTestEventInstance(ao.id, {
+        startDate: "2027-01-04",
+      }))!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: ao.id, orgName: ao.name }),
+      );
+      const input = { id: event.id, expectedOrgId: ao.id, regionId: region.id };
+      const where = eq(schema.eventInstances.id, event.id);
+      const read = async () =>
+        (await db.select().from(schema.eventInstances).where(where))[0]!;
+      return { input, where, read };
+    };
+
+    it.each([true, false])(
+      "preserves edits between lookup and save when closed=%s",
+      async (closed) => {
+        const { input, where, read } = await setup();
+        await db
+          .update(schema.eventInstances)
+          .set({
+            startDate: "2027-01-05",
+            startTime: "0600",
+            name: "Moved workout",
+            seriesException: closed ? "different-time" : "closed",
+            meta: {
+              preblast_post_channel_id: "C_NEW",
+              series_exception_reason: "Earlier",
+            },
+          })
+          .where(where);
+        const result = await createTestClient().eventInstance.setClosure({
+          ...input,
+          closed,
+          reason: closed ? "Ice" : undefined,
+        });
+        expect(result).toEqual({ id: input.id });
+        expect(await read()).toMatchObject({
+          startDate: "2027-01-05",
+          startTime: "0600",
+          name: "Moved workout",
+          seriesException: closed ? "closed" : null,
+          meta: {
+            preblast_post_channel_id: "C_NEW",
+            series_exception_reason: closed ? "Ice" : "Earlier",
+          },
+        });
+      },
+    );
+
+    it.each([
+      "wrong host",
+      "wrong region",
+      "inactive",
+      "other editor",
+      "missing",
+    ])("rejects %s without changing the workout", async (scenario) => {
+      const { input, where, read } = await setup();
+      const other = (await createTestRegion())!;
+      if (scenario === "other editor")
+        await mockAuthWithSession(
+          createEditorSession({ orgId: other.id, orgName: other.name }),
+        );
+      if (scenario === "wrong host") input.expectedOrgId = other.id;
+      if (scenario === "wrong region") input.regionId = other.id;
+      if (scenario === "inactive")
+        await db
+          .update(schema.eventInstances)
+          .set({ isActive: false })
+          .where(where);
+      if (scenario === "missing") input.id = 2147483647;
+      const before = await read();
+      await expect(
+        createTestClient().eventInstance.setClosure({ ...input, closed: true }),
+      ).rejects.toMatchObject({
+        code:
+          scenario === "other editor"
+            ? "UNAUTHORIZED"
+            : scenario === "missing"
+              ? "NOT_FOUND"
+              : "CONFLICT",
+      });
+      expect(await read()).toEqual(before);
+    });
+
+    it("refuses a non-region host that is not an AO", async () => {
+      const host = (await createTestNonRegionOrg())!;
+      const event = (await createTestEventInstance(host.id))!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: host.id, orgName: host.name }),
+      );
+      await expect(
+        createTestClient().eventInstance.setClosure({
+          id: event.id,
+          expectedOrgId: host.id,
+          regionId: host.parentId!,
+          closed: true,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      const [saved] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, event.id));
+      expect(saved!.seriesException).toBeNull();
+    });
+
+    it.each(["AO move", "workout reassignment", "workout deletion"])(
+      "rejects a concurrent %s after waiting for the lock",
+      async (move) => {
+        const { input, where, read } = await setup();
+        const destination = (await createTestRegion())!;
+        if (move === "workout reassignment") {
+          const newHost = (await createTestAO(destination.id))!;
+          input.expectedOrgId = newHost.id;
+          await mockAuthWithSession(
+            createEditorSession({ orgId: newHost.id, orgName: newHost.name }),
+          );
+        }
+        const client = createTestClient();
+        let closure: Promise<unknown> | undefined;
+        try {
+          await db.transaction(async (tx) => {
+            if (move === "workout deletion") {
+              await tx.delete(schema.eventInstances).where(where);
+            } else if (move === "workout reassignment") {
+              await tx
+                .update(schema.eventInstances)
+                .set({ orgId: input.expectedOrgId })
+                .where(where);
+            } else {
+              await tx
+                .update(schema.orgs)
+                .set({ parentId: destination.id })
+                .where(eq(schema.orgs.id, input.expectedOrgId));
+            }
+            const [blocker] = await tx.execute<{ pid: number }>(
+              sql`select pg_backend_pid() as pid`,
+            );
+            closure = client.eventInstance
+              .setClosure({ ...input, closed: true })
+              .catch((error: unknown) => error);
+            await vi.waitFor(
+              async () => {
+                const waiting = await db.execute(
+                  sql`select 1 from pg_stat_activity where ${blocker!.pid}::int = any(pg_blocking_pids(pid))`,
+                );
+                expect(waiting.length).toBeGreaterThan(0);
+              },
+              { timeout: 3000 },
+            );
+            if (move !== "AO move") return;
+            // An AO move must still be able to lock the upcoming workout while closure waits.
+            await tx
+              .select({ id: schema.eventInstances.id })
+              .from(schema.eventInstances)
+              .where(where)
+              .for("no key update", { noWait: true });
+          });
+        } finally {
+          await closure;
+        }
+        if (move === "workout deletion") {
+          expect(await closure).toMatchObject({ code: "NOT_FOUND" });
+          expect(await read()).toBeUndefined();
+          return;
+        }
+        expect(await closure).toMatchObject({ code: "CONFLICT" });
+        expect((await read()).seriesException).toBeNull();
+      },
+    );
+
+    it("stores the reason as an object when metadata is JSON null", async () => {
+      const { input, where, read } = await setup();
+      await db
+        .update(schema.eventInstances)
+        .set({ meta: sql`'null'::jsonb` })
+        .where(where);
+      await createTestClient().eventInstance.setClosure({
+        ...input,
+        closed: true,
+        reason: "Ice",
+      });
+      expect((await read()).meta).toEqual({ series_exception_reason: "Ice" });
+    });
+
+    it("closes a region workout without a reason", async () => {
+      const region = (await createTestRegion())!;
+      const event = (await createTestEventInstance(region.id))!;
+      await mockAuthWithSession(
+        createEditorSession({ orgId: region.id, orgName: region.name }),
+      );
+      await createTestClient().eventInstance.setClosure({
+        id: event.id,
+        expectedOrgId: region.id,
+        regionId: region.id,
+        closed: true,
+      });
+      const [saved] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, event.id));
+      expect(saved).toMatchObject({
+        seriesException: "closed",
+        meta: { series_exception_reason: null },
+      });
+    });
+  });
+
   describe("crupdate", () => {
     it("should create a new event instance", async () => {
       const session = await createAdminSession();
@@ -1443,6 +1654,243 @@ describe("Event Instance Router", () => {
 
       expect(result.id).toBe(eventInstance.id);
       expect(result.name).toBe(updatedName);
+    });
+
+    it.each([
+      ["omitted", undefined],
+      ["blank", "   "],
+    ])(
+      "should generate the default name on create when the name is %s",
+      async (_label, name) => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create region");
+
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create AO");
+
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("Failed to create event type");
+
+        const client = createTestClient();
+        const result = await client.eventInstance.crupdate({
+          ...(name === undefined ? {} : { name }),
+          orgId: ao.id,
+          startDate: new Date().toISOString().split("T")[0]!,
+          eventTypeIds: [eventType.id],
+        });
+        createdEventInstanceIds.push(result.id);
+
+        expect(result.name).toBe(`${ao.name} - ${eventType.name}`);
+      },
+    );
+
+    it.each([
+      ["empty", ""],
+      ["whitespace-only", "  "],
+    ])(
+      "should replace a custom name with the default when the name is %s on update",
+      async (_label, name) => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create region");
+
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create AO");
+
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("Failed to create event type");
+
+        const instance = await createTestEventInstance(ao.id, {
+          name: "Closed for the holiday",
+        });
+        if (!instance) throw new Error("Failed to create event instance");
+
+        const client = createTestClient();
+        const result = await client.eventInstance.crupdate({
+          id: instance.id,
+          name,
+          orgId: ao.id,
+          startDate: instance.startDate,
+          eventTypeIds: [eventType.id],
+        });
+
+        expect(result.name).toBe(`${ao.name} - ${eventType.name}`);
+        const fetched = await client.eventInstance.byId({ id: instance.id });
+        expect(fetched?.name).toBe(`${ao.name} - ${eventType.name}`);
+      },
+    );
+
+    it("should build the default from the stored event type when a blank-name update omits eventTypeIds", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create AO");
+
+      const eventType = await createTestEventType();
+      if (!eventType) throw new Error("Failed to create event type");
+
+      const instance = await createTestEventInstance(ao.id, {
+        name: "Closed for the holiday",
+      });
+      if (!instance) throw new Error("Failed to create event instance");
+
+      await db.insert(schema.eventInstancesXEventTypes).values({
+        eventInstanceId: instance.id,
+        eventTypeId: eventType.id,
+      });
+
+      const client = createTestClient();
+      const result = await client.eventInstance.crupdate({
+        id: instance.id,
+        name: "",
+        orgId: ao.id,
+        startDate: instance.startDate,
+      });
+
+      expect(result.name).toBe(`${ao.name} - ${eventType.name}`);
+      const fetched = await client.eventInstance.byId({ id: instance.id });
+      expect(fetched?.name).toBe(`${ao.name} - ${eventType.name}`);
+    });
+
+    it("should leave a retired event type out of a reset name", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create AO");
+
+      const retired = await createTestEventType();
+      const active = await createTestEventType();
+      if (!retired || !active) throw new Error("Failed to create event types");
+      await db
+        .update(schema.eventTypes)
+        .set({ isActive: false })
+        .where(eq(schema.eventTypes.id, retired.id));
+
+      const instance = await createTestEventInstance(ao.id);
+      if (!instance) throw new Error("Failed to create event instance");
+      const link = (eventTypeId: number) =>
+        db
+          .insert(schema.eventInstancesXEventTypes)
+          .values({ eventInstanceId: instance.id, eventTypeId });
+
+      const client = createTestClient();
+      const reset = (eventTypeIds?: number[]) =>
+        client.eventInstance.crupdate({
+          id: instance.id,
+          name: "",
+          orgId: ao.id,
+          startDate: instance.startDate,
+          ...(eventTypeIds && { eventTypeIds }),
+        });
+
+      await link(retired.id);
+      expect((await reset()).name).toBe(`${ao.name} - Event`);
+      await link(active.id);
+      expect((await reset()).name).toBe(`${ao.name} - ${active.name}`);
+
+      // Admin sends the stored types back with every save.
+      expect((await reset([retired.id])).name).toBe(`${ao.name} - Event`);
+      expect((await reset([retired.id, active.id])).name).toBe(
+        `${ao.name} - ${active.name}`,
+      );
+    });
+
+    it("should name the default after the first event type sent", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const lower = await createTestEventType();
+      const higher = await createTestEventType();
+      if (!lower || !higher) throw new Error("Failed to create event types");
+
+      const result = await createTestClient().eventInstance.crupdate({
+        orgId: region.id,
+        startDate: "2026-01-05",
+        eventTypeIds: [higher.id, lower.id],
+      });
+      createdEventInstanceIds.push(result.id);
+
+      expect(result.name).toBe(`${region.name} - ${higher.name}`);
+    });
+
+    it("should return every saved column except the series cutoff ones", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const instance = await createTestEventInstance(region.id);
+      if (!instance) throw new Error("Failed to create event instance");
+
+      const result = await createTestClient().eventInstance.crupdate({
+        id: instance.id,
+        orgId: region.id,
+        startDate: instance.startDate,
+        seriesException: "closed",
+        meta: { source: "test" },
+        preblastRich: { type: "section" },
+        preblastTs: 1735689600.123,
+        backblastRich: [{ type: "section" }],
+        backblastTs: 1735693200.456,
+        paxCount: 12,
+        fngCount: 1,
+      });
+
+      const [row] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, instance.id));
+      if (!row) throw new Error("Event instance not found");
+      const {
+        deactivatedBySeriesEnd: _cutoff,
+        seriesSlotDate: _slot,
+        ...saved
+      } = row;
+      expect(result).toEqual(saved);
+    });
+
+    it("should keep the stored name when an update omits the name", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create AO");
+
+      const instance = await createTestEventInstance(ao.id, {
+        name: "Closed for the holiday",
+      });
+      if (!instance) throw new Error("Failed to create event instance");
+
+      const client = createTestClient();
+      const result = await client.eventInstance.crupdate({
+        id: instance.id,
+        orgId: ao.id,
+        startDate: instance.startDate,
+      });
+
+      expect(result.name).toBe("Closed for the holiday");
+      const fetched = await client.eventInstance.byId({ id: instance.id });
+      expect(fetched?.name).toBe("Closed for the holiday");
     });
 
     it("should preserve isActive=false when updating an inactive instance without sending isActive", async () => {

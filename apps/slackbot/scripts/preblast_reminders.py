@@ -138,7 +138,7 @@ class PreblastList:
                 slack_user_id=r[5],
                 q_avatar_url=r[6],
                 slack_avatar_url=r[7],
-                slack_settings=SlackSettings(**r[8]),
+                slack_settings=SlackSettings.from_stored(r[8]),
                 q_user_id=r[9],
                 has_planned_leader=bool(r[10]),
                 q_f3_name=r[11],

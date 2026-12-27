@@ -82,6 +82,12 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
+own key. The bot checks that the member is a region admin or Site Q. The API
+checks editor access on the stored host and rejects an inactive workout or a
+host or region mismatch. Send the closure state and optional reason, not the
+schedule or a copy of metadata: unrelated edits must survive the save.
+
 ### Recurring workout end dates
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API
@@ -101,6 +107,10 @@ are in [`features/backblast.py`](../features/backblast.py). What each stores is 
 [Saving a backblast](../../../docs/specs/backblast-save.md) and
 [Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
 
+- For an existing event, the bot sends `formMetaKeys` to preserve the stored
+  date, location and unlisted form fields. A listed form field omitted from
+  `meta` is cleared. An empty list makes no form metadata edits. The API retains the
+  weather reading and recalculates the Gloom Misery Index independently.
 - Weather is best effort: any failed capture call posts the backblast without
   a weather line.
 - A save that fails is either refused or of unknown outcome. A 4xx is a
@@ -140,6 +150,11 @@ from the backup afterwards. The Slack app setup itself is in the
 [bot's README](../README.md).
 
 ## Planned Co-Q edits
+
+An HC through `attendance.createPlanned` does not grant leadership. To set
+`co_q`, the caller must already be a planned Q or Co-Q on that event or
+have editor access to its org. A delegated leader can act only within the
+key's scope. Only an editor can turn another member's Q into a Co-Q.
 
 Preblast saves send explicit Co-Q additions and removals through
 `attendance.adjustCoQs`, relative to the Co-Q baseline stored in the modal's

@@ -1,8 +1,9 @@
+import { CLOSE_ZOOM } from "~/map-constants";
 import { ORPCError } from "@orpc/client";
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CLOSE_ZOOM, USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
+import { USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
 
 import {
   InitialLocationProvider,
@@ -92,6 +93,27 @@ describe("InitialLocationProvider initial zoom", () => {
     h.lookupFailed = false;
     h.lookupError = undefined;
     mapStore.setState({ zoom: 7 });
+  });
+
+  it("keeps the remembered camera when a linked map never mounts", () => {
+    mapStore.setState({ center: { lat: 1, lng: 2 } });
+    expect(initialZoom("?lat=32.802&lng=-79.9&zoom=14")).toBe(14);
+    expect(mapStore.get("zoom")).toBe(7);
+    expect(mapStore.get("center")).toEqual({ lat: 1, lng: 2 });
+    expect(mapStore.get("nearbyLocationCenter")).toMatchObject({
+      lat: 32.802,
+      lng: -79.9,
+    });
+  });
+
+  it.each([
+    "lat=Infinity&lng=5",
+    "lat=4&lon=-Infinity",
+    "lat=91&lng=0",
+    "lat=0&lng=-181",
+  ])("ignores invalid coordinates: %s", (search) => {
+    expect(initialZoom(search)).toBe(7);
+    expect(mapStore.get("didSetQueryParamLocation")).toBe(false);
   });
 
   it("keeps zoom=0 from the URL even with a lat/lon", () => {
