@@ -120,11 +120,13 @@ The PAX must be active but can be from any region, so a region can award a visit
   as a missing permission, goes to the bot's shared error handler instead and
   doesn't log this event.
 - `slackbot.achievement.award_unconfirmed` (error): the API's answer was lost,
-  unreadable or a server error, so the awards may or may not be saved; carries the status,
+  unreadable, a timeout or a server error, so the awards may or may not be saved; carries the status,
   the class name of the network error if there was one, org id and achievement id.
-- `slackbot.achievement.workspace_release_failed` (error): the awards were saved,
-  but the bot's lock on the workspace row wasn't released cleanly. The awards are
-  still announced. Carries the org id and achievement id.
+- `slackbot.achievement.workspace_release_failed` (error): the API had
+  already answered or failed when the bot's lock on the workspace row wasn't
+  released cleanly. The award is handled as if the release had worked: saved
+  awards are still announced, and a failed call still shows its message. Carries
+  the org id and achievement id.
 - `slackbot.achievement.announce_failed` (error): an award was saved but one of
   its announcements wasn't sent; carries the user ids it covered, org id and
   achievement id.

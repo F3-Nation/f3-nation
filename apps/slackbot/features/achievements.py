@@ -74,6 +74,7 @@ from utilities.helper_functions import (
 )
 from utilities.slack.actions import LOADING_ID
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
+from utilities.slack_tokens.refresh import share_token_lock
 
 # =============================================================================
 # Action IDs
@@ -239,9 +240,11 @@ class AchievementService:
 
         The row stays share-locked until the block ends, so the workspace can't move to another region while
         the block waits for the API to save awards. If the API call times out, the lock is released while the
-        API may still be saving.
+        API may still be saving. A Slack token refresh waits too, and keeps the stored token if it can't wait.
         """
         with session_scope() as session:
+            # A refresh takes the token lock before the row, so taking them in the other order could deadlock.
+            share_token_lock(session, settings.team_id)
             workspace = session.scalar(
                 select(SlackSpace).where(SlackSpace.team_id == settings.team_id).with_for_update(read=True)
             )
@@ -1354,39 +1357,21 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         return
 
     result = None
+    api_error: Optional[F3ApiError] = None
     try:
         with AchievementService.workspace_held(settings) as current:
             if current is not None:
-                result = award_achievement(
-                    achievement_id, current.org_id, [pax.user_id for pax in achievement_slack_user_list], earned_on
-                )
-    except F3ApiError as error:
-        # A lost or unreadable response (status 0) or a server error can come after the awards were saved.
-        if error.status_code == 0 or error.status_code >= 500:
-            log_error_event(
-                logger,
-                "slackbot.achievement.award_unconfirmed",
-                error,
-                status=error.status_code,
-                cause=type(error.__cause__).__name__ if error.__cause__ else None,
-                org_id=settings.org_id,
-                achievement_id=achievement_id,
-            )
-            send_error_response(body, client, ACHIEVEMENT_AWARD_UNCONFIRMED)
-            return
-        if error.status_code != 400:
-            raise
-        message, summary = _refusal(error, ACHIEVEMENT_AWARD_REFUSED)
-        logger.warning(
-            f"slackbot.achievement.award_refused status={error.status_code} {summary} "
-            f"org_id={settings.org_id} achievement_id={achievement_id}"
-        )
-        send_error_response(body, client, message)
-        return
+                try:
+                    result = award_achievement(
+                        achievement_id, current.org_id, [pax.user_id for pax in achievement_slack_user_list], earned_on
+                    )
+                except F3ApiError as error:
+                    # Handled after the block, so a failed release can't replace it.
+                    api_error = error
     except SQLAlchemyError as error:
-        if result is None:
+        if result is None and api_error is None:
             raise
-        # Only releasing the lock failed: the awards are saved, so they are still announced.
+        # Only releasing the lock failed: the API's answer still stands.
         log_error_event(
             logger,
             "slackbot.achievement.workspace_release_failed",
@@ -1394,6 +1379,29 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
             org_id=settings.org_id,
             achievement_id=achievement_id,
         )
+    if api_error is not None:
+        # A lost or unreadable response (status 0), a timeout or a server error can come after the awards were saved.
+        if not api_error.refused:
+            log_error_event(
+                logger,
+                "slackbot.achievement.award_unconfirmed",
+                api_error,
+                status=api_error.status_code,
+                cause=type(api_error.__cause__).__name__ if api_error.__cause__ else None,
+                org_id=settings.org_id,
+                achievement_id=achievement_id,
+            )
+            send_error_response(body, client, ACHIEVEMENT_AWARD_UNCONFIRMED)
+            return
+        if api_error.status_code != 400:
+            raise api_error
+        message, summary = _refusal(api_error, ACHIEVEMENT_AWARD_REFUSED)
+        logger.warning(
+            f"slackbot.achievement.award_refused status={api_error.status_code} {summary} "
+            f"org_id={settings.org_id} achievement_id={achievement_id}"
+        )
+        send_error_response(body, client, message)
+        return
     if current is None or result is None:
         update_local_region_records()
         send_error_response(body, client, WORKSPACE_CHANGED)

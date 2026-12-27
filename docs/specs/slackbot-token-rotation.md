@@ -98,6 +98,11 @@ that expires earlier, and never replaces a rotating token with one that has no
 expiry. A stored token with no expiry never blocks a write, so an exchange or
 reinstall always replaces it.
 
+A transaction that locks the workspace's row during a slow call, as a manual
+achievement award does, first takes the same advisory lock in shared mode
+(`share_token_lock`). A refresh then waits before it calls Slack, so it can't
+revoke the stored tokens and then fail to save the new ones.
+
 Where it runs:
 
 - **Bolt requests.** Bolt runs in bot-only mode, so it looks installations up

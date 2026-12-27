@@ -786,7 +786,7 @@ def test_no_achievements_placeholder_is_refused_before_lookup(manual_award, monk
     assert denial["text"] == achievements.NOT_REGION_ACHIEVEMENT
 
 
-# The fixture below replaces award_achievement; this is the real one.
+# The manual_award fixture replaces award_achievement; this is the real one.
 AWARD_ACHIEVEMENT = achievements.award_achievement
 
 
@@ -976,7 +976,7 @@ def test_other_award_failures_go_to_the_shared_error_handler(award_bot):
     award_bot.client.chat_postMessage.assert_not_called()
 
 
-@pytest.mark.parametrize("status", [0, 500, 504])
+@pytest.mark.parametrize("status", [0, 408, 500, 504])
 def test_an_award_with_an_unknown_outcome_is_not_called_a_failure(award_bot, status):
     award_bot.award.side_effect = F3ApiError(status, "synthetic")
 
@@ -1059,6 +1059,17 @@ def test_awards_are_announced_when_only_releasing_the_workspace_fails(award_bot)
     assert [channel for channel, _ in award_bot.submit("post_summary")] == ["C1"]
     award_bot.send_error.assert_not_called()
     assert "slackbot.achievement.workspace_release_failed" in award_bot.logger.log.call_args.args[2]
+
+
+def test_a_lost_answer_is_reported_even_when_releasing_the_workspace_also_fails(award_bot):
+    award_bot.award.side_effect = F3ApiError(0, "synthetic")
+    award_bot.transaction.return_value.__exit__.side_effect = SQLAlchemyError("synthetic")
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    logged = [call.args[2] for call in award_bot.logger.log.call_args_list]
+    assert any("slackbot.achievement.workspace_release_failed" in line for line in logged)
+    assert any("slackbot.achievement.award_unconfirmed" in line and "status=0" in line for line in logged)
 
 
 def test_a_database_failure_before_the_award_goes_to_the_shared_error_handler(award_bot):
