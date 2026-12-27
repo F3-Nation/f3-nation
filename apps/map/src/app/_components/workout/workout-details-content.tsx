@@ -571,7 +571,14 @@ export const WorkoutDetailsContent = ({
             ];
           });
     if (!workouts.length) return;
-    const ics = buildWorkoutIcs(workouts, dayjs().format("YYYY-MM-DD"));
+    // Keep the original recurrence anchor but never regenerate an earlier
+    // meeting that the public schedule excluded.
+    const ics = buildWorkoutIcs(
+      workouts,
+      homeSeries && selectedInstance
+        ? selectedInstance.startDate
+        : dayjs().format("YYYY-MM-DD"),
+    );
     const href = URL.createObjectURL(
       new Blob([ics], { type: "text/calendar;charset=utf-8" }),
     );
@@ -769,7 +776,9 @@ export const WorkoutDetailsContent = ({
           !isUpcomingInstancesError &&
           selectedInstance?.seriesException !== "closed" &&
           (homeSeries
-            ? canScheduleCalendar([homeSeries], dayjs().format("YYYY-MM-DD"))
+            ? homeSeries.startTime &&
+              selectedInstance &&
+              canScheduleCalendar([homeSeries], selectedInstance.startDate)
             : selectedInstance != null ||
               canScheduleCalendar(
                 bannerEvents.map((item) => ({

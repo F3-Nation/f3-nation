@@ -1567,7 +1567,7 @@ describe("WorkoutDetailsContent panel content", () => {
     ).toBeNull();
   });
 
-  it("copies and exports the repeating series from an ordinary home date", async () => {
+  it("copies the series and starts its repeat rule on the first visible home date", async () => {
     const data = locationWorkout([]);
     if (!data.location) throw new Error("Missing fixture");
     data.location.datedSeries = [
@@ -1581,7 +1581,13 @@ describe("WorkoutDetailsContent panel content", () => {
     ];
     queryStates.set("locationWorkout", { data });
     queryStates.set("upcomingInstances", {
-      data: [roostDate({ cadence: "Monthly", seriesException: null })],
+      data: [
+        roostDate({
+          cadence: "Monthly",
+          seriesException: null,
+          startDate: "2026-12-24",
+        }),
+      ],
     });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -1595,7 +1601,29 @@ describe("WorkoutDetailsContent panel content", () => {
     );
     const ics = await downloadedIcs();
     expect(ics).toContain("RRULE:FREQ=MONTHLY;BYDAY=4TH");
-    expect(ics).toContain("DTSTART:20261126T051500");
+    expect(ics).toContain("DTSTART:20261224T051500");
+  });
+  it("does not offer an empty repeating download when the parent has no time", () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("Missing fixture");
+    data.location.datedSeries = [
+      {
+        ...roost(2, "thursday"),
+        startTime: null,
+        startDate: "2026-10-22",
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 4,
+      },
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [roostDate({ cadence: "Monthly", seriesException: null })],
+    });
+    renderPanel(-50);
+    expect(
+      screen.queryByRole("button", { name: "Add to calendar" }),
+    ).toBeNull();
   });
   it("starts a first-Saturday download on the next first Saturday", async () => {
     queryStates.set("locationWorkout", {
