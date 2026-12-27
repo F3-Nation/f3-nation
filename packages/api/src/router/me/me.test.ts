@@ -375,6 +375,12 @@ describe("Me Router", () => {
       expect(orgs.find((org) => org.id === beyond)?.isHomeRegionEligible).toBe(
         false,
       );
+      await createDirectClient().me.updateProfile({ homeRegionId: boundary });
+      expect((await storedProfile())?.homeRegionId).toBe(boundary);
+      await expect(
+        createDirectClient().me.updateProfile({ homeRegionId: beyond }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await storedProfile())?.homeRegionId).toBe(boundary);
     });
 
     it("moves the member to an active region", async () => {

@@ -57,13 +57,17 @@ def test_user_settings_search_offers_only_matching_home_region_destinations():
     get.assert_called_once_with("/v1/me/regions")
 
 
-def test_user_settings_does_not_offer_unverified_regions_when_the_api_fails():
+@pytest.mark.parametrize(
+    ("status", "level"),
+    [(200, "error"), (401, "error"), (403, "error"), (429, "warning"), (503, "warning"), (0, "warning")],
+)
+def test_user_settings_does_not_offer_unverified_regions_when_the_api_fails(status, level):
     body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
     with patch.object(options, "get_f3_api_client") as client:
         logger = MagicMock()
-        client.return_value.get_suggestion_json.side_effect = options.F3ApiError(503, "Unavailable")
+        client.return_value.get_suggestion_json.side_effect = options.F3ApiError(status, "Unavailable")
         assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
-        logger.warning.assert_called_once_with("Home region lookup failed: status=%s", 503)
+        getattr(logger, level).assert_called_once_with("Home region lookup failed: status=%s", status)
 
 
 @pytest.mark.parametrize(
@@ -75,13 +79,13 @@ def test_user_settings_does_not_offer_unverified_regions_when_the_api_fails():
         {"orgs": [{"id": 1, "name": "North", "isHomeRegionEligible": "false"}]},
     ],
 )
-def test_home_region_search_warns_and_fails_closed_on_invalid_responses(response):
+def test_home_region_search_logs_and_fails_closed_on_invalid_responses(response):
     logger = MagicMock()
     body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
     with patch.object(options, "get_f3_api_client") as client:
         client.return_value.get_suggestion_json.return_value = response
         assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
-    logger.warning.assert_called_once()
+    logger.error.assert_called_once_with("Invalid home region response")
 
 
 def test_home_region_search_stops_waiting_before_slack_ack_deadline():
@@ -93,8 +97,10 @@ def test_home_region_search_stops_waiting_before_slack_ack_deadline():
         client.return_value.get_suggestion_json.side_effect = lambda path, **kwargs: (
             release.wait(3) or {"orgs": [{"id": 1, "name": "North", "isHomeRegionEligible": True}]}
         )
+        logger = MagicMock()
         try:
-            assert options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1)) == []
+            assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
+            logger.warning.assert_called_once_with("Home region lookup timed out")
         finally:
             release.set()
 
@@ -150,4 +156,4 @@ def test_missing_home_region_client_configuration_is_not_logged_verbatim():
     logger = MagicMock()
     with patch.object(options, "get_f3_api_client", side_effect=ValueError("sensitive configuration")):
         assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
-    logger.warning.assert_called_once_with("Home region lookup configuration error")
+    logger.error.assert_called_once_with("Home region lookup configuration error")

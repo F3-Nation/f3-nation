@@ -238,10 +238,10 @@ describe("API client (oRPC)", () => {
         { id: 1, name: "North", isActive: true, isHomeRegionEligible: false },
         eligible,
       ]);
-      expect(logWarn).toHaveBeenCalledWith(
-        "me.regions.invalid_eligibility",
-        {},
-      );
+      expect(logWarn).toHaveBeenCalledWith("me.regions.invalid_eligibility", {
+        invalidCount: 1,
+        totalCount: 2,
+      });
     },
   );
 

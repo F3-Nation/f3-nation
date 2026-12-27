@@ -108,7 +108,7 @@ def handle_request(
         try:
             api = get_f3_api_client()
         except ValueError:
-            logger.warning("Home region lookup configuration error")
+            logger.error("Home region lookup configuration error")
             return []
         if not _region_slots.acquire(blocking=False):
             logger.warning("Home region lookup at capacity")
@@ -129,7 +129,9 @@ def handle_request(
             logger.warning("Home region lookup timed out")
             return []
         except F3ApiError as exc:
-            logger.warning("Home region lookup failed: status=%s", exc.status_code)
+            transient = exc.status_code in (0, 408, 429) or exc.status_code >= 500
+            log = logger.warning if transient else logger.error
+            log("Home region lookup failed: status=%s", exc.status_code)
             return []
         regions = response.get("orgs") if isinstance(response, dict) else None
         if not isinstance(regions, list) or not all(
@@ -139,7 +141,7 @@ def handle_request(
             and type(region.get("id")) is int
             for region in regions
         ):
-            logger.warning("Invalid home region response")
+            logger.error("Invalid home region response")
             return []
         search = (value or "").casefold()
         return [
@@ -153,7 +155,7 @@ def handle_request(
         actions.DOWNRANGE_REGION_SELECT,
         actions.CALENDAR_HOME_REGION_SEARCH,
     ]:
-        # Workspace connections, historical mappings and contact lookups are not home region assignments.
+        # These pickers don't assign a home region, so home region eligibility doesn't apply to them.
         filters = [Org.name.ilike(f"%{value}%"), Org.org_type == Org_Type.region]
         if action_id == actions.CALENDAR_HOME_REGION_SEARCH:
             # The calendar always shows the workspace's own region and drops an inactive one, so neither is offered.

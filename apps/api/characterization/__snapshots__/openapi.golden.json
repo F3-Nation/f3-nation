@@ -15874,7 +15874,7 @@
                 "schema": {
                   "properties": {
                     "orgs": {
-                      "description": "Regions in name order, including ineligible saved choices.",
+                      "description": "Every region in name order, including ones not eligible as a new home region.",
                       "items": {
                         "properties": {
                           "id": {

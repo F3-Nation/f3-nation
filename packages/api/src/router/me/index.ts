@@ -366,10 +366,9 @@ export const meRouter = {
     }),
 
   /**
-   * List all regions for the region-select dropdown.
-   * Returns both active and inactive so the dropdown isn't broken if
-   * the user's current homeRegionId points to an inactive region.
-   * The isActive flag lets the UI restrict new selections to active regions.
+   * List every region, so a saved home region that can no longer be chosen
+   * still has a name to show. Restrict new choices with isHomeRegionEligible,
+   * not isActive: an active region under an inactive ancestor is refused on save.
    */
   regions: protectedProcedure
     .route({
@@ -398,7 +397,7 @@ export const meRouter = {
             }),
           )
           .describe(
-            "Regions in name order, including ineligible saved choices.",
+            "Every region in name order, including ones not eligible as a new home region.",
           ),
       }),
     )

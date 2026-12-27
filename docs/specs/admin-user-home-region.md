@@ -12,7 +12,7 @@ the correction event records who made the change.
 
 ## 2. Context & links
 
-- Apps affected: API, Admin, and Auth region selection.
+- Apps affected: API, and region selection in Admin, Auth, Me and Slack User Settings.
 - Server mutation: [user router](../../packages/api/src/router/user.ts).
 - A member's own save, from the Me site or the Slack profile form, applies
   the AC-4 destination rule too: [me router](../../packages/api/src/router/me/index.ts).
