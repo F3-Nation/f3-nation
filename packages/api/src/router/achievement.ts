@@ -397,11 +397,15 @@ const todayCentral = () =>
 
 const awardOutputSchema = z.object({
   achievementId: z.number().describe("The achievement that was awarded"),
-  awardYear: z.number().describe("Calendar year the awards count toward"),
+  awardYear: z
+    .number()
+    .describe(
+      "Year the awards count toward: the ISO year for weekly, -1 for lifetime, otherwise the calendar year",
+    ),
   awardPeriod: z
     .number()
     .describe(
-      "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly and lifetime, -1 with no cadence",
+      "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly, -1 for lifetime or with no cadence",
     ),
   awardedUserIds: z
     .array(z.number())

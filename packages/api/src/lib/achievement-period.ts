@@ -5,8 +5,20 @@ import type { AchievementCadence } from "@acme/shared/app/enums";
 
 dayjs.extend(isoWeek);
 
-/** Stored as the period of an award whose achievement has no cadence. */
+/**
+ * Stored as the period of an award whose achievement has no cadence, and as
+ * both the year and the period of a lifetime award.
+ */
 const NO_PERIOD = -1;
+
+const yearOf = (
+  cadence: AchievementCadence | null,
+  earnedOn: string,
+): number => {
+  const date = dayjs(earnedOn);
+  if (cadence === "lifetime") return NO_PERIOD;
+  return cadence === "weekly" ? date.isoWeekYear() : date.year();
+};
 
 const periodOf = (
   cadence: AchievementCadence | null,
@@ -21,26 +33,26 @@ const periodOf = (
     case "quarterly":
       return Math.floor(date.month() / 3) + 1;
     case "yearly":
-    case "lifetime":
       return 1;
+    case "lifetime":
     case null:
       return NO_PERIOD;
   }
 };
 
 /**
- * The year and period a hand-given award counts toward, from the date it was
- * earned (YYYY-MM-DD). The year is always the calendar year, even when a weekly
- * award's ISO week belongs to the neighboring year: 2025-12-29 is 2025 week 1.
- * Both values are part of the award's key, so changing how they are computed
- * would let a user be given an award they already hold for the same period. A
- * lifetime award is keyed to its calendar year, so it can be given again in
- * another year.
+ * The year and period an award counts toward, from a date inside the period
+ * (YYYY-MM-DD). A weekly award uses the ISO year with the ISO week, so a week
+ * that crosses New Year is one period: 2025-12-29 and 2026-01-04 are both 2026
+ * week 1. A lifetime award has one key whatever the date, so a user can hold it
+ * once. Both values are part of the award's key, so changing how they are
+ * computed would let a user be given an award they already hold for the same
+ * period.
  */
 export const getAwardPeriod = (
   cadence: AchievementCadence | null,
   earnedOn: string,
 ): { awardYear: number; awardPeriod: number } => ({
-  awardYear: dayjs(earnedOn).year(),
+  awardYear: yearOf(cadence, earnedOn),
   awardPeriod: periodOf(cadence, earnedOn),
 });

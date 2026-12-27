@@ -2800,11 +2800,11 @@
                       "type": "array"
                     },
                     "awardPeriod": {
-                      "description": "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly and lifetime, -1 with no cadence",
+                      "description": "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly, -1 for lifetime or with no cadence",
                       "type": "number"
                     },
                     "awardYear": {
-                      "description": "Calendar year the awards count toward",
+                      "description": "Year the awards count toward: the ISO year for weekly, -1 for lifetime, otherwise the calendar year",
                       "type": "number"
                     },
                     "awardedUserIds": {
