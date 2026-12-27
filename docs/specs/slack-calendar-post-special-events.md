@@ -87,8 +87,9 @@ job's refreshed image references and posting timestamp from being saved.
   stay stale. A region- or area-level event with no other channel
   uses its own org's channel. An event with no posted preblast gets none, and
   another region's preblast is never posted again when it can't be updated. A
-  Q's or Co-Q's Un-HC, or an HC whose attendance fails to save, changes and
-  announces nothing.
+  Q's or Co-Q's Un-HC, an Un-HC by someone with no sign-up, or an HC or Un-HC
+  that fails to save, changes and announces nothing. After a failed save the
+  reader gets the bot's error message.
 - **AC-11** — GIVEN the special-event lookup fails WHEN Calendar Images is
   built THEN the view still opens with its images and the Nearby Special
   Events button, and the failure is logged.
