@@ -1,0 +1,78 @@
+import { reportClientError } from "~/lib/report-client-error";
+
+const RELOADED_AT_KEY = "chunk-error-reloaded-at";
+
+// A chunk that fails within this window of a reload counts as a reload that
+// didn't help. After it, the tab may reload again, so one left open across
+// several deploys recovers from each of them.
+const RELOAD_WINDOW_MS = 5 * 60 * 1000;
+
+const SERVER_CHECK_TIMEOUT_MS = 10_000;
+
+/**
+ * Handles an error caught by one of the map's error boundaries: reports it,
+ * or reloads the page when that is likely to fix it. Returns a cleanup for
+ * the boundary's effect, so a page that recovers first isn't reloaded.
+ *
+ * A tab left open across a deploy can ask for a code chunk that no longer
+ * exists, and reloading gets the current build. A chunk error that leads to a
+ * reload isn't reported, since an event captured just before the page reloads
+ * may never arrive. If a chunk fails again soon after, that is reported as
+ * its own error and the error screen stays up.
+ */
+export function handleBoundaryError(error: unknown): () => void {
+  const controller = new AbortController();
+  if (error instanceof Error && error.name === "ChunkLoadError") {
+    void recoverFromChunkError(error, controller.signal);
+  } else {
+    reportClientError(error);
+  }
+  return () => controller.abort();
+}
+
+async function recoverFromChunkError(error: Error, signal: AbortSignal) {
+  const serverCheck = new AbortController();
+  const cancelServerCheck = () => serverCheck.abort();
+  signal.addEventListener("abort", cancelServerCheck);
+  const timeout = setTimeout(cancelServerCheck, SERVER_CHECK_TIMEOUT_MS);
+  try {
+    const reloadedAt = Number(sessionStorage.getItem(RELOADED_AT_KEY));
+    if (Date.now() - reloadedAt < RELOAD_WINDOW_MS) {
+      reportFailedReload(error);
+      return;
+    }
+
+    // A chunk also fails to load on a bad connection, where reloading would
+    // replace the error screen and its "Try again" with the browser's own
+    // error page. navigator.onLine stays true on a weak signal, so ask the
+    // server.
+    const response = await fetch(window.location.href, {
+      method: "HEAD",
+      cache: "no-store",
+      signal: serverCheck.signal,
+    });
+    if (signal.aborted) return;
+    if (response.ok) {
+      sessionStorage.setItem(RELOADED_AT_KEY, String(Date.now()));
+      window.location.reload();
+      return;
+    }
+  } catch {
+    // The server can't be reached, or storage is blocked and nothing would
+    // stop the page from reloading forever.
+    if (signal.aborted) return;
+  } finally {
+    clearTimeout(timeout);
+  }
+  reportClientError(error);
+}
+
+function reportFailedReload(error: Error) {
+  // A new error rather than `error` or one that has it as its cause, so
+  // PostHog doesn't group it with chunk errors that never caused a reload.
+  const reloadError = new Error(
+    "A code chunk failed to load again after reloading the page",
+  );
+  reloadError.name = "ChunkReloadError";
+  reportClientError(reloadError, { chunk_error_message: error.message });
+}

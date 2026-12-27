@@ -222,31 +222,40 @@ Status values:
 - **PostHog issue:** [01a14268-5df5-7941-b31d-761f69a565a0](https://us.posthog.com/project/499486/error-tracking/01a14268-5df5-7941-b31d-761f69a565a0)
 - **Pattern:** type `ChunkLoadError`, message
   `Failed to load chunk /_next/static/chunks/….js`, only seen on the map.
-- **Why it will be proposed:** a tab left open across a deploy asks for code
-  chunks from the previous build, which no longer exist. What the person sees
-  is the error screen until they retry. Once the error boundaries reload the
-  page once on their own, a `ChunkLoadError` still reported comes from a tab
-  that recovered after the reload, unless the reload also failed. That tab
-  reports the failed reload as a separate event.
+- **Why it will be proposed:** a tab left open across a deploy can ask for a
+  code chunk from the previous build, which no longer exists. The same error
+  appears when the connection drops while a chunk is loading. The error
+  boundaries reload the page on their own and don't report a chunk error that
+  leads to a reload. A `ChunkLoadError` that still arrives was caught while
+  the server didn't answer successfully or `sessionStorage` was blocked, or
+  was thrown outside render.
 - **How our code handles it:** the map's route error boundary
   (`apps/map/src/app/error.tsx`) and root error boundary
-  (`apps/map/src/app/global-error.tsx`) catch it and report it with
-  `reportClientError`. The route boundary skips an error that already carries
-  a digest. Both then show the error screen. Neither reloads the page. A
-  chunk that fails to load outside render is autocaptured by `posthog-js`.
+  (`apps/map/src/app/global-error.tsx`) pass it to `handleBoundaryError`
+  (`apps/map/src/lib/handle-boundary-error.ts`). It asks the server for the
+  current page and reloads if that succeeds. Otherwise, or when
+  `sessionStorage` is blocked and nothing could stop a reload loop, it
+  reports the original error and the error screen stays up. If a chunk fails
+  within five minutes of such a reload, it reports a `ChunkReloadError` ("A
+  code chunk failed to load again after reloading the page") instead of
+  reloading. After five minutes the tab may reload again, so a chunk that
+  keeps failing further apart than that isn't reported. The route boundary
+  skips an error that already carries a digest. A chunk that fails to load
+  outside render is autocaptured by `posthog-js`.
 - **Decided by:** not yet.
 - **Mechanism:** status `suppressed`. Volume is low, so no sampling rule. All
   its exceptions are dropped while suppressed.
-- **Accepted:** not yet. **Waiting on** a single automatic reload in those
-  boundaries. Don't suppress it before that ships: until then each event is
-  someone stuck on the error page. `suppressed` drops every `ChunkLoadError`,
-  including a second one from a tab whose reload failed, so choose it only
-  once a failed reload is reported as a separate event. A different type or
-  message is not enough on its own, because PostHog also groups by stack
-  trace and fingerprint: confirm in PostHog that the failed reload appears in
-  a different, active issue before applying suppression.
+- **Accepted:** not yet. **Waiting on** the automatic reload reaching main.
+  `suppressed` drops every `ChunkLoadError`, so choose it only once a failed
+  reload is seen as a separate issue. A different type and message are not
+  enough on their own, because PostHog also groups by stack trace and
+  fingerprint: confirm in PostHog that `ChunkReloadError` appears in a
+  different, active issue before applying suppression. Suppression also hides
+  people left on the error screen because the server didn't answer
+  successfully or `sessionStorage` was blocked.
 - **Applied:** not yet.
 - **Re-check by:** 3 months after it's applied. Set it back to `active` for a
-  week and look for events that aren't within about a day of a map deploy (a
-  different cause), or the same person getting it more than once in a session
-  (the reload guard isn't working).
+  week and look at what arrives. Events on days without a map deploy are
+  expected (a dropped connection); one person producing many, or about as many
+  events as before the automatic reload, means the reload isn't working. Never
+  suppress `ChunkReloadError`: it is the only sign that a reload didn't help.
