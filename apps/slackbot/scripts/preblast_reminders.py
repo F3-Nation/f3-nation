@@ -171,7 +171,11 @@ def send_preblast_reminders(force: bool = False):
             or_(EventInstance.series_exception.is_(None), EventInstance.series_exception != Series_Exception.closed),  # noqa: E501
         ]
     )
-    preblast_list.items = [item for item in preblast_list.items if item.q_name is not None]
+    preblast_list.items = [
+        item
+        for item in preblast_list.items
+        if item.q_name is not None and item.slack_settings.preblast_reminders_enabled is not False
+    ]
     print(f"Found {len(preblast_list.items)} preblast reminders to send.")
 
     failed_team_ids: set[str] = set()

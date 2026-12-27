@@ -139,6 +139,9 @@ def build_config_general_form(
             actions.CONFIG_SCHEDULED_PREBLAST_TIME: f"{str(region_record.scheduled_preblast_hour_cst).zfill(2)}:00"
             if region_record.scheduled_preblast_hour_cst is not None
             else "12:00",
+            actions.CONFIG_PREBLAST_REMINDERS_ENABLED: "off"
+            if region_record.preblast_reminders_enabled is False
+            else "on",
             actions.CONFIG_PREBLAST_REMINDER_TIME: f"{str(region_record.preblast_reminder_hour_cst).zfill(2)}:00"
             if region_record.preblast_reminder_hour_cst is not None
             else "10:00",
@@ -364,6 +367,11 @@ def handle_config_general_post(
     region_record.scheduled_preblast_hour_cst = safe_convert(
         (safe_get(config_data, actions.CONFIG_SCHEDULED_PREBLAST_TIME) or "12:00").split(":")[0], int
     )
+    reminder_choice = safe_get(config_data, actions.CONFIG_PREBLAST_REMINDERS_ENABLED)
+    reminder_keys = []
+    if reminder_choice in ("on", "off"):
+        region_record.preblast_reminders_enabled = reminder_choice == "on"
+        reminder_keys.append("preblast_reminders_enabled")
     region_record.preblast_reminder_hour_cst = safe_convert(
         (safe_get(config_data, actions.CONFIG_PREBLAST_REMINDER_TIME) or "10:00").split(":")[0], int
     )
@@ -394,6 +402,7 @@ def handle_config_general_post(
                     "preblast_destination_channel",
                     "preblast_moleskin_template",
                     "preblast_reminder_days",
+                    *reminder_keys,
                     "preblast_reminder_hour_cst",
                     "scheduled_preblast_hour_cst",
                     "strava_enabled",

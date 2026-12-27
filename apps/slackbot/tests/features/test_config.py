@@ -139,3 +139,47 @@ def _submit_general_form(monkeypatch, weather_choice):
 )
 def test_backblast_weather_setting_saves_choice(monkeypatch, choice, expected):
     assert _submit_general_form(monkeypatch, choice) == expected
+
+
+@pytest.mark.parametrize(("enabled", "expected"), [(None, "on"), (False, "off"), (True, "on")])
+def test_preblast_reminder_choice_in_general_settings(enabled, expected):
+    settings = {"team_id": "T1"}
+    if enabled is not None:
+        settings["preblast_reminders_enabled"] = enabled
+    client = MagicMock()
+    config.build_config_general_form(
+        {"trigger_id": "TR1"}, client, MagicMock(), {}, SlackSettings.from_stored(settings)
+    )
+
+    blocks = client.views_push.call_args.kwargs["view"]["blocks"]
+    time_index = next(
+        i for i, block in enumerate(blocks) if block.get("block_id") == actions.CONFIG_PREBLAST_REMINDER_TIME
+    )
+    switch = blocks[time_index - 1]
+    assert switch["block_id"] == "preblast_reminders_enabled"
+    assert switch["element"]["initial_option"]["value"] == expected
+
+
+@pytest.mark.parametrize(("choice", "expected"), [("off", False), ("on", True), (None, None)])
+def test_general_settings_patch_preblast_reminders_only_for_explicit_choice(monkeypatch, choice, expected):
+    record = SlackSettings(team_id="T1", preblast_reminders_enabled=not expected, preblast_reminder_hour_cst=0)
+    update_db = MagicMock()
+    monkeypatch.setattr(config.DbManager, "update_records", update_db)
+    monkeypatch.setattr(config, "update_local_region_records", MagicMock())
+    time = actions.CONFIG_PREBLAST_REMINDER_TIME
+    switch = actions.CONFIG_PREBLAST_REMINDERS_ENABLED
+    values = {time: {time: {"type": "timepicker", "selected_time": "00:00"}}}
+    if choice is not None:
+        values[switch] = {switch: {"type": "radio_buttons", "selected_option": {"value": choice}}}
+
+    body = {"view": {"blocks": [], "state": {"values": values}}}
+    config.handle_config_general_post(body, MagicMock(), MagicMock(), {}, record)
+
+    write = update_db.call_args.kwargs
+    assert write["filters"][0].compare(config.SlackSpace.team_id == "T1")
+    saved = write["fields"][config.SlackSpace.settings].right.clause.value
+    assert saved["preblast_reminder_hour_cst"] == 0
+    if choice is None:
+        assert "preblast_reminders_enabled" not in saved
+    else:
+        assert saved["preblast_reminders_enabled"] is expected

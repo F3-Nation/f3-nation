@@ -741,3 +741,42 @@ def test_reminder_q_only_promise_matches_auto_preblast_send(
     sent = auto_send.call_count > 0
     assert sent is expected_promised
     assert promised is sent
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_reminder_opt_out_is_scoped_to_workspace(query_data, monkeypatch, force):
+    models = query_data.models
+    session = query_data.session
+    disabled = {**query_data.settings, "team_id": "T_OFF", "preblast_reminders_enabled": False}
+    session.add(models.SlackSpace(id=2, team_id="T_OFF", settings=disabled))
+    session.add(models.Org_x_SlackSpace(org_id=100, slack_space_id=2))
+    add_identities(query_data, {}, {"id": 11, "slack_team_id": "T_OFF", "slack_id": "U_OFF"})
+    lookup = Mock()
+    monkeypatch.setattr(preblast_reminders, "slack_client_for_team", lookup)
+
+    preblast_reminders.send_preblast_reminders(force=force)
+
+    lookup.assert_called_once_with("T_DESTINATION")
+    delivery = lookup.return_value.chat_postMessage
+    delivery.assert_called_once()
+    assert delivery.call_args.kwargs["channel"] == "U_SELECTED"
+
+
+def test_reenabled_preblast_reminders_use_saved_hour_and_recipient(query_data, monkeypatch):
+    add_identities(query_data, {})
+    client = Mock()
+    monkeypatch.setattr(preblast_reminders, "slack_client_for_team", lambda team_id: client)
+    space = query_data.session.get(query_data.models.SlackSpace, 1)
+    for enabled, hour in [(False, 17), (True, 16), (True, 17)]:
+        space.settings = {
+            **query_data.settings,
+            "preblast_reminders_enabled": enabled,
+            "preblast_reminder_hour_cst": hour,
+        }
+        query_data.session.commit()
+        preblast_reminders.send_preblast_reminders()
+        if not enabled or hour == 16:
+            client.chat_postMessage.assert_not_called()
+
+    client.chat_postMessage.assert_called_once()
+    assert client.chat_postMessage.call_args.kwargs["channel"] == "U_SELECTED"
