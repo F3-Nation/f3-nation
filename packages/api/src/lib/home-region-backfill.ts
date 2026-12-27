@@ -98,10 +98,10 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
     ]);
 
     const fromFallback: Assignment[] = [];
-    const ineligibleFallbackUserIds: number[] = [];
+    const refused: number[] = [];
     for (const { userId, fallbackRegionIds } of fallbacks) {
       const homeRegionId = fallbackRegionIds.find((id) => eligible.has(id));
-      if (homeRegionId === undefined) ineligibleFallbackUserIds.push(userId);
+      if (homeRegionId === undefined) refused.push(userId);
       else fromFallback.push({ userId, homeRegionId, source: "fallback" });
     }
 
@@ -115,16 +115,16 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
     ];
 
     // Ordered locks keep overlapping backfills from deadlocking. A home region
-    // saved since the read above wins.
+    // saved since the read above wins, and its user is not reported as refused.
     const locked = await tx
       .select({ id: schema.users.id })
       .from(schema.users)
       .where(
         and(
-          inArray(
-            schema.users.id,
-            planned.map(({ userId }) => userId),
-          ),
+          inArray(schema.users.id, [
+            ...planned.map(({ userId }) => userId),
+            ...refused,
+          ]),
           isNull(schema.users.homeRegionId),
         ),
       )
@@ -146,5 +146,8 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
         .set({ homeRegionId })
         .where(inArray(schema.users.id, userIds));
 
-    return { assigned, ineligibleFallbackUserIds };
+    return {
+      assigned,
+      ineligibleFallbackUserIds: refused.filter((id) => lockedIds.has(id)),
+    };
   });

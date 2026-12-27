@@ -285,7 +285,7 @@ describe("user.backfillHomeRegions", () => {
           { userId: first, fallbackRegionIds: [orgs.region.id] },
           { userId: second, fallbackRegionIds: [other.id] },
         ]),
-      ).rejects.toThrow();
+      ).rejects.toThrow("Synthetic write failure");
     } finally {
       spy.mockRestore();
     }
@@ -451,6 +451,49 @@ describe("user.backfillHomeRegions", () => {
 
     expect((await running!).assigned).toEqual([]);
     expect(await homeRegionOf(userId)).toBe(chosen.id);
+  });
+
+  it("does not report a refused user who saves a home region while the backfill is running", async () => {
+    const inactive = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+      isActive: false,
+    });
+    const saving = await createUser();
+    const refused = await createUser();
+    let running: ReturnType<typeof backfill> | undefined;
+
+    await db.transaction(async (holder) => {
+      await holder
+        .update(schema.users)
+        .set({ homeRegionId: orgs.region.id })
+        .where(eq(schema.users.id, saving));
+      const [blocker] = await holder.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`,
+      );
+
+      running = backfill(
+        [saving, refused].map((userId) => ({
+          userId,
+          fallbackRegionIds: [inactive.id],
+        })),
+      );
+      await vi.waitFor(
+        async () => {
+          const waiting = await db.execute(
+            sql`SELECT pid FROM pg_stat_activity WHERE ${blocker!.pid}::int = ANY(pg_blocking_pids(pid))`,
+          );
+          expect(waiting).toHaveLength(1);
+        },
+        { timeout: 5000 },
+      );
+    });
+
+    expect(await running).toEqual({
+      assigned: [],
+      ineligibleFallbackUserIds: [refused],
+    });
+    expect(await homeRegionOf(saving)).toBe(orgs.region.id);
   });
 
   it("locks users in ID order, so overlapping backfills cannot deadlock", async () => {
