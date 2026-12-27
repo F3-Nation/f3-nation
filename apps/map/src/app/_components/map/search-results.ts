@@ -39,9 +39,10 @@ export const buildF3LocationSearchResults = ({
               locationId: location.id,
             },
             placeId: null,
-            regionName: aoEvent?.cadence
-              ? (aoEvent.regionName ?? null)
-              : (locationIdToRegionNameLookup?.[location.id] ?? null),
+            regionName:
+              aoEvent && aoEvent.id < 0
+                ? (aoEvent.regionName ?? null)
+                : (locationIdToRegionNameLookup?.[location.id] ?? null),
           },
         };
         return searchResult;
@@ -65,9 +66,10 @@ export const buildF3LocationSearchResults = ({
               logo: resolveAoLogo(location, event.aoName, event.aoLogo) ?? "",
               item: { eventId: event.id, locationId: location.id },
               placeId: null,
-              regionName: event.cadence
-                ? (event.regionName ?? null)
-                : (eventIdToRegionNameLookup?.[event.id] ?? null),
+              regionName:
+                event.id < 0
+                  ? (event.regionName ?? null)
+                  : (eventIdToRegionNameLookup?.[event.id] ?? null),
             },
           };
           return searchResult;

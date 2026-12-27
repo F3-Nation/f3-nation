@@ -250,3 +250,22 @@ it("opens the matching dated AO on a mixed pin and preserves its region", () => 
     { item: { eventId: -42 }, regionName: "Metro" },
   ]);
 });
+
+it("shows the hosting region for a moved weekly workout without a cadence", () => {
+  const moved = {
+    ...locationMarker.events[0]!,
+    id: -42,
+    aoName: "Away AO",
+    name: "Away workout",
+    regionName: "Metro",
+  };
+  const results = buildF3LocationSearchResults({
+    locationMarkers: [{ ...locationMarker, events: [moved] }],
+    text: "Away",
+    locationIdToRegionNameLookup: { [locationMarker.id]: "Other AO" },
+  });
+  expect(results.map((r) => r.destination.regionName)).toEqual([
+    "Metro",
+    "Metro",
+  ]);
+});
