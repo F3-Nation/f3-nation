@@ -310,7 +310,10 @@ export const resolveEditableEventId = ({
   events: { id: number }[] | undefined;
 }): number | null => {
   if (selectedEventId == null) return null;
-  if (!isInstanceEventId(selectedEventId)) return selectedEventId;
+  if (!isInstanceEventId(selectedEventId))
+    return events?.some((e) => e.id === selectedEventId)
+      ? selectedEventId
+      : null;
   const seriesId =
     upcomingInstances?.find((instance) => instance.id === -selectedEventId)
       ?.seriesId ?? null;

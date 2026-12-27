@@ -396,8 +396,10 @@ describe("WorkoutDetailsContent event resolution", () => {
     queryStates.set("upcomingInstances", { isError: true });
 
     renderPanel(-5);
-
-    expect(warning()).toBeTruthy();
+    expect(warning()).toBeNull();
+    expect(
+      screen.getByText("Some workouts and schedule changes may be missing"),
+    ).toBeTruthy();
   });
 });
 
@@ -461,6 +463,34 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     },
   );
 
+  it("waits for a monthly link before declaring it unavailable", () => {
+    queryStates.set("eventById", {
+      data: {
+        event: {
+          ...locationEvent({ id: 42, recurrencePattern: "monthly" }),
+          aos: [],
+          eventTypes: [],
+        },
+      },
+    });
+    renderPanel(42);
+    expect(warning()).toBeNull();
+  });
+  it("shows a note on a routine monthly date", () => {
+    queryStates.set("upcomingInstances", {
+      data: [
+        {
+          ...oneOff,
+          seriesId: 42,
+          cadence: "Monthly",
+          seriesDescription: "Home",
+          description: "Bring a ruck this month",
+        },
+      ],
+    });
+    renderPanel(-5);
+    expect(screen.getByText("Bring a ruck this month")).toBeTruthy();
+  });
   it("shares a home date by its stable series id", () => {
     const data = locationWorkout([]);
     if (!data.location) throw new Error("No location");
@@ -508,6 +538,7 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     });
     renderPanel(null);
     expect(screen.getByText("Closed Sun May 17")).toBeTruthy();
+    expect(screen.getByText("Sun May 17")).toBeTruthy();
     expect(screen.queryByText("Add to calendar")).toBeNull();
   });
 
@@ -1536,6 +1567,36 @@ describe("WorkoutDetailsContent panel content", () => {
     ).toBeNull();
   });
 
+  it("copies and exports the repeating series from an ordinary home date", async () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("Missing fixture");
+    data.location.datedSeries = [
+      {
+        ...roost(2, "thursday"),
+        startDate: "2026-10-22",
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 4,
+      },
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [roostDate({ cadence: "Monthly", seriesException: null })],
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderPanel(-50);
+    fireEvent.click(screen.getByText("Copy Link to Event"));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(/locationId=10&eventId=2$/),
+    );
+    const ics = await downloadedIcs();
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;BYDAY=4TH");
+    expect(ics).toContain("DTSTART:20261126T051500");
+  });
   it("starts a first-Saturday download on the next first Saturday", async () => {
     queryStates.set("locationWorkout", {
       data: locationWorkout([

@@ -12975,7 +12975,7 @@
     },
     "/v1/map/location/location-workout": {
       "get": {
-        "description": "Retrieve detailed workout information for a specific location, including all events, associated organizations, and metadata",
+        "description": "Retrieve detailed workout information for a specific location, including weekly events, local dated series for editing, and organization details for dated occurrences",
         "operationId": "map.location.locationWorkout",
         "parameters": [
           {
@@ -14592,7 +14592,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Get upcoming event instance exceptions and one-off events",
+        "summary": "Get upcoming dated workouts and schedule changes",
         "tags": [
           "map.location"
         ]

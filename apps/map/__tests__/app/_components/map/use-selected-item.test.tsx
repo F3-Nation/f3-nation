@@ -7,7 +7,9 @@ const h = vi.hoisted(() => {
     current: {},
   };
   const eventId: { current: number | null } = { current: null };
-  const instances: { current: unknown[] } = { current: [] };
+  const instances: { failed?: boolean; current: unknown[] | undefined } = {
+    current: [],
+  };
   const isError: { current: boolean } = { current: false };
   const queryCalls: { throwOnError?: unknown }[] = [];
   return { data, markers, eventId, instances, isError, queryCalls };
@@ -28,7 +30,10 @@ vi.mock("~/orpc/react", () => ({
   },
 }));
 vi.mock("~/utils/hooks/use-upcoming-instances", () => ({
-  useUpcomingInstances: () => ({ instances: h.instances.current }),
+  useUpcomingInstances: () => ({
+    instances: h.instances.current,
+    isUnavailable: h.instances.failed,
+  }),
 }));
 vi.mock("~/utils/store/map", () => ({
   mapStore: {
@@ -52,6 +57,7 @@ describe("useSelectedItem", () => {
     h.markers.current = {};
     h.eventId.current = null;
     h.instances.current = [];
+    h.instances.failed = false;
     h.isError.current = false;
     h.queryCalls.length = 0;
   });
@@ -93,6 +99,36 @@ describe("useSelectedItem", () => {
     },
   );
 
+  it("distinguishes a pending date, a failed feed, a closure and a missing location", () => {
+    h.data.current = { location: { id: 7, lat: 10, lon: 20, events: [] } };
+    h.eventId.current = -42;
+    h.instances.current = undefined;
+    const { result, rerender } = renderHook(() => useSelectedItem());
+    expect(result.current.isUnavailable).toBe(false);
+    h.instances.failed = true;
+    rerender();
+    expect(result.current.scheduleFailed).toBe(true);
+    expect(result.current.isUnavailable).toBe(false);
+    h.instances.failed = false;
+    h.instances.current = [
+      {
+        id: 42,
+        locationId: 7,
+        cadence: "Monthly",
+        startDate: "2026-11-26",
+        seriesException: "closed",
+        startTime: "0530",
+      },
+    ];
+    rerender();
+    expect(result.current.selectedEvent).toMatchObject({
+      datedLabel: "Closed Thu Nov 26",
+      startTime: null,
+    });
+    h.data.current = { location: null };
+    rerender();
+    expect(result.current.isUnavailable).toBe(true);
+  });
   it("flags a failed lookup so the mobile card can stop loading", () => {
     h.data.current = undefined;
     h.isError.current = true;

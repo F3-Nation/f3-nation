@@ -2577,11 +2577,25 @@ describe("Map Location Router", () => {
         (e) => e.dayOfWeek === weekly.dayOfWeek,
       );
       expect(sameDay.map((e) => e.id)).toEqual([monthly.id, weekly.id]);
+      const otherRegion = await createTestRegion();
+      if (!otherRegion) throw new Error("Missing region");
+      const otherAo = await createTestAO(otherRegion.id);
+      if (!otherAo) throw new Error("Missing AO");
+      await db
+        .update(schema.events)
+        .set({ recurrencePattern: "monthly", orgId: otherAo.id })
+        .where(eq(schema.events.id, weekly.id));
+      await db
+        .update(schema.events)
+        .set({ recurrencePattern: "weekly", orgId: weekly.orgId })
+        .where(eq(schema.events.id, monthly.id));
       const detail = await client.map.location.locationWorkout({
         locationId: location.id,
       });
+      expect(detail.location?.datedSeries).toEqual([]);
+      expect(detail.location?.parentId).toBe(weekly.orgId);
       expect(detail.location?.events.map((e) => e.id).sort()).toEqual(
-        included.map((e) => e.id).sort(),
+        included.map((e) => (e.id === weekly.id ? monthly.id : e.id)).sort(),
       );
     });
 
@@ -2907,6 +2921,7 @@ describe("Map Location Router", () => {
         (await client.map.location.upcomingInstances()).filter(
           (i) => i.seriesId === series.id,
         );
+      clearMapDataCache();
       expect(await dates()).toMatchObject([
         {
           locationId: away.id,
@@ -2935,6 +2950,7 @@ describe("Map Location Router", () => {
         .update(schema.events)
         .set({ description: "Home only" })
         .where(eq(schema.events.id, series.id));
+      clearMapDataCache();
       expect(await dates()).toMatchObject([
         { locationId: away.id, seriesDescription: null },
       ]);
@@ -2942,6 +2958,7 @@ describe("Map Location Router", () => {
         .update(schema.events)
         .set({ recurrenceInterval: 2 })
         .where(eq(schema.events.id, series.id));
+      clearMapDataCache();
       expect(await dates()).toMatchObject([
         { cadence: "5th Saturday · every 2 months that have one" },
       ]);
@@ -2949,6 +2966,7 @@ describe("Map Location Router", () => {
         .update(schema.events)
         .set({ orgId: retired.id })
         .where(eq(schema.events.id, series.id));
+      clearMapDataCache();
       expect(await dates()).toEqual([]);
       expect(await detail(away.id)).toBeNull();
     });
@@ -2962,7 +2980,7 @@ describe("Map Location Router", () => {
         locationId: location.id,
         label: "Monthly",
         dayOfWeek: "friday",
-        startDate: today,
+        startDate: shiftDays(today, 35),
         recurrencePattern: "monthly",
         indexWithinInterval: 0,
       });
@@ -3036,6 +3054,22 @@ describe("Map Location Router", () => {
           startDate: shiftDays(today, 35),
         },
       ]);
+      await db
+        .insert(schema.eventsXEventTypes)
+        .values(
+          types.map((type) => ({ eventId: series.id, eventTypeId: type.id })),
+        );
+      const detail = await client.map.location.locationWorkout({
+        locationId: location.id,
+      });
+      expect(detail.location?.datedSeries?.[0]?.eventTypes).toEqual(
+        types
+          .filter((t) => t.isActive && !t.specificOrgId)
+          .map(({ id, name }) => ({ id, name })),
+      );
+      await db
+        .delete(schema.eventsXEventTypes)
+        .where(eq(schema.eventsXEventTypes.eventId, series.id));
       await db
         .delete(schema.eventInstancesXEventTypes)
         .where(

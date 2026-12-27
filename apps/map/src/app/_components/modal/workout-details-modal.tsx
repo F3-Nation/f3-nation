@@ -21,7 +21,9 @@ export const resolveModalEventId = ({
   dataEventId,
   selectedEventId,
   events,
+  defaultEventId = events?.[0]?.id,
 }: {
+  defaultEventId?: number | null;
   dataEventId: unknown;
   selectedEventId: number | null;
   events: { id: number }[] | undefined;
@@ -29,7 +31,7 @@ export const resolveModalEventId = ({
   if (typeof dataEventId === "number") return dataEventId;
   if (selectedEventId != null && selectedEventId < 0) return selectedEventId;
   if (events?.some((e) => e.id === selectedEventId)) return selectedEventId;
-  return events?.[0]?.id ?? selectedEventId ?? null;
+  return defaultEventId ?? selectedEventId ?? null;
 };
 
 export const WorkoutDetailsModal = ({
@@ -53,6 +55,9 @@ export const WorkoutDetailsModal = ({
     dataEventId: data.eventId,
     selectedEventId,
     events,
+    defaultEventId:
+      location?.events[0]?.id ??
+      (location?.instanceOrgs[0] ? -location.instanceOrgs[0].instanceId : null),
   });
   const modalAOIds = events?.map((e) => e.aoId);
 

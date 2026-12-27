@@ -39,7 +39,7 @@ export const openRequestModal = async (params: {
       }
     : null;
 
-  const { currentValues, formValues } = await getFormValues(params);
+  const { currentValues, formValues, eventFound } = await getFormValues(params);
 
   // requestTypeToTitle
   switch (requestType) {
@@ -104,6 +104,10 @@ export const openRequestModal = async (params: {
       }
       if (!formValues.originalEventId) {
         toastError(requestType, "Event id not found");
+        return;
+      }
+      if (!eventFound) {
+        toastError(requestType, "Workout details not found at this location");
         return;
       }
       openModal(ModalType.EDIT_EVENT, {
@@ -502,6 +506,7 @@ const getFormValues = async (params: {
   };
 
   return {
+    eventFound: !!ev,
     defaults: de,
     currentValues: cur,
     formValues: frm,

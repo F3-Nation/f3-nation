@@ -105,7 +105,12 @@ export function rowStatusTag(
         return e.statusDetail ? { detail: e.statusDetail, name: null } : null;
       })
       .filter((c) => c != null)
-      .sort((a, b) => a.detail.date.localeCompare(b.detail.date));
+      .sort(
+        (a, b) =>
+          (status === "event-instance"
+            ? Number(!!a.cadence) - Number(!!b.cadence)
+            : 0) || a.detail.date.localeCompare(b.detail.date),
+      );
     const first = candidates[0];
     if (first) {
       if (status === "event-instance" && first.cadence) {
@@ -115,7 +120,11 @@ export function rowStatusTag(
           text: `${formatTagDate(first.detail.date)}${at ? `, ${at}` : ""} · ${first.cadence}`,
         };
       }
-      return { status, text: statusTagText(first.detail, first.name) };
+      const label = statusTagText(first.detail, first.name);
+      return {
+        status,
+        text: first.cadence ? `${label} · ${first.cadence}` : label,
+      };
     }
   }
   return null;

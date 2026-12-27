@@ -38,6 +38,13 @@ it("previews and opens the dated workout rather than its weekly neighbor", () =>
     showPanel: true,
   });
   expect(setView).toHaveBeenCalledWith({ lat: 35.5, lng: -80.5 });
+  rerender(
+    <EventChip
+      location={location}
+      event={{ ...event, datedLabel: "Closed Thu Nov 26", startTime: null }}
+    />,
+  );
+  expect(screen.getByText("Closed Thu Nov 26")).toBeTruthy();
   rerender(<EventChip location={location} event={{ ...event, id: 5 }} />);
   expect(screen.getByText(/Thursday 5:30/)).toBeTruthy();
 });

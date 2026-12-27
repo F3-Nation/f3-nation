@@ -223,3 +223,21 @@ it("edits the monthly parent at its own AO without borrowing a shared pin's week
     }),
   ).toBeNull();
 });
+
+it("uses the soonest date instead of the first editable parent", () => {
+  expect(
+    resolveModalEventId({
+      dataEventId: undefined,
+      selectedEventId: null,
+      events: [{ id: 20 }, { id: 10 }],
+      defaultEventId: -42,
+    }),
+  ).toBe(-42);
+  expect(
+    resolveEditableEventId({
+      selectedEventId: 20,
+      events: [{ id: 10 }],
+      upcomingInstances: [],
+    }),
+  ).toBeNull();
+});

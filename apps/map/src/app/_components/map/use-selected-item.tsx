@@ -103,8 +103,10 @@ export const useSelectedItem = () => {
           : null,
         name: instance.name,
         dayOfWeek: dateToDayOfWeek(instance.startDate),
-        startTime: instance.startTime,
-        endTime: instance.endTime,
+        startTime:
+          instance.seriesException === "closed" ? null : instance.startTime,
+        endTime:
+          instance.seriesException === "closed" ? null : instance.endTime,
         description: instance.seriesDescription ?? instanceNotes(instance),
         eventTypes: instance.eventTypes,
         startDate: null,
@@ -158,6 +160,11 @@ export const useSelectedItem = () => {
     eventId,
     // Only a lookup with nothing to show is unavailable: a failed background
     // refresh keeps the location it already loaded on screen.
+    scheduleFailed:
+      debouncedLocationId === locationId &&
+      !!selectedLocation &&
+      !selectedEvent &&
+      !!instancesUnavailable,
     isUnavailable:
       debouncedLocationId === locationId &&
       ((isError && data === undefined) ||
@@ -165,7 +172,7 @@ export const useSelectedItem = () => {
         (eventId != null &&
           !!selectedLocation &&
           !selectedEvent &&
-          (upcomingInstancesData != null || !!instancesUnavailable))),
+          upcomingInstancesData != null)),
     selectedLocation,
     selectedEvent,
     nextException,

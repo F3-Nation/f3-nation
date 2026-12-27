@@ -133,8 +133,11 @@ export const EventChip = (props: {
           </div>
         ) : null}
         <div className="line-clamp-1 shrink-0 text-left">
-          {event.datedLabel ? `${event.datedLabel} · ` : null}
-          {when || "No time"}
+          {event.datedLabel
+            ? [event.datedLabel, event.startTime ? when : null]
+                .filter(Boolean)
+                .join(" · ")
+            : when || "No time"}
         </div>
       </div>
       {props.mapStatus === "closed" && (

@@ -55,7 +55,8 @@ export function statusLabel(
   cadence?: string | null,
 ): string {
   if (status === "event-instance" && cadence) return cadence;
-  return status ? STATUS_LABELS[status] : "Scheduled";
+  const label = status ? STATUS_LABELS[status] : "Scheduled";
+  return cadence ? `${label} · ${cadence}` : label;
 }
 
 /** The instance fields the exception notice reads. */

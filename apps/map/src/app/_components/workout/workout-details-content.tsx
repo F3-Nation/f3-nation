@@ -362,14 +362,13 @@ export const WorkoutDetailsContent = ({
 
   // A regular home date can be shared by series even after that date passes.
   // A moved or exceptional date needs its own venue and instance id.
-  const linkEventId =
-    selectedInstance?.cadence &&
-    !selectedInstance.seriesException &&
-    location?.datedSeries?.some(
-      (series) => series.id === selectedInstance.seriesId,
-    )
-      ? selectedInstance.seriesId
-      : selectedEventId;
+  const homeSeries =
+    selectedInstance?.cadence && !selectedInstance.seriesException
+      ? location?.datedSeries?.find(
+          (series) => series.id === selectedInstance.seriesId,
+        )
+      : undefined;
+  const linkEventId = homeSeries?.id ?? selectedEventId;
   useUpdateEventSearchParams(location?.id ?? null, linkEventId);
 
   const onCopyLink = useCallback(async () => {
@@ -493,74 +492,84 @@ export const WorkoutDetailsContent = ({
       url: `${window.location.origin}/?locationId=${location.id}&eventId=${linkEventId}`,
     };
     const startTime = selectedInstance?.startTime ?? event.startTime;
-    // A selected date is that one date at its own time and place. Otherwise
-    // every schedule the banner shows repeats on its own cadence, minus the
-    // known closures and with every other known change on its own date.
-    const workouts: IcsWorkout[] = selectedInstance
-      ? startTime
-        ? [
-            {
-              id: -selectedInstance.id,
-              name: selectedInstance.name,
-              days: [],
-              startTime,
-              endTime: selectedInstance.endTime,
-              startDate: selectedInstance.startDate,
-              endDate: null,
-              oneOff: true,
-              ...shared,
-              location: selectedInstance.fullAddress ?? location.fullAddress,
-            },
-          ]
-        : []
-      : bannerGroups.flatMap((group) => {
-          const first = group.events[0];
-          if (!first || !group.startTime) return [];
-          const ids = new Set(group.events.map((e) => e.id));
-          const changes = (upcomingInstancesData ?? []).filter(
-            (i) => i.seriesId != null && ids.has(i.seriesId),
-          );
-          return [
-            {
-              id: first.id,
-              name: first.name,
-              days: group.days,
-              startTime: group.startTime,
-              endTime: group.endTime,
-              startDate: first.startDate,
-              endDate: first.endDate,
-              oneOff: first.id < 0,
-              recurrencePattern: first.recurrencePattern,
-              recurrenceInterval: first.recurrenceInterval,
-              indexWithinInterval: first.indexWithinInterval,
-              dayStarts: group.events.flatMap((item) =>
-                item.dayOfWeek && item.startDate
-                  ? [
-                      {
-                        day: item.dayOfWeek,
-                        startDate: item.startDate,
-                        endDate: item.endDate,
-                      },
-                    ]
-                  : [],
-              ),
-              // Every change the map knows of: the next 30 days, the span
-              // the upcoming-instance list covers.
-              exceptions: changes.map((i) => ({
-                date: i.startDate,
-                closed: i.seriesException === "closed",
-                startTime: i.startTime,
-                endTime: i.endTime,
-                location:
-                  i.locationId != null && i.locationId !== location.id
-                    ? (i.fullAddress ?? "Another location")
-                    : null,
-                note: calloutNote(i),
-              })),
-              ...shared,
-            },
-          ];
-        });
+    // A moved or exceptional date only describes that meeting. At home,
+    // use the series rule rather than the weekday of the displayed date.
+    const schedules = homeSeries
+      ? [
+          {
+            days: homeSeries.dayOfWeek ? [homeSeries.dayOfWeek] : [],
+            events: [homeSeries],
+            startTime: homeSeries.startTime,
+            endTime: homeSeries.endTime,
+          },
+        ]
+      : bannerGroups;
+    const workouts: IcsWorkout[] =
+      selectedInstance && !homeSeries
+        ? startTime
+          ? [
+              {
+                id: -selectedInstance.id,
+                name: selectedInstance.name,
+                days: [],
+                startTime,
+                endTime: selectedInstance.endTime,
+                startDate: selectedInstance.startDate,
+                endDate: null,
+                oneOff: true,
+                ...shared,
+                location: selectedInstance.fullAddress ?? location.fullAddress,
+              },
+            ]
+          : []
+        : schedules.flatMap((group) => {
+            const first = group.events[0];
+            if (!first || !group.startTime) return [];
+            const ids = new Set(group.events.map((e) => e.id));
+            const changes = (upcomingInstancesData ?? []).filter(
+              (i) => !i.cadence && i.seriesId != null && ids.has(i.seriesId),
+            );
+            return [
+              {
+                id: first.id,
+                name: first.name,
+                days: group.days,
+                startTime: group.startTime,
+                endTime: group.endTime,
+                startDate: first.startDate,
+                endDate: first.endDate,
+                oneOff: first.id < 0,
+                recurrencePattern: first.recurrencePattern,
+                recurrenceInterval: first.recurrenceInterval,
+                indexWithinInterval: first.indexWithinInterval,
+                dayStarts: group.events.flatMap((item) =>
+                  item.dayOfWeek && item.startDate
+                    ? [
+                        {
+                          day: item.dayOfWeek,
+                          startDate: item.startDate,
+                          endDate: item.endDate,
+                        },
+                      ]
+                    : [],
+                ),
+                // Every change the map knows of: the next 30 days, the span
+                // the upcoming-instance list covers.
+                exceptions: changes.map((i) => ({
+                  date: i.startDate,
+                  closed: i.seriesException === "closed",
+                  startTime: i.startTime,
+                  endTime: i.endTime,
+                  location:
+                    i.locationId != null && i.locationId !== location.id
+                      ? (i.fullAddress ?? "Another location")
+                      : null,
+                  note: calloutNote(i),
+                })),
+                ...shared,
+              },
+            ];
+          });
     if (!workouts.length) return;
     const ics = buildWorkoutIcs(workouts, dayjs().format("YYYY-MM-DD"));
     const href = URL.createObjectURL(
@@ -579,6 +588,7 @@ export const WorkoutDetailsContent = ({
     event,
     location,
     linkEventId,
+    homeSeries,
     bannerGroups,
     selectedInstance,
     upcomingInstancesData,
@@ -596,6 +606,7 @@ export const WorkoutDetailsContent = ({
   }
   // Dont provide a fallback. This is indicative of worse problems
   if (!event && !isResolvingEvent) {
+    if (isUpcomingInstancesError) return <ScheduleChangesNotice />;
     return <DeletedWorkoutWarning text="Event is unavailable." />;
   }
 
@@ -757,19 +768,21 @@ export const WorkoutDetailsContent = ({
           upcomingInstancesData != null &&
           !isUpcomingInstancesError &&
           selectedInstance?.seriesException !== "closed" &&
-          (selectedInstance != null ||
-            canScheduleCalendar(
-              bannerEvents.map((item) => ({
-                ...item,
-                exceptions: upcomingInstancesData
-                  .filter((instance) => instance.seriesId === item.id)
-                  .map((instance) => ({
-                    date: instance.startDate,
-                    closed: instance.seriesException === "closed",
-                  })),
-              })),
-              dayjs().format("YYYY-MM-DD"),
-            )) ? (
+          (homeSeries
+            ? canScheduleCalendar([homeSeries], dayjs().format("YYYY-MM-DD"))
+            : selectedInstance != null ||
+              canScheduleCalendar(
+                bannerEvents.map((item) => ({
+                  ...item,
+                  exceptions: upcomingInstancesData
+                    .filter((instance) => instance.seriesId === item.id)
+                    .map((instance) => ({
+                      date: instance.startDate,
+                      closed: instance.seriesException === "closed",
+                    })),
+                })),
+                dayjs().format("YYYY-MM-DD"),
+              )) ? (
             <IconButton label="Add to calendar" onClick={onAddToCalendar}>
               <CalendarPlus aria-hidden className="size-4" />
             </IconButton>

@@ -469,7 +469,7 @@ describe("findNextExceptionNotice", () => {
 
   const series = { id: BASE_EVENT_ID, startTime: "0515" };
 
-  it("names the cadence on the hover card unless the date has an exception", () => {
+  it("names the cadence on the hover card including a closure", () => {
     const date = exceptionInstance({
       seriesException: null,
       cadence: "Every 2 weeks",
@@ -479,7 +479,7 @@ describe("findNextExceptionNotice", () => {
     expect(
       findNextExceptionNotice(event, [{ ...date, seriesException: "closed" }])
         ?.label,
-    ).toBe("Closed");
+    ).toBe("Closed · Every 2 weeks");
   });
 
   it("returns nothing when the event has no upcoming exception", () => {

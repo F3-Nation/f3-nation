@@ -401,3 +401,14 @@ it("pre-fills the edit form from the local dated series rather than the instance
     }),
   );
 });
+
+it("does not offer default values for a missing edit target", async () => {
+  h.openModal.mockClear();
+  h.getQueryData.mockReturnValue({ location: { ...LOCATION, events: [] } });
+  await run("edit_event");
+  expect(h.openModal).not.toHaveBeenCalledWith(
+    ModalType.EDIT_EVENT,
+    expect.anything(),
+  );
+  expect(h.toastError).toHaveBeenCalled();
+});
