@@ -133,6 +133,9 @@ class F3ApiClientTest(unittest.TestCase):
             self.assertEqual(client.get_suggestion_json("/v1/me/regions"), {"orgs": []})
             client.get("/v1/me/regions")
             self.assertEqual([call.kwargs["timeout"] for call in get.call_args_list], [0.5, 0.5, 8.0])
+            for request in get.call_args_list[:2]:
+                self.assertIs(request.kwargs["stream"], True)
+                self.assertIs(request.kwargs["allow_redirects"], False)
 
     def test_suggestion_failures_do_not_include_the_response_body(self):
         with (

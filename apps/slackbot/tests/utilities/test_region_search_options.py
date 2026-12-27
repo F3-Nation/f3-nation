@@ -134,15 +134,19 @@ def test_home_region_search_drops_excess_requests_and_recovers():
 
     with patch.object(options, "get_f3_api_client") as client, ThreadPoolExecutor(max_workers=4) as callers:
         client.return_value.get_suggestion_json.side_effect = stalled
-        pending = [callers.submit(search) for _ in range(4)]
-        try:
-            started.wait()
-            assert search() == []
-            logger.warning.assert_called_with("Home region lookup at capacity")
-        finally:
-            release.set()
-        for request in pending:
-            assert request.result() == []
+        with ThreadPoolExecutor(max_workers=4) as workers, patch.object(options, "_region_lookups", workers):
+            pending = [callers.submit(search) for _ in range(4)]
+            try:
+                started.wait()
+                for request in pending:
+                    assert request.result(timeout=3) == []
+                assert logger.warning.call_count == 4
+                with patch.object(workers, "submit", wraps=workers.submit) as submit:
+                    assert search() == []
+                    submit.assert_not_called()
+                logger.warning.assert_called_with("Home region lookup at capacity")
+            finally:
+                release.set()
         assert logger.warning.call_count == 5
         client.return_value.get_suggestion_json.side_effect = None
         client.return_value.get_suggestion_json.return_value = {
