@@ -470,6 +470,33 @@ class F3versaryDeliveryPage(Base):
     )
 
 
+class UserReminderState(Base):
+    """What the Slack bot remembers about its own reminders to and about one user. Not profile data.
+
+    Attributes:
+        user_id (int): The user this state belongs to.
+        home_region_nudge_opt_out (bool): Whether the user asked not to be nudged about their home region again.
+        fng_reminders_sent (Dict[str, int]): For a user added with /fng, how many follow-up reminders about them each
+            contact has received, keyed by the contact's user id.
+        created_at (datetime): The timestamp when the record was created.
+        updated_at (datetime): The timestamp when the record was last updated.
+    """
+
+    __tablename__ = "user_reminder_state"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    home_region_nudge_opt_out: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    fng_reminders_sent: Mapped[Dict[str, int]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+    __table_args__ = ({"schema": "slackbot"},)
+
+
 class Role(Base):
     """
     Model representing a role. A role is a set of permissions that can be assigned to users.

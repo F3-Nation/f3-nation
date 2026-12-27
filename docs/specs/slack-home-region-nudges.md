@@ -26,6 +26,11 @@ status. A rejected credential stops the job before the public destination lookup
 or any message delivery. A region having a display name does not make it an
 eligible destination.
 
+A member who taps "No, don't ask again" is never nudged again. The bot keeps
+that choice in `slackbot.user_reminder_state`, a table only the bot uses, not in
+the member's profile. "No, keep current" records nothing, so the member can be
+nudged again the next month.
+
 ## Acceptance checks
 
 - Region activity and AO activity under an eligible region can produce a nudge
@@ -34,3 +39,5 @@ eligible destination.
   destination, even if the organization's parent happens to be a region.
 - A destination omitted by the API cannot be offered.
 - The API request includes the active-ancestor filter and follows pagination.
+- A member who opted out receives no nudge while another qualifying member still
+  does. Opting out changes nothing in the member's profile.

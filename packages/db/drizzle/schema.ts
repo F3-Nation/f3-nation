@@ -306,6 +306,34 @@ export const f3versaryDeliveryPages = slackbotSchema.table(
   ],
 );
 
+export const userReminderState = slackbotSchema.table(
+  "user_reminder_state",
+  {
+    userId: integer("user_id").primaryKey().notNull(),
+    homeRegionNudgeOptOut: boolean("home_region_nudge_opt_out")
+      .default(false)
+      .notNull(),
+    // {contact's user id: follow-up reminders he has received about this user}
+    fngRemindersSent: jsonb("fng_reminders_sent")
+      .$type<Record<string, number>>()
+      .default({})
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.userId],
+      foreignColumns: [users.id],
+      name: "user_reminder_state_user_id_fkey",
+    }).onDelete("cascade"),
+  ],
+);
+
 export const expansions = pgTable("expansions", {
   id: serial().primaryKey().notNull(),
   area: varchar().notNull(),

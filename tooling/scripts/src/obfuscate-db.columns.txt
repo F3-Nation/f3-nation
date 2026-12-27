@@ -815,3 +815,8 @@ slackbot.f3versary_delivery_runs.slack_space_id:integer
 slackbot.f3versary_delivery_runs.status:character varying
 slackbot.f3versary_delivery_runs.target_date:date
 slackbot.f3versary_delivery_runs.updated_at:timestamp with time zone
+slackbot.user_reminder_state.created_at:timestamp with time zone
+slackbot.user_reminder_state.fng_reminders_sent:jsonb
+slackbot.user_reminder_state.home_region_nudge_opt_out:boolean
+slackbot.user_reminder_state.updated_at:timestamp with time zone
+slackbot.user_reminder_state.user_id:integer

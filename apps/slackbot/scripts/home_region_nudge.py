@@ -8,11 +8,21 @@ from logging import Logger
 from typing import Optional
 
 import pytz
-from f3_data_models.models import Attendance, EventInstance, Org, Org_x_SlackSpace, SlackSpace, SlackUser, User
-from f3_data_models.utils import DbManager, get_session
+from f3_data_models.models import (
+    Attendance,
+    EventInstance,
+    Org,
+    Org_x_SlackSpace,
+    SlackSpace,
+    SlackUser,
+    User,
+    UserReminderState,
+)
+from f3_data_models.utils import DbManager, get_session, session_scope
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from sqlalchemy import case, func
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -33,8 +43,6 @@ PCT_THRESHOLD_30 = float(os.getenv("HOME_REGION_NUDGE_PCT_30", "0.70"))
 PCT_THRESHOLD_90 = float(os.getenv("HOME_REGION_NUDGE_PCT_90", "0.50"))
 MIN_POSTS_30 = int(os.getenv("HOME_REGION_NUDGE_MIN_30", "4"))
 MIN_POSTS_90 = int(os.getenv("HOME_REGION_NUDGE_MIN_90", "8"))
-
-USER_META_NUDGE_OPT_OUT = "home_region_nudge_opt_out"
 
 MSG_TEMPLATE = (
     "Hey {f3_name}! Your home region is set to *{home_region_name}*, but it looks like you've been "
@@ -145,6 +153,13 @@ def send_home_region_nudges(force: bool = False):
     for ss, oxss in slack_space_records:
         org_to_team_id[oxss.org_id] = ss.team_id
 
+    opted_out_user_ids = {
+        state.user_id
+        for state in DbManager.find_records(
+            UserReminderState, filters=[UserReminderState.home_region_nudge_opt_out.is_(True)]
+        )
+    }
+
     api_client = get_f3_api_client()
     # The protected lookup fails closed and preserves names for inactive current homes.
     all_regions = api_client.get("/v1/me/regions")["orgs"]
@@ -164,6 +179,9 @@ def send_home_region_nudges(force: bool = False):
     failed_team_ids: set[str] = set()
 
     for user_id, activity_rows in user_rows.items():
+        if user_id in opted_out_user_ids:
+            continue
+
         home_region_id = activity_rows[0].home_region_id
         total_90 = sum(r.posts_90 for r in activity_rows)
         total_30 = sum(r.posts_30 for r in activity_rows)
@@ -191,8 +209,6 @@ def send_home_region_nudges(force: bool = False):
 
         user_record = DbManager.get(User, user_id)
         if not user_record:
-            continue
-        if safe_get(user_record.meta, USER_META_NUDGE_OPT_OUT):
             continue
 
         team_id = org_to_team_id.get(home_region_id)
@@ -334,16 +350,27 @@ def handle_home_region_dismiss(body: dict, client: WebClient, logger: Logger, co
         log_error_event(logger, "slack.home_region_nudge.dismiss_update_failed", e, team_id=_team_id_from_body(body))
 
 
+def save_nudge_opt_out(user_id: int) -> None:
+    """Sets only the opt-out, so the FNG reminder counts kept in the same row are left as stored."""
+    with session_scope() as session:
+        session.execute(
+            pg_insert(UserReminderState)
+            .values(user_id=user_id, home_region_nudge_opt_out=True)
+            .on_conflict_do_update(
+                index_elements=[UserReminderState.user_id],
+                set_={"home_region_nudge_opt_out": True, "updated_at": func.now()},
+            )
+        )
+
+
 def handle_home_region_opt_out(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
-    """Handle the 'No, don't ask again' button — set opt-out flag and update the DM."""
+    """Handle the 'No, don't ask again' button — save the opt-out and update the DM."""
     user_record, _ = _get_user_from_body(body)
     if not user_record:
         logger.error("Could not find user for home region opt-out action")
         return
 
-    meta = user_record.meta or {}
-    meta[USER_META_NUDGE_OPT_OUT] = True
-    DbManager.update_record(User, user_record.id, {User.meta: meta})
+    save_nudge_opt_out(user_record.id)
 
     try:
         client.chat_update(

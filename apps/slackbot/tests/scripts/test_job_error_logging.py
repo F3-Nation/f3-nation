@@ -808,25 +808,25 @@ def test_failed_automated_preblast_logs_privately_and_sends_the_next(monkeypatch
 
 
 @pytest.mark.parametrize(
-    "handler,event,expected_save,expected_update",
+    "handler,event,expected_save,expected_opt_out",
     [
         (
             home_region_nudge.handle_home_region_switch,
             "slack.home_region_nudge.switch_update_failed",
             {"homeRegionId": 300},
-            None,
+            False,
         ),
-        (home_region_nudge.handle_home_region_dismiss, "slack.home_region_nudge.dismiss_update_failed", None, None),
+        (home_region_nudge.handle_home_region_dismiss, "slack.home_region_nudge.dismiss_update_failed", None, False),
         (
             home_region_nudge.handle_home_region_opt_out,
             "slack.home_region_nudge.opt_out_update_failed",
             None,
-            {home_region_nudge.User.meta: {home_region_nudge.USER_META_NUDGE_OPT_OUT: True}},
+            True,
         ),
     ],
 )
 def test_failed_home_region_message_update_logs_privately_and_keeps_the_choice(
-    monkeypatch, caplog, capsys, handler, event, expected_save, expected_update
+    monkeypatch, caplog, capsys, handler, event, expected_save, expected_opt_out
 ):
     db = home_region_nudge.DbManager
     monkeypatch.setattr(
@@ -835,10 +835,10 @@ def test_failed_home_region_message_update_logs_privately_and_keeps_the_choice(
     monkeypatch.setattr(
         db,
         "get",
-        lambda cls, record_id: SimpleNamespace(id=record_id, meta=None, name="Synthetic Member Name"),
+        lambda cls, record_id: SimpleNamespace(id=record_id, name="Synthetic Member Name"),
     )
-    update = MagicMock()
-    monkeypatch.setattr(db, "update_record", update)
+    opt_out = MagicMock()
+    monkeypatch.setattr(home_region_nudge, "save_nudge_opt_out", opt_out)
     save = MagicMock(return_value={"user": {"id": 41, "homeRegionId": 300}})
     monkeypatch.setattr(home_region_nudge, "save_profile", save)
     client = MagicMock()
@@ -863,10 +863,10 @@ def test_failed_home_region_message_update_logs_privately_and_keeps_the_choice(
     else:
         save.assert_called_once_with(41, expected_save)
         assert record.json_fields["user_id"] == 41
-    if expected_update is None:
-        update.assert_not_called()
+    if not expected_opt_out:
+        opt_out.assert_not_called()
     else:
-        update.assert_called_once_with(home_region_nudge.User, 41, expected_update)
+        opt_out.assert_called_once_with(41)
         assert record.json_fields["user_id"] == 41
 
 
@@ -903,7 +903,7 @@ def test_failed_home_region_nudge_dm_logs_ids_privately_and_nudges_the_next_memb
         lambda: MagicMock(get=MagicMock(return_value={"orgs": [{"id": 200, "name": "Region"}]})),
     )
     monkeypatch.setattr(home_region_nudge, "fetch_all_pages", lambda *args, **kwargs: [{"id": 200, "name": "Region"}])
-    monkeypatch.setattr(db, "get", lambda cls, record_id: SimpleNamespace(meta={}, f3_name="Synthetic Member Name"))
+    monkeypatch.setattr(db, "get", lambda cls, record_id: SimpleNamespace(f3_name="Synthetic Member Name"))
     monkeypatch.setattr(
         db,
         "find_first_record",
