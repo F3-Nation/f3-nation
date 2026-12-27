@@ -26,6 +26,7 @@ from features.backblast import (
     build_missing_backblasts_form,
     handle_backblast_post,
     handle_missing_backblasts_overflow,
+    save_backblast,
 )
 from infrastructure.api_client.exceptions import F3ApiError
 from utilities.helper_functions import UnlinkedSlackIdentityError
@@ -1175,6 +1176,34 @@ def test_custom_fields_cannot_edit_photos_or_cross_posts(submission_body, postin
     assert fields["formMetaKeys"] == []
 
 
+@pytest.mark.parametrize("edit", [False, True])
+def test_scheduled_save_omits_copied_schedule_ids(submission_body, posting_context, region_record, edit):
+    posting_context.save.side_effect = save_backblast
+    with patch("features.backblast.get_f3_api_client") as api:
+        api.return_value.post.return_value = {"eventInstanceId": 42, "meta": {}}
+        _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit)
+
+    sent = api.return_value.post.call_args.kwargs["json"]
+    assert sent["eventInstanceId"] == 42
+    assert sent["expectedOrgId"] == 20
+    assert not {"orgId", "eventTypeId", "locationId"} & sent.keys()
+
+
+@pytest.mark.parametrize("edit, send", [(False, "Send now"), (True, "Send now"), (False, "Save and send later")])
+def test_moved_workout_refusal_removes_only_a_new_post(submission_body, posting_context, region_record, edit, send):
+    posting_context.save.side_effect = save_backblast
+    with patch("features.backblast.get_f3_api_client") as api:
+        api.return_value.post.side_effect = F3ApiError(409, json.dumps({"message": "Workout moved. Reload it."}))
+        _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit, send=send)
+
+    assert api.return_value.post.call_args.kwargs["json"]["expectedOrgId"] == 20
+    assert "Workout moved. Reload it" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
+    if edit or send == "Save and send later":
+        posting_context.client.chat_delete.assert_not_called()
+    else:
+        posting_context.client.chat_delete.assert_called_once_with(channel="C_TEST", ts="999.000")
+
+
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
@@ -1195,7 +1224,7 @@ def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission
         extra={
             "json_fields": {
                 "event_instance_id": 42,
-                "org_id": 20,
+                "org_id": None,
                 "status": 400,
                 "cause": None,
                 "reason": "Every attendee must be an active user",
@@ -1210,6 +1239,20 @@ def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission
         "Your backblast could not be saved: Every attendee must be an active user. "
         "It has been removed from Slack. Please try again."
     )
+
+
+def test_refused_unscheduled_save_logs_the_selected_org(region_record, submission_body, posting_context):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+    logger = MagicMock()
+
+    handle_backblast_post(submission_body, posting_context.client, logger, {}, region_record)
+
+    fields = logger.warning.call_args.kwargs["extra"]["json_fields"]
+    assert fields["event_instance_id"] is None
+    assert fields["org_id"] == 20
 
 
 def test_an_inactive_attendee_is_named_and_nothing_is_posted(submission_body, posting_context, region_record):
@@ -1453,7 +1496,7 @@ def test_regular_save_sends_only_the_selected_keys_even_when_empty(monkeypatch):
     monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
     for keys in ([], ["Notes", "Route"]):
         backblast.save_backblast(
-            {"eventInstanceId": 42, "formMetaKeys": keys, "meta": {"Notes": "Hills", "unrelated": "old"}}
+            {"eventInstanceId": 42, "orgId": 20, "formMetaKeys": keys, "meta": {"Notes": "Hills", "unrelated": "old"}}
         )
         sent = api.post.call_args.kwargs["json"]
         assert sent["formMetaKeys"] == keys
@@ -1467,6 +1510,7 @@ def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch
         "eventInstanceId": 42,
         "startDate": "2026-10-05",
         "locationId": 7,
+        "orgId": 20,
         "meta": {
             "Region notes": "stale",
             "downrange_posts": [],
@@ -1480,6 +1524,8 @@ def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch
 
     sent = api.post.call_args.kwargs["json"]
     assert "locationId" not in sent
+    assert "orgId" not in sent
+    assert sent["expectedOrgId"] == 20
     assert set(sent["formMetaKeys"]) == {
         "exclude_from_pax_vault",
         "backblast_fngs",
@@ -1494,7 +1540,7 @@ def test_other_region_save_without_photos_does_not_list_them(monkeypatch):
     api = MagicMock()
     monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
 
-    backblast.save_backblast({"eventInstanceId": 42, "meta": {"backblast_fngs": "New PAX"}})
+    backblast.save_backblast({"eventInstanceId": 42, "orgId": 20, "meta": {"backblast_fngs": "New PAX"}})
 
     # Listing a photo key without a value would tell the API to clear the stored photos.
     assert not {"files", "file_ids"} & set(api.post.call_args.kwargs["json"]["formMetaKeys"])
@@ -1505,8 +1551,10 @@ def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):
     api.post.return_value = {"eventInstanceId": 42, "meta": {}}
     monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
 
-    assert backblast.save_backblast({"orgId": 20}) == {"eventInstanceId": 42, "meta": {}}
-    api.post.assert_called_once_with("/v1/event-instance/backblast", json={"orgId": 20}, timeout_seconds=20.0)
+    assert backblast.save_backblast({"orgId": 20, "eventTypeId": 12}) == {"eventInstanceId": 42, "meta": {}}
+    api.post.assert_called_once_with(
+        "/v1/event-instance/backblast", json={"orgId": 20, "eventTypeId": 12}, timeout_seconds=20.0
+    )
 
 
 def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(region_record):
