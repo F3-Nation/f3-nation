@@ -2,10 +2,10 @@ import logging
 import os
 import sys
 
-from sqlalchemy import and_, select
+from sqlalchemy import select
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
-from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace, SlackSpace, SlackUser, User
+from f3_data_models.models import Org_x_SlackSpace, SlackSpace, SlackUser, User
 from f3_data_models.utils import DbManager, get_session
 from slack_sdk.errors import SlackApiError
 
@@ -16,6 +16,8 @@ from utilities.slack_tokens.client import slack_client_for_team
 
 # The most users the API accepts in one backfill call.
 HOME_REGION_BATCH_SIZE = 500
+# The most fallback regions the API accepts for one user.
+HOME_REGION_MAX_FALLBACKS = 20
 HOME_REGION_TIMEOUT_SECONDS = 60
 
 
@@ -133,10 +135,10 @@ def update_slack_users(force=False):
 
 def _users_without_home_region() -> list[dict]:
     """
-    Every user with no home region, with the region of their Slack workspace as the fallback.
+    Every user with no home region, with the regions of their Slack workspaces as fallbacks.
 
-    An active region is preferred over any other. Ties go to the Slack account updated
-    last, then the lowest account ID, then the lowest region ID.
+    The API stores the first usable one, so they are in order of preference: the Slack account
+    updated last, then the lowest account ID, then the lowest region ID.
     """
     query = (
         select(User.id, Org_x_SlackSpace.org_id)
@@ -144,31 +146,33 @@ def _users_without_home_region() -> list[dict]:
         .outerjoin(SlackUser, SlackUser.user_id == User.id)
         .outerjoin(SlackSpace, SlackSpace.team_id == SlackUser.slack_team_id)
         .outerjoin(Org_x_SlackSpace, Org_x_SlackSpace.slack_space_id == SlackSpace.id)
-        .outerjoin(Org, Org.id == Org_x_SlackSpace.org_id)
         .where(User.home_region_id.is_(None))
         .order_by(
             User.id,
-            and_(Org.org_type == Org_Type.region, Org.is_active).desc().nulls_last(),
             SlackUser.slack_updated.desc().nulls_last(),
             SlackUser.id,
             Org_x_SlackSpace.org_id,
         )
     )
-    fallbacks: dict[int, int | None] = {}
+    fallbacks: dict[int, list[int]] = {}
     with get_session() as session:
         for user_id, region_id in session.execute(query):
-            if fallbacks.get(user_id) is None:
-                fallbacks[user_id] = region_id
-    return [{"userId": user_id, "fallbackRegionId": region_id} for user_id, region_id in fallbacks.items()]
+            regions = fallbacks.setdefault(user_id, [])
+            if region_id is not None and region_id not in regions:
+                regions.append(region_id)
+    return [
+        {"userId": user_id, "fallbackRegionIds": regions[:HOME_REGION_MAX_FALLBACKS]}
+        for user_id, regions in fallbacks.items()
+    ]
 
 
 def update_home_regions():
     """
     Ask the API to give a home region to every user who has none.
 
-    The API picks the region from the user's attendance, else uses the Slack fallback sent here.
+    The API picks the region from the user's attendance, else from the Slack fallbacks sent here.
     A failed batch is logged and the rest still run; a ``RuntimeError`` afterward reports how many
-    failed. Those users still have no home region, so the next run sends them again.
+    failed. The next run sends every user who still has no home region.
     """
     users = _users_without_home_region()
     if not users:

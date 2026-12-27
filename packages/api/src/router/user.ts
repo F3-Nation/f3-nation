@@ -1,6 +1,7 @@
 import { getTableColumns } from "drizzle-orm";
 import {
   backfillHomeRegions,
+  HOME_REGION_BACKFILL_MAX_FALLBACKS,
   HOME_REGION_BACKFILL_MAX_USERS,
   HOME_REGION_SOURCES,
 } from "../lib/home-region-backfill";
@@ -873,10 +874,12 @@ export const userRouter = {
           .array(
             z.object({
               userId: dbIdSchema.describe("F3 user ID"),
-              fallbackRegionId: dbIdSchema
-                .nullish()
+              fallbackRegionIds: z
+                .array(dbIdSchema)
+                .max(HOME_REGION_BACKFILL_MAX_FALLBACKS)
+                .optional()
                 .describe(
-                  "Region to use when the user's attendance names none, for example the region of their Slack workspace",
+                  "Regions to try, in order, when the user's attendance names none, for example the regions of their Slack workspaces",
                 ),
             }),
           )
@@ -895,7 +898,7 @@ export const userRouter = {
       path: "/home-region/backfill",
       tags: ["user"],
       summary: "Fill in missing home regions",
-      description: `Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets \`fallbackRegionId\` if it is an active region with active ancestors, and otherwise keeps no home region. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than ${HOME_REGION_BACKFILL_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
+      description: `Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets the first of \`fallbackRegionIds\` that is an active region with active ancestors, and keeps no home region if none is. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than ${HOME_REGION_BACKFILL_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
     })
     .output(
       z.object({
@@ -915,7 +918,7 @@ export const userRouter = {
         ineligibleFallbackUserIds: z
           .array(z.number())
           .describe(
-            "Users whose fallback was not stored: it is not an active region with active ancestors, or its place in the org tree changed during the request",
+            "Users left without a home region because no fallback was usable: each is not an active region with active ancestors, or its place in the org tree changed during the request",
           ),
       }),
     )

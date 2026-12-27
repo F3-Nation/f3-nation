@@ -89,7 +89,7 @@ describe("user.backfillHomeRegions", () => {
   };
 
   const backfill = (
-    users: { userId: number; fallbackRegionId?: number | null }[],
+    users: { userId: number; fallbackRegionIds?: number[] }[],
   ) => createTestClient().user.backfillHomeRegions({ users });
 
   beforeEach(async () => {
@@ -192,7 +192,7 @@ describe("user.backfillHomeRegions", () => {
       { userId: first },
       { userId: second },
       { userId: elsewhere },
-      { userId: viaFallback, fallbackRegionId: other.id },
+      { userId: viaFallback, fallbackRegionIds: [other.id] },
     ]);
 
     expect(result.assigned).toHaveLength(4);
@@ -200,6 +200,60 @@ describe("user.backfillHomeRegions", () => {
     expect(await homeRegionOf(second)).toBe(orgs.region.id);
     expect(await homeRegionOf(elsewhere)).toBe(other.id);
     expect(await homeRegionOf(viaFallback)).toBe(other.id);
+  });
+
+  it("stores the first eligible fallback in the caller's order", async () => {
+    const closedArea = await tree.create({
+      orgType: "area",
+      parentId: orgs.sector.id,
+      isActive: false,
+    });
+    const underClosedArea = await tree.create({
+      orgType: "region",
+      parentId: closedArea.id,
+    });
+    const closed = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+      isActive: false,
+    });
+    const later = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    const userId = await createUser();
+
+    const result = await backfill([
+      {
+        userId,
+        fallbackRegionIds: [
+          underClosedArea.id,
+          closed.id,
+          later.id,
+          orgs.region.id,
+        ],
+      },
+    ]);
+
+    expect(await homeRegionOf(userId)).toBe(later.id);
+    expect(result).toEqual({
+      assigned: [{ userId, homeRegionId: later.id, source: "fallback" }],
+      ineligibleFallbackUserIds: [],
+    });
+  });
+
+  it("accepts 20 fallback regions for a user and refuses 21", async () => {
+    const userId = await createUser();
+    const fallbacks = (count: number) =>
+      Array.from({ length: count }, () => orgs.region.id);
+
+    await expect(
+      backfill([{ userId, fallbackRegionIds: fallbacks(21) }]),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await homeRegionOf(userId)).toBeNull();
+
+    await backfill([{ userId, fallbackRegionIds: fallbacks(20) }]);
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
   });
 
   it("saves nothing when one of the batch's writes fails", async () => {
@@ -228,8 +282,8 @@ describe("user.backfillHomeRegions", () => {
     try {
       await expect(
         backfill([
-          { userId: first, fallbackRegionId: orgs.region.id },
-          { userId: second, fallbackRegionId: other.id },
+          { userId: first, fallbackRegionIds: [orgs.region.id] },
+          { userId: second, fallbackRegionIds: [other.id] },
         ]),
       ).rejects.toThrow();
     } finally {
@@ -267,7 +321,7 @@ describe("user.backfillHomeRegions", () => {
     const userId = await createUser();
     await attend(userId, orgs.area.id, "2024-03-01");
 
-    await backfill([{ userId, fallbackRegionId: orgs.region.id }]);
+    await backfill([{ userId, fallbackRegionIds: [orgs.region.id] }]);
 
     expect(await homeRegionOf(userId)).toBe(orgs.region.id);
   });
@@ -281,7 +335,7 @@ describe("user.backfillHomeRegions", () => {
     const userId = await createUser();
     await attend(userId, orgs.ao.id, "2024-03-01");
 
-    const result = await backfill([{ userId, fallbackRegionId: active.id }]);
+    const result = await backfill([{ userId, fallbackRegionIds: [active.id] }]);
 
     expect(result.assigned).toEqual([
       { userId, homeRegionId: orgs.region.id, source: "attendance" },
@@ -294,8 +348,8 @@ describe("user.backfillHomeRegions", () => {
     const without = await createUser();
 
     const result = await backfill([
-      { userId: withFallback, fallbackRegionId: orgs.region.id },
-      { userId: without, fallbackRegionId: null },
+      { userId: withFallback, fallbackRegionIds: [orgs.region.id] },
+      { userId: without, fallbackRegionIds: [] },
     ]);
 
     expect(result).toEqual({
@@ -328,14 +382,17 @@ describe("user.backfillHomeRegions", () => {
       parentId: closedArea.id,
     });
     const refused = [inactive.id, underClosedArea.id, orgs.ao.id, MISSING_ID];
-    const refusedUsers: { userId: number; fallbackRegionId: number }[] = [];
-    for (const fallbackRegionId of refused)
-      refusedUsers.push({ userId: await createUser(), fallbackRegionId });
+    const refusedUsers: { userId: number; fallbackRegionIds: number[] }[] = [];
+    for (const regionId of refused)
+      refusedUsers.push({
+        userId: await createUser(),
+        fallbackRegionIds: [regionId],
+      });
     const accepted = await createUser();
 
     const result = await backfill([
       ...refusedUsers,
-      { userId: accepted, fallbackRegionId: orgs.region.id },
+      { userId: accepted, fallbackRegionIds: [orgs.region.id] },
     ]);
 
     expect(result.ineligibleFallbackUserIds).toEqual(
@@ -355,8 +412,8 @@ describe("user.backfillHomeRegions", () => {
     await attend(userId, orgs.ao.id, "2024-03-01");
 
     const result = await backfill([
-      { userId, fallbackRegionId: orgs.region.id },
-      { userId: MISSING_ID, fallbackRegionId: orgs.region.id },
+      { userId, fallbackRegionIds: [orgs.region.id] },
+      { userId: MISSING_ID, fallbackRegionIds: [orgs.region.id] },
     ]);
 
     expect(result).toEqual({ assigned: [], ineligibleFallbackUserIds: [] });
@@ -399,7 +456,7 @@ describe("user.backfillHomeRegions", () => {
   it("accepts 500 users and rejects 501 without changing anyone", async () => {
     const userId = await createUser();
     const listOf = (size: number) => [
-      { userId, fallbackRegionId: orgs.region.id },
+      { userId, fallbackRegionIds: [orgs.region.id] },
       ...Array.from({ length: size - 1 }, (_, i) => ({
         userId: MISSING_ID - i,
       })),
@@ -419,8 +476,8 @@ describe("user.backfillHomeRegions", () => {
 
     await expect(
       backfill([
-        { userId, fallbackRegionId: orgs.region.id },
-        { userId, fallbackRegionId: null },
+        { userId, fallbackRegionIds: [orgs.region.id] },
+        { userId, fallbackRegionIds: [] },
       ]),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(await homeRegionOf(userId)).toBeNull();
@@ -452,14 +509,14 @@ describe("user.backfillHomeRegions", () => {
     });
     const userId = await createUser();
 
-    await backfill([{ userId, fallbackRegionId: orgs.region.id }]);
+    await backfill([{ userId, fallbackRegionIds: [orgs.region.id] }]);
 
     expect(await homeRegionOf(userId)).toBe(orgs.region.id);
   });
 
   it("refuses a region editor, even for their own region, and a signed-out caller", async () => {
     const userId = await createUser();
-    const users = [{ userId, fallbackRegionId: orgs.region.id }];
+    const users = [{ userId, fallbackRegionIds: [orgs.region.id] }];
 
     await mockAuthWithSession(
       createEditorSession({ orgId: orgs.region.id, orgName: "Region" }),

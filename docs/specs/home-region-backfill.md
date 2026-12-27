@@ -4,7 +4,7 @@
 
 A scheduled Slackbot job gives a home region to every F3 user who has none. The
 API chooses the region from the user's attendance. When attendance names no
-region, it uses the region of the user's Slack workspace, which the bot sends.
+region, it uses a region of the user's Slack workspaces, which the bot sends.
 Members are not notified.
 
 ## 2. Context & links
@@ -31,30 +31,31 @@ Members are not notified.
 - **AC-1** — GIVEN a user with no home region WHEN they are backfilled THEN the
   region comes from their earliest event by start date, then start time, then
   event ID. It is the event's own org when that is a region, else the nearest
-  region above it at any depth.
+  region above it, up to the `ORG_TREE_MAX_DEPTH` parent edges every org walk
+  follows.
 - **AC-2** — Planned and actual attendance both count, and so do inactive events.
 - **AC-3** — An event held above the region level names no region. The next
   earliest event that has one is used.
 - **AC-4** — A region chosen from attendance is stored even when it, or an org
   above it, is inactive.
-- **AC-5** — GIVEN no region from attendance WHEN the caller sends a fallback
-  THEN it is stored only if it is an active region whose ancestors are all
-  active. Otherwise that user keeps no home region and is reported; the other
-  users in the request are unaffected.
+- **AC-5** — GIVEN no region from attendance WHEN the caller sends fallbacks
+  (up to 20 per user, in order of preference) THEN the first that is an active
+  region whose ancestors are all active is stored. If none is, that user keeps no
+  home region and is reported; the other users in the request are unaffected.
 - **AC-6** — A user who already has a home region is never changed, including
   one who saves a region while the request is running. An unknown user ID is
   ignored.
 - **AC-7** — A request lists each user once and at most 500 users. A longer list
   returns `PAYLOAD_TOO_LARGE` and changes nothing.
 - **AC-8** — All of a request's changes commit together or not at all.
-- **AC-9** — The bot sends every user with no home region. The fallback is a
-  region served by the workspace of one of the user's Slack accounts. An active
-  region is preferred over any other. Among equals, it comes from the account
-  with the greatest `slack_updated` (NULL last, then lowest account ID), then
-  the lowest region ID.
+- **AC-9** — The bot sends every user with no home region. The fallbacks
+  are the regions served by the workspaces of the user's Slack accounts, ordered
+  by the account with the greatest `slack_updated` (NULL last, then lowest
+  account ID), then by lowest region ID, and cut to the 20 the API accepts.
 - **AC-10** — GIVEN a batch that fails WHEN the job runs THEN the other batches
-  still run and the job raises an error at the end. Users in the failed batch
-  are sent again on the next run.
+  still run and the job raises an error at the end. The next run sends
+  every user who still has no home region. A batch that timed out may already
+  have been saved.
 
 ## 5. Roles & authorization (RBAC)
 

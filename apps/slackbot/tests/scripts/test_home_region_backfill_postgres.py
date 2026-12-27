@@ -36,7 +36,7 @@ class FakeApi:
 
     @property
     def sent(self):
-        return {user["userId"]: user["fallbackRegionId"] for batch in self.batches for user in batch}
+        return {user["userId"]: user["fallbackRegionIds"] for batch in self.batches for user in batch}
 
 
 @pytest.fixture
@@ -77,19 +77,11 @@ def _slack_user(record_id, user_id, team_id, slack_updated):
     )
 
 
-def _seed(engine, *, users, slack_users=(), inactive_regions=()):
+def _seed(engine, *, users, slack_users=()):
     """Regions 1-4; workspace T1 serves regions 2 and 1, T2 serves region 3, and T3 serves none."""
     with Session(engine) as session:
         session.add_all(
-            [
-                Org(
-                    id=i,
-                    name=f"Synthetic region {i}",
-                    org_type=Org_Type.region,
-                    is_active=i not in inactive_regions,
-                )
-                for i in range(1, 5)
-            ]
+            [Org(id=i, name=f"Synthetic region {i}", org_type=Org_Type.region, is_active=True) for i in range(1, 5)]
         )
         session.add_all([SlackSpace(id=i, team_id=f"T{i}", workspace_name=f"Workspace {i}") for i in (1, 2, 3)])
         session.flush()
@@ -110,51 +102,48 @@ def test_sends_only_users_without_a_home_region_and_writes_nothing_itself(isolat
 
     update_slack_users.update_home_regions()
 
-    assert api.sent == {1: 3}
+    assert api.sent == {1: [3]}
     with Session(isolated_postgres) as session:
         assert session.get(User, 1).home_region_id is None
 
 
-def test_fallback_is_the_latest_slack_account_then_the_lowest_region(isolated_postgres, api):
+def test_fallbacks_follow_the_latest_slack_account_then_the_lowest_region(isolated_postgres, api):
     _seed(
         isolated_postgres,
-        users={1: None, 2: None, 3: None, 4: None, 5: None},
+        users={1: None, 2: None, 3: None, 4: None, 5: None, 6: None},
         slack_users=[
             _slack_user(1, 1, "T1", 5),
             _slack_user(2, 1, "T2", 9),
             _slack_user(3, 2, "T2", None),
             _slack_user(4, 2, "T1", 1),
-            # The newest account's workspace serves no region, so the next one is used.
+            # The newest account's workspace serves no region, so it adds nothing.
             _slack_user(5, 3, "T3", 9),
             _slack_user(6, 3, "T2", 1),
             # Updated at the same moment: the lowest record ID wins, whatever order they were stored in.
             _slack_user(8, 5, "T1", 7),
             _slack_user(7, 5, "T2", 7),
+            # Two accounts in one workspace send its regions once.
+            _slack_user(9, 6, "T2", 9),
+            _slack_user(10, 6, "T2", 1),
         ],
     )
 
     update_slack_users.update_home_regions()
 
-    assert api.sent == {1: 3, 2: 1, 3: 3, 4: None, 5: 3}
+    assert api.sent == {1: [3, 1, 2], 2: [1, 2, 3], 3: [3], 4: [], 5: [3, 1, 2], 6: [3]}
 
 
-def test_an_active_region_is_preferred_and_an_inactive_one_is_sent_only_alone(isolated_postgres, api):
+def test_sends_no_more_fallbacks_than_the_api_accepts(isolated_postgres, api, monkeypatch):
+    monkeypatch.setattr(update_slack_users, "HOME_REGION_MAX_FALLBACKS", 2)
     _seed(
         isolated_postgres,
-        users={1: None, 2: None, 3: None},
-        slack_users=[
-            _slack_user(1, 1, "T1", 5),
-            # The newest account is in the inactive region's workspace.
-            _slack_user(2, 2, "T2", 9),
-            _slack_user(3, 2, "T1", 1),
-            _slack_user(4, 3, "T2", 9),
-        ],
-        inactive_regions={1, 3},
+        users={1: None},
+        slack_users=[_slack_user(1, 1, "T1", 5), _slack_user(2, 1, "T2", 1)],
     )
 
     update_slack_users.update_home_regions()
 
-    assert api.sent == {1: 2, 2: 2, 3: 3}
+    assert api.sent == {1: [1, 2]}
 
 
 def test_makes_no_call_when_everyone_has_a_home_region(isolated_postgres, api):

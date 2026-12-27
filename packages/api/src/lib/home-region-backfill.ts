@@ -5,12 +5,13 @@ import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
 import { lockEligibleHomeRegions } from "./lock-home-region";
 
 export const HOME_REGION_BACKFILL_MAX_USERS = 500;
+export const HOME_REGION_BACKFILL_MAX_FALLBACKS = 20;
 
 export const HOME_REGION_SOURCES = ["attendance", "fallback"] as const;
 
 interface BackfillUser {
   userId: number;
-  fallbackRegionId?: number | null;
+  fallbackRegionIds?: number[];
 }
 
 interface Assignment {
@@ -20,7 +21,7 @@ interface Assignment {
 }
 
 /**
- * Each user's region from their earliest attended event: the event's own org
+ * Each user's region from their earliest event, planned or attended: its own org
  * when it is a region, else the nearest region above it. An event held above
  * the region level names no region, so the next earliest event is used.
  */
@@ -60,8 +61,8 @@ const regionsFromAttendance = async (db: AppDb, userIds: number[]) => {
 
 /**
  * Gives a home region to each listed user who has none: from their attendance,
- * else the caller's fallback when it is an eligible home region. Commits all of
- * the assignments or none.
+ * else the first of the caller's fallbacks that is an eligible home region.
+ * Commits all of the assignments or none.
  */
 export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
   db.transaction(async (transaction) => {
@@ -85,16 +86,24 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
     const needsRegion = new Set(missing.map(({ id }) => id));
     const attended = await regionsFromAttendance(tx, [...needsRegion]);
 
-    const fallbacks = users.flatMap(({ userId, fallbackRegionId }) =>
+    const fallbacks = users.flatMap(({ userId, fallbackRegionIds = [] }) =>
       needsRegion.has(userId) &&
       !attended.has(userId) &&
-      fallbackRegionId != null
-        ? [{ userId, homeRegionId: fallbackRegionId }]
+      fallbackRegionIds.length
+        ? [{ userId, fallbackRegionIds }]
         : [],
     );
     const eligible = await lockEligibleHomeRegions(tx, [
-      ...new Set(fallbacks.map(({ homeRegionId }) => homeRegionId)),
+      ...new Set(fallbacks.flatMap((user) => user.fallbackRegionIds)),
     ]);
+
+    const fromFallback: Assignment[] = [];
+    const ineligibleFallbackUserIds: number[] = [];
+    for (const { userId, fallbackRegionIds } of fallbacks) {
+      const homeRegionId = fallbackRegionIds.find((id) => eligible.has(id));
+      if (homeRegionId === undefined) ineligibleFallbackUserIds.push(userId);
+      else fromFallback.push({ userId, homeRegionId, source: "fallback" });
+    }
 
     const planned: Assignment[] = [
       ...[...attended].map(([userId, homeRegionId]) => ({
@@ -102,9 +111,7 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
         homeRegionId,
         source: "attendance" as const,
       })),
-      ...fallbacks
-        .filter(({ homeRegionId }) => eligible.has(homeRegionId))
-        .map((fallback) => ({ ...fallback, source: "fallback" as const })),
+      ...fromFallback,
     ];
 
     const usersByRegion = new Map<number, number[]>();
@@ -132,8 +139,6 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
 
     return {
       assigned: planned.filter(({ userId }) => updated.has(userId)),
-      ineligibleFallbackUserIds: fallbacks
-        .filter(({ homeRegionId }) => !eligible.has(homeRegionId))
-        .map(({ userId }) => userId),
+      ineligibleFallbackUserIds,
     };
   });
