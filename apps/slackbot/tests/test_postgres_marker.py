@@ -2,6 +2,8 @@
 
 import pytest
 
+from tests import postgres_fixture
+
 pytest_plugins = ["pytester"]
 
 MARKED = """
@@ -70,3 +72,9 @@ def test_using_the_database_without_the_marker_is_an_error(run, args):
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines(["*requires_postgres*test_db.py::test_unmarked*"])
+
+
+def test_the_real_suite_registers_the_hook(pytestconfig):
+    hooks = pytestconfig.hook.pytest_collection_modifyitems.get_hookimpls()
+
+    assert any(hook.function is postgres_fixture.pytest_collection_modifyitems for hook in hooks)
