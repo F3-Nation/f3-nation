@@ -1656,6 +1656,243 @@ describe("Event Instance Router", () => {
       expect(result.name).toBe(updatedName);
     });
 
+    it.each([
+      ["omitted", undefined],
+      ["blank", "   "],
+    ])(
+      "should generate the default name on create when the name is %s",
+      async (_label, name) => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create region");
+
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create AO");
+
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("Failed to create event type");
+
+        const client = createTestClient();
+        const result = await client.eventInstance.crupdate({
+          ...(name === undefined ? {} : { name }),
+          orgId: ao.id,
+          startDate: new Date().toISOString().split("T")[0]!,
+          eventTypeIds: [eventType.id],
+        });
+        createdEventInstanceIds.push(result.id);
+
+        expect(result.name).toBe(`${ao.name} - ${eventType.name}`);
+      },
+    );
+
+    it.each([
+      ["empty", ""],
+      ["whitespace-only", "  "],
+    ])(
+      "should replace a custom name with the default when the name is %s on update",
+      async (_label, name) => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create region");
+
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create AO");
+
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("Failed to create event type");
+
+        const instance = await createTestEventInstance(ao.id, {
+          name: "Closed for the holiday",
+        });
+        if (!instance) throw new Error("Failed to create event instance");
+
+        const client = createTestClient();
+        const result = await client.eventInstance.crupdate({
+          id: instance.id,
+          name,
+          orgId: ao.id,
+          startDate: instance.startDate,
+          eventTypeIds: [eventType.id],
+        });
+
+        expect(result.name).toBe(`${ao.name} - ${eventType.name}`);
+        const fetched = await client.eventInstance.byId({ id: instance.id });
+        expect(fetched?.name).toBe(`${ao.name} - ${eventType.name}`);
+      },
+    );
+
+    it("should build the default from the stored event type when a blank-name update omits eventTypeIds", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create AO");
+
+      const eventType = await createTestEventType();
+      if (!eventType) throw new Error("Failed to create event type");
+
+      const instance = await createTestEventInstance(ao.id, {
+        name: "Closed for the holiday",
+      });
+      if (!instance) throw new Error("Failed to create event instance");
+
+      await db.insert(schema.eventInstancesXEventTypes).values({
+        eventInstanceId: instance.id,
+        eventTypeId: eventType.id,
+      });
+
+      const client = createTestClient();
+      const result = await client.eventInstance.crupdate({
+        id: instance.id,
+        name: "",
+        orgId: ao.id,
+        startDate: instance.startDate,
+      });
+
+      expect(result.name).toBe(`${ao.name} - ${eventType.name}`);
+      const fetched = await client.eventInstance.byId({ id: instance.id });
+      expect(fetched?.name).toBe(`${ao.name} - ${eventType.name}`);
+    });
+
+    it("should leave a retired event type out of a reset name", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create AO");
+
+      const retired = await createTestEventType();
+      const active = await createTestEventType();
+      if (!retired || !active) throw new Error("Failed to create event types");
+      await db
+        .update(schema.eventTypes)
+        .set({ isActive: false })
+        .where(eq(schema.eventTypes.id, retired.id));
+
+      const instance = await createTestEventInstance(ao.id);
+      if (!instance) throw new Error("Failed to create event instance");
+      const link = (eventTypeId: number) =>
+        db
+          .insert(schema.eventInstancesXEventTypes)
+          .values({ eventInstanceId: instance.id, eventTypeId });
+
+      const client = createTestClient();
+      const reset = (eventTypeIds?: number[]) =>
+        client.eventInstance.crupdate({
+          id: instance.id,
+          name: "",
+          orgId: ao.id,
+          startDate: instance.startDate,
+          ...(eventTypeIds && { eventTypeIds }),
+        });
+
+      await link(retired.id);
+      expect((await reset()).name).toBe(`${ao.name} - Event`);
+      await link(active.id);
+      expect((await reset()).name).toBe(`${ao.name} - ${active.name}`);
+
+      // Admin sends the stored types back with every save.
+      expect((await reset([retired.id])).name).toBe(`${ao.name} - Event`);
+      expect((await reset([retired.id, active.id])).name).toBe(
+        `${ao.name} - ${active.name}`,
+      );
+    });
+
+    it("should name the default after the first event type sent", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const lower = await createTestEventType();
+      const higher = await createTestEventType();
+      if (!lower || !higher) throw new Error("Failed to create event types");
+
+      const result = await createTestClient().eventInstance.crupdate({
+        orgId: region.id,
+        startDate: "2026-01-05",
+        eventTypeIds: [higher.id, lower.id],
+      });
+      createdEventInstanceIds.push(result.id);
+
+      expect(result.name).toBe(`${region.name} - ${higher.name}`);
+    });
+
+    it("should return every saved column except the series cutoff ones", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const instance = await createTestEventInstance(region.id);
+      if (!instance) throw new Error("Failed to create event instance");
+
+      const result = await createTestClient().eventInstance.crupdate({
+        id: instance.id,
+        orgId: region.id,
+        startDate: instance.startDate,
+        seriesException: "closed",
+        meta: { source: "test" },
+        preblastRich: { type: "section" },
+        preblastTs: 1735689600.123,
+        backblastRich: [{ type: "section" }],
+        backblastTs: 1735693200.456,
+        paxCount: 12,
+        fngCount: 1,
+      });
+
+      const [row] = await db
+        .select()
+        .from(schema.eventInstances)
+        .where(eq(schema.eventInstances.id, instance.id));
+      if (!row) throw new Error("Event instance not found");
+      const {
+        deactivatedBySeriesEnd: _cutoff,
+        seriesSlotDate: _slot,
+        ...saved
+      } = row;
+      expect(result).toEqual(saved);
+    });
+
+    it("should keep the stored name when an update omits the name", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+
+      const ao = await createTestAO(region.id);
+      if (!ao) throw new Error("Failed to create AO");
+
+      const instance = await createTestEventInstance(ao.id, {
+        name: "Closed for the holiday",
+      });
+      if (!instance) throw new Error("Failed to create event instance");
+
+      const client = createTestClient();
+      const result = await client.eventInstance.crupdate({
+        id: instance.id,
+        orgId: ao.id,
+        startDate: instance.startDate,
+      });
+
+      expect(result.name).toBe("Closed for the holiday");
+      const fetched = await client.eventInstance.byId({ id: instance.id });
+      expect(fetched?.name).toBe("Closed for the holiday");
+    });
+
     it("should preserve isActive=false when updating an inactive instance without sending isActive", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);

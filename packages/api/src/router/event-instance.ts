@@ -228,6 +228,39 @@ const publicInstanceFilter = () =>
 // Bounds the number of events one public request can return.
 const MAX_CALENDAR_HOME_LIMIT = 200;
 
+/** The saved row, without the columns that only track series cutoffs. */
+const savedInstanceSchema = z.object({
+  id: z.number().describe("Event instance ID"),
+  orgId: z.number().describe("Host organization ID"),
+  locationId: z.number().nullable().describe("Location ID"),
+  seriesId: z.number().nullable().describe("Series the instance belongs to"),
+  seriesException: z
+    .enum(SeriesException)
+    .nullable()
+    .describe("How the instance departs from its series"),
+  name: z.string().describe("Event instance name"),
+  description: z.string().nullable().describe("Event instance description"),
+  email: z.string().nullable().describe("Contact email"),
+  isActive: z.boolean().describe("Whether the instance is active"),
+  isPrivate: z.boolean().describe("Whether the instance is private"),
+  highlight: z.boolean().describe("Whether the instance is highlighted"),
+  startDate: z.string().describe("Start date"),
+  endDate: z.string().nullable().describe("End date"),
+  startTime: z.string().nullable().describe("Start time"),
+  endTime: z.string().nullable().describe("End time"),
+  preblast: z.string().nullable().describe("Preblast text"),
+  preblastRich: z.unknown().describe("Preblast as Slack rich text"),
+  preblastTs: z.number().nullable().describe("Preblast post timestamp"),
+  backblast: z.string().nullable().describe("Backblast text"),
+  backblastRich: z.unknown().describe("Backblast as Slack rich text"),
+  backblastTs: z.number().nullable().describe("Backblast post timestamp"),
+  paxCount: z.number().nullable().describe("Number of PAX who attended"),
+  fngCount: z.number().nullable().describe("Number of FNGs who attended"),
+  meta: z.unknown().describe("Additional metadata"),
+  created: z.string().describe("When the instance was created"),
+  updated: z.string().describe("When the instance was last updated"),
+});
+
 /**
  * Event Instance Router
  * Event instances are individual event occurrences stored in the event_instances table.
@@ -808,7 +841,12 @@ export const eventInstanceRouter = {
     .input(
       z.object({
         id: z.coerce.number().optional(),
-        name: z.string().optional(),
+        name: z
+          .string()
+          .optional()
+          .describe(
+            "Event instance name. On update, omit the field to keep the stored name. A blank name, or no name on create, sets the default, '<AO name> - <event type name>', from the first active event type sent, or from the stored active event type with the lowest id when an update leaves event types untouched. Without one, the event type name is 'Event'.",
+          ),
         description: z.string().nullish(),
         isActive: z.boolean().optional(),
         keepCanceled: z
@@ -861,6 +899,7 @@ export const eventInstanceRouter = {
       summary: "Create or update event instance",
       description: "Create a new event instance or update an existing one",
     })
+    .output(savedInstanceSchema)
     .handler(async ({ context: ctx, input }) => {
       // When updating, load the persisted instance and authorize against
       // its actual org — never trust the submitted orgId alone.
@@ -979,14 +1018,15 @@ export const eventInstanceRouter = {
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
 
-      // Generate a default name if not provided or empty
+      // An omitted name keeps the stored one; an empty or blank name asks for
+      // the default, so callers can reset a custom name.
       let name = input.name;
       if (!name || name.trim() === "") {
-        if (existingName) {
+        if (input.name === undefined && existingName) {
           name = existingName;
         }
 
-        // If still no name (new record or existing had no name), generate default
+        // Still no name (new record, blank name, none stored): generate default
         if (!name || name.trim() === "") {
           // Get AO name
           const [ao] = await ctx.db
@@ -995,15 +1035,39 @@ export const eventInstanceRouter = {
             .where(eq(schema.orgs.id, input.orgId));
           const aoName = ao?.name ?? "Workout";
 
-          let eventTypeName = "Event";
-          const firstEventTypeId = resolvedEventTypeIds[0];
-          if (firstEventTypeId != null) {
-            const [eventType] = await ctx.db
-              .select({ name: schema.eventTypes.name })
-              .from(schema.eventTypes)
-              .where(eq(schema.eventTypes.id, firstEventTypeId));
-            eventTypeName = eventType?.name ?? "Event";
-          }
+          // An update that leaves the event types untouched uses the stored ones.
+          // Names are public, so skip types an anonymous caller may not see.
+          const types = await ctx.db
+            .select({ id: schema.eventTypes.id, name: schema.eventTypes.name })
+            .from(schema.eventTypes)
+            .where(
+              and(
+                inArray(
+                  schema.eventTypes.id,
+                  shouldUpdateEventType || !input.id
+                    ? resolvedEventTypeIds
+                    : ctx.db
+                        .select({
+                          id: schema.eventInstancesXEventTypes.eventTypeId,
+                        })
+                        .from(schema.eventInstancesXEventTypes)
+                        .where(
+                          eq(
+                            schema.eventInstancesXEventTypes.eventInstanceId,
+                            input.id,
+                          ),
+                        ),
+                ),
+                publicEventTypeFilter(),
+              ),
+            )
+            .orderBy(asc(schema.eventTypes.id));
+          const firstSentId = resolvedEventTypeIds.find((id) =>
+            types.some((type) => type.id === id),
+          );
+          const eventTypeName =
+            (types.find((type) => type.id === firstSentId) ?? types[0])?.name ??
+            "Event";
 
           name = `${aoName} - ${eventTypeName}`;
         }

@@ -154,6 +154,9 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
         `F3_CHANNEL=${target}`,
       );
     },
+    // Above runScript's own limit, so a slow runner gets all of it and a hung
+    // script fails on result.error.
+    15_000,
   );
 
   it.each([
