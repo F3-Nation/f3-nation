@@ -90,6 +90,11 @@ def build_user_form(body: dict, client: WebClient, logger: Logger, context: dict
             "text": user.home_region_org.name,
             "value": str(user.home_region_id),
         }
+    else:
+        # A suggestion outage must not block other edits, including a sharing opt-out.
+        for block in form.blocks:
+            if isinstance(block, InputBlock) and block.action == USER_FORM_HOME_REGION:
+                block.optional = True
     if user.avatar_url and storage.is_publicly_reachable(user.avatar_url):
         initial_values[USER_FORM_IMAGE] = user.avatar_url
     elif user.avatar_url:
@@ -194,7 +199,6 @@ def handle_user_form(body: dict, client: WebClient, logger: Logger, context: dic
 
     fields = {
         "f3Name": safe_get(form_data, USER_FORM_USERNAME),
-        "homeRegionId": safe_convert(safe_get(form_data, USER_FORM_HOME_REGION), int),
         "emergencyContact": safe_get(form_data, USER_FORM_EMERGENCY_CONTACT),
         "emergencyPhone": safe_get(form_data, USER_FORM_EMERGENCY_CONTACT_PHONE),
         "emergencyNotes": safe_get(form_data, USER_FORM_EMERGENCY_CONTACT_NOTES),
@@ -207,6 +211,10 @@ def handle_user_form(body: dict, client: WebClient, logger: Logger, context: dic
             USER_META_F3_WHY: safe_get(form_data, USER_FORM_F3_WHY),
         },
     }
+
+    home_region_id = safe_convert(safe_get(form_data, USER_FORM_HOME_REGION), int)
+    if home_region_id is not None:
+        fields["homeRegionId"] = home_region_id
 
     if _save_or_explain(body, client, logger, slack_user.user_id, fields) is None:
         return

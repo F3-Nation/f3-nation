@@ -28,9 +28,11 @@ changes.
 
 `get_f3_api_client()` in
 [`infrastructure/api_client/client.py`](../infrastructure/api_client/client.py)
-returns one shared client per process, so every call reuses the same
-connection pool. It sends the API key and the bot's client name on every
-request, and reads its configuration from the environment:
+returns one shared client per process. Ordinary calls share a connection
+pool. Home-region suggestions run in isolated processes so a stalled DNS
+lookup or response read can be stopped without interrupting other requests.
+The client sends the API key and the bot's client name on every request,
+and reads its configuration from the environment:
 
 - `F3_API_KEY`: the bot's API key. The client won't start without it, and
   the key's role decides which operations succeed.
@@ -47,6 +49,13 @@ request, and reads its configuration from the environment:
   saves through, refuse the bot's key on its own: they work only with this on
   and the key's act-for-users grant on F3 Nation. Lookups such as
   `/v1/me/regions` accept the bot's key without an acting user.
+  User Settings offers only regions marked `isHomeRegionEligible` because an
+  inactive ancestor can disqualify an active region. Unlike a profile save, a suggestion
+  request cannot show an error in the form. If the lookup fails or times out,
+  the bot logs the failure and offers no new choices. The saved region stays visible.
+  Members without a saved region can still submit other edits, including
+  a sharing opt-out. A blank picker omits the region from the update so it
+  cannot clear an assignment made while the form was open.
 
 Strava connections are
 [`POST /v1/strava/connection`](../../../packages/api/src/router/strava.ts) and
@@ -56,7 +65,10 @@ Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
 the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
 authorize URL. Those two calls wait 20 seconds so they outlast the API's
 Strava request. A call that passes no timeout of its own keeps
-`F3_API_TIMEOUT_SECONDS`.
+`F3_API_TIMEOUT_SECONDS`. Home-region suggestions
+[bound the whole request](../infrastructure/api_client/client.py)
+and [limit how long the handler waits](../utilities/options.py) so it can
+acknowledge Slack promptly.
 
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of
