@@ -1520,8 +1520,10 @@ def test_save_backblast_posts_the_fields_to_the_api(monkeypatch):
     api.post.return_value = {"eventInstanceId": 42, "meta": {}}
     monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
 
-    assert backblast.save_backblast({"orgId": 20}) == {"eventInstanceId": 42, "meta": {}}
-    api.post.assert_called_once_with("/v1/event-instance/backblast", json={"orgId": 20}, timeout_seconds=20.0)
+    assert backblast.save_backblast({"orgId": 20, "eventTypeId": 12}) == {"eventInstanceId": 42, "meta": {}}
+    api.post.assert_called_once_with(
+        "/v1/event-instance/backblast", json={"orgId": 20, "eventTypeId": 12}, timeout_seconds=20.0
+    )
 
 
 def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(region_record):
