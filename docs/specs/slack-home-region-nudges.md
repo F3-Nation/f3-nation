@@ -26,9 +26,10 @@ status. A rejected credential stops the job before the public destination lookup
 or any message delivery. A region having a display name does not make it an
 eligible destination.
 
-A member who taps "No, don't ask again" is never nudged again. The bot keeps
-that choice in `user_reminder_state`, not in the member's profile. "No, keep
-current" records nothing, so the member can be nudged again the next month.
+Once a member's "No, don't ask again" is saved, every later check skips them; a
+nudge the job is already sending can still arrive. The bot keeps that choice in
+`user_reminder_state`, not in the member's profile. "No, keep current" records
+nothing, so the member can be nudged again the next month.
 
 ## Acceptance checks
 
