@@ -175,7 +175,8 @@ def test_preblast_reminder_choice_in_general_settings(monkeypatch, enabled, expe
 def test_general_settings_patch_preblast_reminders_only_for_explicit_choice(monkeypatch, choice, expected):
     record = SlackSettings(team_id="T1", preblast_reminders_enabled=not expected, preblast_reminder_hour_cst=0)
     query = _general_settings_query(monkeypatch)
-    monkeypatch.setattr(config, "update_local_region_records", MagicMock())
+    refresh = MagicMock()
+    monkeypatch.setattr(config, "update_local_region_records", refresh)
     time = actions.CONFIG_PREBLAST_REMINDER_TIME
     switch = actions.CONFIG_PREBLAST_REMINDERS_ENABLED
     values = {time: {time: {"type": "timepicker", "selected_time": "00:00"}}}
@@ -185,6 +186,7 @@ def test_general_settings_patch_preblast_reminders_only_for_explicit_choice(monk
     body = {"view": {"blocks": [], "state": {"values": values}}}
     config.handle_config_general_post(body, MagicMock(), MagicMock(), {}, record)
 
+    refresh.assert_called_once_with()
     assert query.filter.call_args.args[0].compare(config.SlackSpace.team_id == "T1")
     saved = query.filter.return_value.update.call_args.args[0][config.SlackSpace.settings].right.clause.value
     assert saved["preblast_reminder_hour_cst"] == 0
@@ -192,6 +194,22 @@ def test_general_settings_patch_preblast_reminders_only_for_explicit_choice(monk
         assert "preblast_reminders_enabled" not in saved
     else:
         assert saved["preblast_reminders_enabled"] is expected
+
+
+def test_rejected_general_settings_save_warns_with_workspace_only(monkeypatch):
+    query = _general_settings_query(monkeypatch)
+    query.filter.return_value.update.return_value = 0
+    refresh = MagicMock()
+    monkeypatch.setattr(config, "update_local_region_records", refresh)
+    logger = MagicMock()
+    client = MagicMock()
+    body = {"user": {"id": "U1"}, "view": {"blocks": [], "state": {"values": {}}}}
+
+    config.handle_config_general_post(body, client, logger, {}, SlackSettings(team_id="T1"))
+
+    logger.warning.assert_called_once_with("slack.config.general_save_rejected team_id=%s", "T1")
+    assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
+    refresh.assert_not_called()
 
 
 def test_failed_general_settings_save_leaves_cached_reminders_unchanged(monkeypatch):

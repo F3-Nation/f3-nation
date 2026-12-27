@@ -520,6 +520,7 @@ def handle_config_general_post(
         send_error_response(body, client, "Could not confirm the save. Reopen settings to check before retrying.")
         return
     if not saved:
+        logger.warning("slack.config.general_save_rejected team_id=%s", region_record.team_id)
         send_error_response(body, client, "Settings not saved. Check your region admin access and reopen the form.")
         return
 

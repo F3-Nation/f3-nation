@@ -188,13 +188,21 @@ def test_toggle_preserves_unconfigured_automatic_posts(workspace):
     assert settings.get("scheduled_preblast_hour_cst") is None
 
 
+@pytest.mark.parametrize("option", ["always", "q_only", "no_q_only"])
 @pytest.mark.parametrize("times", ["displayed", "cleared", "omitted"])
-def test_explicitly_enabling_posts_saves_displayed_times(workspace, times):
-    submit(open_form(), "off", posting_option="q_only", times=times)
+def test_explicitly_enabling_posts_saves_displayed_times(workspace, times, option):
+    submit(open_form(), "off", posting_option=option, times=times)
     settings = stored(workspace)
-    assert settings["automated_preblast_option"] == "q_only"
+    assert settings["automated_preblast_option"] == option
     assert settings["automated_preblast_hour_cst"] == 12
     assert settings["scheduled_preblast_hour_cst"] == 12
+
+
+def test_disabling_automatic_posts_saves_disabled_option(workspace):
+    submit(open_form(), "on", posting_option="q_only")
+    assert stored(workspace)["automated_preblast_option"] == "q_only"
+    submit(open_form(), "on", posting_option="disable")
+    assert stored(workspace)["automated_preblast_option"] == "disable"
 
 
 @pytest.mark.parametrize("times,expected", [("cleared", 12), ("omitted", 8), ("displayed", 8)])
