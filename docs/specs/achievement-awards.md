@@ -4,8 +4,8 @@
 
 ## 1. Summary
 
-Someone in a region's Slack workspace can give an achievement to one or more
-PAX with `/tag-achievement`. They pick the achievement, the PAX and the date it
+A region admin can give an achievement to one or more PAX in Slack with
+`/tag-achievement`. They pick the achievement, the PAX and the date it
 was earned. The F3 API works out which week, month, quarter or year the award
 counts toward, saves an award for every PAX or for none, and says who already
 had it. The Slack app then announces the new awards the way the region's
@@ -28,6 +28,8 @@ Achievements are not live: the screens open only for the regions listed in
     the same rule for automatic awards
   - [`apps/slackbot/features/achievements.py`](../../apps/slackbot/features/achievements.py):
     `handle_tag_achievement`
+- Who may open and submit the form:
+  [Manual achievement access in Slack](slack-manual-achievement-access.md)
 - Storage: one `achievements_x_users` row per award, keyed by achievement, user,
   `award_year` and `award_period`. For an award given by hand, `date_awarded`
   is the day it was given, in US Central time, not the day it was earned.
@@ -88,12 +90,12 @@ award saved one way blocks the other for the same period.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                             | Allowed                                                                                   | Explicitly denied                                         |
-| ---------------------------------- | ----------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| Call `achievement.award`           | Callers with the Manage entities permission on the awarding region                        | Callers with it only on another region; signed-in PAX     |
-| Award a region's own achievement   | That region, while active                                                                 | Every other region; that region while inactive            |
-| Award a nation-wide achievement    | Any active region                                                                         | Inactive regions and orgs that aren't regions             |
-| Submit `/tag-achievement` in Slack | Anyone in the workspace of a region in the alpha list; the bot calls the API with its key | Everyone in other workspaces; workspaces without a region |
+| Action                             | Allowed                                                                                                    | Explicitly denied                                     |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Call `achievement.award`           | Callers with the Manage entities permission on the awarding region                                         | Callers with it only on another region; signed-in PAX |
+| Award a region's own achievement   | That region, while active                                                                                  | Every other region; that region while inactive        |
+| Award a nation-wide achievement    | Any active region                                                                                          | Inactive regions and orgs that aren't regions         |
+| Submit `/tag-achievement` in Slack | Active admins of the workspace's region, while it is in the alpha list; the bot calls the API with its key | Everyone else; workspaces without a region            |
 
 The PAX must be active but can be from any region, so a region can award a visitor.
 
@@ -120,6 +122,9 @@ The PAX must be active but can be from any region, so a region can award a visit
 - `slackbot.achievement.award_unconfirmed` (error): the API's answer was lost,
   unreadable or a server error, so the awards may or may not be saved; carries the status,
   the class name of the network error if there was one, org id and achievement id.
+- `slackbot.achievement.workspace_release_failed` (error): the awards were saved,
+  but the bot's lock on the workspace row wasn't released cleanly. The awards are
+  still announced. Carries the org id and achievement id.
 - `slackbot.achievement.announce_failed` (error): an award was saved but one of
   its announcements wasn't sent; carries the user ids it covered, org id and
   achievement id.
