@@ -71,11 +71,7 @@ export function MapHelpModal() {
                 key={video.url}
                 className="cursor-pointer bg-card hover:bg-accent"
               >
-                <Link
-                  href={video.url}
-                  target="_blank"
-                  className="hover:bg-accent"
-                >
+                <Link href={video.url} target="_blank" className="group block">
                   <CardHeader className="p-4">
                     <CardTitle className="flex items-center gap-2 text-base">
                       <Image
@@ -85,13 +81,9 @@ export function MapHelpModal() {
                         width={60}
                         height={40}
                       />
-                      <Link
-                        href={video.url}
-                        target="_blank"
-                        className="hover:text-blue-600 hover:underline"
-                      >
+                      <span className="group-hover:text-blue-600 group-hover:underline">
                         {video.title}
-                      </Link>
+                      </span>
                     </CardTitle>
                   </CardHeader>
                   <CardContent className="px-4 pt-0 pb-4 text-sm text-muted-foreground">
