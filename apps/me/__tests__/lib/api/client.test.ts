@@ -218,6 +218,25 @@ describe("API client (oRPC)", () => {
     expect(regions[0]?.isHomeRegionEligible).toBe(false);
   });
 
+  it.each([undefined, "false"])(
+    "keeps unverified regions for display only (%s)",
+    async (flag) => {
+      mockMe.regions.mockResolvedValueOnce({
+        orgs: [
+          { id: 1, name: "North", isActive: true, isHomeRegionEligible: flag },
+        ],
+      });
+      const { getRegions } = await import("@/lib/api/client");
+      expect(await getRegions()).toEqual([
+        { id: 1, name: "North", isActive: true, isHomeRegionEligible: false },
+      ]);
+      expect(logWarn).toHaveBeenCalledWith(
+        "me.regions.invalid_eligibility",
+        {},
+      );
+    },
+  );
+
   it("getMyBreakdown asks me.breakdown() for the year and returns it", async () => {
     const breakdown = { year: 2025, totals: { posts: 3 } };
     mockMe.breakdown.mockResolvedValue({ breakdown });

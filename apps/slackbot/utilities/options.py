@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from logging import Logger
 from typing import Optional
 
@@ -16,6 +17,8 @@ from utilities.helper_functions import safe_get
 from utilities.slack import actions
 
 USER_SEARCH_LIMIT = 50
+# Bound concurrent lookups that may outlive Slack's acknowledgement window.
+_region_lookups = ThreadPoolExecutor(max_workers=4)
 
 
 def _parse_search_value(value: str) -> tuple[str, Optional[str]]:
@@ -100,15 +103,30 @@ def handle_request(
     elif action_id == user_form.USER_FORM_HOME_REGION:
         # The form supplies the saved region as its initial option, even when it can no longer be chosen.
         try:
-            regions = get_f3_api_client().get("/v1/me/regions")["orgs"]
+            lookup = _region_lookups.submit(get_f3_api_client().get, "/v1/me/regions")
+            response = lookup.result(timeout=1.5)
+        except TimeoutError:
+            lookup.cancel()
+            logger.warning("Home region lookup timed out")
+            return []
         except (F3ApiError, ValueError):
             logger.warning("Home region choices unavailable")
+            return []
+        regions = response.get("orgs") if isinstance(response, dict) else None
+        if not isinstance(regions, list) or not all(
+            isinstance(region, dict)
+            and isinstance(region.get("isHomeRegionEligible"), bool)
+            and isinstance(region.get("name"), str)
+            and type(region.get("id")) is int
+            for region in regions
+        ):
+            logger.warning("Invalid home region response")
             return []
         search = (value or "").casefold()
         return [
             {"text": {"type": "plain_text", "text": region["name"]}, "value": str(region["id"])}
             for region in regions
-            if region.get("isHomeRegionEligible") and search in region["name"].casefold()
+            if region["isHomeRegionEligible"] and search in region["name"].casefold()
         ][:USER_SEARCH_LIMIT]
     elif action_id in [
         connect_form.SELECT_REGION,

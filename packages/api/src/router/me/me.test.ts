@@ -326,10 +326,15 @@ describe("Me Router", () => {
         true,
         await createOrg("area", true),
       );
+      const inactiveChild = await createOrg("region", false, activeRegionId);
       const hidden = await createOrg(
         "region",
         true,
-        await createOrg("area", true, inactiveRegionId),
+        await createOrg(
+          "area",
+          true,
+          await createOrg("area", false, activeRegionId),
+        ),
       );
       const { orgs } = await createDirectClient().me.regions();
       const region = (id: number) => orgs.find((org) => org.id === id);
@@ -343,6 +348,10 @@ describe("Me Router", () => {
       });
       expect(region(regionUnderInactiveId)).toMatchObject({
         isActive: true,
+        isHomeRegionEligible: false,
+      });
+      expect(region(inactiveChild)).toMatchObject({
+        isActive: false,
         isHomeRegionEligible: false,
       });
       expect(region(hidden)).toMatchObject({

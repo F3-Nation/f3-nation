@@ -47,6 +47,9 @@ request, and reads its configuration from the environment:
   saves through, refuse the bot's key on its own: they work only with this on
   and the key's act-for-users grant on F3 Nation. Lookups such as
   `/v1/me/regions` accept the bot's key without an acting user.
+  User Settings offers only regions marked `isHomeRegionEligible` because an
+  inactive ancestor can disqualify an active region. If the lookup fails or
+  times out, the form keeps the saved region but offers no new choices.
 
 Strava connections are
 [`POST /v1/strava/connection`](../../../packages/api/src/router/strava.ts) and

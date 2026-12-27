@@ -5,10 +5,7 @@ import type { Region } from "@/lib/types";
 // Pure helpers
 // ---------------------------------------------------------------------------
 
-/**
- * Filter regions: include eligible regions plus the currently-selected region
- * (even if inactive), then apply an optional search term.
- */
+/** Keep the saved region visible when it stops qualifying for new assignments. */
 function filterRegions(
   regions: Region[],
   selectedId: number | null,

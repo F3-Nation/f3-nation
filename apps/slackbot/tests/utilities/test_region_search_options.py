@@ -62,3 +62,36 @@ def test_user_settings_does_not_offer_unverified_regions_when_the_api_fails():
     with patch.object(options, "get_f3_api_client") as client:
         client.return_value.get.side_effect = options.F3ApiError(503, "Unavailable")
         assert options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1)) == []
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        None,
+        "invalid",
+        {"orgs": [{"id": 1, "name": "North", "isActive": True}]},
+        {"orgs": [{"id": 1, "name": "North", "isHomeRegionEligible": "false"}]},
+    ],
+)
+def test_home_region_search_warns_and_fails_closed_on_invalid_responses(response):
+    logger = MagicMock()
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
+    with patch.object(options, "get_f3_api_client") as client:
+        client.return_value.get.return_value = response
+        assert options.handle_request(body, MagicMock(), logger, {}, SimpleNamespace(org_id=1)) == []
+    logger.warning.assert_called_once()
+
+
+def test_home_region_search_stops_waiting_before_slack_ack_deadline():
+    from threading import Event
+
+    release = Event()
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
+    with patch.object(options, "get_f3_api_client") as client:
+        client.return_value.get.side_effect = lambda path: (
+            release.wait(3) or {"orgs": [{"id": 1, "name": "North", "isHomeRegionEligible": True}]}
+        )
+        try:
+            assert options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1)) == []
+        finally:
+            release.set()
