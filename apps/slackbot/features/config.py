@@ -3,18 +3,31 @@ import os
 from logging import Logger
 
 from cryptography.fernet import Fernet
-from f3_data_models.models import SlackSpace
-from f3_data_models.utils import DbManager
+from f3_data_models.models import (
+    Org,
+    Org_Type,
+    Org_x_SlackSpace,
+    Role,
+    Role_x_User_x_Org,
+    SlackSpace,
+    SlackUser,
+    User,
+    User_Status,
+)
+from f3_data_models.utils import DbManager, session_scope
 from slack_sdk.web import WebClient
+from sqlalchemy import and_, false, select
 
 from features import db_admin
 from utilities import constants
-from utilities.builders import update_submission_wait_view
+from utilities.builders import send_error_response, update_submission_wait_view
 from utilities.constants import ALL_USERS_ARE_ADMINS
 from utilities.database.orm import SlackSettings
 from utilities.database.settings import settings_patch
 from utilities.database.special_queries import get_admin_users, make_user_admin
 from utilities.helper_functions import (
+    _parse_view_private_metadata,
+    get_stored_workspace_settings,
     get_user,
     safe_convert,
     safe_get,
@@ -109,10 +122,55 @@ def _backblast_weather_choice(region_record: SlackSettings) -> str:
     return constants.BACKBLAST_WEATHER_ONLY
 
 
+def _reminder_admin_scope(body: dict, team_id: str, org_id: int | None):
+    """Check the form's region against the live workspace binding and role in the read or update itself."""
+    actor = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    if not actor or type(org_id) is not int or org_id <= 0:
+        return false()
+    admin = (
+        select(1)
+        .select_from(Org_x_SlackSpace)
+        .join(Org, Org.id == Org_x_SlackSpace.org_id)
+        .join(Role_x_User_x_Org, Role_x_User_x_Org.org_id == Org.id)
+        .join(Role, Role.id == Role_x_User_x_Org.role_id)
+        .join(User, User.id == Role_x_User_x_Org.user_id)
+        .join(SlackUser, SlackUser.user_id == User.id)
+        .where(
+            Org_x_SlackSpace.slack_space_id == SlackSpace.id,
+            Org.id == org_id,
+            Org.org_type == Org_Type.region,
+            Org.is_active,
+            Role.name == "admin",
+            User.status == User_Status.active,
+            SlackUser.slack_team_id == team_id,
+            SlackUser.slack_id == actor,
+        )
+        .exists()
+    )
+    return and_(SlackSpace.settings.contains({"team_id": team_id, "org_id": org_id}), admin)
+
+
 def build_config_general_form(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
+    stored = get_stored_workspace_settings(region_record.team_id)
+    if stored is None:
+        send_error_response(body, client, "Could not load workspace settings. Reopen Backblast & Preblast Settings.")
+        return
+    region_record = stored
     config_form = copy.deepcopy(forms.CONFIG_GENERAL_FORM)
+    can_edit_reminders = (
+        DbManager.find_first_record(
+            SlackSpace,
+            filters=[
+                SlackSpace.team_id == stored.team_id,
+                _reminder_admin_scope(body, stored.team_id, stored.org_id),
+            ],
+        )
+        is not None
+    )
+    if not can_edit_reminders:
+        config_form.blocks = [b for b in config_form.blocks if b.action != actions.CONFIG_PREBLAST_REMINDERS_ENABLED]
 
     config_form.set_initial_values(
         {
@@ -156,6 +214,7 @@ def build_config_general_form(
         trigger_id=safe_get(body, "trigger_id"),
         callback_id=actions.CONFIG_GENERAL_CALLBACK_ID,
         title_text="General Settings",
+        parent_metadata={"reminder_org_id": stored.org_id} if can_edit_reminders else None,
         new_or_add="add",
     )
 
@@ -340,6 +399,7 @@ def handle_config_general_post(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
     config_data = forms.CONFIG_GENERAL_FORM.get_selected_values(body)
+    region_record = copy.copy(region_record)
 
     region_record.editing_locked = 1 if safe_get(config_data, actions.CONFIG_EDITING_LOCKED) == "yes" else 0
     region_record.default_backblast_destination = safe_get(config_data, actions.CONFIG_DEFAULT_DESTINATION)
@@ -379,36 +439,47 @@ def handle_config_general_post(
     region_record.hc_announce_targets = safe_get(config_data, actions.CONFIG_HC_ANNOUNCE_TARGETS) or "both"
     region_record.bot_log_channel = safe_get(config_data, actions.CONFIG_BOT_LOG_CHANNEL)
 
-    DbManager.update_records(
-        cls=SlackSpace,
-        filters=[SlackSpace.team_id == region_record.team_id],
-        fields={
-            SlackSpace.settings: settings_patch(
-                region_record,
-                [
-                    "automated_preblast_hour_cst",
-                    "automated_preblast_option",
-                    "backblast_destination_channel",
-                    "backblast_moleskin_template",
-                    "backblast_reminder_days",
-                    "backblast_gloom_index_enabled",
-                    "backblast_weather_enabled",
-                    "bot_log_channel",
-                    "default_backblast_destination",
-                    "default_preblast_destination",
-                    "editing_locked",
-                    "hc_announce_option",
-                    "hc_announce_targets",
-                    "preblast_destination_channel",
-                    "preblast_moleskin_template",
-                    "preblast_reminder_days",
-                    *reminder_keys,
-                    "preblast_reminder_hour_cst",
-                    "scheduled_preblast_hour_cst",
-                    "strava_enabled",
-                ],
-            )
-        },
+    patch = settings_patch(
+        region_record,
+        [
+            "automated_preblast_hour_cst",
+            "automated_preblast_option",
+            "backblast_destination_channel",
+            "backblast_moleskin_template",
+            "backblast_reminder_days",
+            "backblast_gloom_index_enabled",
+            "backblast_weather_enabled",
+            "bot_log_channel",
+            "default_backblast_destination",
+            "default_preblast_destination",
+            "editing_locked",
+            "hc_announce_option",
+            "hc_announce_targets",
+            "preblast_destination_channel",
+            "preblast_moleskin_template",
+            "preblast_reminder_days",
+            *reminder_keys,
+            "preblast_reminder_hour_cst",
+            "scheduled_preblast_hour_cst",
+            "strava_enabled",
+        ],
     )
+    filters = [SlackSpace.team_id == region_record.team_id]
+    if reminder_keys:
+        org_id = _parse_view_private_metadata(body).get("reminder_org_id")
+        filters.append(_reminder_admin_scope(body, region_record.team_id, org_id))
+    try:
+        with session_scope() as session:
+            saved = (
+                session.query(SlackSpace)
+                .filter(*filters)
+                .update({SlackSpace.settings: patch}, synchronize_session=False)
+            )
+    except Exception:
+        send_error_response(body, client, "Could not confirm the save. Reopen settings to check before retrying.")
+        raise RuntimeError("General settings write failed") from None
+    if not saved:
+        send_error_response(body, client, "Settings not saved. Check your region admin access and reopen the form.")
+        return
 
     update_local_region_records()

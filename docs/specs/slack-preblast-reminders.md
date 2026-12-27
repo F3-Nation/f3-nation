@@ -26,12 +26,15 @@ uses the [event workspace's Q identity](slackbot-workspace-identities.md).
   forced runs send reminder DMs for that workspace. Other workspaces are unaffected.
 - **AC-3** — Saving On restores reminders to the same eligible Qs at the
   saved hour. A submission without the switch leaves the choice unchanged.
+- **AC-4** — Only an active admin of the linked region sees the switch. If
+  the region changes or the admin loses access before submitting, the form
+  reports that nothing was saved and leaves the workspace settings unchanged.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                    | Allowed                                                         | Explicitly denied                    |
-| ------------------------- | --------------------------------------------------------------- | ------------------------------------ |
-| Change preblast reminders | Region admins with access to the workspace's configuration menu | Members without configuration access |
+| Action                    | Allowed                            | Explicitly denied                     |
+| ------------------------- | ---------------------------------- | ------------------------------------- |
+| Change preblast reminders | Active admins of the linked region | Other members and unlinked workspaces |
 
 ## 6. Out of scope
 

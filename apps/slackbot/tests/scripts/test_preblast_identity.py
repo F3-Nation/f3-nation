@@ -747,7 +747,9 @@ def test_reminder_q_only_promise_matches_auto_preblast_send(
 def test_reminder_opt_out_is_scoped_to_workspace(query_data, monkeypatch, force):
     models = query_data.models
     session = query_data.session
-    disabled = {**query_data.settings, "team_id": "T_OFF", "preblast_reminders_enabled": False}
+    settings = {**query_data.settings, "preblast_reminder_hour_cst": 16 if force else 17}
+    session.get(models.SlackSpace, 1).settings = settings
+    disabled = {**settings, "team_id": "T_OFF", "preblast_reminders_enabled": False}
     session.add(models.SlackSpace(id=2, team_id="T_OFF", settings=disabled))
     session.add(models.Org_x_SlackSpace(org_id=100, slack_space_id=2))
     add_identities(query_data, {}, {"id": 11, "slack_team_id": "T_OFF", "slack_id": "U_OFF"})
