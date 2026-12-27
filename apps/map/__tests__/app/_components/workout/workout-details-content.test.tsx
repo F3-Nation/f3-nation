@@ -433,26 +433,32 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     queryStates.set("locationWorkout", { data: locationWorkout([]) });
   });
 
-  it("does not render a moved monthly parent as weekly at its former pin", () => {
-    queryStates.set("locationWorkout", {
-      data: locationWorkout([locationEvent()]),
-    });
-    queryStates.set("upcomingInstances", {
-      data: [{ ...oneOff, locationId: 11, seriesId: 42, cadence: "Monthly" }],
-    });
-    queryStates.set("eventById", {
-      data: {
-        event: {
-          ...locationEvent({ id: 42, recurrencePattern: "monthly" }),
-          aos: [],
-          eventTypes: [],
+  it.each([
+    ["monthly", 1, "Monthly"],
+    ["weekly", 2, "Every 2 weeks"],
+  ] as const)(
+    "does not render a moved %s parent at interval %i as weekly at its former pin",
+    (recurrencePattern, recurrenceInterval, cadence) => {
+      queryStates.set("locationWorkout", {
+        data: locationWorkout([locationEvent()]),
+      });
+      queryStates.set("upcomingInstances", {
+        data: [{ ...oneOff, locationId: 11, seriesId: 42, cadence }],
+      });
+      queryStates.set("eventById", {
+        data: {
+          event: {
+            ...locationEvent({ id: 42, recurrencePattern, recurrenceInterval }),
+            aos: [],
+            eventTypes: [],
+          },
         },
-      },
-    });
-    renderPanel(42);
-    expect(warning()).toBeTruthy();
-    expect(screen.queryByText("Add to calendar")).toBeNull();
-  });
+      });
+      renderPanel(42);
+      expect(warning()).toBeTruthy();
+      expect(screen.queryByText("Add to calendar")).toBeNull();
+    },
+  );
 
   it.each([null, 42])(
     "shows a dated monthly workout instead of a weekly slot for selection %s",

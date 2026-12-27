@@ -65,6 +65,31 @@ describe("useSelectedItem", () => {
     );
   });
 
+  it("resolves a positive monthly link to the local date and stops loading if moved", () => {
+    h.data.current = { location: { id: 7, lat: 10, lon: 20, events: [] } };
+    h.eventId.current = 9;
+    const dated = {
+      id: 42,
+      seriesId: 9,
+      locationId: 7,
+      cadence: "Monthly",
+      startDate: "2026-11-26",
+      seriesDescription: "Gate",
+      name: "Ruck",
+    };
+    h.instances.current = [dated];
+    const { result, rerender } = renderHook(() => useSelectedItem());
+    expect(result.current.selectedEvent).toMatchObject({
+      id: -42,
+      description: "Gate",
+      datedLabel: "Thu Nov 26",
+    });
+    h.instances.current = [{ ...dated, locationId: 8 }];
+    rerender();
+    expect(result.current.selectedEvent).toBeUndefined();
+    expect(result.current.isUnavailable).toBe(true);
+  });
+
   it("flags a failed lookup so the mobile card can stop loading", () => {
     h.data.current = undefined;
     h.isError.current = true;

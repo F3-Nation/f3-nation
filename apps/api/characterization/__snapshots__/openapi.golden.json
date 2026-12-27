@@ -9956,7 +9956,8 @@
                                 {
                                   "type": "null"
                                 }
-                              ]
+                              ],
+                              "description": "Weeks or months between occurrences; null means one"
                             },
                             "recurrencePattern": {
                               "anyOf": [
@@ -9970,7 +9971,8 @@
                                 {
                                   "type": "null"
                                 }
-                              ]
+                              ],
+                              "description": "Series recurrence pattern; null means weekly"
                             },
                             "regions": {
                               "description": "Regions",
@@ -13012,7 +13014,41 @@
                                       {
                                         "type": "null"
                                       }
-                                    ]
+                                    ],
+                                    "description": "AO org ID"
+                                  },
+                                  "aoLogo": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO logo URL"
+                                  },
+                                  "aoName": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO name"
+                                  },
+                                  "aoWebsite": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO website"
                                   },
                                   "dayOfWeek": {
                                     "anyOf": [
@@ -13031,13 +13067,116 @@
                                       {
                                         "type": "null"
                                       }
-                                    ]
+                                    ],
+                                    "description": "Day of week"
+                                  },
+                                  "description": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event description"
+                                  },
+                                  "endDate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Date the event stops recurring, or null when open-ended"
+                                  },
+                                  "endTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event end time"
+                                  },
+                                  "eventTypes": {
+                                    "description": "Event types",
+                                    "items": {
+                                      "properties": {
+                                        "id": {
+                                          "type": "number"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
                                   },
                                   "id": {
+                                    "description": "Event ID",
                                     "type": "number"
                                   },
+                                  "indexWithinInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first."
+                                  },
                                   "name": {
+                                    "description": "Event name",
                                     "type": "string"
+                                  },
+                                  "recurrenceInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Weeks or months between occurrences. Null means 1."
+                                  },
+                                  "recurrencePattern": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "weekly",
+                                          "monthly"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "How the series repeats. Null means every week."
+                                  },
+                                  "startDate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Date the event starts recurring"
                                   },
                                   "startTime": {
                                     "anyOf": [
@@ -13047,15 +13186,27 @@
                                       {
                                         "type": "null"
                                       }
-                                    ]
+                                    ],
+                                    "description": "Event start time"
                                   }
                                 },
                                 "required": [
                                   "id",
                                   "name",
-                                  "aoId",
+                                  "description",
                                   "dayOfWeek",
-                                  "startTime"
+                                  "startTime",
+                                  "endTime",
+                                  "startDate",
+                                  "endDate",
+                                  "recurrencePattern",
+                                  "recurrenceInterval",
+                                  "indexWithinInterval",
+                                  "eventTypes",
+                                  "aoId",
+                                  "aoLogo",
+                                  "aoWebsite",
+                                  "aoName"
                                 ],
                                 "type": "object"
                               },
@@ -13073,7 +13224,7 @@
                               "description": "Location description"
                             },
                             "events": {
-                              "description": "Events at this location",
+                              "description": "Weekly schedules at this location",
                               "items": {
                                 "properties": {
                                   "aoId": {
@@ -14305,7 +14456,7 @@
                             "type": "null"
                           }
                         ],
-                        "description": "Location ID, null when the instance has no location"
+                        "description": "Map venue ID, using the home venue for non-weekly closures without a location; null if unavailable"
                       },
                       "locationState": {
                         "anyOf": [

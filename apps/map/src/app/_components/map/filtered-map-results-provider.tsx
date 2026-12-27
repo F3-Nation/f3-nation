@@ -59,6 +59,7 @@ const createSyntheticEventFromInstance = (
   return {
     id: -instance.id,
     cadence: instance.cadence,
+    seriesId: instance.seriesId,
     name: instance.name,
     dayOfWeek: dateToDayOfWeek(instance.startDate),
     startTime: instance.startTime,

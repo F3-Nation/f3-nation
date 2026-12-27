@@ -2834,6 +2834,12 @@ describe("Map Location Router", () => {
         await createInstanceOnlyFixture();
       const retired = await createTestRegion();
       if (!retired) throw new Error("Missing retired region");
+      const unmapped = await createTestLocation(region.id);
+      if (!unmapped) throw new Error("Missing venue");
+      await db
+        .update(schema.locations)
+        .set({ latitude: null })
+        .where(eq(schema.locations.id, unmapped.id));
       const hidden = await createTestLocation(retired.id);
       const away = await createTestLocation(region.id);
       const inactive = await createTestLocation(region.id);
@@ -2860,8 +2866,19 @@ describe("Map Location Router", () => {
         .update(schema.eventInstances)
         .set({ seriesId: series.id, locationId: hidden.id })
         .where(eq(schema.eventInstances.id, instance.id));
+      await db.insert(schema.eventInstances).values({
+        seriesId: series.id,
+        orgId: retired.id,
+        locationId: location.id,
+        startDate: today,
+        name: series.name,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      });
       for (const [venue, offset] of [
         [inactive, 2],
+        [unmapped, 2],
         [away, 3],
         [location, 40],
       ] as const) {
@@ -2897,6 +2914,17 @@ describe("Map Location Router", () => {
       });
       expect(await detail(location.id)).toBeNull();
       expect(await detail(hidden.id)).toBeNull();
+      await db
+        .update(schema.locations)
+        .set({ isActive: false })
+        .where(eq(schema.locations.id, location.id));
+      await db
+        .update(schema.events)
+        .set({ description: "Home only" })
+        .where(eq(schema.events.id, series.id));
+      expect(await dates()).toMatchObject([
+        { locationId: away.id, seriesDescription: null },
+      ]);
       await db
         .update(schema.events)
         .set({ recurrenceInterval: 2 })
@@ -3009,7 +3037,15 @@ describe("Map Location Router", () => {
           .location,
       ).toMatchObject({
         events: [],
-        datedSeries: [{ id: series.id, aoId: ao.id }],
+        datedSeries: [
+          {
+            id: series.id,
+            aoId: ao.id,
+            description: "Permanent instructions",
+            name: series.name,
+            eventTypes: [],
+          },
+        ],
         instanceOrgs: [{ instanceId: instance.id }],
         parentId: ao.id,
         regionId: region.id,

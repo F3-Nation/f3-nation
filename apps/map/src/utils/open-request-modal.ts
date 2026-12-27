@@ -10,6 +10,7 @@ import { toast } from "@acme/ui/toast";
 import type { UpdateRequestById } from "./types";
 import { client } from "~/orpc/client";
 import { getQueryData, orpc } from "~/orpc/react";
+import { editableSeries } from "./hooks/use-location-workout";
 import { mapStore } from "./store/map";
 import { closeModal, ModalType, openModal } from "./store/modal";
 
@@ -426,11 +427,11 @@ const getFormValues = async (params: {
 
   let ev = null;
   if (loc && params.eventId) {
-    ev = loc.events.find((e) => e.id === params.eventId);
+    ev = editableSeries(loc)?.find((e) => e.id === params.eventId);
   }
 
   if (!ev && loc && req?.originalEventId) {
-    ev = loc.events.find((e) => e.id === req.originalEventId);
+    ev = editableSeries(loc)?.find((e) => e.id === req.originalEventId);
   }
 
   const de = await openRequestModalDefaults();

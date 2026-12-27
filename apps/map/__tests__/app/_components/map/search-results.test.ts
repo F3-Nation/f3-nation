@@ -227,3 +227,25 @@ describe("buildF3LocationSearchResults", () => {
     },
   );
 });
+
+it("opens the matching dated AO on a mixed pin and preserves its region", () => {
+  const dated = {
+    ...locationMarker.events[0]!,
+    id: -42,
+    aoName: "Ruck",
+    name: "Ruck Club",
+    cadence: "Monthly",
+    seriesId: 99,
+  };
+  const results = buildF3LocationSearchResults({
+    locationMarkers: [
+      { ...locationMarker, events: [...locationMarker.events, dated] },
+    ],
+    text: "Ruck",
+    eventIdToRegionNameLookup: { "99": "Metro" },
+  });
+  expect(results.map((r) => r.destination)).toMatchObject([
+    { item: { eventId: -42 }, regionName: "Metro" },
+    { item: { eventId: -42 }, regionName: "Metro" },
+  ]);
+});
