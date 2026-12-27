@@ -499,22 +499,28 @@ describe("Event Instance backblast procedures", () => {
       expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
     });
 
-    it("keeps every event type when the one sent is already linked", async () => {
-      const s = await scheduledSetup();
-      await db.insert(schema.eventInstancesXEventTypes).values({
-        eventInstanceId: s.event.id,
-        eventTypeId: s.newType.id,
-      });
-      await editorOf(s.region);
+    it.each([
+      ["explicit", {}],
+      ["omitted", { orgId: undefined }],
+    ] as const)(
+      "keeps every event type when the one sent is already linked (%s org)",
+      async (_, options) => {
+        const s = await scheduledSetup();
+        await db.insert(schema.eventInstancesXEventTypes).values({
+          eventInstanceId: s.event.id,
+          eventTypeId: s.newType.id,
+        });
+        await editorOf(s.region);
 
-      await createTestClient().eventInstance.saveBackblast(
-        backblastInput(s, { eventTypeId: s.oldType.id }),
-      );
+        await createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, { ...options, eventTypeId: s.oldType.id }),
+        );
 
-      expect((await eventTypeIdsOf(s.event.id)).sort((a, b) => a - b)).toEqual(
-        [s.oldType.id, s.newType.id].sort((a, b) => a - b),
-      );
-    });
+        expect(
+          (await eventTypeIdsOf(s.event.id)).sort((a, b) => a - b),
+        ).toEqual([s.oldType.id, s.newType.id].sort((a, b) => a - b));
+      },
+    );
 
     it.each([{}, { formMetaKeys: [] }])(
       "moves the event and replaces its types when explicitly requested (%j)",
@@ -868,37 +874,42 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
-    it("saves an event whose own location, event type and org have since been closed", async () => {
-      const s = await scheduledSetup();
-      await db
-        .update(schema.locations)
-        .set({ isActive: false })
-        .where(eq(schema.locations.id, s.location.id));
-      await db
-        .update(schema.eventTypes)
-        .set({ isActive: false })
-        .where(eq(schema.eventTypes.id, s.oldType.id));
-      await db
-        .update(schema.orgs)
-        .set({ isActive: false })
-        .where(eq(schema.orgs.id, s.ao.id));
-      await editorOf(s.region);
+    it.each(["explicit", "omitted"])(
+      "saves an event whose own location, event type and org have since been closed (%s IDs)",
+      async (ids) => {
+        const s = await scheduledSetup();
+        await db
+          .update(schema.locations)
+          .set({ isActive: false })
+          .where(eq(schema.locations.id, s.location.id));
+        await db
+          .update(schema.eventTypes)
+          .set({ isActive: false })
+          .where(eq(schema.eventTypes.id, s.oldType.id));
+        await db
+          .update(schema.orgs)
+          .set({ isActive: false })
+          .where(eq(schema.orgs.id, s.ao.id));
+        await editorOf(s.region);
 
-      await createTestClient().eventInstance.saveBackblast(
-        backblastInput(s, {
+        await createTestClient().eventInstance.saveBackblast(
+          backblastInput(
+            s,
+            ids === "omitted"
+              ? { orgId: undefined, formMetaKeys: [] }
+              : { locationId: s.location.id, eventTypeId: s.oldType.id },
+          ),
+        );
+
+        const row = await eventInstanceRow(s.event.id);
+        expect(row).toMatchObject({
+          backblast: "Backblast! Cold one",
           locationId: s.location.id,
-          eventTypeId: s.oldType.id,
-        }),
-      );
-
-      const row = await eventInstanceRow(s.event.id);
-      expect(row).toMatchObject({
-        backblast: "Backblast! Cold one",
-        locationId: s.location.id,
-        orgId: s.ao.id,
-      });
-      expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
-    });
+          orgId: s.ao.id,
+        });
+        expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
+      },
+    );
 
     it("refuses creating an event under an AO of another region and creates nothing", async () => {
       const s = await scheduledSetup();
