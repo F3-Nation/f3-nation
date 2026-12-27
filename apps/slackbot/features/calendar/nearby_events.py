@@ -534,10 +534,15 @@ def handle_nearby_events_hc_action(
     else:
         try:
             announce = home._un_hc(event_instance_id, user_id)
-        except F3ApiError:
-            # The removal may have been saved even though its response was lost.
-            if home._planned_type(event_instance_id, user_id) is not None:
+        except F3ApiError as error:
+            # A network or server error can hide a removal that was saved; a 4xx means the API refused it.
+            refused = 400 <= error.status_code < 500
+            if refused or home._planned_type(event_instance_id, user_id) is not None:
                 raise
+            logger.warning(
+                f"Un-HC by user {user_id} on event instance {event_instance_id} failed with status "
+                f"{error.status_code}, but their record is gone; refreshing"
+            )
             announce = True
 
     # Redraw the event's posted preblast with its new HC count and roster, and announce the HC or Un-HC once in its

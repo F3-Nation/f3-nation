@@ -144,7 +144,9 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
             with self.subTest(status=status):
                 self.client.post.side_effect = F3ApiError(status, "timeout")
                 self.client.get.return_value = {"attendance": [_attendance(attendanceType="q")]}
-                self.assertEqual(self.repo.take_q(10, 20).attendance_type, Attendance_Type.q)
+                with self.assertLogs("infrastructure.api_client.attendance_repository", "WARNING") as logs:
+                    self.assertEqual(self.repo.take_q(10, 20).attendance_type, Attendance_Type.q)
+                self.assertIn(f"status {status}", logs.output[0])
 
     def test_take_q_that_was_not_saved_raises_the_original_failure(self):
         failure = F3ApiError(0, "timeout")

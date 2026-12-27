@@ -405,6 +405,7 @@ def nearby(db, region_record):
         patch.object(event_preblast, "build_preblast_info"),
         patch.object(home, "_update_preblast_post") as announce,
     ):
+        logger = MagicMock()
 
         def click(user_id, action_id):
             body = {
@@ -416,9 +417,9 @@ def nearby(db, region_record):
                     }
                 ],
             }
-            nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
+            nearby_events.handle_nearby_events_hc_action(body, MagicMock(), logger, {}, region_record)
 
-        yield SimpleNamespace(click=click, api=api, modal=modal, announce=announce)
+        yield SimpleNamespace(click=click, api=api, modal=modal, announce=announce, logger=logger)
 
 
 def test_nearby_events_hc_signs_the_user_up_as_pax_as_themself(db, nearby):
@@ -519,6 +520,24 @@ def test_nearby_events_un_hc_saved_despite_a_lost_response_is_announced(db, near
 
     assert PAX_USER not in planned_attendance(db)
     nearby.announce.assert_called_once()
+    assert "status 0" in nearby.logger.warning.call_args.args[0]
+
+
+def test_nearby_events_un_hc_the_api_refuses_is_not_announced_when_the_record_goes_meanwhile(db, nearby):
+    seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
+    remove = nearby.api.delete.side_effect
+
+    def removed_elsewhere_then_refuse(*args, **kwargs):
+        remove(*args, **kwargs)
+        raise F3ApiError(403, "Forbidden")
+
+    nearby.api.delete.side_effect = removed_elsewhere_then_refuse
+
+    with pytest.raises(F3ApiError) as raised:
+        nearby.click(PAX_USER, actions.NEARBY_EVENTS_UN_HC)
+
+    assert raised.value.status_code == 403
+    nearby.announce.assert_not_called()
 
 
 @pytest.mark.parametrize("new_type", [Attendance_Type.q, Attendance_Type.co_q])

@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import logging
+
 from f3_data_models.models import Attendance_Type
 
 from application.attendance import AttendanceData
 from infrastructure.api_client.client import F3ApiClient, get_f3_api_client
 from infrastructure.api_client.exceptions import F3ApiError
+
+_logger = logging.getLogger(__name__)
 
 # Highest first: a record linked to several types reads as the first of these it has.
 _TYPE_PRECEDENCE = (Attendance_Type.q, Attendance_Type.co_q, Attendance_Type.pax)
@@ -111,6 +115,10 @@ class ApiAttendanceRepository:
                 saved = None
             if saved is None or saved.attendance_type != Attendance_Type.q:
                 raise error
+            _logger.warning(
+                f"Take Q by user {user_id} on event instance {event_instance_id} failed with status "
+                f"{error.status_code}, but it is saved; continuing"
+            )
             return saved
         raw = result.get("attendance") or result.get("result")
         if raw:

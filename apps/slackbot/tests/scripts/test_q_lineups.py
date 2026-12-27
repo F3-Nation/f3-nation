@@ -66,7 +66,8 @@ def test_signing_up_on_a_long_two_week_lineup_refreshes_it_within_slacks_block_l
             self.items = list(lineup) if len(filters) > 1 else [lineup[0]]
 
     monkeypatch.setattr(q_lineups, "PreblastList", Events)
-    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", MagicMock())
+    repository = MagicMock()
+    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", lambda: repository)
     slack = MagicMock()
     monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda _team_id, **_kwargs: slack)
     body = {
@@ -88,6 +89,8 @@ def test_signing_up_on_a_long_two_week_lineup_refreshes_it_within_slacks_block_l
     q_lineups.handle_lineup_signup(
         body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T1", send_q_lineups_method="yes_per_ao")
     )
+
+    repository.take_q.assert_called_once_with(1, 42)
 
     blocks = slack.chat_update.call_args.kwargs["blocks"]
     assert len(blocks) == 50
@@ -142,7 +145,8 @@ def test_signing_up_on_a_combined_lineup_refreshes_it_with_ao_names_shown_litera
             self.items = [open_event]
 
     monkeypatch.setattr(q_lineups, "PreblastList", Events)
-    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", MagicMock())
+    repository = MagicMock()
+    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", lambda: repository)
     sent = MagicMock()
     monkeypatch.setattr(q_lineups, "send_q_lineup_message", sent)
     body = {
@@ -162,6 +166,8 @@ def test_signing_up_on_a_combined_lineup_refreshes_it_with_ao_names_shown_litera
     }
 
     q_lineups.handle_lineup_signup(body, MagicMock(), MagicMock(), {}, SlackSettings(team_id="T1"))
+
+    repository.take_q.assert_called_once_with(1, 42)
 
     blocks = sent.call_args.args[1]
     text = " ".join(block.get("text", {}).get("text", "") for block in blocks)

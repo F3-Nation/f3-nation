@@ -159,8 +159,9 @@ def test_lineup_signup_the_api_fails_reaches_the_error_handler(db, api, monkeypa
         "message": {"ts": "1.0"},
     }
 
-    with pytest.raises(F3ApiError):
+    with pytest.raises(F3ApiError) as raised:
         q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
+    assert raised.value.status_code == 500
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax}
     client.chat_postEphemeral.assert_not_called()
