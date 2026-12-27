@@ -29,6 +29,7 @@ from utilities.helper_functions import (
     _parse_view_private_metadata,
     get_stored_workspace_settings,
     get_user,
+    log_error_event,
     safe_convert,
     safe_get,
     update_local_region_records,
@@ -150,6 +151,13 @@ def _reminder_admin_scope(body: dict, team_id: str, org_id: int | None):
     return and_(SlackSpace.settings.contains({"team_id": team_id, "org_id": org_id}), admin)
 
 
+_POSTING_FIELDS = {
+    actions.CONFIG_AUTOMATED_PREBLAST: "automated_preblast_option",
+    actions.CONFIG_AUTOMATED_PREBLAST_TIME: "automated_preblast_hour_cst",
+    actions.CONFIG_SCHEDULED_PREBLAST_TIME: "scheduled_preblast_hour_cst",
+}
+
+
 def build_config_general_form(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
@@ -172,49 +180,51 @@ def build_config_general_form(
     if not can_edit_reminders:
         config_form.blocks = [b for b in config_form.blocks if b.action != actions.CONFIG_PREBLAST_REMINDERS_ENABLED]
 
-    config_form.set_initial_values(
-        {
-            actions.CONFIG_EDITING_LOCKED: "yes" if region_record.editing_locked == 1 else "no",
-            actions.CONFIG_DEFAULT_DESTINATION: region_record.default_backblast_destination
-            or constants.CONFIG_DESTINATION_AO["value"],
-            actions.CONFIG_DESTINATION_CHANNEL: region_record.backblast_destination_channel,
-            actions.CONFIG_DEFAULT_PREBLAST_DESTINATION: region_record.default_preblast_destination
-            or constants.CONFIG_DESTINATION_AO["value"],
-            actions.CONFIG_PREBLAST_DESTINATION_CHANNEL: region_record.preblast_destination_channel,
-            actions.CONFIG_BACKBLAST_MOLESKINE_TEMPLATE: region_record.backblast_moleskin_template
-            or constants.DEFAULT_BACKBLAST_MOLESKINE_TEMPLATE,
-            actions.CONFIG_PREBLAST_MOLESKINE_TEMPLATE: region_record.preblast_moleskin_template
-            or constants.DEFAULT_PREBLAST_MOLESKINE_TEMPLATE,
-            actions.CONFIG_ENABLE_STRAVA: "enable" if region_record.strava_enabled == 1 else "disable",
-            actions.CONFIG_BACKBLAST_WEATHER: _backblast_weather_choice(region_record),
-            actions.CONFIG_PREBLAST_REMINDER_DAYS: region_record.preblast_reminder_days,
-            actions.CONFIG_BACKBLAST_REMINDER_DAYS: region_record.backblast_reminder_days,
-            actions.CONFIG_AUTOMATED_PREBLAST: region_record.automated_preblast_option
-            or constants.AUTOMATED_PREBLAST_Q_ONLY,
-            actions.CONFIG_AUTOMATED_PREBLAST_TIME: f"{str(region_record.automated_preblast_hour_cst).zfill(2)}:00"
-            if region_record.automated_preblast_hour_cst is not None
-            else "12:00",
-            actions.CONFIG_SCHEDULED_PREBLAST_TIME: f"{str(region_record.scheduled_preblast_hour_cst).zfill(2)}:00"
-            if region_record.scheduled_preblast_hour_cst is not None
-            else "12:00",
-            actions.CONFIG_PREBLAST_REMINDERS_ENABLED: "off"
-            if region_record.preblast_reminders_enabled is False
-            else "on",
-            actions.CONFIG_PREBLAST_REMINDER_TIME: f"{str(region_record.preblast_reminder_hour_cst).zfill(2)}:00"
-            if region_record.preblast_reminder_hour_cst is not None
-            else "10:00",
-            actions.CONFIG_HC_ANNOUNCE_OPTION: region_record.hc_announce_option or "off",
-            actions.CONFIG_HC_ANNOUNCE_TARGETS: region_record.hc_announce_targets or "both",
-            actions.CONFIG_BOT_LOG_CHANNEL: region_record.bot_log_channel,
-        }
+    automatic_time = (
+        f"{stored.automated_preblast_hour_cst:02}:00" if stored.automated_preblast_hour_cst is not None else "12:00"
     )
+    initial = {
+        actions.CONFIG_EDITING_LOCKED: "yes" if region_record.editing_locked == 1 else "no",
+        actions.CONFIG_DEFAULT_DESTINATION: region_record.default_backblast_destination
+        or constants.CONFIG_DESTINATION_AO["value"],
+        actions.CONFIG_DESTINATION_CHANNEL: region_record.backblast_destination_channel,
+        actions.CONFIG_DEFAULT_PREBLAST_DESTINATION: region_record.default_preblast_destination
+        or constants.CONFIG_DESTINATION_AO["value"],
+        actions.CONFIG_PREBLAST_DESTINATION_CHANNEL: region_record.preblast_destination_channel,
+        actions.CONFIG_BACKBLAST_MOLESKINE_TEMPLATE: region_record.backblast_moleskin_template
+        or constants.DEFAULT_BACKBLAST_MOLESKINE_TEMPLATE,
+        actions.CONFIG_PREBLAST_MOLESKINE_TEMPLATE: region_record.preblast_moleskin_template
+        or constants.DEFAULT_PREBLAST_MOLESKINE_TEMPLATE,
+        actions.CONFIG_ENABLE_STRAVA: "enable" if region_record.strava_enabled == 1 else "disable",
+        actions.CONFIG_BACKBLAST_WEATHER: _backblast_weather_choice(region_record),
+        actions.CONFIG_PREBLAST_REMINDER_DAYS: region_record.preblast_reminder_days,
+        actions.CONFIG_BACKBLAST_REMINDER_DAYS: region_record.backblast_reminder_days,
+        actions.CONFIG_AUTOMATED_PREBLAST: region_record.automated_preblast_option
+        or constants.AUTOMATED_PREBLAST_DISABLE,
+        actions.CONFIG_AUTOMATED_PREBLAST_TIME: automatic_time,
+        actions.CONFIG_SCHEDULED_PREBLAST_TIME: f"{stored.scheduled_preblast_hour_cst:02}:00"
+        if stored.scheduled_preblast_hour_cst is not None
+        else automatic_time,
+        actions.CONFIG_PREBLAST_REMINDERS_ENABLED: "off" if region_record.preblast_reminders_enabled is False else "on",
+        actions.CONFIG_PREBLAST_REMINDER_TIME: f"{str(region_record.preblast_reminder_hour_cst).zfill(2)}:00"
+        if region_record.preblast_reminder_hour_cst is not None
+        else "10:00",
+        actions.CONFIG_HC_ANNOUNCE_OPTION: region_record.hc_announce_option or "off",
+        actions.CONFIG_HC_ANNOUNCE_TARGETS: region_record.hc_announce_targets or "both",
+        actions.CONFIG_BOT_LOG_CHANNEL: region_record.bot_log_channel,
+    }
+    config_form.set_initial_values(initial)
+    metadata = {action: initial[action] for action in _POSTING_FIELDS}
+    if can_edit_reminders:
+        metadata["reminder_org_id"] = stored.org_id
+        metadata["reminder_choice"] = initial[actions.CONFIG_PREBLAST_REMINDERS_ENABLED]
 
     config_form.post_modal(
         client=client,
         trigger_id=safe_get(body, "trigger_id"),
         callback_id=actions.CONFIG_GENERAL_CALLBACK_ID,
         title_text="General Settings",
-        parent_metadata={"reminder_org_id": stored.org_id} if can_edit_reminders else None,
+        parent_metadata=metadata,
         new_or_add="add",
     )
 
@@ -418,18 +428,26 @@ def handle_config_general_post(
     region_record.backblast_reminder_days = safe_convert(
         safe_get(config_data, actions.CONFIG_BACKBLAST_REMINDER_DAYS), int
     )
-    region_record.automated_preblast_option = (
-        safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST) or constants.AUTOMATED_PREBLAST_Q_ONLY
+    # Slack submits untouched controls too. Preserve inherited posting times and concurrent opt-outs.
+    metadata = _parse_view_private_metadata(body)
+    enabling_posts = metadata.get(
+        actions.CONFIG_AUTOMATED_PREBLAST
+    ) == constants.AUTOMATED_PREBLAST_DISABLE and safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST) in (
+        constants.AUTOMATED_PREBLAST_ALWAYS,
+        constants.AUTOMATED_PREBLAST_Q_ONLY,
+        constants.AUTOMATED_PREBLAST_NO_Q_ONLY,
     )
-    region_record.automated_preblast_hour_cst = safe_convert(
-        (safe_get(config_data, actions.CONFIG_AUTOMATED_PREBLAST_TIME) or "12:00").split(":")[0], int
-    )
-    region_record.scheduled_preblast_hour_cst = safe_convert(
-        (safe_get(config_data, actions.CONFIG_SCHEDULED_PREBLAST_TIME) or "12:00").split(":")[0], int
-    )
+    posting_keys = []
+    for action, key in _POSTING_FIELDS.items():
+        value = safe_get(config_data, action)
+        if value and (enabling_posts or value != metadata.get(action)):
+            setattr(
+                region_record, key, value if action == actions.CONFIG_AUTOMATED_PREBLAST else int(value.split(":")[0])
+            )
+            posting_keys.append(key)
     reminder_choice = safe_get(config_data, actions.CONFIG_PREBLAST_REMINDERS_ENABLED)
     reminder_keys = []
-    if reminder_choice in ("on", "off"):
+    if reminder_choice in ("on", "off") and reminder_choice != metadata.get("reminder_choice"):
         region_record.preblast_reminders_enabled = reminder_choice == "on"
         reminder_keys.append("preblast_reminders_enabled")
     region_record.preblast_reminder_hour_cst = safe_convert(
@@ -442,8 +460,7 @@ def handle_config_general_post(
     patch = settings_patch(
         region_record,
         [
-            "automated_preblast_hour_cst",
-            "automated_preblast_option",
+            *posting_keys,
             "backblast_destination_channel",
             "backblast_moleskin_template",
             "backblast_reminder_days",
@@ -460,13 +477,12 @@ def handle_config_general_post(
             "preblast_reminder_days",
             *reminder_keys,
             "preblast_reminder_hour_cst",
-            "scheduled_preblast_hour_cst",
             "strava_enabled",
         ],
     )
     filters = [SlackSpace.team_id == region_record.team_id]
-    if reminder_keys:
-        org_id = _parse_view_private_metadata(body).get("reminder_org_id")
+    if reminder_keys or "reminder_org_id" in metadata:
+        org_id = metadata.get("reminder_org_id")
         filters.append(_reminder_admin_scope(body, region_record.team_id, org_id))
     try:
         with session_scope() as session:
@@ -475,9 +491,10 @@ def handle_config_general_post(
                 .filter(*filters)
                 .update({SlackSpace.settings: patch}, synchronize_session=False)
             )
-    except Exception:
+    except Exception as exc:
+        log_error_event(logger, "slack.config.general_save_failed", exc, team_id=region_record.team_id)
         send_error_response(body, client, "Could not confirm the save. Reopen settings to check before retrying.")
-        raise RuntimeError("General settings write failed") from None
+        return
     if not saved:
         send_error_response(body, client, "Settings not saved. Check your region admin access and reopen the form.")
         return

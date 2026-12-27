@@ -203,8 +203,11 @@ def test_failed_general_settings_save_leaves_cached_reminders_unchanged(monkeypa
     body = {"user": {"id": "U1"}, "view": {"blocks": [], "state": {"values": values}}}
     client = MagicMock()
 
-    with pytest.raises(RuntimeError, match="write failed"):
-        config.handle_config_general_post(body, client, MagicMock(), {}, record)
+    logger = MagicMock()
+    config.handle_config_general_post(body, client, logger, {}, record)
+    client.chat_postMessage.assert_called_once()
+    assert "error_type=RuntimeError" in str(logger.mock_calls)
+    assert "write failed" not in str(logger.mock_calls)
 
     assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
     assert record.preblast_reminders_enabled is True

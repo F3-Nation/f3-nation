@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from features import config
 from tests import postgres_fixture
-from tests.attendance_type_db import AO_ID, Q_USER, REGION_ID, SLACK_IDS, TEAM_ID, create_schema, seed_event
+from tests.attendance_type_db import AO_ID, PAX_USER, Q_USER, REGION_ID, SLACK_IDS, TEAM_ID, create_schema, seed_event
 from utilities.database.orm import SlackSettings
 from utilities.slack import actions
 
@@ -35,20 +35,30 @@ def workspace(isolated_postgres, monkeypatch):
     return isolated_postgres
 
 
-def open_form():
+def open_form(actor=Q_USER):
     client = Mock()
-    body = {"user": {"id": SLACK_IDS[Q_USER]}, "trigger_id": "TR1"}
+    body = {"user": {"id": SLACK_IDS[actor]}, "trigger_id": "TR1"}
     config.build_config_general_form(body, client, Mock(), {}, SlackSettings(team_id=TEAM_ID))
     return client.views_push.call_args.kwargs["view"]
 
 
-def submit(view, choice):
+def submit(view, choice, actor=Q_USER, posting_option=None):
     client = Mock()
     values = {
         SWITCH: {SWITCH: {"type": "radio_buttons", "selected_option": {"value": choice}}},
         HOUR: {HOUR: {"type": "timepicker", "selected_time": "00:00"}},
     }
-    body = {"user": {"id": SLACK_IDS[Q_USER]}, "view": {**view, "state": {"values": values}}}
+    elements = {b["block_id"]: b["element"] for b in view["blocks"] if "element" in b}
+    option = actions.CONFIG_AUTOMATED_PREBLAST
+    values[option] = {
+        option: {
+            "type": "radio_buttons",
+            "selected_option": {"value": posting_option or elements[option]["initial_option"]["value"]},
+        }
+    }
+    for action in (actions.CONFIG_AUTOMATED_PREBLAST_TIME, actions.CONFIG_SCHEDULED_PREBLAST_TIME):
+        values[action] = {action: {"type": "timepicker", "selected_time": elements[action]["initial_time"]}}
+    body = {"user": {"id": SLACK_IDS[actor]}, "view": {**view, "state": {"values": values}}}
     config.handle_config_general_post(body, client, Mock(), {}, SlackSettings(team_id=TEAM_ID, org_id=REGION_ID))
     return client
 
@@ -58,12 +68,14 @@ def stored(engine):
         return session.scalar(select(SlackSpace.settings).where(SlackSpace.team_id == TEAM_ID))
 
 
-@pytest.mark.parametrize("change", ["revoked", "unlinked", "other_org", "inactive", "reassigned"])
+@pytest.mark.parametrize("change", ["non_admin", "revoked", "unlinked", "other_org", "inactive", "reassigned"])
 def test_lost_access_hides_switch_and_rejects_open_form(workspace, change):
     view = open_form()
     assert SWITCH in [block.get("block_id") for block in view["blocks"]]
     with workspace.begin() as conn:
-        if change == "revoked":
+        if change == "non_admin":
+            conn.execute(update(Role).values(name="member"))
+        elif change == "revoked":
             conn.execute(delete(Role_x_User_x_Org))
         elif change == "unlinked":
             conn.execute(delete(Org_x_SlackSpace))
@@ -108,3 +120,38 @@ def test_unlinked_workspace_can_save_other_settings_without_overwriting_opt_out(
     settings = stored(workspace)
     assert settings["preblast_reminders_enabled"] is False
     assert settings["preblast_reminder_hour_cst"] == 8
+
+
+def test_another_member_cannot_reuse_admin_form(workspace):
+    assert SWITCH not in [block.get("block_id") for block in open_form(PAX_USER)["blocks"]]
+    before = stored(workspace)
+    client = submit(open_form(), "off", PAX_USER)
+    assert stored(workspace) == before
+    assert client.chat_postMessage.call_args.kwargs["channel"] == SLACK_IDS[PAX_USER]
+
+
+def test_stale_form_cannot_undo_opt_out(workspace):
+    stale = open_form()
+    submit(open_form(), "off")
+    submit(stale, "on").chat_postMessage.assert_not_called()
+    assert stored(workspace)["preblast_reminders_enabled"] is False
+
+
+def test_toggle_preserves_unconfigured_automatic_posts(workspace):
+    view = open_form()
+    elements = {b["block_id"]: b["element"] for b in view["blocks"] if "element" in b}
+    assert elements[actions.CONFIG_AUTOMATED_PREBLAST]["initial_option"]["value"] == "disable"
+    submit(view, "off")
+    settings = stored(workspace)
+    assert settings["preblast_reminders_enabled"] is False
+    assert not settings.get("automated_preblast_option")
+    assert settings.get("automated_preblast_hour_cst") is None
+    assert settings.get("scheduled_preblast_hour_cst") is None
+
+
+def test_explicitly_enabling_posts_saves_displayed_times(workspace):
+    submit(open_form(), "off", posting_option="q_only")
+    settings = stored(workspace)
+    assert settings["automated_preblast_option"] == "q_only"
+    assert settings["automated_preblast_hour_cst"] == 12
+    assert settings["scheduled_preblast_hour_cst"] == 12

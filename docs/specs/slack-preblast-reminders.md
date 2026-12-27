@@ -32,9 +32,9 @@ uses the [event workspace's Q identity](slackbot-workspace-identities.md).
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                    | Allowed                            | Explicitly denied                     |
-| ------------------------- | ---------------------------------- | ------------------------------------- |
-| Change preblast reminders | Active admins of the linked region | Other members and unlinked workspaces |
+| Action                               | Allowed                            | Explicitly denied                     |
+| ------------------------------------ | ---------------------------------- | ------------------------------------- |
+| Turn preblast reminder DMs on or off | Active admins of the linked region | Other members and unlinked workspaces |
 
 ## 6. Out of scope
 
