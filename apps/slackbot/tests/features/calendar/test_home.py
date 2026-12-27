@@ -192,6 +192,7 @@ def _calendar_event(
         series_exception=Series_Exception.closed if closed else None,
         highlight=highlight,
         preblast_rich={"blocks": []} if preblast else None,
+        backblast_ts=None,
     )
     return SimpleNamespace(
         event=event,
@@ -1304,6 +1305,34 @@ def test_other_regions_event_names_its_region_and_offers_no_admin_actions():
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
 
 
+@pytest.mark.parametrize(
+    ("start_date", "user_q", "expected"),
+    [
+        (datetime.date(2026, 7, 1), True, ["Edit Preblast", "Edit Backblast"]),
+        (datetime.date(2026, 7, 2), True, ["Edit Preblast"]),
+        (datetime.date(2026, 7, 1), False, ["HC", "View Preblast"]),
+    ],
+    ids=["q_on_the_day", "q_before_the_day", "not_the_q"],
+)
+def test_another_regions_q_gets_edit_backblast_from_the_events_date_on(monkeypatch, start_date, user_q, expected):
+    monkeypatch.setattr(home, "current_date_cst", lambda: datetime.date(2026, 7, 1))
+    event = _calendar_event(7, start_date, planned_qs="Chip", user_q=user_q, region_id=200)
+
+    view, _ = _render([event], admin=True, regions=[BROOK])
+
+    assert _menu(_event_blocks(view)[1]) == expected
+
+
+def test_another_regions_posted_backblast_is_not_offered_for_editing(monkeypatch):
+    monkeypatch.setattr(home, "current_date_cst", lambda: datetime.date(2026, 7, 1))
+    event = _calendar_event(7, datetime.date(2026, 6, 30), planned_qs="Chip", user_q=True, region_id=200)
+    event.event.backblast_ts = 1700000000.0001
+
+    view, _ = _render([event], admin=True, regions=[BROOK])
+
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
+
+
 def test_region_level_events_belong_to_the_region_they_are_on():
     home_event = _calendar_event(7, FUTURE, planned_qs=None)
     home_event.org = SimpleNamespace(id=25273, name="Home", parent_id=None, org_type=Org_Type.region)
@@ -1624,6 +1653,7 @@ def brook_event(monkeypatch):
     monkeypatch.setattr(home, "build_home_form", MagicMock())
     monkeypatch.setattr(home, "build_event_preblast_form", MagicMock())
     monkeypatch.setattr(home, "open_other_region_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "open_other_region_backblast_form", MagicMock())
     monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
     monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
     state.preblast_info = SimpleNamespace(
@@ -1707,7 +1737,7 @@ def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_works
     }
 
 
-@pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event", "Edit Backblast"])
+@pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event"])
 def test_admin_actions_on_another_regions_event_are_refused(brook_event, action):
     client = MagicMock()
 
@@ -1940,6 +1970,20 @@ def test_edit_preblast_on_another_regions_event_opens_the_form_its_q_can_submit(
 
     home.open_other_region_preblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
     home.build_event_preblast_form.assert_not_called()
+    client.views_push.assert_not_called()
+    assert _attendance_writes() == []
+
+
+def test_edit_backblast_on_another_regions_event_opens_the_form_its_q_can_submit(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "build_backblast_form", MagicMock())
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    body = _home_event_body("Edit Backblast")
+
+    home.handle_home_event(body, client, MagicMock(), {}, region_record)
+
+    home.open_other_region_backblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
+    home.build_backblast_form.assert_not_called()
     client.views_push.assert_not_called()
     assert _attendance_writes() == []
 
