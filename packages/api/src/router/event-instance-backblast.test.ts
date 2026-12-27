@@ -350,6 +350,23 @@ describe("Event Instance backblast procedures", () => {
         eventTypeId: extraType.id,
       });
 
+      await expect(
+        createTestClient().eventInstance.saveBackblast({
+          ...input,
+          expectedOrgId: s.ao.id,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        orgId: ao.id,
+        locationId: location.id,
+        backblast: null,
+        backblastTs: null,
+      });
+      expect(await attendanceOf(s.event.id)).toEqual([]);
+      expect(new Set(await eventTypeIdsOf(s.event.id))).toEqual(
+        new Set([s.newType.id, extraType.id]),
+      );
+
       await createTestClient().eventInstance.saveBackblast(input);
 
       expect(await eventInstanceRow(s.event.id)).toMatchObject({
@@ -645,7 +662,7 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
-    it.each([{}, { formMetaKeys: [] }])(
+    it.each([{}, { formMetaKeys: [] }, { expectedOrgId: 2147483000 }])(
       "creates an unscheduled event with its location, metadata, event type and attendance (%j)",
       async (options) => {
         const s = await scheduledSetup();
@@ -735,6 +752,20 @@ describe("Event Instance backblast procedures", () => {
           (s) => backblastInput(s, { orgId: undefined, formMetaKeys: [] }),
           "UNAUTHORIZED",
           async (s) => editorOf(await createAO(s.region.id)),
+        );
+      });
+
+      it("checks the stored AO before reporting a stale host", async () => {
+        const other = await createRegionWithAO();
+        await expectRefused(
+          (s) =>
+            backblastInput(s, {
+              orgId: undefined,
+              expectedOrgId: other.ao.id,
+              formMetaKeys: [],
+            }),
+          "UNAUTHORIZED",
+          async () => editorOf(other.region),
         );
       });
 
@@ -896,7 +927,7 @@ describe("Event Instance backblast procedures", () => {
           backblastInput(
             s,
             ids === "omitted"
-              ? { orgId: undefined, formMetaKeys: [] }
+              ? { orgId: undefined, expectedOrgId: s.ao.id, formMetaKeys: [] }
               : { locationId: s.location.id, eventTypeId: s.oldType.id },
           ),
         );

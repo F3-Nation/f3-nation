@@ -144,7 +144,20 @@ describe.runIf(target.sharesDatabase)(
         coQUserIds: [],
         paxUserIds: [],
       };
-      const saved = await send("POST", path, { ...body, eventInstanceId });
+      const stale = await send("POST", path, {
+        ...body,
+        eventInstanceId,
+        expectedOrgId: apiKey!.orgId,
+      });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ code: "CONFLICT" });
+      expect(await storedTypes(eventInstanceId, false)).toEqual([]);
+
+      const saved = await send("POST", path, {
+        ...body,
+        eventInstanceId,
+        expectedOrgId: regionId,
+      });
       expect(await saved.json()).toMatchObject({ eventInstanceId });
       expect(await storedTypes(eventInstanceId, false)).toEqual(["q"]);
 

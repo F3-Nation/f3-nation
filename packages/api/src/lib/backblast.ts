@@ -31,6 +31,7 @@ const FINAL_WEATHER_STATUSES = ["captured", "unavailable"];
 interface SaveBackblastInput {
   eventInstanceId?: number;
   orgId?: number;
+  expectedOrgId?: number;
   startDate: string;
   name: string;
   locationId?: number | null;
@@ -244,6 +245,17 @@ export async function saveBackblast(
     targetOrgId: orgId,
     entity: "event instance",
   });
+
+  if (
+    existing &&
+    input.expectedOrgId != null &&
+    existing.orgId !== input.expectedOrgId
+  ) {
+    throw new ORPCError("CONFLICT", {
+      message:
+        "The workout moved to another org. Reload it before submitting the backblast.",
+    });
+  }
 
   // An event already under an org that has since been closed can still get
   // its backblast; only a new placement must be active.

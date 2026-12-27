@@ -883,8 +883,8 @@ def save_backblast(fields: dict) -> dict:
     """
     if fields.get("eventInstanceId"):
         fields = fields.copy()
-        # The form displays the schedule but cannot move or retype the workout.
-        fields.pop("orgId", None)
+        # The host determines Slack permissions and routing. A stale host must refuse the save, not move the workout.
+        fields["expectedOrgId"] = fields.pop("orgId")
         fields.pop("eventTypeId", None)
         fields.pop("locationId", None)
         meta = fields["meta"]

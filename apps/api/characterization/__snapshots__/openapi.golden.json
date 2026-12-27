@@ -6860,6 +6860,12 @@
                     "minimum": 1,
                     "type": "integer"
                   },
+                  "expectedOrgId": {
+                    "description": "For an existing event, refuse the save with a conflict if its current org differs. This does not request a move. Ignored on creation.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
                   "fngCount": {
                     "anyOf": [
                       {

@@ -32,7 +32,10 @@ rules.
 - The save writes the name, backblast text, Slack blocks, posted message
   timestamp (null until posted), PAX and FNG counts, and `is_active = true`.
   For an existing event, Slack omits `orgId` and `eventTypeId` to keep the current
-  AO and all event types. It sends `formMetaKeys` so the save leaves the
+  AO and all event types. It sends the host it used for Slack permissions and
+  routing as `expectedOrgId`, not as a move request. If the stored org differs,
+  the API refuses the save with a conflict after checking editor access.
+  On creation it ignores `expectedOrgId`. Slack sends `formMetaKeys` so the save leaves the
   date and location alone, even if the payload carries older values. Without
   that list, the API writes the date and any explicitly supplied location.
 - An explicit `orgId` moves the event if it differs from the stored org, even
@@ -90,9 +93,11 @@ rules.
   `gloom_misery_index` in `meta`, WHEN it is saved, THEN the stored values are
   the API's, not the caller's.
 - **AC-6a — Concurrent edits:** GIVEN an existing event changed after Slack
-  read it, WHEN Slack saves its backblast, THEN the current AO, event types, date,
-  location and metadata outside the submitted form survive alongside the
-  form edits and attendance.
+  read it, WHEN the backblast save succeeds, THEN the current AO, event types,
+  date, location and metadata outside the submitted form survive alongside
+  the form edits and attendance. If the AO, location, series, date or event
+  types differ between the API's first read and its lock, the API returns
+  a conflict without saving the backblast or attendance.
 - **AC-7 — Slack, unscheduled:** GIVEN an unscheduled backblast posted to a
   channel, WHEN it is posted, THEN the message has no Edit button, and WHEN it
   saves, THEN the message gets an Edit button that carries the new event's id.
