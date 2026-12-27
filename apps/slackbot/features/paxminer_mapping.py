@@ -238,11 +238,6 @@ def reassign_event_instances(event_instance_ids: List[int], ao_id: int, event_ty
     )
 
 
-def _is_refusal(error: F3ApiError) -> bool:
-    """The API answered and refused the batch, so none of it was saved. Any other failure may have been saved."""
-    return 400 <= error.status_code < 500
-
-
 def _is_bot_fault(error: F3ApiError) -> bool:
     """The bot's access or the API's route is wrong, not the mapping, so the admin can't fix it."""
     if error.status_code == 404:
@@ -258,7 +253,7 @@ def _refusal_reason(error: F3ApiError) -> str:
 def _reassign_failed_message(error: F3ApiError, reassigned: int, total: int) -> str:
     """What the user is told when a batch failed after `reassigned` of the `total` events were moved."""
     done = f"{reassigned} of {total}" if reassigned else f"None of the {total}"
-    if _is_refusal(error):
+    if error.refused:
         contact = "Please contact the dev team. " if _is_bot_fault(error) else ""
         return (
             f"{done} events were reassigned. {_refusal_reason(error)}. {contact}"
@@ -285,7 +280,7 @@ def handle_paxminer_mapping_post(
             try:
                 reassign_event_instances(event_instance_ids[start : start + REASSIGN_BATCH_SIZE], ao_id, event_type_id)
             except F3ApiError as error:
-                refused = _is_refusal(error)
+                refused = error.refused
                 log = logger.warning if refused and not _is_bot_fault(error) else logger.error
                 log(
                     "slack.paxminer_mapping.reassign_refused"

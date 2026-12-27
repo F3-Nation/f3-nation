@@ -137,7 +137,7 @@ def test_a_later_refusal_stops_and_reports_what_moved(bot):
     assert "nobody has mapped this channel again since" in message
 
 
-@pytest.mark.parametrize("status", [0, 500])
+@pytest.mark.parametrize("status", [0, 408, 500])
 def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
     bot.event_ids.return_value = list(range(1500))
     bot.api.post.side_effect = [{"reassignedCount": 1000}, F3ApiError(status, "upstream detail")]
@@ -155,7 +155,7 @@ def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
     assert "reason" not in logged.kwargs["extra"]["json_fields"]
 
 
-@pytest.mark.parametrize("status", [0, 500])
+@pytest.mark.parametrize("status", [0, 408, 500])
 def test_an_unanswered_only_batch_does_not_say_whether_events_moved(bot, status):
     bot.api.post.side_effect = F3ApiError(status, "upstream detail")
 

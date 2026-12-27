@@ -56,9 +56,9 @@ reads it: the API takes event instance ids and knows nothing about the channel.
   the API's reason, and that submitting the mapping again finishes it if
   nobody has mapped the channel again since. WHEN the bot's access or the API
   route is at fault, THEN the admin is also told to contact the dev team.
-- **AC-8 — Slack, unknown outcome:** GIVEN the API doesn't answer or answers
-  with a server error, THEN the admin is told the result couldn't be confirmed
-  and that submitting the mapping again is safe if nobody has mapped the
+- **AC-8 — Slack, unknown outcome:** GIVEN the API doesn't answer, or
+  answers with a request timeout (408) or a server error, THEN the admin is
+  told the result couldn't be confirmed and that submitting the mapping again is safe if nobody has mapped the
   channel again since.
 - **AC-9 — Slack, form:** GIVEN the form, WHEN it lists event types, THEN it
   offers only active ones. WHEN the chosen region has no active AO or no
