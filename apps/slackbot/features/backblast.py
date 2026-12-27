@@ -883,6 +883,9 @@ def save_backblast(fields: dict) -> dict:
     """
     if fields.get("eventInstanceId"):
         fields = fields.copy()
+        # The host determines Slack permissions and routing. A stale host must refuse the save, not move the workout.
+        fields["expectedOrgId"] = fields.pop("orgId")
+        fields.pop("eventTypeId", None)
         fields.pop("locationId", None)
         meta = fields["meta"]
         # A form without regional custom inputs can carry a copy of the host region's
@@ -971,7 +974,8 @@ def _save_or_report(
             extra={
                 "json_fields": {
                     "event_instance_id": fields.get("eventInstanceId"),
-                    "org_id": fields.get("orgId"),
+                    # Only the API knows the current host of an existing workout.
+                    "org_id": None if fields.get("eventInstanceId") else fields.get("orgId"),
                     "status": error.status_code,
                     "cause": type(error.__cause__).__name__ if error.__cause__ else None,
                     # The API's refusal messages carry ids, never personal data.
