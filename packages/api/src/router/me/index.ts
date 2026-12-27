@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { and, asc, eq, ilike, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
+import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
 import { UserRole } from "@acme/shared/app/enums";
 
 import { personalUserProcedure, protectedProcedure } from "../../shared";
@@ -377,27 +378,53 @@ export const meRouter = {
       tags: ["Me"],
       summary: "List regions",
       description:
-        "Return all regions (active and inactive) for the region dropdown. Each region includes an isActive flag so the UI can restrict new selections to active ones.",
+        "Return all regions so a saved choice stays visible. Offer only eligible regions for a new home region.",
     })
     .output(
       z.object({
-        orgs: z.array(
-          z.object({
-            id: z.number().int().min(1),
-            name: z.string(),
-            isActive: z.boolean(),
-          }),
-        ),
+        orgs: z
+          .array(
+            z.object({
+              id: z.number().int().min(1).describe("Region organization ID."),
+              name: z.string().describe("Region name."),
+              isActive: z
+                .boolean()
+                .describe("Whether the region itself is active."),
+              isHomeRegionEligible: z
+                .boolean()
+                .describe(
+                  "Whether the region has a complete, active path to a root within the home region depth limit.",
+                ),
+            }),
+          )
+          .describe(
+            "Regions in name order, including ineligible saved choices.",
+          ),
       }),
     )
     .handler(async ({ context: ctx }) => {
+      // Only a path from an active root proves the chain is complete. A cycle
+      // cannot reach a root because each organization has at most one parent.
+      const eligible = sql`(
+        WITH RECURSIVE active_path(id, depth) AS (
+          SELECT id, 0 FROM ${schema.orgs} WHERE parent_id IS NULL AND is_active
+          UNION ALL
+          SELECT child.id, active_path.depth + 1
+          FROM ${schema.orgs} AS child
+          JOIN active_path ON child.parent_id = active_path.id
+          WHERE child.is_active AND active_path.depth < ${ORG_TREE_MAX_DEPTH}
+        )
+        SELECT id FROM active_path
+      ) AS eligible`;
       const regions = await ctx.db
         .select({
           id: schema.orgs.id,
           name: schema.orgs.name,
           isActive: schema.orgs.isActive,
+          isHomeRegionEligible: sql<boolean>`eligible.id IS NOT NULL`,
         })
         .from(schema.orgs)
+        .leftJoin(eligible, sql`eligible.id = ${schema.orgs.id}`)
         .where(eq(schema.orgs.orgType, "region"))
         .orderBy(asc(schema.orgs.name));
 

@@ -9,6 +9,8 @@ from sqlalchemy import and_
 from features import connect as connect_form
 from features import paxminer_mapping
 from features import user as user_form
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_get
 from utilities.slack import actions
@@ -95,14 +97,26 @@ def handle_request(
         return _search_users(value, active_only=True)
     elif action_id == user_form.USER_FORM_BROUGHT_BY:
         return _search_users(value)
+    elif action_id == user_form.USER_FORM_HOME_REGION:
+        # The form supplies the saved region as its initial option, even when it can no longer be chosen.
+        try:
+            regions = get_f3_api_client().get("/v1/me/regions")["orgs"]
+        except (F3ApiError, ValueError):
+            logger.warning("Home region choices unavailable")
+            return []
+        search = (value or "").casefold()
+        return [
+            {"text": {"type": "plain_text", "text": region["name"]}, "value": str(region["id"])}
+            for region in regions
+            if region.get("isHomeRegionEligible") and search in region["name"].casefold()
+        ][:USER_SEARCH_LIMIT]
     elif action_id in [
-        user_form.USER_FORM_HOME_REGION,
         connect_form.SELECT_REGION,
         paxminer_mapping.PAXMINER_REGION,
         actions.DOWNRANGE_REGION_SELECT,
         actions.CALENDAR_HOME_REGION_SEARCH,
     ]:
-        # Handle the home region selection
+        # Workspace connections, historical mappings and contact lookups are not home region assignments.
         filters = [Org.name.ilike(f"%{value}%"), Org.org_type == Org_Type.region]
         if action_id == actions.CALENDAR_HOME_REGION_SEARCH:
             # The calendar always shows the workspace's own region and drops an inactive one, so neither is offered.

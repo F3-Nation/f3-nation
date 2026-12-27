@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from utilities import options
 from utilities.slack import actions
 
@@ -21,8 +23,12 @@ def test_calendar_region_search_offers_matching_regions():
     assert "orgs.id != 1" in compiled
 
 
-def test_downrange_region_search_still_offers_inactive_regions():
-    body = {"action_id": actions.DOWNRANGE_REGION_SELECT, "value": "broo"}
+@pytest.mark.parametrize(
+    "action_id",
+    [actions.DOWNRANGE_REGION_SELECT, options.connect_form.SELECT_REGION, options.paxminer_mapping.PAXMINER_REGION],
+)
+def test_non_profile_lookups_still_offer_inactive_regions(action_id):
+    body = {"type": "block_suggestion", "action_id": action_id, "value": "broo"}
     with patch.object(options, "DbManager") as database:
         database.find_records.return_value = []
 
@@ -31,3 +37,28 @@ def test_downrange_region_search_still_offers_inactive_regions():
     (name_filter,) = database.find_records.call_args.kwargs["filters"]
     assert "is_active" not in str(name_filter)
     assert "orgs.id !=" not in str(name_filter)
+
+
+def test_user_settings_search_offers_only_matching_home_region_destinations():
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "BROO"}
+    with patch.object(options, "get_f3_api_client") as client:
+        get = client.return_value.get
+        get.return_value = {
+            "orgs": [
+                {"id": 1, "name": "Brook Retired", "isActive": False, "isHomeRegionEligible": False},
+                {"id": 2, "name": "Brook Inactive Area", "isActive": True, "isHomeRegionEligible": False},
+                {"id": 3, "name": "North Brook", "isActive": True, "isHomeRegionEligible": True},
+                {"id": 4, "name": "South", "isActive": True, "isHomeRegionEligible": True},
+            ]
+        }
+        result = options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert result == [{"text": {"type": "plain_text", "text": "North Brook"}, "value": "3"}]
+    get.assert_called_once_with("/v1/me/regions")
+
+
+def test_user_settings_does_not_offer_unverified_regions_when_the_api_fails():
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "north"}
+    with patch.object(options, "get_f3_api_client") as client:
+        client.return_value.get.side_effect = options.F3ApiError(503, "Unavailable")
+        assert options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1)) == []

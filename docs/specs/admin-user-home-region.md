@@ -67,6 +67,10 @@ the correction event records who made the change.
   onboarding region list excludes inactive regions and regions beneath inactive
   ancestors so offered choices satisfy the same destination rule. Onboarding
   validates submitted regions against this rule before updating the profile.
+  Me and Slack User Settings offer only eligible destinations while displaying
+  the saved region even if it is no longer eligible. The regions response
+  reports eligibility separately from the region’s own activity because an
+  inactive ancestor can disqualify an otherwise active region.
 - **AC-5** — GIVEN a permitted correction, WHEN the request also attempts an
   unauthorized role change, THEN the whole request is rejected. A successful
   correction does not create, transfer or remove roles implicitly and does not

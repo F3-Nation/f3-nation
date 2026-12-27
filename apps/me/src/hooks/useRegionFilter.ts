@@ -6,7 +6,7 @@ import type { Region } from "@/lib/types";
 // ---------------------------------------------------------------------------
 
 /**
- * Filter regions: include active regions plus the currently-selected region
+ * Filter regions: include eligible regions plus the currently-selected region
  * (even if inactive), then apply an optional search term.
  */
 function filterRegions(
@@ -14,7 +14,9 @@ function filterRegions(
   selectedId: number | null,
   search: string,
 ): Region[] {
-  const base = regions.filter((r) => r.isActive || r.id === selectedId);
+  const base = regions.filter(
+    (r) => r.isHomeRegionEligible || r.id === selectedId,
+  );
   if (!search) return base;
   const lower = search.toLowerCase();
   return base.filter((r) => r.name.toLowerCase().includes(lower));
