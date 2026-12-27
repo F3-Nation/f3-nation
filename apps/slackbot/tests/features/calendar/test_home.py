@@ -2596,6 +2596,66 @@ def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(m
     _images_then_failed_update(monkeypatch, "not_found")
 
 
+@pytest.mark.parametrize("case", ["confirmed", "missing", "different_request"])
+def test_home_joins_only_slack_confirmed_ao_after_repost(brook_event, monkeypatch, case):
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings={"team_id": "T_200"})),
+    )
+    client = MagicMock()
+    client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
+    client.chat_postMessage.return_value = {"ts": "1800000000.000100"}
+    if case == "different_request":
+        monkeypatch.setattr(home, "get_preblast_channel", lambda *_: "C_OTHER")
+    if case != "missing":
+        client.chat_postMessage.return_value["channel"] = "C_T_200"
+    brook_event.preblast_info.event_record.org_meta = {"slack_channel_id": "C_T_200"}
+    events = MagicMock()
+    events.get_by_id.return_value = SimpleNamespace(id=7, org_meta={"slack_channel_id": "C_T_200"})
+    monkeypatch.setattr("features.calendar.event_preblast._build_event_instance_service", lambda: events)
+    saved = home._build_preblast_service.return_value.persist_posted_preblast.return_value
+    saved.previous_preblast_channel = "C_T_200"
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": "C_T_200",
+            "is_channel": True,
+            "is_archived": False,
+            "is_private": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
+    }
+    client.conversations_history.side_effect = [
+        SlackApiError("Not a member", {"error": "not_in_channel"}),
+        {
+            "messages": [
+                {
+                    "ts": "1700000000.000100",
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+                }
+            ]
+        },
+    ]
+    home._update_preblast_post(
+        client,
+        MagicMock(),
+        _brook_settings(default_preblast_destination="ao_channel"),
+        brook_event.preblast_info,
+        7,
+        "U_ACTOR",
+        True,
+    )
+    if case == "confirmed":
+        client.conversations_join.assert_called_once_with(channel="C_T_200")
+        assert client.chat_update.call_args.kwargs["blocks"] == []
+        assert "C_T_200&ts=1800000000.000100" in client.chat_update.call_args.kwargs["text"]
+        client.chat_postEphemeral.assert_not_called()
+    else:
+        client.conversations_join.assert_not_called()
+        client.chat_update.assert_called_once()
+        assert "previous preblast" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
 def test_home_retires_verified_previous_post_after_transient_failure(brook_event):
     client = MagicMock()
     client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
@@ -2675,6 +2735,76 @@ def test_home_fallback_lost_to_an_editor(brook_event, monkeypatch):
     assert repair.call_args.args[4:] == ("C_COPY", "1800000002.000300", fresh)
     assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
     assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+@pytest.mark.parametrize("case", ["confirmed", "missing_response", "missing_winner", "other_winner", "changed_ao"])
+def test_home_conflict_joins_only_for_confirmed_same_ao_copy(brook_event, monkeypatch, case):
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings={"team_id": "T_200"})),
+    )
+    client = MagicMock()
+    channel = "C_T_200"
+    client.chat_update.side_effect = [TimeoutError(), {}, {}]
+    client.chat_postMessage.return_value = {"ts": "1800000002.000300"}
+    if case != "missing_response":
+        client.chat_postMessage.return_value["channel"] = channel
+    brook_event.preblast_info.event_record.org_meta = {"slack_channel_id": channel}
+    home._build_preblast_service.return_value.persist_posted_preblast.side_effect = home.F3ApiError(409, "conflict")
+    winner = SimpleNamespace(
+        id=7,
+        preblast_ts=1800000000.0001,
+        meta={}
+        if case == "missing_winner"
+        else {"preblast_post_channel_id": "C_OTHER" if case == "other_winner" else channel},
+        org_meta={"slack_channel_id": "C_OTHER" if case == "changed_ao" else channel},
+    )
+    home._build_event_instance_service.return_value.get_by_id.return_value = winner
+    monkeypatch.setattr(
+        "features.calendar.event_preblast._build_event_instance_service", home._build_event_instance_service
+    )
+    brook_event.build_preblast_info.side_effect = lambda *args: SimpleNamespace(
+        event_record=winner, attendance_records=[], preblast_blocks=[]
+    )
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": channel,
+            "is_channel": True,
+            "is_private": False,
+            "is_archived": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
+    }
+    client.conversations_history.side_effect = [
+        SlackApiError("Not a member", {"error": "not_in_channel"}),
+        {
+            "messages": [
+                {
+                    "ts": "1800000002.000300",
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+                }
+            ]
+        },
+    ]
+    home._update_preblast_post(
+        client,
+        MagicMock(),
+        _brook_settings(default_preblast_destination="ao_channel"),
+        brook_event.preblast_info,
+        7,
+        "U_ACTOR",
+        True,
+    )
+    if case == "confirmed":
+        client.conversations_join.assert_called_once_with(channel=channel)
+        copy = client.chat_update.call_args_list[1].kwargs
+        assert copy["ts"] == "1800000002.000300" and copy["blocks"] == []
+        assert "C_T_200&ts=1800000000.000100" in copy["text"]
+        client.chat_postEphemeral.assert_not_called()
+    else:
+        client.conversations_join.assert_not_called()
+        assert "previous preblast" in client.chat_postEphemeral.call_args.kwargs["text"]
 
 
 @pytest.fixture
