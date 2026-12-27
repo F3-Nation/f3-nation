@@ -88,12 +88,12 @@ export const useSelectedItem = () => {
     );
     if (realEvent) return realEvent;
 
-    const instance = upcomingInstancesData?.find((i) =>
-      eventId != null && eventId < 0
-        ? i.id === -eventId
-        : i.locationId === selectedLocation.id &&
-          i.cadence &&
-          (eventId === null || i.seriesId === eventId),
+    const instance = upcomingInstancesData?.find(
+      (i) =>
+        i.locationId === selectedLocation.id &&
+        (eventId != null && eventId < 0
+          ? i.id === -eventId
+          : i.cadence && (eventId === null || i.seriesId === eventId)),
     );
     if (instance) {
       return {
