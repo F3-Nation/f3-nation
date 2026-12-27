@@ -328,6 +328,62 @@ describe("Event Instance backblast procedures", () => {
   });
 
   describe("saveBackblast", () => {
+    it("keeps the current AO, its location and all types when a form omits scheduling IDs", async () => {
+      const s = await scheduledSetup();
+      const input = backblastInput(s, { orgId: undefined, formMetaKeys: [] });
+      const ao = await createAO(s.region.id);
+      const location = await createLocation(ao.id);
+      const extraType = await createEventType();
+      await editorOf(s.region);
+      await db
+        .update(schema.eventInstances)
+        .set({ orgId: ao.id, locationId: location.id })
+        .where(eq(schema.eventInstances.id, s.event.id));
+      await db
+        .update(schema.eventInstancesXEventTypes)
+        .set({ eventTypeId: s.newType.id })
+        .where(
+          eq(schema.eventInstancesXEventTypes.eventInstanceId, s.event.id),
+        );
+      await db.insert(schema.eventInstancesXEventTypes).values({
+        eventInstanceId: s.event.id,
+        eventTypeId: extraType.id,
+      });
+
+      await expect(
+        createTestClient().eventInstance.saveBackblast({
+          ...input,
+          expectedOrgId: s.ao.id,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        orgId: ao.id,
+        locationId: location.id,
+        backblast: null,
+        backblastTs: null,
+      });
+      expect(await attendanceOf(s.event.id)).toEqual([]);
+      expect(new Set(await eventTypeIdsOf(s.event.id))).toEqual(
+        new Set([s.newType.id, extraType.id]),
+      );
+
+      await createTestClient().eventInstance.saveBackblast(input);
+
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        orgId: ao.id,
+        locationId: location.id,
+        backblast: input.backblast,
+      });
+      expect(new Set(await eventTypeIdsOf(s.event.id))).toEqual(
+        new Set([s.newType.id, extraType.id]),
+      );
+      expect(await attendanceOf(s.event.id)).toContainEqual({
+        userId: s.q.id,
+        attendanceType: "q",
+        isPlanned: false,
+      });
+    });
+
     it("applies only form edits to the latest event and replaces actual attendance", async () => {
       const s = await scheduledSetup();
       const location = await createLocation(s.ao.id);
@@ -460,37 +516,81 @@ describe("Event Instance backblast procedures", () => {
       expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
     });
 
-    it("keeps every event type when the one sent is already linked", async () => {
+    it.each([
+      ["explicit", {}],
+      ["omitted", { orgId: undefined }],
+    ] as const)(
+      "keeps every event type when the one sent is already linked (%s org)",
+      async (_, options) => {
+        const s = await scheduledSetup();
+        await db.insert(schema.eventInstancesXEventTypes).values({
+          eventInstanceId: s.event.id,
+          eventTypeId: s.newType.id,
+        });
+        await editorOf(s.region);
+
+        await createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, { ...options, eventTypeId: s.oldType.id }),
+        );
+
+        expect(
+          (await eventTypeIdsOf(s.event.id)).sort((a, b) => a - b),
+        ).toEqual([s.oldType.id, s.newType.id].sort((a, b) => a - b));
+      },
+    );
+
+    it.each([{}, { formMetaKeys: [] }])(
+      "moves the event and replaces its types when explicitly requested (%j)",
+      async (options) => {
+        const s = await scheduledSetup();
+        const otherAO = await createAO(s.region.id);
+        await db.insert(schema.eventInstancesXEventTypes).values({
+          eventInstanceId: s.event.id,
+          eventTypeId: s.newType.id,
+        });
+        await editorOf(s.region);
+
+        await createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, {
+            ...options,
+            orgId: otherAO.id,
+            eventTypeId: s.oldType.id,
+          }),
+        );
+
+        expect(await eventInstanceRow(s.event.id)).toMatchObject({
+          orgId: otherAO.id,
+          locationId: s.location.id,
+        });
+
+        expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
+      },
+    );
+
+    it("checks the expected host against the source of an explicit move", async () => {
       const s = await scheduledSetup();
-      await db.insert(schema.eventInstancesXEventTypes).values({
-        eventInstanceId: s.event.id,
-        eventTypeId: s.newType.id,
-      });
+      const destination = await createAO(s.region.id);
       await editorOf(s.region);
+      const client = createTestClient();
+      const move = backblastInput(s, { orgId: destination.id });
 
-      await createTestClient().eventInstance.saveBackblast(
-        backblastInput(s, { eventTypeId: s.oldType.id }),
-      );
-
-      expect((await eventTypeIdsOf(s.event.id)).sort((a, b) => a - b)).toEqual(
-        [s.oldType.id, s.newType.id].sort((a, b) => a - b),
-      );
-    });
-
-    it("replaces the event types with the one sent when the save moves the event", async () => {
-      const s = await scheduledSetup();
-      const otherAO = await createAO(s.region.id);
-      await db.insert(schema.eventInstancesXEventTypes).values({
-        eventInstanceId: s.event.id,
-        eventTypeId: s.newType.id,
+      await expect(
+        client.eventInstance.saveBackblast({
+          ...move,
+          expectedOrgId: destination.id,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        orgId: s.ao.id,
+        backblast: null,
       });
-      await editorOf(s.region);
+      expect(await attendanceOf(s.event.id)).toEqual([]);
 
-      await createTestClient().eventInstance.saveBackblast(
-        backblastInput(s, { orgId: otherAO.id, eventTypeId: s.oldType.id }),
-      );
-
-      expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
+      await client.eventInstance.saveBackblast({
+        ...move,
+        expectedOrgId: s.ao.id,
+      });
+      expect((await eventInstanceRow(s.event.id)).orgId).toBe(destination.id);
     });
 
     it("clears the location when null is sent", async () => {
@@ -588,7 +688,7 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
-    it.each([{}, { formMetaKeys: [] }])(
+    it.each([{}, { formMetaKeys: [] }, { expectedOrgId: 2147483000 }])(
       "creates an unscheduled event with its location, metadata, event type and attendance (%j)",
       async (options) => {
         const s = await scheduledSetup();
@@ -672,6 +772,28 @@ describe("Event Instance backblast procedures", () => {
         ).rejects.toMatchObject({ code });
         await expectUnchanged(s);
       };
+
+      it("checks the stored AO when the form omits the org", async () => {
+        await expectRefused(
+          (s) => backblastInput(s, { orgId: undefined, formMetaKeys: [] }),
+          "UNAUTHORIZED",
+          async (s) => editorOf(await createAO(s.region.id)),
+        );
+      });
+
+      it("checks the stored AO before reporting a stale host", async () => {
+        const other = await createRegionWithAO();
+        await expectRefused(
+          (s) =>
+            backblastInput(s, {
+              orgId: undefined,
+              expectedOrgId: other.ao.id,
+              formMetaKeys: [],
+            }),
+          "UNAUTHORIZED",
+          async () => editorOf(other.region),
+        );
+      });
 
       it("refuses an editor of another region", async () => {
         await expectRefused(
@@ -809,37 +931,42 @@ describe("Event Instance backblast procedures", () => {
       });
     });
 
-    it("saves an event whose own location, event type and org have since been closed", async () => {
-      const s = await scheduledSetup();
-      await db
-        .update(schema.locations)
-        .set({ isActive: false })
-        .where(eq(schema.locations.id, s.location.id));
-      await db
-        .update(schema.eventTypes)
-        .set({ isActive: false })
-        .where(eq(schema.eventTypes.id, s.oldType.id));
-      await db
-        .update(schema.orgs)
-        .set({ isActive: false })
-        .where(eq(schema.orgs.id, s.ao.id));
-      await editorOf(s.region);
+    it.each(["explicit", "omitted"])(
+      "saves an event whose own location, event type and org have since been closed (%s IDs)",
+      async (ids) => {
+        const s = await scheduledSetup();
+        await db
+          .update(schema.locations)
+          .set({ isActive: false })
+          .where(eq(schema.locations.id, s.location.id));
+        await db
+          .update(schema.eventTypes)
+          .set({ isActive: false })
+          .where(eq(schema.eventTypes.id, s.oldType.id));
+        await db
+          .update(schema.orgs)
+          .set({ isActive: false })
+          .where(eq(schema.orgs.id, s.ao.id));
+        await editorOf(s.region);
 
-      await createTestClient().eventInstance.saveBackblast(
-        backblastInput(s, {
+        await createTestClient().eventInstance.saveBackblast(
+          backblastInput(
+            s,
+            ids === "omitted"
+              ? { orgId: undefined, expectedOrgId: s.ao.id, formMetaKeys: [] }
+              : { locationId: s.location.id, eventTypeId: s.oldType.id },
+          ),
+        );
+
+        const row = await eventInstanceRow(s.event.id);
+        expect(row).toMatchObject({
+          backblast: "Backblast! Cold one",
           locationId: s.location.id,
-          eventTypeId: s.oldType.id,
-        }),
-      );
-
-      const row = await eventInstanceRow(s.event.id);
-      expect(row).toMatchObject({
-        backblast: "Backblast! Cold one",
-        locationId: s.location.id,
-        orgId: s.ao.id,
-      });
-      expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
-    });
+          orgId: s.ao.id,
+        });
+        expect(await eventTypeIdsOf(s.event.id)).toEqual([s.oldType.id]);
+      },
+    );
 
     it("refuses creating an event under an AO of another region and creates nothing", async () => {
       const s = await scheduledSetup();
@@ -860,6 +987,46 @@ describe("Event Instance backblast procedures", () => {
         .from(schema.eventInstances)
         .where(eq(schema.eventInstances.orgId, s.ao.id));
       expect(events.map(({ id }) => id)).toEqual([s.event.id]);
+    });
+
+    it("refuses an unscheduled save if the insert returns no event for the supplied AO", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+      await db.execute(sql`
+        create function test_skip_backblast_insert() returns trigger
+        language plpgsql as $$ begin return null; end $$`);
+      try {
+        await db.execute(
+          sql.raw(`create trigger skip_backblast_insert before insert on event_instances
+            for each row when (new.org_id = ${s.ao.id})
+            execute function test_skip_backblast_insert()`),
+        );
+        await expect(
+          createTestClient().eventInstance.saveBackblast(
+            backblastInput(s, {
+              eventInstanceId: undefined,
+              eventTypeId: s.newType.id,
+            }),
+          ),
+        ).rejects.toMatchObject({
+          code: "INTERNAL_SERVER_ERROR",
+          message: "Failed to create the event instance",
+        });
+        expect(
+          await db
+            .select({ id: schema.eventInstances.id })
+            .from(schema.eventInstances)
+            .where(eq(schema.eventInstances.orgId, s.ao.id)),
+        ).toEqual([{ id: s.event.id }]);
+        expect(await attendanceOf(s.event.id)).toEqual([]);
+      } finally {
+        await db.execute(
+          sql`drop trigger if exists skip_backblast_insert on event_instances`,
+        );
+        await db.execute(
+          sql`drop function if exists test_skip_backblast_insert()`,
+        );
+      }
     });
 
     it("answers CONFLICT when a referenced row disappears during the save", async () => {
@@ -911,7 +1078,10 @@ describe("Event Instance backblast procedures", () => {
       // inside the transaction.
       await expect(
         createTestClient().eventInstance.saveBackblast(
-          backblastInput(s, { meta: { Notes: "bad\u0000value" } }),
+          backblastInput(s, {
+            orgId: undefined,
+            meta: { Notes: "bad\u0000value" },
+          }),
         ),
       ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
 
@@ -947,6 +1117,31 @@ describe("Event Instance backblast procedures", () => {
       expect((await eventInstanceRow(regionEvent.id)).locationId).toBe(
         aoLocation.id,
       );
+    });
+
+    it("uses the stored org's own location scope when it has no region", async () => {
+      const s = await scheduledSetup();
+      const nation = await getOrCreateF3NationOrg();
+      const event = await createEventInstance(nation.id);
+      const location = await createLocation(nation.id);
+      await editorOf({ id: nation.id, name: nation.name ?? "F3 Nation" });
+      const input = backblastInput(s, {
+        eventInstanceId: event.id,
+        orgId: undefined,
+        locationId: location.id,
+      });
+
+      await createTestClient().eventInstance.saveBackblast(input);
+      await expect(
+        createTestClient().eventInstance.saveBackblast({
+          ...input,
+          locationId: s.location.id,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await eventInstanceRow(event.id)).toMatchObject({
+        orgId: nation.id,
+        locationId: location.id,
+      });
     });
 
     it("refuses a region's own event a location of the nation above it", async () => {
@@ -1099,6 +1294,28 @@ describe("Event Instance backblast procedures", () => {
       ).rejects.toMatchObject({ code: "BAD_REQUEST" });
       expect((await eventInstanceRow(event.id)).orgId).toBe(s.ao.id);
       expect(await eventTypeIdsOf(event.id)).toEqual([regionType.id]);
+    });
+
+    it("refuses creation without an org even when an event type is supplied", async () => {
+      const s = await scheduledSetup();
+      await editorOf(s.region);
+      const name = `Unscheduled ${uniqueId()}`;
+      await expect(
+        createTestClient().eventInstance.saveBackblast(
+          backblastInput(s, {
+            name,
+            eventInstanceId: undefined,
+            orgId: undefined,
+            eventTypeId: s.newType.id,
+          }),
+        ),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(
+        await db
+          .select({ id: schema.eventInstances.id })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.name, name)),
+      ).toEqual([]);
     });
 
     it("refuses an unscheduled backblast without an event type and creates nothing", async () => {

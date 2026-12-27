@@ -423,8 +423,9 @@ def test_without_a_bot_client_the_backblast_is_saved_and_not_posted(brook):
     logger.error.assert_called_once()
 
 
-def test_a_refused_save_takes_the_post_down_in_that_region(brook):
-    brook.save.side_effect = F3ApiError(400, '{"message": "Every attendee must be active."}')
+@pytest.mark.parametrize("status, reason", [(400, "Every attendee must be active."), (409, "The workout moved.")])
+def test_a_refused_save_takes_the_post_down_in_that_region(brook, status, reason):
+    brook.save.side_effect = F3ApiError(status, json.dumps({"message": reason}))
     client = MagicMock()
 
     orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
