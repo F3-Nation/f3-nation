@@ -15979,7 +15979,7 @@
     },
     "/v1/me/regions": {
       "get": {
-        "description": "Return all regions (active and inactive) for the region dropdown. Each region includes an isActive flag so the UI can restrict new selections to active ones.",
+        "description": "Return all regions so a saved choice stays visible. Offer only eligible regions for a new home region.",
         "operationId": "me.regions",
         "parameters": [
           {
@@ -15993,24 +15993,33 @@
                 "schema": {
                   "properties": {
                     "orgs": {
+                      "description": "Every region in name order, including ones not eligible as a new home region.",
                       "items": {
                         "properties": {
                           "id": {
+                            "description": "Region organization ID.",
                             "maximum": 9007199254740991,
                             "minimum": 1,
                             "type": "integer"
                           },
                           "isActive": {
+                            "description": "Whether the region itself is active.",
+                            "type": "boolean"
+                          },
+                          "isHomeRegionEligible": {
+                            "description": "Whether the region has a complete, active path to a root within the home region depth limit.",
                             "type": "boolean"
                           },
                           "name": {
+                            "description": "Region name.",
                             "type": "string"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "isActive"
+                          "isActive",
+                          "isHomeRegionEligible"
                         ],
                         "type": "object"
                       },
