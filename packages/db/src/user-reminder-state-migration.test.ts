@@ -27,7 +27,7 @@ let db: PGlite;
 
 const states = async () =>
   (
-    await db.query(`
+    await db.query<{ user_id: number; opt_out: boolean; sent: unknown }>(`
       SELECT user_id, home_region_nudge_opt_out AS opt_out, fng_reminders_sent AS sent
       FROM slackbot.user_reminder_state ORDER BY user_id`)
   ).rows;
@@ -70,7 +70,17 @@ it("copies opt-outs and reminder counts out of the profile, and leaves the profi
   ]);
   expect(await profiles()).toEqual(before);
 
+  // The bot inserts only the user id, so the table must supply the rest.
+  await db.exec(
+    "INSERT INTO slackbot.user_reminder_state (user_id) VALUES (4)",
+  );
+  expect(await states()).toContainEqual({
+    user_id: 4,
+    opt_out: false,
+    sent: {},
+  });
+
   // Deleting a person takes the bot's notes about them along instead of being blocked by them.
   await db.exec("DELETE FROM users WHERE id = 3");
-  expect(await states()).toHaveLength(3);
+  expect((await states()).map((state) => state.user_id)).toEqual([1, 2, 4, 11]);
 });

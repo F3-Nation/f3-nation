@@ -211,11 +211,11 @@ def test_claim_for_a_deleted_fng_is_skipped(isolated_postgres):
 
 
 def _hold_state_lock(engine, user_id, received):
-    """Opens a transaction that locks the FNG's reminder-state row and writes ``received`` without committing."""
+    """Opens a transaction that locks the FNG's reminder-state row; ``received`` is written only when it commits.
+    An UPDATE sent earlier would make the claim's INSERT wait too, hiding a missing row lock."""
     session = Session(engine)
     state = session.get(UserReminderState, user_id, with_for_update=True)
     state.fng_reminders_sent = received
-    session.flush()
     return session
 
 
