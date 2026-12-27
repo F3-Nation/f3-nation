@@ -15,7 +15,8 @@ to check the person making the request, not the recipients.
 
 ## 3. User stories
 
-- As a region admin, I can recognize a visiting PAX without making him a member of my region.
+- As a region admin, I can recognize a visiting PAX who already has an F3 account without
+  changing his home region.
 - As a member, I can trust that another region's admins cannot give awards on my region's behalf.
 
 ## 4. Acceptance criteria
@@ -30,6 +31,10 @@ to check the person making the request, not the recipients.
   both before and after recipient lookup.
 - **AC-5** — Refusal saves no awards and announces nothing. Slackbot explains
   the refusal privately to the requester when it can reach them.
+- **AC-6** — If a selected PAX already holds the award for the period, Slackbot
+  refuses the whole batch and privately identifies the existing holders.
+- **AC-7** — A workspace mismatch triggers a settings refresh and a private
+  request to reopen the form.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -41,9 +46,8 @@ it checks the workspace binding under a shared row lock. A reassignment that
 commits first prevents the award; otherwise it waits for the entire batch to
 commit or roll back. Slack delivery happens after the transaction ends.
 
-Membership, an admin
-role elsewhere and `ALL_USERS_ARE_ADMINS` do not grant access. If the bot
-cannot verify access, it refuses the request.
+Membership, an admin role elsewhere and `ALL_USERS_ARE_ADMINS` do not grant access.
+If the bot cannot verify access, it refuses the request.
 
 ## 6. Out of scope / non-goals
 

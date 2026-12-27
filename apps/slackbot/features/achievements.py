@@ -14,7 +14,7 @@ import copy
 import json
 import re
 from datetime import datetime
-from logging import Logger
+from logging import Logger, getLogger
 from typing import Any, Dict, List, Optional
 
 import pytz
@@ -48,7 +48,8 @@ from slack_sdk.models.blocks.block_elements import (
     StaticSelectElement,
 )
 from slack_sdk.web import WebClient
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, tuple_
+from sqlalchemy.exc import IntegrityError
 
 from infrastructure.api_client.client import get_f3_api_client
 from infrastructure.api_client.exceptions import F3ApiError
@@ -113,6 +114,12 @@ ACHIEVEMENT_TAG_DATE = "achievement-tag-date"
 # =============================================================================
 # Service Class - Business Logic
 # =============================================================================
+class AlreadyAwarded(Exception):
+    def __init__(self, user_ids: set[int]):
+        super().__init__("Selected recipients already hold this award.")
+        self.user_ids = user_ids
+
+
 class AchievementService:
     """Service class for achievement business logic."""
 
@@ -238,7 +245,28 @@ class AchievementService:
             current = parse_stored_settings(workspace, settings.team_id)
             if current is None or current.org_id != settings.org_id:
                 return None
-            session.add_all(awards)
+            keys = [(a.achievement_id, a.user_id, a.award_year, a.award_period) for a in awards]
+            holders = select(Achievement_x_User.user_id).where(
+                tuple_(
+                    Achievement_x_User.achievement_id,
+                    Achievement_x_User.user_id,
+                    Achievement_x_User.award_year,
+                    Achievement_x_User.award_period,
+                ).in_(keys)
+            )
+            if existing := set(session.scalars(holders)):
+                raise AlreadyAwarded(existing)
+            try:
+                # Roll back all inserts before looking up a concurrent winner, keeping the workspace lock.
+                with session.begin_nested():
+                    session.add_all(awards)
+                    session.flush()
+            except IntegrityError as error:
+                if getattr(getattr(error.orig, "diag", None), "constraint_name", None) != "achievements_x_users_pkey":
+                    raise
+                if existing := set(session.scalars(holders)):
+                    raise AlreadyAwarded(existing) from error
+                raise
             return current
 
     @staticmethod
@@ -1161,24 +1189,36 @@ def handle_manage_overflow(body: dict, client: WebClient, logger: Logger, contex
 # =============================================================================
 # Tag Achievement Handlers (moved from weaselbot.py)
 # =============================================================================
+WORKSPACE_CHANGED = "Workspace settings changed. Reopen the achievement form."
+
+
 def _authorized_award_settings(body: dict, client: WebClient, region_record: SlackSettings) -> SlackSettings | None:
     actor = safe_get(body, "user", "id") or safe_get(body, "user_id")
     team_id = region_record.team_id
+    message = "Only a region admin can award achievements in this workspace."
     if actor and team_id and region_record.org_id in ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS:
         # Another instance can reassign the workspace or change its announcement channel.
         workspace = DbManager.find_first_record(SlackSpace, filters=[SlackSpace.team_id == team_id])
         stored = parse_stored_settings(workspace, team_id)
-        if (
-            stored
-            and stored.org_id == region_record.org_id
-            and any(
-                identity is not None and identity.slack_id == actor and user.status == User_Status.active
-                for user, identity in get_admin_users(stored.org_id, team_id)
+        if stored is None or stored.org_id != region_record.org_id:
+            getLogger(__name__).warning(
+                "slack.achievement.workspace_changed",
+                extra={
+                    "json_fields": {
+                        "team_id": team_id,
+                        "cached_org_id": region_record.org_id,
+                        "stored_org_id": stored.org_id if stored else None,
+                    }
+                },
             )
+            update_local_region_records()
+            message = WORKSPACE_CHANGED
+        elif any(
+            identity is not None and identity.slack_id == actor and user.status == User_Status.active
+            for user, identity in get_admin_users(stored.org_id, team_id)
         ):
             return stored
 
-    message = "Only a region admin can award achievements in this workspace."
     if actor:
         send_error_response(body, client, message)
     elif view_id := safe_get(body, LOADING_ID):
@@ -1286,7 +1326,12 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         return
 
     achievement_pax_list = safe_get(achievement_data, legacy_actions.ACHIEVEMENT_PAX)
-    achievement_slack_user_list = [get_user(pax, settings, client, logger) for pax in achievement_pax_list]
+    # Multiple Slack identities can refer to the same F3 account.
+    recipients = {}
+    for slack_id in achievement_pax_list:
+        recipient = get_user(slack_id, settings, client, logger)
+        recipients.setdefault(recipient.user_id, recipient)
+    achievement_slack_user_list = list(recipients.values())
     # Recipient lookups can take long enough for the achievement to change.
     achievement_info = _eligible_manual_achievement(achievement_id, settings.org_id)
     if achievement_info is None:
@@ -1320,9 +1365,21 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         )
         for pax in achievement_slack_user_list
     ]
-    current = service.tag_achievements(settings, awards)
+    try:
+        current = service.tag_achievements(settings, awards)
+    except AlreadyAwarded as error:
+        holders = ", ".join(
+            f"<@{pax.slack_id}>" for pax in achievement_slack_user_list if pax.user_id in error.user_ids
+        )
+        # The generic error block wraps text in a code fence, which hides Slack display names.
+        client.chat_postMessage(
+            channel=safe_get(body, "user", "id") or safe_get(body, "user_id"),
+            text=f"Already awarded for this period: {holders}. No awards saved. Remove them and submit again.",
+        )
+        return
     if current is None:
-        send_error_response(body, client, "Workspace settings changed. Reopen the achievement form.")
+        update_local_region_records()
+        send_error_response(body, client, WORKSPACE_CHANGED)
         return
 
     if current.send_achievements:

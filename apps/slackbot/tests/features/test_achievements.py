@@ -524,6 +524,8 @@ def manual_award(monkeypatch):
     transaction = MagicMock()
     session = transaction.return_value.__enter__.return_value
     monkeypatch.setattr(achievements, "session_scope", transaction)
+    refresh = MagicMock()
+    monkeypatch.setattr(achievements, "update_local_region_records", refresh)
     visitor = SimpleNamespace(user_id=21, slack_id="U_VISITOR")
     resolve = MagicMock(return_value=visitor)
     monkeypatch.setattr(achievements, "get_user", resolve)
@@ -538,6 +540,8 @@ def manual_award(monkeypatch):
     session.scalar.return_value = workspace
     monkeypatch.setattr(achievements.DbManager, "find_first_record", MagicMock(return_value=workspace))
     return SimpleNamespace(
+        session=session,
+        refresh=refresh,
         workspace=workspace,
         admin=admin,
         admins=admins,
@@ -623,6 +627,11 @@ def test_unverified_or_reassigned_workspace_refuses_cached_admin(manual_award, m
     bot.write.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
+    assert bot.refresh.call_count == 2
+    assert (
+        bot.client.chat_postMessage.call_args.kwargs["text"]
+        == "Workspace settings changed. Reopen the achievement form."
+    )
 
 
 def _badge(owner, active=True):
@@ -685,6 +694,11 @@ def test_reassignment_during_recipient_lookup_prevents_award(manual_award, monke
     bot.write.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
+    assert bot.refresh.call_count == 1
+    assert (
+        bot.client.chat_postMessage.call_args.kwargs["text"]
+        == "Workspace settings changed. Reopen the achievement form."
+    )
 
 
 @pytest.mark.parametrize("owner", [REGION_ID, None])
@@ -870,3 +884,106 @@ def test_tag_announcements_omit_a_missing_description(manual_award, monkeypatch,
 
     client.chat_postMessage.assert_called_once()
     assert client.chat_postMessage.call_args.kwargs["text"] == expected
+
+
+def test_every_recipient_gets_an_award_in_the_selected_period(manual_award, monkeypatch):
+    bot = manual_award
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
+    monkeypatch.setattr(achievements, "current_date_cst", lambda: "TODAY")
+    bot.resolve.side_effect = lambda slack_id, *_: SimpleNamespace(
+        user_id={"U_VISITOR": 21, "U_SECOND": 22}[slack_id], slack_id=slack_id
+    )
+    body = _award_submission()
+    values = body["view"]["state"]["values"]
+    values[actions.ACHIEVEMENT_PAX][actions.ACHIEVEMENT_PAX]["selected_users"] = ["U_VISITOR", "U_SECOND"]
+    values[actions.ACHIEVEMENT_DATE][actions.ACHIEVEMENT_DATE]["selected_date"] = "2025-03-12"
+    achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
+    awards = bot.write.call_args.args[0]
+    assert [(a.user_id, a.award_year, a.award_period, a.date_awarded) for a in awards] == [
+        (21, 2025, 3, "TODAY"),
+        (22, 2025, 3, "TODAY"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stored", "channels"),
+    [
+        ({"send_achievements": False}, []),
+        ({"achievement_send_option": "post_individually"}, ["C_AWARDS"]),
+        ({"achievement_send_option": "send_in_dms_only"}, ["U_VISITOR"]),
+    ],
+)
+def test_announcement_follows_stored_settings(manual_award, monkeypatch, stored, channels):
+    bot = manual_award
+    bot.region.achievement_channel = "C_STALE"
+    bot.workspace.settings.update(stored)
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
+    achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
+    bot.write.assert_called_once()
+    assert [call.kwargs["channel"] for call in bot.client.chat_postMessage.call_args_list] == channels
+
+
+def test_duplicate_holder_named_privately_without_announcement(manual_award, monkeypatch):
+    bot = manual_award
+    bot.session.scalars.return_value = [21]
+    bot.resolve.side_effect = [
+        SimpleNamespace(user_id=21, slack_id="U_VISITOR"),
+        SimpleNamespace(user_id=22, slack_id="U_SECOND"),
+    ]
+    body = _award_submission()
+    body["view"]["state"]["values"][actions.ACHIEVEMENT_PAX][actions.ACHIEVEMENT_PAX]["selected_users"] = [
+        "U_VISITOR",
+        "U_SECOND",
+    ]
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
+    achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
+    bot.write.assert_not_called()
+    bot.client.chat_postMessage.assert_called_once()
+    message = bot.client.chat_postMessage.call_args.kwargs
+    assert message["channel"] == "U_ADMIN"
+    assert "<@U_VISITOR>" in message["text"]
+    assert "U_SECOND" not in message["text"]
+    assert "Remove" in message["text"]
+    assert "blocks" not in message
+
+
+def test_reopening_uses_refreshed_workspace_for_new_admin(manual_award, monkeypatch):
+    from utilities import helper_functions
+
+    bot = manual_award
+    bot.workspace.settings["org_id"] = 99
+    monkeypatch.setattr(achievements, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [REGION_ID, 99])
+    monkeypatch.setattr(helper_functions, "REGION_RECORDS", {"T_REGION": bot.region})
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[bot.workspace]))
+    monkeypatch.setattr(achievements, "update_local_region_records", helper_functions.update_local_region_records)
+    body = {"user_id": "U_ADMIN", actions.LOADING_ID: "V_LOADING"}
+    logger = MagicMock()
+    achievements.build_tag_achievement_form(body, bot.client, logger, {}, bot.region)
+    assert "Workspace settings changed" in bot.client.views_update.call_args.kwargs["view"]["blocks"][0]["text"]["text"]
+    bot.admins.assert_not_called()
+    refreshed = helper_functions.get_region_record("T_REGION", body, {}, bot.client, logger)
+    achievements.build_tag_achievement_form(body, bot.client, logger, {}, refreshed)
+    bot.admins.assert_called_once_with(99, "T_REGION")
+    bot.options.assert_called_once_with(99)
+
+
+def test_individual_posts_use_write_time_settings_and_one_mention_per_account(manual_award, monkeypatch):
+    bot = manual_award
+    bot.session.scalar.return_value = SimpleNamespace(
+        settings={**bot.workspace.settings, "achievement_send_option": "post_individually"}
+    )
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
+    bot.resolve.side_effect = [
+        SimpleNamespace(user_id=21, slack_id="U_VISITOR"),
+        SimpleNamespace(user_id=21, slack_id="U_ALIAS"),
+        SimpleNamespace(user_id=22, slack_id="U_SECOND"),
+    ]
+    body = _award_submission()
+    values = body["view"]["state"]["values"]
+    values[actions.ACHIEVEMENT_PAX][actions.ACHIEVEMENT_PAX]["selected_users"] = ["U_VISITOR", "U_ALIAS", "U_SECOND"]
+    achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
+    assert [award.user_id for award in bot.write.call_args.args[0]] == [21, 22]
+    assert [call.kwargs["text"] for call in bot.client.chat_postMessage.call_args_list] == [
+        "🏆 *Badge*\n\nEarned by <@U_VISITOR>!",
+        "🏆 *Badge*\n\nEarned by <@U_SECOND>!",
+    ]
