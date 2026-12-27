@@ -2,6 +2,7 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["--strict-config", "--strict-markers"]
+markers = ["postgres: needs the disposable Postgres container (SLACKBOT_POSTGRES_TESTS=1)"]
 
 [tool.coverage.run]
 source = ["application", "infrastructure", "utilities", "features"]

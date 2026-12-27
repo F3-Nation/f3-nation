@@ -7,6 +7,9 @@ session; each test gets its own freshly created database in it, dropped
 afterwards, so no test sees another's schema, rows or connections. The fixture
 points `f3_data_models.utils.get_session` at that database, so
 `session_scope()` in application code writes to it.
+
+`requires_postgres` is the `postgres` marker. CI runs `pytest -m postgres`, so a
+marked test needs no other registration to run there.
 """
 
 import os
@@ -24,10 +27,29 @@ POSTGRES_IMAGE = os.environ.get(
     "SLACKBOT_POSTGRES_IMAGE",
     "postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280",
 )
-requires_postgres = pytest.mark.skipif(
-    os.environ.get("SLACKBOT_POSTGRES_TESTS") != "1",
-    reason="set SLACKBOT_POSTGRES_TESTS=1 to run disposable-Postgres integration tests",
-)
+ENABLE_HINT = "set SLACKBOT_POSTGRES_TESTS=1 to run disposable-Postgres integration tests"
+requires_postgres = pytest.mark.postgres
+
+
+# First, so the marker check also sees the tests `-m` is about to deselect.
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    """Skip the marked tests unless they are enabled, and reject the runs that would hide them."""
+    unmarked = [
+        item.nodeid
+        for item in items
+        if "postgres_server" in item.fixturenames and not item.get_closest_marker("postgres")
+    ]
+    if unmarked:
+        raise pytest.UsageError(f"mark tests that use the database with requires_postgres: {', '.join(unmarked)}")
+    if os.environ.get("SLACKBOT_POSTGRES_TESTS") == "1":
+        return
+    # Every selected test would be skipped, which pytest reports as success.
+    if config.option.markexpr == "postgres":
+        raise pytest.UsageError(ENABLE_HINT)
+    for item in items:
+        if item.get_closest_marker("postgres"):
+            item.add_marker(pytest.mark.skip(reason=ENABLE_HINT))
 
 
 def _url(port, database):
