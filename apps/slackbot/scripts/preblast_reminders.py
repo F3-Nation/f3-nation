@@ -193,17 +193,12 @@ def send_preblast_reminders(force: bool = False):
             event_date=preblast.event.start_date.strftime("%m/%d"),
             event_ao=preblast.org.name,
         )
+        posting_option = preblast.slack_settings.automated_preblast_option or constants.AUTOMATED_PREBLAST_DISABLE
         if not (
             safe_get(preblast.event.meta, META_DO_NOT_SEND_AUTO_PREBLASTS)
-            or preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_DISABLE
-            or (
-                preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_Q_ONLY
-                and not preblast.q_f3_name
-            )
-            or (
-                preblast.slack_settings.automated_preblast_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY
-                and preblast.has_planned_leader
-            )
+            or posting_option == constants.AUTOMATED_PREBLAST_DISABLE
+            or (posting_option == constants.AUTOMATED_PREBLAST_Q_ONLY and not preblast.q_f3_name)
+            or (posting_option == constants.AUTOMATED_PREBLAST_NO_Q_ONLY and preblast.has_planned_leader)
         ):
             msg += MSG_TEMPLATE_NOT_ABLE
 

@@ -2,7 +2,7 @@ from datetime import date
 from unittest.mock import Mock
 
 import pytest
-from f3_data_models.models import Org_x_SlackSpace, Role, Role_x_User_x_Org, SlackSpace, User, User_Status
+from f3_data_models.models import Org_x_SlackSpace, Role, Role_x_User_x_Org, SlackSpace, SlackUser, User, User_Status
 from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
@@ -68,14 +68,19 @@ def stored(engine):
         return session.scalar(select(SlackSpace.settings).where(SlackSpace.team_id == TEAM_ID))
 
 
-@pytest.mark.parametrize("change", ["non_admin", "revoked", "unlinked", "other_org", "inactive", "reassigned"])
+@pytest.mark.parametrize(
+    "change",
+    ["other_team", "revoked_unchanged", "non_admin", "revoked", "unlinked", "other_org", "inactive", "reassigned"],
+)
 def test_lost_access_hides_switch_and_rejects_open_form(workspace, change):
     view = open_form()
     assert SWITCH in [block.get("block_id") for block in view["blocks"]]
     with workspace.begin() as conn:
-        if change == "non_admin":
+        if change == "other_team":
+            conn.execute(update(SlackUser).where(SlackUser.user_id == Q_USER).values(slack_team_id="T_OTHER"))
+        elif change == "non_admin":
             conn.execute(update(Role).values(name="member"))
-        elif change == "revoked":
+        elif change in ("revoked", "revoked_unchanged"):
             conn.execute(delete(Role_x_User_x_Org))
         elif change == "unlinked":
             conn.execute(delete(Org_x_SlackSpace))
@@ -87,7 +92,7 @@ def test_lost_access_hides_switch_and_rejects_open_form(workspace, change):
             conn.execute(update(SlackSpace).values(settings={"team_id": TEAM_ID, "org_id": 99}))
 
     before = stored(workspace)
-    client = submit(view, "off")
+    client = submit(view, "on" if change == "revoked_unchanged" else "off")
     assert stored(workspace) == before
     assert client.chat_postMessage.call_args.kwargs["channel"] == SLACK_IDS[Q_USER]
     blocks = [block.get("block_id") for block in open_form()["blocks"]]

@@ -702,12 +702,14 @@ def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data,
 @pytest.mark.parametrize(
     "option,q_f3_name,expected_promised",
     [
+        (None, "Synthetic F3 Q", False),
         ("q_only", "Synthetic F3 Q", True),
         ("q_only", None, False),
         ("q_only", "", False),
         (constants.AUTOMATED_PREBLAST_ALWAYS, None, True),
     ],
     ids=[
+        "unset-posting-option",
         "q-only-with-f3-name",
         "q-only-missing-f3-name",
         "q-only-empty-f3-name",
