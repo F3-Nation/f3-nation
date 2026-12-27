@@ -50,6 +50,7 @@ export interface Region {
   id: number;
   name: string;
   isActive: boolean;
+  isHomeRegionEligible: boolean;
 }
 
 /** Lightweight user record for the "Who Brought You?" dropdown */
