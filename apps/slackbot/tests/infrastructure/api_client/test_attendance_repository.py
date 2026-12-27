@@ -8,6 +8,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from f3_data_models.models import Attendance_Type
 
 from infrastructure.api_client.attendance_repository import ApiAttendanceRepository
+from infrastructure.api_client.exceptions import F3ApiError
 
 
 def _attendance(**overrides):
@@ -127,6 +128,33 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
     def test_take_q_without_attendance_body_returns_a_q(self):
         self.client.post.return_value = {"success": True, "attendanceId": 7}
         self.assertEqual(self.repo.take_q(10, 20).attendance_type, Attendance_Type.q)
+
+    def test_take_q_saved_despite_a_lost_response_returns_the_q(self):
+        for status in (0, 502):
+            with self.subTest(status=status):
+                self.client.post.side_effect = F3ApiError(status, "timeout")
+                self.client.get.return_value = {"attendance": [_attendance(attendanceType="q")]}
+                self.assertEqual(self.repo.take_q(10, 20).attendance_type, Attendance_Type.q)
+
+    def test_take_q_that_was_not_saved_raises_the_original_failure(self):
+        failure = F3ApiError(0, "timeout")
+        self.client.post.side_effect = failure
+        for name, read in {
+            "no sign-up": {"return_value": {"attendance": []}},
+            "still a Co-Q": {"return_value": {"attendance": [_attendance(attendanceType="co_q")]}},
+            "read fails too": {"side_effect": F3ApiError(500, "down")},
+        }.items():
+            with self.subTest(name):
+                self.client.get.configure_mock(**{"side_effect": None, **read})
+                with self.assertRaises(F3ApiError) as raised:
+                    self.repo.take_q(10, 20)
+                self.assertIs(raised.exception, failure)
+
+    def test_take_q_the_api_refuses_is_not_read_back(self):
+        self.client.post.side_effect = F3ApiError(409, "Event already has a Q assigned")
+        with self.assertRaises(F3ApiError):
+            self.repo.take_q(10, 20)
+        self.client.get.assert_not_called()
 
     def test_q_endpoint_payloads(self):
         self.client.post.return_value = {"success": True, "attendanceId": 1}

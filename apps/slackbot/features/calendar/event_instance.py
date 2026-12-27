@@ -74,7 +74,7 @@ class EventCreatorNotQError(Exception):
     def __init__(self, failure: F3ApiError):
         self.failure = failure
         super().__init__(
-            "The event was created, but we couldn't sign you up as its Q, so its preblast wasn't posted. "
+            "The event was created, but we couldn't confirm you as its Q, so its preblast wasn't posted. "
             "Don't create the event again: open it on the calendar, take the Q if it's still open, and post the "
             "preblast from there."
         )

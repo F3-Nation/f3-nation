@@ -4,6 +4,7 @@ from f3_data_models.models import Attendance_Type
 
 from application.attendance import AttendanceData
 from infrastructure.api_client.client import F3ApiClient, get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 
 # Highest first: a record linked to several types reads as the first of these it has.
 _TYPE_PRECEDENCE = (Attendance_Type.q, Attendance_Type.co_q, Attendance_Type.pax)
@@ -92,10 +93,23 @@ class ApiAttendanceRepository:
         return None
 
     def take_q(self, event_instance_id: int, user_id: int) -> AttendanceData:
-        result = self._client.post(
-            "/v1/attendance/take-q",
-            json={"eventInstanceId": event_instance_id, "userId": user_id},
-        )
+        """Make the user the Q. A failure is raised only if a follow-up read can't confirm they became the Q."""
+        try:
+            result = self._client.post(
+                "/v1/attendance/take-q",
+                json={"eventInstanceId": event_instance_id, "userId": user_id},
+            )
+        except F3ApiError as error:
+            # A network or server error can hide a write that was saved; a 4xx means the API refused it.
+            if 400 <= error.status_code < 500:
+                raise
+            try:
+                saved = self._find_planned(event_instance_id, user_id)
+            except F3ApiError:
+                saved = None
+            if saved is None or saved.attendance_type != Attendance_Type.q:
+                raise error
+            return saved
         raw = result.get("attendance") or result.get("result")
         if raw:
             return _parse_attendance(raw)

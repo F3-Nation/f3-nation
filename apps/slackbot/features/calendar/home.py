@@ -1154,19 +1154,19 @@ def _take_q(event_instance_id: int, user_id: int) -> bool:
 
 
 def _has_planned_record(event_instance_id: int, user_id: int) -> bool:
-    """Whether the user is signed up for the event, as a PAX, Q or Co-Q."""
+    """Whether the user has any planned attendance for the event."""
     planned = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
     return any(a.user_id == user_id for a in planned)
 
 
 def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
-    """Record the user's HC, acting as them when the bot may act for users; False, writing nothing, when they already
-    have a planned record."""
+    """Record the user's HC, acting as them when the bot may act for users; False when they already have a
+    planned record, including one that made them a leader while this ran."""
     if _has_planned_record(event_instance_id, user_id):
         logger.warning(f"User {user_id} already has an attendance record for event instance {event_instance_id}")
         return False
     try:
-        _build_attendance_service().add_hc(event_instance_id, user_id, acting_user_id=user_id)
+        saved = _build_attendance_service().add_hc(event_instance_id, user_id, acting_user_id=user_id)
     except F3ApiError as error:
         # The write may have been saved even though it failed here (a lost response, or the user's own simultaneous HC
         # saved first). A saved record counts as signed up, so the views refresh; the preblast HC reply deduplicates.
@@ -1176,7 +1176,8 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
             f"HC by user {user_id} on event instance {event_instance_id} failed with status {error.status_code}, "
             "but their record is saved; refreshing"
         )
-    return True
+        return True
+    return saved.attendance_type not in LEADER_ATTENDANCE_TYPES
 
 
 def _un_hc(event_instance_id: int, user_id: int) -> bool:

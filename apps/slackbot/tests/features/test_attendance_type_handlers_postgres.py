@@ -444,6 +444,24 @@ def test_nearby_events_hc_by_a_user_already_signed_up_changes_and_announces_noth
     nearby.modal.assert_called_once()
 
 
+@pytest.mark.parametrize("new_type", [Attendance_Type.q, Attendance_Type.co_q])
+def test_nearby_events_hc_of_a_user_made_a_leader_meanwhile_announces_nothing(db, nearby, new_type):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+    read = nearby.api.get.side_effect
+
+    def promote_after_the_first_read(*args, **kwargs):
+        if nearby.api.get.call_count == 2:
+            set_planned_type(db, Q_USER, new_type)
+        return read(*args, **kwargs)
+
+    nearby.api.get.side_effect = promote_after_the_first_read
+
+    nearby.click(Q_USER, actions.NEARBY_EVENTS_HC)
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: new_type}
+    nearby.announce.assert_not_called()
+
+
 @pytest.mark.parametrize("user_id", [PAX_USER, Q_USER, CO_Q_USER])
 def test_nearby_events_un_hc_removes_and_announces_only_a_pax_record(db, nearby, user_id):
     seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
