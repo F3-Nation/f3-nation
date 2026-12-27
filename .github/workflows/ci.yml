@@ -491,6 +491,7 @@ jobs:
           tests/utilities/test_attendance_type_queries_postgres.py
           tests/features/test_attendance_type_handlers_postgres.py
           tests/features/test_paxminer_mapping_postgres.py
+          tests/features/test_manual_awards_postgres.py
           tests/scripts/test_attendance_type_scripts_postgres.py
           tests/scripts/test_calendar_query_postgres.py
           tests/scripts/test_award_achievements_postgres.py
