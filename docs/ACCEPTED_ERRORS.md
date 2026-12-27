@@ -235,10 +235,11 @@ Status values:
   (`apps/map/src/lib/handle-boundary-error.ts`). It asks the server for the
   current page and reloads if that succeeds. Otherwise, or when
   `sessionStorage` is blocked and nothing could stop a reload loop, it
-  reports the original error and the error screen stays up. If a chunk fails
-  within five minutes of such a reload, it reports a `ChunkReloadError` ("A
+  reports the original error, with the reason in its `reload_skipped`
+  property, and the error screen stays up. If a chunk fails within
+  `RELOAD_WINDOW_MS` of such a reload, it reports a `ChunkReloadError` ("A
   code chunk failed to load again after reloading the page") instead of
-  reloading. After five minutes the tab may reload again, so a chunk that
+  reloading. After that window the tab may reload again, so a chunk that
   keeps failing further apart than that isn't reported. The route boundary
   skips an error that already carries a digest. A chunk that fails to load
   outside render is autocaptured by `posthog-js`.
@@ -257,6 +258,7 @@ Status values:
 - **Re-check by:** 3 months after it's applied. Set it back to `active` for a
   week and look at what arrives. Events on days without a map deploy are
   expected (a dropped connection), and one person producing many may be
-  tapping "Try again" while the server check keeps failing. About as many
+  tapping "Try again" while the server check keeps failing
+  (`reload_skipped` says why). About as many
   events as before the automatic reload means the reload isn't working. Never
   suppress `ChunkReloadError`: it is the only sign that a reload didn't help.

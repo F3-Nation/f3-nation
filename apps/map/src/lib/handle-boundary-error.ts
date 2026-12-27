@@ -9,6 +9,10 @@ const RELOAD_WINDOW_MS = 5 * 60 * 1000;
 
 const SERVER_CHECK_TIMEOUT_MS = 10_000;
 
+// The page stays usable until the new one arrives. A chunk error in that gap
+// says nothing about whether the reload helped.
+let reloading = false;
+
 /**
  * Handles an error caught by one of the map's error boundaries: reports it,
  * or reloads the page when that is likely to fix it. Returns a cleanup for
@@ -31,10 +35,12 @@ export function handleBoundaryError(error: unknown): () => void {
 }
 
 async function recoverFromChunkError(error: Error, signal: AbortSignal) {
+  if (reloading) return;
   const serverCheck = new AbortController();
   const cancelServerCheck = () => serverCheck.abort();
   signal.addEventListener("abort", cancelServerCheck);
   const timeout = setTimeout(cancelServerCheck, SERVER_CHECK_TIMEOUT_MS);
+  let reloadSkipped: string;
   try {
     const reloadedAt = Number(sessionStorage.getItem(RELOADED_AT_KEY));
     const sinceReload = Date.now() - reloadedAt;
@@ -56,18 +62,22 @@ async function recoverFromChunkError(error: Error, signal: AbortSignal) {
     if (signal.aborted) return;
     if (response.ok) {
       sessionStorage.setItem(RELOADED_AT_KEY, String(Date.now()));
+      reloading = true;
       window.location.reload();
       return;
     }
-  } catch {
+    reloadSkipped = `HTTP ${response.status}`;
+  } catch (checkError) {
     // The server can't be reached, or storage is blocked and nothing would
     // stop the page from reloading forever.
     if (signal.aborted) return;
+    reloadSkipped =
+      checkError instanceof Error ? checkError.name : String(checkError);
   } finally {
     clearTimeout(timeout);
     signal.removeEventListener("abort", cancelServerCheck);
   }
-  reportClientError(error);
+  reportClientError(error, { reload_skipped: reloadSkipped });
 }
 
 function reportFailedReload(error: Error) {
