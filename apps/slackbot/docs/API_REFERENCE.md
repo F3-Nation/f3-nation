@@ -54,8 +54,10 @@ Strava connections are
 with its own key and no acting user. The key needs `strava_credentials` on F3
 Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
 the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
-authorize URL. Those two calls wait 20 seconds so they outlast the API's
-Strava request. Other calls keep `F3_API_TIMEOUT_SECONDS`.
+authorize URL. Those two calls pass their own `timeout_seconds` so they
+outlast the API's Strava request. A call that passes `timeout_seconds` waits
+for the longer of that and `F3_API_TIMEOUT_SECONDS`; every other call waits for
+`F3_API_TIMEOUT_SECONDS`.
 
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of
@@ -87,6 +89,10 @@ own key. The bot checks that the member is a region admin or Site Q. The API
 checks editor access on the stored host and rejects an inactive workout or a
 host or region mismatch. Send the closure state and optional reason, not the
 schedule or a copy of metadata: unrelated edits must survive the save.
+
+The scheduled home-region job calls `POST /v1/user/home-region/backfill` with
+no acting user. The bot's key needs `entities.manage` on F3 Nation. See
+[Home-region backfill](../../../docs/specs/home-region-backfill.md).
 
 ### Recurring workout end dates
 

@@ -915,7 +915,7 @@ export const userRouter = {
         ineligibleFallbackUserIds: z
           .array(z.number())
           .describe(
-            "Users left without a home region because their fallback is not an active region with active ancestors",
+            "Users whose fallback was not stored: it is not an active region with active ancestors, or its place in the org tree changed during the request",
           ),
       }),
     )

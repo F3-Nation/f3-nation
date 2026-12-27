@@ -22,6 +22,7 @@ class FakeApi:
 
     def post(self, path, json=None, timeout_seconds=None):
         assert path == PATH
+        assert timeout_seconds == update_slack_users.HOME_REGION_TIMEOUT_SECONDS
         self.batches.append(json["users"])
         error = self.failures.get(len(self.batches) - 1)
         if error:
@@ -30,7 +31,7 @@ class FakeApi:
             "assigned": [
                 {"userId": user["userId"], "homeRegionId": 1, "source": "attendance"} for user in json["users"][:1]
             ],
-            "ineligibleFallbackUserIds": [],
+            "ineligibleFallbackUserIds": [user["userId"] for user in json["users"][1:]],
         }
 
     @property
@@ -76,11 +77,19 @@ def _slack_user(record_id, user_id, team_id, slack_updated):
     )
 
 
-def _seed(engine, *, users, slack_users=()):
+def _seed(engine, *, users, slack_users=(), inactive_regions=()):
     """Regions 1-4; workspace T1 serves regions 2 and 1, T2 serves region 3, and T3 serves none."""
     with Session(engine) as session:
         session.add_all(
-            [Org(id=i, name=f"Synthetic region {i}", org_type=Org_Type.region, is_active=True) for i in range(1, 5)]
+            [
+                Org(
+                    id=i,
+                    name=f"Synthetic region {i}",
+                    org_type=Org_Type.region,
+                    is_active=i not in inactive_regions,
+                )
+                for i in range(1, 5)
+            ]
         )
         session.add_all([SlackSpace(id=i, team_id=f"T{i}", workspace_name=f"Workspace {i}") for i in (1, 2, 3)])
         session.flush()
@@ -109,7 +118,7 @@ def test_sends_only_users_without_a_home_region_and_writes_nothing_itself(isolat
 def test_fallback_is_the_latest_slack_account_then_the_lowest_region(isolated_postgres, api):
     _seed(
         isolated_postgres,
-        users={1: None, 2: None, 3: None, 4: None},
+        users={1: None, 2: None, 3: None, 4: None, 5: None},
         slack_users=[
             _slack_user(1, 1, "T1", 5),
             _slack_user(2, 1, "T2", 9),
@@ -118,12 +127,34 @@ def test_fallback_is_the_latest_slack_account_then_the_lowest_region(isolated_po
             # The newest account's workspace serves no region, so the next one is used.
             _slack_user(5, 3, "T3", 9),
             _slack_user(6, 3, "T2", 1),
+            # Updated at the same moment: the lowest record ID wins, whatever order they were stored in.
+            _slack_user(8, 5, "T1", 7),
+            _slack_user(7, 5, "T2", 7),
         ],
     )
 
     update_slack_users.update_home_regions()
 
-    assert api.sent == {1: 3, 2: 1, 3: 3, 4: None}
+    assert api.sent == {1: 3, 2: 1, 3: 3, 4: None, 5: 3}
+
+
+def test_an_active_region_is_preferred_and_an_inactive_one_is_sent_only_alone(isolated_postgres, api):
+    _seed(
+        isolated_postgres,
+        users={1: None, 2: None, 3: None},
+        slack_users=[
+            _slack_user(1, 1, "T1", 5),
+            # The newest account is in the inactive region's workspace.
+            _slack_user(2, 2, "T2", 9),
+            _slack_user(3, 2, "T1", 1),
+            _slack_user(4, 3, "T2", 9),
+        ],
+        inactive_regions={1, 3},
+    )
+
+    update_slack_users.update_home_regions()
+
+    assert api.sent == {1: 2, 2: 2, 3: 3}
 
 
 def test_makes_no_call_when_everyone_has_a_home_region(isolated_postgres, api):
@@ -137,18 +168,27 @@ def test_makes_no_call_when_everyone_has_a_home_region(isolated_postgres, api):
 def test_a_failed_batch_does_not_stop_the_rest_and_fails_the_job(isolated_postgres, api, monkeypatch, caplog):
     caplog.set_level("INFO")
     monkeypatch.setattr(update_slack_users, "HOME_REGION_BATCH_SIZE", 2)
-    _seed(isolated_postgres, users=dict.fromkeys(range(1, 6)))
+    _seed(isolated_postgres, users=dict.fromkeys(range(1, 7)))
     api.failures = {0: F3ApiError(500, "secret response detail"), 1: F3ApiError(0, "secret network detail")}
 
     with pytest.raises(RuntimeError, match=r"^Home-region backfill failed for 2 of 3 batches$"):
         update_slack_users.update_home_regions()
 
-    assert [[user["userId"] for user in batch] for batch in api.batches] == [[1, 2], [3, 4], [5]]
+    assert [[user["userId"] for user in batch] for batch in api.batches] == [[1, 2], [3, 4], [5, 6]]
     failures = [r.json_fields for r in caplog.records if r.levelname == "ERROR"]
-    assert failures == [{"event": "slack.home_region.refresh_failed", "error_type": "F3ApiError"}] * 2
+    assert failures == [
+        {
+            "event": "slack.home_region.refresh_failed",
+            "error_type": "F3ApiError",
+            "status": status,
+            "first_user_id": first,
+            "last_user_id": last,
+        }
+        for status, first, last in (("500", 1, 2), ("0", 3, 4))
+    ]
     summary = [r.json_fields for r in caplog.records if "summary" in getattr(r, "json_fields", {}).get("event", "")]
     assert summary == [
-        {"event": "slack.home_region.refresh_summary", "candidates": 5, "assigned": 1, "ineligible_fallbacks": 0}
+        {"event": "slack.home_region.refresh_summary", "candidates": 6, "assigned": 1, "ineligible_fallbacks": 1}
     ]
     assert "secret" not in caplog.text
 

@@ -47,10 +47,11 @@ Members are not notified.
 - **AC-7** — A request lists each user once and at most 500 users. A longer list
   returns `PAYLOAD_TOO_LARGE` and changes nothing.
 - **AC-8** — All of a request's changes commit together or not at all.
-- **AC-9** — The bot sends every user with no home region. The fallback comes
-  from the user's Slack account with the greatest `slack_updated` (NULL last,
-  then lowest ID) whose workspace serves a region. A workspace that serves
-  several regions gives the one with the lowest ID.
+- **AC-9** — The bot sends every user with no home region. The fallback is a
+  region served by the workspace of one of the user's Slack accounts. An active
+  region is preferred over any other. Among equals, it comes from the account
+  with the greatest `slack_updated` (NULL last, then lowest account ID), then
+  the lowest region ID.
 - **AC-10** — GIVEN a batch that fails WHEN the job runs THEN the other batches
   still run and the job raises an error at the end. Users in the failed batch
   are sent again on the next run.
@@ -74,7 +75,7 @@ person.
 ## 7. Critical-path test cases
 
 - [API tests](../../packages/api/src/router/user-home-region-backfill.test.ts)
-  cover AC-1 to AC-7 and authorization against PostgreSQL.
+  cover AC-1 to AC-8 and authorization against PostgreSQL.
 - [Bot tests](../../apps/slackbot/tests/scripts/test_home_region_backfill_postgres.py)
   cover AC-9 and AC-10 with the API faked.
 
@@ -82,5 +83,6 @@ person.
 
 - `slack.home_region.refresh_summary` counts the users sent, the home regions
   assigned and the fallbacks refused.
-- `slack.home_region.refresh_failed` records each failed batch by error type
-  only, because response text can hold request data.
+- `slack.home_region.refresh_failed` records each failed batch by error type, API
+  status and the batch's first and last user ID, never response text, because
+  that can hold request data.

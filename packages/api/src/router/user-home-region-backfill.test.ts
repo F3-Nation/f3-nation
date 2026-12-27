@@ -45,19 +45,10 @@ describe("user.backfillHomeRegions", () => {
     return user!.id;
   };
 
-  const attend = async (
-    userId: number,
+  const createEvent = async (
     orgId: number,
     startDate: string,
-    {
-      startTime = "0530",
-      isPlanned = false,
-      isActive = true,
-    }: {
-      startTime?: string | null;
-      isPlanned?: boolean;
-      isActive?: boolean;
-    } = {},
+    { startTime = "0530", isActive = true } = {},
   ) => {
     const [instance] = await db
       .insert(schema.eventInstances)
@@ -71,9 +62,22 @@ describe("user.backfillHomeRegions", () => {
       })
       .returning({ id: schema.eventInstances.id });
     eventInstanceIds.push(instance!.id);
+    return instance!.id;
+  };
+
+  const attend = async (
+    userId: number,
+    orgId: number,
+    startDate: string,
+    {
+      isPlanned = false,
+      ...event
+    }: { startTime?: string; isPlanned?: boolean; isActive?: boolean } = {},
+  ) => {
+    const eventInstanceId = await createEvent(orgId, startDate, event);
     await db
       .insert(schema.attendance)
-      .values({ userId, eventInstanceId: instance!.id, isPlanned });
+      .values({ userId, eventInstanceId, isPlanned });
   };
 
   const homeRegionOf = async (userId: number) => {
@@ -151,6 +155,90 @@ describe("user.backfillHomeRegions", () => {
     await backfill([{ userId }]);
 
     expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("breaks a tie on date and time by the lowest event ID", async () => {
+    const other = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    const userId = await createUser();
+    const lower = await createEvent(orgs.ao.id, "2024-03-01");
+    const higher = await createEvent(other.id, "2024-03-01");
+    for (const eventInstanceId of [higher, lower])
+      await db
+        .insert(schema.attendance)
+        .values({ userId, eventInstanceId, isPlanned: false });
+
+    await backfill([{ userId }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("gives each user in a batch their own region", async () => {
+    const other = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    const first = await createUser();
+    const second = await createUser();
+    const elsewhere = await createUser();
+    const viaFallback = await createUser();
+    await attend(first, orgs.ao.id, "2024-03-01");
+    await attend(second, orgs.ao.id, "2024-03-02");
+    await attend(elsewhere, other.id, "2024-03-03");
+
+    const result = await backfill([
+      { userId: first },
+      { userId: second },
+      { userId: elsewhere },
+      { userId: viaFallback, fallbackRegionId: other.id },
+    ]);
+
+    expect(result.assigned).toHaveLength(4);
+    expect(await homeRegionOf(first)).toBe(orgs.region.id);
+    expect(await homeRegionOf(second)).toBe(orgs.region.id);
+    expect(await homeRegionOf(elsewhere)).toBe(other.id);
+    expect(await homeRegionOf(viaFallback)).toBe(other.id);
+  });
+
+  it("saves nothing when one of the batch's writes fails", async () => {
+    const other = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    const first = await createUser();
+    const second = await createUser();
+    if (!globalThis.db) throw new Error("Database fixture was not initialized");
+    const transaction = db.transaction.bind(db);
+    let writes = 0;
+    const spy = vi
+      .spyOn(globalThis.db, "transaction")
+      .mockImplementationOnce((callback, config) =>
+        transaction(async (tx) => {
+          const update = tx.update.bind(tx);
+          vi.spyOn(tx, "update").mockImplementation((table) => {
+            writes += 1;
+            if (writes === 2) throw new Error("Synthetic write failure");
+            return update(table);
+          });
+          return callback(tx);
+        }, config),
+      );
+    try {
+      await expect(
+        backfill([
+          { userId: first, fallbackRegionId: orgs.region.id },
+          { userId: second, fallbackRegionId: other.id },
+        ]),
+      ).rejects.toThrow();
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(writes).toBe(2);
+    expect(await homeRegionOf(first)).toBeNull();
+    expect(await homeRegionOf(second)).toBeNull();
   });
 
   it("counts a sign-up for a cancelled event", async () => {
