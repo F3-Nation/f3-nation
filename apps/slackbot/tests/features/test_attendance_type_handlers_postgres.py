@@ -466,7 +466,7 @@ def test_nearby_events_hc_of_a_user_made_a_leader_meanwhile_keeps_the_record(db,
     nearby.announce.assert_not_called()
 
 
-@pytest.mark.parametrize("status", [0, 500])
+@pytest.mark.parametrize("status", [0, 408, 500])
 @pytest.mark.parametrize("new_type", [Attendance_Type.pax, Attendance_Type.q, Attendance_Type.co_q])
 def test_nearby_events_failed_hc_announces_only_a_saved_pax_record(db, nearby, new_type, status):
     seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
@@ -524,21 +524,22 @@ def test_nearby_events_un_hc_without_a_sign_up_announces_nothing(db, nearby):
     nearby.modal.assert_called_once()
 
 
-def test_nearby_events_un_hc_saved_despite_a_lost_response_is_announced(db, nearby):
+@pytest.mark.parametrize("status", [0, 408, 500])
+def test_nearby_events_un_hc_saved_despite_a_failed_response_is_announced(db, nearby, status):
     seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
     remove = nearby.api.delete.side_effect
 
-    def remove_then_lose_the_response(*args, **kwargs):
+    def remove_then_fail(*args, **kwargs):
         remove(*args, **kwargs)
-        raise F3ApiError(0, "timeout")
+        raise F3ApiError(status, "failed")
 
-    nearby.api.delete.side_effect = remove_then_lose_the_response
+    nearby.api.delete.side_effect = remove_then_fail
 
     nearby.click(PAX_USER, actions.NEARBY_EVENTS_UN_HC)
 
     assert PAX_USER not in planned_attendance(db)
     nearby.announce.assert_called_once()
-    assert "status 0" in nearby.logger.warning.call_args.args[0]
+    assert f"status {status}" in nearby.logger.warning.call_args.args[0]
 
 
 def test_nearby_events_un_hc_the_api_refuses_is_not_announced_when_the_record_goes_meanwhile(db, nearby):

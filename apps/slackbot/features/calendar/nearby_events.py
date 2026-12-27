@@ -535,9 +535,8 @@ def handle_nearby_events_hc_action(
         try:
             announce = home._un_hc(event_instance_id, user_id)
         except F3ApiError as error:
-            # A network or server error can hide a removal that was saved; a 4xx means the API refused it.
-            refused = 400 <= error.status_code < 500
-            if refused or home._planned_type(event_instance_id, user_id) is not None:
+            # Any failure but a refusal can hide a removal that was saved.
+            if error.refused or home._planned_type(event_instance_id, user_id) is not None:
                 raise
             logger.warning(
                 f"Un-HC by user {user_id} on event instance {event_instance_id} failed with status "

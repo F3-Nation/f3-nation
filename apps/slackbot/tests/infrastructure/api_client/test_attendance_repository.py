@@ -140,7 +140,7 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
         self.assertEqual(self.repo.take_q(10, 20).attendance_type, Attendance_Type.q)
 
     def test_take_q_saved_despite_a_lost_response_returns_the_q(self):
-        for status in (0, 502):
+        for status in (0, 408, 502):
             with self.subTest(status=status):
                 self.client.post.side_effect = F3ApiError(status, "timeout")
                 self.client.get.return_value = {"attendance": [_attendance(attendanceType="q")]}

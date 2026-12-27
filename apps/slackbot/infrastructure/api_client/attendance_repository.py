@@ -99,16 +99,16 @@ class ApiAttendanceRepository:
         return None
 
     def take_q(self, event_instance_id: int, user_id: int) -> AttendanceData:
-        """Make the user the Q. An API refusal (4xx) is raised at once; after a network or server error, a roster read
-        that shows them as the Q counts as success, and anything else raises the error."""
+        """Make the user the Q. An API refusal is raised at once; after a network error, timeout or server error, a
+        roster read that shows them as the Q counts as success, and anything else raises the error."""
         try:
             result = self._client.post(
                 "/v1/attendance/take-q",
                 json={"eventInstanceId": event_instance_id, "userId": user_id},
             )
         except F3ApiError as error:
-            # A network or server error can hide a write that was saved; a 4xx means the API refused it.
-            if 400 <= error.status_code < 500:
+            # Any failure but a refusal can hide a write that was saved.
+            if error.refused:
                 raise
             try:
                 saved = self._find_planned(event_instance_id, user_id)

@@ -118,9 +118,9 @@ its channel.
   sign-up changes, and the lineup is redrawn to show that Q. GIVEN the API
   refuses the sign-up for any other reason, THEN the member gets the bot's
   error message and is not told they signed up. GIVEN the API's reply is lost
-  or it returns a server error, THEN the bot reads the event's roster: if the
-  member is its Q, the sign-up counts as successful; otherwise they get the
-  same error message.
+  or times out, or it returns a server error, THEN the bot reads the event's
+  roster: if the member is its Q, the sign-up counts as successful; otherwise
+  they get an API error message.
 
 ## 5. Roles & authorization (RBAC)
 

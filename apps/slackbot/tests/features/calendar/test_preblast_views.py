@@ -983,7 +983,13 @@ def test_an_hc_redraws_the_preblast_but_announces_only_a_saved_pax_record(curren
         handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
 
     client.chat_update.assert_called_once()
-    assert thread_reply.called is (saved_type == Attendance_Type.pax)
+    if saved_type == Attendance_Type.pax:
+        thread_reply.assert_called_once()
+        # Positional: client, logger, region record, then the channel, thread and member.
+        assert thread_reply.call_args.args[3:] == ("C_PREBLAST", "1700000000.000100", "U_ACTOR")
+        assert thread_reply.call_args.kwargs == {"is_hc": True, "event_instance_id": 42}
+    else:
+        thread_reply.assert_not_called()
 
 
 def test_in_modal_hc_is_made_on_behalf_of_the_slack_user():
