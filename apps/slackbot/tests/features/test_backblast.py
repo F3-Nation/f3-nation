@@ -1474,6 +1474,9 @@ def _downrange(
     clients=None,
     region_name="Home Region",
     org=None,
+    title="Workout",
+    image_alt_text="Workout",
+    image_urls=(),
 ):
     """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100.
 
@@ -1512,7 +1515,8 @@ def _downrange(
             user_ids=user_ids,
             existing_posts=list(existing_posts),
             update_existing=update_existing,
-            title="Workout",
+            title=title,
+            image_alt_text=image_alt_text,
             the_date=datetime.date(2026, 10, 5),
             ao_name="The AO",
             q_name="Q",
@@ -1525,7 +1529,7 @@ def _downrange(
                 "type": "rich_text",
                 "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Great workout"}]}],
             },
-            image_urls=[],
+            image_urls=list(image_urls),
             icon_url=None,
         )
     return clients
@@ -1564,6 +1568,24 @@ def test_every_line_of_a_downrange_copy_starts_at_the_left_edge():
         "*FNGs*: ",
         "*COUNT*: 2",
     ]
+
+
+def test_a_downrange_photo_is_described_by_the_unescaped_title():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    _downrange(
+        [2],
+        record=MagicMock(),
+        clients={"T_DR": client},
+        title="Hill &amp; Valley",
+        image_alt_text="Hill & Valley",
+        image_urls=["https://example.com/photo.jpg"],
+    )
+
+    blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+    assert blocks[0]["text"]["text"].startswith(":airplane: *Downrange! Hill &amp; Valley*")
+    assert [b["alt_text"] for b in blocks if b["type"] == "image"] == ["Hill & Valley"]
 
 
 def test_an_edit_updates_the_downrange_copy_already_posted():
@@ -1704,6 +1726,7 @@ def test_a_failed_destination_lookup_skips_only_that_region():
             existing_posts=[],
             update_existing=False,
             title="Workout",
+            image_alt_text="Workout",
             the_date=datetime.date(2026, 10, 5),
             ao_name="The AO",
             q_name="Q",

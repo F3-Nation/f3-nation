@@ -1525,6 +1525,7 @@ COUNT: {count}
         existing_posts=safe_get(event.meta if event else {}, "downrange_posts") or [],
         update_existing=create_or_edit == "edit",
         title=title,
+        image_alt_text=title,
         the_date=the_date,
         ao_name=event_org.name,
         q_name=q_name,
@@ -1561,6 +1562,7 @@ def cross_post_downrange(
     existing_posts: List[dict],
     update_existing: bool,
     title: str,
+    image_alt_text: str,
     the_date,
     ao_name: str,
     q_name: str,
@@ -1577,7 +1579,9 @@ def cross_post_downrange(
     """Post a copy of a backblast in the downrange channel of each attendee's home region other than the event's, for
     the regions that accept them, and record the posts in the event's `meta.downrange_posts`.
 
-    `moleskin` must already name people and channels in plain text, since it is posted in other workspaces. With
+    `title` goes into mrkdwn, so a caller escapes what a user typed; `image_alt_text` describes each photo and Slack
+    shows it as plain text, so it stays unescaped. `moleskin` must already name people and channels in plain text,
+    since it is posted in other workspaces. With
     `update_existing`, a region that already has a copy gets it updated instead of a new one. Each region's post or
     update is best effort: a failed one is logged and the rest still get theirs; a region whose settings or bot client
     can't be loaded is skipped.
@@ -1655,7 +1659,7 @@ def cross_post_downrange(
             for url in image_urls:
                 cross_blocks.append(
                     slack_orm.image_or_link_block(
-                        alt_text=title,
+                        alt_text=image_alt_text,
                         image_url=url,
                     ).as_form_field()
                 )

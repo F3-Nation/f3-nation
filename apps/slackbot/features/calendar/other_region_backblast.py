@@ -603,6 +603,8 @@ def handle_other_region_backblast_post(
             existing_posts=safe_get(event.meta or {}, "downrange_posts") or [],
             update_existing=False,
             title=escape_mrkdwn(title),
+            # Slack shows alt text as typed, so it stays unescaped.
+            image_alt_text=title[:SLACK_IMAGE_ALT_TEXT_MAX_CHARS],
             the_date=event.start_date,
             ao_name=escape_mrkdwn(event.org.name),
             q_name=escape_mrkdwn(q_name),
