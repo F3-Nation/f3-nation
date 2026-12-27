@@ -398,6 +398,9 @@ if __name__ == "__main__":
     unittest.main()
 
 
+CONTACT_FIELDS = {"website", "phone", "twitter", "facebook", "instagram"}
+
+
 @pytest.mark.parametrize("description, expected", [(None, None), ("", None), ("New description", "New description")])
 @pytest.mark.parametrize("with_logo", [False, True])
 def test_edit_description_reaches_api_through_raw_submission(description, expected, with_logo):
@@ -446,6 +449,9 @@ def test_edit_description_reaches_api_through_raw_submission(description, expect
         assert "logoUrl" not in payload
     assert "defaultLocationId" not in payload
     assert "meta" not in payload
+    # The form doesn't show the AO's contact fields, so every save leaves them out to keep the stored values.
+    for call in client.post.call_args_list:
+        assert CONTACT_FIELDS.isdisjoint(call.kwargs["json"])
 
 
 def test_edit_without_description_input_preserves_description():
@@ -506,3 +512,4 @@ def test_create_empty_description_preserves_create_payload(with_logo):
     if with_logo:
         assert client.post.call_args.kwargs["json"]["id"] == 7
         assert client.post.call_args.kwargs["json"]["logoUrl"] == "https://example.com/logo.png"
+        assert CONTACT_FIELDS.isdisjoint(client.post.call_args.kwargs["json"])
