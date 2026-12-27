@@ -18,6 +18,9 @@ to run against a local API are in [API_REFERENCE.md](API_REFERENCE.md).
   to tables holding Slack-only state: Slack workspaces, Slack accounts, the
   link between an org and its workspace, and the `slackbot` schema, listed
   in `BOT_OWNED_TABLES` and `BOT_OWNED_SCHEMA` in `utilities/constants.py`.
+  The one exception on that list is `user_reminder_state` (home-region nudge
+  opt-outs and FNG reminder counts): it is shared F3 data that the bot writes
+  directly only until the API has endpoints for it.
   A test in `tests/test_shared_table_writes.py` fails when a file's count
   of detected direct writes to any other table differs from its baseline
   file, which lists the writes still to move and shrinks as each one moves
@@ -26,8 +29,8 @@ to run against a local API are in [API_REFERENCE.md](API_REFERENCE.md).
   bot keeps its own Slack bookkeeping (a dismissed reminder, a posted
   message's timestamp, where a message was cross-posted) in the `meta` column
   of a shared row, that state moves to a bot-owned table, not to the API. A
-  value a person entered about themselves or their region is F3 data and
-  goes through the API.
+  value a person entered about themselves or their region, or one another app
+  will need once the bot is gone, is F3 data and goes through the API.
 - **The rules move with the data.** When the bot decides something about F3
   data (whether it's valid, who's eligible, who's due a reminder), that
   decision moves into the API with tests. The bot keeps only rendering Slack

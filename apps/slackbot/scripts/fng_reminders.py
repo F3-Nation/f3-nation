@@ -166,7 +166,7 @@ def _contacts_behind(fng: User, received: dict[str, int], due: int) -> list[int]
 def _lock_reminder_state(session: Session, user_id: int) -> UserReminderState | None:
     """Locks the FNG's reminder state, creating it if he has none, or returns None if he was deleted. Counts must be
     read and written under this lock in one transaction; otherwise an overlapping run's counts would be overwritten.
-    It locks the bot's own row because locking his ``users`` row takes write access to that table."""
+    It locks this row because locking his ``users`` row takes write access to that table."""
     # Held only for a read and a write, so waiting is short; the timeout bounds a writer that holds it longer. When
     # claiming, its error writes nothing, so he is retried in the next day's catch-up.
     session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": LOCK_TIMEOUT})

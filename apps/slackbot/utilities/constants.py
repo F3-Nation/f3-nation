@@ -30,12 +30,14 @@ SLACK_SCOPES = "SLACK_SCOPES"
 PASSWORD_ENCRYPT_KEY = "PASSWORD_ENCRYPT_KEY"
 APP_URL = "APP_URL"
 
-# Tables holding Slack-only state, which the bot may keep writing directly.
+# Tables the bot may write directly. All but user_reminder_state hold
+# Slack-only state. user_reminder_state is shared F3 data that has no API
+# endpoints yet; drop it from this list when the bot saves it through the API.
 # Every other table is shared F3 data and is written through the F3 API.
 # tests/shared_table_writes.py checks the bot's code against this list. The
 # bot's database login can be limited to these tables once the baseline in
 # tests/shared_table_writes_baseline.json is empty.
-BOT_OWNED_TABLES = frozenset({"slack_spaces", "slack_users", "orgs_x_slack_spaces"})
+BOT_OWNED_TABLES = frozenset({"slack_spaces", "slack_users", "orgs_x_slack_spaces", "user_reminder_state"})
 BOT_OWNED_SCHEMA = "slackbot"
 
 DATABASE_HOST = "DATABASE_HOST"

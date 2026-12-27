@@ -352,7 +352,7 @@ def save_nudge_opt_out(user_id: int) -> None:
             .values(user_id=user_id, home_region_nudge_opt_out=True)
             .on_conflict_do_update(
                 index_elements=[UserReminderState.user_id],
-                set_={"home_region_nudge_opt_out": True, "updated_at": func.now()},
+                set_={"home_region_nudge_opt_out": True, "updated": func.timezone("utc", func.now())},
             )
         )
 

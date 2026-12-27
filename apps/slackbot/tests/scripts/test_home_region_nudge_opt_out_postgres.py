@@ -1,4 +1,4 @@
-"""An opt-out tapped on a nudge is saved in the bot's own table, and the monthly job honors it."""
+"""An opt-out tapped on a nudge is saved in the member's reminder state, and the monthly job honors it."""
 
 import logging
 from datetime import date

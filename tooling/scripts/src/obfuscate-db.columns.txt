@@ -562,6 +562,11 @@ public.update_requests.submitted_by:character varying
 public.update_requests.submitter_validated:boolean
 public.update_requests.token:uuid
 public.update_requests.updated:timestamp without time zone
+public.user_reminder_state.created:timestamp without time zone
+public.user_reminder_state.fng_reminders_sent:jsonb
+public.user_reminder_state.home_region_nudge_opt_out:boolean
+public.user_reminder_state.updated:timestamp without time zone
+public.user_reminder_state.user_id:integer
 public.user_strava_credentials.access_token:text
 public.user_strava_credentials.athlete_id:bigint
 public.user_strava_credentials.expires_at:bigint
@@ -815,8 +820,3 @@ slackbot.f3versary_delivery_runs.slack_space_id:integer
 slackbot.f3versary_delivery_runs.status:character varying
 slackbot.f3versary_delivery_runs.target_date:date
 slackbot.f3versary_delivery_runs.updated_at:timestamp with time zone
-slackbot.user_reminder_state.created_at:timestamp with time zone
-slackbot.user_reminder_state.fng_reminders_sent:jsonb
-slackbot.user_reminder_state.home_region_nudge_opt_out:boolean
-slackbot.user_reminder_state.updated_at:timestamp with time zone
-slackbot.user_reminder_state.user_id:integer

@@ -31,7 +31,7 @@ const states = async () =>
   (
     await db.query<{ user_id: number; opt_out: boolean; sent: unknown }>(`
       SELECT user_id, home_region_nudge_opt_out AS opt_out, fng_reminders_sent AS sent
-      FROM slackbot.user_reminder_state ORDER BY user_id`)
+      FROM user_reminder_state ORDER BY user_id`)
   ).rows;
 
 const profiles = async () =>
@@ -40,7 +40,6 @@ const profiles = async () =>
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(`
-    CREATE SCHEMA slackbot;
     CREATE TABLE users (id integer PRIMARY KEY, meta jsonb);
   `);
   for (const [id, meta] of Object.entries(PROFILES)) {
@@ -74,9 +73,7 @@ it("copies opt-outs and reminder counts out of the profile, and leaves the profi
   expect(await profiles()).toEqual(before);
 
   // The bot inserts only the user id, so the table must supply the rest.
-  await db.exec(
-    "INSERT INTO slackbot.user_reminder_state (user_id) VALUES (4)",
-  );
+  await db.exec("INSERT INTO user_reminder_state (user_id) VALUES (4)");
   expect(await states()).toContainEqual({
     user_id: 4,
     opt_out: false,

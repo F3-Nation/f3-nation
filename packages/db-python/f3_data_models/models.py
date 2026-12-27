@@ -471,7 +471,7 @@ class F3versaryDeliveryPage(Base):
 
 
 class UserReminderState(Base):
-    """What the Slack bot remembers about its own reminders to and about one user. Not profile data.
+    """One user's home-region nudge opt-out, and the follow-up reminders sent about them.
 
     Attributes:
         user_id (int): The user this state belongs to.
@@ -487,12 +487,10 @@ class UserReminderState(Base):
     )
     home_region_nudge_opt_out: Mapped[bool] = mapped_column(Boolean, server_default="false")
     fng_reminders_sent: Mapped[Dict[str, int]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    created: Mapped[dt_create]
+    updated: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.timezone("utc", func.now()), onupdate=func.timezone("utc", func.now())
     )
-
-    __table_args__ = ({"schema": "slackbot"},)
 
 
 class Role(Base):

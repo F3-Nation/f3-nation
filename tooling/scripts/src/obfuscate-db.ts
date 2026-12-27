@@ -705,9 +705,9 @@ const KEPT_TABLES = new Set([
   "public.roles_x_api_keys_x_org",
   "public.roles_x_permissions",
   "public.roles_x_users_x_org",
-  "auth.drizzle_migrations",
   // User ids, a yes/no and reminder counts only.
-  "slackbot.user_reminder_state",
+  "public.user_reminder_state",
+  "auth.drizzle_migrations",
 ]);
 
 // Explicitly reviewed history tables: discard snapshots in disposable refresh

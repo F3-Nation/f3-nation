@@ -1,5 +1,5 @@
 {
-  "id": "8c3c6858-efe7-4f1c-8398-555ebaf00976",
+  "id": "8cf4e06f-f001-4624-bb99-e4a1c11b1058",
   "prevId": "e2f96efd-98b4-49aa-a11f-3a8a29612737",
   "version": "7",
   "dialect": "postgresql",
@@ -5916,9 +5916,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "slackbot.user_reminder_state": {
+    "public.user_reminder_state": {
       "name": "user_reminder_state",
-      "schema": "slackbot",
+      "schema": "",
       "columns": {
         "user_id": {
           "name": "user_id",
@@ -5940,19 +5940,19 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
+        "created": {
+          "name": "created",
+          "type": "timestamp",
           "primaryKey": false,
           "notNull": true,
-          "default": "now()"
+          "default": "timezone('utc'::text, now())"
         },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
+        "updated": {
+          "name": "updated",
+          "type": "timestamp",
           "primaryKey": false,
           "notNull": true,
-          "default": "now()"
+          "default": "timezone('utc'::text, now())"
         }
       },
       "indexes": {},

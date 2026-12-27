@@ -67,7 +67,7 @@ def _deliver(client, team_id, fng, message, logger, contact_ids):
     return contact_ids
 
 
-def test_a_reminder_is_counted_in_the_bots_table_and_leaves_the_profile_alone(isolated_postgres, monkeypatch):
+def test_a_reminder_is_counted_in_the_reminder_state_and_leaves_the_profile_alone(isolated_postgres, monkeypatch):
     meta = {"battle_buddy": 7, "brought_by": 9}
     user_id = _insert_fng(isolated_postgres, meta=meta)
     updated = _load_fng(isolated_postgres, user_id).updated
@@ -79,8 +79,8 @@ def test_a_reminder_is_counted_in_the_bots_table_and_leaves_the_profile_alone(is
     assert fng.meta == meta and fng.updated == updated
 
 
-def test_counts_continue_from_the_bots_table_not_the_profile(isolated_postgres, monkeypatch):
-    # The profile's own count is stale; only the bot's table says 7 has had his first reminder.
+def test_counts_continue_from_the_reminder_state_not_the_profile(isolated_postgres, monkeypatch):
+    # The profile's own count is stale; only the reminder state says 7 has had his first reminder.
     user_id = _insert_fng(
         isolated_postgres, received={"7": 1}, meta={"battle_buddy": 7, "fng_reminders_sent": {"7": 0}}
     )
@@ -104,6 +104,7 @@ def test_claiming_keeps_the_persons_nudge_opt_out(isolated_postgres, monkeypatch
     with Session(isolated_postgres) as session:
         state = session.get(UserReminderState, user_id)
         assert state.home_region_nudge_opt_out is True and state.fng_reminders_sent == {"7": 1}
+        assert state.updated > state.created
 
 
 @pytest.mark.parametrize("received", [None, {}], ids=["no row yet", "row with no counts"])
@@ -168,7 +169,7 @@ def test_no_row_lock_is_held_while_the_dm_is_sent(isolated_postgres, monkeypatch
         with isolated_postgres.begin() as connection:
             connection.execute(text("SELECT id FROM users WHERE id = :id FOR UPDATE NOWAIT"), {"id": user_id})
             connection.execute(
-                text("SELECT user_id FROM slackbot.user_reminder_state WHERE user_id = :id FOR UPDATE NOWAIT"),
+                text("SELECT user_id FROM user_reminder_state WHERE user_id = :id FOR UPDATE NOWAIT"),
                 {"id": user_id},
             )
         return []  # undelivered, so the claim is handed back too
@@ -187,9 +188,9 @@ def test_claim_needs_no_write_access_to_users(isolated_postgres):
     with isolated_postgres.begin() as connection:
         for statement in (
             "CREATE ROLE reader_of_shared_tables",
-            "GRANT USAGE ON SCHEMA public, slackbot TO reader_of_shared_tables",
+            "GRANT USAGE ON SCHEMA public TO reader_of_shared_tables",
             "GRANT SELECT ON users TO reader_of_shared_tables",
-            "GRANT SELECT, INSERT, UPDATE ON slackbot.user_reminder_state TO reader_of_shared_tables",
+            "GRANT SELECT, INSERT, UPDATE ON user_reminder_state TO reader_of_shared_tables",
         ):
             connection.execute(text(statement))
 

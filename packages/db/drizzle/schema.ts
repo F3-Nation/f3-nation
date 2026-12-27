@@ -306,7 +306,7 @@ export const f3versaryDeliveryPages = slackbotSchema.table(
   ],
 );
 
-export const userReminderState = slackbotSchema.table(
+export const userReminderState = pgTable(
   "user_reminder_state",
   {
     userId: integer("user_id").primaryKey().notNull(),
@@ -318,11 +318,11 @@ export const userReminderState = slackbotSchema.table(
       .$type<Record<string, number>>()
       .default({})
       .notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
-      .defaultNow()
+    created: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
       .notNull(),
-    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
-      .defaultNow()
+    updated: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
       .notNull(),
   },
   (table) => [
