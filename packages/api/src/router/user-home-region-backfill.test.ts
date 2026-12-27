@@ -158,7 +158,7 @@ describe("user.backfillHomeRegions", () => {
     expect(await homeRegionOf(userId)).toBe(orgs.region.id);
   });
 
-  it.each(["530", "0530"])(
+  it.each(["530", "0530", "130", "0130"])(
     "reads the start time %s as earlier than 0600, and an unreadable one as last",
     async (startTime) => {
       const [early, late, unreadable] = [

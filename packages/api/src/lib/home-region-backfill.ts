@@ -61,7 +61,7 @@ const regionsFromAttendance = async (db: AppDb, userIds: number[]) => {
     ORDER BY attended.user_id, attended.start_date,
       regexp_match(
         attended.start_time,
-        '^(2[0-3]|[01][0-9]|[0-9])([0-5][0-9]|[0-9])$'
+        '^([01]?[0-9]|2[0-3])([0-5][0-9])$'
       )::int[],
       attended.event_id
   `);
