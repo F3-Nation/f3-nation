@@ -94,7 +94,7 @@ export function createWorkoutEventFromInstance(
   return {
     id: -instance.id,
     name: instance.name,
-    description: instanceNotes(instance),
+    description: instance.seriesDescription ?? instanceNotes(instance),
     dayOfWeek: dateToDayOfWeek(instance.startDate),
     startTime: instance.startTime,
     endTime: instance.endTime,
@@ -199,7 +199,7 @@ export const WorkoutDetailsContent = ({
   );
 
   const displayedEvents = useMemo(() => {
-    const combined = [...(results?.location?.events ?? [])];
+    const combined = [...baseEvents];
 
     for (const instanceEvent of instanceEvents) {
       if (
@@ -210,7 +210,7 @@ export const WorkoutDetailsContent = ({
     }
 
     return combined;
-  }, [results, instanceEvents]);
+  }, [baseEvents, instanceEvents]);
 
   // A location whose only workouts are upcoming instances has no series
   // events, so fall back to the first displayed event rather than the first
@@ -271,7 +271,13 @@ export const WorkoutDetailsContent = ({
     if (displayedEvent) return displayedEvent;
 
     const parentEvent = parentEventResponse?.event;
-    if (!parentEvent) return undefined;
+    // A dated parent is not a substitute for a missing or moved date.
+    if (
+      !parentEvent ||
+      parentEvent.recurrencePattern === "monthly" ||
+      (parentEvent.recurrenceInterval ?? 1) > 1
+    )
+      return undefined;
 
     return {
       id: parentEvent.id,
@@ -290,7 +296,6 @@ export const WorkoutDetailsContent = ({
       aoName: parentEvent.aos[0]?.aoName ?? null,
       aoLogo: null,
       aoWebsite: null,
-      // byId does not carry cadence; a missing series is filed as weekly.
       recurrencePattern: null,
       recurrenceInterval: null,
       indexWithinInterval: null,
@@ -308,7 +313,7 @@ export const WorkoutDetailsContent = ({
     // instance list too.
     const needsInstanceList =
       providedEventId != null
-        ? providedEventId < 0
+        ? providedEventId < 0 || !baseEventIds.has(providedEventId)
         : results?.location != null && baseEvents.length === 0;
     if (
       needsInstanceList &&
@@ -324,6 +329,7 @@ export const WorkoutDetailsContent = ({
     providedEventId,
     results?.location,
     baseEvents.length,
+    baseEventIds,
     upcomingInstancesData,
     isUpcomingInstancesError,
     needsParentEventFallback,

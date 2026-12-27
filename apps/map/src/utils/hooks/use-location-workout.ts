@@ -4,6 +4,7 @@ import { useEffect } from "react";
 
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 
+import type { RouterOutputs } from "~/orpc/types";
 import { orpc, useQuery } from "~/orpc/react";
 import { reportQueryError } from "~/utils/report-query-error";
 
@@ -47,4 +48,18 @@ export function useLocationWorkout({
   }, [error, hasData]);
 
   return query;
+}
+
+type Location = NonNullable<
+  RouterOutputs["map"]["location"]["locationWorkout"]["location"]
+>;
+type EditTarget = NonNullable<Location["datedSeries"]>[number];
+
+export function editableSeries(
+  location:
+    { events: EditTarget[]; datedSeries?: EditTarget[] } | null | undefined,
+) {
+  return location
+    ? [...location.events, ...(location.datedSeries ?? [])]
+    : undefined;
 }

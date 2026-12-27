@@ -57,6 +57,17 @@ const isWeeklySeries = (event: typeof schema.events) =>
   sql`COALESCE(${event.recurrencePattern}, 'weekly') = 'weekly'
     AND COALESCE(${event.recurrenceInterval}, 1) = 1`;
 
+// A closure can omit the venue. Only a non-weekly series needs its home
+// pin restored here; weekly closures already flag their weekday slot.
+const mapVenueId = (
+  instance: typeof schema.eventInstances,
+  series: typeof schema.events,
+) =>
+  sql<
+    number | null
+  >`COALESCE(${instance.locationId}, CASE WHEN ${instance.seriesException} = 'closed' AND NOT (${isWeeklySeries(series)}) THEN ${series.locationId} END)`;
+
+const venue = aliasedTable(schema.locations, "venue");
 const candidate = aliasedTable(schema.eventInstances, "candidate");
 const parent = aliasedTable(schema.events, "parent_series");
 
@@ -66,11 +77,13 @@ const nextNonWeeklyIds = sql`
   SELECT DISTINCT ON (${candidate.seriesId}) ${candidate.id}
   FROM ${schema.eventInstances} AS candidate
   JOIN ${schema.events} AS parent_series ON ${parent.id} = ${candidate.seriesId}
-  LEFT JOIN ${schema.locations} AS venue ON venue.id = ${candidate.locationId}
+  JOIN ${schema.locations} AS venue ON ${venue.id} = ${mapVenueId(candidate, parent)}
   WHERE NOT (${isWeeklySeries(parent)})
     AND ${candidate.isActive} AND NOT ${candidate.isPrivate}
     AND ${candidate.startDate} >= CURRENT_DATE
-    AND (${candidate.locationId} IS NULL OR venue.is_active)
+    AND ${venue.isActive}
+    AND ${orgAndAncestorsAreActive(venue.orgId)}
+    AND ${orgAndAncestorsAreActive(parent.orgId)}
     AND ${orgAndAncestorsAreActive(candidate.orgId)}
   ORDER BY ${candidate.seriesId}, ${candidate.startDate}, ${candidate.startTime}, ${candidate.id}
 `;
@@ -153,6 +166,17 @@ const getInstanceOrgsAtLocation = async (
   return (
     db
       .select({
+        localSeries: {
+          id: seriesEvent.id,
+          name: seriesEvent.name,
+          dayOfWeek: seriesEvent.dayOfWeek,
+          startTime: seriesEvent.startTime,
+          aoId: seriesEvent.orgId,
+          locationId: seriesEvent.locationId,
+          recurrencePattern: seriesEvent.recurrencePattern,
+          recurrenceInterval: seriesEvent.recurrenceInterval,
+          indexWithinInterval: seriesEvent.indexWithinInterval,
+        },
         instanceId: schema.eventInstances.id,
         parentId: aoOrg.id,
         parentLogo: aoOrg.logoUrl,
@@ -175,12 +199,12 @@ const getInstanceOrgsAtLocation = async (
         regionType: regionOrg.orgType,
       })
       .from(schema.eventInstances)
+      .leftJoin(seriesEvent, eq(seriesEvent.id, schema.eventInstances.seriesId))
       .leftJoin(
         schema.locations,
-        eq(schema.eventInstances.locationId, schema.locations.id),
+        eq(schema.locations.id, mapVenueId(schema.eventInstances, seriesEvent)),
       )
       .leftJoin(aoOrg, eq(schema.eventInstances.orgId, aoOrg.id))
-      .leftJoin(seriesEvent, eq(seriesEvent.id, schema.eventInstances.seriesId))
       // Same region resolution as locationWorkout's series path: the org is
       // the region itself, or an AO directly under one.
       .leftJoin(
@@ -196,7 +220,7 @@ const getInstanceOrgsAtLocation = async (
       )
       .where(
         and(
-          eq(schema.eventInstances.locationId, locationId),
+          eq(schema.locations.id, locationId),
           isVisibleUpcomingInstance({ aoOrg, seriesEvent }),
         ),
       )
@@ -409,6 +433,11 @@ export const mapLocationRouter = os.router({
         .array(
           z.object({
             id: z.number().describe("Event instance ID"),
+            seriesDescription: z
+              .string()
+              .nullable()
+              .optional()
+              .describe("Permanent meeting notes for a dated series"),
             cadence: z
               .string()
               .nullish()
@@ -487,7 +516,8 @@ export const mapLocationRouter = os.router({
             recurrenceInterval: seriesEvent.recurrenceInterval,
             indexWithinInterval: seriesEvent.indexWithinInterval,
           },
-          locationId: schema.eventInstances.locationId,
+          locationId: schema.locations.id,
+          seriesDescription: seriesEvent.description,
           startDate: schema.eventInstances.startDate,
           startTime: schema.eventInstances.startTime,
           endTime: schema.eventInstances.endTime,
@@ -535,8 +565,15 @@ export const mapLocationRouter = os.router({
         // client to flag their parent series. The active-location check moves to
         // the WHERE clause, applied only to rows that have a location.
         .leftJoin(
+          seriesEvent,
+          eq(seriesEvent.id, schema.eventInstances.seriesId),
+        )
+        .leftJoin(
           schema.locations,
-          eq(schema.eventInstances.locationId, schema.locations.id),
+          eq(
+            schema.locations.id,
+            mapVenueId(schema.eventInstances, seriesEvent),
+          ),
         )
         .leftJoin(aoOrg, eq(schema.eventInstances.orgId, aoOrg.id))
         .leftJoin(
@@ -547,10 +584,6 @@ export const mapLocationRouter = os.router({
           ),
         )
         .leftJoin(
-          seriesEvent,
-          eq(seriesEvent.id, schema.eventInstances.seriesId),
-        )
-        .leftJoin(
           schema.eventInstancesXEventTypes,
           eq(
             schema.eventInstancesXEventTypes.eventInstanceId,
@@ -559,9 +592,13 @@ export const mapLocationRouter = os.router({
         )
         .leftJoin(
           schema.eventTypes,
-          eq(
-            schema.eventTypes.id,
-            schema.eventInstancesXEventTypes.eventTypeId,
+          and(
+            eq(
+              schema.eventTypes.id,
+              schema.eventInstancesXEventTypes.eventTypeId,
+            ),
+            eq(schema.eventTypes.isActive, true),
+            orgAndAncestorsAreActive(schema.eventTypes.specificOrgId),
           ),
         )
         .where(isVisibleUpcomingInstance({ aoOrg, seriesEvent }))
@@ -586,11 +623,15 @@ export const mapLocationRouter = os.router({
           seriesEvent.indexWithinInterval,
         );
 
-      return instances.map(({ schedule, ...instance }) => ({
-        ...instance,
-        cadence: schedule ? formatSeriesCadence(schedule) : null,
-        fullAddress: getFullAddress(instance),
-      }));
+      return instances.map(({ schedule, seriesDescription, ...instance }) => {
+        const cadence = schedule ? formatSeriesCadence(schedule) : null;
+        return {
+          ...instance,
+          cadence,
+          seriesDescription: cadence ? seriesDescription : null,
+          fullAddress: getFullAddress(instance),
+        };
+      });
     }),
   locationWorkout: publicReadProcedure
     .input(
@@ -667,6 +708,18 @@ export const mapLocationRouter = os.router({
             regionFacebook: z.string().nullable().describe("Region Facebook"),
             regionInstagram: z.string().nullable().describe("Region Instagram"),
             regionType: z.string().nullable().describe("Region org type"),
+            datedSeries: z
+              .array(
+                z.object({
+                  id: z.number(),
+                  name: z.string(),
+                  aoId: z.number().nullable(),
+                  dayOfWeek: z.enum(DayOfWeek).nullable(),
+                  startTime: z.string().nullable(),
+                }),
+              )
+              .optional()
+              .describe("Local non-weekly edit targets, not weekday slots"),
             instanceOrgs: z
               .array(
                 z.object({
@@ -918,7 +971,7 @@ export const mapLocationRouter = os.router({
       // visible instance's AO/region context for the selected workout. Only use
       // the soonest instance as the location-level default when no series exists.
       const instanceOrgs = (location ? upcomingInstanceOrgs : []).map(
-        (orgs) => ({
+        ({ localSeries: _localSeries, ...orgs }) => ({
           ...orgs,
           // Same empty-string logo handling as the location-level fields below
           // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
@@ -954,6 +1007,20 @@ export const mapLocationRouter = os.router({
         ...location,
         ...defaultInstanceOrgs,
         instanceOrgs,
+        datedSeries: upcomingInstanceOrgs.flatMap(({ localSeries }) =>
+          localSeries?.locationId === input.locationId &&
+          formatSeriesCadence(localSeries)
+            ? [
+                {
+                  id: localSeries.id,
+                  name: localSeries.name,
+                  aoId: localSeries.aoId,
+                  dayOfWeek: localSeries.dayOfWeek,
+                  startTime: localSeries.startTime,
+                },
+              ]
+            : [],
+        ),
         // Need to handle empty string values for parent and region logos
         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
         parentLogo: !parentLogo ? null : parentLogo,

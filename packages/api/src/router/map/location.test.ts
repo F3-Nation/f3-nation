@@ -2532,6 +2532,7 @@ describe("Map Location Router", () => {
         expect(marker).toBeUndefined();
         expect(result.location).toMatchObject({
           events: [],
+          datedSeries: [{ id: series.id, aoId: ao.id }],
           parentId: ao.id,
           regionId: region.id,
         });
@@ -2828,6 +2829,89 @@ describe("Map Location Router", () => {
       return { region, ao, location, instance };
     };
 
+    it("ranks a moved fifth Saturday across active venues and excludes retired owners", async () => {
+      const { location, region, ao, instance } =
+        await createInstanceOnlyFixture();
+      const retired = await createTestRegion();
+      if (!retired) throw new Error("Missing retired region");
+      const hidden = await createTestLocation(retired.id);
+      const away = await createTestLocation(region.id);
+      const inactive = await createTestLocation(region.id);
+      if (!away || !hidden || !inactive) throw new Error("Missing venues");
+      const today = await getDbCurrentDate();
+      const series = await createDatedEvent({
+        aoId: ao.id,
+        locationId: location.id,
+        label: "Travel",
+        dayOfWeek: "saturday",
+        startDate: today,
+        recurrencePattern: "monthly",
+        indexWithinInterval: 5,
+      });
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, retired.id));
+      await db
+        .update(schema.locations)
+        .set({ isActive: false })
+        .where(eq(schema.locations.id, inactive.id));
+      await db
+        .update(schema.eventInstances)
+        .set({ seriesId: series.id, locationId: hidden.id })
+        .where(eq(schema.eventInstances.id, instance.id));
+      for (const [venue, offset] of [
+        [inactive, 2],
+        [away, 3],
+        [location, 40],
+      ] as const) {
+        await db.insert(schema.eventInstances).values({
+          seriesId: series.id,
+          orgId: ao.id,
+          locationId: venue.id,
+          startDate: shiftDays(today, offset),
+          name: series.name,
+          isActive: true,
+          isPrivate: false,
+          highlight: false,
+        });
+      }
+      const client = createTestClient();
+      const dates = async () =>
+        (await client.map.location.upcomingInstances()).filter(
+          (i) => i.seriesId === series.id,
+        );
+      expect(await dates()).toMatchObject([
+        { locationId: away.id, cadence: "5th Saturday" },
+      ]);
+      const detail = async (locationId: number) =>
+        (await client.map.location.locationWorkout({ locationId })).location;
+      expect(await detail(away.id)).toMatchObject({
+        parentId: ao.id,
+        regionId: region.id,
+        events: [],
+        datedSeries: [],
+      });
+      expect((await client.event.byId({ id: series.id })).event).toMatchObject({
+        recurrencePattern: "monthly",
+      });
+      expect(await detail(location.id)).toBeNull();
+      expect(await detail(hidden.id)).toBeNull();
+      await db
+        .update(schema.events)
+        .set({ recurrenceInterval: 2 })
+        .where(eq(schema.events.id, series.id));
+      expect(await dates()).toMatchObject([
+        { cadence: "5th Saturday · every 2 months that have one" },
+      ]);
+      await db
+        .update(schema.events)
+        .set({ orgId: retired.id })
+        .where(eq(schema.events.id, series.id));
+      expect(await dates()).toEqual([]);
+      expect(await detail(away.id)).toBeNull();
+    });
+
     it("keeps a monthly-only pin past 30 days and shows the first closure before a later workout", async () => {
       const { location, ao, region, instance } =
         await createInstanceOnlyFixture();
@@ -2842,9 +2926,15 @@ describe("Map Location Router", () => {
         indexWithinInterval: 0,
       });
       await db
+        .update(schema.events)
+        .set({ description: "Permanent instructions" })
+        .where(eq(schema.events.id, series.id));
+      await db
         .update(schema.eventInstances)
         .set({
           seriesId: series.id,
+          locationId: null,
+          description: "Permanent instructions",
           startDate: shiftDays(today, 35),
           seriesException: "closed",
         })
@@ -2859,6 +2949,31 @@ describe("Map Location Router", () => {
         isPrivate: false,
         highlight: false,
       });
+      const retired = await createTestRegion();
+      if (!retired) throw new Error("Missing type owner");
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, retired.id));
+      const types = await db
+        .insert(schema.eventTypes)
+        .values([
+          {
+            name: uniqueId(),
+            eventCategory: "first_f",
+            isActive: true,
+            specificOrgId: retired.id,
+          },
+          { name: uniqueId(), eventCategory: "first_f", isActive: false },
+          { name: uniqueId(), eventCategory: "first_f", isActive: true },
+        ])
+        .returning();
+      await db.insert(schema.eventInstancesXEventTypes).values(
+        types.map((type) => ({
+          eventTypeId: type.id,
+          eventInstanceId: instance.id,
+        })),
+      );
       const client = createTestClient();
       expect(
         (await client.map.location.upcomingInstances()).filter(
@@ -2866,16 +2981,39 @@ describe("Map Location Router", () => {
         ),
       ).toMatchObject([
         {
+          eventTypes: types
+            .filter((t) => t.isActive && !t.specificOrgId)
+            .map(({ id, name }) => ({ id, name })),
           id: instance.id,
+          seriesDescription: "Permanent instructions",
+          description: null,
+          locationId: location.id,
+          lat: location.latitude,
+          lon: location.longitude,
           seriesException: "closed",
           cadence: "Monthly · last Friday",
           startDate: shiftDays(today, 35),
         },
       ]);
+      await db
+        .delete(schema.eventInstancesXEventTypes)
+        .where(
+          eq(schema.eventInstancesXEventTypes.eventInstanceId, instance.id),
+        );
+      for (const type of types)
+        await db
+          .delete(schema.eventTypes)
+          .where(eq(schema.eventTypes.id, type.id));
       expect(
         (await client.map.location.locationWorkout({ locationId: location.id }))
           .location,
-      ).toMatchObject({ events: [], parentId: ao.id, regionId: region.id });
+      ).toMatchObject({
+        events: [],
+        datedSeries: [{ id: series.id, aoId: ao.id }],
+        instanceOrgs: [{ instanceId: instance.id }],
+        parentId: ao.id,
+        regionId: region.id,
+      });
     });
 
     it("should return the location with the instance's AO and region", async () => {

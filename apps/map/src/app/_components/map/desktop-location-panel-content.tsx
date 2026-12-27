@@ -2,7 +2,10 @@ import { ChevronLeft } from "lucide-react";
 
 import { TestId } from "@acme/shared/common/enums";
 
-import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
+import {
+  editableSeries,
+  useLocationWorkout,
+} from "~/utils/hooks/use-location-workout";
 import { appStore } from "~/utils/store/app";
 import { closePanel, selectedItemStore } from "~/utils/store/selected-item";
 import { WorkoutDetailsContent } from "../workout/workout-details-content";
@@ -26,19 +29,18 @@ export const DesktopLocationPanelContent = () => {
     enabled: panelLocationId !== null,
   });
 
+  const events = editableSeries(locationData?.location);
   const editableEventId = useEditableEventId({
     selectedEventId: panelEventId,
-    events: locationData?.location?.events,
+    events,
   });
 
   // Get AO name and selected event name. Label the edit buttons with the event
   // they actually act on, which for a temporary change is the resolved parent
   // series rather than the instance.
   const aoName = locationData?.location?.parentName ?? "AO";
-  const selectedEvent = locationData?.location?.events.find(
-    (event) => event.id === editableEventId,
-  );
-  const modalAOIds = locationData?.location?.events.map((e) => e.aoId);
+  const selectedEvent = events?.find((event) => event.id === editableEventId);
+  const modalAOIds = events?.map((e) => e.aoId);
   const aoId = resolveAoId({
     selectedEventAoId: selectedEvent?.aoId,
     eventAoIds: modalAOIds,
@@ -80,7 +82,7 @@ export const DesktopLocationPanelContent = () => {
             aoId={aoId}
             eventName={eventName}
             timeDisplay={timeDisplay}
-            eventCount={locationData?.location?.events.length ?? 0}
+            eventCount={events?.length ?? 0}
           />
         </div>
       )}

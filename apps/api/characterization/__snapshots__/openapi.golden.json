@@ -9948,6 +9948,30 @@
                               "description": "Event name",
                               "type": "string"
                             },
+                            "recurrenceInterval": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "recurrencePattern": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "weekly",
+                                    "monthly"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
                             "regions": {
                               "description": "Regions",
                               "items": {
@@ -12976,6 +13000,67 @@
                               "description": "Location creation date",
                               "type": "string"
                             },
+                            "datedSeries": {
+                              "description": "Local non-weekly edit targets, not weekday slots",
+                              "items": {
+                                "properties": {
+                                  "aoId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "dayOfWeek": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "monday",
+                                          "tuesday",
+                                          "wednesday",
+                                          "thursday",
+                                          "friday",
+                                          "saturday",
+                                          "sunday"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "id": {
+                                    "type": "number"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "startTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "aoId",
+                                  "dayOfWeek",
+                                  "startTime"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "description": {
                               "anyOf": [
                                 {
@@ -14247,6 +14332,17 @@
                       "name": {
                         "description": "Instance name",
                         "type": "string"
+                      },
+                      "seriesDescription": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Permanent meeting notes for a dated series"
                       },
                       "seriesException": {
                         "anyOf": [
