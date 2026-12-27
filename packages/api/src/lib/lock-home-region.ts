@@ -27,8 +27,13 @@ const readAncestry = (db: AppDb, regionIds: number[]) =>
   ) SELECT "regionId", id, "parentId", "orgType", "isActive", depth FROM ancestors ORDER BY depth
 `);
 
-/** Lock every region with its ancestors until the transaction ends, and report each region's state. */
-async function lockHomeRegions(
+/**
+ * Lock every region with its ancestors until the transaction ends, and report
+ * each region's state. An `eligible` or `ineligible` region has its whole
+ * walked ancestry locked, so it can't move before then. A `changed` one moved
+ * while the locks were waiting, under a row this transaction did not lock.
+ */
+export async function lockHomeRegions(
   db: AppDb,
   regionIds: number[],
 ): Promise<Map<number, HomeRegionState>> {
@@ -90,17 +95,4 @@ export async function lockHomeRegion(
     throw new ORPCError("BAD_REQUEST", {
       message: "Home region must be an active region with active ancestors",
     });
-}
-
-/**
- * The regions a user may be given as a home region, held eligible until the
- * surrounding transaction ends. A region is skipped if its refreshed
- * ancestry includes a row the transaction did not lock.
- */
-export async function lockEligibleHomeRegions(
-  db: AppDb,
-  regionIds: number[],
-): Promise<Set<number>> {
-  const states = await lockHomeRegions(db, regionIds);
-  return new Set(regionIds.filter((id) => states.get(id) === "eligible"));
 }

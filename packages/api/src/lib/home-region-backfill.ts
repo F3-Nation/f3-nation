@@ -5,7 +5,7 @@ import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
 import { Permission } from "@acme/shared/app/permissions";
 
 import { getOrgIdsWithPermission } from "../check-has-role-on-org";
-import { lockEligibleHomeRegions } from "./lock-home-region";
+import { lockHomeRegions } from "./lock-home-region";
 
 export const HOME_REGION_BACKFILL_MAX_USERS = 500;
 export const HOME_REGION_BACKFILL_MAX_FALLBACKS = 20;
@@ -114,14 +114,22 @@ export const backfillHomeRegions = (
         ? [{ userId, fallbackRegionIds }]
         : [],
     );
-    const eligible = await lockEligibleHomeRegions(tx, [
-      ...new Set(fallbacks.flatMap((user) => user.fallbackRegionIds)),
+    // One ordered pass locks every candidate, so the permission check below
+    // still holds when the assignments commit. An attendance region may be inactive.
+    const states = await lockHomeRegions(tx, [
+      ...new Set([
+        ...attended.values(),
+        ...fallbacks.flatMap((user) => user.fallbackRegionIds),
+      ]),
     ]);
+    const held = [...states.keys()].filter((id) =>
+      ["eligible", "ineligible"].includes(states.get(id)!),
+    );
 
     const authorized = await getOrgIdsWithPermission({
       session,
       db: tx,
-      orgIds: [...new Set([...attended.values(), ...eligible])],
+      orgIds: held,
       permission: Permission.EntitiesManage,
     });
 
@@ -129,7 +137,7 @@ export const backfillHomeRegions = (
     const refused: number[] = [];
     for (const { userId, fallbackRegionIds } of fallbacks) {
       const homeRegionId = fallbackRegionIds.find(
-        (id) => eligible.has(id) && authorized.has(id),
+        (id) => states.get(id) === "eligible" && authorized.has(id),
       );
       if (homeRegionId === undefined) refused.push(userId);
       else fromFallback.push({ userId, homeRegionId, source: "fallback" });

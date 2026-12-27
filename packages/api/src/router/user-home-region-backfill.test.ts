@@ -92,6 +92,19 @@ describe("user.backfillHomeRegions", () => {
     users: { userId: number; fallbackRegionIds?: number[] }[],
   ) => createTestClient().user.backfillHomeRegions({ users });
 
+  /** The one backend waiting for a lock that `pid` holds. */
+  const waitForBlockedBy = (pid: number) =>
+    vi.waitFor(
+      async () => {
+        const waiting = await db.execute<{ pid: number }>(
+          sql`SELECT pid FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`,
+        );
+        expect(waiting).toHaveLength(1);
+        return waiting[0]!.pid;
+      },
+      { timeout: 5000 },
+    );
+
   beforeEach(async () => {
     nationId = (await getOrCreateF3NationOrg()).id;
     tree = createOrgTree();
@@ -391,6 +404,31 @@ describe("user.backfillHomeRegions", () => {
     expect(await homeRegionOf(without)).toBeNull();
   });
 
+  it.each([
+    {
+      candidates: "no candidate region",
+      fallbackRegionIds: [],
+      refused: false,
+    },
+    {
+      candidates: "only an unknown fallback",
+      fallbackRegionIds: [MISSING_ID],
+      refused: true,
+    },
+  ])(
+    "changes nothing when the whole request has $candidates",
+    async ({ fallbackRegionIds, refused }) => {
+      const userId = await createUser();
+
+      expect(await backfill([{ userId, fallbackRegionIds }])).toEqual({
+        assigned: [],
+        ineligibleFallbackUserIds: refused ? [userId] : [],
+        unauthorizedRegionUserIds: [],
+      });
+      expect(await homeRegionOf(userId)).toBeNull();
+    },
+  );
+
   it("skips only the users whose fallback is not an eligible region", async () => {
     const inactive = await tree.create({
       orgType: "region",
@@ -667,6 +705,102 @@ describe("user.backfillHomeRegions", () => {
     expect(await homeRegionOf(onlyDetached)).toBeNull();
     expect(await homeRegionOf(detachedFirst)).toBe(orgs.region.id);
     expect(await homeRegionOf(allowed)).toBe(orgs.region.id);
+  });
+
+  it.each(["detached", "under an org the backfill did not lock"])(
+    "skips a member whose attendance region is moved first (%s)",
+    async (destination) => {
+      await mockAuthWithSession(
+        createEditorSession({ orgId: nationId, orgName: "Test Nation" }),
+      );
+      const moving = await tree.create({
+        orgType: "region",
+        parentId: orgs.area.id,
+      });
+      const outside = await tree.create({ orgType: "area", parentId: null });
+      const moved = await createUser();
+      await attend(moved, moving.id, "2024-03-01");
+      const unaffected = await createUser();
+      await attend(unaffected, orgs.ao.id, "2024-03-01");
+
+      let running: ReturnType<typeof backfill> | undefined;
+      await db.transaction(async (mover) => {
+        await mover
+          .update(schema.orgs)
+          .set({ parentId: destination === "detached" ? null : outside.id })
+          .where(eq(schema.orgs.id, moving.id));
+        const [self] = await mover.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        running = backfill([
+          { userId: moved, fallbackRegionIds: [orgs.region.id] },
+          { userId: unaffected },
+        ]);
+        await waitForBlockedBy(self!.pid);
+      });
+
+      expect(await running).toEqual({
+        assigned: [
+          {
+            userId: unaffected,
+            homeRegionId: orgs.region.id,
+            source: "attendance",
+          },
+        ],
+        ineligibleFallbackUserIds: [],
+        unauthorizedRegionUserIds: [moved],
+      });
+      expect(await homeRegionOf(moved)).toBeNull();
+    },
+  );
+
+  it("makes a move of an attendance region wait until the backfill commits", async () => {
+    await mockAuthWithSession(
+      createEditorSession({ orgId: nationId, orgName: "Test Nation" }),
+    );
+    // Inactive, so only the attendance path can hold it.
+    const region = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+      isActive: false,
+    });
+    const userId = await createUser();
+    await attend(userId, region.id, "2024-03-01");
+
+    let running: ReturnType<typeof backfill> | undefined;
+    let homeRegionWhenMoved: number | null | undefined;
+    let move: Promise<void> | undefined;
+    await db.transaction(async (holder) => {
+      await holder
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.id, userId))
+        .for("no key update");
+      const [self] = await holder.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`,
+      );
+      running = backfill([{ userId }]);
+      const backfillPid = await waitForBlockedBy(self!.pid);
+
+      move = db.transaction(async (mover) => {
+        await mover
+          .update(schema.orgs)
+          .set({ parentId: null })
+          .where(eq(schema.orgs.id, region.id));
+        const [user] = await mover
+          .select({ homeRegionId: schema.users.homeRegionId })
+          .from(schema.users)
+          .where(eq(schema.users.id, userId));
+        homeRegionWhenMoved = user?.homeRegionId;
+      });
+      await waitForBlockedBy(backfillPid);
+    });
+
+    expect((await running!).assigned).toEqual([
+      { userId, homeRegionId: region.id, source: "attendance" },
+    ]);
+    await move;
+    expect(homeRegionWhenMoved).toBe(region.id);
   });
 
   it("refuses a region editor, even for their own region, and a signed-out caller", async () => {

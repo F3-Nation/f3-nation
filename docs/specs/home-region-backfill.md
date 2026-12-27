@@ -54,6 +54,9 @@ Members are not notified.
   through a role on it or on an org above it. A fallback outside those is passed
   over for the next. A user whose attendance names one keeps no home region, gets
   no fallback and is reported; the other users in the request are unaffected.
+  The permission still holds when the region is stored: a region that moves
+  first is judged by its new place in the tree, or not given if the request
+  can't confirm that place, and a later move waits for the request to finish.
 - **AC-10** — The bot sends every user with no home region. The fallbacks
   are the regions served by the workspaces of the user's Slack accounts, ordered
   by the account with the greatest `slack_updated` (NULL last, then lowest

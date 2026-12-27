@@ -923,7 +923,7 @@ export const userRouter = {
         unauthorizedRegionUserIds: z
           .array(z.number())
           .describe(
-            "Users left without a home region because their attendance names a region the caller has no permission on",
+            "Users left without a home region because their attendance names a region the caller has no permission on, or one that moved in the org tree during the request",
           ),
       }),
     )
