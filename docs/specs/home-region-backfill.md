@@ -93,7 +93,8 @@ person.
 
 - `slack.home_region.refresh_summary` counts users submitted, assignments
   confirmed by the API, users the API reports had no usable fallback, and users
-  whose attendance names a region outside the bot key's permission.
+  whose attendance region was outside the bot key's permissions or whose place
+  in the org tree could not be confirmed during a move.
 - `slack.home_region.refresh_failed` records each failed batch by error type, API
   status and the batch's first and last user ID, never response text, because
   that can hold request data.

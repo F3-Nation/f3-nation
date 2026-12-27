@@ -707,9 +707,13 @@ describe("user.backfillHomeRegions", () => {
     expect(await homeRegionOf(allowed)).toBe(orgs.region.id);
   });
 
-  it.each(["detached", "under an org the backfill did not lock"])(
-    "skips a member whose attendance region is moved first (%s)",
-    async (destination) => {
+  it.each([
+    { destination: "detached", managed: false },
+    { destination: "under an org the caller can't manage", managed: false },
+    { destination: "under another org the caller manages", managed: true },
+  ])(
+    "skips a member whose attendance region is moved first ($destination)",
+    async ({ destination, managed }) => {
       await mockAuthWithSession(
         createEditorSession({ orgId: nationId, orgName: "Test Nation" }),
       );
@@ -717,7 +721,13 @@ describe("user.backfillHomeRegions", () => {
         orgType: "region",
         parentId: orgs.area.id,
       });
-      const outside = await tree.create({ orgType: "area", parentId: null });
+      const newParent =
+        destination === "detached"
+          ? null
+          : await tree.create({
+              orgType: "area",
+              parentId: managed ? nationId : null,
+            });
       const moved = await createUser();
       await attend(moved, moving.id, "2024-03-01");
       const unaffected = await createUser();
@@ -727,7 +737,7 @@ describe("user.backfillHomeRegions", () => {
       await db.transaction(async (mover) => {
         await mover
           .update(schema.orgs)
-          .set({ parentId: destination === "detached" ? null : outside.id })
+          .set({ parentId: newParent?.id ?? null })
           .where(eq(schema.orgs.id, moving.id));
         const [self] = await mover.execute<{ pid: number }>(
           sql`SELECT pg_backend_pid() AS pid`,
@@ -751,6 +761,9 @@ describe("user.backfillHomeRegions", () => {
         unauthorizedRegionUserIds: [moved],
       });
       expect(await homeRegionOf(moved)).toBeNull();
+
+      await backfill([{ userId: moved, fallbackRegionIds: [orgs.region.id] }]);
+      expect(await homeRegionOf(moved)).toBe(managed ? moving.id : null);
     },
   );
 
