@@ -32,6 +32,7 @@ class FakeApi:
                 {"userId": user["userId"], "homeRegionId": 1, "source": "attendance"} for user in json["users"][:1]
             ],
             "ineligibleFallbackUserIds": [user["userId"] for user in json["users"][1:]],
+            "unauthorizedRegionUserIds": [user["userId"] for user in json["users"][:1]],
         }
 
     @property
@@ -146,6 +147,38 @@ def test_sends_no_more_fallbacks_than_the_api_accepts(isolated_postgres, api, mo
     assert api.sent == {1: [1, 2]}
 
 
+def test_sends_at_most_20_fallbacks_by_default(isolated_postgres, api):
+    _seed(isolated_postgres, users={1: None}, slack_users=[_slack_user(1, 1, "T3", 5)])
+    with Session(isolated_postgres) as session:
+        session.add_all(
+            [Org(id=i, name=f"Synthetic region {i}", org_type=Org_Type.region, is_active=True) for i in range(101, 122)]
+        )
+        session.flush()
+        session.add_all([Org_x_SlackSpace(org_id=i, slack_space_id=3) for i in range(101, 122)])
+        session.commit()
+
+    update_slack_users.update_home_regions()
+
+    assert api.sent == {1: list(range(101, 121))}
+
+
+def test_a_workspace_link_to_an_org_that_is_not_a_region_takes_no_fallback_slot(isolated_postgres, api, monkeypatch):
+    monkeypatch.setattr(update_slack_users, "HOME_REGION_MAX_FALLBACKS", 1)
+    _seed(
+        isolated_postgres,
+        users={1: None, 2: None},
+        slack_users=[_slack_user(1, 1, "T1", 5), _slack_user(2, 2, "T3", 5)],
+    )
+    with Session(isolated_postgres) as session:
+        session.get(Org, 1).org_type = Org_Type.area
+        session.add(Org_x_SlackSpace(org_id=1, slack_space_id=3))
+        session.commit()
+
+    update_slack_users.update_home_regions()
+
+    assert api.sent == {1: [2], 2: []}
+
+
 def test_makes_no_call_when_everyone_has_a_home_region(isolated_postgres, api):
     _seed(isolated_postgres, users={1: 4})
 
@@ -177,7 +210,13 @@ def test_a_failed_batch_does_not_stop_the_rest_and_fails_the_job(isolated_postgr
     ]
     summary = [r.json_fields for r in caplog.records if "summary" in getattr(r, "json_fields", {}).get("event", "")]
     assert summary == [
-        {"event": "slack.home_region.refresh_summary", "candidates": 6, "assigned": 1, "ineligible_fallbacks": 1}
+        {
+            "event": "slack.home_region.refresh_summary",
+            "candidates": 6,
+            "assigned": 1,
+            "ineligible_fallbacks": 1,
+            "unauthorized_regions": 1,
+        }
     ]
     assert "secret" not in caplog.text
 

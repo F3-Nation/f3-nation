@@ -898,7 +898,7 @@ export const userRouter = {
       path: "/home-region/backfill",
       tags: ["user"],
       summary: "Fill in missing home regions",
-      description: `Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets the first of \`fallbackRegionIds\` that is an active region with active ancestors, and keeps no home region if none is. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than ${HOME_REGION_BACKFILL_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
+      description: `Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets the first of \`fallbackRegionIds\` that is an active region with active ancestors, and keeps no home region if none is. Only a region where the caller has the permission is given: a fallback elsewhere is passed over, and a user whose attendance names a region elsewhere is left unchanged. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than ${HOME_REGION_BACKFILL_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
     })
     .output(
       z.object({
@@ -918,7 +918,12 @@ export const userRouter = {
         ineligibleFallbackUserIds: z
           .array(z.number())
           .describe(
-            "Users left without a home region because no fallback was usable: each is not an active region with active ancestors, or its place in the org tree changed during the request",
+            "Users left without a home region because no fallback was usable: each is not an active region with active ancestors, is one the caller has no permission on, or moved in the org tree during the request",
+          ),
+        unauthorizedRegionUserIds: z
+          .array(z.number())
+          .describe(
+            "Users left without a home region because their attendance names a region the caller has no permission on",
           ),
       }),
     )
@@ -942,7 +947,7 @@ export const userRouter = {
         });
       }
 
-      return backfillHomeRegions(ctx.db, input.users);
+      return backfillHomeRegions(ctx.db, input.users, ctx.session);
     }),
 
   delete: adminProcedure

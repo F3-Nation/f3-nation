@@ -94,8 +94,8 @@ export async function lockHomeRegion(
 
 /**
  * The regions a user may be given as a home region, held eligible until the
- * surrounding transaction ends. A region whose hierarchy changed while the
- * locks were waiting is left out.
+ * surrounding transaction ends. A region is skipped if its refreshed
+ * ancestry includes a row the transaction did not lock.
  */
 export async function lockEligibleHomeRegions(
   db: AppDb,

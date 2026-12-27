@@ -455,6 +455,27 @@ describe("which credentials may send the acting-user header", () => {
     expect(await plannedAttendance(eventInstanceId, member)).toEqual([]);
   });
 
+  it("refuses a delegated home-region backfill, even for a nation editor", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const editor = await createUser();
+    await grantUser(editor, "editor", nationId);
+    const member = await createUser();
+
+    await expect(
+      clientWith(delegatedHeaders(key, editor)).user.backfillHomeRegions({
+        users: [{ userId: member, fallbackRegionIds: [regionId] }],
+      }),
+    ).rejects.toMatchObject({ code: "ACTING_USER_NOT_ALLOWED" });
+
+    const [saved] = await db
+      .select({ homeRegionId: schema.users.homeRegionId })
+      .from(schema.users)
+      .where(eq(schema.users.id, member));
+    expect(saved).toEqual({ homeRegionId: null });
+  });
+
   it("refuses an unknown key", async () => {
     const member = await createUser();
     const eventInstanceId = await createEventInstance(aoId);

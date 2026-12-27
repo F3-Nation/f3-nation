@@ -1,7 +1,10 @@
+import type { Session } from "@acme/auth";
 import { and, asc, inArray, isNull, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
+import { Permission } from "@acme/shared/app/permissions";
 
+import { getOrgIdsWithPermission } from "../check-has-role-on-org";
 import { lockEligibleHomeRegions } from "./lock-home-region";
 
 export const HOME_REGION_BACKFILL_MAX_USERS = 500;
@@ -24,6 +27,8 @@ interface Assignment {
  * Each user's region from their earliest event, planned or attended: its own org
  * when it is a region, else the nearest region above it. An event held above
  * the region level names no region, so the next earliest event is used.
+ * Start times are stored as HHMM text, some without zero-padding ("530"), so
+ * they are compared as hour and minute; a missing or malformed time sorts last.
  */
 const regionsFromAttendance = async (db: AppDb, userIds: number[]) => {
   const rows = await db.execute<{ userId: number; regionId: number }>(sql`
@@ -53,7 +58,11 @@ const regionsFromAttendance = async (db: AppDb, userIds: number[]) => {
     FROM attended
     INNER JOIN climb
       ON climb.event_org_id = attended.org_id AND climb.org_type = 'region'
-    ORDER BY attended.user_id, attended.start_date, attended.start_time,
+    ORDER BY attended.user_id, attended.start_date,
+      regexp_match(
+        attended.start_time,
+        '^(2[0-3]|[01][0-9]|[0-9])([0-5][0-9]|[0-9])$'
+      )::int[],
       attended.event_id
   `);
   return new Map(rows.map((row) => [row.userId, row.regionId]));
@@ -62,12 +71,24 @@ const regionsFromAttendance = async (db: AppDb, userIds: number[]) => {
 /**
  * Gives a home region to each listed user who has none: from their attendance,
  * else the first of the caller's fallbacks that is an eligible home region.
+ * A home region decides who may read a member's contact details, so only
+ * regions where the caller manages entities are given. A user whose attendance
+ * names another region is skipped, not given a fallback.
  * Commits all of the assignments or none.
  */
-export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
+export const backfillHomeRegions = (
+  db: AppDb,
+  users: BackfillUser[],
+  session: Session | null,
+) =>
   db.transaction(async (transaction) => {
     const tx = transaction as unknown as AppDb;
-    if (!users.length) return { assigned: [], ineligibleFallbackUserIds: [] };
+    const nothing = {
+      assigned: [],
+      ineligibleFallbackUserIds: [],
+      unauthorizedRegionUserIds: [],
+    };
+    if (!users.length) return nothing;
 
     const missing = await tx
       .select({ id: schema.users.id })
@@ -81,7 +102,7 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
           isNull(schema.users.homeRegionId),
         ),
       );
-    if (!missing.length) return { assigned: [], ineligibleFallbackUserIds: [] };
+    if (!missing.length) return nothing;
 
     const needsRegion = new Set(missing.map(({ id }) => id));
     const attended = await regionsFromAttendance(tx, [...needsRegion]);
@@ -97,25 +118,34 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
       ...new Set(fallbacks.flatMap((user) => user.fallbackRegionIds)),
     ]);
 
+    const authorized = await getOrgIdsWithPermission({
+      session,
+      db: tx,
+      orgIds: [...new Set([...attended.values(), ...eligible])],
+      permission: Permission.EntitiesManage,
+    });
+
     const fromFallback: Assignment[] = [];
     const refused: number[] = [];
     for (const { userId, fallbackRegionIds } of fallbacks) {
-      const homeRegionId = fallbackRegionIds.find((id) => eligible.has(id));
+      const homeRegionId = fallbackRegionIds.find(
+        (id) => eligible.has(id) && authorized.has(id),
+      );
       if (homeRegionId === undefined) refused.push(userId);
       else fromFallback.push({ userId, homeRegionId, source: "fallback" });
     }
 
-    const planned: Assignment[] = [
-      ...[...attended].map(([userId, homeRegionId]) => ({
-        userId,
-        homeRegionId,
-        source: "attendance" as const,
-      })),
-      ...fromFallback,
-    ];
+    const fromAttendance: Assignment[] = [];
+    const unauthorized: number[] = [];
+    for (const [userId, homeRegionId] of attended) {
+      if (authorized.has(homeRegionId))
+        fromAttendance.push({ userId, homeRegionId, source: "attendance" });
+      else unauthorized.push(userId);
+    }
+    const planned = [...fromAttendance, ...fromFallback];
 
     // Ordered locks keep overlapping backfills from deadlocking. A home region
-    // saved since the read above wins, and its user is not reported as refused.
+    // saved since the read above wins, and its user is not reported as left without one.
     const locked = await tx
       .select({ id: schema.users.id })
       .from(schema.users)
@@ -124,6 +154,7 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
           inArray(schema.users.id, [
             ...planned.map(({ userId }) => userId),
             ...refused,
+            ...unauthorized,
           ]),
           isNull(schema.users.homeRegionId),
         ),
@@ -149,5 +180,6 @@ export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
     return {
       assigned,
       ineligibleFallbackUserIds: refused.filter((id) => lockedIds.has(id)),
+      unauthorizedRegionUserIds: unauthorized.filter((id) => lockedIds.has(id)),
     };
   });

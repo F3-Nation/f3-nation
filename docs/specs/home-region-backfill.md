@@ -30,9 +30,10 @@ Members are not notified.
 
 - **AC-1** — GIVEN a user with no home region WHEN they are backfilled THEN the
   region comes from their earliest event by start date, then start time, then
-  event ID. It is the event's own org when that is a region, else the nearest
-  region above it, up to the `ORG_TREE_MAX_DEPTH` parent edges every org walk
-  follows.
+  event ID. Start times compare as clock times, so "530" is before "0600", and a
+  missing or malformed one is last. It is the event's own org when that is a
+  region, else the nearest region above it, up to the `ORG_TREE_MAX_DEPTH` parent
+  edges every org walk follows.
 - **AC-2** — Planned and actual attendance both count, and so do inactive events.
 - **AC-3** — An event held above the region level names no region. The next
   earliest event that has one is used.
@@ -49,11 +50,15 @@ Members are not notified.
   returns `PAYLOAD_TOO_LARGE` and changes nothing.
 - **AC-8** — All of a request's changes commit together or not at all.
   Overlapping requests for the same users never deadlock on those users.
-- **AC-9** — The bot sends every user with no home region. The fallbacks
+- **AC-9** — Only a region where the caller has `entities.manage` is stored,
+  through a role on it or on an org above it. A fallback outside those is passed
+  over for the next. A user whose attendance names one keeps no home region, gets
+  no fallback and is reported; the other users in the request are unaffected.
+- **AC-10** — The bot sends every user with no home region. The fallbacks
   are the regions served by the workspaces of the user's Slack accounts, ordered
   by the account with the greatest `slack_updated` (NULL last, then lowest
   account ID), then by lowest region ID, and cut to the 20 the API accepts.
-- **AC-10** — GIVEN a batch that fails WHEN the job runs THEN the other batches
+- **AC-11** — GIVEN a batch that fails WHEN the job runs THEN the other batches
   still run and the job raises an error at the end. The next run sends
   every user who still has no home region. A batch that timed out may already
   have been saved.
@@ -77,14 +82,15 @@ person.
 ## 7. Critical-path test cases
 
 - [API tests](../../packages/api/src/router/user-home-region-backfill.test.ts)
-  cover AC-1 to AC-8 and authorization against PostgreSQL.
+  cover AC-1 to AC-9 and authorization against PostgreSQL.
 - [Bot tests](../../apps/slackbot/tests/scripts/test_home_region_backfill_postgres.py)
-  cover AC-9 and AC-10 with the API faked.
+  cover AC-10 and AC-11 with the API faked.
 
 ## 8. Observability
 
-- `slack.home_region.refresh_summary` counts the users sent, the home regions
-  assigned and the fallbacks refused.
+- `slack.home_region.refresh_summary` counts users submitted, assignments
+  confirmed by the API, users the API reports had no usable fallback, and users
+  whose attendance names a region outside the bot key's permission.
 - `slack.home_region.refresh_failed` records each failed batch by error type, API
   status and the batch's first and last user ID, never response text, because
   that can hold request data.

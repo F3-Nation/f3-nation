@@ -119,6 +119,7 @@ describe("user.backfillHomeRegions", () => {
         { userId, homeRegionId: orgs.region.id, source: "attendance" },
       ],
       ineligibleFallbackUserIds: [],
+      unauthorizedRegionUserIds: [],
     });
     expect(await homeRegionOf(userId)).toBe(orgs.region.id);
   });
@@ -156,6 +157,28 @@ describe("user.backfillHomeRegions", () => {
 
     expect(await homeRegionOf(userId)).toBe(orgs.region.id);
   });
+
+  it.each(["530", "0530"])(
+    "reads the start time %s as earlier than 0600, and an unreadable one as last",
+    async (startTime) => {
+      const [early, late, unreadable] = [
+        orgs.region,
+        await tree.create({ orgType: "region", parentId: orgs.area.id }),
+        await tree.create({ orgType: "region", parentId: orgs.area.id }),
+      ];
+      const userId = await createUser();
+      await attend(userId, unreadable.id, "2024-03-01", { startTime: "0:99" });
+      await attend(userId, late.id, "2024-03-01", { startTime: "0600" });
+      await attend(userId, early.id, "2024-03-01", { startTime });
+
+      const { assigned } = await backfill([{ userId }]);
+
+      expect(assigned).toEqual([
+        { userId, homeRegionId: early.id, source: "attendance" },
+      ]);
+      expect(await homeRegionOf(userId)).toBe(early.id);
+    },
+  );
 
   it("breaks a tie on date and time by the lowest event ID", async () => {
     const other = await tree.create({
@@ -239,6 +262,7 @@ describe("user.backfillHomeRegions", () => {
     expect(result).toEqual({
       assigned: [{ userId, homeRegionId: later.id, source: "fallback" }],
       ineligibleFallbackUserIds: [],
+      unauthorizedRegionUserIds: [],
     });
   });
 
@@ -361,6 +385,7 @@ describe("user.backfillHomeRegions", () => {
         },
       ],
       ineligibleFallbackUserIds: [],
+      unauthorizedRegionUserIds: [],
     });
     expect(await homeRegionOf(withFallback)).toBe(orgs.region.id);
     expect(await homeRegionOf(without)).toBeNull();
@@ -416,7 +441,11 @@ describe("user.backfillHomeRegions", () => {
       { userId: MISSING_ID, fallbackRegionIds: [orgs.region.id] },
     ]);
 
-    expect(result).toEqual({ assigned: [], ineligibleFallbackUserIds: [] });
+    expect(result).toEqual({
+      assigned: [],
+      ineligibleFallbackUserIds: [],
+      unauthorizedRegionUserIds: [],
+    });
     expect(await homeRegionOf(userId)).toBe(other.id);
   });
 
@@ -492,6 +521,7 @@ describe("user.backfillHomeRegions", () => {
     expect(await running).toEqual({
       assigned: [],
       ineligibleFallbackUserIds: [refused],
+      unauthorizedRegionUserIds: [],
     });
     expect(await homeRegionOf(saving)).toBe(orgs.region.id);
   });
@@ -580,6 +610,7 @@ describe("user.backfillHomeRegions", () => {
     expect(await backfill([])).toEqual({
       assigned: [],
       ineligibleFallbackUserIds: [],
+      unauthorizedRegionUserIds: [],
     });
   });
 
@@ -605,6 +636,37 @@ describe("user.backfillHomeRegions", () => {
     await backfill([{ userId, fallbackRegionIds: [orgs.region.id] }]);
 
     expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("gives no one a region outside the caller's orgs, and still serves the rest of the batch", async () => {
+    await mockAuthWithSession(
+      createEditorSession({ orgId: nationId, orgName: "Test Nation" }),
+    );
+    const detached = await tree.create({ orgType: "region", parentId: null });
+    const attended = await createUser();
+    await attend(attended, detached.id, "2024-03-01");
+    const onlyDetached = await createUser();
+    const detachedFirst = await createUser();
+    const allowed = await createUser();
+    await attend(allowed, orgs.ao.id, "2024-03-01");
+
+    const result = await backfill([
+      { userId: attended, fallbackRegionIds: [orgs.region.id] },
+      { userId: onlyDetached, fallbackRegionIds: [detached.id] },
+      {
+        userId: detachedFirst,
+        fallbackRegionIds: [detached.id, orgs.region.id],
+      },
+      { userId: allowed },
+    ]);
+
+    expect(result.ineligibleFallbackUserIds).toEqual([onlyDetached]);
+    expect(result.unauthorizedRegionUserIds).toEqual([attended]);
+    expect(result.assigned).toHaveLength(2);
+    expect(await homeRegionOf(attended)).toBeNull();
+    expect(await homeRegionOf(onlyDetached)).toBeNull();
+    expect(await homeRegionOf(detachedFirst)).toBe(orgs.region.id);
+    expect(await homeRegionOf(allowed)).toBe(orgs.region.id);
   });
 
   it("refuses a region editor, even for their own region, and a signed-out caller", async () => {

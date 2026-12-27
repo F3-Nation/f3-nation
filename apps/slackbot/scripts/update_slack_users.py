@@ -2,10 +2,10 @@ import logging
 import os
 import sys
 
-from sqlalchemy import select
+from sqlalchemy import and_, select
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
-from f3_data_models.models import Org_x_SlackSpace, SlackSpace, SlackUser, User
+from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace, SlackSpace, SlackUser, User
 from f3_data_models.utils import DbManager, get_session
 from slack_sdk.errors import SlackApiError
 
@@ -141,17 +141,18 @@ def _users_without_home_region() -> list[dict]:
     updated last, then the lowest account ID, then the lowest region ID.
     """
     query = (
-        select(User.id, Org_x_SlackSpace.org_id)
+        select(User.id, Org.id)
         .select_from(User)
         .outerjoin(SlackUser, SlackUser.user_id == User.id)
         .outerjoin(SlackSpace, SlackSpace.team_id == SlackUser.slack_team_id)
         .outerjoin(Org_x_SlackSpace, Org_x_SlackSpace.slack_space_id == SlackSpace.id)
+        .outerjoin(Org, and_(Org.id == Org_x_SlackSpace.org_id, Org.org_type == Org_Type.region))
         .where(User.home_region_id.is_(None))
         .order_by(
             User.id,
             SlackUser.slack_updated.desc().nulls_last(),
             SlackUser.id,
-            Org_x_SlackSpace.org_id,
+            Org.id,
         )
     )
     fallbacks: dict[int, list[int]] = {}
@@ -180,7 +181,7 @@ def update_home_regions():
 
     api_client = get_f3_api_client()
     batches = [users[i : i + HOME_REGION_BATCH_SIZE] for i in range(0, len(users), HOME_REGION_BATCH_SIZE)]
-    assigned = ineligible_fallbacks = failed = 0
+    assigned = ineligible_fallbacks = unauthorized_regions = failed = 0
     for batch in batches:
         try:
             result = api_client.post(
@@ -190,21 +191,24 @@ def update_home_regions():
             )
             assigned += len(result["assigned"])
             ineligible_fallbacks += len(result["ineligibleFallbackUserIds"])
+            unauthorized_regions += len(result["unauthorizedRegionUserIds"])
         except Exception as error:
             _log_home_region_failure(error, batch)
             failed += 1
 
     logging.getLogger(__name__).info(
-        "slack.home_region.refresh_summary candidates=%s assigned=%s ineligible_fallbacks=%s",
+        "slack.home_region.refresh_summary candidates=%s assigned=%s ineligible_fallbacks=%s unauthorized_regions=%s",
         len(users),
         assigned,
         ineligible_fallbacks,
+        unauthorized_regions,
         extra={
             "json_fields": {
                 "event": "slack.home_region.refresh_summary",
                 "candidates": len(users),
                 "assigned": assigned,
                 "ineligible_fallbacks": ineligible_fallbacks,
+                "unauthorized_regions": unauthorized_regions,
             }
         },
     )
