@@ -16,7 +16,8 @@ from f3_data_models.models import (
 )
 from f3_data_models.utils import DbManager, session_scope
 from slack_sdk.web import WebClient
-from sqlalchemy import and_, false, select
+from sqlalchemy import and_, case, cast, false, select
+from sqlalchemy.dialects.postgresql import JSONB
 
 from features import db_admin
 from utilities import constants
@@ -487,6 +488,17 @@ def handle_config_general_post(
             "strava_enabled",
         ],
     )
+    # Changing the automatic hour must not move an inherited schedule or overwrite a concurrent explicit edit.
+    scheduled_key = "scheduled_preblast_hour_cst"
+    displayed = metadata.get(actions.CONFIG_SCHEDULED_PREBLAST_TIME)
+    if "automated_preblast_hour_cst" in posting_keys and scheduled_key not in posting_keys and displayed:
+        inherited = {scheduled_key: int(displayed.split(":")[0])}
+        patch = patch.op("||")(
+            case(
+                (SlackSpace.settings[scheduled_key].astext.is_(None), cast(inherited, JSONB)),
+                else_=cast({}, JSONB),
+            )
+        )
     filters = [SlackSpace.team_id == region_record.team_id]
     if reminder_keys or "reminder_org_id" in metadata:
         org_id = metadata.get("reminder_org_id")

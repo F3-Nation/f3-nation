@@ -51,7 +51,7 @@ def open_form(actor=Q_USER):
     return client.views_push.call_args.kwargs["view"]
 
 
-def submit(view, choice, actor=Q_USER, posting_option=None, times="displayed"):
+def submit(view, choice, actor=Q_USER, posting_option=None, times="displayed", edits=None):
     client = Mock()
     values = {
         SWITCH: {SWITCH: {"type": "radio_buttons", "selected_option": {"value": choice}}},
@@ -68,7 +68,7 @@ def submit(view, choice, actor=Q_USER, posting_option=None, times="displayed"):
     for action in (actions.CONFIG_AUTOMATED_PREBLAST_TIME, actions.CONFIG_SCHEDULED_PREBLAST_TIME):
         if times != "omitted":
             selected = None if times == "cleared" else elements[action]["initial_time"]
-            values[action] = {action: {"type": "timepicker", "selected_time": selected}}
+            values[action] = {action: {"type": "timepicker", "selected_time": (edits or {}).get(action, selected)}}
     body = {"user": {"id": SLACK_IDS[actor]}, "view": {**view, "state": {"values": values}}}
     config.handle_config_general_post(body, client, Mock(), {}, SlackSettings(team_id=TEAM_ID, org_id=REGION_ID))
     return client
@@ -106,7 +106,13 @@ def test_lost_access_hides_switch_and_rejects_open_form(workspace, change):
         elif change in ("revoked", "revoked_unchanged"):
             conn.execute(delete(Role_x_User_x_Org))
         elif change == "unlinked":
-            conn.execute(delete(Org_x_SlackSpace))
+            conn.execute(
+                SlackSpace.__table__.insert().values(
+                    id=2, team_id="T_OTHER", settings={"team_id": "T_OTHER", "org_id": REGION_ID}
+                )
+            )
+            conn.execute(Org_x_SlackSpace.__table__.insert().values(org_id=REGION_ID, slack_space_id=2))
+            conn.execute(delete(Org_x_SlackSpace).where(Org_x_SlackSpace.slack_space_id == 1))
         elif change == "other_org":
             conn.execute(update(Role_x_User_x_Org).values(org_id=AO_ID))
         elif change == "inactive":
@@ -196,4 +202,29 @@ def test_posting_times_reset_only_when_cleared(workspace, times, expected):
     submit(open_form(), "off", times=times)
     saved = stored(workspace)
     assert saved["automated_preblast_hour_cst"] == expected
+    assert saved["scheduled_preblast_hour_cst"] == expected
+
+
+@pytest.mark.parametrize(
+    "scheduled_edit,concurrent_hour,expected", [(None, None, 8), ("11:00", None, 11), (None, 15, 15)]
+)
+def test_editing_automatic_hour_preserves_displayed_schedule(workspace, scheduled_edit, concurrent_hour, expected):
+    settings = stored(workspace)
+    settings.update(automated_preblast_option="q_only", automated_preblast_hour_cst=8)
+    with workspace.begin() as conn:
+        conn.execute(update(SlackSpace).where(SlackSpace.team_id == TEAM_ID).values(settings=settings))
+    view = open_form()
+    scheduled = actions.CONFIG_SCHEDULED_PREBLAST_TIME
+    element = next(b["element"] for b in view["blocks"] if b.get("block_id") == scheduled)
+    assert element["initial_time"] == "08:00"
+    if concurrent_hour is not None:
+        settings["scheduled_preblast_hour_cst"] = concurrent_hour
+        with workspace.begin() as conn:
+            conn.execute(update(SlackSpace).where(SlackSpace.team_id == TEAM_ID).values(settings=settings))
+    edits = {actions.CONFIG_AUTOMATED_PREBLAST_TIME: "09:00"}
+    if scheduled_edit:
+        edits[scheduled] = scheduled_edit
+    submit(view, "off", edits=edits)
+    saved = stored(workspace)
+    assert saved["automated_preblast_hour_cst"] == 9
     assert saved["scheduled_preblast_hour_cst"] == expected
