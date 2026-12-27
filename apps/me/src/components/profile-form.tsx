@@ -99,14 +99,12 @@ export function ProfileForm({
                 className="disabled:opacity-70"
               />
               <p className="text-xs text-muted-foreground">
-                Email{" "}
                 <a
-                  href="mailto:it@f3nation.com?subject=Need%20to%20change%20F3%20email%20address"
+                  href="https://help.f3nation.com/pax/duplicate-profile/"
                   className="text-primary underline hover:text-primary/80"
                 >
-                  it@f3nation.com
-                </a>{" "}
-                to change
+                  Change your email or merge F3 profiles
+                </a>
               </p>
             </div>
             <div className={cn("space-y-2", dc("f3Name"))}>
