@@ -245,6 +245,10 @@ class AchievementService:
             current = parse_stored_settings(workspace, settings.team_id)
             if current is None or current.org_id != settings.org_id:
                 return None
+            # Match the database default before checking for awards without a cadence.
+            for award in awards:
+                if award.award_period is None:
+                    award.award_period = -1
             keys = [(a.achievement_id, a.user_id, a.award_year, a.award_period) for a in awards]
             holders = select(Achievement_x_User.user_id).where(
                 tuple_(

@@ -60,7 +60,8 @@ def test_workspace_cannot_be_reassigned_during_award_insert(isolated_postgres):
 
 
 @pytest.mark.parametrize("concurrent", [False, True])
-def test_duplicate_refuses_entire_batch_and_identifies_holder(isolated_postgres, concurrent):
+@pytest.mark.parametrize(("period", "stored_period"), [(3, 3), (None, -1)])
+def test_duplicate_refuses_entire_batch_and_identifies_holder(isolated_postgres, concurrent, period, stored_period):
     engine = isolated_postgres
     seed_event(engine, start_date=date(2026, 1, 12))
     with Session(engine) as session:
@@ -71,7 +72,7 @@ def test_duplicate_refuses_entire_batch_and_identifies_holder(isolated_postgres,
         with engine.begin() as other:
             other.execute(
                 Achievement_x_User.__table__.insert().values(
-                    achievement_id=5, user_id=Q_USER, award_year=2026, award_period=3
+                    achievement_id=5, user_id=Q_USER, award_year=2026, award_period=stored_period
                 )
             )
 
@@ -81,7 +82,7 @@ def test_duplicate_refuses_entire_batch_and_identifies_holder(isolated_postgres,
         save_holder()
     try:
         awards = [
-            Achievement_x_User(achievement_id=5, user_id=user, award_year=2026, award_period=3)
+            Achievement_x_User(achievement_id=5, user_id=user, award_year=2026, award_period=period)
             for user in (PAX_USER, Q_USER)
         ]
         with pytest.raises(achievements.AlreadyAwarded) as error:
@@ -95,4 +96,4 @@ def test_duplicate_refuses_entire_batch_and_identifies_holder(isolated_postgres,
     next_period = Achievement_x_User(achievement_id=5, user_id=Q_USER, award_year=2026, award_period=4)
     assert AchievementService.tag_achievements(SlackSettings(team_id=TEAM_ID, org_id=REGION_ID), [next_period])
     with Session(engine) as session:
-        assert sorted(session.scalars(select(Achievement_x_User.award_period))) == [3, 4]
+        assert sorted(session.scalars(select(Achievement_x_User.award_period))) == [stored_period, 4]
