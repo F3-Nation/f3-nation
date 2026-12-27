@@ -9,10 +9,14 @@ connection pool is reused.
 Required environment variable:
     F3_API_KEY  –  Bearer token / API key for the F3 Nation API.
 
+Required outside production:
+    F3_API_BASE_URL  –  The API to call. When ``SLACKBOT_ENV`` is
+                        ``production`` it defaults to
+                        https://api.f3nation.com; in any other environment
+                        an unset or blank value raises ``ValueError`` so a
+                        misconfigured bot never calls the Production API.
+
 Optional:
-    F3_API_BASE_URL  –  Override the base URL (defaults to
-                        https://api.f3nation.com).  Useful for local
-                        testing against a dev API instance.
     F3_API_ACT_FOR_USERS  –  ``true`` sends the acting user a caller names
                         (the ``acting-user-id`` header), so the API checks
                         that member's permissions and records them as the
@@ -30,6 +34,7 @@ from typing import Any
 import requests
 
 from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3ApiNotFoundError
+from utilities.constants import is_production_deployment
 
 _DEFAULT_BASE_URL = "https://api.f3nation.com"
 _CLIENT_IDENTIFIER = "f3-nation-slack-bot"
@@ -46,7 +51,12 @@ class F3ApiClient:
         if not api_key:
             raise ValueError("F3_API_KEY is required for F3ApiClient")
 
-        base_url = os.environ.get("F3_API_BASE_URL", _DEFAULT_BASE_URL).rstrip("/")
+        base_url = os.environ.get("F3_API_BASE_URL", "").strip()
+        if not base_url:
+            if not is_production_deployment():
+                raise ValueError("F3_API_BASE_URL is required for F3ApiClient when SLACKBOT_ENV is not production")
+            base_url = _DEFAULT_BASE_URL
+        base_url = base_url.rstrip("/")
         timeout_raw = os.environ.get("F3_API_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT_SECONDS))
 
         self._base_url = base_url

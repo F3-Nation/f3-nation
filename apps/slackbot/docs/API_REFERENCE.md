@@ -34,7 +34,10 @@ request, and reads its configuration from the environment:
 
 - `F3_API_KEY`: the bot's API key. The client won't start without it, and
   the key's role decides which operations succeed.
-- `F3_API_BASE_URL`: which API to call. Unset, it calls production.
+- `F3_API_BASE_URL`: which API to call. Required unless `SLACKBOT_ENV` is
+  `production`: unset or blank anywhere else, the client refuses to start and
+  names the variable, so a misconfigured bot never calls the Production API.
+  In production, unset defaults to `https://api.f3nation.com`.
 - `F3_API_ACT_FOR_USERS`: `true` sends the acting user a caller passes as
   `acting_user_id` in the `acting-user-id` header. The API then checks that
   member's own permissions and records them in history. Any other value

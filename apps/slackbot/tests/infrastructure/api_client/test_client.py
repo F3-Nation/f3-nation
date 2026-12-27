@@ -28,6 +28,55 @@ class F3ApiClientTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "F3_API_KEY"):
                 F3ApiClient()
 
+    def _assert_requires_base_url(self, env):
+        with patch.dict(os.environ, {"F3_API_KEY": "test-key", **env}, clear=True):
+            with self.assertRaisesRegex(ValueError, "F3_API_BASE_URL"):
+                F3ApiClient()
+
+    def test_requires_base_url_in_staging(self):
+        self._assert_requires_base_url({"SLACKBOT_ENV": "staging"})
+
+    def test_requires_base_url_in_local_and_test(self):
+        self._assert_requires_base_url({"SLACKBOT_ENV": "local"})
+        self._assert_requires_base_url({"SLACKBOT_ENV": "test"})
+
+    def test_requires_base_url_when_env_unset(self):
+        self._assert_requires_base_url({})
+
+    def test_rejects_blank_base_url_outside_production(self):
+        self._assert_requires_base_url({"SLACKBOT_ENV": "staging", "F3_API_BASE_URL": ""})
+        self._assert_requires_base_url({"SLACKBOT_ENV": "staging", "F3_API_BASE_URL": "   "})
+
+    def test_uses_configured_base_url_outside_production(self):
+        with patch.dict(
+            os.environ,
+            {
+                "F3_API_KEY": "test-key",
+                "SLACKBOT_ENV": "staging",
+                "F3_API_BASE_URL": "https://staging.api.f3nation.com/",
+            },
+            clear=True,
+        ):
+            client = F3ApiClient()
+
+        self.assertEqual(client._base_url, "https://staging.api.f3nation.com")
+
+    def test_defaults_to_production_api_in_production(self):
+        with patch.dict(os.environ, {"F3_API_KEY": "test-key", "SLACKBOT_ENV": "production"}, clear=True):
+            client = F3ApiClient()
+
+        self.assertEqual(client._base_url, "https://api.f3nation.com")
+
+    def test_blank_base_url_defaults_to_production_api_in_production(self):
+        with patch.dict(
+            os.environ,
+            {"F3_API_KEY": "test-key", "SLACKBOT_ENV": "production", "F3_API_BASE_URL": "   "},
+            clear=True,
+        ):
+            client = F3ApiClient()
+
+        self.assertEqual(client._base_url, "https://api.f3nation.com")
+
     def test_get_uses_base_url_params_and_timeout(self):
         with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
             mock_session = MagicMock()
@@ -125,6 +174,7 @@ class F3ApiClientTest(unittest.TestCase):
                 os.environ,
                 {
                     "F3_API_KEY": "test-key",
+                    "SLACKBOT_ENV": "production",
                     "F3_API_TIMEOUT_SECONDS": "not-a-number",
                 },
                 clear=True,
@@ -145,7 +195,7 @@ class F3ApiClientTest(unittest.TestCase):
             mock_session_cls.return_value = mock_session
             mock_session.get.return_value = self._make_response(status_code=404, ok=False, text="missing")
 
-            with patch.dict(os.environ, {"F3_API_KEY": "test-key"}, clear=True):
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local"}, clear=True):
                 client = F3ApiClient()
                 with self.assertRaises(F3ApiNotFoundError):
                     client.get("/v1/event-tag/id/1")
@@ -156,7 +206,7 @@ class F3ApiClientTest(unittest.TestCase):
             mock_session_cls.return_value = mock_session
             mock_session.get.return_value = self._make_response(status_code=401, ok=False, text="unauthorized")
 
-            with patch.dict(os.environ, {"F3_API_KEY": "test-key"}, clear=True):
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local"}, clear=True):
                 client = F3ApiClient()
                 with self.assertRaises(F3ApiAuthError):
                     client.get("/v1/event-tag/id/1")
@@ -167,7 +217,7 @@ class F3ApiClientTest(unittest.TestCase):
             mock_session_cls.return_value = mock_session
             mock_session.get.return_value = self._make_response(status_code=500, ok=False, text="server error")
 
-            with patch.dict(os.environ, {"F3_API_KEY": "test-key"}, clear=True):
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local"}, clear=True):
                 client = F3ApiClient()
                 with self.assertRaises(F3ApiError) as context:
                     client.get("/v1/event-tag/id/1")
@@ -182,7 +232,7 @@ class F3ApiClientTest(unittest.TestCase):
             mock_session_cls.return_value = mock_session
             mock_session.get.side_effect = requests.RequestException("network down")
 
-            with patch.dict(os.environ, {"F3_API_KEY": "test-key"}, clear=True):
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local"}, clear=True):
                 client = F3ApiClient()
                 with self.assertRaises(F3ApiError) as context:
                     client.get("/v1/event-tag")
@@ -201,7 +251,7 @@ class F3ApiClientTest(unittest.TestCase):
             mock_session.delete.return_value = response_204
             mock_session.post.return_value = response_text
 
-            with patch.dict(os.environ, {"F3_API_KEY": "test-key"}, clear=True):
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local"}, clear=True):
                 client = F3ApiClient()
                 delete_result = client.delete("/v1/event-tag/id/1")
                 post_result = client.post("/v1/event-tag", json={"name": "Tag"})
@@ -215,7 +265,9 @@ class F3ApiClientTest(unittest.TestCase):
             mock_session_cls.return_value = mock_session
             mock_session.post.return_value = self._make_response(json_payload={"ok": True})
 
-            with patch.dict(os.environ, {"F3_API_KEY": "test-key", **env}, clear=True):
+            with patch.dict(
+                os.environ, {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local", **env}, clear=True
+            ):
                 client = F3ApiClient()
                 client.post("/v1/attendance", json={"userId": 20}, acting_user_id=acting_user_id)
         return mock_session.post.call_args
@@ -239,7 +291,11 @@ class F3ApiClientTest(unittest.TestCase):
             mock_session_cls.return_value = mock_session
             mock_session.patch.return_value = self._make_response(json_payload={"user": {"id": 20}})
 
-            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_ACT_FOR_USERS": "true"}, clear=True):
+            with patch.dict(
+                os.environ,
+                {"F3_API_KEY": "test-key", "SLACKBOT_ENV": "production", "F3_API_ACT_FOR_USERS": "true"},
+                clear=True,
+            ):
                 result = F3ApiClient().patch("/v1/me/profile", json={"f3Name": "Pax"}, acting_user_id=20)
 
         self.assertEqual(result, {"user": {"id": 20}})

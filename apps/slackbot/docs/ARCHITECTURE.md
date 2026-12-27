@@ -146,7 +146,7 @@ and is accessed via `get_region_record(team_id)`.
 | Variable                 | Required             | Default                    | Purpose                                                     |
 | ------------------------ | -------------------- | -------------------------- | ----------------------------------------------------------- |
 | `F3_API_KEY`             | Yes (API features)   | —                          | Bearer token for F3 Nation REST API                         |
-| `F3_API_BASE_URL`        | No                   | `https://api.f3nation.com` | Override API base URL                                       |
+| `F3_API_BASE_URL`        | Yes (non-production) | `https://api.f3nation.com` | API base URL. Default only when `SLACKBOT_ENV=production`   |
 | `F3_API_TIMEOUT_SECONDS` | No                   | `8.0`                      | Per-request HTTP timeout. Strava credential calls wait 20s. |
 | `STRAVA_CLIENT_ID`       | Yes (Strava connect) | —                          | Authorize URL only. The API holds the client secret.        |
 | `F3_API_ACT_FOR_USERS`   | No                   | off                        | `true` sends calls on behalf of the member                  |
