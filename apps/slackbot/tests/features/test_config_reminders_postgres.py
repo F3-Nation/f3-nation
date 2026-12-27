@@ -4,6 +4,7 @@ from unittest.mock import Mock
 import pytest
 from f3_data_models.models import (
     Org,
+    Org_Type,
     Org_x_SlackSpace,
     Role,
     Role_x_User_x_Org,
@@ -82,6 +83,7 @@ def stored(engine):
 @pytest.mark.parametrize(
     "change",
     [
+        "not_region",
         "inactive_region",
         "other_team",
         "revoked_unchanged",
@@ -97,7 +99,9 @@ def test_lost_access_hides_switch_and_rejects_open_form(workspace, change):
     view = open_form()
     assert SWITCH in [block.get("block_id") for block in view["blocks"]]
     with workspace.begin() as conn:
-        if change == "inactive_region":
+        if change == "not_region":
+            conn.execute(update(Org).where(Org.id == REGION_ID).values(org_type=Org_Type.ao))
+        elif change == "inactive_region":
             conn.execute(update(Org).where(Org.id == REGION_ID).values(is_active=False))
         elif change == "other_team":
             conn.execute(update(SlackUser).where(SlackUser.user_id == Q_USER).values(slack_team_id="T_OTHER"))
@@ -228,3 +232,25 @@ def test_editing_automatic_hour_preserves_displayed_schedule(workspace, schedule
     saved = stored(workspace)
     assert saved["automated_preblast_hour_cst"] == 9
     assert saved["scheduled_preblast_hour_cst"] == expected
+
+
+@pytest.mark.parametrize(
+    "times,automatic,scheduled,expected",
+    [
+        ("displayed", 9, 15, (9, 15)),
+        ("omitted", 9, 15, (9, 15)),
+        ("displayed", None, 15, (12, 15)),
+        ("displayed", 0, None, (0, 12)),
+    ],
+)
+def test_enabling_posts_keeps_concurrent_hours(workspace, times, automatic, scheduled, expected):
+    view = open_form()
+    settings = stored(workspace)
+    settings.update(automated_preblast_hour_cst=automatic, scheduled_preblast_hour_cst=scheduled)
+    with workspace.begin() as conn:
+        conn.execute(update(SlackSpace).where(SlackSpace.team_id == TEAM_ID).values(settings=settings))
+
+    submit(view, "on", posting_option="q_only", times=times)
+    saved = stored(workspace)
+    assert saved["automated_preblast_option"] == "q_only"
+    assert (saved["automated_preblast_hour_cst"], saved["scheduled_preblast_hour_cst"]) == expected

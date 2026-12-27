@@ -439,6 +439,7 @@ def handle_config_general_post(
         constants.AUTOMATED_PREBLAST_NO_Q_ONLY,
     )
     posting_keys = []
+    posting_defaults = {}
     for action, key in _POSTING_FIELDS.items():
         value = safe_get(config_data, action)
         if action == actions.CONFIG_AUTOMATED_PREBLAST:
@@ -446,11 +447,13 @@ def handle_config_general_post(
                 continue
             region_record.automated_preblast_option = value
         else:
-            # An empty timepicker resets to noon. Missing controls inherit the displayed time only on enable.
+            # Clearing a timepicker explicitly resets it to noon.
             cleared = not value and action in body["view"]["state"]["values"]
-            if not enabling_posts and not cleared and (not value or value == metadata.get(action)):
+            if not cleared and (not value or value == metadata.get(action)):
+                if enabling_posts:
+                    posting_defaults[key] = int((metadata.get(action) or "12:00").split(":")[0])
                 continue
-            time = "12:00" if cleared else value or metadata.get(action) or "12:00"
+            time = "12:00" if cleared else value
             setattr(region_record, key, int(time.split(":")[0]))
         posting_keys.append(key)
     reminder_choice = safe_get(config_data, actions.CONFIG_PREBLAST_REMINDERS_ENABLED)
@@ -492,10 +495,12 @@ def handle_config_general_post(
     scheduled_key = "scheduled_preblast_hour_cst"
     displayed = metadata.get(actions.CONFIG_SCHEDULED_PREBLAST_TIME)
     if "automated_preblast_hour_cst" in posting_keys and scheduled_key not in posting_keys and displayed:
-        inherited = {scheduled_key: int(displayed.split(":")[0])}
+        posting_defaults[scheduled_key] = int(displayed.split(":")[0])
+    # Materialize defaults only for hours still unset when the update runs.
+    for key, hour in posting_defaults.items():
         patch = patch.op("||")(
             case(
-                (SlackSpace.settings[scheduled_key].astext.is_(None), cast(inherited, JSONB)),
+                (SlackSpace.settings[key].astext.is_(None), cast({key: hour}, JSONB)),
                 else_=cast({}, JSONB),
             )
         )
