@@ -27,9 +27,11 @@ from tests.attendance_type_db import (
     REGION_ID,
     SLACK_IDS,
     TEAM_ID,
+    attendance_api,
     create_schema,
     planned_attendance,
     seed_event,
+    set_planned_type,
 )
 from utilities.database import special_queries
 from utilities.slack import actions
@@ -115,18 +117,6 @@ def test_backblast_form_lists_attendees_typed_only_by_the_column(db, region_reco
     assert elements[actions.BACKBLAST_Q].get("initial_user") == SLACK_IDS[Q_USER]
     assert elements[actions.BACKBLAST_COQ].get("initial_users") == [SLACK_IDS[CO_Q_USER]]
     assert sorted(elements[actions.BACKBLAST_PAX].get("initial_users")) == sorted(SLACK_IDS.values())
-
-
-def test_backblast_for_an_event_without_a_q_signs_the_user_up_as_its_q(db, region_record):
-    seed_event(db, start_date=date.today() - timedelta(days=1), leaders=False)
-    body = {
-        "user": {"id": SLACK_IDS[Q_USER]},
-        "actions": [{"action_id": actions.BACKBLAST_NOQ_SELECT, "selected_option": {"value": "100"}}],
-    }
-
-    backblast.build_backblast_form(body, MagicMock(), MagicMock(), {}, _form_settings(region_record))
-
-    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}
 
 
 @pytest.mark.parametrize(("user_id", "listed"), [(Q_USER, True), (CO_Q_USER, True), (PAX_USER, False)])
@@ -404,46 +394,110 @@ def test_assign_q_asks_the_api_to_replace_the_leaders(db, region_record, api, ne
     }
 
 
-def test_nearby_events_hc_signs_the_user_up_as_pax(db, region_record):
-    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
-    action_value = json.dumps({"event_instance_id": 100, "region_org_id": REGION_ID})
-    body = {
-        "user": {"id": SLACK_IDS[Q_USER]},
-        "actions": [{"action_id": actions.NEARBY_EVENTS_HC, "value": action_value}],
-    }
-
+@pytest.fixture
+def nearby(db, region_record):
+    """Clicks a Nearby Special Events button on event 100, with an API that writes this database."""
+    api = attendance_api(db)
+    service = AttendanceService(ApiAttendanceRepository(api))
     with (
-        patch.object(nearby_events, "build_nearby_events_modal"),
+        patch.object(home, "_build_attendance_service", return_value=service),
+        patch.object(nearby_events, "build_nearby_events_modal") as modal,
         patch.object(event_preblast, "build_preblast_info"),
-        patch.object(home, "_update_preblast_post"),
+        patch.object(home, "_update_preblast_post") as announce,
     ):
-        nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
+
+        def click(user_id, action_id):
+            body = {
+                "user": {"id": SLACK_IDS[user_id]},
+                "actions": [
+                    {
+                        "action_id": action_id,
+                        "value": json.dumps({"event_instance_id": 100, "region_org_id": REGION_ID}),
+                    }
+                ],
+            }
+            nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
+
+        yield SimpleNamespace(click=click, api=api, modal=modal, announce=announce)
+
+
+def test_nearby_events_hc_signs_the_user_up_as_pax_as_themself(db, nearby):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+
+    nearby.click(Q_USER, actions.NEARBY_EVENTS_HC)
 
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.pax}
+    assert nearby.api.post.call_args.kwargs["acting_user_id"] == Q_USER
+    nearby.announce.assert_called_once()
+    assert nearby.announce.call_args.args[6] is True
 
 
-@pytest.mark.parametrize("user_id", [PAX_USER, Q_USER])
-def test_nearby_events_un_hc_removes_and_announces_only_a_pax_record(db, region_record, user_id):
+@pytest.mark.parametrize("user_id", [Q_USER, CO_Q_USER, PAX_USER])
+def test_nearby_events_hc_by_a_user_already_signed_up_changes_and_announces_nothing(db, nearby, user_id):
     seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
-    expected = {
-        Q_USER: Attendance_Type.q,
-        CO_Q_USER: Attendance_Type.co_q,
-        PAX_USER: Attendance_Type.pax,
-    }
+    before = planned_attendance(db)
+
+    nearby.click(user_id, actions.NEARBY_EVENTS_HC)
+
+    assert planned_attendance(db) == before
+    nearby.announce.assert_not_called()
+    nearby.modal.assert_called_once()
+
+
+@pytest.mark.parametrize("user_id", [PAX_USER, Q_USER, CO_Q_USER])
+def test_nearby_events_un_hc_removes_and_announces_only_a_pax_record(db, nearby, user_id):
+    seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)
+    expected = planned_attendance(db)
     if user_id == PAX_USER:
         del expected[PAX_USER]
-    action_value = json.dumps({"event_instance_id": 100, "region_org_id": REGION_ID})
-    body = {
-        "user": {"id": SLACK_IDS[user_id]},
-        "actions": [{"action_id": actions.NEARBY_EVENTS_UN_HC, "value": action_value}],
-    }
 
-    with (
-        patch.object(nearby_events, "build_nearby_events_modal"),
-        patch.object(event_preblast, "build_preblast_info"),
-        patch.object(home, "_update_preblast_post") as update_post,
-    ):
-        nearby_events.handle_nearby_events_hc_action(body, MagicMock(), MagicMock(), {}, region_record)
+    nearby.click(user_id, actions.NEARBY_EVENTS_UN_HC)
 
     assert planned_attendance(db) == expected
-    assert update_post.called is (user_id == PAX_USER)
+    assert nearby.announce.called is (user_id == PAX_USER)
+    nearby.modal.assert_called_once()
+
+
+def test_nearby_events_un_hc_without_a_sign_up_announces_nothing(db, nearby):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+
+    nearby.click(Q_USER, actions.NEARBY_EVENTS_UN_HC)
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax}
+    nearby.announce.assert_not_called()
+    nearby.modal.assert_called_once()
+
+
+@pytest.mark.parametrize("new_type", [Attendance_Type.q, Attendance_Type.co_q])
+@pytest.mark.parametrize("promoted", ["before_the_read", "before_the_delete"])
+def test_nearby_events_un_hc_of_a_user_made_a_leader_meanwhile_keeps_the_record(db, nearby, new_type, promoted):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+    call = nearby.api.get if promoted == "before_the_read" else nearby.api.delete
+    endpoint = call.side_effect
+
+    def promote_then_answer(*args, **kwargs):
+        set_planned_type(db, PAX_USER, new_type)
+        return endpoint(*args, **kwargs)
+
+    call.side_effect = promote_then_answer
+
+    nearby.click(PAX_USER, actions.NEARBY_EVENTS_UN_HC)
+
+    call.assert_called()
+    assert planned_attendance(db) == {PAX_USER: new_type}
+    nearby.announce.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("user_id", "action_id", "failing"),
+    [(Q_USER, actions.NEARBY_EVENTS_HC, "post"), (PAX_USER, actions.NEARBY_EVENTS_UN_HC, "delete")],
+)
+def test_nearby_events_change_the_api_fails_reaches_the_error_handler(db, nearby, user_id, action_id, failing):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+    getattr(nearby.api, failing).side_effect = F3ApiError(500, "down")
+
+    with pytest.raises(F3ApiError):
+        nearby.click(user_id, action_id)
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax}
+    nearby.announce.assert_not_called()

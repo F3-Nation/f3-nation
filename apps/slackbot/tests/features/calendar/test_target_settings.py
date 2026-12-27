@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from f3_data_models.models import Attendance_Type
 
 from application.event_instance import EventInstanceData
 from features.calendar import nearby_events
@@ -45,9 +46,8 @@ def _nearby_hc(
     region_record,
     preblast_ts=1700000000.1,
     action_id=None,
-    pax_record=None,
+    signed_up_as=None,
     event_record=None,
-    create_error=None,
     event_org=None,
     event_region_id=400,
     redraw_error=None,
@@ -62,8 +62,6 @@ def _nearby_hc(
     from features.calendar import event_preblast, home
 
     database = MagicMock()
-    database.find_first_record.return_value = pax_record
-    database.create_record.side_effect = create_error
     database.get.return_value = SimpleNamespace(org=event_org)
     monkeypatch.setattr(nearby_events, "DbManager", database)
     monkeypatch.setattr(nearby_events, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
@@ -89,7 +87,7 @@ def _nearby_hc(
     preblast_info = SimpleNamespace(
         event_record=event_record
         or SimpleNamespace(preblast_ts=preblast_ts, meta={"preblast_post_channel_id": "C_POSTED"}),
-        attendance_records=[{"user_id": 42, "attendance_type": nearby_events.Attendance_Type.pax}],
+        attendance_records=[{"user_id": 42, "attendance_type": Attendance_Type.pax}],
         preblast_blocks=[{"type": "section", "text": {"type": "mrkdwn", "text": "Preblast with the new HC"}}],
     )
     build_info = MagicMock(return_value=preblast_info, side_effect=redraw_error)
@@ -103,6 +101,12 @@ def _nearby_hc(
     monkeypatch.setattr(home, "build_preblast_info", build_info)
     reply = MagicMock()
     monkeypatch.setattr(home, "post_hc_thread_reply", reply)
+    planned = [SimpleNamespace(user_id=42, attendance_type=signed_up_as)] if signed_up_as else []
+    service = MagicMock()
+    service.get_planned_for_event_instance.return_value = planned
+    is_pax = signed_up_as == Attendance_Type.pax
+    service.remove_hc.side_effect = lambda *_ids: None if is_pax or not planned else planned[0]
+    monkeypatch.setattr(home, "_build_attendance_service", lambda: service)
     body = {
         "user": {"id": "U_READER"},
         "actions": [
@@ -221,11 +225,11 @@ def test_a_nearby_hc_on_an_area_level_event_redraws_its_preblast_in_the_readers_
 @pytest.mark.parametrize(
     "change",
     [
-        {"create_error": RuntimeError("db down")},
-        {"action_id": nearby_events.actions.NEARBY_EVENTS_UN_HC},
+        {"signed_up_as": Attendance_Type.pax},
+        {"action_id": nearby_events.actions.NEARBY_EVENTS_UN_HC, "signed_up_as": Attendance_Type.q},
         {"preblast_ts": None},
     ],
-    ids=["hc_not_saved", "leaders_un_hc", "no_posted_preblast"],
+    ids=["already_signed_up", "leaders_un_hc", "no_posted_preblast"],
 )
 def test_a_nearby_attendance_change_that_changes_nothing_leaves_the_preblast_alone(monkeypatch, change):
     sent = _nearby_hc(monkeypatch, SlackSettings(team_id="T_400", org_id=400), **change)
@@ -240,7 +244,7 @@ def test_a_nearby_un_hc_by_a_pax_redraws_the_preblast_and_announces_it(monkeypat
         monkeypatch,
         SlackSettings(team_id="T_400", org_id=400),
         action_id=nearby_events.actions.NEARBY_EVENTS_UN_HC,
-        pax_record=SimpleNamespace(id=1),
+        signed_up_as=Attendance_Type.pax,
     )
 
     sent.client.chat_update.assert_called_once()

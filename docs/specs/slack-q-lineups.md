@@ -19,7 +19,8 @@ its channel.
 - App affected: `apps/slackbot`
 - Key code:
   - [`apps/slackbot/scripts/q_lineups.py`](../../apps/slackbot/scripts/q_lineups.py):
-    `send_lineups` (run every hour) and the sign-up button
+    `send_lineups` (run every hour) and the sign-up button, which calls the F3
+    API's `attendance.takeQ`
   - [`apps/slackbot/utilities/q_lineup_settings.py`](../../apps/slackbot/utilities/q_lineup_settings.py):
     how an AO's settings combine with the region's
   - [`apps/slackbot/features/calendar/config.py`](../../apps/slackbot/features/calendar/config.py):
@@ -110,6 +111,12 @@ its channel.
   event rows in its lineup, WHEN it posts or a sign-up refreshes it, THEN it
   lists the earliest 46 rows and says how many more events are on the
   calendar.
+- **AC-15 — Sign up from the lineup:** GIVEN an event with no Q, WHEN a member
+  taps its sign-up button, THEN the F3 API makes them the Q, changing the
+  sign-up they already had if there is one, and the lineup is redrawn. GIVEN
+  someone else became the Q first, THEN the member is told so privately and
+  nothing changes. GIVEN the API fails for any other reason, THEN the member
+  gets the bot's error message and is not told they signed up.
 
 ## 5. Roles & authorization (RBAC)
 

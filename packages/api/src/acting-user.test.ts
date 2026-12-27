@@ -221,6 +221,77 @@ describe("a delegated call to attendance.createPlanned", () => {
   });
 });
 
+describe("the bot's own key signing members up in any region", () => {
+  const botCall = async (keyOrgId: number) => {
+    const { key } = await createKey([{ role: "editor", orgId: keyOrgId }]);
+    return clientWith({
+      authorization: `Bearer ${key}`,
+      client: "f3-nation-slack-bot",
+    }).attendance;
+  };
+  const plannedTypes = (eventInstanceId: number) =>
+    db
+      .select({
+        userId: schema.attendance.userId,
+        attendanceType: schema.attendance.attendanceType,
+      })
+      .from(schema.attendance)
+      .where(eq(schema.attendance.eventInstanceId, eventInstanceId));
+
+  it("lets a nation-wide key take Q and Un-HC for a member", async () => {
+    const attendance = await botCall(nationId);
+    const leader = await createUser();
+    const pax = await createUser();
+    const eventInstanceId = await createEventInstance(otherRegionAoId);
+    await db.insert(schema.attendance).values({
+      eventInstanceId,
+      userId: pax,
+      isPlanned: true,
+      attendanceType: "pax",
+    });
+
+    await attendance.takeQ({ eventInstanceId, userId: leader });
+    const removed = await attendance.removePlanned({
+      eventInstanceId,
+      userId: pax,
+      expectedType: "pax",
+    });
+
+    expect(removed.deletedCount).toBe(1);
+    expect(await plannedTypes(eventInstanceId)).toEqual([
+      { userId: leader, attendanceType: "q" },
+    ]);
+  });
+
+  it("refuses a key that edits only another region", async () => {
+    const attendance = await botCall(regionId);
+    const leader = await createUser();
+    const pax = await createUser();
+    const eventInstanceId = await createEventInstance(otherRegionAoId);
+    await db.insert(schema.attendance).values({
+      eventInstanceId,
+      userId: pax,
+      isPlanned: true,
+      attendanceType: "pax",
+    });
+
+    await expect(
+      attendance.takeQ({ eventInstanceId, userId: leader }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      attendance.removePlanned({
+        eventInstanceId,
+        userId: pax,
+        expectedType: "pax",
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    expect(await plannedTypes(eventInstanceId)).toEqual([
+      { userId: pax, attendanceType: "pax" },
+    ]);
+  });
+});
+
 describe("a delegated call to me.updateProfile", () => {
   it("saves the member's own profile, merges meta and records them as the actor", async () => {
     const { key } = await createKey([

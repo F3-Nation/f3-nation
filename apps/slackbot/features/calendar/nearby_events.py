@@ -7,7 +7,6 @@ from typing import List, Optional
 
 from f3_data_models.models import (
     Attendance,
-    Attendance_Type,
     EventInstance,
     Location,
     Org,
@@ -514,6 +513,7 @@ def handle_nearby_events_hc_action(
     region_record: SlackSettings,
 ):
     """HC or Un-HC on a special event listed in Nearby Special Events, then refresh the modal."""
+    from features.calendar import home
     from features.calendar.event_preblast import build_preblast_info
 
     action_id = safe_get(body, "actions", 0, "action_id")
@@ -521,41 +521,14 @@ def handle_nearby_events_hc_action(
     event_instance_id = safe_convert(action_value.get("event_instance_id"), int)
 
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
-    user = get_user(slack_user_id, region_record, client, logger)
-    user_id = user.user_id if user else None
+    user_id = get_user(slack_user_id, region_record, client, logger).user_id
 
     is_hc = action_id == actions.NEARBY_EVENTS_HC
-    announce = True
-
+    # A failed write is left to raise, so the dispatcher tells the user and nothing is announced.
     if is_hc:
-        try:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=user_id,
-                    attendance_type=Attendance_Type.pax,
-                    is_planned=True,
-                )
-            )
-        except Exception as e:
-            announce = False
-            logger.error(f"Error creating HC attendance for nearby event {event_instance_id}: {e}")
+        announce = home._hc(event_instance_id, user_id, logger)
     else:
-        # Only a PAX record is removed. A Q or Co-Q steps down through Assign Q, so their Un-HC
-        # changes nothing and posts no un-HC announcement.
-        pax_filters = [
-            Attendance.event_instance_id == event_instance_id,
-            Attendance.user_id == user_id,
-            Attendance.is_planned,
-            Attendance.attendance_type == Attendance_Type.pax,
-        ]
-        try:
-            announce = DbManager.find_first_record(Attendance, filters=pax_filters) is not None
-            if announce:
-                DbManager.delete_records(cls=Attendance, filters=pax_filters)
-        except Exception as e:
-            announce = False
-            logger.error(f"Error deleting HC attendance for nearby event {event_instance_id}: {e}")
+        announce = home._has_planned_record(event_instance_id, user_id) and home._un_hc(event_instance_id, user_id)
 
     # Redraw the event's posted preblast with its new HC count and roster, and announce the HC or Un-HC once in its
     # thread. A preblast not yet posted is left alone. A region- or area-level event with no other preblast channel
@@ -571,8 +544,6 @@ def handle_nearby_events_hc_action(
                 exc_info=True,
             )
     if event_region_id:
-        from features.calendar import home
-
         event_org = _event_org(event_instance_id, logger)
         org_meta = event_org.meta if event_org else None
         own_region = event_region_id == region_record.org_id

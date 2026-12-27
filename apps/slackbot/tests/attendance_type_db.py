@@ -6,6 +6,7 @@ so a query that drops its type filter gets the wrong people back.
 """
 
 from datetime import date, datetime, timedelta
+from unittest.mock import MagicMock
 
 from f3_data_models.models import (
     Attendance,
@@ -22,8 +23,10 @@ from f3_data_models.models import (
     SlackUser,
     User,
 )
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
+
+from infrastructure.api_client.exceptions import F3ApiError
 
 TEAM_ID = "T1"
 REGION_ID = 1
@@ -122,3 +125,65 @@ def planned_attendance(engine, event_id: int = 100) -> dict[int, Attendance_Type
             )
         ).all()
     return dict(rows)
+
+
+def set_planned_type(engine, user_id: int, attendance_type: Attendance_Type, event_id: int = 100) -> None:
+    """Give the user a planned record of this type, changing the one they have or adding one."""
+    with Session(engine) as session:
+        record = session.scalar(
+            select(Attendance).where(
+                Attendance.event_instance_id == event_id, Attendance.user_id == user_id, Attendance.is_planned
+            )
+        )
+        if record is None:
+            record = Attendance(event_instance_id=event_id, user_id=user_id, is_planned=True)
+            session.add(record)
+        record.attendance_type = attendance_type
+        session.commit()
+
+
+def attendance_api(engine) -> MagicMock:
+    """An F3 API client whose planned-attendance endpoints read and write this database.
+
+    It follows the API's rules the handlers depend on: a sign-up or Take Q changes the
+    user's existing record, a second Q is refused with 409, and a delete naming an
+    `expectedType` removes only a record still of that type.
+    """
+    api = MagicMock()
+
+    def get(path, params=None):
+        event_id = int(path.rsplit("/", 1)[1])
+        return {
+            "attendance": [
+                {"id": user_id, "eventInstanceId": event_id, "userId": user_id, "attendanceType": type_.name}
+                for user_id, type_ in planned_attendance(engine, event_id).items()
+            ]
+        }
+
+    def post(path, json, acting_user_id=None):
+        event_id, user_id = json["eventInstanceId"], json["userId"]
+        attendance_type = Attendance_Type[json.get("attendanceType", "pax")]
+        if path == "/v1/attendance/take-q":
+            attendance_type = Attendance_Type.q
+            others = planned_attendance(engine, event_id)
+            if any(type_ == Attendance_Type.q and other != user_id for other, type_ in others.items()):
+                raise F3ApiError(409, "Event already has a Q assigned")
+        set_planned_type(engine, user_id, attendance_type, event_id)
+        return {"success": True, "attendanceId": 1}
+
+    def remove(path, json=None):
+        _, event_id, _, user_id = path.rsplit("/", 3)
+        conditions = [
+            Attendance.event_instance_id == int(event_id),
+            Attendance.user_id == int(user_id),
+            Attendance.is_planned,
+        ]
+        if json and "expectedType" in json:
+            conditions.append(Attendance.attendance_type == Attendance_Type[json["expectedType"]])
+        with engine.begin() as connection:
+            return {"success": True, "deletedCount": connection.execute(delete(Attendance).where(*conditions)).rowcount}
+
+    api.get.side_effect = get
+    api.post.side_effect = post
+    api.delete.side_effect = remove
+    return api

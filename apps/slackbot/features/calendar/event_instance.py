@@ -2,8 +2,6 @@ import copy
 from datetime import datetime, timedelta
 from logging import Logger
 
-from f3_data_models.models import Attendance, Attendance_Type
-from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
 
 from application.ao.service import AoService
@@ -20,6 +18,7 @@ from infrastructure.api_client import (
     get_api_event_type_repository,
     get_api_location_repository,
 )
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities.bot_logger import post_bot_log
 from utilities.builders import add_loading_form, send_error_response
 from utilities.database.orm import SlackSettings
@@ -67,6 +66,18 @@ META_DO_NOT_SEND_AUTO_PREBLASTS = "do_not_send_auto_preblasts"
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
 META_PREBLAST_CHANNEL_ID = "preblast_channel_id"
 CLEAR_LOCATION_OPTION_VALUE = "clear_location"
+
+
+class EventCreatorNotQError(Exception):
+    """A one-off event was created, but signing its creator up as Q failed. Its text is shown to the user."""
+
+    def __init__(self, failure: F3ApiError):
+        self.failure = failure
+        super().__init__(
+            "The event was created, but we couldn't sign you up as its Q, so its preblast wasn't posted. "
+            "Don't create the event again: open it on the calendar, take the Q if it's still open, and post the "
+            "preblast from there."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -452,14 +463,10 @@ def handle_event_instance_add(
     if safe_get(metadata, "is_preblast") == "True":
         # If this is for a new unscheduled event, set attendance and post the preblast
         slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
-        DbManager.create_record(
-            Attendance(
-                event_instance_id=record.id,
-                user_id=q_user_id,
-                is_planned=True,
-                attendance_type=Attendance_Type.q,
-            )
-        )
+        try:
+            event_preblast._build_attendance_service().take_q(record.id, q_user_id)
+        except F3ApiError as error:
+            raise EventCreatorNotQError(error) from error
         event_preblast.send_preblast(body, client, logger, context, region_record, record.id)
 
 

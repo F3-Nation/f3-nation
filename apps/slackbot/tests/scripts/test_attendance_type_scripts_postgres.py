@@ -13,6 +13,8 @@ import pytest
 from f3_data_models import utils as data_model_utils
 from f3_data_models.models import Attendance_Type, EventInstance
 
+from infrastructure.api_client.attendance_repository import ApiAttendanceRepository
+from infrastructure.api_client.exceptions import F3ApiError
 from scripts import backblast_reminders, kotter_reports, preblast_reminders, q_lineups
 from tests import postgres_fixture
 from tests.attendance_type_db import (
@@ -22,6 +24,7 @@ from tests.attendance_type_db import (
     REGION_ID,
     SLACK_IDS,
     TEAM_ID,
+    attendance_api,
     create_schema,
     planned_attendance,
     seed_event,
@@ -111,6 +114,14 @@ def test_kotter_counts_q_and_co_q_records_as_qs(db):
     }
 
 
+@pytest.fixture
+def api(db, monkeypatch):
+    """The F3 API the lineup's sign-up button calls, writing this database."""
+    api = attendance_api(db)
+    monkeypatch.setattr(q_lineups, "get_api_attendance_repository", lambda: ApiAttendanceRepository(api))
+    return api
+
+
 @pytest.mark.parametrize(
     ("user_id", "expected"),
     [
@@ -118,7 +129,7 @@ def test_kotter_counts_q_and_co_q_records_as_qs(db):
         (Q_USER, {PAX_USER: Attendance_Type.pax, Q_USER: Attendance_Type.q}),
     ],
 )
-def test_lineup_signup_makes_the_user_the_q(db, monkeypatch, user_id, expected):
+def test_lineup_signup_makes_the_user_the_q(db, api, monkeypatch, user_id, expected):
     seed_event(db, start_date=TODAY + timedelta(days=1), leaders=False)
     monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=user_id))
     client = MagicMock()
@@ -132,10 +143,30 @@ def test_lineup_signup_makes_the_user_the_q(db, monkeypatch, user_id, expected):
     q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
 
     assert planned_attendance(db) == expected
+    api.post.assert_called_once_with("/v1/attendance/take-q", json={"eventInstanceId": 100, "userId": user_id})
     client.chat_postEphemeral.assert_not_called()
 
 
-def test_lineup_signup_refuses_when_the_event_has_a_q(db, monkeypatch):
+def test_lineup_signup_the_api_fails_reaches_the_error_handler(db, api, monkeypatch):
+    seed_event(db, start_date=TODAY + timedelta(days=1), leaders=False)
+    monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=Q_USER))
+    api.post.side_effect = F3ApiError(500, "down")
+    client = MagicMock()
+    body = {
+        "actions": [{"value": "100"}],
+        "user": {"id": SLACK_IDS[Q_USER]},
+        "channel": {"id": "C1"},
+        "message": {"ts": "1.0"},
+    }
+
+    with pytest.raises(F3ApiError):
+        q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
+
+    assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax}
+    client.chat_postEphemeral.assert_not_called()
+
+
+def test_lineup_signup_refuses_when_the_event_has_a_q(db, api, monkeypatch):
     seed_event(db, start_date=TODAY + timedelta(days=1))
     monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=PAX_USER))
     client = MagicMock()
@@ -149,6 +180,7 @@ def test_lineup_signup_refuses_when_the_event_has_a_q(db, monkeypatch):
     q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
 
     assert "TheQ already signed up" in client.chat_postEphemeral.call_args.kwargs["text"]
+    api.post.assert_not_called()
     assert planned_attendance(db) == {
         Q_USER: Attendance_Type.q,
         CO_Q_USER: Attendance_Type.co_q,
@@ -156,9 +188,8 @@ def test_lineup_signup_refuses_when_the_event_has_a_q(db, monkeypatch):
     }
 
 
-def test_lineup_signup_after_another_q_was_saved_is_refused_by_the_database(db, monkeypatch):
-    # The lineup's own check reads the event before the other Q is saved; the one-planned-Q index refuses the
-    # write.
+def test_lineup_signup_after_another_q_was_saved_is_refused_by_the_api(db, api, monkeypatch):
+    # The lineup's own check reads the event before the other Q is saved; the API then answers CONFLICT.
     seed_event(db, start_date=TODAY + timedelta(days=1))
     monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=PAX_USER))
     pull_data = q_lineups.PreblastList.pull_data
