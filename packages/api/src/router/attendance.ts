@@ -560,7 +560,7 @@ export const attendanceRouter = {
       tags: ["attendance"],
       summary: "Create planned attendance",
       description:
-        "Create a planned attendance record of the given type, or change the type of the user's existing one unless `keepExisting` is true. With no type sent, the record is `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
+        "Create a planned attendance record of the given type, or change the type of the user's existing one unless `keepExisting` is true, which leaves that record's type unchanged. An omitted type defaults to `pax`, so omitting it without `keepExisting` changes an existing Q or Co-Q to `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
     })
     .output(
       z.object({

@@ -99,7 +99,8 @@ class ApiAttendanceRepository:
         return None
 
     def take_q(self, event_instance_id: int, user_id: int) -> AttendanceData:
-        """Make the user the Q. A failure is raised only if a follow-up read can't confirm they became the Q."""
+        """Make the user the Q. An API refusal (4xx) is raised at once; after a network or server error, a roster read
+        that shows them as the Q counts as success, and anything else raises the error."""
         try:
             result = self._client.post(
                 "/v1/attendance/take-q",

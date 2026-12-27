@@ -212,7 +212,11 @@ def test_lineup_signup_after_another_q_was_saved_is_refused_by_the_api(db, api, 
 
     q_lineups.handle_lineup_signup(body, client, MagicMock(), {}, SimpleNamespace(team_id=TEAM_ID))
 
-    assert client.chat_postEphemeral.call_args.kwargs["text"] == "Sorry, someone else already signed up for this event."
+    client.chat_postEphemeral.assert_called_once_with(
+        channel="C1",
+        user=SLACK_IDS[PAX_USER],
+        text="Sorry, someone else already signed up for this event.",
+    )
     assert planned_attendance(db) == {
         Q_USER: Attendance_Type.q,
         CO_Q_USER: Attendance_Type.co_q,

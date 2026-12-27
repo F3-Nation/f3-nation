@@ -1173,8 +1173,10 @@ def _hc(event_instance_id: int, user_id: int, logger: Logger) -> Attendance_Type
     try:
         return _build_attendance_service().add_hc(event_instance_id, user_id, acting_user_id=user_id).attendance_type
     except F3ApiError as error:
-        # The write may have been saved even though it failed here (a lost response, or the user's own simultaneous HC
-        # saved first). A saved record counts as signed up, so the views refresh; the preblast HC reply deduplicates.
+        # A 4xx means the API refused the HC, so a record found now is another request's. A network or server error can
+        # hide a write that was saved: that counts as signed up, and the preblast HC reply deduplicates.
+        if 400 <= error.status_code < 500:
+            raise
         saved_type = _planned_type(event_instance_id, user_id)
         if saved_type is None:
             raise

@@ -116,8 +116,11 @@ its channel.
   sign-up they already had if there is one, and the lineup is redrawn. GIVEN
   someone else became the Q first, THEN the member is told so privately, no
   sign-up changes, and the lineup is redrawn to show that Q. GIVEN the API
-  fails for any other reason, THEN the member gets the bot's error message and
-  is not told they signed up.
+  refuses the sign-up for any other reason, THEN the member gets the bot's
+  error message and is not told they signed up. GIVEN the API's reply is lost
+  or it returns a server error, THEN the bot reads the event's roster: if the
+  member is its Q, the sign-up counts as successful; otherwise they get the
+  same error message.
 
 ## 5. Roles & authorization (RBAC)
 

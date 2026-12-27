@@ -466,13 +466,14 @@ def test_nearby_events_hc_of_a_user_made_a_leader_meanwhile_keeps_the_record(db,
     nearby.announce.assert_not_called()
 
 
+@pytest.mark.parametrize("status", [0, 500])
 @pytest.mark.parametrize("new_type", [Attendance_Type.pax, Attendance_Type.q, Attendance_Type.co_q])
-def test_nearby_events_failed_hc_announces_only_a_saved_pax_record(db, nearby, new_type):
+def test_nearby_events_failed_hc_announces_only_a_saved_pax_record(db, nearby, new_type, status):
     seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
 
     def save_then_lose_the_response(*_args, **_kwargs):
         set_planned_type(db, Q_USER, new_type)
-        raise F3ApiError(0, "timeout")
+        raise F3ApiError(status, "failed")
 
     nearby.api.post.side_effect = save_then_lose_the_response
 
@@ -480,6 +481,23 @@ def test_nearby_events_failed_hc_announces_only_a_saved_pax_record(db, nearby, n
 
     assert planned_attendance(db)[Q_USER] == new_type
     assert nearby.announce.called is (new_type == Attendance_Type.pax)
+
+
+def test_nearby_events_hc_the_api_refuses_is_not_announced_when_a_record_is_saved_meanwhile(db, nearby):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+
+    def signed_up_elsewhere_then_refuse(*_args, **_kwargs):
+        set_planned_type(db, Q_USER, Attendance_Type.pax)
+        raise F3ApiError(403, "Forbidden")
+
+    nearby.api.post.side_effect = signed_up_elsewhere_then_refuse
+
+    with pytest.raises(F3ApiError) as raised:
+        nearby.click(Q_USER, actions.NEARBY_EVENTS_HC)
+
+    assert raised.value.status_code == 403
+    assert planned_attendance(db)[Q_USER] == Attendance_Type.pax
+    nearby.announce.assert_not_called()
 
 
 @pytest.mark.parametrize("user_id", [PAX_USER, Q_USER, CO_Q_USER])
