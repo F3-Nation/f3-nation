@@ -559,7 +559,8 @@ def build_backblast_form(
     backblast_metadata = safe_get(body, "message", "metadata", "event_payload") or {}
     view_metadata = safe_convert(safe_get(body, "view", "private_metadata") or "{}", json.loads)
     action_id = safe_get(body, "actions", 0, "action_id") or ""
-    f3_user_id = get_user(user_id, region_record, client, logger).user_id
+    # Raises when the Slack user has no F3 user, so the dispatcher tells them before the form opens.
+    get_user(user_id, region_record, client, logger)
     is_scheduled = True
     if event_instance_id:
         pass
@@ -573,19 +574,6 @@ def build_backblast_form(
         event_instance_id = None
         is_scheduled = False
         event_record = None
-    elif action_id == actions.BACKBLAST_NOQ_SELECT:
-        event_instance_id = safe_convert(safe_get(body, "actions", 0, "selected_option", "value"), int)
-        try:
-            DbManager.create_record(
-                Attendance(
-                    event_instance_id=event_instance_id,
-                    user_id=f3_user_id,
-                    is_planned=True,
-                    attendance_type=Attendance_Type.q,
-                )
-            )
-        except Exception as e:
-            logger.error(f"Error creating attendance record for backblast no-Q select: {e}")
     else:
         event_instance_id = safe_get(backblast_metadata, "event_instance_id")
     update_view_id = safe_get(body, actions.LOADING_ID) or safe_get(body, "view", "id")
@@ -634,8 +622,6 @@ def build_backblast_form(
             for r in attendance_records
             if r.attendance_type == Attendance_Type.q and attendance_slack_dict[r]
         ]
-        if not q_list and safe_get(body, "actions", 0, "action_id") == actions.BACKBLAST_NOQ_SELECT:
-            q_list = [user_id]
         coq_list = [
             attendance_slack_dict[r]
             for r in attendance_records

@@ -151,7 +151,9 @@ from the backup afterwards. The Slack app setup itself is in the
 
 ## Planned Co-Q edits
 
-An HC through `attendance.createPlanned` does not grant leadership. To set
+An HC through `attendance.createPlanned` does not grant leadership. It sends
+`keepExisting: true`, so a member who is already Q or Co-Q keeps that role, and
+the response's `attendanceType` is the stored one. To set
 `co_q`, the caller must already be a planned Q or Co-Q on that event or
 have editor access to its org. A delegated leader can act only within the
 key's scope. Only an editor can turn another member's Q into a Co-Q.
