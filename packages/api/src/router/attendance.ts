@@ -228,6 +228,8 @@ const PLANNED_ATTENDANCE_ATTEMPTS = 2;
 
 /**
  * Creates or updates a user's planned attendance and sets `attendance_type`.
+ * Returns the record's id and stored type. With `keepExisting`, a record that
+ * already exists keeps its type.
  *
  * A double tap can send the same sign-up twice at once. The insert tolerates
  * a row another request has just written, then this transaction locks that
@@ -243,13 +245,14 @@ async function upsertPlannedAttendance(
     eventInstanceId: number;
     userId: number;
     attendanceType: AttendanceType;
+    keepExisting?: boolean;
   },
-): Promise<number> {
+): Promise<{ id: number; attendanceType: AttendanceType }> {
   for (let attempt = 1; ; attempt++) {
     const isLastAttempt = attempt >= PLANNED_ATTENDANCE_ATTEMPTS;
-    let attendanceId: number | null;
+    let saved: { id: number; attendanceType: AttendanceType } | null;
     try {
-      attendanceId = await db.transaction(async (tx) => {
+      saved = await db.transaction(async (tx) => {
         await tx.execute(
           sql.raw(
             `SET LOCAL lock_timeout = '${PLANNED_ATTENDANCE_LOCK_TIMEOUT}'`,
@@ -279,7 +282,10 @@ async function upsertPlannedAttendance(
           .onConflictDoNothing();
 
         const [attendance] = await tx
-          .select({ id: schema.attendance.id })
+          .select({
+            id: schema.attendance.id,
+            attendanceType: schema.attendance.attendanceType,
+          })
           .from(schema.attendance)
           .where(
             and(
@@ -309,6 +315,8 @@ async function upsertPlannedAttendance(
           return null;
         }
 
+        if (input.keepExisting) return attendance;
+
         const wrote = await writeAttendanceType(
           tx,
           attendance.id,
@@ -316,7 +324,7 @@ async function upsertPlannedAttendance(
           leaderAttendanceId,
         );
         if (!wrote) return null;
-        return attendance.id;
+        return { id: attendance.id, attendanceType: input.attendanceType };
       });
     } catch (error) {
       if (
@@ -362,7 +370,7 @@ async function upsertPlannedAttendance(
       });
     }
 
-    if (attendanceId !== null) return attendanceId;
+    if (saved !== null) return saved;
     if (isLastAttempt) {
       logError("api.attendance.create_planned_record_vanished", {
         eventInstanceId: input.eventInstanceId,
@@ -537,6 +545,12 @@ export const attendanceRouter = {
           eventInstanceId: z.coerce.number(),
           userId: z.coerce.number(),
           attendanceType: attendanceTypeSchema.optional(),
+          keepExisting: z
+            .boolean()
+            .optional()
+            .describe(
+              "True keeps the type of a planned record the user already has",
+            ),
         }),
       ),
     )
@@ -546,7 +560,7 @@ export const attendanceRouter = {
       tags: ["attendance"],
       summary: "Create planned attendance",
       description:
-        "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
+        "Create a planned attendance record of the given type, or change the type of the user's existing one unless `keepExisting` is true. With no type sent, the record is `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
     })
     .output(
       z.object({
@@ -554,6 +568,7 @@ export const attendanceRouter = {
         attendanceId: z
           .number()
           .describe("ID of the created or updated planned attendance record"),
+        attendanceType: attendanceTypeSchema,
       }),
     )
     .handler(async ({ context: ctx, input }) => {
@@ -576,13 +591,18 @@ export const attendanceRouter = {
         });
       }
 
-      const attendanceId = await upsertPlannedAttendance(ctx, {
+      const saved = await upsertPlannedAttendance(ctx, {
         eventInstanceId: input.eventInstanceId,
         userId: input.userId,
         attendanceType,
+        keepExisting: input.keepExisting,
       });
 
-      return { success: true, attendanceId };
+      return {
+        success: true,
+        attendanceId: saved.id,
+        attendanceType: saved.attendanceType,
+      };
     }),
 
   /**

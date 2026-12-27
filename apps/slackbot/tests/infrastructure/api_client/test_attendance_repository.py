@@ -59,7 +59,7 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
         self.repo.add_hc(10, 20)
         self.client.post.assert_called_once_with(
             "/v1/attendance",
-            json={"eventInstanceId": 10, "userId": 20, "attendanceType": "pax"},
+            json={"eventInstanceId": 10, "userId": 20, "attendanceType": "pax", "keepExisting": True},
         )
 
     def test_add_hc_creates_on_behalf_of_the_acting_user(self):
@@ -70,9 +70,19 @@ class ApiAttendanceRepositoryTest(unittest.TestCase):
         self.repo.add_hc(10, 20, acting_user_id=20)
         self.client.post.assert_called_once_with(
             "/v1/attendance",
-            json={"eventInstanceId": 10, "userId": 20, "attendanceType": "pax"},
+            json={"eventInstanceId": 10, "userId": 20, "attendanceType": "pax", "keepExisting": True},
             acting_user_id=20,
         )
+
+    def test_add_hc_reports_the_type_the_api_kept(self):
+        self.client.get.return_value = {"attendance": []}
+        for response, expected in (
+            ({"success": True, "attendanceId": 7, "attendanceType": "co_q"}, Attendance_Type.co_q),
+            ({"success": True, "attendanceId": 7}, Attendance_Type.pax),
+        ):
+            with self.subTest(expected=expected):
+                self.client.post.return_value = response
+                self.assertEqual(self.repo.add_hc(10, 20).attendance_type, expected)
 
     def test_remove_hc_deletes_a_pax_record(self):
         self.client.get.return_value = {

@@ -146,7 +146,7 @@ def attendance_api(engine) -> MagicMock:
     """An F3 API client whose planned-attendance endpoints read and write this database.
 
     It follows the API's rules the handlers depend on: a sign-up or Take Q changes the
-    user's existing record, a second Q is refused with 409, and a delete naming an
+    user's existing record unless it sends `keepExisting`, a second Q is refused with 409, and a delete naming an
     `expectedType` removes only a record still of that type.
     """
     api = MagicMock()
@@ -168,8 +168,11 @@ def attendance_api(engine) -> MagicMock:
             others = planned_attendance(engine, event_id)
             if any(type_ == Attendance_Type.q and other != user_id for other, type_ in others.items()):
                 raise F3ApiError(409, "Event already has a Q assigned")
+        existing = planned_attendance(engine, event_id).get(user_id)
+        if json.get("keepExisting") and existing is not None:
+            attendance_type = existing
         set_planned_type(engine, user_id, attendance_type, event_id)
-        return {"success": True, "attendanceId": 1}
+        return {"success": True, "attendanceId": 1, "attendanceType": attendance_type.name}
 
     def remove(path, json=None):
         _, event_id, _, user_id = path.rsplit("/", 3)

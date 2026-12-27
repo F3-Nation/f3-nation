@@ -55,6 +55,8 @@ class ApiAttendanceRepository:
             "eventInstanceId": event_instance_id,
             "userId": user_id,
             "attendanceType": Attendance_Type.pax.name,
+            # The user may have become Q or Co-Q since their roster was read.
+            "keepExisting": True,
         }
         if acting_user_id is None:
             result = self._client.post("/v1/attendance", json=payload)
@@ -68,7 +70,7 @@ class ApiAttendanceRepository:
             event_instance_id=event_instance_id,
             user_id=user_id,
             is_planned=True,
-            attendance_type=Attendance_Type.pax,
+            attendance_type=_parse_attendance_type(result),
         )
 
     def add_hc(self, event_instance_id: int, user_id: int, acting_user_id: int | None = None) -> AttendanceData:

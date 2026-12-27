@@ -271,7 +271,7 @@ def test_home_hc_asks_the_api_to_sign_the_user_up_as_themself(db, region_record,
 
     api.post.assert_called_once_with(
         "/v1/attendance",
-        json={"eventInstanceId": 100, "userId": Q_USER, "attendanceType": "pax"},
+        json={"eventInstanceId": 100, "userId": Q_USER, "attendanceType": "pax", "keepExisting": True},
         acting_user_id=Q_USER,
     )
 
@@ -445,19 +445,22 @@ def test_nearby_events_hc_by_a_user_already_signed_up_changes_and_announces_noth
 
 
 @pytest.mark.parametrize("new_type", [Attendance_Type.q, Attendance_Type.co_q])
-def test_nearby_events_hc_of_a_user_made_a_leader_meanwhile_announces_nothing(db, nearby, new_type):
+@pytest.mark.parametrize("promoted", ["before_the_second_read", "before_the_write"])
+def test_nearby_events_hc_of_a_user_made_a_leader_meanwhile_keeps_the_record(db, nearby, new_type, promoted):
     seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
-    read = nearby.api.get.side_effect
+    call, nth = (nearby.api.get, 2) if promoted == "before_the_second_read" else (nearby.api.post, 1)
+    endpoint = call.side_effect
 
-    def promote_after_the_first_read(*args, **kwargs):
-        if nearby.api.get.call_count == 2:
+    def promote_then_answer(*args, **kwargs):
+        if call.call_count == nth:
             set_planned_type(db, Q_USER, new_type)
-        return read(*args, **kwargs)
+        return endpoint(*args, **kwargs)
 
-    nearby.api.get.side_effect = promote_after_the_first_read
+    call.side_effect = promote_then_answer
 
     nearby.click(Q_USER, actions.NEARBY_EVENTS_HC)
 
+    call.assert_called()
     assert planned_attendance(db) == {PAX_USER: Attendance_Type.pax, Q_USER: new_type}
     nearby.announce.assert_not_called()
 
