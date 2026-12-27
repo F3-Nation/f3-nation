@@ -107,7 +107,11 @@ are in [`features/backblast.py`](../features/backblast.py). What each stores is 
 [Saving a backblast](../../../docs/specs/backblast-save.md) and
 [Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
 
-- For an existing event, the bot sends `formMetaKeys` to preserve the stored
+- For an existing event, the bot omits `orgId` and `eventTypeId` so the save
+  keeps the current AO and all event types. It sends the host it read at
+  submission as `expectedOrgId`. After checking editor access to the current
+  host, the API returns 409 if the host changed. Slack sends `formMetaKeys`
+  to preserve the stored
   date, location and unlisted form fields. A listed form field omitted from
   `meta` is cleared. An empty list makes no form metadata edits. The API retains the
   weather reading and recalculates the Gloom Misery Index independently.
@@ -151,7 +155,9 @@ from the backup afterwards. The Slack app setup itself is in the
 
 ## Planned Co-Q edits
 
-An HC through `attendance.createPlanned` does not grant leadership. To set
+An HC through `attendance.createPlanned` does not grant leadership. It sends
+`keepExisting: true`, so a member who is already Q or Co-Q keeps that role, and
+the response's `attendanceType` is the stored one. To set
 `co_q`, the caller must already be a planned Q or Co-Q on that event or
 have editor access to its org. A delegated leader can act only within the
 key's scope. Only an editor can turn another member's Q into a Co-Q.

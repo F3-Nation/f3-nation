@@ -3941,7 +3941,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one unless `keepExisting` is true, which leaves that record's type unchanged. An omitted type defaults to `pax`, so omitting it without `keepExisting` changes an existing Q or Co-Q to `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -3964,6 +3964,10 @@
                   },
                   "eventInstanceId": {
                     "type": "number"
+                  },
+                  "keepExisting": {
+                    "description": "True keeps the type of a planned record the user already has",
+                    "type": "boolean"
                   },
                   "userId": {
                     "type": "number"
@@ -3989,6 +3993,15 @@
                       "description": "ID of the created or updated planned attendance record",
                       "type": "number"
                     },
+                    "attendanceType": {
+                      "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                      "enum": [
+                        "pax",
+                        "q",
+                        "co_q"
+                      ],
+                      "type": "string"
+                    },
                     "success": {
                       "description": "Always true; a failure throws an error",
                       "type": "boolean"
@@ -3996,7 +4009,8 @@
                   },
                   "required": [
                     "success",
-                    "attendanceId"
+                    "attendanceId",
+                    "attendanceType"
                   ],
                   "type": "object"
                 }
@@ -6835,13 +6849,19 @@
                     "type": "array"
                   },
                   "eventInstanceId": {
-                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `orgId` and `eventTypeId` are then required.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
                   },
                   "eventTypeId": {
                     "description": "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "expectedOrgId": {
+                    "description": "For an existing event, refuse the save with a conflict if its current org differs. This does not request a move. Ignored on creation.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6894,7 +6914,7 @@
                     "type": "string"
                   },
                   "orgId": {
-                    "description": "The event's AO (or other org)",
+                    "description": "The event's AO (or other org). Required on creation. Omit to keep the current org.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6935,7 +6955,6 @@
                   }
                 },
                 "required": [
-                  "orgId",
                   "startDate",
                   "name",
                   "backblast",
