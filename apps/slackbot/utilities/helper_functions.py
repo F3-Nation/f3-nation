@@ -27,6 +27,7 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
+    User_Status,
 )
 from f3_data_models.utils import DbManager, session_scope
 from slack_bolt.oauth.oauth_settings import OAuthSettings
@@ -418,6 +419,18 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
         return user
 
 
+def inactive_user_names(users: List[SlackUser]) -> List[str]:
+    """The names of the users whose F3 accounts are inactive, which the API refuses."""
+    names = {user.user_id: user.user_name for user in users if user.user_id}
+    if not names:
+        return []
+    inactive = DbManager.find_records(
+        User,
+        [User.id.in_(list(names)), User.status != User_Status.active],
+    )
+    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
+
+
 def _parse_view_private_metadata(body: dict) -> dict:
     """Slack may send private_metadata as a dict, JSON string, or double-encoded JSON string."""
     raw = safe_get(body, "view", "private_metadata")
@@ -588,6 +601,12 @@ def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> Slack
         event, extra={"json_fields": {"event": event, "team_id": team_id, "error_type": error_type}}
     )
     return None
+
+
+def get_stored_workspace_settings(team_id: str) -> SlackSettings | None:
+    """Read workspace settings without falling back to cached or starter settings."""
+    space = DbManager.find_first_record(SlackSpace, filters=[SlackSpace.team_id == team_id])
+    return parse_stored_settings(space, team_id)
 
 
 def get_region_record(team_id: str, body, context, client, logger) -> SlackSettings:
@@ -1063,6 +1082,22 @@ def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
     if len(name) <= limit:
         return escape_mrkdwn(name)
     return escape_mrkdwn(name[:limit]) + "…"
+
+
+# Leaves room in a Slack section for the sentence around the names.
+LISTED_NAMES_LIMIT = 2000
+
+
+def listed_names(names: List[str], limit: int = LISTED_NAMES_LIMIT) -> str:
+    """The names escaped for mrkdwn and joined with commas: as many as fit in `limit` characters, then how many
+    were left out."""
+    shown = ""
+    for index, name in enumerate(names):
+        longer = f"{shown}, {listed_name(name)}" if shown else listed_name(name)
+        if len(longer) > limit:
+            return f"{shown} and {len(names) - index} more"
+        shown = longer
+    return shown
 
 
 def upload_files_to_storage(

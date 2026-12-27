@@ -99,6 +99,7 @@ def posting_context():
     ao_record = SimpleNamespace(id=20, name="Test AO", meta={"slack_channel_id": "C_TEST"})
     with (
         patch("features.backblast.DbManager") as db_manager,
+        patch("utilities.helper_functions.DbManager", db_manager),
         patch(
             "features.backblast.get_user",
             return_value=SimpleNamespace(user_id=1, slack_id="U_TEST", user_name="Test PAX", avatar_url=None),

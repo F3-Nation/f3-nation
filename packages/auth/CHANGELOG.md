@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.6](https://github.com/F3-Nation/f3-nation/compare/pkg-auth@0.3.5...pkg-auth@0.3.6) (2026-12-23)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.16.1
+
 ## [0.3.5](https://github.com/F3-Nation/f3-nation/compare/pkg-auth@0.3.4...pkg-auth@0.3.5) (2026-12-21)
 
 

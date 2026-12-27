@@ -81,7 +81,7 @@ export function EventSelector({
   }, [events, selectedEventId, fieldName, form]);
 
   return (
-    <div className="flex-1 space-y-2">
+    <div className="max-w-full flex-1 space-y-2">
       <div className="text-sm font-medium text-muted-foreground">{label}</div>
       <Controller
         control={form.control}

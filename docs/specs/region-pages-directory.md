@@ -73,6 +73,9 @@ without an import.
 - **AC-10** — GIVEN an active region with no qualifying workouts THEN the
   page shows the "just getting started" state instead of a workout list,
   with the region's website and contact links.
+- **AC-10a** — GIVEN a region description typed with line breaks THEN the
+  region page shows the breaks between its lines, whether or not the region
+  has workouts. Blank lines before or after the text are dropped.
 - **AC-11** — GIVEN a slug that matches no active region THEN the response
   is HTTP 404 with a "Region not found" page linking to `/`. A real 404, not a
   redirect, keeps retired regions out of search indexes.

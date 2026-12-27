@@ -1,5 +1,29 @@
 # Changelog
 
+## [7.3.0](https://github.com/F3-Nation/f3-nation/compare/api@7.2.0...api@7.3.0) (2026-12-23)
+
+
+### Features
+
+* **api,infra,ci:** manage the API's GCP projects with OpenTofu ([#2280](https://github.com/F3-Nation/f3-nation/issues/2280)) ([31f7d10](https://github.com/F3-Nation/f3-nation/commit/31f7d101a3c295b9b6f564e8fd995ae849954b82))
+* **api:** add me.breakdown, a man's own year in review ([#2282](https://github.com/F3-Nation/f3-nation/issues/2282)) ([c275e3e](https://github.com/F3-Nation/f3-nation/commit/c275e3e9d14363eaaf2ed5a798d968fddc8b571c))
+* **homepage,api:** restore an AO from a Table link that names only the AO ([#2143](https://github.com/F3-Nation/f3-nation/issues/2143)) ([538735c](https://github.com/F3-Nation/f3-nation/commit/538735c9b92034a0fca23e2aaf5c62446994f4da))
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+* **slackbot,api:** preserve concurrent event edits on backblast saves ([#2274](https://github.com/F3-Nation/f3-nation/issues/2274)) ([4169614](https://github.com/F3-Nation/f3-nation/commit/41696142598dc9f5d65f756bb2bd615079414292))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.0
+    * @acme/db bumped to 0.16.1
+
 ## [7.2.0](https://github.com/F3-Nation/f3-nation/compare/api@7.1.0...api@7.2.0) (2026-12-21)
 
 

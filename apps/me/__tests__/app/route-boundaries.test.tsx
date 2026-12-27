@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import RouteError from "@/app/error";
 import GlobalError from "@/app/global-error";
 import NotFound from "@/app/not-found";
+import BreakdownLoading from "@/app/[year]/loading";
 import ProfileLoading from "@/app/profile/loading";
 
 const { captureException } = vi.hoisted(() => ({ captureException: vi.fn() }));
@@ -76,6 +77,13 @@ describe("me route boundaries", () => {
 
   it("not-found.tsx links home", () => {
     expect(renderToStaticMarkup(<NotFound />)).toContain('href="/"');
+  });
+
+  it("[year]/loading.tsx says what is loading", () => {
+    render(<BreakdownLoading />);
+    expect(
+      screen.getByRole("status", { name: "Loading your Breakdown" }),
+    ).toBeDefined();
   });
 
   it("profile/loading.tsx renders two form skeletons", () => {

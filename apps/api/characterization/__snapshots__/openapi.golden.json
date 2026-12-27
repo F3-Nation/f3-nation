@@ -4055,7 +4055,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`.",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -4756,7 +4756,7 @@
     },
     "/v1/attendance/{attendanceId}/types": {
       "patch": {
-        "description": "Set the type of an existing attendance record.",
+        "description": "Set the type of an existing attendance record. Assigning `co_q` requires a Q or Co-Q on the event's same planned or actual roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.updateAttendanceTypes",
         "parameters": [
           {
@@ -6550,6 +6550,7 @@
                     ]
                   },
                   "name": {
+                    "description": "Event instance name. On update, omit the field to keep the stored name. A blank name, or no name on create, sets the default, '<AO name> - <event type name>', from the first active event type sent, or from the stored active event type with the lowest id when an update leaves event types untouched. Without one, the event type name is 'Event'.",
                     "type": "string"
                   },
                   "orgId": {
@@ -6653,12 +6654,238 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "backblast": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Backblast text"
+                    },
+                    "backblastRich": {
+                      "description": "Backblast as Slack rich text"
+                    },
+                    "backblastTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Backblast post timestamp"
+                    },
+                    "created": {
+                      "description": "When the instance was created",
+                      "type": "string"
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Event instance description"
+                    },
+                    "email": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Contact email"
+                    },
+                    "endDate": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "End date"
+                    },
+                    "endTime": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "End time"
+                    },
+                    "fngCount": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Number of FNGs who attended"
+                    },
+                    "highlight": {
+                      "description": "Whether the instance is highlighted",
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "description": "Event instance ID",
+                      "type": "number"
+                    },
+                    "isActive": {
+                      "description": "Whether the instance is active",
+                      "type": "boolean"
+                    },
+                    "isPrivate": {
+                      "description": "Whether the instance is private",
+                      "type": "boolean"
+                    },
+                    "locationId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Location ID"
+                    },
+                    "meta": {
+                      "description": "Additional metadata"
+                    },
+                    "name": {
+                      "description": "Event instance name",
+                      "type": "string"
+                    },
+                    "orgId": {
+                      "description": "Host organization ID",
+                      "type": "number"
+                    },
+                    "paxCount": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Number of PAX who attended"
+                    },
+                    "preblast": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Preblast text"
+                    },
+                    "preblastRich": {
+                      "description": "Preblast as Slack rich text"
+                    },
+                    "preblastTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Preblast post timestamp"
+                    },
+                    "seriesException": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "closed",
+                            "different-time",
+                            "miscellaneous"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "How the instance departs from its series"
+                    },
+                    "seriesId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Series the instance belongs to"
+                    },
+                    "startDate": {
+                      "description": "Start date",
+                      "type": "string"
+                    },
+                    "startTime": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Start time"
+                    },
+                    "updated": {
+                      "description": "When the instance was last updated",
+                      "type": "string"
                     }
-                  ]
+                  },
+                  "required": [
+                    "id",
+                    "orgId",
+                    "locationId",
+                    "seriesId",
+                    "seriesException",
+                    "name",
+                    "description",
+                    "email",
+                    "isActive",
+                    "isPrivate",
+                    "highlight",
+                    "startDate",
+                    "endDate",
+                    "startTime",
+                    "endTime",
+                    "preblast",
+                    "preblastTs",
+                    "backblast",
+                    "backblastTs",
+                    "paxCount",
+                    "fngCount",
+                    "created",
+                    "updated"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -14284,6 +14511,7 @@
                 "properties": {
                   "description": {
                     "maxLength": 5000,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "email": {
@@ -14292,6 +14520,7 @@
                   },
                   "subject": {
                     "maxLength": 200,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "type": {
@@ -14346,7 +14575,7 @@
     },
     "/v1/me/breakdown": {
       "get": {
-        "description": "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year.",
+        "description": "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year. Needs a user session or an Auth access token: API keys are refused, including a key acting for a user.",
         "operationId": "me.breakdown",
         "parameters": [
           {
@@ -14616,7 +14845,7 @@
                               "description": "His first post, as YYYY-MM-DD; null if he had none by the last date counted."
                             },
                             "isFirstYear": {
-                              "description": "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none.",
+                              "description": "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none or it is still to come. False if he had not started by the last date counted.",
                               "type": "boolean"
                             },
                             "postsThroughYear": {
@@ -14626,7 +14855,7 @@
                               "type": "integer"
                             },
                             "yearsIn": {
-                              "description": "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted.",
+                              "description": "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted. A profile start date still to come on the last date counted is ignored.",
                               "maximum": 9007199254740991,
                               "minimum": -9007199254740991,
                               "type": "integer"

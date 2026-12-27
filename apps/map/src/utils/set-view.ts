@@ -1,4 +1,4 @@
-import { CLOSE_ZOOM } from "@acme/shared/app/constants";
+import { CLOSE_ZOOM } from "~/map-constants";
 import { isDevelopment } from "@acme/shared/common/constants";
 
 import { mapStore } from "./store/map";

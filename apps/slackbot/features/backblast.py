@@ -22,7 +22,6 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
-    User_Status,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.web import WebClient
@@ -52,6 +51,7 @@ from utilities.helper_functions import (
     get_location_display_name,
     get_pax,
     get_user,
+    inactive_user_names,
     log_error_event,
     parse_rich_block,
     remove_keys_from_dict,
@@ -925,18 +925,6 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
     return message + " Please try again."
 
 
-def _inactive_attendee_names(attendees: List[SlackUser]) -> List[str]:
-    """The names of the attendees whose F3 accounts are inactive, which the API refuses."""
-    names = {user.user_id: user.user_name for user in attendees if user.user_id}
-    if not names:
-        return []
-    inactive = DbManager.find_records(
-        User,
-        [User.id.in_(list(names)), User.status != User_Status.active],
-    )
-    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
-
-
 def _refusal_reason(error: F3ApiError) -> str:
     """The message the API gave for refusing a save, or an empty string."""
     try:
@@ -1163,7 +1151,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     count = count or auto_count
 
     # Checked before anything is posted, so the Q learns by name who to remove.
-    inactive_names = _inactive_attendee_names([q_user, *the_coqs_users, *db_users])
+    inactive_names = inactive_user_names([q_user, *the_coqs_users, *db_users])
     if inactive_names:
         send_error_response(
             body=body,

@@ -88,7 +88,7 @@ Analytics independently requires exactly
 The currently declared dataset schema versions are `pv_regions.v1`,
 `pv_pax.v3`, `pv_kotter.v1`, `pv_upcoming.v1`, `pv_sectors.v2`,
 `pv_territories.v1`, `pv_areas.v2`, `pv_aos.v1`, `pv_events.v3`,
-`pv_event_details.v1`, and `pv_attendance.v1` for Pax Vault; analytics uses `event_info.v1`,
+`pv_event_details.v1`, and `pv_attendance.v1` for Pax Vault; analytics uses `event_info.v2`,
 `future_event_info.v1`, `attendance_info.v1`, and `missing_backblasts.v1`.
 These are the declared
 producer registry versions; exact columns, logical types, and nullability must
@@ -362,6 +362,15 @@ unreleased and unconsumed; this does not mean the compatibility gate has passed.
 Its normative columns and ordering are in the [Pax Vault ETL
 specification](specs/pax-vault-parquet-etl.md#pv_attendance--one-row-per-eligible-actual-attendance-id).
 
+`event_info.v2` is an additive change: it has every `event_info.v1` column, in
+the same order and with the same types and rows, then appends `event_type_ids`
+and `event_tag_ids` (both `INTEGER[]`). Consumers must:
+
+- select columns by name, or tolerate extra trailing columns;
+- accept both `event_info.v1` and `event_info.v2` as `schemaVersion`, with their
+  different schema fingerprints, because a rollback can select a v1 release;
+- if they read the id columns, handle a v1 release that doesn't have them.
+
 The eleven Pax Vault datasets and four analytics datasets are read sequentially,
 with independent per-dataset read boundaries; they are not one PostgreSQL or
 BigQuery snapshot. Record each dataset's actual source read timestamp and the
@@ -408,6 +417,16 @@ must meet the identity and validation requirements in
 No other nine-dataset release or arbitrary older release is eligible. Rollback
 uses the same generation/hash checks and ordering as forward publication. Never
 mutate the rolled-back prefix.
+
+For Analytics, the retained previous release may use the current versions or
+exactly `event_info.v1`, `future_event_info.v1`, `attendance_info.v1`, and
+`missing_backblasts.v1`. Every other version mix is rejected. A new release must
+always use the current versions, so the exception never lets a v1 release be
+published forward. The pointer retains only one previous release: once two
+`event_info.v2` releases have been published in a row, no v1 release is a
+rollback target. A rollback changes only the pointer, so the next publication
+from the same producer revision selects `event_info.v2` again. To stay on v1,
+pause scheduled publication or deploy a producer revision that publishes v1.
 
 Pub/Sub may emit a “release available” event to accelerate reconciliation, but
 it is optional and is not the source of truth. Events may be lost, duplicated,

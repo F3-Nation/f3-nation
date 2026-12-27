@@ -1,0 +1,705 @@
+/*
+ * The Beatdown Breakdown's frame, and the look its scenes share.
+ *
+ * Everything is under .bb-root, and the .bb-* classes from "Shared with the
+ * scenes" down are for scenes to use. It is always dark, whatever the
+ * device's theme: this is the gloom.
+ *
+ * Sizes that should scale with the stage use --bb-u and --bb-v: 1% of the
+ * stage's width and height, in pixels, measured by the story.
+ */
+
+.bb-root {
+  /* Ground */
+  --bb-bg: #07090d;
+  --bb-bg-2: #0e1218;
+  --bb-night: #0b1224;
+  --bb-surface: rgba(255, 255, 255, 0.06);
+  --bb-surface-2: rgba(255, 255, 255, 0.1);
+  --bb-line: rgba(255, 255, 255, 0.12);
+  /* Ink */
+  --bb-ink: #f6f2ea;
+  --bb-ink-2: rgba(246, 242, 234, 0.72);
+  --bb-ink-3: rgba(246, 242, 234, 0.46);
+  /* Fire */
+  --bb-ember: #ff7a3d;
+  --bb-ember-hot: #ffb347;
+  --bb-ember-deep: #d9481c;
+  --bb-ember-ink: #1b0d04;
+  --bb-ember-glow: rgba(255, 122, 61, 0.35);
+  /* Supporting colours: cold, and the three medals */
+  --bb-ice: #7fd0ff;
+  --bb-gold: #f2c14e;
+  --bb-silver: #c9d1d9;
+  --bb-bronze: #c98850;
+  /* Type */
+  --bb-display: var(--font-bb-display), "Arial Narrow", sans-serif;
+  --bb-body: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  /* Motion */
+  --bb-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --bb-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* Room the frame needs: the progress bar and the X up top, the hint below */
+  --bb-top: calc(env(safe-area-inset-top, 0px) + 60px);
+  --bb-bottom: calc(env(safe-area-inset-bottom, 0px) + 44px);
+  --bb-pad: 24px;
+
+  position: relative;
+  /* the page under F3 Me's 3.5rem navbar */
+  height: calc(100dvh - 3.5rem);
+  min-height: 480px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      120% 80% at 50% 110%,
+      rgba(255, 122, 61, 0.16),
+      transparent 60%
+    ),
+    #05070a;
+  color: var(--bb-ink);
+  font-family: var(--bb-body);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.bb-root *,
+.bb-root *::before,
+.bb-root *::after {
+  box-sizing: border-box;
+}
+
+/*
+ * The stage: the whole screen on a phone; on anything wider, a portrait
+ * card in the middle, so a scene is always laid out for the same shape.
+ */
+.bb-stage {
+  position: relative;
+  flex: none;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bb-bg);
+  /* until the story has measured it */
+  --bb-u: 3.9px;
+  --bb-v: 8.4px;
+}
+
+@media (min-width: 600px) and (min-height: 600px) {
+  .bb-stage {
+    height: min(100% - 40px, 900px);
+    width: auto;
+    aspect-ratio: 9 / 17;
+    max-width: calc(100% - 160px);
+    border-radius: 28px;
+    box-shadow:
+      0 30px 80px rgba(0, 0, 0, 0.6),
+      0 0 0 1px var(--bb-line);
+  }
+}
+
+.bb-chrome {
+  position: absolute;
+  z-index: 20;
+  top: calc(env(safe-area-inset-top, 0px) + 12px);
+  left: 14px;
+  right: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-height: 34px;
+  pointer-events: none;
+}
+
+.bb-progress {
+  flex: 1;
+  display: flex;
+  gap: 3px;
+}
+
+.bb-progress span {
+  flex: 1;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.22);
+  transition: background 0.3s;
+}
+
+.bb-progress .bb-progress--done {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.bb-progress .bb-progress--on {
+  background: var(--bb-ember);
+  box-shadow: 0 0 8px var(--bb-ember-glow);
+}
+
+.bb-close {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--bb-ink);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.bb-close svg,
+.bb-side svg,
+.bb-hint svg {
+  width: 1em;
+  height: 1em;
+  font-size: 20px;
+}
+
+/*
+ * Previous and Next. With no room beside the stage they are out of sight but
+ * still there: a screen reader's own gestures take the taps and swipes the
+ * stage listens for, so these are its way through the story.
+ */
+.bb-side {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.bb-side:hover:not(:disabled) {
+  background: var(--bb-surface-2);
+}
+
+.bb-side:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+/* Beside the stage, where there's room for them */
+@media (min-width: 760px) and (min-height: 600px) {
+  .bb-side {
+    position: static;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: 1px solid var(--bb-line);
+    border-radius: 50%;
+    overflow: visible;
+    clip-path: none;
+    background: var(--bb-surface);
+    color: var(--bb-ink);
+    cursor: pointer;
+    transition:
+      background 0.2s,
+      opacity 0.2s;
+  }
+}
+
+.bb-hint {
+  position: absolute;
+  z-index: 15;
+  left: 0;
+  right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--bb-ink-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  pointer-events: none;
+  animation:
+    bb-fade 0.6s 2.4s both,
+    bb-nudge 1.6s 3s ease-in-out infinite;
+}
+
+.bb-hint svg {
+  font-size: 14px;
+}
+
+/* For a screen reader only */
+.bb-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ */
+/* The title page                                                      */
+/* ------------------------------------------------------------------ */
+
+.bb-gate {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+  padding: calc(var(--bb-top) + 2 * var(--bb-v)) var(--bb-pad)
+    calc(env(safe-area-inset-bottom, 0px) + 28px);
+  overflow: hidden auto;
+}
+
+.bb-gate-top,
+.bb-gate-bottom {
+  position: relative;
+  z-index: 2;
+}
+
+.bb-wordmark {
+  display: flex;
+  flex-direction: column;
+  margin: 10px 0 0;
+  /* sized by the narrower of the stage's two sides */
+  font: 700 min(calc(var(--bb-u) * 17.5), calc(var(--bb-v) * 9)) / 0.86
+    var(--bb-display);
+  letter-spacing: -0.005em;
+  text-transform: uppercase;
+}
+
+.bb-wordmark + .bb-lede {
+  margin-top: 18px;
+  max-width: 30ch;
+}
+
+.bb-wordmark-year {
+  font-size: min(calc(var(--bb-u) * 30), calc(var(--bb-v) * 15.4));
+  line-height: 0.82;
+  color: transparent;
+  background: linear-gradient(
+    180deg,
+    var(--bb-ember-hot),
+    var(--bb-ember) 45%,
+    var(--bb-ember-deep)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+/* Night over the hills, with the sun on its way */
+.bb-sky {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: linear-gradient(
+    180deg,
+    #05070c 0%,
+    #0b1224 46%,
+    #1d1a2e 70%,
+    #4a2418 88%,
+    #8a3a14 100%
+  );
+  pointer-events: none;
+}
+
+.bb-stars {
+  position: absolute;
+  inset: 0 0 35% 0;
+  opacity: 0.9;
+  background-image:
+    radial-gradient(1px 1px at 12% 18%, #fff, transparent),
+    radial-gradient(1px 1px at 28% 42%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 44% 12%, #fff, transparent),
+    radial-gradient(1px 1px at 58% 34%, #fff, transparent),
+    radial-gradient(1px 1px at 71% 9%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 83% 27%, #fff, transparent),
+    radial-gradient(1px 1px at 92% 48%, #fff, transparent),
+    radial-gradient(1px 1px at 6% 58%, #fff, transparent),
+    radial-gradient(1px 1px at 36% 66%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 64% 60%, #fff, transparent),
+    radial-gradient(1px 1px at 50% 80%, #fff, transparent),
+    radial-gradient(1px 1px at 20% 86%, #fff, transparent),
+    radial-gradient(1px 1px at 78% 76%, #fff, transparent);
+  animation: bb-twinkle 4s ease-in-out infinite alternate;
+}
+
+.bb-sun {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--bb-v) * 13);
+  width: calc(var(--bb-u) * 46);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    #ffd27a 0%,
+    #ff9a4a 38%,
+    rgba(255, 122, 61, 0.25) 62%,
+    transparent 72%
+  );
+  filter: blur(1px);
+  transform: translate(-50%, 62%);
+  animation: bb-sunrise 3.2s 0.4s var(--bb-ease-out) both;
+}
+
+.bb-hills {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: calc(var(--bb-v) * 22);
+}
+
+.bb-hills .bb-hills-far {
+  fill: #1a1426;
+}
+
+.bb-hills .bb-hills-near {
+  fill: #07090d;
+}
+
+.bb-gate-bottom {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bb-ready {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.bb-ready-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bb-ready-who .bb-face {
+  width: 52px;
+  border: 2px solid var(--bb-ember);
+  box-shadow: 0 0 0 4px rgba(255, 122, 61, 0.2);
+}
+
+.bb-ready-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bb-ready-text small {
+  color: var(--bb-ink);
+  font-size: 13px;
+  text-shadow: 0 1px 12px rgba(5, 7, 10, 0.9);
+}
+
+.bb-ready-text strong {
+  font: 700 30px/1.05 var(--bb-display);
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------------ */
+/* Shared with the scenes                                              */
+/* ------------------------------------------------------------------ */
+
+/* A scene's root element: fills the stage, clear of the frame's chrome. */
+.bb-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  padding: var(--bb-top) var(--bb-pad) var(--bb-bottom);
+  overflow: hidden;
+  background: var(--bb-bg);
+  color: var(--bb-ink);
+  animation: bb-scene-in 0.5s var(--bb-ease-out) both;
+}
+
+/* Small label over a heading */
+.bb-eyebrow {
+  margin: 0;
+  color: var(--bb-ember);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+/* A scene's heading */
+.bb-title {
+  margin: 8px 0 0;
+  font: 700 calc(var(--bb-u) * 12) / 0.92 var(--bb-display);
+  letter-spacing: 0.002em;
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+
+/* The one enormous number */
+.bb-num {
+  margin: 0;
+  font: 700 calc(var(--bb-u) * 40) / 0.82 var(--bb-display);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* A sentence of ordinary text */
+.bb-lede {
+  margin: 0;
+  color: var(--bb-ink-2);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.bb-lede strong,
+.bb-lede b {
+  color: var(--bb-ink);
+  font-weight: 700;
+}
+
+/* Small print */
+.bb-note {
+  margin: 0;
+  color: var(--bb-ink-3);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+/* Text in the orange, flat or as a flame */
+.bb-accent {
+  color: var(--bb-ember);
+}
+
+.bb-fire {
+  color: transparent;
+  background: linear-gradient(
+    180deg,
+    var(--bb-ember-hot),
+    var(--bb-ember) 50%,
+    var(--bb-ember-deep)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+
+/* A frosted panel */
+.bb-card {
+  border: 1px solid var(--bb-line);
+  border-radius: 18px;
+  background: var(--bb-surface);
+}
+
+/* A pill */
+.bb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--bb-line);
+  border-radius: 999px;
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* A number with its label under it, for a row of them */
+.bb-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bb-stat b {
+  font: 700 calc(var(--bb-u) * 9) / 1 var(--bb-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.bb-stat span {
+  color: var(--bb-ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* A man's face in a circle; size it with width (see the Face component) */
+.bb-face {
+  display: block;
+  flex: none;
+  width: 48px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--bb-bg-2);
+}
+
+.bb-face img,
+.bb-face svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.bb-face text {
+  fill: #f6f2ea;
+  font: 700 20px var(--bb-display);
+  text-transform: uppercase;
+}
+
+.bb-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 56px;
+  padding: 0 22px;
+  border: 1px solid var(--bb-line);
+  border-radius: 16px;
+  background: var(--bb-surface);
+  color: var(--bb-ink);
+  font: 700 22px/1 var(--bb-display);
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    transform 0.15s var(--bb-ease-out),
+    filter 0.15s;
+}
+
+.bb-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.bb-button:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.bb-button--go {
+  border: 0;
+  background: linear-gradient(
+    180deg,
+    var(--bb-ember-hot),
+    var(--bb-ember) 55%,
+    var(--bb-ember-deep)
+  );
+  color: var(--bb-ember-ink);
+  box-shadow: 0 10px 30px var(--bb-ember-glow);
+}
+
+.bb-button--go:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.bb-root :focus-visible {
+  outline: 2px solid var(--bb-ember-hot);
+  outline-offset: 2px;
+}
+
+/*
+ * Come up into place. Stagger a group with --i (0, 1, 2...) on each, and
+ * push a whole group later with --bb-delay.
+ */
+.bb-rise {
+  animation: bb-rise 0.8s var(--bb-ease-out) both;
+  animation-delay: calc(var(--bb-delay, 0ms) + var(--i, 0) * 90ms);
+}
+
+.bb-fade {
+  animation: bb-fade 0.8s ease both;
+  animation-delay: calc(var(--bb-delay, 0ms) + var(--i, 0) * 90ms);
+}
+
+.bb-pop {
+  animation: bb-pop 0.6s var(--bb-ease-spring) both;
+  animation-delay: calc(var(--bb-delay, 0ms) + var(--i, 0) * 90ms);
+}
+
+/*
+ * Opacity only: scenes measure themselves as they appear, and a scale here
+ * would have every one of them a few percent out.
+ */
+@keyframes bb-scene-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes bb-rise {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+}
+
+@keyframes bb-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes bb-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes bb-nudge {
+  50% {
+    transform: translateX(5px);
+  }
+}
+
+@keyframes bb-twinkle {
+  to {
+    opacity: 0.55;
+  }
+}
+
+@keyframes bb-sunrise {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 110%);
+  }
+}
+
+/* Less motion asked for: everything lands where it ends up, at once */
+@media (prefers-reduced-motion: reduce) {
+  .bb-root *,
+  .bb-root *::before,
+  .bb-root *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    /* Off, not merely short: a scene that sets a size and measures it at once
+       (the closing card fitting his name) would read the size before it */
+    transition: none !important;
+  }
+}

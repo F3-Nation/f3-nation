@@ -53,6 +53,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   that view. The first set of pins uses the linked zoom even when the
   browser remembers a different zoom.
 
+- **AC-28** — GIVEN the browser's saved map position is damaged (a center
+  coordinate or the zoom is missing or not a number) WHEN the map loads
+  without a position in the URL THEN it ignores the saved position and opens
+  at the default view.
+
 - **AC-24** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
   THEN each unclustered location is a plain F3-red pin (its status color when
   a workout there has an upcoming change); from zoom 12 up each pin whose
@@ -90,6 +95,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   result THEN the map pans/zooms to that area and no location panel opens.
 - **AC-7** — GIVEN search results are navigable by keyboard THEN ArrowUp/Down
   move focus and Enter activates the focused result.
+- **AC-27** — GIVEN the desktop search box is focused WHEN the user types 3+
+  characters THEN a spinner shows until the Places lookup for that text
+  finishes, including when it finds nothing or fails. A lookup still
+  unanswered after 10 seconds counts as failed. Repeating an earlier
+  search shows the spinner again. Picking a result with Enter hides it.
 - **AC-20** — GIVEN AO or workout (event) search results THEN each result
   uses that result's own AO logo; a missing or empty logo uses the pin's
   logo only when the AO names match. Otherwise, or when neither has a
@@ -269,8 +279,17 @@ shared "anonymous" bucket) — a per-instance limit, not a global cap.
   - **Warn**: one middleware warning can occur on map API calls if bearer
     token API-key lookup fails (`api.auth.api_key_not_found` in `packages/api`
     shared auth middleware).
-- Browser exceptions captured in PostHog:
+- Browser exceptions captured in PostHog as `$exception` events, told apart by
+  their `event` property:
   - `map.google_maps.auth_failure` — Google Maps rejected the API key on a
     visitor's page (AC-19); captured once per page load. Google's own scripts
     keep throwing after the map is removed, and PostHog's exception autocapture
     records those as separate, untagged `$exception` events.
+  - `map.places_lookup.failed` — a Places lookup for the search box couldn't
+    reach Google, got an error back or got an answer that isn't valid JSON, or
+    the browser has no `AbortSignal.timeout`. The report never quotes Google's
+    answer, which can hold an address. `map.places_lookup.timed_out` is the
+    same for a lookup unanswered after 10 seconds (AC-27). Each page sends at
+    most one per cause per minute, and none while it is hidden or offline.
+    `places_lookup_suppressed` on each report counts the failures of its cause
+    since the last one that the limit dropped or that PostHog didn't capture.

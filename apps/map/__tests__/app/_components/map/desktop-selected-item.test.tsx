@@ -1,7 +1,6 @@
+import { SELECTED_ITEM_DEBOUNCE_TIME_MS } from "~/map-constants";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-import { SELECTED_ITEM_DEBOUNCE_TIME_MS } from "@acme/shared/app/constants";
 
 import type { DayOfWeek } from "@acme/shared/app/enums";
 

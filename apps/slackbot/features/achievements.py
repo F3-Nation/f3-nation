@@ -25,6 +25,7 @@ from f3_data_models.models import (
     EventTag,
     EventType,
     SlackSpace,
+    SlackUser,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.models.blocks import (
@@ -58,6 +59,9 @@ from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     escape_mrkdwn,
     get_user,
+    inactive_user_names,
+    listed_name,
+    listed_names,
     log_error_event,
     safe_convert,
     safe_get,
@@ -412,6 +416,21 @@ def _refusal(error: F3ApiError, general: str = ACHIEVEMENT_SAVE_REFUSED) -> tupl
 # =============================================================================
 # Views Class - Slack UI Construction
 # =============================================================================
+# Slack rejects a section whose text is over 3,000 characters; the "…and N more" notice stays inside the remainder.
+ACHIEVEMENT_LIST_LIMIT = 2900
+
+
+def _listed_achievements(lines: List[str]) -> str:
+    """Join escaped achievement lines up to the section limit, then say how many were left out."""
+    text = ""
+    for index, line in enumerate(lines):
+        candidate = f"{text}\n{line}" if text else line
+        if text and len(candidate) > ACHIEVEMENT_LIST_LIMIT:
+            return f"{text}\n_…and {len(lines) - index} more_"
+        text = candidate
+    return text
+
+
 class AchievementViews:
     """Class for building Slack modal views related to achievements."""
 
@@ -427,9 +446,9 @@ class AchievementViews:
             for a in achievements:
                 scope = "🌐 Global" if a.specific_org_id is None else "📍 Region"
                 mode = "Auto" if a.auto_award else "Manual"
-                description = f": _{a.description}_" if a.description else ""
-                achievement_lines.append(f"• *{a.name}* ({scope}, {mode}){description}")
-            achievement_list_text = "\n".join(achievement_lines)
+                description = f": _{listed_name(a.description)}_" if a.description else ""
+                achievement_lines.append(f"• *{listed_name(a.name)}* ({scope}, {mode}){description}")
+            achievement_list_text = _listed_achievements(achievement_lines)
         else:
             achievement_list_text = "_No achievements configured_"
 
@@ -808,7 +827,7 @@ class AchievementViews:
                 mode = "🤖 Auto" if achievement.auto_award else "👤 Manual"
                 blocks.append(
                     SectionBlock(
-                        text=MarkdownTextObject(text=f"*{achievement.name}*\n{mode}"),
+                        text=MarkdownTextObject(text=f"*{escape_mrkdwn(achievement.name)}*\n{mode}"),
                         block_id=f"{ACHIEVEMENT_MANAGE_OVERFLOW}_{achievement.id}",
                         accessory=OverflowMenuElement(
                             options=[
@@ -1239,7 +1258,18 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
 
     service = AchievementService()
     achievement_info = service.get_achievement(achievement_id)
-    achievement_name = achievement_info.name
+    achievement_name = escape_mrkdwn(achievement_info.name)
+
+    # The API refuses an inactive user by F3 id, which Slack never shows, so they are named here first.
+    inactive_names = inactive_user_names(achievement_slack_user_list)
+    if inactive_names:
+        send_error_response(
+            body,
+            client,
+            f"Nobody was awarded: these PAX have inactive F3 accounts: {listed_names(inactive_names)}. "
+            "Remove them, or have them reactivate their account, then try again.",
+        )
+        return
 
     try:
         result = award_achievement(
@@ -1253,6 +1283,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
                 "slackbot.achievement.award_unconfirmed",
                 error,
                 status=error.status_code,
+                cause=type(error.__cause__).__name__ if error.__cause__ else None,
                 org_id=region_record.org_id,
                 achievement_id=achievement_id,
             )
@@ -1273,9 +1304,9 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         pax for pax in achievement_slack_user_list if pax.user_id in result["awardedUserIds"]
     ]
 
-    announcements: List[tuple[str, str]] = []  # (channel, text)
+    announcements: List[tuple[str, str, List[SlackUser]]] = []  # (channel, text, the PAX it covers)
     if region_record.send_achievements and achievement_slack_user_list:
-        achievement_description = achievement_info.description
+        achievement_description = escape_mrkdwn(achievement_info.description) if achievement_info.description else None
         achievement_image_url = achievement_info.image_url
 
         if region_record.achievement_channel and region_record.achievement_send_option == "post_individually":
@@ -1287,14 +1318,14 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
                 msg += f"\n\nEarned by {user_tag}!"
                 if achievement_image_url:
                     msg += f"\n{achievement_image_url}"
-                announcements.append((region_record.achievement_channel, msg))
+                announcements.append((region_record.achievement_channel, msg, [pax]))
         elif region_record.achievement_channel and region_record.achievement_send_option == "post_summary":
             earners = ", ".join(f"<@{pax.slack_id}>" for pax in achievement_slack_user_list)
             desc = f": {achievement_description}" if achievement_description else ""
             msg = f"🏆 *{achievement_name}*{desc}\nEarned by {earners}"
             if achievement_image_url:
                 msg += f"\n{achievement_image_url}"
-            announcements.append((region_record.achievement_channel, msg))
+            announcements.append((region_record.achievement_channel, msg, achievement_slack_user_list))
         elif region_record.achievement_send_option == "send_in_dms_only":
             for pax in achievement_slack_user_list:
                 msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement_name}*"
@@ -1302,35 +1333,36 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
                     msg += f"\n_{achievement_description}_"
                 if achievement_image_url:
                     msg += f"\n{achievement_image_url}"
-                announcements.append((pax.slack_id, msg))
+                announcements.append((pax.slack_id, msg, [pax]))
 
     # The awards are already saved, so a failed post must not read as a failed award: submitting again
     # would find everyone already awarded and announce nobody.
-    announcement_failed = False
-    for channel, text in announcements:
+    unannounced: List[SlackUser] = []
+    for channel, text, covered in announcements:
         try:
             client.chat_postMessage(channel=channel, text=text)
         except Exception as error:
-            announcement_failed = True
+            unannounced.extend(covered)
             log_error_event(
                 logger,
                 "slackbot.achievement.announce_failed",
                 error,
+                user_ids=",".join(str(pax.user_id) for pax in covered),
                 org_id=region_record.org_id,
                 achievement_id=achievement_id,
             )
 
     notices = []
-    if announcement_failed:
+    if unannounced:
+        missed = ", ".join(f"<@{pax.slack_id}>" for pax in unannounced)
         notices.append(
-            f"The *{escape_mrkdwn(achievement_name)}* awards were saved, but some announcements couldn't be sent. "
-            "There's no need to award them again."
+            f"The *{achievement_name}* awards were saved, but the announcement couldn't be sent "
+            f"for: {missed}. There's no need to award them again."
         )
     if already_awarded:
         holders = ", ".join(f"<@{pax.slack_id}>" for pax in already_awarded)
         notices.append(
-            f"*{escape_mrkdwn(achievement_name)}* wasn't awarded again to PAX who already had it "
-            f"for that period: {holders}"
+            f"*{achievement_name}* wasn't awarded again to PAX who already had it for that period: {holders}"
         )
     if notices:
         try:

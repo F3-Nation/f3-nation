@@ -365,8 +365,8 @@ check is not a deploy; see the
   `prevent_self_review` on, and the Refresh admin. Name people only in the template's Who's
   who table, and never invent people or roles. Production: list each
   released app's approvers from its environment, leaving out the Release
-  lead:
-  `gh api repos/<owner>/<repo>/environments/<app>-production --jq '[.protection_rules[].reviewers[]?.reviewer.login]'`.
+  lead. A reviewer team's approvers are its members, and a failed lookup exits non-zero:
+  `(set -eo pipefail; gh api repos/<owner>/<repo>/environments/<app>-production --jq '.protection_rules[].reviewers[]? | if .type == "Team" then "team:\(.reviewer.slug)" else .reviewer.login end' | while read -r r; do case "$r" in (team:*) gh api --paginate "orgs/<owner>/teams/${r#team:}/members" --jq '.[].login' || exit ;; (*) echo "$r" ;; esac; done | sort -u)`.
 - **Follow-ups** the release needs but that aren't part of the deploy (a
   move between services, removing a setting nothing reads any more) go in the
   template's optional "Later" step, each with its command, check and

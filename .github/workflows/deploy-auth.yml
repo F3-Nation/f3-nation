@@ -1,5 +1,9 @@
 name: Deploy Auth
 
+# auth@ releases deploy to f3-auth3, the new provider's service. auth2 (the
+# f3-auth service) is frozen on its last release and nothing here redeploys
+# it; apps/auth/README.md ("auth2 is frozen") covers an emergency fix.
+
 on:
   push:
     tags:
@@ -24,12 +28,31 @@ permissions:
   checks: read
 
 jobs:
+  # auth@ tags up to 2.10.3 are auth2 releases. Re-deploying one through this
+  # workflow would put auth2 code on f3-auth3, so refuse them.
+  refuse-auth2-tags:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Refuse auth2 release tags
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          V="${TAG#auth@}"
+          if [[ "$(printf '%s\n' "$V" 2.10.3 | sort -V | head -n1)" == "$V" ]]; then
+            echo "::error::$TAG is an auth2 release (auth@2.10.3 or older); auth2 is frozen, see apps/auth/README.md"
+            exit 1
+          fi
+
   deploy:
+    needs: refuse-auth2-tags
     uses: ./.github/workflows/_deploy-cloudrun.yml
     with:
       ref: ${{ inputs.tag }}
-      image_name: f3-auth
-      service_name: f3-auth
+      # Its own image: the image tag is the version after the prefix, so
+      # sharing f3-auth's image would overwrite f3-auth:<version>, the image an
+      # emergency auth2 rollback uses.
+      image_name: f3-auth3
+      service_name: f3-auth3
       staging_project: f3-authentication-staging
       prod_project: f3-authentication
       tag_prefix: auth@
@@ -37,12 +60,16 @@ jobs:
       app: auth
       staging_environment: auth-staging
       prod_environment: auth-production
-      staging_url: https://staging.auth2.f3nation.com
-      prod_url: https://auth.f3nation.com
-      # Stop-gap for in-memory rate limiter: pin to a single instance so the
-      # per-process Map store is authoritative across all requests.  When the
-      # limiter is migrated to a shared store (Redis/Upstash) this flag can be
-      # removed or raised.  See #356.
-      flags: "--min-instances=1 --max-instances=1"
+      staging_url: https://staging.auth3.f3nation.com
+      prod_url: https://auth3.f3nation.com
+      # --max-instances=1 stays while request rate limits (lib/rate-limit.ts,
+      # and Better Auth's default limiter, which uses memory unless configured)
+      # count in process memory: a second instance would give every caller a
+      # second budget. OTP send and guess limits are kept in the database.
+      # auth reaches the database over the /cloudsql socket. --set (not --add)
+      # keeps redeploys idempotent. staging_flags/prod_flags replace `flags`,
+      # so each repeats the instance pinning.
+      staging_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
+      prod_flags: "--min-instances=1 --max-instances=1 --set-cloudsql-instances=f3data:us-central1:f3data"
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}

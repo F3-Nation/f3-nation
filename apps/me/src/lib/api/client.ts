@@ -176,6 +176,24 @@ export function isNotFoundApiError(err: unknown): boolean {
 }
 
 /**
+ * A 404 the procedure itself answered with (the caller is not a user the API
+ * knows), and not a 404 for a route this API does not have, as when the API
+ * deployed is older than this app. The client builds that second kind from
+ * the bare response, which it keeps in `data`.
+ */
+export function isProcedureNotFoundError(err: unknown): boolean {
+  if (!isNotFoundApiError(err)) return false;
+  if (!(err instanceof ORPCError)) return true;
+  const data: unknown = err.data;
+  return !(
+    typeof data === "object" &&
+    data !== null &&
+    "status" in data &&
+    "headers" in data
+  );
+}
+
+/**
  * Get the authenticated user's full profile (user fields + roles + positions).
  */
 export async function getMyProfile() {
@@ -202,6 +220,20 @@ export async function getRegions() {
   const client = await getApiClient();
   const result = await client.me.regions();
   return result.orgs;
+}
+
+/**
+ * The authenticated user's year in review: what he did in `year`, from
+ * recorded attendance.
+ * @param through Tell the year as it stood at the end of this date
+ *   (`YYYY-MM-DD`, in that year) instead of as it stands today
+ */
+export async function getMyBreakdown(year: number, through?: string) {
+  const client = await getApiClient();
+  const result = await client.me.breakdown(
+    through === undefined ? { year } : { year, through },
+  );
+  return result.breakdown;
 }
 
 /**

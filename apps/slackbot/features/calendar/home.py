@@ -31,6 +31,8 @@ from features.calendar.event_preblast import (
     _build_attendance_service,
     _build_event_instance_service,
     _build_preblast_service,
+    _confirmed_ao_channel,
+    _confirmed_ao_edit,
     _destination,
     _insert_preblast_image,
     _send_preblast_blocks,
@@ -1232,8 +1234,9 @@ def _update_preblast_post(
 
     check_destination = True
     conflict = False
+    confirmed_ao_channel = None
     try:
-        _send_preblast_blocks(
+        edit_response, _ = _send_preblast_blocks(
             client.chat_update,
             blocks,
             logger,
@@ -1268,6 +1271,10 @@ def _update_preblast_post(
         except Exception as persist_error:
             conflict = isinstance(persist_error, F3ApiError) and persist_error.status_code == 409
             check_destination = conflict
+            if conflict:
+                confirmed_ao_channel = _confirmed_ao_channel(
+                    region_record, preblast_info.event_record, new_channel, response
+                )
             if not conflict:
                 log_error_event(
                     logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
@@ -1290,6 +1297,8 @@ def _update_preblast_post(
                 posted_channel,
                 thread_channel,
                 thread_ts,
+                event=preblast_info.event_record,
+                post_response=response if thread_channel == new_channel else None,
             ):
                 post_hc_ephemeral(
                     {},
@@ -1299,6 +1308,10 @@ def _update_preblast_post(
                     slack_user_id,
                     "The previous preblast could not be updated. Use the new post.",
                 )
+    else:
+        confirmed_ao_channel = _confirmed_ao_edit(
+            region_record, preblast_info.event_record, posted_channel, preblast_ts, edit_response
+        )
     if check_destination:
         try:
             latest = _build_event_instance_service().get_by_id(event_instance_id)
@@ -1309,7 +1322,14 @@ def _update_preblast_post(
             if conflict or _destination(latest) != _destination(preblast_info.event_record):
                 if (
                     not reconcile_post(
-                        client, logger, region_record, event_instance_id, thread_channel, thread_ts, latest
+                        client,
+                        logger,
+                        region_record,
+                        event_instance_id,
+                        thread_channel,
+                        thread_ts,
+                        latest,
+                        confirmed_ao_channel=confirmed_ao_channel,
                     )
                     and repost
                 ):
@@ -1567,9 +1587,12 @@ def update_other_region_preblast_post(
     slack_user_id: str,
     user_id: int,
     hc_action: bool | None,
+    org_meta: dict | None = None,
 ) -> None:
     """Redraw the preblast post of another region's event after a member's attendance changed, through that
     region's workspace bot, announcing an HC or Un-HC in its thread. It never posts a new copy there.
+
+    `org_meta`, when given, stands in for the event's org meta if the API returned none.
 
     The attendance is already saved, so a failure in the other workspace is logged, not raised: raising would tell
     the member their action failed.
@@ -1583,6 +1606,8 @@ def update_other_region_preblast_post(
             logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
             return
         preblast_info = build_preblast_info(None, target_client, logger, context, target_settings, event_instance_id)
+        if org_meta is not None and preblast_info.event_record.org_meta is None:
+            preblast_info.event_record.org_meta = org_meta
         _update_preblast_post(
             target_client,
             logger,

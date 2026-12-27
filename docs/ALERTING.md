@@ -368,9 +368,15 @@ adopts it and tracks its settings like the rest. OpenTofu ignores an `import`
 block while its resource is already in state, so when replacing a channel, an
 owner first runs
 `tofu state rm module.alerts.google_monitoring_notification_channel.prod_alerts`
-in `infra/monitoring`. Before applying, check that the plan imports the new
-channel and updates all three policies to use it. The Slack token stays out of OpenTofu
-state: the API returns it masked.
+in `infra/monitoring`.
+
+Set `display_name`, `labels.channel_name` and `labels.team` in the
+[alerts module](../infra/modules/prod-alerts/main.tf) to the channel's
+values in Cloud Monitoring, and update the matching assertion in
+`infra/modules/prod-alerts/tests/prod_alerts.tftest.hcl`. Before applying,
+verify that the plan imports the channel **without updating it** and points
+all three policies at it. Even a rename can resend the masked token that the
+API returns instead of the real Slack token.
 
 Do not point a webhook notification channel at a Slack incoming webhook.
 Slack rejects the payload Cloud Monitoring sends.
