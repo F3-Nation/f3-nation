@@ -192,6 +192,7 @@ def _calendar_event(
         series_exception=Series_Exception.closed if closed else None,
         highlight=highlight,
         preblast_rich={"blocks": []} if preblast else None,
+        backblast_ts=None,
     )
     return SimpleNamespace(
         event=event,
@@ -226,6 +227,9 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     attendance_service = MagicMock()
     attendance_service.return_value.get_planned_for_event_instance.return_value = []
     attendance_service.return_value.remove_hc.return_value = None
+    attendance_service.return_value.add_hc.return_value = AttendanceData(
+        id=9, event_instance_id=7, user_id=42, attendance_type=Attendance_Type.pax
+    )
     monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
     # Saving a replacement preblast goes through the F3 API too.
     monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
@@ -1158,6 +1162,31 @@ def test_an_hc_saved_despite_a_lost_response_refreshes_the_home_tab_and_preblast
     assert home.post_hc_thread_reply.call_args.kwargs["is_hc"] is True
 
 
+@pytest.mark.parametrize("other_region", [False, True])
+@pytest.mark.parametrize("hc_fails", [False, True])
+@pytest.mark.parametrize("new_type", [Attendance_Type.q, Attendance_Type.co_q])
+def test_an_hc_by_a_member_just_made_a_leader_redraws_without_announcing(monkeypatch, new_type, hc_fails, other_region):
+    _patch_home_event(monkeypatch, home, SimpleNamespace(event_record=SimpleNamespace(preblast_ts="1.0", meta={})))
+    update_own, update_other = MagicMock(), MagicMock()
+    monkeypatch.setattr(home, "_update_preblast_post", update_own)
+    monkeypatch.setattr(home, "update_other_region_preblast_post", update_other)
+    service = home._build_attendance_service.return_value
+    leader = AttendanceData(id=9, event_instance_id=7, user_id=42, attendance_type=new_type)
+    service.get_planned_for_event_instance.side_effect = [[], [leader]]
+    service.add_hc.return_value = leader
+    service.add_hc.side_effect = F3ApiError(0, "timeout") if hc_fails else None
+    if other_region:
+        monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 2)
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    home.build_home_form.assert_called_once()
+    update, unused = (update_other, update_own) if other_region else (update_own, update_other)
+    update.assert_called_once()
+    assert None in update.call_args.args and True not in update.call_args.args
+    unused.assert_not_called()
+
+
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
     from features.calendar import get_preblast_action_blocks, home
     from utilities import constants
@@ -1302,6 +1331,34 @@ def test_other_regions_event_names_its_region_and_offers_no_admin_actions():
     section = _event_blocks(view)[1]
     assert section["text"]["text"] == "`0530` *The Forge* — Bootcamp\nBrook · Q: *Open!* · 3 HC"
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
+
+
+@pytest.mark.parametrize(
+    ("start_date", "user_q", "expected"),
+    [
+        (datetime.date(2026, 7, 1), True, ["Edit Preblast", "Edit Backblast"]),
+        (datetime.date(2026, 7, 2), True, ["Edit Preblast"]),
+        (datetime.date(2026, 7, 1), False, ["HC", "View Preblast"]),
+    ],
+    ids=["q_on_the_day", "q_before_the_day", "not_the_q"],
+)
+def test_another_regions_q_gets_edit_backblast_from_the_events_date_on(monkeypatch, start_date, user_q, expected):
+    monkeypatch.setattr(home, "current_date_cst", lambda: datetime.date(2026, 7, 1))
+    event = _calendar_event(7, start_date, planned_qs="Chip", user_q=user_q, region_id=200)
+
+    view, _ = _render([event], admin=True, regions=[BROOK])
+
+    assert _menu(_event_blocks(view)[1]) == expected
+
+
+def test_another_regions_posted_backblast_is_not_offered_for_editing(monkeypatch):
+    monkeypatch.setattr(home, "current_date_cst", lambda: datetime.date(2026, 7, 1))
+    event = _calendar_event(7, datetime.date(2026, 6, 30), planned_qs="Chip", user_q=True, region_id=200)
+    event.event.backblast_ts = 1700000000.0001
+
+    view, _ = _render([event], admin=True, regions=[BROOK])
+
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
 
 
 def test_region_level_events_belong_to_the_region_they_are_on():
@@ -1624,6 +1681,7 @@ def brook_event(monkeypatch):
     monkeypatch.setattr(home, "build_home_form", MagicMock())
     monkeypatch.setattr(home, "build_event_preblast_form", MagicMock())
     monkeypatch.setattr(home, "open_other_region_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "open_other_region_backblast_form", MagicMock())
     monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
     monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
     state.preblast_info = SimpleNamespace(
@@ -1707,7 +1765,7 @@ def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_works
     }
 
 
-@pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event", "Edit Backblast"])
+@pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event"])
 def test_admin_actions_on_another_regions_event_are_refused(brook_event, action):
     client = MagicMock()
 
@@ -1940,6 +1998,20 @@ def test_edit_preblast_on_another_regions_event_opens_the_form_its_q_can_submit(
 
     home.open_other_region_preblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
     home.build_event_preblast_form.assert_not_called()
+    client.views_push.assert_not_called()
+    assert _attendance_writes() == []
+
+
+def test_edit_backblast_on_another_regions_event_opens_the_form_its_q_can_submit(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "build_backblast_form", MagicMock())
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    body = _home_event_body("Edit Backblast")
+
+    home.handle_home_event(body, client, MagicMock(), {}, region_record)
+
+    home.open_other_region_backblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
+    home.build_backblast_form.assert_not_called()
     client.views_push.assert_not_called()
     assert _attendance_writes() == []
 
