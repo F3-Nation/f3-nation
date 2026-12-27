@@ -465,6 +465,22 @@ def test_nearby_events_hc_of_a_user_made_a_leader_meanwhile_keeps_the_record(db,
     nearby.announce.assert_not_called()
 
 
+@pytest.mark.parametrize("new_type", [Attendance_Type.pax, Attendance_Type.q, Attendance_Type.co_q])
+def test_nearby_events_failed_hc_announces_only_a_saved_pax_record(db, nearby, new_type):
+    seed_event(db, start_date=date.today() + timedelta(days=1), leaders=False, preblast_ts=1.0)
+
+    def save_then_lose_the_response(*_args, **_kwargs):
+        set_planned_type(db, Q_USER, new_type)
+        raise F3ApiError(0, "timeout")
+
+    nearby.api.post.side_effect = save_then_lose_the_response
+
+    nearby.click(Q_USER, actions.NEARBY_EVENTS_HC)
+
+    assert planned_attendance(db)[Q_USER] == new_type
+    assert nearby.announce.called is (new_type == Attendance_Type.pax)
+
+
 @pytest.mark.parametrize("user_id", [PAX_USER, Q_USER, CO_Q_USER])
 def test_nearby_events_un_hc_removes_and_announces_only_a_pax_record(db, nearby, user_id):
     seed_event(db, start_date=date.today() + timedelta(days=1), preblast_ts=1.0)

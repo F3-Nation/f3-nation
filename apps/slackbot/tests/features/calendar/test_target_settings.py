@@ -105,6 +105,7 @@ def _nearby_hc(
     service = MagicMock()
     service.get_planned_for_event_instance.return_value = planned
     is_pax = signed_up_as == Attendance_Type.pax
+    service.add_hc.return_value = SimpleNamespace(attendance_type=Attendance_Type.pax)
     service.remove_hc.side_effect = lambda *_ids: None if is_pax or not planned else planned[0]
     monkeypatch.setattr(home, "_build_attendance_service", lambda: service)
     body = {

@@ -1153,31 +1153,32 @@ def _take_q(event_instance_id: int, user_id: int) -> bool:
     return True
 
 
-def _has_planned_record(event_instance_id: int, user_id: int) -> bool:
-    """Whether the user has any planned attendance for the event."""
+def _planned_type(event_instance_id: int, user_id: int) -> Attendance_Type | None:
+    """The type of the user's planned attendance for the event, or None when they have none."""
     planned = _build_attendance_service().get_planned_for_event_instance(event_instance_id)
-    return any(a.user_id == user_id for a in planned)
+    return next((a.attendance_type for a in planned if a.user_id == user_id), None)
 
 
-def _hc(event_instance_id: int, user_id: int, logger: Logger) -> bool:
-    """Record the user's HC, acting as them when the bot may act for users; False when they already have a
-    planned record, including one that made them a leader while this ran."""
-    if _has_planned_record(event_instance_id, user_id):
+def _hc(event_instance_id: int, user_id: int, logger: Logger) -> Attendance_Type | None:
+    """Record the user's HC, acting as them when the bot may act for users; None when they already have a planned
+    record. Otherwise the type now saved: a Q or Co-Q was made one while this ran, so redraw without announcing an
+    HC."""
+    if _planned_type(event_instance_id, user_id) is not None:
         logger.warning(f"User {user_id} already has an attendance record for event instance {event_instance_id}")
-        return False
+        return None
     try:
-        saved = _build_attendance_service().add_hc(event_instance_id, user_id, acting_user_id=user_id)
+        return _build_attendance_service().add_hc(event_instance_id, user_id, acting_user_id=user_id).attendance_type
     except F3ApiError as error:
         # The write may have been saved even though it failed here (a lost response, or the user's own simultaneous HC
         # saved first). A saved record counts as signed up, so the views refresh; the preblast HC reply deduplicates.
-        if not _has_planned_record(event_instance_id, user_id):
+        saved_type = _planned_type(event_instance_id, user_id)
+        if saved_type is None:
             raise
         logger.warning(
             f"HC by user {user_id} on event instance {event_instance_id} failed with status {error.status_code}, "
             "but their record is saved; refreshing"
         )
-        return True
-    return saved.attendance_type not in LEADER_ATTENDANCE_TYPES
+        return saved_type
 
 
 def _un_hc(event_instance_id: int, user_id: int) -> bool:
@@ -1428,9 +1429,9 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
         update_post = True
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "HC":
-        if _hc(event_instance_id, user_id, logger):
+        if saved_type := _hc(event_instance_id, user_id, logger):
             update_post = True
-            hc_action = True
+            hc_action = True if saved_type == Attendance_Type.pax else None
             build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
     elif action == "Un-HC":
         # A menu drawn before the user became a Q can still offer Un-HC; it then changes and announces nothing.
@@ -1571,9 +1572,10 @@ def _handle_other_region_event(
             _refuse_taken_q(body, client, logger, context, region_record, event_instance_id)
             return
     elif action == "HC":
-        if not _hc(event_instance_id, user_id, logger):
+        saved_type = _hc(event_instance_id, user_id, logger)
+        if saved_type is None:
             return
-        hc_action = True
+        hc_action = True if saved_type == Attendance_Type.pax else None
     elif not _un_hc(event_instance_id, user_id):
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
         return

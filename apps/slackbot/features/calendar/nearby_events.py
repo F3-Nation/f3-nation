@@ -7,6 +7,7 @@ from typing import List, Optional
 
 from f3_data_models.models import (
     Attendance,
+    Attendance_Type,
     EventInstance,
     Location,
     Org,
@@ -527,15 +528,15 @@ def handle_nearby_events_hc_action(
     is_hc = action_id == actions.NEARBY_EVENTS_HC
     # A failed write is left to raise, so the dispatcher tells the user and nothing is announced.
     if is_hc:
-        announce = home._hc(event_instance_id, user_id, logger)
-    elif not home._has_planned_record(event_instance_id, user_id):
+        announce = home._hc(event_instance_id, user_id, logger) == Attendance_Type.pax
+    elif home._planned_type(event_instance_id, user_id) is None:
         announce = False
     else:
         try:
             announce = home._un_hc(event_instance_id, user_id)
         except F3ApiError:
             # The removal may have been saved even though its response was lost.
-            if home._has_planned_record(event_instance_id, user_id):
+            if home._planned_type(event_instance_id, user_id) is not None:
                 raise
             announce = True
 
