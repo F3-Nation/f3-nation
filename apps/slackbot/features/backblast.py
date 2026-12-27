@@ -883,6 +883,9 @@ def save_backblast(fields: dict) -> dict:
     """
     if fields.get("eventInstanceId"):
         fields = fields.copy()
+        # The form displays the schedule but cannot move or retype the workout.
+        fields.pop("orgId", None)
+        fields.pop("eventTypeId", None)
         fields.pop("locationId", None)
         meta = fields["meta"]
         # A form without regional custom inputs can carry a copy of the host region's

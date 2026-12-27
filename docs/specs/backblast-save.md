@@ -29,11 +29,14 @@ rules.
 
 ### What a save writes
 
-- The save writes the org, name, backblast text, Slack blocks, posted message
+- The save writes the name, backblast text, Slack blocks, posted message
   timestamp (null until posted), PAX and FNG counts, and `is_active = true`.
-  For an existing event, Slack sends `formMetaKeys` so the save leaves the
+  For an existing event, Slack omits `orgId` and `eventTypeId` to keep the current
+  AO and all event types. It sends `formMetaKeys` so the save leaves the
   date and location alone, even if the payload carries older values. Without
   that list, the API writes the date and any explicitly supplied location.
+- An explicit `orgId` moves the event if it differs from the stored org, even
+  with `formMetaKeys`. Omitting it keeps the stored org.
 - The event type links are replaced by the one sent, unless the event already
   has that type and stays in its org: then all of its types are kept. With
   none sent they are left alone.
@@ -72,10 +75,10 @@ rules.
 - **AC-3 — Saving again:** GIVEN a saved backblast, WHEN it is saved again
   (edited, or saved to send later twice), THEN the actual attendance is the new
   list only.
-- **AC-4 — Unscheduled:** GIVEN no event instance, WHEN a backblast with an
-  event type is saved, THEN an event instance is created with the Q's planned
-  attendance, the event type and the actual attendance; without an event type
-  it is refused and nothing is created.
+- **AC-4 — Unscheduled:** GIVEN no event instance, WHEN a backblast with a
+  host org and event type is saved, THEN an event instance is created with
+  the Q's planned attendance, the event type and the actual attendance.
+  If either ID is missing, the save is refused and nothing is created.
 - **AC-5 — Checked at save:** GIVEN a save, WHEN the event is missing or
   inactive, THEN it is refused as not found; WHEN an attendee isn't an active
   user, or a location or event type the save adds is inactive or outside the
@@ -87,9 +90,9 @@ rules.
   `gloom_misery_index` in `meta`, WHEN it is saved, THEN the stored values are
   the API's, not the caller's.
 - **AC-6a — Concurrent edits:** GIVEN an existing event changed after Slack
-  read it, WHEN a backblast save succeeds, THEN the newer date, location and
-  metadata outside the submitted form survive alongside the form edits and
-  attendance.
+  read it, WHEN Slack saves its backblast, THEN the current AO, event types, date,
+  location and metadata outside the submitted form survive alongside the
+  form edits and attendance.
 - **AC-7 — Slack, unscheduled:** GIVEN an unscheduled backblast posted to a
   channel, WHEN it is posted, THEN the message has no Edit button, and WHEN it
   saves, THEN the message gets an Edit button that carries the new event's id.

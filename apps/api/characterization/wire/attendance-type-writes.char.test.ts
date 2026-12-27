@@ -127,6 +127,35 @@ describe.runIf(target.sharesDatabase)(
       }
     });
 
+    it("accepts a backblast without an org only for an existing event", async () => {
+      const eventInstanceId = await createInstance("backblast");
+      const path = "/v1/event-instance/backblast";
+      const body = {
+        startDate: "2026-01-01",
+        name: prefix,
+        backblast: "Workout recap",
+        backblastRich: [],
+        backblastTs: null,
+        paxCount: 1,
+        fngCount: 0,
+        meta: {},
+        formMetaKeys: [],
+        qUserId: userId,
+        coQUserIds: [],
+        paxUserIds: [],
+      };
+      const saved = await send("POST", path, { ...body, eventInstanceId });
+      expect(await saved.json()).toMatchObject({ eventInstanceId });
+      expect(await storedTypes(eventInstanceId, false)).toEqual(["q"]);
+
+      const refused = await send("POST", path, { ...body, eventTypeId: 1 });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({
+        code: "BAD_REQUEST",
+        message: "An org is required to create an event instance",
+      });
+    });
+
     it("saves consecutive Slack posts and guards a planned DELETE by role", async () => {
       const eventInstanceId = await createInstance("repost");
       await createPlannedAttendance(eventInstanceId);

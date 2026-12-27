@@ -26,6 +26,7 @@ from features.backblast import (
     build_missing_backblasts_form,
     handle_backblast_post,
     handle_missing_backblasts_overflow,
+    save_backblast,
 )
 from infrastructure.api_client.exceptions import F3ApiError
 from utilities.helper_functions import UnlinkedSlackIdentityError
@@ -1175,6 +1176,18 @@ def test_custom_fields_cannot_edit_photos_or_cross_posts(submission_body, postin
     assert fields["formMetaKeys"] == []
 
 
+@pytest.mark.parametrize("edit", [False, True])
+def test_scheduled_save_omits_copied_schedule_ids(submission_body, posting_context, region_record, edit):
+    posting_context.save.side_effect = save_backblast
+    with patch("features.backblast.get_f3_api_client") as api:
+        api.return_value.post.return_value = {"eventInstanceId": 42, "meta": {}}
+        _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit)
+
+    sent = api.return_value.post.call_args.kwargs["json"]
+    assert sent["eventInstanceId"] == 42
+    assert not {"orgId", "eventTypeId", "locationId"} & sent.keys()
+
+
 def test_posted_backblast_saves_its_slack_message(submission_body, posting_context, region_record):
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
@@ -1467,6 +1480,7 @@ def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch
         "eventInstanceId": 42,
         "startDate": "2026-10-05",
         "locationId": 7,
+        "orgId": 20,
         "meta": {
             "Region notes": "stale",
             "downrange_posts": [],
@@ -1480,6 +1494,7 @@ def test_other_region_save_limits_a_copied_event_to_backblast_fields(monkeypatch
 
     sent = api.post.call_args.kwargs["json"]
     assert "locationId" not in sent
+    assert "orgId" not in sent
     assert set(sent["formMetaKeys"]) == {
         "exclude_from_pax_vault",
         "backblast_fngs",
