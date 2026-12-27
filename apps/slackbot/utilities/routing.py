@@ -225,7 +225,6 @@ ACTION_MAPPER = {
     paxminer_mapping.PAXMINER_REGION: (paxminer_mapping.build_paxminer_mapping_form, False, False),
     actions.PREBLAST_FILL_BACKBLAST_BUTTON: (backblast.backblast_middleware, True, False),
     actions.NEW_PREBLAST_BUTTON: (event_preblast.preblast_middleware, True, False),
-    actions.BACKBLAST_NOQ_SELECT: (backblast.build_backblast_form, True, False),
     actions.BACKBLAST_FILL_BUTTON: (backblast.build_backblast_form, True, False),
     actions.EVENT_PREBLAST_FILL_BUTTON: (event_preblast.handle_event_preblast_select, False, False),
     actions.PREBLAST_OVERFLOW_ACTION: (event_preblast.route_preblast_overflow_action, False, False),
