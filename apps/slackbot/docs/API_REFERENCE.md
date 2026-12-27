@@ -108,9 +108,10 @@ are in [`features/backblast.py`](../features/backblast.py). What each stores is 
 [Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
 
 - For an existing event, the bot omits `orgId` and `eventTypeId` so the save
-  keeps the current AO and all event types. It sends the host as `expectedOrgId`
-  so a move after Slack read the event returns 409 instead of saving a recap
-  under a different host. It sends `formMetaKeys` to preserve the stored
+  keeps the current AO and all event types. It sends the host it read at
+  submission as `expectedOrgId`. After checking editor access to the current
+  host, the API returns 409 if the host changed. Slack sends `formMetaKeys`
+  to preserve the stored
   date, location and unlisted form fields. A listed form field omitted from
   `meta` is cleared. An empty list makes no form metadata edits. The API retains the
   weather reading and recalculates the Gloom Misery Index independently.

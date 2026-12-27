@@ -974,7 +974,8 @@ def _save_or_report(
             extra={
                 "json_fields": {
                     "event_instance_id": fields.get("eventInstanceId"),
-                    "org_id": fields.get("orgId"),
+                    # Only the API knows the current host of an existing workout.
+                    "org_id": None if fields.get("eventInstanceId") else fields.get("orgId"),
                     "status": error.status_code,
                     "cause": type(error.__cause__).__name__ if error.__cause__ else None,
                     # The API's refusal messages carry ids, never personal data.

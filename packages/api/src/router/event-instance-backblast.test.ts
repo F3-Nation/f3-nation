@@ -567,6 +567,32 @@ describe("Event Instance backblast procedures", () => {
       },
     );
 
+    it("checks the expected host against the source of an explicit move", async () => {
+      const s = await scheduledSetup();
+      const destination = await createAO(s.region.id);
+      await editorOf(s.region);
+      const client = createTestClient();
+      const move = backblastInput(s, { orgId: destination.id });
+
+      await expect(
+        client.eventInstance.saveBackblast({
+          ...move,
+          expectedOrgId: destination.id,
+        }),
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(await eventInstanceRow(s.event.id)).toMatchObject({
+        orgId: s.ao.id,
+        backblast: null,
+      });
+      expect(await attendanceOf(s.event.id)).toEqual([]);
+
+      await client.eventInstance.saveBackblast({
+        ...move,
+        expectedOrgId: s.ao.id,
+      });
+      expect((await eventInstanceRow(s.event.id)).orgId).toBe(destination.id);
+    });
+
     it("clears the location when null is sent", async () => {
       const s = await scheduledSetup();
       await editorOf(s.region);
@@ -1052,7 +1078,10 @@ describe("Event Instance backblast procedures", () => {
       // inside the transaction.
       await expect(
         createTestClient().eventInstance.saveBackblast(
-          backblastInput(s, { meta: { Notes: "bad\u0000value" } }),
+          backblastInput(s, {
+            orgId: undefined,
+            meta: { Notes: "bad\u0000value" },
+          }),
         ),
       ).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR" });
 

@@ -1224,7 +1224,7 @@ def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission
         extra={
             "json_fields": {
                 "event_instance_id": 42,
-                "org_id": 20,
+                "org_id": None,
                 "status": 400,
                 "cause": None,
                 "reason": "Every attendee must be an active user",
@@ -1239,6 +1239,20 @@ def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission
         "Your backblast could not be saved: Every attendee must be an active user. "
         "It has been removed from Slack. Please try again."
     )
+
+
+def test_refused_unscheduled_save_logs_the_selected_org(region_record, submission_body, posting_context):
+    posting_context.db_manager.find_first_record.return_value = SimpleNamespace(
+        id=12, name="Active Type", is_active=True, specific_org_id=None
+    )
+    posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Refused"}))
+    logger = MagicMock()
+
+    handle_backblast_post(submission_body, posting_context.client, logger, {}, region_record)
+
+    fields = logger.warning.call_args.kwargs["extra"]["json_fields"]
+    assert fields["event_instance_id"] is None
+    assert fields["org_id"] == 20
 
 
 def test_an_inactive_attendee_is_named_and_nothing_is_posted(submission_body, posting_context, region_record):
