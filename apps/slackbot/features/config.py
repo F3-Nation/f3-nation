@@ -440,11 +440,18 @@ def handle_config_general_post(
     posting_keys = []
     for action, key in _POSTING_FIELDS.items():
         value = safe_get(config_data, action)
-        if value and (enabling_posts or value != metadata.get(action)):
-            setattr(
-                region_record, key, value if action == actions.CONFIG_AUTOMATED_PREBLAST else int(value.split(":")[0])
-            )
-            posting_keys.append(key)
+        if action == actions.CONFIG_AUTOMATED_PREBLAST:
+            if not value or value == metadata.get(action):
+                continue
+            region_record.automated_preblast_option = value
+        else:
+            # An empty timepicker resets to noon. Missing controls inherit the displayed time only on enable.
+            cleared = not value and action in body["view"]["state"]["values"]
+            if not enabling_posts and not cleared and (not value or value == metadata.get(action)):
+                continue
+            time = "12:00" if cleared else value or metadata.get(action) or "12:00"
+            setattr(region_record, key, int(time.split(":")[0]))
+        posting_keys.append(key)
     reminder_choice = safe_get(config_data, actions.CONFIG_PREBLAST_REMINDERS_ENABLED)
     reminder_keys = []
     if reminder_choice in ("on", "off") and reminder_choice != metadata.get("reminder_choice"):
