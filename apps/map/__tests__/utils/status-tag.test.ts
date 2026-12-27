@@ -282,5 +282,5 @@ it("labels a dated schedule with its cadence in nearby results", () => {
         cadence: "Monthly · 3rd Wednesday",
       },
     ])?.text,
-  ).toBe("Wed Nov 18 · Monthly · 3rd Wednesday");
+  ).toBe("Wed Nov 18, 5:30 AM · Monthly · 3rd Wednesday");
 });

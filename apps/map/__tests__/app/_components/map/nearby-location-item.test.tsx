@@ -73,7 +73,9 @@ describe("NearbyLocationItem", () => {
     expect(
       screen.getByRole("img", { name: "No weekly days. Tue: every 2 weeks" }),
     ).toBeTruthy();
-    expect(screen.getByText("Tue Nov 17 · Every 2 weeks")).toBeTruthy();
+    expect(
+      screen.getByText("Tue Nov 17, 5:15 AM · Every 2 weeks"),
+    ).toBeTruthy();
   });
 
   it("shows the AO, its types, address, meeting days and the odd day's time", () => {

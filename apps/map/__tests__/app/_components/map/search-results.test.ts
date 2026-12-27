@@ -235,14 +235,15 @@ it("opens the matching dated AO on a mixed pin and preserves its region", () => 
     aoName: "Ruck",
     name: "Ruck Club",
     cadence: "Monthly",
-    seriesId: 99,
+    regionName: "Metro",
   };
   const results = buildF3LocationSearchResults({
     locationMarkers: [
       { ...locationMarker, events: [...locationMarker.events, dated] },
     ],
     text: "Ruck",
-    eventIdToRegionNameLookup: { "99": "Metro" },
+    eventIdToRegionNameLookup: { "99": "Former region" },
+    locationIdToRegionNameLookup: { "2": "Other AO" },
   });
   expect(results.map((r) => r.destination)).toMatchObject([
     { item: { eventId: -42 }, regionName: "Metro" },

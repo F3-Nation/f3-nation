@@ -2473,6 +2473,8 @@ describe("Map Location Router", () => {
       ["monthly", 1, "Monthly · 1st Saturday"],
       ["weekly", 2, "Every 2 weeks"],
       ["weekly", 1, null],
+      ["weekly", 0, null],
+      [null, -1, null],
       [null, 1, null],
     ] as const)(
       "maps %s at interval %s to the correct schedule",
@@ -2513,6 +2515,13 @@ describe("Map Location Router", () => {
           });
         }
         const client = createTestClient();
+        if (recurrenceInterval === 2)
+          expect(
+            (await client.event.byId({ id: series.id })).event,
+          ).toMatchObject({
+            recurrencePattern: "weekly",
+            recurrenceInterval: 2,
+          });
         const markers = await client.map.location.eventsAndLocations();
         const marker = markers.find(([id]) => id === location.id);
         const result = await client.map.location.locationWorkout({
@@ -2899,7 +2908,11 @@ describe("Map Location Router", () => {
           (i) => i.seriesId === series.id,
         );
       expect(await dates()).toMatchObject([
-        { locationId: away.id, cadence: "5th Saturday" },
+        {
+          locationId: away.id,
+          cadence: "5th Saturday",
+          regionName: region.name,
+        },
       ]);
       const detail = async (locationId: number) =>
         (await client.map.location.locationWorkout({ locationId })).location;

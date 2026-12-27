@@ -14484,6 +14484,17 @@
                         "description": "Instance name",
                         "type": "string"
                       },
+                      "regionName": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Region hosting this occurrence"
+                      },
                       "seriesDescription": {
                         "anyOf": [
                           {

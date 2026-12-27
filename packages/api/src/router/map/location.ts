@@ -31,6 +31,7 @@ import { LowBandwidthF3Marker as LowBandwidthF3MarkerSchema } from "@acme/valida
 
 import {
   ancestorOrgsAreActive,
+  inactiveOrgAndDescendantIds,
   orgAndAncestorsAreActive,
 } from "../../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../../org-tree";
@@ -55,7 +56,7 @@ export const withinCurrentEventDateWindow = () =>
 
 const isWeeklySeries = (event: typeof schema.events) =>
   sql`COALESCE(${event.recurrencePattern}, 'weekly') = 'weekly'
-    AND COALESCE(${event.recurrenceInterval}, 1) = 1`;
+    AND COALESCE(${event.recurrenceInterval}, 1) <= 1`;
 
 // A closure can omit the venue. Only a non-weekly series needs its home
 // pin restored here; weekly closures already flag their weekday slot.
@@ -210,6 +211,14 @@ const getInstanceOrgsAtLocation = async (
       )
       .where(
         and(
+          or(
+            eq(schema.eventInstances.locationId, locationId),
+            and(
+              isNull(schema.eventInstances.locationId),
+              eq(schema.eventInstances.seriesException, "closed"),
+              eq(seriesEvent.locationId, locationId),
+            ),
+          ),
           eq(schema.locations.id, locationId),
           isVisibleUpcomingInstance({ aoOrg, seriesEvent }),
         ),
@@ -501,6 +510,10 @@ export const mapLocationRouter = os.router({
             lat: z.number().nullable().describe("Location latitude"),
             lon: z.number().nullable().describe("Location longitude"),
             aoName: z.string().nullable().describe("AO name"),
+            regionName: z
+              .string()
+              .nullish()
+              .describe("Region hosting this occurrence"),
             aoLogo: z.string().nullable().describe("AO logo URL"),
             locationAddress: z.string().nullable().describe("Street address"),
             locationAddress2: z
@@ -546,10 +559,9 @@ export const mapLocationRouter = os.router({
           locationId: schema.locations.id,
           seriesDescription: sql<
             string | null
-          >`CASE WHEN ${seriesEvent.locationId} IS NULL OR EXISTS (
-            SELECT 1 FROM ${schema.locations} AS venue WHERE ${venue.id} = ${seriesEvent.locationId}
-              AND ${venue.isActive} AND ${orgAndAncestorsAreActive(venue.orgId)}
-          ) THEN ${seriesEvent.description} END`,
+          >`CASE WHEN ${seriesEvent.locationId} IS NULL
+            OR (${venue.isActive} AND inactive_home.id IS NULL)
+            THEN ${seriesEvent.description} END`,
           startDate: schema.eventInstances.startDate,
           startTime: schema.eventInstances.startTime,
           endTime: schema.eventInstances.endTime,
@@ -569,6 +581,7 @@ export const mapLocationRouter = os.router({
           lat: schema.locations.latitude,
           lon: schema.locations.longitude,
           aoName: aoOrg.name,
+          regionName: regionOrg.name,
           // Same empty-logo fallback as eventsAndLocations: a one-off whose AO
           // has no logo shows the region's, then the client uses the F3 mark.
           aoLogo: sql<
@@ -607,11 +620,19 @@ export const mapLocationRouter = os.router({
             mapVenueId(schema.eventInstances, seriesEvent),
           ),
         )
+        .leftJoin(venue, eq(venue.id, seriesEvent.locationId))
+        .leftJoin(
+          sql`(${inactiveOrgAndDescendantIds()}) AS inactive_home`,
+          sql`inactive_home.id = ${venue.orgId}`,
+        )
         .leftJoin(aoOrg, eq(schema.eventInstances.orgId, aoOrg.id))
         .leftJoin(
           regionOrg,
           and(
-            eq(regionOrg.id, aoOrg.parentId),
+            or(
+              and(eq(aoOrg.orgType, "ao"), eq(regionOrg.id, aoOrg.parentId)),
+              eq(regionOrg.id, aoOrg.id),
+            ),
             eq(regionOrg.orgType, "region"),
           ),
         )
@@ -648,6 +669,9 @@ export const mapLocationRouter = os.router({
           aoOrg.name,
           aoOrg.logoUrl,
           regionOrg.logoUrl,
+          regionOrg.name,
+          venue.id,
+          sql`inactive_home.id`,
           seriesEvent.id,
           seriesEvent.dayOfWeek,
           seriesEvent.recurrencePattern,

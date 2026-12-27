@@ -90,6 +90,7 @@ vi.mock("~/utils/hooks/use-update-event-search-params", () => ({
 vi.mock("posthog-js", () => ({ default: { captureException } }));
 vi.mock("~/env", () => ({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } }));
 
+import { useUpdateEventSearchParams } from "~/utils/hooks/use-update-event-search-params";
 import {
   createWorkoutEventFromInstance,
   WorkoutDetailsContent,
@@ -374,7 +375,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     renderPanel(1);
 
     expect(
-      screen.getByText("Some schedule changes may not be showing"),
+      screen.getByText("Some workouts and schedule changes may be missing"),
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: "Add to calendar" }),
@@ -387,7 +388,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     renderPanel(1);
 
     expect(
-      screen.queryByText("Some schedule changes may not be showing"),
+      screen.queryByText("Some workouts and schedule changes may be missing"),
     ).toBeNull();
   });
 
@@ -460,6 +461,19 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     },
   );
 
+  it("shares a home date by its stable series id", () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("No location");
+    data.location.datedSeries = [
+      locationEvent({ id: 42, recurrencePattern: "monthly" }),
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [{ ...oneOff, seriesId: 42, cadence: "Monthly" }],
+    });
+    renderPanel(-5);
+    expect(useUpdateEventSearchParams).toHaveBeenLastCalledWith(10, 42);
+  });
   it.each([null, 42])(
     "shows a dated monthly workout instead of a weekly slot for selection %s",
     (id) => {

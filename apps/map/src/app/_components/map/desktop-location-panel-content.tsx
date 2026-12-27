@@ -30,8 +30,12 @@ export const DesktopLocationPanelContent = () => {
   });
 
   const events = editableSeries(locationData?.location);
+  const firstDate = locationData?.location?.instanceOrgs[0];
   const editableEventId = useEditableEventId({
-    selectedEventId: panelEventId,
+    selectedEventId:
+      panelEventId ??
+      locationData?.location?.events[0]?.id ??
+      (firstDate ? -firstDate.instanceId : null),
     events,
   });
 

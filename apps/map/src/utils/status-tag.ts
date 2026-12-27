@@ -109,9 +109,10 @@ export function rowStatusTag(
     const first = candidates[0];
     if (first) {
       if (status === "event-instance" && first.cadence) {
+        const at = time(first.detail.startTime);
         return {
           status,
-          text: `${formatTagDate(first.detail.date)} · ${first.cadence}`,
+          text: `${formatTagDate(first.detail.date)}${at ? `, ${at}` : ""} · ${first.cadence}`,
         };
       }
       return { status, text: statusTagText(first.detail, first.name) };

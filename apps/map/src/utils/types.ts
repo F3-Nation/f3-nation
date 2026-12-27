@@ -28,7 +28,7 @@ export interface SparseF3Marker {
     endDate: string | null;
     mapStatus: MapStatus;
     cadence?: string | null;
-    seriesId?: number | null;
+    regionName?: string | null;
     /** What decided `mapStatus` for a weekly workout, for its status tag. */
     statusDetail?: MapEventStatusDetail | null;
   }[];

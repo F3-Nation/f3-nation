@@ -360,20 +360,26 @@ export const WorkoutDetailsContent = ({
     return { ...baseLocation, ...orgs };
   }, [results, selectedInstance, baseEventIds]);
 
-  // Update the search params when the panel is open
-  useUpdateEventSearchParams(location?.id ?? null, selectedEventId);
+  // A regular home date can be shared by series even after that date passes.
+  // A moved or exceptional date needs its own venue and instance id.
+  const linkEventId =
+    selectedInstance?.cadence &&
+    !selectedInstance.seriesException &&
+    location?.datedSeries?.some(
+      (series) => series.id === selectedInstance.seriesId,
+    )
+      ? selectedInstance.seriesId
+      : selectedEventId;
+  useUpdateEventSearchParams(location?.id ?? null, linkEventId);
 
   const onCopyLink = useCallback(async () => {
     if (location?.id == null || event?.id == null) {
       toast.error("No location or event found");
     }
-    // A selected date of a series here resolves `event` to the series, so
-    // link the date itself or the copied link would open the series.
-    const eventId = selectedInstance ? -selectedInstance.id : event?.id;
-    const url = `${window.location.origin}/?locationId=${location?.id}&eventId=${eventId}`;
+    const url = `${window.location.origin}/?locationId=${location?.id}&eventId=${linkEventId}`;
     await navigator.clipboard.writeText(url);
     toast.success("Link copied to clipboard");
-  }, [event?.id, location?.id, selectedInstance]);
+  }, [event?.id, location?.id, linkEventId]);
 
   // The location's own AO fields come from the first workout the API joined,
   // so at a location shared by several AOs they can be another AO's. A
@@ -484,9 +490,7 @@ export const WorkoutDetailsContent = ({
     const shared = {
       location: location.fullAddress,
       description: FIRST_TIME_COPY,
-      // A selected date of a series here resolves `event` to the series, so
-      // link the date itself or the file would open the series.
-      url: `${window.location.origin}/?locationId=${location.id}&eventId=${selectedInstance ? -selectedInstance.id : event.id}`,
+      url: `${window.location.origin}/?locationId=${location.id}&eventId=${linkEventId}`,
     };
     const startTime = selectedInstance?.startTime ?? event.startTime;
     // A selected date is that one date at its own time and place. Otherwise
@@ -571,7 +575,14 @@ export const WorkoutDetailsContent = ({
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(href), ICS_REVOKE_DELAY_MS);
-  }, [event, location, bannerGroups, selectedInstance, upcomingInstancesData]);
+  }, [
+    event,
+    location,
+    linkEventId,
+    bannerGroups,
+    selectedInstance,
+    upcomingInstancesData,
+  ]);
 
   if (isLoading) {
     return <WorkoutDetailsSkeleton />;
