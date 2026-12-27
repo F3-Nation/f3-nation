@@ -28,8 +28,8 @@ export function reportQueryError(
   // A query that opts out of the throw exists so its failure can't take down
   // the map. A throw from captureException would do exactly that, from inside
   // an effect, turning a degraded decoration into a broken page. posthog-js
-  // catches its own errors there, so this guard is only a precaution. Same
-  // reasoning and same shape as reportClientError's guard.
+  // catches its own errors there, so this guard is only a precaution, as in
+  // reportClientError, though this catch stays silent (see below).
   try {
     // PostHog takes flat properties rather than Sentry's `tags` bag.
     posthog.captureException(error, { event });
