@@ -29,6 +29,7 @@ from features.calendar import (
     home,
     location,
     nearby_events,
+    other_region_backblast,
     other_region_preblast,
     series,
 )
@@ -80,6 +81,11 @@ VIEW_MAPPER = {
     actions.ADD_SERIES_CALLBACK_ID: (series.handle_series_add, False, False),
     actions.EVENT_PREBLAST_CALLBACK_ID: (event_preblast.handle_event_preblast_edit, False, True),
     actions.OTHER_REGION_PREBLAST_CALLBACK_ID: (other_region_preblast.handle_other_region_preblast_edit, False, True),
+    actions.OTHER_REGION_BACKBLAST_CALLBACK_ID: (
+        other_region_backblast.handle_other_region_backblast_post,
+        False,
+        True,
+    ),
     event_type.CALENDAR_ADD_EVENT_TYPE_CALLBACK_ID: (event_type.handle_event_type_add, False, False),
     actions.REGION_CALLBACK_ID: (region.handle_region_edit, False, False),
     actions.SPECIAL_EVENTS_CALLBACK_ID: (special_events.handle_special_settings_edit, False, False),
