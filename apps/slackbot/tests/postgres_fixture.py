@@ -8,8 +8,8 @@ afterwards, so no test sees another's schema, rows or connections. The fixture
 points `f3_data_models.utils.get_session` at that database, so
 `session_scope()` in application code writes to it.
 
-`requires_postgres` is the `postgres` marker. CI runs `pytest -m postgres`, so a
-marked test needs no other registration to run there.
+`requires_postgres` is the `postgres` marker, so `pytest -m postgres` selects
+every test that needs the database without a list of files.
 """
 
 import os
