@@ -171,6 +171,21 @@ def test_a_week_that_crosses_new_year_is_one_period(session, today, expected):
     assert awards(session, achievement(session, cadence="weekly"), today) == expected
 
 
+@pytest.mark.parametrize(
+    ("cadence", "expected"),
+    [
+        ("monthly", {(PAX, 2025, 6, 1), (PAX, 2025, 12, 1)}),
+        ("quarterly", {(PAX, 2025, 2, 1), (PAX, 2025, 4, 1)}),
+        ("yearly", {(PAX, 2025, 1, 2)}),
+    ],
+)
+def test_other_cadences_keep_the_calendar_year_at_new_year(session, cadence, expected):
+    add_event(session, 1, date(2025, 6, 2), PAX_ONLY)
+    add_event(session, 2, date(2025, 12, 30), PAX_ONLY)
+
+    assert awards(session, achievement(session, cadence=cadence), date(2025, 12, 31)) == expected
+
+
 def test_lifetime_ignores_events_after_the_run_date(session):
     add_event(session, 1, date(2020, 6, 1), PAX_ONLY)
     add_event(session, 2, date(2026, 3, 16), PAX_ONLY)
