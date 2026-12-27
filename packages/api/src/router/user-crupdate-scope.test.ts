@@ -414,7 +414,8 @@ describe("user.crupdate org scoping", () => {
     "lets a source admin correct a member without destination rights ($apiKey, $optOut)",
     async ({ apiKey, optOut }) => {
       const sendMail = vi.spyOn(mail, "sendTemplateMessages");
-      const target = await createUser({ homeRegionId: regionA.id });
+      const meta = { my_f3_why: "kept" };
+      const target = await createUser({ homeRegionId: regionA.id, meta });
       if (optOut) {
         await db
           .insert(userReminderState)
@@ -435,6 +436,7 @@ describe("user.crupdate org scoping", () => {
         homeRegionId: regionB.id,
         f3Name: "Corrected",
         email: target.email,
+        meta,
       });
       const reminderStates = await db
         .select({ optOut: userReminderState.homeRegionNudgeOptOut })

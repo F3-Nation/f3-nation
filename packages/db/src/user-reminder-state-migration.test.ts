@@ -17,10 +17,12 @@ const PROFILES: Record<number, string | null> = {
   6: null,
   7: "null",
   8: '{"fng_reminders_sent": {}}',
-  // Shapes the bot can't have written must not stop the migration.
+  // Members can write any JSON here. It must not stop the migration, and only real counts may be copied.
   9: '["home_region_nudge_opt_out", "fng_reminders_sent"]',
   10: '{"home_region_nudge_opt_out": "true", "fng_reminders_sent": [1]}',
   11: '{"home_region_nudge_opt_out": true, "fng_reminders_sent": null}',
+  12: '{"fng_reminders_sent": {"7": 2, "8": "pax@example.test", "9": "3", "10": {"a": 1}, "11": 1.5, "12": -1, "13": 99999999999, "pax@example.test": 1}}',
+  13: '{"fng_reminders_sent": {"7": "pax@example.test"}}',
 };
 
 let db: PGlite;
@@ -67,6 +69,7 @@ it("copies opt-outs and reminder counts out of the profile, and leaves the profi
     { user_id: 2, opt_out: false, sent: { "7": 3, "9": 1 } },
     { user_id: 3, opt_out: true, sent: { "7": 2 } },
     { user_id: 11, opt_out: true, sent: {} },
+    { user_id: 12, opt_out: false, sent: { "7": 2 } },
   ]);
   expect(await profiles()).toEqual(before);
 
@@ -82,5 +85,7 @@ it("copies opt-outs and reminder counts out of the profile, and leaves the profi
 
   // Deleting a person takes the bot's notes about them along instead of being blocked by them.
   await db.exec("DELETE FROM users WHERE id = 3");
-  expect((await states()).map((state) => state.user_id)).toEqual([1, 2, 4, 11]);
+  expect((await states()).map((state) => state.user_id)).toEqual([
+    1, 2, 4, 11, 12,
+  ]);
 });
