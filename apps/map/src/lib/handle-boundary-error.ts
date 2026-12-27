@@ -37,7 +37,9 @@ async function recoverFromChunkError(error: Error, signal: AbortSignal) {
   const timeout = setTimeout(cancelServerCheck, SERVER_CHECK_TIMEOUT_MS);
   try {
     const reloadedAt = Number(sessionStorage.getItem(RELOADED_AT_KEY));
-    if (Date.now() - reloadedAt < RELOAD_WINDOW_MS) {
+    const sinceReload = Date.now() - reloadedAt;
+    // Negative when the device's clock was set back after the reload.
+    if (sinceReload >= 0 && sinceReload < RELOAD_WINDOW_MS) {
       reportFailedReload(error);
       return;
     }

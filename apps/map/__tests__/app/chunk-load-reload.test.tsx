@@ -119,6 +119,17 @@ describe.each([
     expect(captureExceptionMock).not.toHaveBeenCalled();
   });
 
+  it("reloads when the clock was set back after the last reload", async () => {
+    (await failToLoadChunk()).unmount();
+    vi.setSystemTime(new Date("2026-01-01T11:00:00Z"));
+    (await failToLoadChunk()).unmount();
+    expect(reload).toHaveBeenCalledTimes(2);
+    expect(captureExceptionMock).not.toHaveBeenCalled();
+    await failToLoadChunk();
+    expect(reload).toHaveBeenCalledTimes(2);
+    expectReloadFailureReported();
+  });
+
   it.each([
     ["can't be reached", () => Promise.reject(new TypeError("Load failed"))],
     [
