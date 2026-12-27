@@ -155,6 +155,17 @@ def test_an_unanswered_batch_is_reported_as_unknown(bot, status):
     assert "reason" not in logged.kwargs["extra"]["json_fields"]
 
 
+@pytest.mark.parametrize("status", [0, 500])
+def test_an_unanswered_only_batch_does_not_say_whether_events_moved(bot, status):
+    bot.api.post.side_effect = F3ApiError(status, "upstream detail")
+
+    bot.submit(_submission())
+
+    message = bot.told()
+    assert message.startswith("We couldn't confirm whether the events were reassigned.")
+    assert "submit the same mapping again" in message
+
+
 @pytest.mark.parametrize(
     ("status", "detail", "level"),
     [

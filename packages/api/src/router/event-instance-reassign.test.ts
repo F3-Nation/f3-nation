@@ -198,6 +198,18 @@ describe("Event Instance reassign", () => {
   it("moves every event to the AO and replaces its event types, changing nothing else", async () => {
     const s = await setup();
     const untouched = await createEventInstance(s.region.id, [s.oldTypeA.id]);
+    const [location] = await db
+      .insert(schema.locations)
+      .values({
+        name: `Test Location ${uniqueId()}`,
+        orgId: s.region.id,
+        isActive: true,
+      })
+      .returning();
+    await db
+      .update(schema.eventInstances)
+      .set({ locationId: location!.id, paxCount: 12, backblast: "Imported" })
+      .where(eq(schema.eventInstances.id, s.mapped.id));
     const before = {
       unmapped: await stored(s.unmapped.id),
       mapped: await stored(s.mapped.id),

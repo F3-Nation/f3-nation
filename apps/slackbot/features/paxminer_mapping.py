@@ -267,7 +267,7 @@ def _reassign_failed_message(error: F3ApiError, reassigned: int, total: int) -> 
         )
     confirmed = f"{done} events were reassigned, but we" if reassigned else "We"
     return (
-        f"{confirmed} couldn't confirm whether the {'rest' if reassigned else 'events'} were. "
+        f"{confirmed} couldn't confirm whether the {'rest were' if reassigned else 'events were reassigned'}. "
         "If nobody has mapped this channel again since, it's safe to submit the same mapping again to finish."
     )
 
