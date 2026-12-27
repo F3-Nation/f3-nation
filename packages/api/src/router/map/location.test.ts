@@ -2469,54 +2469,110 @@ describe("Map Location Router", () => {
       expect(events.find((e) => e.id === openEnded.id)?.endDate).toBeNull();
     });
 
-    it("should return a series' cadence so the calendar file can repeat it", async () => {
-      const session = await createAdminSession();
-      await mockAuthWithSession(session);
+    it.each([
+      ["monthly", 1, "Monthly · 1st Saturday"],
+      ["weekly", 2, "Every 2 weeks"],
+      ["weekly", 1, null],
+      [null, 1, null],
+    ] as const)(
+      "maps %s at interval %s to the correct schedule",
+      async (recurrencePattern, recurrenceInterval, cadence) => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
 
+        const today = await getDbCurrentDate();
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create test region");
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create test AO");
+        const location = await createTestLocation(region.id);
+        if (!location) throw new Error("Failed to create test location");
+
+        const series = await createDatedEvent({
+          aoId: ao.id,
+          locationId: location.id,
+          label: "Saturday Ruck",
+          dayOfWeek: "saturday",
+          startDate: shiftDays(today, -30),
+          recurrencePattern,
+          recurrenceInterval,
+          indexWithinInterval: 1,
+        });
+        for (const offset of [-1, 0, 1, 2, 14, 35]) {
+          await db.insert(schema.eventInstances).values({
+            seriesId: series.id,
+            orgId: ao.id,
+            locationId: location.id,
+            name: series.name,
+            startDate: shiftDays(today, offset),
+            startTime: "0530",
+            highlight: false,
+            isActive: offset !== 0,
+            isPrivate: offset === 1,
+            seriesException: cadence && offset === 14 ? "closed" : null,
+          });
+        }
+        const client = createTestClient();
+        const markers = await client.map.location.eventsAndLocations();
+        const marker = markers.find(([id]) => id === location.id);
+        const result = await client.map.location.locationWorkout({
+          locationId: location.id,
+        });
+        const pins = (await client.map.location.upcomingInstances()).filter(
+          (i) => i.locationId === location.id,
+        );
+        if (!cadence) {
+          expect(marker?.[6].map(([id]) => id)).toEqual([series.id]);
+          expect(result.location?.events).toMatchObject([
+            { id: series.id, recurrencePattern, recurrenceInterval },
+          ]);
+          expect(pins).toEqual([]);
+          return;
+        }
+        expect(marker).toBeUndefined();
+        expect(result.location).toMatchObject({
+          events: [],
+          parentId: ao.id,
+          regionId: region.id,
+        });
+        expect(pins).toMatchObject([
+          { seriesId: series.id, startDate: shiftDays(today, 2), cadence },
+        ]);
+      },
+    );
+
+    it("keeps the monthly series in the event directory but only weekly slots on a shared pin", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { location, included } = await createDateWindowFixture();
+      const weekly = included[0];
+      if (!weekly) throw new Error("Missing weekly fixture");
       const today = await getDbCurrentDate();
-      const region = await createTestRegion();
-      if (!region) throw new Error("Failed to create test region");
-      const ao = await createTestAO(region.id);
-      if (!ao) throw new Error("Failed to create test AO");
-      const location = await createTestLocation(region.id);
-      if (!location) throw new Error("Failed to create test location");
-
       const monthly = await createDatedEvent({
-        aoId: ao.id,
+        aoId: weekly.orgId,
         locationId: location.id,
-        label: "Monthly Event",
-        dayOfWeek: "saturday",
-        startDate: shiftDays(today, -30),
+        label: "Monthly Ruck",
+        dayOfWeek: weekly.dayOfWeek,
+        startDate: today,
         recurrencePattern: "monthly",
-        recurrenceInterval: 1,
-        indexWithinInterval: 1,
       });
-      const biweekly = await createDatedEvent({
-        aoId: ao.id,
-        locationId: location.id,
-        label: "Biweekly Event",
-        dayOfWeek: "tuesday",
-        startDate: shiftDays(today, -30),
-        recurrencePattern: "weekly",
-        recurrenceInterval: 2,
-        indexWithinInterval: null,
-      });
-
       const client = createTestClient();
-      const result = await client.map.location.locationWorkout({
+      const directory = await client.map.event.all({
+        aoIds: [weekly.orgId],
+        sorting: [
+          { id: "dayOfWeek", desc: false },
+          { id: "startDate", desc: false },
+        ],
+      });
+      const sameDay = directory.events.filter(
+        (e) => e.dayOfWeek === weekly.dayOfWeek,
+      );
+      expect(sameDay.map((e) => e.id)).toEqual([monthly.id, weekly.id]);
+      const detail = await client.map.location.locationWorkout({
         locationId: location.id,
       });
-      const events = result.location?.events ?? [];
-      expect(events.find((e) => e.id === monthly.id)).toMatchObject({
-        recurrencePattern: "monthly",
-        recurrenceInterval: 1,
-        indexWithinInterval: 1,
-      });
-      expect(events.find((e) => e.id === biweekly.id)).toMatchObject({
-        recurrencePattern: "weekly",
-        recurrenceInterval: 2,
-        indexWithinInterval: null,
-      });
+      expect(detail.location?.events.map((e) => e.id).sort()).toEqual(
+        included.map((e) => e.id).sort(),
+      );
     });
 
     it("should drop a location whose only event has already ended", async () => {
@@ -2771,6 +2827,56 @@ describe("Map Location Router", () => {
 
       return { region, ao, location, instance };
     };
+
+    it("keeps a monthly-only pin past 30 days and shows the first closure before a later workout", async () => {
+      const { location, ao, region, instance } =
+        await createInstanceOnlyFixture();
+      const today = await getDbCurrentDate();
+      const series = await createDatedEvent({
+        aoId: ao.id,
+        locationId: location.id,
+        label: "Monthly",
+        dayOfWeek: "friday",
+        startDate: today,
+        recurrencePattern: "monthly",
+        indexWithinInterval: 0,
+      });
+      await db
+        .update(schema.eventInstances)
+        .set({
+          seriesId: series.id,
+          startDate: shiftDays(today, 35),
+          seriesException: "closed",
+        })
+        .where(eq(schema.eventInstances.id, instance.id));
+      await db.insert(schema.eventInstances).values({
+        seriesId: series.id,
+        orgId: ao.id,
+        locationId: location.id,
+        startDate: shiftDays(today, 63),
+        name: series.name,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      });
+      const client = createTestClient();
+      expect(
+        (await client.map.location.upcomingInstances()).filter(
+          (i) => i.seriesId === series.id,
+        ),
+      ).toMatchObject([
+        {
+          id: instance.id,
+          seriesException: "closed",
+          cadence: "Monthly · last Friday",
+          startDate: shiftDays(today, 35),
+        },
+      ]);
+      expect(
+        (await client.map.location.locationWorkout({ locationId: location.id }))
+          .location,
+      ).toMatchObject({ events: [], parentId: ao.id, regionId: region.id });
+    });
 
     it("should return the location with the instance's AO and region", async () => {
       const session = await createAdminSession();

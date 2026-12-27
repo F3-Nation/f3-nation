@@ -24,6 +24,7 @@ import {
   SeriesException,
 } from "@acme/shared/app/enums";
 import { getFullAddress } from "@acme/shared/app/functions";
+import { formatSeriesCadence } from "@acme/shared/app/series-schedule";
 import { isTruthy } from "@acme/shared/common/functions";
 import type { LowBandwidthF3Marker } from "@acme/validators";
 import { LowBandwidthF3Marker as LowBandwidthF3MarkerSchema } from "@acme/validators";
@@ -51,6 +52,28 @@ export const withinCurrentEventDateWindow = () =>
       gte(schema.events.endDate, sql`CURRENT_DATE`),
     ),
   );
+
+const isWeeklySeries = (event: typeof schema.events) =>
+  sql`COALESCE(${event.recurrencePattern}, 'weekly') = 'weekly'
+    AND COALESCE(${event.recurrenceInterval}, 1) = 1`;
+
+const candidate = aliasedTable(schema.eventInstances, "candidate");
+const parent = aliasedTable(schema.events, "parent_series");
+
+// Rank across locations before filtering to a pin. A moved date must not
+// leave a second pin at the home venue for the following occurrence.
+const nextNonWeeklyIds = sql`
+  SELECT DISTINCT ON (${candidate.seriesId}) ${candidate.id}
+  FROM ${schema.eventInstances} AS candidate
+  JOIN ${schema.events} AS parent_series ON ${parent.id} = ${candidate.seriesId}
+  LEFT JOIN ${schema.locations} AS venue ON venue.id = ${candidate.locationId}
+  WHERE NOT (${isWeeklySeries(parent)})
+    AND ${candidate.isActive} AND NOT ${candidate.isPrivate}
+    AND ${candidate.startDate} >= CURRENT_DATE
+    AND (${candidate.locationId} IS NULL OR venue.is_active)
+    AND ${orgAndAncestorsAreActive(candidate.orgId)}
+  ORDER BY ${candidate.seriesId}, ${candidate.startDate}, ${candidate.startTime}, ${candidate.id}
+`;
 
 /**
  * Which event instances the map surfaces as their own pin or pin status.
@@ -80,7 +103,6 @@ const isVisibleUpcomingInstance = ({
       and(eq(seriesEvent.isActive, true), eq(seriesEvent.isPrivate, false)),
     ),
     sql`${schema.eventInstances.startDate} >= CURRENT_DATE`,
-    sql`${schema.eventInstances.startDate} <= CURRENT_DATE + INTERVAL '30 days'`,
     // Locationless rows pass through (client skips markers without coords);
     // rows with a location must resolve to an active one.
     or(
@@ -88,20 +110,27 @@ const isVisibleUpcomingInstance = ({
       eq(schema.locations.isActive, true),
     ),
     or(
-      isNotNull(schema.eventInstances.seriesException),
-      isNull(schema.eventInstances.seriesId),
       and(
-        isNotNull(schema.eventInstances.seriesId),
-        // Include a series occurrence not at its parent's location:
-        // either side null, or the two differ. Both isNull arms are
-        // required — `ne` yields NULL (not true) when a side is NULL,
-        // which would silently drop those rows.
+        sql`${schema.eventInstances.startDate} <= CURRENT_DATE + INTERVAL '30 days'`,
+        or(isNull(schema.eventInstances.seriesId), isWeeklySeries(seriesEvent)),
         or(
-          isNull(seriesEvent.locationId),
-          isNull(schema.eventInstances.locationId),
-          ne(schema.eventInstances.locationId, seriesEvent.locationId),
+          isNotNull(schema.eventInstances.seriesException),
+          isNull(schema.eventInstances.seriesId),
+          and(
+            isNotNull(schema.eventInstances.seriesId),
+            // Include a series occurrence not at its parent's location:
+            // either side null, or the two differ. Both isNull arms are
+            // required — `ne` yields NULL (not true) when a side is NULL,
+            // which would silently drop those rows.
+            or(
+              isNull(seriesEvent.locationId),
+              isNull(schema.eventInstances.locationId),
+              ne(schema.eventInstances.locationId, seriesEvent.locationId),
+            ),
+          ),
         ),
       ),
+      sql`${schema.eventInstances.id} IN (${nextNonWeeklyIds})`,
     ),
   );
 
@@ -249,6 +278,7 @@ export const mapLocationRouter = os.router({
               eq(schema.events.isActive, true),
               eq(schema.events.isPrivate, false),
               withinCurrentEventDateWindow(),
+              isWeeklySeries(schema.events),
             ),
           )
           .leftJoin(aoOrg, eq(schema.events.orgId, aoOrg.id))
@@ -372,13 +402,19 @@ export const mapLocationRouter = os.router({
       tags: ["map.location"],
       summary: "Get upcoming event instance exceptions and one-off events",
       description:
-        "Returns event instances in the next 30 days that have a series exception (closed, different-time, miscellaneous), are standalone one-off events (no seriesId), or belong to a series but sit at a different location than their parent event (including a parent with no fixed location). Used for map pin status flagging.",
+        "Returns the next public date of each non-weekly series, plus one-offs, weekly exceptions and weekly dates away from their usual location within 30 days.",
     })
     .output(
       z
         .array(
           z.object({
             id: z.number().describe("Event instance ID"),
+            cadence: z
+              .string()
+              .nullish()
+              .describe(
+                "Schedule label for a non-weekly series, null otherwise",
+              ),
             seriesId: z
               .number()
               .nullable()
@@ -445,6 +481,12 @@ export const mapLocationRouter = os.router({
         .select({
           id: schema.eventInstances.id,
           seriesId: schema.eventInstances.seriesId,
+          schedule: {
+            dayOfWeek: seriesEvent.dayOfWeek,
+            recurrencePattern: seriesEvent.recurrencePattern,
+            recurrenceInterval: seriesEvent.recurrenceInterval,
+            indexWithinInterval: seriesEvent.indexWithinInterval,
+          },
           locationId: schema.eventInstances.locationId,
           startDate: schema.eventInstances.startDate,
           startTime: schema.eventInstances.startTime,
@@ -538,10 +580,15 @@ export const mapLocationRouter = os.router({
           aoOrg.logoUrl,
           regionOrg.logoUrl,
           seriesEvent.id,
+          seriesEvent.dayOfWeek,
+          seriesEvent.recurrencePattern,
+          seriesEvent.recurrenceInterval,
+          seriesEvent.indexWithinInterval,
         );
 
-      return instances.map((instance) => ({
+      return instances.map(({ schedule, ...instance }) => ({
         ...instance,
+        cadence: schedule ? formatSeriesCadence(schedule) : null,
         fullAddress: getFullAddress(instance),
       }));
     }),
@@ -797,6 +844,7 @@ export const mapLocationRouter = os.router({
             eq(schema.events.isActive, true),
             eq(schema.events.isPrivate, false),
             withinCurrentEventDateWindow(),
+            isWeeklySeries(schema.events),
             // Org checks live in the join, not the WHERE: a location whose
             // only series sits under a retired org must still come back (with
             // no events) so the instance fallback below can run for one-offs

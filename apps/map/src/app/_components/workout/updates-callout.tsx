@@ -17,6 +17,7 @@ import textLink from "~/utils/text-link";
 export interface UpdateInstance {
   id: number;
   seriesId: number | null;
+  cadence?: string | null;
   startDate: string;
   startTime: string | null;
   seriesException: SeriesException | null;
@@ -90,7 +91,7 @@ export function UpdatesCallout({
                     />
                     <span>
                       <span className="font-semibold">
-                        {statusLabel(status)}
+                        {statusLabel(status, instance.cadence)}
                       </span>
                       {" — "}
                       {formatUpdateRow(instance)}

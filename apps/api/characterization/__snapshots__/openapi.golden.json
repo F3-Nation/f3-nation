@@ -14046,7 +14046,7 @@
     },
     "/v1/map/location/upcoming-instances": {
       "get": {
-        "description": "Returns event instances in the next 30 days that have a series exception (closed, different-time, miscellaneous), are standalone one-off events (no seriesId), or belong to a series but sit at a different location than their parent event (including a parent with no fixed location). Used for map pin status flagging.",
+        "description": "Returns the next public date of each non-weekly series, plus one-offs, weekly exceptions and weekly dates away from their usual location within 30 days.",
         "operationId": "map.location.upcomingInstances",
         "parameters": [
           {
@@ -14082,6 +14082,17 @@
                           }
                         ],
                         "description": "AO name"
+                      },
+                      "cadence": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Schedule label for a non-weekly series, null otherwise"
                       },
                       "description": {
                         "anyOf": [

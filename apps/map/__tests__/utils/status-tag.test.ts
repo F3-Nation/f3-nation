@@ -269,3 +269,18 @@ describe("rowStatusTag", () => {
     });
   });
 });
+
+it("labels a dated schedule with its cadence in nearby results", () => {
+  expect(
+    rowStatusTag([
+      {
+        id: -1,
+        name: "Ruck",
+        startDate: "2026-11-18",
+        startTime: "0530",
+        mapStatus: "event-instance",
+        cadence: "Monthly · 3rd Wednesday",
+      },
+    ])?.text,
+  ).toBe("Wed Nov 18 · Monthly · 3rd Wednesday");
+});

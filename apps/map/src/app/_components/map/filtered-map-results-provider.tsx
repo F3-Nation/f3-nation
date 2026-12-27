@@ -35,6 +35,7 @@ export type AoGroupedLocationMarker = LocationMarkerWithDistance & {
 interface UpcomingMapInstance {
   id: number;
   seriesId: number | null;
+  cadence?: string | null;
   locationId: number | null;
   startDate: string;
   startTime: string | null;
@@ -57,6 +58,7 @@ const createSyntheticEventFromInstance = (
 
   return {
     id: -instance.id,
+    cadence: instance.cadence,
     name: instance.name,
     dayOfWeek: dateToDayOfWeek(instance.startDate),
     startTime: instance.startTime,

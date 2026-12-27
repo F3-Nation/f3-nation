@@ -65,6 +65,7 @@ interface TaggableEvent {
   startDate: string | null;
   startTime: string | null;
   mapStatus: MapStatus;
+  cadence?: string | null;
   statusDetail?: MapEventStatusDetail | null;
 }
 
@@ -98,6 +99,7 @@ export function rowStatusTag(
               closedThrough: null,
             },
             name: e.name,
+            cadence: e.cadence,
           };
         }
         return e.statusDetail ? { detail: e.statusDetail, name: null } : null;
@@ -106,6 +108,12 @@ export function rowStatusTag(
       .sort((a, b) => a.detail.date.localeCompare(b.detail.date));
     const first = candidates[0];
     if (first) {
+      if (status === "event-instance" && first.cadence) {
+        return {
+          status,
+          text: `${formatTagDate(first.detail.date)} · ${first.cadence}`,
+        };
+      }
       return { status, text: statusTagText(first.detail, first.name) };
     }
   }

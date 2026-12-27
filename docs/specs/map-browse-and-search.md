@@ -116,6 +116,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   "Add to calendar" (.ics) control, and the region section; the "Nearby
   workouts" back link returns to the list. Below
   768px the details open in a dialog.
+- **AC-8a** — GIVEN a monthly workout or one that skips weeks WHEN the map
+  loads THEN only its next public, active date appears, even beyond 30 days,
+  with its cadence and any closure clearly marked. A location with only that
+  workout keeps its pin, AO and region. Weekly schedules, including an unset
+  pattern with no skipped weeks, still appear by weekday.
 - **AC-9** — GIVEN a location with multiple workouts WHEN its panel is open
   THEN all of that location's workouts are listed, one entry per workout with
   its days folded together ("Tuesday / Thursday · 5:15–6:00 AM"), the one on

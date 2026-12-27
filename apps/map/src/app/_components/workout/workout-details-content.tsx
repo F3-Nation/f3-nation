@@ -216,9 +216,14 @@ export const WorkoutDetailsContent = ({
   // events, so fall back to the first displayed event rather than the first
   // series event — otherwise a pin click with no eventId selects nothing.
   const selectedEventId = useMemo(() => {
-    if (providedEventId) return providedEventId;
+    if (providedEventId) {
+      const date = locationInstances.find(
+        (i) => i.cadence && i.seriesId === providedEventId,
+      );
+      return date ? -date.id : providedEventId;
+    }
     return displayedEvents[0]?.id ?? null;
-  }, [providedEventId, displayedEvents]);
+  }, [providedEventId, displayedEvents, locationInstances]);
 
   const selectedInstance = useMemo(() => {
     if (selectedEventId == null || selectedEventId >= 0) return undefined;
@@ -445,11 +450,12 @@ export const WorkoutDetailsContent = ({
       seriesIds.add(selectedInstance.seriesId);
     }
 
-    const matches = upcomingInstancesData.filter((i) =>
-      i.seriesId != null
+    const matches = upcomingInstancesData.filter((i) => {
+      if (i.cadence && !i.seriesException && !i.description) return false;
+      return i.seriesId != null
         ? seriesIds.has(i.seriesId)
-        : i.id === selectedInstance?.id,
-    );
+        : i.id === selectedInstance?.id;
+    });
 
     // The API returns these unordered, so sort for display — the list reads as
     // a timeline, and the soonest change is the one that matters most.
@@ -598,18 +604,20 @@ export const WorkoutDetailsContent = ({
   const aoPageUrl = safeExternalUrl(
     event?.aoWebsite ?? (borrowsLocationAo ? location.parentWebsite : null),
   );
-  const statusTag = whenException
-    ? {
-        status: whenException.status,
-        text: statusTagText({
+  const statusTag =
+    whenException &&
+    !(selectedInstance?.cadence && !selectedInstance.seriesException)
+      ? {
           status: whenException.status,
-          kind: "instance",
-          date: whenException.startDate,
-          startTime: whenException.overrideStartTime,
-          closedThrough: null,
-        }),
-      }
-    : null;
+          text: statusTagText({
+            status: whenException.status,
+            kind: "instance",
+            date: whenException.startDate,
+            startTime: whenException.overrideStartTime,
+            closedThrough: null,
+          }),
+        }
+      : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -658,7 +666,16 @@ export const WorkoutDetailsContent = ({
       {bannerGroups.length ? (
         <div className="flex flex-col items-start gap-1">
           {bannerGroups.map((group, index) => {
-            const text = formatScheduleBanner(group);
+            const text = selectedInstance?.cadence
+              ? [
+                  formatTagDate(selectedInstance.startDate),
+                  selectedInstance.seriesException === "closed"
+                    ? null
+                    : formatTimeRange(group.startTime, group.endTime),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : formatScheduleBanner(group);
             const endDateLabel = getEndDateLabel(group.events[0]?.endDate);
             if (!text && !endDateLabel) return null;
             return (
@@ -676,6 +693,11 @@ export const WorkoutDetailsContent = ({
               </Fragment>
             );
           })}
+          {selectedInstance?.cadence ? (
+            <span className="text-sm font-semibold">
+              {selectedInstance.cadence}
+            </span>
+          ) : null}
           {statusTag ? (
             <StatusTagBadge tag={statusTag} className="mt-1" />
           ) : null}
@@ -780,12 +802,14 @@ export const WorkoutDetailsContent = ({
                   startTime: notice.overrideStartTime,
                   closedThrough: null,
                 })
-              : statusLabel(status);
+              : statusLabel(status, instance?.cadence);
             const when = [
               instance
                 ? formatTagDate(instance.startDate)
                 : formatDays(group.days),
-              formatTimeRange(group.startTime, group.endTime),
+              instance?.seriesException === "closed"
+                ? null
+                : formatTimeRange(group.startTime, group.endTime),
             ]
               .filter(Boolean)
               .join(" · ");

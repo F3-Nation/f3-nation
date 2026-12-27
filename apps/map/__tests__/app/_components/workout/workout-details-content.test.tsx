@@ -433,6 +433,35 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     queryStates.set("locationWorkout", { data: locationWorkout([]) });
   });
 
+  it.each([null, 42])(
+    "shows a dated monthly workout instead of a weekly slot for selection %s",
+    (id) => {
+      queryStates.set("upcomingInstances", {
+        data: [{ ...oneOff, seriesId: 42, cadence: "Monthly · 3rd Sunday" }],
+      });
+      renderPanel(id);
+      expect(screen.getByText("Monthly · 3rd Sunday")).toBeTruthy();
+      expect(screen.getByText(/Sun May 17 ·/i)).toBeTruthy();
+      expect(screen.queryByText(/special|upcoming change/i)).toBeNull();
+    },
+  );
+
+  it("keeps the cancellation visible on a closed monthly date", () => {
+    queryStates.set("upcomingInstances", {
+      data: [
+        {
+          ...oneOff,
+          seriesId: 42,
+          cadence: "Monthly · 3rd Sunday",
+          seriesException: "closed",
+        },
+      ],
+    });
+    renderPanel(null);
+    expect(screen.getByText("Closed Sun May 17")).toBeTruthy();
+    expect(screen.queryByText("Add to calendar")).toBeNull();
+  });
+
   it("renders the instance when the sidebar chip supplies its negative id", () => {
     queryStates.set("upcomingInstances", { data: [oneOff] });
 
