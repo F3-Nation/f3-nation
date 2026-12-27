@@ -59,7 +59,9 @@ from utilities.database.settings import settings_patch
 from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import (
     current_date_cst,
+    escape_mrkdwn,
     get_user,
+    listed_name,
     parse_stored_settings,
     safe_convert,
     safe_get,
@@ -406,6 +408,21 @@ def _refusal(error: F3ApiError) -> tuple[str, str]:
 # =============================================================================
 # Views Class - Slack UI Construction
 # =============================================================================
+# Slack rejects a section whose text is over 3,000 characters; the "…and N more" notice stays inside the remainder.
+ACHIEVEMENT_LIST_LIMIT = 2900
+
+
+def _listed_achievements(lines: List[str]) -> str:
+    """Join escaped achievement lines up to the section limit, then say how many were left out."""
+    text = ""
+    for index, line in enumerate(lines):
+        candidate = f"{text}\n{line}" if text else line
+        if text and len(candidate) > ACHIEVEMENT_LIST_LIMIT:
+            return f"{text}\n_…and {len(lines) - index} more_"
+        text = candidate
+    return text
+
+
 class AchievementViews:
     """Class for building Slack modal views related to achievements."""
 
@@ -421,9 +438,9 @@ class AchievementViews:
             for a in achievements:
                 scope = "🌐 Global" if a.specific_org_id is None else "📍 Region"
                 mode = "Auto" if a.auto_award else "Manual"
-                description = f": _{a.description}_" if a.description else ""
-                achievement_lines.append(f"• *{a.name}* ({scope}, {mode}){description}")
-            achievement_list_text = "\n".join(achievement_lines)
+                description = f": _{listed_name(a.description)}_" if a.description else ""
+                achievement_lines.append(f"• *{listed_name(a.name)}* ({scope}, {mode}){description}")
+            achievement_list_text = _listed_achievements(achievement_lines)
         else:
             achievement_list_text = "_No achievements configured_"
 
@@ -802,7 +819,7 @@ class AchievementViews:
                 mode = "🤖 Auto" if achievement.auto_award else "👤 Manual"
                 blocks.append(
                     SectionBlock(
-                        text=MarkdownTextObject(text=f"*{achievement.name}*\n{mode}"),
+                        text=MarkdownTextObject(text=f"*{escape_mrkdwn(achievement.name)}*\n{mode}"),
                         block_id=f"{ACHIEVEMENT_MANAGE_OVERFLOW}_{achievement.id}",
                         accessory=OverflowMenuElement(
                             options=[
@@ -1277,7 +1294,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         return
     achievement_date = datetime.strptime(safe_get(achievement_data, legacy_actions.ACHIEVEMENT_DATE), "%Y-%m-%d")
     service = AchievementService()
-    achievement_name = achievement_info.name
+    achievement_name = escape_mrkdwn(achievement_info.name)
 
     # Figure out which period this achievement falls into for the year (week, month, quarter, etc.) based on the achievement date # noqa
     achievement_year = achievement_date.year
@@ -1309,7 +1326,7 @@ def handle_tag_achievement(body: dict, client: WebClient, logger: Logger, contex
         return
 
     if current.send_achievements:
-        achievement_description = achievement_info.description
+        achievement_description = escape_mrkdwn(achievement_info.description) if achievement_info.description else None
         achievement_image_url = achievement_info.image_url
 
         if current.achievement_channel and current.achievement_send_option == "post_individually":

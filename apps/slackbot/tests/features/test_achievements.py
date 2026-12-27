@@ -758,3 +758,115 @@ def test_no_achievements_placeholder_is_refused_before_lookup(manual_award, monk
     denial = bot.client.chat_postMessage.call_args.kwargs
     assert denial["channel"] == "U_ADMIN"
     assert denial["text"] == achievements.NOT_REGION_ACHIEVEMENT
+
+
+def _section_text(blocks, block_id):
+    return next(block.text.text for block in blocks if getattr(block, "block_id", None) == block_id)
+
+
+def test_config_achievement_list_escapes_user_supplied_text():
+    achievement = SimpleNamespace(
+        name="<!channel> test", description="<@U2> & friends", specific_org_id=REGION_ID, auto_award=False
+    )
+
+    form = achievements.AchievementViews.build_config_modal(
+        SimpleNamespace(send_achievements=0, achievement_send_option=None, achievement_channel=None), [achievement]
+    )
+
+    assert _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST) == (
+        "• *&lt;!channel&gt; test* (📍 Region, Manual): _&lt;@U2&gt; &amp; friends_"
+    )
+
+
+def test_config_achievement_list_stays_within_the_section_limit():
+    achievements_list = [
+        SimpleNamespace(name="&" * 100, description="&" * 500, specific_org_id=REGION_ID, auto_award=False)
+        for _ in range(10)
+    ]
+
+    form = achievements.AchievementViews.build_config_modal(
+        SimpleNamespace(send_achievements=0, achievement_send_option=None, achievement_channel=None), achievements_list
+    )
+
+    text = _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST)
+    assert len(text) <= 3000
+    assert text.endswith("_…and 9 more_")
+
+
+def test_config_achievement_list_keeps_every_entry_when_it_fits():
+    achievements_list = [
+        SimpleNamespace(name=f"Award {index}", description="Short", specific_org_id=REGION_ID, auto_award=False)
+        for index in range(1, 4)
+    ]
+
+    form = achievements.AchievementViews.build_config_modal(
+        SimpleNamespace(send_achievements=0, achievement_send_option=None, achievement_channel=None), achievements_list
+    )
+
+    text = _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST)
+    assert text.split("\n") == [f"• *Award {index}* (📍 Region, Manual): _Short_" for index in range(1, 4)]
+    assert "…and" not in text
+
+
+def test_config_achievement_list_omits_a_missing_description():
+    form = achievements.AchievementViews.build_config_modal(
+        SimpleNamespace(send_achievements=0, achievement_send_option=None, achievement_channel=None),
+        [SimpleNamespace(name="Ironman", description=None, specific_org_id=REGION_ID, auto_award=False)],
+    )
+
+    assert _section_text(form.blocks, achievements.ACHIEVEMENT_CONFIG_ACHIEVEMENTS_LIST) == (
+        "• *Ironman* (📍 Region, Manual)"
+    )
+
+
+def test_manage_achievement_list_escapes_user_supplied_text():
+    form = achievements.AchievementViews.build_manage_modal([SimpleNamespace(id=7, name="<!channel>", auto_award=True)])
+
+    assert form.blocks[1].text.text == "*&lt;!channel&gt;*\n🤖 Auto"
+
+
+def _tag_achievement(bot, monkeypatch, send_option, *, name, description):
+    badge = _badge(REGION_ID)
+    badge.name = name
+    badge.description = description
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[badge]))
+    bot.resolve.return_value = SimpleNamespace(user_id=1, slack_id="U1")
+    bot.workspace.settings.update(achievement_channel="C-ACH", achievement_send_option=send_option)
+    achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
+    (award,) = bot.write.call_args.args[0]
+    assert (award.achievement_id, award.user_id) == (5, 1)
+    return bot.client
+
+
+@pytest.mark.parametrize("send_option", ["post_individually", "post_summary", "send_in_dms_only"])
+def test_tag_announcements_escape_achievement_text_and_keep_pax_mentions(manual_award, monkeypatch, send_option):
+    client = _tag_achievement(
+        manual_award, monkeypatch, send_option, name="<!channel> test", description="<@U2> & friends"
+    )
+
+    client.chat_postMessage.assert_called_once()
+    message = client.chat_postMessage.call_args.kwargs
+    assert "<!channel>" not in message["text"]
+    assert "<@U2>" not in message["text"]
+    assert "&lt;!channel&gt; test" in message["text"]
+    assert "&lt;@U2&gt; &amp; friends" in message["text"]
+    if send_option == "send_in_dms_only":
+        assert message["channel"] == "U1"
+    else:
+        assert message["channel"] == "C-ACH"
+        assert "<@U1>" in message["text"]
+
+
+@pytest.mark.parametrize(
+    ("send_option", "expected"),
+    [
+        ("post_individually", "🏆 *Ironman*\n\nEarned by <@U1>!"),
+        ("post_summary", "🏆 *Ironman*\nEarned by <@U1>"),
+        ("send_in_dms_only", "🎉 Congratulations! You've earned an achievement!\n\n🏆 *Ironman*"),
+    ],
+)
+def test_tag_announcements_omit_a_missing_description(manual_award, monkeypatch, send_option, expected):
+    client = _tag_achievement(manual_award, monkeypatch, send_option, name="Ironman", description=None)
+
+    client.chat_postMessage.assert_called_once()
+    assert client.chat_postMessage.call_args.kwargs["text"] == expected

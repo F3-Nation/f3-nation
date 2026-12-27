@@ -31,6 +31,8 @@ from features.calendar.event_preblast import (
     _build_attendance_service,
     _build_event_instance_service,
     _build_preblast_service,
+    _confirmed_ao_channel,
+    _confirmed_ao_edit,
     _destination,
     _insert_preblast_image,
     _send_preblast_blocks,
@@ -43,6 +45,7 @@ from features.calendar.event_preblast import (
     retire_previous_post,
 )
 from features.calendar.nearby_events import get_nearby_regions, get_target_settings
+from features.calendar.other_region_backblast import open_other_region_backblast_form
 from features.calendar.other_region_preblast import (
     foreign_references_as_text,
     open_other_region_preblast_form,
@@ -429,13 +432,16 @@ def _hc_option_names(event: CalendarHomeQuery) -> list[str]:
 
 def _event_option_names(event: CalendarHomeQuery, user_is_admin: bool, visiting: _Visiting | None) -> list[str]:
     """Every action the viewer can take on an open event, most common first: Take Q and HC lead the menu. Another
-    region's event never offers admin actions, and offers Take Q only when that region allows it."""
+    region's event never offers admin actions, offers Take Q only when that region allows it, and offers its Q Edit
+    Backblast from the event's date on until it is posted."""
     option_names: list[str] = []
     if visiting:
         if not event.planned_qs and visiting.allow_take_q:
             option_names.append("Take Q")
         option_names.extend(_hc_option_names(event))
         option_names.append("Edit Preblast" if event.user_q else "View Preblast")
+        if event.user_q and event.event.start_date <= current_date_cst() and event.event.backblast_ts is None:
+            option_names.append("Edit Backblast")
         return option_names
     if not event.planned_qs:
         option_names.append("Take Q")
@@ -1134,7 +1140,7 @@ def handle_assign_q_form(
 
 
 # What the viewer may do to another region's event; everything else is that region's admins' to do.
-OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast"}
+OTHER_REGION_ACTIONS = {"HC", "Un-HC", "Take Q", "View Preblast", "Edit Preblast", "Edit Backblast"}
 Q_TAKEN_TEXT = "Someone has already taken this Q."
 ASSIGN_Q_TAKEN_TEXT = "Someone else took this Q while you were assigning it, so nothing was changed. Please try again."
 TAKE_Q_OFF_TEXT = "That region asks PAX from other regions to take a Q in its own Slack, so this Q is still open."
@@ -1232,8 +1238,9 @@ def _update_preblast_post(
 
     check_destination = True
     conflict = False
+    confirmed_ao_channel = None
     try:
-        _send_preblast_blocks(
+        edit_response, _ = _send_preblast_blocks(
             client.chat_update,
             blocks,
             logger,
@@ -1268,6 +1275,10 @@ def _update_preblast_post(
         except Exception as persist_error:
             conflict = isinstance(persist_error, F3ApiError) and persist_error.status_code == 409
             check_destination = conflict
+            if conflict:
+                confirmed_ao_channel = _confirmed_ao_channel(
+                    region_record, preblast_info.event_record, new_channel, response
+                )
             if not conflict:
                 log_error_event(
                     logger, "slack.preblast.persistence_failed", persist_error, event_instance_id=event_instance_id
@@ -1290,6 +1301,8 @@ def _update_preblast_post(
                 posted_channel,
                 thread_channel,
                 thread_ts,
+                event=preblast_info.event_record,
+                post_response=response if thread_channel == new_channel else None,
             ):
                 post_hc_ephemeral(
                     {},
@@ -1299,6 +1312,10 @@ def _update_preblast_post(
                     slack_user_id,
                     "The previous preblast could not be updated. Use the new post.",
                 )
+    else:
+        confirmed_ao_channel = _confirmed_ao_edit(
+            region_record, preblast_info.event_record, posted_channel, preblast_ts, edit_response
+        )
     if check_destination:
         try:
             latest = _build_event_instance_service().get_by_id(event_instance_id)
@@ -1309,7 +1326,14 @@ def _update_preblast_post(
             if conflict or _destination(latest) != _destination(preblast_info.event_record):
                 if (
                     not reconcile_post(
-                        client, logger, region_record, event_instance_id, thread_channel, thread_ts, latest
+                        client,
+                        logger,
+                        region_record,
+                        event_instance_id,
+                        thread_channel,
+                        thread_ts,
+                        latest,
+                        confirmed_ao_channel=confirmed_ao_channel,
                     )
                     and repost
                 ):
@@ -1480,8 +1504,8 @@ def _handle_other_region_event(
     action: str,
     event_region_id: int,
 ):
-    """HC, Un-HC, Take Q, or read or edit the preblast of another region's event, updating its post in that region's
-    Slack."""
+    """HC, Un-HC, Take Q, read or edit the preblast, or write the backblast of another region's event, updating its
+    post in that region's Slack."""
     if action == "Event Closed":
         return  # The menu item a closed event shows; it does nothing.
     if action not in OTHER_REGION_ACTIONS:
@@ -1494,6 +1518,9 @@ def _handle_other_region_event(
         return
     if action == "Edit Preblast":
         open_other_region_preblast_form(body, client, logger, region_record, event_instance_id)
+        return
+    if action == "Edit Backblast":
+        open_other_region_backblast_form(body, client, logger, region_record, event_instance_id)
         return
 
     if action == "View Preblast":
@@ -1567,9 +1594,12 @@ def update_other_region_preblast_post(
     slack_user_id: str,
     user_id: int,
     hc_action: bool | None,
+    org_meta: dict | None = None,
 ) -> None:
     """Redraw the preblast post of another region's event after a member's attendance changed, through that
     region's workspace bot, announcing an HC or Un-HC in its thread. It never posts a new copy there.
+
+    `org_meta`, when given, stands in for the event's org meta if the API returned none.
 
     The attendance is already saved, so a failure in the other workspace is logged, not raised: raising would tell
     the member their action failed.
@@ -1583,6 +1613,8 @@ def update_other_region_preblast_post(
             logger.error(f"No Slack client for the workspace of region {event_region_id}; its preblast was not updated")
             return
         preblast_info = build_preblast_info(None, target_client, logger, context, target_settings, event_instance_id)
+        if org_meta is not None and preblast_info.event_record.org_meta is None:
+            preblast_info.event_record.org_meta = org_meta
         _update_preblast_post(
             target_client,
             logger,

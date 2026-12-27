@@ -12,11 +12,14 @@ import pytest
 
 import analytics.materializations as materializations_module
 import analytics.pipeline as pipeline_module
+from analytics.error_tracking import install_error_tracking
 from analytics.logging import JsonLogger
 from analytics.materializations import (
     ANALYTICS_NAMES,
     MATERIALIZATION_REGISTRY,
     MATERIALIZATIONS,
+    MATERIALIZATIONS_BY_PRODUCT,
+    PRODUCTS,
     select_materializations,
 )
 from analytics.pipeline import BatchRunError, run
@@ -349,8 +352,132 @@ def test_pointer_conflict_fails_safely_after_release_upload(monkeypatch, tmp_pat
         pointer_record = next(record for record in records if record["event"] == event)
         assert pointer_record["context"]["pointer_outcome"] == outcome
         assert pointer_record["context"]["pointer_committed"] is committed
+        assert pointer_record["context"]["product"] == "pax-vault"
     finally:
         FakePublisher.commit_error = None
+
+
+def _fail_every_dataset(monkeypatch):
+    definition = MATERIALIZATIONS[0]
+    monkeypatch.setattr(pipeline_module, "GcsPublisher", FakePublisher)
+    monkeypatch.setattr(pipeline_module, "select_materializations", lambda _names, **_kwargs: (definition,))
+    monkeypatch.setattr(pipeline_module, "attach_postgres", lambda *_args: None)
+    monkeypatch.setattr(pipeline_module, "materialize", lambda *_args: (_ for _ in ()).throw(RuntimeError("failed")))
+
+
+def _close_fails():
+    raise OSError("close failed")
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_dataset_cleanup_and_batch_error_logs_name_the_product(monkeypatch, tmp_path, product):
+    stream = io.StringIO()
+    _fail_every_dataset(monkeypatch)
+
+    with pytest.raises(BatchRunError):
+        run(
+            _settings(tmp_path),
+            object(),
+            connection_factory=lambda _settings: _Connection(_close_fails),
+            logger=JsonLogger(stream=stream),
+            run_id="product-tag",
+            product=product,
+        )
+
+    errors = {
+        record["event"]: record["context"]
+        for record in (json.loads(line) for line in stream.getvalue().splitlines())
+        if record["level"] == "ERROR"
+    }
+    assert set(errors) == {
+        "analytics.etl.dataset_failed",
+        "analytics.etl.connection_close_failed",
+        "analytics.etl.failed",
+    }
+    assert {context["product"] for context in errors.values()} == {product}
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_release_failure_log_names_the_product(monkeypatch, tmp_path, product):
+    stream = io.StringIO()
+
+    class _ReleaseUploadFails(FakePublisher):
+        def upload_release_manifest(self, run_id, manifest):
+            raise RuntimeError("upload failed")
+
+    monkeypatch.setattr(pipeline_module, "GcsPublisher", _ReleaseUploadFails)
+    monkeypatch.setattr(
+        pipeline_module,
+        "select_materializations",
+        lambda _names, **kwargs: MATERIALIZATIONS_BY_PRODUCT[kwargs["product"]],
+    )
+    monkeypatch.setattr(pipeline_module, "attach_postgres", lambda *_args: None)
+    monkeypatch.setattr(pipeline_module, "materialize", lambda *_args: MaterializationArtifacts(Path("/tmp"), (), 1))
+    monkeypatch.setattr(
+        pipeline_module,
+        "publish",
+        lambda _gcs, _run, _artifacts, _source, _published, definition, **_kw: _status(
+            definition, "release", _kw["source_order"]
+        ),
+    )
+
+    with pytest.raises(BatchRunError) as caught:
+        run(
+            _settings(tmp_path),
+            object(),
+            connection_factory=lambda _settings: _Connection(),
+            logger=JsonLogger(stream=stream),
+            run_id="release",
+            product=product,
+        )
+
+    failure = caught.value.failures.get("batch")
+    assert isinstance(failure, RuntimeError)
+    assert str(failure) == "upload failed"
+    records = [json.loads(line) for line in stream.getvalue().splitlines()]
+    failed = next(record for record in records if record["event"] == "analytics.etl.release_failed")
+    assert failed["context"]["product"] == product
+
+
+def test_batch_failures_of_both_products_report_as_separate_posthog_issues(monkeypatch, tmp_path):
+    captured: list[dict] = []
+
+    class _PosthogClient:
+        def __init__(self, *_args, **_kwargs) -> None:
+            return None
+
+        def capture(self, _event, **kwargs) -> None:
+            captured.append(kwargs["properties"])
+
+        def flush(self, **_kwargs) -> None:
+            return None
+
+    monkeypatch.setattr("analytics.error_tracking.Posthog", _PosthogClient)
+    monkeypatch.setattr("analytics.error_tracking._client", None)
+    monkeypatch.setattr("analytics.error_tracking._enabled", False)
+    monkeypatch.setattr("analytics.error_tracking.atexit.register", lambda _function: None)
+    monkeypatch.setattr("analytics.error_tracking._install_sigterm_flush", lambda: None)
+    monkeypatch.setenv("POSTHOG_KEY", "phc_test")
+    monkeypatch.setenv("ANALYTICS_ENVIRONMENT", "production")
+    assert install_error_tracking() is True
+    _fail_every_dataset(monkeypatch)
+
+    for product in PRODUCTS:
+        with pytest.raises(BatchRunError):
+            run(
+                _settings(tmp_path),
+                object(),
+                connection_factory=lambda _settings: _Connection(),
+                logger=JsonLogger(stream=io.StringIO()),
+                run_id="both-products",
+                product=product,
+            )
+
+    batch_failures = [properties for properties in captured if properties["event"] == "analytics.etl.failed"]
+    assert [properties["product"] for properties in batch_failures] == list(PRODUCTS)
+    assert [properties["$exception_fingerprint"] for properties in batch_failures] == [
+        f"analytics.etl.failed:LoggedError:logged_error:prod:{product}" for product in PRODUCTS
+    ]
 
 
 def test_dataset_manifest_publish_times_are_captured_before_release_commit(monkeypatch, tmp_path):
