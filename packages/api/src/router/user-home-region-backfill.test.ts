@@ -1,0 +1,388 @@
+/**
+ * user.backfillHomeRegions: docs/specs/home-region-backfill.md
+ *
+ * These tests require TEST_DATABASE_URL to point at the seeded test database.
+ */
+
+import { vi } from "vitest";
+
+vi.mock("@orpc/experimental-ratelimit/memory", () => ({
+  MemoryRatelimiter: vi.fn(function () {
+    return { limit: vi.fn().mockResolvedValue({ success: true }) };
+  }),
+}));
+
+import { eq, inArray, schema, sql } from "@acme/db";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  cleanup,
+  createAdminSession,
+  createEditorSession,
+  createOrgTree,
+  createTestClient,
+  db,
+  getOrCreateF3NationOrg,
+  mockAuthWithSession,
+  uniqueId,
+} from "../__tests__/test-utils";
+import type { HierarchyOrgs, OrgTree } from "../__tests__/test-utils";
+
+const MISSING_ID = 2147483647;
+
+describe("user.backfillHomeRegions", () => {
+  let tree: OrgTree;
+  let orgs: HierarchyOrgs;
+  let nationId: number;
+  const userIds: number[] = [];
+  const eventInstanceIds: number[] = [];
+
+  const createUser = async (homeRegionId: number | null = null) => {
+    const [user] = await db
+      .insert(schema.users)
+      .values({ email: `${uniqueId()}@example.com`, homeRegionId })
+      .returning({ id: schema.users.id });
+    userIds.push(user!.id);
+    return user!.id;
+  };
+
+  const attend = async (
+    userId: number,
+    orgId: number,
+    startDate: string,
+    {
+      startTime = "0530",
+      isPlanned = false,
+      isActive = true,
+    }: {
+      startTime?: string | null;
+      isPlanned?: boolean;
+      isActive?: boolean;
+    } = {},
+  ) => {
+    const [instance] = await db
+      .insert(schema.eventInstances)
+      .values({
+        name: `Backfill workout ${uniqueId()}`,
+        orgId,
+        startDate,
+        startTime,
+        isActive,
+        highlight: false,
+      })
+      .returning({ id: schema.eventInstances.id });
+    eventInstanceIds.push(instance!.id);
+    await db
+      .insert(schema.attendance)
+      .values({ userId, eventInstanceId: instance!.id, isPlanned });
+  };
+
+  const homeRegionOf = async (userId: number) => {
+    const [user] = await db
+      .select({ homeRegionId: schema.users.homeRegionId })
+      .from(schema.users)
+      .where(eq(schema.users.id, userId));
+    return user?.homeRegionId;
+  };
+
+  const backfill = (
+    users: { userId: number; fallbackRegionId?: number | null }[],
+  ) => createTestClient().user.backfillHomeRegions({ users });
+
+  beforeEach(async () => {
+    nationId = (await getOrCreateF3NationOrg()).id;
+    tree = createOrgTree();
+    orgs = await tree.hierarchy({ parentId: nationId });
+    await mockAuthWithSession(await createAdminSession());
+  });
+
+  afterEach(async () => {
+    if (eventInstanceIds.length > 0)
+      await db
+        .delete(schema.eventInstances)
+        .where(inArray(schema.eventInstances.id, eventInstanceIds.splice(0)));
+    for (const userId of userIds.splice(0)) await cleanup.user(userId);
+    await tree.cleanup();
+  });
+
+  it("stores the parent region of an AO event", async () => {
+    const userId = await createUser();
+    await attend(userId, orgs.ao.id, "2024-03-01");
+
+    const result = await backfill([{ userId }]);
+
+    expect(result).toEqual({
+      assigned: [
+        { userId, homeRegionId: orgs.region.id, source: "attendance" },
+      ],
+      ineligibleFallbackUserIds: [],
+    });
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("stores the region of an event held by the region itself", async () => {
+    const userId = await createUser();
+    await attend(userId, orgs.region.id, "2024-03-01");
+
+    await backfill([{ userId }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("climbs to the nearest region however deep the event's org is", async () => {
+    const nested = await tree.create({ orgType: "ao", parentId: orgs.ao.id });
+    const userId = await createUser();
+    await attend(userId, nested.id, "2024-03-01");
+
+    await backfill([{ userId }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("uses the earliest event by date, then start time", async () => {
+    const [laterDay, laterHour] = await Promise.all([
+      tree.create({ orgType: "region", parentId: orgs.area.id }),
+      tree.create({ orgType: "region", parentId: orgs.area.id }),
+    ]);
+    const userId = await createUser();
+    await attend(userId, laterDay.id, "2024-03-02", { startTime: "0500" });
+    await attend(userId, laterHour.id, "2024-03-01", { startTime: "1730" });
+    await attend(userId, orgs.ao.id, "2024-03-01", { startTime: "0530" });
+
+    await backfill([{ userId }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("counts a sign-up for a cancelled event", async () => {
+    const userId = await createUser();
+    await attend(userId, orgs.ao.id, "2024-03-01", {
+      isPlanned: true,
+      isActive: false,
+    });
+
+    await backfill([{ userId }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("skips an event above the region level for the next one that has a region", async () => {
+    const userId = await createUser();
+    await attend(userId, orgs.area.id, "2024-03-01");
+    await attend(userId, orgs.ao.id, "2024-03-02");
+
+    await backfill([{ userId }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("uses the fallback when every event is above the region level", async () => {
+    const userId = await createUser();
+    await attend(userId, orgs.area.id, "2024-03-01");
+
+    await backfill([{ userId, fallbackRegionId: orgs.region.id }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("stores the attendance region even when it is inactive, ahead of an active fallback", async () => {
+    const active = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    await tree.setActive(orgs.region.id, false);
+    const userId = await createUser();
+    await attend(userId, orgs.ao.id, "2024-03-01");
+
+    const result = await backfill([{ userId, fallbackRegionId: active.id }]);
+
+    expect(result.assigned).toEqual([
+      { userId, homeRegionId: orgs.region.id, source: "attendance" },
+    ]);
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("stores an eligible fallback for a user with no attendance, and nothing without one", async () => {
+    const withFallback = await createUser();
+    const without = await createUser();
+
+    const result = await backfill([
+      { userId: withFallback, fallbackRegionId: orgs.region.id },
+      { userId: without, fallbackRegionId: null },
+    ]);
+
+    expect(result).toEqual({
+      assigned: [
+        {
+          userId: withFallback,
+          homeRegionId: orgs.region.id,
+          source: "fallback",
+        },
+      ],
+      ineligibleFallbackUserIds: [],
+    });
+    expect(await homeRegionOf(withFallback)).toBe(orgs.region.id);
+    expect(await homeRegionOf(without)).toBeNull();
+  });
+
+  it("skips only the users whose fallback is not an eligible region", async () => {
+    const inactive = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+      isActive: false,
+    });
+    const closedArea = await tree.create({
+      orgType: "area",
+      parentId: orgs.sector.id,
+      isActive: false,
+    });
+    const underClosedArea = await tree.create({
+      orgType: "region",
+      parentId: closedArea.id,
+    });
+    const refused = [inactive.id, underClosedArea.id, orgs.ao.id, MISSING_ID];
+    const refusedUsers: { userId: number; fallbackRegionId: number }[] = [];
+    for (const fallbackRegionId of refused)
+      refusedUsers.push({ userId: await createUser(), fallbackRegionId });
+    const accepted = await createUser();
+
+    const result = await backfill([
+      ...refusedUsers,
+      { userId: accepted, fallbackRegionId: orgs.region.id },
+    ]);
+
+    expect(result.ineligibleFallbackUserIds).toEqual(
+      refusedUsers.map(({ userId }) => userId),
+    );
+    expect(await homeRegionOf(accepted)).toBe(orgs.region.id);
+    for (const { userId } of refusedUsers)
+      expect(await homeRegionOf(userId)).toBeNull();
+  });
+
+  it("leaves an existing home region alone and ignores unknown users", async () => {
+    const other = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    const userId = await createUser(other.id);
+    await attend(userId, orgs.ao.id, "2024-03-01");
+
+    const result = await backfill([
+      { userId, fallbackRegionId: orgs.region.id },
+      { userId: MISSING_ID, fallbackRegionId: orgs.region.id },
+    ]);
+
+    expect(result).toEqual({ assigned: [], ineligibleFallbackUserIds: [] });
+    expect(await homeRegionOf(userId)).toBe(other.id);
+  });
+
+  it("keeps a home region the member saves while the backfill is running", async () => {
+    const chosen = await tree.create({
+      orgType: "region",
+      parentId: orgs.area.id,
+    });
+    const userId = await createUser();
+    await attend(userId, orgs.ao.id, "2024-03-01");
+
+    let running: ReturnType<typeof backfill> | undefined;
+    await db.transaction(async (tx) => {
+      const [self] = await tx.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`,
+      );
+      await tx
+        .update(schema.users)
+        .set({ homeRegionId: chosen.id })
+        .where(eq(schema.users.id, userId));
+      running = backfill([{ userId }]);
+      await vi.waitFor(
+        async () => {
+          const blocked = await db.execute(
+            sql`SELECT 1 FROM pg_stat_activity WHERE ${self!.pid} = ANY(pg_blocking_pids(pid))`,
+          );
+          expect(blocked.length).toBeGreaterThan(0);
+        },
+        { timeout: 5000 },
+      );
+    });
+
+    expect((await running!).assigned).toEqual([]);
+    expect(await homeRegionOf(userId)).toBe(chosen.id);
+  });
+
+  it("accepts 500 users and rejects 501 without changing anyone", async () => {
+    const userId = await createUser();
+    const listOf = (size: number) => [
+      { userId, fallbackRegionId: orgs.region.id },
+      ...Array.from({ length: size - 1 }, (_, i) => ({
+        userId: MISSING_ID - i,
+      })),
+    ];
+
+    await expect(backfill(listOf(501))).rejects.toMatchObject({
+      code: "PAYLOAD_TOO_LARGE",
+    });
+    expect(await homeRegionOf(userId)).toBeNull();
+
+    await backfill(listOf(500));
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("rejects a user listed twice", async () => {
+    const userId = await createUser();
+
+    await expect(
+      backfill([
+        { userId, fallbackRegionId: orgs.region.id },
+        { userId, fallbackRegionId: null },
+      ]),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await homeRegionOf(userId)).toBeNull();
+  });
+
+  it("accepts an empty list", async () => {
+    expect(await backfill([])).toEqual({
+      assigned: [],
+      ineligibleFallbackUserIds: [],
+    });
+  });
+
+  it("accepts an API key that is an editor on the nation", async () => {
+    const session = createEditorSession({
+      orgId: nationId,
+      orgName: "Test Nation",
+    });
+    await mockAuthWithSession({
+      ...session,
+      id: -1,
+      apiKey: {
+        id: 1,
+        key: "test...key",
+        ownerId: 1,
+        revokedAt: null,
+        expiresAt: null,
+        orgIds: [nationId],
+      },
+    });
+    const userId = await createUser();
+
+    await backfill([{ userId, fallbackRegionId: orgs.region.id }]);
+
+    expect(await homeRegionOf(userId)).toBe(orgs.region.id);
+  });
+
+  it("refuses a region editor, even for their own region, and a signed-out caller", async () => {
+    const userId = await createUser();
+    const users = [{ userId, fallbackRegionId: orgs.region.id }];
+
+    await mockAuthWithSession(
+      createEditorSession({ orgId: orgs.region.id, orgName: "Region" }),
+    );
+    await expect(backfill(users)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await mockAuthWithSession(null);
+    await expect(backfill(users)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(await homeRegionOf(userId)).toBeNull();
+  });
+});

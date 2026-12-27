@@ -1,0 +1,139 @@
+import { and, inArray, isNull, schema, sql } from "@acme/db";
+import type { AppDb } from "@acme/db/client";
+import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
+
+import { lockEligibleHomeRegions } from "./lock-home-region";
+
+export const HOME_REGION_BACKFILL_MAX_USERS = 500;
+
+export const HOME_REGION_SOURCES = ["attendance", "fallback"] as const;
+
+interface BackfillUser {
+  userId: number;
+  fallbackRegionId?: number | null;
+}
+
+interface Assignment {
+  userId: number;
+  homeRegionId: number;
+  source: (typeof HOME_REGION_SOURCES)[number];
+}
+
+/**
+ * Each user's region from their earliest attended event: the event's own org
+ * when it is a region, else the nearest region above it. An event held above
+ * the region level names no region, so the next earliest event is used.
+ */
+const regionsFromAttendance = async (db: AppDb, userIds: number[]) => {
+  const rows = await db.execute<{ userId: number; regionId: number }>(sql`
+    WITH RECURSIVE attended AS (
+      SELECT a.user_id, e.id AS event_id, e.org_id, e.start_date, e.start_time
+      FROM ${schema.attendance} AS a
+      INNER JOIN ${schema.eventInstances} AS e ON e.id = a.event_instance_id
+      WHERE a.user_id IN ${userIds}
+    ),
+    climb(event_org_id, id, parent_id, org_type, depth, path) AS (
+      SELECT o.id, o.id, o.parent_id, o.org_type, 0, ARRAY[o.id]
+      FROM ${schema.orgs} AS o
+      WHERE o.id IN (SELECT org_id FROM attended)
+
+      UNION ALL
+
+      SELECT climb.event_org_id, parent.id, parent.parent_id, parent.org_type,
+        climb.depth + 1, climb.path || parent.id
+      FROM ${schema.orgs} AS parent
+      INNER JOIN climb ON parent.id = climb.parent_id
+      WHERE climb.org_type <> 'region'
+        AND climb.depth < ${ORG_TREE_MAX_DEPTH}
+        AND NOT parent.id = ANY(climb.path)
+    )
+    SELECT DISTINCT ON (attended.user_id)
+      attended.user_id AS "userId", climb.id AS "regionId"
+    FROM attended
+    INNER JOIN climb
+      ON climb.event_org_id = attended.org_id AND climb.org_type = 'region'
+    ORDER BY attended.user_id, attended.start_date, attended.start_time,
+      attended.event_id
+  `);
+  return new Map(rows.map((row) => [row.userId, row.regionId]));
+};
+
+/**
+ * Gives a home region to each listed user who has none: from their attendance,
+ * else the caller's fallback when it is an eligible home region. Commits all of
+ * the assignments or none.
+ */
+export const backfillHomeRegions = (db: AppDb, users: BackfillUser[]) =>
+  db.transaction(async (transaction) => {
+    const tx = transaction as unknown as AppDb;
+    if (!users.length) return { assigned: [], ineligibleFallbackUserIds: [] };
+
+    const missing = await tx
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(
+        and(
+          inArray(
+            schema.users.id,
+            users.map(({ userId }) => userId),
+          ),
+          isNull(schema.users.homeRegionId),
+        ),
+      );
+    if (!missing.length) return { assigned: [], ineligibleFallbackUserIds: [] };
+
+    const needsRegion = new Set(missing.map(({ id }) => id));
+    const attended = await regionsFromAttendance(tx, [...needsRegion]);
+
+    const fallbacks = users.flatMap(({ userId, fallbackRegionId }) =>
+      needsRegion.has(userId) &&
+      !attended.has(userId) &&
+      fallbackRegionId != null
+        ? [{ userId, homeRegionId: fallbackRegionId }]
+        : [],
+    );
+    const eligible = await lockEligibleHomeRegions(tx, [
+      ...new Set(fallbacks.map(({ homeRegionId }) => homeRegionId)),
+    ]);
+
+    const planned: Assignment[] = [
+      ...[...attended].map(([userId, homeRegionId]) => ({
+        userId,
+        homeRegionId,
+        source: "attendance" as const,
+      })),
+      ...fallbacks
+        .filter(({ homeRegionId }) => eligible.has(homeRegionId))
+        .map((fallback) => ({ ...fallback, source: "fallback" as const })),
+    ];
+
+    const usersByRegion = new Map<number, number[]>();
+    for (const { userId, homeRegionId } of planned)
+      usersByRegion.set(homeRegionId, [
+        ...(usersByRegion.get(homeRegionId) ?? []),
+        userId,
+      ]);
+
+    const updated = new Set<number>();
+    for (const [homeRegionId, userIds] of usersByRegion) {
+      const rows = await tx
+        .update(schema.users)
+        .set({ homeRegionId })
+        .where(
+          and(
+            inArray(schema.users.id, userIds),
+            // A home region saved since the read above wins.
+            isNull(schema.users.homeRegionId),
+          ),
+        )
+        .returning({ id: schema.users.id });
+      for (const { id } of rows) updated.add(id);
+    }
+
+    return {
+      assigned: planned.filter(({ userId }) => updated.has(userId)),
+      ineligibleFallbackUserIds: fallbacks
+        .filter(({ homeRegionId }) => !eligible.has(homeRegionId))
+        .map(({ userId }) => userId),
+    };
+  });
