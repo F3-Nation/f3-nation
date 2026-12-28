@@ -45,13 +45,40 @@ describe("debouncedPlacesAutocomplete", () => {
       () => Promise.resolve({ ok: false, status: 500 }),
     ],
   ])("calls back with [] when %s", async (reason, respond) => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
     vi.stubGlobal("fetch", vi.fn(respond));
     const callback = vi.fn();
 
     debouncedPlacesAutocomplete(reason, { lat: 0, lng: 0 }, 10, callback);
     await vi.advanceTimersByTimeAsync(300);
 
+    expect(callback).toHaveBeenCalledExactlyOnceWith([]);
+  });
+
+  it("gives up with [] when Google never answers", async () => {
+    // Fake timers don't drive the real AbortSignal.timeout.
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new Error("timed out")), ms);
+      return controller.signal;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(new Error("aborted")),
+            );
+          }),
+      ),
+    );
+    const callback = vi.fn();
+
+    debouncedPlacesAutocomplete("no-answer", { lat: 0, lng: 0 }, 10, callback);
+    await vi.advanceTimersByTimeAsync(300 + 9_999);
+    expect(callback).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
     expect(callback).toHaveBeenCalledExactlyOnceWith([]);
   });
 });

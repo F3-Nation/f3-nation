@@ -50,12 +50,18 @@ const STATUS_LABELS: Record<NonNullable<MapStatus>, string> = {
   "event-instance": "Special instance",
 };
 
-export function statusLabel(status: MapStatus): string {
-  return status ? STATUS_LABELS[status] : "Scheduled";
+export function statusLabel(
+  status: MapStatus,
+  cadence?: string | null,
+): string {
+  if (status === "event-instance" && cadence) return cadence;
+  const label = status ? STATUS_LABELS[status] : "Scheduled";
+  return cadence ? `${label} · ${cadence}` : label;
 }
 
 /** The instance fields the exception notice reads. */
 export interface ExceptionInstance {
+  cadence?: string | null;
   id: number;
   seriesId: number | null;
   startDate: string;
@@ -101,7 +107,6 @@ export function findNextExceptionNotice(
       status == null || instanceMapStatus(instance.seriesException) === status,
   );
 
-  // The API returns these unordered, and only the soonest is announced.
   const next = sortUpcomingInstancesByDate(matches)[0];
   if (!next) return undefined;
 
@@ -113,7 +118,7 @@ export function findNextExceptionNotice(
 
   return {
     status: nextStatus,
-    label: statusLabel(nextStatus),
+    label: statusLabel(nextStatus, next.cadence),
     startDate: next.startDate,
     overrideStartTime: hasNewTime ? next.startTime : null,
   };

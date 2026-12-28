@@ -1,9 +1,10 @@
 "use client";
 
+import {
+  MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS,
+  RERENDER_LOGS,
+} from "~/map-constants";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
-
-import { MIN_TEXT_LENGTH_FOR_SEARCH_RESULTS } from "@acme/shared/app/constants";
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 
 import { MAP_DATASET_STALE_TIME_MS } from "~/orpc/query-client";
 import { orpc, useQuery } from "~/orpc/react";

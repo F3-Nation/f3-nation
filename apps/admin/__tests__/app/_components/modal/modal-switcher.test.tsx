@@ -1,4 +1,10 @@
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ModalSwitcher } from "~/app/_components/modal/modal-switcher";
@@ -57,8 +63,18 @@ vi.mock("~/app/_components/modal/full-image-modal", () => ({
 vi.mock("~/app/_components/modal/qr-code-modal", () => ({
   QRCodeModal: () => null,
 }));
-vi.mock("~/app/_components/modal/sign-in-modal", () => ({
-  default: () => null,
+vi.mock("@acme/ui/sign-in-modal", () => ({
+  default: (props: { children: React.ReactNode; closeModal: () => void }) => (
+    <div data-testid="sign-in">
+      <button onClick={() => props.closeModal()}>Close</button>
+      {props.children}
+    </div>
+  ),
+}));
+vi.mock("~/app/auth/components/auth-components", () => ({
+  AuthContent: (props: { callbackUrl?: string }) => (
+    <p>Return to {props.callbackUrl}</p>
+  ),
 }));
 
 const runtimeConfig = { googleApiKey: "synthetic-test-key", isProd: true };
@@ -131,5 +147,15 @@ describe("organization and OAuth modal integration", () => {
       isProd: true,
     });
     expect(screen.queryByTestId("oauth-editor")).toBeNull();
+  });
+
+  it("dispatches sign-in with its return address and closes it", () => {
+    openModal(ModalType.SIGN_IN, { callbackUrl: "/after" });
+    render(<ModalSwitcher runtimeConfig={runtimeConfig} />);
+    expect(screen.getByTestId("sign-in").textContent).toContain(
+      "Return to /after",
+    );
+    fireEvent.click(screen.getByText("Close"));
+    expect(screen.queryByTestId("sign-in")).toBeNull();
   });
 });

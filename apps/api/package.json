@@ -38,7 +38,7 @@
     "@acme/prettier-config": "workspace:*",
     "@acme/tsconfig": "workspace:*",
     "@acme/vitest-config": "workspace:*",
-    "@f3nation/sso": "workspace:*",
+    "@f3nation/sso-old": "workspace:*",
     "@orpc/client": "catalog:",
     "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",

@@ -383,3 +383,32 @@ describe("openRequestModal – review request meta override contract", () => {
     );
   });
 });
+
+it("pre-fills the edit form from the local dated series rather than the instance", async () => {
+  h.getQueryData.mockReturnValue({
+    location: { ...LOCATION, events: [], datedSeries: LOCATION.events },
+  });
+  await run("edit_event");
+  expect(h.openModal).toHaveBeenCalledWith(
+    ModalType.EDIT_EVENT,
+    expect.objectContaining({
+      eventName: "Event",
+      eventDescription: "desc",
+      eventTypeIds: [1],
+      eventDayOfWeek: "monday",
+      eventStartTime: "0600",
+      eventEndTime: "0645",
+    }),
+  );
+});
+
+it("does not offer default values for a missing edit target", async () => {
+  h.openModal.mockClear();
+  h.getQueryData.mockReturnValue({ location: { ...LOCATION, events: [] } });
+  await run("edit_event");
+  expect(h.openModal).not.toHaveBeenCalledWith(
+    ModalType.EDIT_EVENT,
+    expect.anything(),
+  );
+  expect(h.toastError).toHaveBeenCalled();
+});

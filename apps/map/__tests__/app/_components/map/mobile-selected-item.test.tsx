@@ -7,6 +7,9 @@ const h = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("~/utils/hooks/use-upcoming-instances", () => ({
+  useUpcomingInstances: () => ({ isUnavailable: true }),
+}));
 vi.mock("~/app/_components/map/use-selected-item", () => ({
   useSelectedItem: () => h.state.current,
 }));
@@ -33,6 +36,14 @@ describe("MobileSelectedItem", () => {
     };
   });
 
+  it("warns about the failed schedule instead of a missing location", () => {
+    h.state.current = { ...h.state.current, scheduleFailed: true };
+    render(<MobileSelectedItem />);
+    expect(
+      screen.getByText("Some workouts and schedule changes may be missing"),
+    ).toBeTruthy();
+    expect(screen.queryByText(warningText)).toBeNull();
+  });
   it("says the location is unavailable instead of loading forever", () => {
     h.state.current = { ...h.state.current, isUnavailable: true };
 

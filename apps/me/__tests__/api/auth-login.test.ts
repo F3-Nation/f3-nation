@@ -6,7 +6,7 @@ const ssoMock = vi.hoisted(() => ({
 }));
 const createOAuthLoginFlowArtifacts = vi.hoisted(() => vi.fn());
 
-vi.mock("@f3nation/sso", async (importOriginal) => ({
+vi.mock("@f3nation/sso-old", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   createOAuthLoginFlowArtifacts,
 }));

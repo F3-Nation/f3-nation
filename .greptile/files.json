@@ -85,6 +85,8 @@
         "packages/auth/**",
         "packages/sso/**",
         "packages/sso-next/**",
+        "packages/sso-old/**",
+        "packages/sso-next-old/**",
         "apps/*/src/proxy.ts",
         "packages/api/src/shared.ts"
       ]
@@ -130,14 +132,14 @@
       "scope": ["packages/db/**"]
     },
     {
-      "path": "packages/sso-next/AGENTS.md",
-      "description": "Conventions for packages/sso-next/.",
-      "scope": ["packages/sso-next/**"]
+      "path": "packages/sso-next-old/AGENTS.md",
+      "description": "Conventions for packages/sso-next-old/.",
+      "scope": ["packages/sso-next-old/**"]
     },
     {
-      "path": "packages/sso/AGENTS.md",
-      "description": "Conventions for packages/sso/.",
-      "scope": ["packages/sso/**"]
+      "path": "packages/sso-old/AGENTS.md",
+      "description": "Conventions for packages/sso-old/.",
+      "scope": ["packages/sso-old/**"]
     },
     {
       "path": "packages/ui/AGENTS.md",
@@ -320,6 +322,11 @@
       "scope": ["apps/slackbot/**", "packages/api/src/router/attendance*"]
     },
     {
+      "path": "docs/specs/slack-preblast-reminders.md",
+      "description": "Feature spec: workspace opt-out and delivery of preblast reminder DMs to Qs.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-post-special-events.md",
       "description": "Feature spec: Slack calendar post special events. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
@@ -327,6 +334,11 @@
     {
       "path": "docs/specs/slack-f3versary-announcements.md",
       "description": "Feature spec: F3versary Announcements. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-manual-achievement-access.md",
+      "description": "Feature spec: manual achievement access in Slack. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
     },
     {

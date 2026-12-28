@@ -10,6 +10,7 @@ import { toast } from "@acme/ui/toast";
 import type { UpdateRequestById } from "./types";
 import { client } from "~/orpc/client";
 import { getQueryData, orpc } from "~/orpc/react";
+import { editableSeries } from "./hooks/use-location-workout";
 import { mapStore } from "./store/map";
 import { closeModal, ModalType, openModal } from "./store/modal";
 
@@ -38,7 +39,7 @@ export const openRequestModal = async (params: {
       }
     : null;
 
-  const { currentValues, formValues } = await getFormValues(params);
+  const { currentValues, formValues, eventFound } = await getFormValues(params);
 
   // requestTypeToTitle
   switch (requestType) {
@@ -103,6 +104,10 @@ export const openRequestModal = async (params: {
       }
       if (!formValues.originalEventId) {
         toastError(requestType, "Event id not found");
+        return;
+      }
+      if (!eventFound) {
+        toastError(requestType, "Workout details not found at this location");
         return;
       }
       openModal(ModalType.EDIT_EVENT, {
@@ -426,11 +431,11 @@ const getFormValues = async (params: {
 
   let ev = null;
   if (loc && params.eventId) {
-    ev = loc.events.find((e) => e.id === params.eventId);
+    ev = editableSeries(loc)?.find((e) => e.id === params.eventId);
   }
 
   if (!ev && loc && req?.originalEventId) {
-    ev = loc.events.find((e) => e.id === req.originalEventId);
+    ev = editableSeries(loc)?.find((e) => e.id === req.originalEventId);
   }
 
   const de = await openRequestModalDefaults();
@@ -501,6 +506,7 @@ const getFormValues = async (params: {
   };
 
   return {
+    eventFound: !!ev,
     defaults: de,
     currentValues: cur,
     formValues: frm,

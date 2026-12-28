@@ -7,12 +7,14 @@ import { AttendanceType } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 
 import {
+  assertCanAssignCoQ,
   assertEditorOnEventOrg,
   assertSelfOrEditorOnEventOrg,
 } from "../lib/attendance-auth";
 import { getPgError, isForeignKeyViolationError } from "../lib/user";
 import { logError, logWarn } from "../logger";
 import { protectedProcedure } from "../shared";
+import type { Context } from "../shared";
 
 /** What each attendance type means, for the API docs. */
 const ATTENDANCE_TYPE_MEANINGS = {
@@ -68,18 +70,35 @@ type AttendanceWriter = Pick<AppDb, "select" | "insert" | "update" | "delete">;
  * Call it inside a transaction. It locks the attendance row FOR UPDATE, so
  * the record can't be deleted before the transaction ends. Returns false,
  * writing nothing, when the record no longer exists.
+ *
+ * Pass `leaderAttendanceId`, the caller's own Q or Co-Q record, when that
+ * record is their only authority for the write: replacing someone else's Q
+ * then throws UNAUTHORIZED. Omitting it skips that check.
  */
 async function writeAttendanceType(
   db: AttendanceWriter,
   attendanceId: number,
   attendanceType: AttendanceType,
+  leaderAttendanceId?: number,
 ): Promise<boolean> {
   const [locked] = await db
-    .select({ id: schema.attendance.id })
+    .select({
+      id: schema.attendance.id,
+      attendanceType: schema.attendance.attendanceType,
+    })
     .from(schema.attendance)
     .where(eq(schema.attendance.id, attendanceId))
     .for("update");
   if (!locked) return false;
+  if (
+    leaderAttendanceId !== undefined &&
+    locked.id !== leaderAttendanceId &&
+    locked.attendanceType === "q"
+  ) {
+    throw new ORPCError("UNAUTHORIZED", {
+      message: "You are not authorized to replace another Q",
+    });
+  }
 
   await db
     .update(schema.attendance)
@@ -209,6 +228,8 @@ const PLANNED_ATTENDANCE_ATTEMPTS = 2;
 
 /**
  * Creates or updates a user's planned attendance and sets `attendance_type`.
+ * Returns the record's id and stored type. With `keepExisting`, a record that
+ * already exists keeps its type.
  *
  * A double tap can send the same sign-up twice at once. The insert tolerates
  * a row another request has just written, then this transaction locks that
@@ -219,23 +240,32 @@ const PLANNED_ATTENDANCE_ATTEMPTS = 2;
  * too.
  */
 async function upsertPlannedAttendance(
-  db: AppDb,
+  { db, session }: Context,
   input: {
     eventInstanceId: number;
     userId: number;
     attendanceType: AttendanceType;
+    keepExisting?: boolean;
   },
-): Promise<number> {
+): Promise<{ id: number; attendanceType: AttendanceType }> {
   for (let attempt = 1; ; attempt++) {
     const isLastAttempt = attempt >= PLANNED_ATTENDANCE_ATTEMPTS;
-    let attendanceId: number | null;
+    let saved: { id: number; attendanceType: AttendanceType } | null;
     try {
-      attendanceId = await db.transaction(async (tx) => {
+      saved = await db.transaction(async (tx) => {
         await tx.execute(
           sql.raw(
             `SET LOCAL lock_timeout = '${PLANNED_ATTENDANCE_LOCK_TIMEOUT}'`,
           ),
         );
+
+        const leaderAttendanceId =
+          input.attendanceType === "co_q"
+            ? await assertCanAssignCoQ(tx, session, {
+                ...input,
+                isPlanned: true,
+              })
+            : undefined;
 
         // No conflict target: both the per-user key and the one-planned-Q
         // index skip the insert. A target on only the per-user key lets a
@@ -252,7 +282,10 @@ async function upsertPlannedAttendance(
           .onConflictDoNothing();
 
         const [attendance] = await tx
-          .select({ id: schema.attendance.id })
+          .select({
+            id: schema.attendance.id,
+            attendanceType: schema.attendance.attendanceType,
+          })
           .from(schema.attendance)
           .where(
             and(
@@ -282,13 +315,16 @@ async function upsertPlannedAttendance(
           return null;
         }
 
+        if (input.keepExisting) return attendance;
+
         const wrote = await writeAttendanceType(
           tx,
           attendance.id,
           input.attendanceType,
+          leaderAttendanceId,
         );
         if (!wrote) return null;
-        return attendance.id;
+        return { id: attendance.id, attendanceType: input.attendanceType };
       });
     } catch (error) {
       if (
@@ -334,7 +370,7 @@ async function upsertPlannedAttendance(
       });
     }
 
-    if (attendanceId !== null) return attendanceId;
+    if (saved !== null) return saved;
     if (isLastAttempt) {
       logError("api.attendance.create_planned_record_vanished", {
         eventInstanceId: input.eventInstanceId,
@@ -509,6 +545,12 @@ export const attendanceRouter = {
           eventInstanceId: z.coerce.number(),
           userId: z.coerce.number(),
           attendanceType: attendanceTypeSchema.optional(),
+          keepExisting: z
+            .boolean()
+            .optional()
+            .describe(
+              "True keeps the type of a planned record the user already has",
+            ),
         }),
       ),
     )
@@ -518,7 +560,7 @@ export const attendanceRouter = {
       tags: ["attendance"],
       summary: "Create planned attendance",
       description:
-        "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`.",
+        "Create a planned attendance record of the given type, or change the type of the user's existing one unless `keepExisting` is true, which leaves that record's type unchanged. An omitted type defaults to `pax`, so omitting it without `keepExisting` changes an existing Q or Co-Q to `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
     })
     .output(
       z.object({
@@ -526,15 +568,18 @@ export const attendanceRouter = {
         attendanceId: z
           .number()
           .describe("ID of the created or updated planned attendance record"),
+        attendanceType: attendanceTypeSchema,
       }),
     )
     .handler(async ({ context: ctx, input }) => {
-      await assertSelfOrEditorOnEventOrg({
-        ctx,
-        eventInstanceId: input.eventInstanceId,
-        targetUserId: input.userId,
-        message: "You are not authorized to create planned attendance",
-      });
+      if (input.attendanceType !== "co_q") {
+        await assertSelfOrEditorOnEventOrg({
+          ctx,
+          eventInstanceId: input.eventInstanceId,
+          targetUserId: input.userId,
+          message: "You are not authorized to create planned attendance",
+        });
+      }
 
       const attendanceType = input.attendanceType ?? "pax";
 
@@ -546,13 +591,18 @@ export const attendanceRouter = {
         });
       }
 
-      const attendanceId = await upsertPlannedAttendance(ctx.db, {
+      const saved = await upsertPlannedAttendance(ctx, {
         eventInstanceId: input.eventInstanceId,
         userId: input.userId,
         attendanceType,
+        keepExisting: input.keepExisting,
       });
 
-      return { success: true, attendanceId };
+      return {
+        success: true,
+        attendanceId: saved.id,
+        attendanceType: saved.attendanceType,
+      };
     }),
 
   /**
@@ -744,7 +794,8 @@ export const attendanceRouter = {
       path: "/{attendanceId}/types",
       tags: ["attendance"],
       summary: "Update attendance type",
-      description: "Set the type of an existing attendance record.",
+      description:
+        "Set the type of an existing attendance record. Assigning `co_q` requires a Q or Co-Q on the event's same planned or actual roster or an editor of the event's org. Only editors can replace another Q.",
     })
     .output(
       z.object({
@@ -768,14 +819,15 @@ export const attendanceRouter = {
         });
       }
 
-      await assertSelfOrEditorOnEventOrg({
-        ctx,
-        eventInstanceId: attendance.eventInstanceId,
-        targetUserId: attendance.userId,
-        message: "You are not authorized to update attendance types",
-      });
-
       const { attendanceType } = input;
+      if (attendanceType !== "co_q") {
+        await assertSelfOrEditorOnEventOrg({
+          ctx,
+          eventInstanceId: attendance.eventInstanceId,
+          targetUserId: attendance.userId,
+          message: "You are not authorized to update attendance types",
+        });
+      }
 
       if (attendanceType === "q") {
         await assertNoOtherQ(ctx.db, {
@@ -786,9 +838,18 @@ export const attendanceRouter = {
       }
 
       const written = await ctx.db
-        .transaction((tx) =>
-          writeAttendanceType(tx, attendance.id, attendanceType),
-        )
+        .transaction(async (tx) => {
+          const leaderAttendanceId =
+            attendanceType === "co_q"
+              ? await assertCanAssignCoQ(tx, ctx.session, attendance)
+              : undefined;
+          return writeAttendanceType(
+            tx,
+            attendance.id,
+            attendanceType,
+            leaderAttendanceId,
+          );
+        })
         .catch(refuseSecondPlannedQ(attendance.eventInstanceId));
       if (!written) {
         throw new ORPCError("NOT_FOUND", {

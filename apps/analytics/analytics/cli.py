@@ -11,6 +11,7 @@ from google.cloud import storage  # type: ignore[import-untyped]
 from google.cloud.storage import Client as StorageClient  # type: ignore[import-untyped]
 
 from .duckdb import connect
+from .error_tracking import install_error_tracking
 from .logging import JsonLogger
 from .materializations import PRODUCTS, select_materializations
 from .publication import GcsPublisher
@@ -130,6 +131,7 @@ def main() -> int:
         )
     export_parser.add_argument("--output-dir", dest="command_output_dir", metavar="DIR")
     args = parser.parse_args()
+    install_error_tracking()
     materialization_names = (args.global_materializations or []) + (getattr(args, "command_materializations", []) or [])
     if args.command == "export-local" and not args.command_output_dir:
         parser.error("export-local requires --output-dir")

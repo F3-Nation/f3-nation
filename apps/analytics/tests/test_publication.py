@@ -14,6 +14,7 @@ import pytest
 from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from analytics.materializations import (
+    LEGACY_SCHEMA_VERSIONS_BY_PRODUCT,
     MATERIALIZATIONS_BY_PRODUCT,
     PAX_VAULT_LEGACY_NAMES,
     PAX_VAULT_LEGACY_SCHEMA_VERSIONS,
@@ -405,12 +406,13 @@ def test_release_manifest_exact_product_datasets(tmp_path):
 def _release(publisher, run_id, *, legacy=False):
     datasets = {}
     items = MATERIALIZATIONS_BY_PRODUCT[publisher.product]
+    legacy_versions = LEGACY_SCHEMA_VERSIONS_BY_PRODUCT[publisher.product]
     if legacy:
-        items = tuple(item for item in items if item.name in PAX_VAULT_LEGACY_NAMES)
+        items = tuple(item for item in items if item.name in legacy_versions)
     for item in items:
         prefix = f"{publisher.prefix}/releases/{run_id}/{item.name}"
         data_blob = publisher.bucket.blob(f"{prefix}/partitions/{item.name}-0.parquet")
-        schema_version = PAX_VAULT_LEGACY_SCHEMA_VERSIONS[item.name] if legacy else item.schema_version
+        schema_version = legacy_versions[item.name] if legacy else item.schema_version
         parquet_content = parquet_bytes(item.name, schema_version)
         data_blob.upload_from_string(parquet_content, if_generation_match=0, checksum="crc32c")
         data_meta = ObjectMetadata(
@@ -775,15 +777,16 @@ def test_rollback_requires_retained_release_and_preserves_high_water(tmp_path):
 
 def seed_legacy_pointer(publisher, release):
     release_id = release.uri.split("/")[-2]
-    release_bytes = Blob.objects[f"pax-vault/releases/{release_id}/release.json"].content
+    contract = "pv-release.v2" if publisher.product == "pax-vault" else "analytics-release.v1"
+    release_bytes = Blob.objects[f"{publisher.prefix}/releases/{release_id}/release.json"].content
     old_pointer = {
-        "contractVersion": "pv-release.v2",
+        "contractVersion": contract,
         "releaseId": release_id,
-        "prefix": f"gs://{publisher.bucket_name}/pax-vault/releases/{release_id}/",
+        "prefix": f"gs://{publisher.bucket_name}/{publisher.prefix}/releases/{release_id}/",
         "manifestUri": release.uri,
         "manifestGeneration": release.generation,
         "manifestSha256": hashlib.sha256(release_bytes).hexdigest(),
-        "schemaVersion": "pv-release.v2",
+        "schemaVersion": contract,
         "createdAtUtc": "2026-09-01T00:02:00Z",
         "producerRevision": "pipeline-abc",
         "releaseSequence": 1,
@@ -912,6 +915,82 @@ def test_retained_legacy_nine_dataset_release_can_be_rolled_back(tmp_path):
         for key, value in Blob.objects.items()
         if key.startswith("pax-vault/releases/run-1/")
     } == old_contents
+
+
+def test_analytics_release_commits_over_event_info_v1_and_rolls_back_to_it(tmp_path):
+    reset()
+    publisher = GcsPublisher(Storage(), settings(tmp_path), product="analytics")
+    v1_release, _ = _release(publisher, "run-1", legacy=True)
+    v1_manifest = json.loads(Blob.objects["analytics/releases/run-1/release.json"].content)
+    assert {name: entry["schemaVersion"] for name, entry in v1_manifest["datasets"].items()} == {
+        "event_info": "event_info.v1",
+        "future_event_info": "future_event_info.v1",
+        "attendance_info": "attendance_info.v1",
+        "missing_backblasts": "missing_backblasts.v1",
+    }
+    seed_legacy_pointer(publisher, v1_release)
+
+    v2_release, v2_digest = _release(publisher, "run-2")
+    current = publisher.commit_pointer("run-2", v2_release, v2_digest, "run-2", "pipeline-abc", "2026-09-01T00:03:00Z")
+    assert current["releaseId"] == "run-2"
+    assert current["releaseSequence"] == 2
+    assert current["retainedPrevious"]["releaseId"] == "run-1"
+
+    rolled = publisher.rollback_pointer("run-1", expected_generation=current["pointerGeneration"])
+    assert rolled["releaseId"] == "run-1"
+    assert rolled["releaseSequence"] == 3
+    assert rolled["retainedPrevious"]["releaseId"] == "run-2"
+    selected, generation = publisher.read_current_pointer()
+    assert selected["releaseId"] == "run-1"
+
+    forward = publisher.rollback_pointer("run-2", expected_generation=generation)
+    assert forward["releaseId"] == "run-2"
+    assert forward["releaseSequence"] == 4
+
+
+def test_forward_analytics_publication_rejects_event_info_v1(tmp_path):
+    reset()
+    publisher = GcsPublisher(Storage(), settings(tmp_path), product="analytics")
+    release, digest = _release(publisher, "run-1", legacy=True)
+    with pytest.raises(ValueError, match="product validation"):
+        publisher.commit_pointer("run-1", release, digest, "run-1", "revision", "2026-09-01T00:02:00Z")
+    assert "analytics/current.json" not in Blob.objects
+
+
+@pytest.mark.parametrize(
+    "versions",
+    (
+        {"event_info": "event_info.v3"},
+        {"event_info": "event_info.v1", "attendance_info": "attendance_info.v2"},
+        {"event_info": "event_info.v1", "missing_backblasts": None},
+        {"missing_backblasts": None},
+    ),
+    ids=("unregistered-event-info", "v1-with-unregistered-attendance", "v1-missing-dataset", "v2-missing-dataset"),
+)
+def test_analytics_rollback_rejects_unknown_version_mix_without_pointer_change(tmp_path, versions):
+    reset()
+    publisher = GcsPublisher(Storage(), settings(tmp_path), product="analytics")
+    old_release, _ = _release(publisher, "run-1")
+    release_key = "analytics/releases/run-1/release.json"
+    stored = Blob.objects[release_key]
+    value = json.loads(stored.content)
+    for dataset, version in versions.items():
+        if version is None:
+            del value["datasets"][dataset]
+        else:
+            value["datasets"][dataset]["schemaVersion"] = version
+    Blob.objects[release_key] = Stored(canonical_json_bytes(value), stored.generation)
+    seed_legacy_pointer(publisher, old_release)
+    current_release, current_digest = _release(publisher, "run-2")
+    current = publisher.commit_pointer(
+        "run-2", current_release, current_digest, "run-2", "revision", "2026-09-01T00:03:00Z"
+    )
+    pointer_before = Blob.objects["analytics/current.json"].content
+
+    with pytest.raises(ValueError, match="product validation"):
+        publisher.rollback_pointer("run-1", expected_generation=current["pointerGeneration"])
+
+    assert Blob.objects["analytics/current.json"].content == pointer_before
 
 
 def test_legacy_validation_rejects_hybrid_version_vector(tmp_path):

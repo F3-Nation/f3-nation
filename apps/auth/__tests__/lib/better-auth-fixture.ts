@@ -115,7 +115,7 @@ export async function createMigratedClient(
   return { clientId: client.client_id, clientSecret: client.client_secret! };
 }
 
-/** An authorize URL shaped like packages/sso's: no resource, no nonce. */
+/** An authorize URL shaped like packages/sso-old's: no resource, no nonce. */
 export function authorizeParams(
   clientId: string,
   challenge: string,

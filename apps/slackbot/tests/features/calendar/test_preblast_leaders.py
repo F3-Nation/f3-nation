@@ -208,20 +208,42 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
     assert [block["action_id"] for block in info.action_blocks] == expected_actions
 
 
-def test_reposts_replace_only_the_previous_message_and_keep_the_roster():
+@pytest.mark.parametrize("member", [True, False])
+def test_reposts_replace_only_the_previous_message_and_keep_the_roster(member):
     info = _info(WITH_LEADERS, 1761800000.0001)
     info.event_record.meta = {"preblast_post_channel_id": "C_FIRST"}
+    info.event_record.org_meta = {"slack_channel_id": "C_FIRST"}
     client = MagicMock()
-    client.conversations_history.side_effect = lambda **kwargs: {
-        "messages": [
-            {
-                "ts": kwargs["latest"],
-                "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
-            }
-        ]
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": "C_FIRST",
+            "is_channel": True,
+            "is_archived": False,
+            "is_private": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
     }
-    client.chat_postMessage.side_effect = [{"ts": "1761800001.000200"}, {"ts": "1761800002.000300"}]
+
+    def history(**kwargs):
+        if not member and not client.conversations_join.called:
+            raise event_preblast.SlackApiError("Not a member", {"error": "not_in_channel"})
+        return {
+            "messages": [
+                {
+                    "ts": kwargs["latest"],
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+                }
+            ]
+        }
+
+    client.conversations_history.side_effect = history
+    client.chat_postMessage.side_effect = [
+        {"channel": "C_FIRST", "ts": "1761800001.000200"},
+        {"channel": "C_FIRST", "ts": "1761800002.000300"},
+    ]
     events = MagicMock()
+    events.get_by_id.return_value = info.event_record
     events.persist_posted_preblast.side_effect = [
         SimpleNamespace(id=EVENT_ID, previous_preblast_ts=ts, previous_preblast_channel="C_FIRST")
         for ts in (1761800000.0001, 1761800001.0002)
@@ -230,13 +252,25 @@ def test_reposts_replace_only_the_previous_message_and_keep_the_roster():
     with (
         patch.object(event_preblast, "build_preblast_info", return_value=info),
         patch.object(event_preblast, "_build_preblast_service", return_value=service),
+        patch.object(event_preblast, "_build_event_instance_service", return_value=events),
+        patch(
+            "utilities.helper_functions.DbManager.find_first_record",
+            return_value=SimpleNamespace(settings={"team_id": "T1"}),
+        ),
         patch.object(event_preblast, "get_preblast_channel", return_value="C_FIRST"),
         patch.object(event_preblast, "post_bot_log") as bot_log,
     ):
         for _ in range(2):
             event_preblast.send_preblast(
-                client=client, region_record=MagicMock(team_id="T1"), event_instance_id=EVENT_ID, repost=True
+                client=client,
+                region_record=MagicMock(team_id="T1", default_preblast_destination="ao_channel"),
+                event_instance_id=EVENT_ID,
+                repost=True,
             )
+    if member:
+        client.conversations_join.assert_not_called()
+    else:
+        client.conversations_join.assert_called_once_with(channel="C_FIRST")
     assert "ts=1761800001.000200" in bot_log.call_args_list[0].kwargs["text"]
     assert len(client.chat_update.call_args_list) == 2
     for call, old, new in zip(
@@ -335,43 +369,142 @@ def test_empty_exact_history_requires_a_known_channel(known):
     client.chat_update.assert_not_called()
 
 
-@pytest.mark.parametrize("case", ["private", "shared", "unknown", "untrusted", "public"])
-def test_nonmember_joins_only_a_configured_local_public_channel(case):
+@pytest.mark.parametrize(
+    "case",
+    [
+        "private",
+        "shared",
+        "unknown",
+        "untrusted",
+        "public",
+        "archived",
+        "implicit",
+        "mode_changed",
+        "invalid_settings",
+        "no_settings",
+        "regional_changed",
+        "unset_with_region",
+        "remapped",
+        "wrong_id",
+        "missing_event",
+        "lookup_failed",
+        "nonboolean_channel",
+        "pending",
+        "external",
+        "other_ao",
+        "regional_mode",
+        "missing_previous",
+        "wrong_response",
+        "different_channel",
+        "wrong_event",
+        "denied",
+    ],
+)
+def test_nonmember_joins_only_a_configured_local_public_channel(case, monkeypatch):
     client, logger = MagicMock(), MagicMock()
     info = {
         "id": "COLD",
-        "is_channel": True,
+        "is_channel": "false" if case == "nonboolean_channel" else True,
         "is_private": case == "private",
         "is_shared": case == "shared",
-        "is_ext_shared": False,
+        "is_ext_shared": case == "external",
+        "is_archived": case == "archived",
+        "is_pending_ext_shared": case == "pending",
     }
     client.conversations_info.return_value = {"channel": {} if case == "unknown" else info}
     client.conversations_history.side_effect = [
-        event_preblast.SlackApiError("private detail", {"error": "not_in_channel"}),
+        event_preblast.SlackApiError(
+            "private detail", {"error": "missing_scope" if case == "denied" else "not_in_channel"}
+        ),
         {
             "messages": [
                 {
                     "ts": "1.000100",
-                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+                    "metadata": {
+                        "event_type": "preblast",
+                        "event_payload": {"event_instance_id": EVENT_ID + 1 if case == "wrong_event" else EVENT_ID},
+                    },
                 }
             ]
         },
     ]
     client.chat_update.side_effect = [TimeoutError(), {}]
-    settings = SimpleNamespace(team_id="T", preblast_destination_channel="COTHER" if case == "untrusted" else "COLD")
+    settings = SimpleNamespace(
+        team_id="T",
+        preblast_destination_channel="COLD" if case in ("public", "regional_changed") else "COTHER",
+        default_preblast_destination="specified_channel" if case in ("regional_mode", "public") else "ao_channel",
+    )
+    if case in ("implicit", "unset_with_region"):
+        settings.default_preblast_destination = None
+        if case == "implicit":
+            settings.preblast_destination_channel = None
+    events = MagicMock()
+    monkeypatch.setattr(event_preblast, "_build_event_instance_service", lambda: events)
+    events.get_by_id.return_value = SimpleNamespace(
+        id=EVENT_ID + 1 if case == "wrong_id" else EVENT_ID,
+        org_meta={"slack_channel_id": "COTHER" if case == "remapped" else "COLD"},
+    )
+    if case == "missing_event":
+        events.get_by_id.return_value = None
+    if case == "lookup_failed":
+        events.get_by_id.side_effect = TimeoutError()
+    stored = vars(settings).copy()
+    if case in ("mode_changed", "regional_changed"):
+        stored.update(default_preblast_destination="specified_channel", preblast_destination_channel="COTHER")
+    if case == "no_settings":
+        stored = None
+    if case == "invalid_settings":
+        stored["team_id"] = "T_OTHER"
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings=stored)),
+    )
+    destination = "CNEW" if case in ("public", "different_channel") else "COLD"
     saved = SimpleNamespace(
         id=EVENT_ID,
         previous_preblast_ts=1.0001,
-        previous_preblast_channel="COLD",
+        previous_preblast_channel=None if case == "missing_previous" else "COLD",
         meta={"preblast_channel_id": "COLD"},
-        org_meta={"slack_channel_id": "COLD"},
+        org_meta={"slack_channel_id": "COTHER" if case == "other_ao" else "COLD"},
     )
-    assert event_preblast.retire_previous_post(client, logger, settings, saved, "COLD", "CNEW", "2.000200") is (
-        case == "public"
-    )
-    if case == "public":
+    assert event_preblast.retire_previous_post(
+        client,
+        logger,
+        settings,
+        saved,
+        "COLD",
+        destination,
+        "2.000200",
+        event=None if case == "untrusted" else saved,
+        post_response={"channel": "COTHER" if case == "wrong_response" else destination},
+    ) is (case in ("public", "implicit"))
+    if case in (
+        "implicit",
+        "mode_changed",
+        "invalid_settings",
+        "no_settings",
+        "remapped",
+        "wrong_id",
+        "missing_event",
+        "lookup_failed",
+        "wrong_event",
+    ):
+        events.get_by_id.assert_called_once_with(EVENT_ID)
+    else:
+        events.get_by_id.assert_not_called()
+    if case in ("private", "archived", "remapped", "missing_event"):
+        logger.warning.assert_called_once_with(
+            "slack.preblast.join_refused event_instance_id=%s channel=%s", EVENT_ID, "COLD"
+        )
+    if case in ("public", "implicit"):
         client.conversations_join.assert_called_once_with(channel="COLD")
         assert client.chat_update.call_count == 2
+    elif case == "wrong_event":
+        logger.warning.assert_called_once_with(
+            "slack.preblast.retirement_unverified event_instance_id=%s channel=%s", EVENT_ID, "COLD"
+        )
+        client.conversations_join.assert_called_once_with(channel="COLD")
+        client.chat_update.assert_not_called()
     else:
         client.conversations_join.assert_not_called()
         client.chat_update.assert_not_called()
@@ -390,3 +523,84 @@ def test_channel_backfill_does_not_retire_the_live_message():
     )
     client.conversations_history.assert_not_called()
     client.chat_update.assert_not_called()
+
+
+@pytest.mark.parametrize("flow", ["editor", "attendance", "home"])
+@pytest.mark.parametrize("case", ["confirmed", "no_record", "missing_channel", "wrong_ts", "wrong_channel", "failed"])
+def test_late_edit_requires_slack_and_recorded_ao_evidence(flow, case, monkeypatch):
+    from features.calendar import home
+
+    old, winner = _info(PAX_ONLY, 1761800000.0001), _info(PAX_ONLY, 1761800001.0002)
+    for info in (old, winner):
+        info.event_record.org_meta = {"slack_channel_id": "CAO"}
+        info.event_record.meta = {"preblast_post_channel_id": "CAO"}
+    if case == "no_record":
+        old.event_record.meta = {}
+    settings = event_preblast.SlackSettings(team_id="T1", default_preblast_destination="ao_channel")
+    client, events, logger = MagicMock(), MagicMock(), MagicMock()
+    events.get_by_id.return_value = winner.event_record
+    if flow == "attendance":
+        events.get_by_id.return_value = old.event_record
+
+    def update(**kwargs):
+        events.get_by_id.return_value = winner.event_record
+        if case == "failed" and client.chat_update.call_count == 1:
+            raise TimeoutError()
+        return {
+            "channel": {"wrong_channel": "COTHER", "missing_channel": None}.get(case, "CAO"),
+            "ts": "1.000000" if case == "wrong_ts" else kwargs["ts"],
+        }
+
+    client.chat_update.side_effect = update
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": "CAO",
+            "is_channel": True,
+            "is_archived": False,
+            "is_private": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
+    }
+    client.conversations_history.side_effect = [
+        event_preblast.SlackApiError("Not a member", {"error": "not_in_channel"}),
+        {
+            "messages": [
+                {
+                    "ts": "1761800000.000100",
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": EVENT_ID}},
+                }
+            ]
+        },
+    ]
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings=vars(settings))),
+    )
+    for module in (home, event_preblast):
+        monkeypatch.setattr(module, "_build_event_instance_service", lambda: events)
+        monkeypatch.setattr(
+            module, "build_preblast_info", MagicMock(side_effect=[winner] if module is home else [old, winner])
+        )
+        monkeypatch.setattr(module, "post_hc_thread_reply", MagicMock())
+    monkeypatch.setattr(event_preblast, "_build_preblast_service", lambda: PreblastService(events))
+    monkeypatch.setattr(event_preblast, "post_bot_log", MagicMock())
+    monkeypatch.setattr(event_preblast, "get_user_names", MagicMock(return_value=(["Q"], [None])))
+    if flow == "editor":
+        event_preblast.send_preblast(client=client, logger=logger, region_record=settings, event_instance_id=EVENT_ID)
+    elif flow == "attendance":
+        event_preblast._refresh_posted_preblast({}, client, logger, {}, settings, EVENT_ID, "U1", True)
+    else:
+        home._update_preblast_post(client, logger, settings, old, EVENT_ID, "U1", True, repost=False)
+    if case == "confirmed":
+        client.conversations_join.assert_called_once_with(channel="CAO")
+        retired = client.chat_update.call_args_list[1].kwargs
+        assert retired["ts"] == "1761800000.000100" and retired["blocks"] == []
+        assert "CAO&ts=1761800001.000200" in retired["text"]
+        assert client.chat_update.call_args.kwargs["ts"] == "1761800001.000200"
+        client.chat_postEphemeral.assert_not_called()
+    else:
+        client.conversations_join.assert_not_called()
+        assert client.chat_update.called
+        if case != "failed":
+            client.conversations_history.assert_called_once()

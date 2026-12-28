@@ -4,7 +4,7 @@ import { useEffect } from "react";
 
 import { ErrorScreen } from "@acme/ui/status-screen";
 
-import { reportClientError } from "~/lib/report-client-error";
+import { handleBoundaryError } from "~/lib/handle-boundary-error";
 
 export default function RouteError({
   error,
@@ -17,7 +17,7 @@ export default function RouteError({
     // Server Component errors carry a digest and were already captured with
     // their full stack by onRequestError in instrumentation.ts.
     if (error instanceof Error && "digest" in error) return;
-    reportClientError(error);
+    return handleBoundaryError(error);
   }, [error]);
 
   return <ErrorScreen error={error} onRetry={retry} className="h-dvh" />;

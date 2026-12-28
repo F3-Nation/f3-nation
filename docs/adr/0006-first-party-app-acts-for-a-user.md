@@ -8,6 +8,8 @@
 | #   | Date       | Amended by                                      | What changed                                                                                                                                 |
 | --- | ---------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1   | 2026-12-08 | [ADR 0008](0008-positions-grant-permissions.md) | An API key acting as itself never satisfies `security.manage`, so it can't grant or remove roles or assign positions that grant permissions. |
+| 2   | 2026-12-23 | [ADR 0009](0009-vanilla-oidc-provider.md)       | NextAuth is replaced by one OIDC provider, so once every app has moved to it no cookie session carries roles.                                |
+| 3   | 2026-12-22 | Correction to this ADR                          | The API refuses a user who sets the Co-Q type on their own attendance unless they edit the event's org or already lead that event's roster.  |
 
 ## Context
 
@@ -143,10 +145,11 @@ under the app's own grant and the app keeps enforcing the rule. Whether a
 rule keeps its current reach when it moves (a Site Q of one AO acting across
 the whole region) is decided with the rule, not here.
 
-One rule runs the other way. The Slackbot does not let a user make
+~~One rule runs the other way.~~ _(see [Amendment 3](#amendments))_ The Slackbot does not let a user make
 themselves a Co-Q, but the API does: a user may add the Co-Q type to their
-own attendance. That check moves into the API before Co-Q sign-ups move to
-delegated calls, or a delegated call would allow what the app refuses.
+own attendance. _(see [Amendment 3](#amendments))_ ~~That check moves into the API before Co-Q sign-ups move to
+delegated calls, or a delegated call would allow what the app refuses.~~
+_(see [Amendment 3](#amendments))_
 
 A user's own attendance needs no rule to move. The API already lets any
 user HC or un-HC an event and sign up as its Q when it has none, and it
@@ -265,9 +268,9 @@ the API can express every rule that governs it.
   example, confirming it by email before it can be used for a user who holds
   roles) is separate work, and it matters more once this exists.
 - **Role changes apply at once** for delegated calls, because the user's
-  grants are read per request. That differs from cookie sessions, which keep
+  grants are read per request. ~~That differs from cookie sessions, which keep
   the roles read at sign-in until the session is refreshed or the person
-  signs in again.
+  signs in again.~~ (see [Amendment 2](#amendments))
 - **Two more things to keep correct on every delegated endpoint:** the opt-in
   and the scope check. An endpoint that opts in but checks only "has the role
   on some org" lets a region admin act outside their region through the bot,

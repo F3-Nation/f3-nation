@@ -53,6 +53,11 @@ city X" to "this workout, this address, this time" in a few interactions.
   that view. The first set of pins uses the linked zoom even when the
   browser remembers a different zoom.
 
+- **AC-28** — GIVEN the browser's saved map position is damaged (a center
+  coordinate or the zoom is missing or not a number) WHEN the map loads
+  without a position in the URL THEN it ignores the saved position and opens
+  at the default view.
+
 - **AC-24** — GIVEN the map is zoomed out below zoom 12 (`DAY_LABEL_ZOOM`)
   THEN each unclustered location is a plain F3-red pin (its status color when
   a workout there has an upcoming change); from zoom 12 up each pin whose
@@ -92,7 +97,8 @@ city X" to "this workout, this address, this time" in a few interactions.
   move focus and Enter activates the focused result.
 - **AC-27** — GIVEN the desktop search box is focused WHEN the user types 3+
   characters THEN a spinner shows until the Places lookup for that text
-  finishes, including when it finds nothing or fails. Repeating an earlier
+  finishes, including when it finds nothing or fails. A lookup still
+  unanswered after 10 seconds counts as failed. Repeating an earlier
   search shows the spinner again. Picking a result with Enter hides it.
 - **AC-20** — GIVEN AO or workout (event) search results THEN each result
   uses that result's own AO logo; a missing or empty logo uses the pin's
@@ -110,6 +116,19 @@ city X" to "this workout, this address, this time" in a few interactions.
   "Add to calendar" (.ics) control, and the region section; the "Nearby
   workouts" back link returns to the list. Below
   768px the details open in a dialog.
+- **AC-8a** — GIVEN a monthly workout or one that skips weeks WHEN the map
+  loads THEN only its next public, active date at an active, mapped venue
+  appears, even beyond 30 days, with its cadence and any closure clearly
+  marked. A closure without a venue uses the home venue. The selected venue
+  keeps its pin, AO and region even if this is its only workout. Weekly
+  schedules, including an unset pattern with no skipped weeks, still appear
+  by weekday. A moved date appears only at its destination. For a non-weekly
+  date, the venue owner and its ancestors must be active. An ordinary date at
+  home shares and exports the repeating series. The panel and repeating
+  download include public changes through 30 days out, including cancellations,
+  moves and time changes, without adding pins. AO search previews the earliest
+  date when the AO has only dated workouts. Moved or exceptional dates
+  export one meeting; closed dates offer no calendar download.
 - **AC-9** — GIVEN a location with multiple workouts WHEN its panel is open
   THEN all of that location's workouts are listed, one entry per workout with
   its days folded together ("Tuesday / Thursday · 5:15–6:00 AM"), the one on
@@ -188,8 +207,8 @@ their own query schedule.
 
 ### Notes for one date
 
-- **AC-20** — GIVEN a series date in the next 30 days that shows as an
-  upcoming change (closed, different time, or a different location) and whose
+- **AC-20** — GIVEN a weekly change within 30 days or the next non-weekly
+  date regardless of distance, whose
   description differs from the series' description WHEN its workout's panel is
   open THEN that description shows under the date's row in the upcoming-changes
   box, with URLs as links. When the parent series' panel is open, its Notes
@@ -213,7 +232,9 @@ their own query schedule.
   an upcoming change in the next 30 days colors its day in the pin's status
   color and adds a tag ("Closed Sat Nov 22", "Thu Nov 26: 7:00 AM",
   "Special: Fri Nov 27, 7:00 AM Convergence"); a fully closed row strikes
-  its time.
+  its time. Non-weekly dates do not fill weekday slots. Their next date can
+  appear beyond 30 days, with cadence and start time unless closed. A special
+  event takes priority over a routine date.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -273,8 +294,17 @@ shared "anonymous" bucket) — a per-instance limit, not a global cap.
   - **Warn**: one middleware warning can occur on map API calls if bearer
     token API-key lookup fails (`api.auth.api_key_not_found` in `packages/api`
     shared auth middleware).
-- Browser exceptions captured in PostHog:
+- Browser exceptions captured in PostHog as `$exception` events, told apart by
+  their `event` property:
   - `map.google_maps.auth_failure` — Google Maps rejected the API key on a
     visitor's page (AC-19); captured once per page load. Google's own scripts
     keep throwing after the map is removed, and PostHog's exception autocapture
     records those as separate, untagged `$exception` events.
+  - `map.places_lookup.failed` — a Places lookup for the search box couldn't
+    reach Google, got an error back or got an answer that isn't valid JSON, or
+    the browser has no `AbortSignal.timeout`. The report never quotes Google's
+    answer, which can hold an address. `map.places_lookup.timed_out` is the
+    same for a lookup unanswered after 10 seconds (AC-27). Each page sends at
+    most one per cause per minute, and none while it is hidden or offline.
+    `places_lookup_suppressed` on each report counts the failures of its cause
+    since the last one that the limit dropped or that PostHog didn't capture.
