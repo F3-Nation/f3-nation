@@ -90,6 +90,7 @@ cat >"$tmp_dir/bin/git" <<GIT
 #!/usr/bin/env bash
 if [ -n "\${FAIL_GIT_MIGRATIONS:-}" ] && [ "\$1 \$3" = "diff --diff-filter=A" ]; then exit 1; fi
 if [ -n "\${FAIL_GIT_REV_LIST:-}" ] && [ "\$1" = rev-list ]; then exit 1; fi
+if [ -n "\${FAIL_GIT_WORKFLOWS:-}" ] && [ "\$1" = ls-tree ]; then exit 1; fi
 exec "$real_git" "\$@"
 GIT
 chmod +x "$tmp_dir/bin/git"
@@ -250,6 +251,8 @@ assert_eq "a merged release PR succeeds" "0" "$status"
 assert_eq "release commit" "$release" "$(jq -r '.release_sha' <<<"$out")"
 assert_eq "previous release is the last release commit before it" "$first_release" "$(jq -r '.previous_release_sha' <<<"$out")"
 assert_eq "components come from the changelog headings" '["api","homepage"]' "$(jq -c '.components' <<<"$out")"
+assert_eq "shipping apps include Homepage but not Analytics or packages" \
+  '["admin","api","homepage","me","slackbot"]' "$(jq -c '.apps_shipping' <<<"$out")"
 assert_eq "tags on the release commit only" \
   '["admin@1.0.0","analytics@1.0.0","api@1.0.0","homepage@1.0.0","me@1.0.0","pkg-db@1.0.0","slackbot@1.0.0","tailwind-config@1.0.0"]' \
   "$(jq -c '.tags' <<<"$out")"
@@ -330,6 +333,30 @@ assert_eq "and prints no facts" "" "$out"
 FAIL_GIT_REV_LIST=1 run_facts --pr 4 --no-fetch
 assert_eq "a failed commit listing fails the run" "1" "$status"
 assert_eq "and prints no facts" "" "$out"
+
+FAIL_GIT_WORKFLOWS=1 run_facts --pr 4 --no-fetch
+assert_eq "a failed workflow listing fails the run" "1" "$status"
+assert_eq "and prints no facts" "" "$out"
+
+echo four >README.md
+no_apps="$(commit "chore: release main (#14)")"
+git tag analytics@2.0.0 "$no_apps"
+git tag pkg-db@2.0.0 "$no_apps"
+echo five >README.md
+homepage_only="$(commit "chore: release main (#15)")"
+git tag homepage@2.0.0 "$homepage_only"
+git push -q origin main --tags || exit 1
+
+jq --arg sha "$no_apps" '.number = 14 | .mergeCommit.oid = $sha |
+  .body = "<summary>analytics: 2.0.0</summary>\n<summary>pkg-db: 2.0.0</summary>"' \
+  "$FAKE_DIR/pr-4.json" >"$FAKE_DIR/pr-14.json"
+run_facts --pr 14 --no-fetch
+assert_eq "Analytics and a package ship no apps" '[]' "$(jq -c '.apps_shipping' <<<"$out")"
+
+jq --arg sha "$homepage_only" '.number = 15 | .mergeCommit.oid = $sha |
+  .body = "<summary>homepage: 2.0.0</summary>"' "$FAKE_DIR/pr-4.json" >"$FAKE_DIR/pr-15.json"
+run_facts --pr 15 --no-fetch
+assert_eq "Homepage alone still needs a Staging test plan" '["homepage"]' "$(jq -c '.apps_shipping' <<<"$out")"
 
 if [ "$failures" -ne 0 ]; then
   echo "${failures} release-facts test(s) failed"

@@ -112,6 +112,12 @@
       "allowedVersions": "<1.9.0"
     },
     {
+      "description": "Hold PGlite at 0.5.x: 0.6 embeds PostgreSQL 19, while local Docker, CI, preview and Cloud SQL run 18, so migration tests could pass on SQL production rejects. Raise this when those databases move to 19.",
+      "matchDatasources": ["npm"],
+      "matchPackageNames": ["@electric-sql/pglite"],
+      "allowedVersions": "<0.6.0"
+    },
+    {
       "description": "OpenTofu providers: look versions up in the OpenTofu registry, which every .terraform.lock.hcl names as their source, and update every stack's lock file in one PR",
       "matchManagers": ["terraform"],
       "registryUrls": ["https://registry.opentofu.org"],
