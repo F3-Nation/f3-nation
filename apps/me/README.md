@@ -48,7 +48,7 @@ Current auth flow:
 
 1. `/api/auth/login` delegates to `handleLoginRoute` from `@f3nation/sso-next-old`, which generates CSRF + PKCE values, stores short-lived OAuth cookies, and redirects to the auth server. The app owns the cookie names and `flowCookieMaxAge`.
 2. `/api/auth/callback` delegates to `handleCallbackRoute` from `@f3nation/sso-next-old`. The app supplies a custom adapter that wraps `@f3nation/sso-old` with structured logging, and owns cookie names/lifetimes, the error redirect target, and the `validateUser` hook.
-3. Middleware refreshes the access token when needed using the refresh token.
+3. `src/proxy.ts` refreshes the access token when needed using the refresh token.
 4. Server-side routes call the F3 API with `Authorization: Bearer <access_token>`.
 5. `/api/auth/logout` delegates to `handleLogoutRoute` from `@f3nation/sso-next-old`, which revokes the refresh token, clears all auth cookies, and returns `{ ok, redirectTo }` JSON so the client can navigate to the auth-server's post-logout endpoint.
 
@@ -58,8 +58,8 @@ The `@f3nation/sso-next-old` adapter handles the shared protocol mechanics (PKCE
 
 ```text
 apps/me/
-├── middleware.ts                  # Auth route protection
 ├── src/
+│   ├── proxy.ts                  # Auth route protection and token refresh
 │   ├── app/
 │   │   ├── layout.tsx            # Root layout
 │   │   ├── page.tsx              # Landing page (sign-in)
@@ -276,7 +276,7 @@ This requires access to the auth provider admin. The project owner handles this.
 
 - `@f3nation/sso-old` is used for OAuth operations only; Next.js responses, redirects, and cookie/session handling remain app-owned.
 - The app stores `access_token` and `refresh_token` in `httpOnly` cookies and never exposes them to client-side JavaScript.
-- Middleware refreshes expired access tokens using the refresh token before protected requests continue.
+- `src/proxy.ts` refreshes expired access tokens using the refresh token before protected requests continue.
 - Profile updates are authorized using the authenticated user's OAuth access token; users can only edit their own profile.
 - File uploads are validated for type (jpeg/png/webp) and size (max 5MB).
 - `meta` field updates merge with existing data — unknown keys are preserved.

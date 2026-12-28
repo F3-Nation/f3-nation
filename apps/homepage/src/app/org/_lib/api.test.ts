@@ -223,7 +223,6 @@ describe("getApiBase (via fetch URL)", () => {
 
 describe("request headers", () => {
   it("sends the client header and no credential", async () => {
-    vi.stubEnv("NEXT_PUBLIC_ORG_MAP_API_KEY", undefined);
     mockFetch(200, { orgs: [] });
     await fetchOrgChart();
     const init = (fetch as ReturnType<typeof vi.fn>).mock
@@ -231,16 +230,13 @@ describe("request headers", () => {
     expect(init.headers).toEqual({ client: "https://apps.f3nation.com" });
   });
 
-  it("sends NEXT_PUBLIC_ORG_MAP_API_KEY as a Bearer key when it is set", async () => {
+  it("sends no credential even when NEXT_PUBLIC_ORG_MAP_API_KEY is set", async () => {
     vi.stubEnv("NEXT_PUBLIC_ORG_MAP_API_KEY", "test-key");
     mockFetch(200, { orgs: [] });
     await fetchOrgChart();
     const init = (fetch as ReturnType<typeof vi.fn>).mock
       .calls[0]?.[1] as RequestInit;
-    expect(init.headers).toEqual({
-      client: "https://apps.f3nation.com",
-      Authorization: "Bearer test-key",
-    });
+    expect(init.headers).toEqual({ client: "https://apps.f3nation.com" });
   });
 });
 
