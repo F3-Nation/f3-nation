@@ -106,6 +106,7 @@ const requestIdSchema = z.coerce
   .number()
   .int()
   .positive()
+  .max(2147483647)
   .describe("Merge request ID. It must be the caller's own.");
 const oldEmailSchema = emailSchema.describe("An old email in the request.");
 const requestOutput = z.object({
@@ -205,7 +206,7 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Email a code to an old address",
       description:
-        "Emails a 6-digit code to one old email of the signed-in user's open request. It works for 10 minutes and replaces the previous code. At most 5 codes are sent to one email in 24 hours.",
+        "Emails a 6-digit code to one old email of the signed-in user's open request. It works for 10 minutes and replaces the previous code. At most 5 codes are sent to one email in 24 hours, counting ones that could not be delivered.",
     })
     .output(requestOutput)
     .handler(async ({ context: ctx, input }) => ({

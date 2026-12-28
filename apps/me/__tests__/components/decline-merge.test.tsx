@@ -107,7 +107,18 @@ describe("DeclineMerge", () => {
 
     // A failed decline must never look like it worked.
     reply({ error: "unavailable" }, 503);
+    reply({ ...open, keptF3Name: null });
     await userEvent.click(button);
     expect(await screen.findByText("Something went wrong")).toBeVisible();
+  });
+
+  it("says it is declined when only the answer got lost", async () => {
+    reply({ ...open, keptF3Name: null });
+    render(<DeclineMerge />);
+    const button = await declineButton();
+    reply({ error: "unavailable" }, 503);
+    reply({ status: "declined", keptEmail: null, keptF3Name: null });
+    await userEvent.click(button);
+    expect(await screen.findByText("The merge is declined")).toBeVisible();
   });
 });

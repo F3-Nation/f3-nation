@@ -16,7 +16,7 @@ F3 Me is a Next.js 15 App Router application that provides self-service profile 
 
 ### Key Architectural Decisions
 
-1. **User-scoped OAuth tokens**: The app stores `access_token` and `refresh_token` in `httpOnly` cookies and calls the F3 API as the authenticated user.
+1. **User-scoped OAuth tokens**: The app stores `access_token` and `refresh_token` in `httpOnly` cookies and calls the F3 API as the authenticated user. The account merge decline routes are the exception: they send no user token, because the email link's token is the credential.
 2. **No direct database access**: All data operations go through the F3 Nation API (`api.f3nation.com`). There is no database in this app.
 3. **Meta field merging**: The `meta` field in the user profile is a JSON string. When updating, parse existing meta, merge editable keys, preserve all unknown keys, and re-serialize.
 4. **Position removal safety**: When removing a user from a position, fetch the full org position list, remove only the user's ID, and PUT back the complete list to preserve other users.
@@ -67,7 +67,7 @@ src/
 
 - **Base URL**: `F3_API_BASE_URL` env var (must include `/v1`, e.g. `https://staging.api.f3nation.com/v1`)
 - **Client**: typed oRPC client (`@orpc/client`) backed by `@acme/api` router — see `src/lib/api/client.ts`
-- **Headers**: `Authorization: Bearer {access_token}`, `Client: f3-me` (set automatically by the client factory)
+- **Headers**: `Authorization: Bearer {access_token}` (not on the decline routes), `Client: f3-me` (set automatically by the client factory)
 
 ### Key Procedures
 

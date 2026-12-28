@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { renderTemplate, Templates } from "@acme/mail/templates";
 
@@ -60,5 +60,45 @@ describe("account merge emails", () => {
       }),
     );
     expect(body).toContain("old@example.test into new@example.test was");
+  });
+});
+
+describe("MailService", () => {
+  it("keeps the recipient out of the log when a send fails", async () => {
+    const { MailService } =
+      await vi.importActual<Record<"MailService", new () => object>>(
+        "@acme/mail",
+      );
+    const service = new MailService() as {
+      transporter: unknown;
+      sendTemplateMessages: (name: string, message: object) => Promise<unknown>;
+    };
+    service.transporter = {
+      sendMail: () =>
+        Promise.reject(
+          Object.assign(new Error("550 <old@example.test>: no such user"), {
+            code: "EENVELOPE",
+            responseCode: 550,
+            command: "RCPT TO",
+            recipient: "old@example.test",
+          }),
+        ),
+    };
+    const logged = vi.spyOn(console, "error").mockReturnValue(undefined);
+
+    await expect(
+      service.sendTemplateMessages(Templates.accountMergeCancelled, {
+        ...account,
+        to: account.oldEmail,
+      }),
+    ).rejects.toThrow("1/1 emails failed to send");
+
+    expect(logged.mock.calls).toEqual([
+      [
+        "Email send failed:",
+        { code: "EENVELOPE", responseCode: 550, command: "RCPT TO" },
+      ],
+    ]);
+    logged.mockRestore();
   });
 });

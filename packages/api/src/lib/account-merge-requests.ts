@@ -4,6 +4,7 @@ import {
   randomInt,
   timingSafeEqual,
 } from "node:crypto";
+import { MemoryRatelimiter } from "@orpc/experimental-ratelimit/memory";
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
@@ -18,6 +19,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  or,
   schema,
   sql,
 } from "@acme/db";
@@ -30,7 +32,7 @@ import {
 } from "@acme/shared/app/enums";
 
 import { logError, logInfo } from "../logger";
-import type { MergeTx } from "./account-merge";
+import type { MergeParams, MergeTx } from "./account-merge";
 import {
   lockMergeAccounts,
   mergeSummarySchema,
@@ -43,6 +45,15 @@ const REQUEST_DAYS = 14;
 const CODE_MINUTES = 10;
 const MAX_CODES_PER_DAY = 5;
 const MAX_WRONG_CODES = 5;
+
+/**
+ * A refusal says which emails have no account, so attempts are limited per
+ * user. Each server instance counts on its own.
+ */
+const createLimiter = new MemoryRatelimiter({
+  maxRequests: 20,
+  window: 60 * 60 * 1000,
+});
 
 const requests = schema.accountMergeRequests;
 const requestEmails = schema.accountMergeRequestEmails;
@@ -61,6 +72,7 @@ export const MergeRequestRefusal = {
   requestClosed: "request_closed",
   requestOpen: "request_open",
   tooManyCodes: "too_many_codes",
+  tooManyRequests: "too_many_requests",
 } as const;
 
 const refuse = (
@@ -292,22 +304,33 @@ export const getMergeRequest = async (
 // Requesting
 // ---------------------------------------------------------------------------
 
-const refuseBusyAccounts = async (
-  tx: MergeTx,
-  keptUserId: number,
-  oldUserIds: number[],
-) => {
-  const all = [keptUserId, ...oldUserIds];
+const refuseBusyAccounts = async (tx: MergeTx, { kept, olds }: MergeParams) => {
+  const keptUserId = kept.userId;
+  const all = [keptUserId, ...olds.map((old) => old.userId)];
   const openRequests = await tx
     .select({ keptUserId: requests.keptUserId })
     .from(requests)
     .where(and(eq(requests.status, "open"), inArray(requests.keptUserId, all)));
   const listed = await tx
-    .select({ oldUserId: requestEmails.oldUserId })
+    .select({
+      oldUserId: requestEmails.oldUserId,
+      oldEmail: requestEmails.oldEmail,
+    })
     .from(requestEmails)
     .innerJoin(requests, eq(requests.id, requestEmails.requestId))
     .where(
-      and(eq(requests.status, "open"), inArray(requestEmails.oldUserId, all)),
+      and(
+        eq(requests.status, "open"),
+        // By email too: a listed account can change its email, and someone else
+        // can then register the old one.
+        or(
+          inArray(requestEmails.oldUserId, all),
+          inArray(requestEmails.oldEmail, [
+            kept.email,
+            ...olds.map((old) => old.email),
+          ]),
+        ),
+      ),
     );
 
   if (openRequests.some((row) => row.keptUserId === keptUserId))
@@ -316,7 +339,13 @@ const refuseBusyAccounts = async (
       MergeRequestRefusal.requestOpen,
       "You already have an open merge request.",
     );
-  if (listed.some((row) => row.oldUserId === keptUserId))
+  if (
+    listed.some(
+      (row) =>
+        row.oldUserId === keptUserId ||
+        row.oldEmail.toLowerCase() === kept.email.toLowerCase(),
+    )
+  )
     throw refuse(
       "CONFLICT",
       MergeRequestRefusal.listedInOpenRequest,
@@ -341,6 +370,12 @@ export const createMergeRequest = async (
   userId: number,
   oldEmails: string[],
 ): Promise<MergeRequest> => {
+  if (!(await createLimiter.limit(String(userId))).success)
+    throw refuse(
+      "TOO_MANY_REQUESTS",
+      MergeRequestRefusal.tooManyRequests,
+      "You've asked for too many merges. Try again in an hour.",
+    );
   await expireRequests(db);
   const [user] = await db
     .select({ email: schema.users.email })
@@ -375,11 +410,7 @@ export const createMergeRequest = async (
         MergeRequestRefusal.declined,
         "The owner of one of these emails declined an earlier request. A nation admin has to clear that first.",
       );
-    await refuseBusyAccounts(
-      tx,
-      userId,
-      accounts.olds.map((old) => old.userId),
-    );
+    await refuseBusyAccounts(tx, accounts);
 
     const [created] = await tx
       .insert(requests)
@@ -409,14 +440,14 @@ export const createMergeRequest = async (
   return readRequest(db, request);
 };
 
-/** Codes stop working and are forgotten once their request closes. */
+/** Forgets the codes of a request that is being cancelled or declined. */
 const clearCodes = (tx: MergeTx, requestId: number) =>
   tx
     .update(requestEmails)
     .set({ codeHash: null, codeExpiresAt: null })
     .where(eq(requestEmails.requestId, requestId));
 
-const getAccountName = async (db: AppDb, userId: number) => {
+const getAccountName = async (db: AppDb | MergeTx, userId: number) => {
   const [user] = await db
     .select({ email: schema.users.email, f3Name: schema.users.f3Name })
     .from(schema.users)
@@ -452,8 +483,20 @@ export const cancelMergeRequest = async (
   requestId: number,
 ): Promise<MergeRequest> => {
   await expireRequests(db, eq(requests.keptUserId, userId));
-  const cancelled = await db.transaction(async (tx) => {
+  const { cancelled, account, contacted } = await db.transaction(async (tx) => {
     await lockOwnRequest(tx, userId, requestId);
+    // Read before the commit, so a cancelled request always sends its notices.
+    const account = await getAccountName(tx, userId);
+    // Only addresses that heard about the request need to hear it's over.
+    const contacted = await tx
+      .select({ email: requestEmails.oldEmail })
+      .from(requestEmails)
+      .where(
+        and(
+          eq(requestEmails.requestId, requestId),
+          sql`cardinality(${requestEmails.codeSentAt}) > 0`,
+        ),
+      );
     await clearCodes(tx, requestId);
     const [row] = await tx
       .update(requests)
@@ -461,34 +504,21 @@ export const cancelMergeRequest = async (
       .where(eq(requests.id, requestId))
       .returning();
     if (!row) throw notFound();
-    return row;
+    return { cancelled: row, account, contacted };
   });
   logInfo("api.account_merge.cancelled", { requestId, keptUserId: userId });
 
-  // Only addresses that heard about the request need to hear it's over.
-  const contacted = await db
-    .select({ email: requestEmails.oldEmail })
-    .from(requestEmails)
-    .where(
-      and(
-        eq(requestEmails.requestId, requestId),
-        sql`cardinality(${requestEmails.codeSentAt}) > 0`,
-      ),
-    );
-  if (contacted.length > 0) {
-    const account = await getAccountName(db, userId);
-    await notify(
-      "cancelled",
-      requestId,
-      contacted.map(({ email }) =>
-        mail.sendTemplateMessages(Templates.accountMergeCancelled, {
-          to: email,
-          oldEmail: email,
-          ...account,
-        }),
-      ),
-    );
-  }
+  await notify(
+    "cancelled",
+    requestId,
+    contacted.map(({ email }) =>
+      mail.sendTemplateMessages(Templates.accountMergeCancelled, {
+        to: email,
+        oldEmail: email,
+        ...account,
+      }),
+    ),
+  );
   return readRequest(db, cancelled);
 };
 
@@ -503,8 +533,9 @@ export const sendMergeCode = async (
 ): Promise<MergeRequest> => {
   await expireRequests(db, eq(requests.keptUserId, userId));
   const code = randomInt(100000, 1000000).toString();
-  const { row, sentAt } = await db.transaction(async (tx) => {
+  const { row, account } = await db.transaction(async (tx) => {
     const row = await lockOwnEmail(tx, userId, input);
+    const account = await getAccountName(tx, userId);
     // Counted over every request, so a new one doesn't reset the limit. Only
     // one open request can hold an email, so locking it is enough.
     const [sends] = await tx
@@ -524,7 +555,9 @@ export const sendMergeCode = async (
         MergeRequestRefusal.tooManyCodes,
         `At most ${MAX_CODES_PER_DAY} codes can be sent to one email in 24 hours.`,
       );
-    const [updated] = await tx
+    // Counted before the email goes out, and never given back: each send also
+    // allows more guesses, and a send that fails may still have been delivered.
+    await tx
       .update(requestEmails)
       .set({
         codeHash: hashCode(row.id, code),
@@ -533,9 +566,8 @@ export const sendMergeCode = async (
         codeSentAt: sql`array_append(${requestEmails.codeSentAt}, ${utcNow})`,
         declineTokenHash: hashToken(declineToken(row.id)),
       })
-      .where(eq(requestEmails.id, row.id))
-      .returning({ codeSentAt: requestEmails.codeSentAt });
-    return { row, sentAt: updated?.codeSentAt.at(-1) };
+      .where(eq(requestEmails.id, row.id));
+    return { row, account };
   });
 
   const ids = { requestId: input.requestId, emailId: row.id };
@@ -546,26 +578,9 @@ export const sendMergeCode = async (
       minutes: CODE_MINUTES,
       oldEmail: row.oldEmail,
       declineUrl: getDeclineUrl(declineToken(row.id)),
-      ...(await getAccountName(db, userId)),
+      ...account,
     });
   } catch {
-    // Nobody received this code, so it doesn't count toward the limit. A newer
-    // code sent meanwhile keeps working.
-    await db
-      .update(requestEmails)
-      .set({
-        codeSentAt: sql`array_remove(${requestEmails.codeSentAt}, ${sentAt}::timestamp)`,
-      })
-      .where(eq(requestEmails.id, row.id));
-    await db
-      .update(requestEmails)
-      .set({ codeHash: null, codeExpiresAt: null })
-      .where(
-        and(
-          eq(requestEmails.id, row.id),
-          eq(requestEmails.codeHash, hashCode(row.id, code)),
-        ),
-      );
     // The mail error can hold the address and the message, so it isn't logged.
     logError("api.account_merge.code_send_failed", ids);
     throw new ORPCError("BAD_GATEWAY", {
@@ -679,7 +694,7 @@ export const declineMergeRequest = async (db: AppDb, token: string) => {
   const { request, email } = await findByToken(db, token);
   const requestId = request.id;
   await expireRequests(db, eq(requests.id, requestId));
-  await db.transaction(async (tx) => {
+  const account = await db.transaction(async (tx) => {
     const [locked] = await tx
       .select({ status: requests.status })
       .from(requests)
@@ -696,10 +711,11 @@ export const declineMergeRequest = async (db: AppDb, token: string) => {
       .update(requests)
       .set({ status: "declined" })
       .where(eq(requests.id, requestId));
+    // Read before the commit, so a decline always sends its notices.
+    return getAccountName(tx, request.keptUserId);
   });
   logInfo("api.account_merge.declined", { requestId, emailId: email.id });
 
-  const account = await getAccountName(db, request.keptUserId);
   const itDestinations = (
     env.EMAIL_IT_DESTINATIONS ?? env.EMAIL_ADMIN_DESTINATIONS
   )
