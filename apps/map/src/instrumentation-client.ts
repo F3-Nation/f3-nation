@@ -7,6 +7,7 @@ import posthog from "posthog-js";
 
 import { env } from "~/env";
 import { createApiUnavailableReportFilter } from "~/lib/api-unavailable-reports";
+import { withoutHoverText } from "~/lib/hover-text-scrubber";
 
 // map has no client-exposed channel env var (the channel lives server-side as
 // F3_CHANNEL), so derive it from the hostname — the same approach the removed
@@ -19,6 +20,7 @@ function environmentFromHostname(hostname: string): string {
 }
 
 if (env.NEXT_PUBLIC_POSTHOG_KEY) {
+  const filterApiUnavailable = createApiUnavailableReportFilter();
   posthog.init(env.NEXT_PUBLIC_POSTHOG_KEY, {
     api_host: "https://paduebce.f3nation.com",
     // The proxy doesn't serve the PostHog app, which the toolbar signs in to.
@@ -43,7 +45,8 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     // One phone losing its connection can throw hundreds of "Could not reach
     // the F3 Nation API" errors a minute; send at most one per cause per
     // minute, and none while the page is hidden or offline.
-    before_send: createApiUnavailableReportFilter(),
+    // Click events also lose their hover text, which can hold an address.
+    before_send: (event) => filterApiUnavailable(withoutHoverText(event)),
 
     // Privacy: never send raw on-page text with autocaptured events.
     mask_all_text: true,
@@ -60,6 +63,8 @@ if (env.NEXT_PUBLIC_POSTHOG_KEY) {
     session_recording: {
       maskAllInputs: true,
       maskTextSelector: "*",
+      // Hover text repeats on-page text, and maskTextSelector skips attributes.
+      maskAttributeFn: (name, value) => (name === "title" ? "*" : value),
     },
   });
 

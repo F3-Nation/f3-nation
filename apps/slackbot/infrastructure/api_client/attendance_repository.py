@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import logging
+
 from f3_data_models.models import Attendance_Type
 
 from application.attendance import AttendanceData
 from infrastructure.api_client.client import F3ApiClient, get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
+
+_logger = logging.getLogger(__name__)
 
 # Highest first: a record linked to several types reads as the first of these it has.
 _TYPE_PRECEDENCE = (Attendance_Type.q, Attendance_Type.co_q, Attendance_Type.pax)
@@ -54,6 +59,8 @@ class ApiAttendanceRepository:
             "eventInstanceId": event_instance_id,
             "userId": user_id,
             "attendanceType": Attendance_Type.pax.name,
+            # The user may have become Q or Co-Q since their roster was read.
+            "keepExisting": True,
         }
         if acting_user_id is None:
             result = self._client.post("/v1/attendance", json=payload)
@@ -67,7 +74,7 @@ class ApiAttendanceRepository:
             event_instance_id=event_instance_id,
             user_id=user_id,
             is_planned=True,
-            attendance_type=Attendance_Type.pax,
+            attendance_type=_parse_attendance_type(result),
         )
 
     def add_hc(self, event_instance_id: int, user_id: int, acting_user_id: int | None = None) -> AttendanceData:
@@ -92,10 +99,28 @@ class ApiAttendanceRepository:
         return None
 
     def take_q(self, event_instance_id: int, user_id: int) -> AttendanceData:
-        result = self._client.post(
-            "/v1/attendance/take-q",
-            json={"eventInstanceId": event_instance_id, "userId": user_id},
-        )
+        """Make the user the Q. An API refusal is raised at once; after a network error, timeout or server error, a
+        roster read that shows them as the Q counts as success, and anything else raises the error."""
+        try:
+            result = self._client.post(
+                "/v1/attendance/take-q",
+                json={"eventInstanceId": event_instance_id, "userId": user_id},
+            )
+        except F3ApiError as error:
+            # Any failure but a refusal can hide a write that was saved.
+            if error.refused:
+                raise
+            try:
+                saved = self._find_planned(event_instance_id, user_id)
+            except F3ApiError:
+                saved = None
+            if saved is None or saved.attendance_type != Attendance_Type.q:
+                raise error
+            _logger.warning(
+                f"Take Q by user {user_id} on event instance {event_instance_id} failed with status "
+                f"{error.status_code}, but it is saved; continuing"
+            )
+            return saved
         raw = result.get("attendance") or result.get("result")
         if raw:
             return _parse_attendance(raw)

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SubmitBugReportCard } from "~/app/help/submit-bug-report-card";
 
@@ -16,9 +16,11 @@ vi.mock("~/orpc/react", () => ({
 }));
 
 const subjectInput = () => screen.getByLabelText("Subject");
+const descriptionInput = () => screen.getByLabelText("Description");
 
-const fillAndSubmit = (subject: string) => {
+const fillAndSubmit = (subject: string, description = "It crashed") => {
   fireEvent.change(subjectInput(), { target: { value: subject } });
+  fireEvent.change(descriptionInput(), { target: { value: description } });
   fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 };
 
@@ -27,6 +29,10 @@ describe("SubmitBugReportCard", () => {
     mutateAsync.mockReset();
     toast.success.mockReset();
     toast.error.mockReset();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("names each field after the label shown above it", () => {
@@ -81,8 +87,45 @@ describe("SubmitBugReportCard", () => {
     expect(mutateAsync).not.toHaveBeenCalled();
     expect(subjectInput()).toBeInvalid();
     expect(subjectInput()).toHaveAccessibleDescription(/200/);
+  });
 
-    alertSpy.mockRestore();
+  it.each([
+    ["empty", ""],
+    ["whitespace-only", "   "],
+  ])(
+    "asks for a subject and description instead of sending %s ones",
+    async (_, blank) => {
+      vi.spyOn(window, "alert").mockImplementation(() => void 0);
+      render(<SubmitBugReportCard />);
+
+      fillAndSubmit(blank, blank);
+
+      await waitFor(() => expect(subjectInput()).toBeInvalid());
+      expect(subjectInput()).toHaveAccessibleDescription("Subject is required");
+      expect(descriptionInput()).toBeInvalid();
+      expect(descriptionInput()).toHaveAccessibleDescription(
+        "Description is required",
+      );
+      expect(screen.getByLabelText("Email")).toBeValid();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends the text without surrounding spaces and still clears the form", async () => {
+    mutateAsync.mockResolvedValue(undefined);
+    render(<SubmitBugReportCard />);
+
+    fillAndSubmit("Found a bug ", " It crashed\n");
+
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+    expect(mutateAsync).toHaveBeenCalledWith({
+      type: "feedback",
+      subject: "Found a bug",
+      description: "It crashed",
+      email: "",
+    });
+    expect(subjectInput()).toHaveValue("");
+    expect(descriptionInput()).toHaveValue("");
   });
 
   it("does not erase a draft typed while the first submission was still in flight", async () => {

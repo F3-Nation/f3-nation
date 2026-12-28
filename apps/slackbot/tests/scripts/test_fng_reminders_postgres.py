@@ -1,6 +1,5 @@
 import json
 import os
-import subprocess
 import sys
 import threading
 import time
@@ -12,83 +11,29 @@ import pytest
 import pytz
 from f3_data_models import utils as data_model_utils
 from f3_data_models.models import Base, User
-from sqlalchemy import create_engine, text
-from sqlalchemy.engine import URL
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from scripts import fng_reminders  # noqa: E402
+from tests import postgres_fixture  # noqa: E402
 
-POSTGRES_IMAGE = "postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280"
-pytestmark = pytest.mark.skipif(
-    os.environ.get("SLACKBOT_POSTGRES_TESTS") != "1",
-    reason="set SLACKBOT_POSTGRES_TESTS=1 to run disposable-Postgres integration tests",
-)
+pytestmark = postgres_fixture.requires_postgres
+isolated_postgres = postgres_fixture.isolated_postgres
 
 
 @pytest.fixture
-def isolated_postgres(monkeypatch):
-    container_id = None
-    engine = None
-    try:
-        container_id = subprocess.check_output(
-            [
-                "docker",
-                "create",
-                "--tmpfs",
-                "/var/lib/postgresql:rw",
-                "--publish",
-                "127.0.0.1::5432",
-                "--env",
-                "POSTGRES_USER=fng_test",
-                "--env",
-                "POSTGRES_PASSWORD=fng_test",
-                "--env",
-                "POSTGRES_DB=fng_test",
-                POSTGRES_IMAGE,
-            ],
-            text=True,
-        ).strip()
-        subprocess.run(["docker", "start", container_id], check=True, capture_output=True, text=True)
-        published_port = subprocess.check_output(["docker", "port", container_id, "5432/tcp"], text=True).strip()
-        port = int(published_port.rsplit(":", maxsplit=1)[1])
-        url = URL.create(
-            "postgresql+psycopg2",
-            username="fng_test",
-            password="fng_test",
-            host="127.0.0.1",
-            port=port,
-            database="fng_test",
-        )
-        engine = create_engine(url, pool_pre_ping=True)
-
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                with engine.connect() as connection:
-                    connection.execute(text("SELECT 1"))
-                break
-            except Exception:
-                if time.monotonic() >= deadline:
-                    raise
-                time.sleep(0.2)
-
+def postgres_schema():
+    def create(engine):
         with engine.begin() as connection:
             connection.execute(text("CREATE EXTENSION citext"))
             # users.home_region_id references orgs; only the key is needed.
             connection.execute(text("CREATE TABLE orgs (id integer PRIMARY KEY)"))
         Base.metadata.tables["users"].create(engine)
 
-        session_factory = sessionmaker(bind=engine)
-        monkeypatch.setattr(data_model_utils, "get_session", lambda backend=None: session_factory())
-        yield engine
-    finally:
-        if engine is not None:
-            engine.dispose()
-        if container_id:
-            subprocess.run(["docker", "rm", "--force", container_id], check=True, capture_output=True, text=True)
+    return create
 
 
 def _insert_user(engine, meta):

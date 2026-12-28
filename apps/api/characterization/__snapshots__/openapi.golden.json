@@ -3941,7 +3941,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one unless `keepExisting` is true, which leaves that record's type unchanged. An omitted type defaults to `pax`, so omitting it without `keepExisting` changes an existing Q or Co-Q to `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -3964,6 +3964,10 @@
                   },
                   "eventInstanceId": {
                     "type": "number"
+                  },
+                  "keepExisting": {
+                    "description": "True keeps the type of a planned record the user already has",
+                    "type": "boolean"
                   },
                   "userId": {
                     "type": "number"
@@ -3989,6 +3993,15 @@
                       "description": "ID of the created or updated planned attendance record",
                       "type": "number"
                     },
+                    "attendanceType": {
+                      "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                      "enum": [
+                        "pax",
+                        "q",
+                        "co_q"
+                      ],
+                      "type": "string"
+                    },
                     "success": {
                       "description": "Always true; a failure throws an error",
                       "type": "boolean"
@@ -3996,7 +4009,8 @@
                   },
                   "required": [
                     "success",
-                    "attendanceId"
+                    "attendanceId",
+                    "attendanceType"
                   ],
                   "type": "object"
                 }
@@ -6347,6 +6361,7 @@
                   "endDate": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -6436,6 +6451,7 @@
                     ]
                   },
                   "name": {
+                    "description": "Event instance name. On update, omit the field to keep the stored name. A blank name, or no name on create, sets the default, '<AO name> - <event type name>', from the first active event type sent, or from the stored active event type with the lowest id when an update leaves event types untouched. Without one, the event type name is 'Event'.",
                     "type": "string"
                   },
                   "orgId": {
@@ -6511,6 +6527,7 @@
                     ]
                   },
                   "startDate": {
+                    "format": "date",
                     "type": "string"
                   },
                   "startTime": {
@@ -6539,12 +6556,238 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "backblast": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Backblast text"
+                    },
+                    "backblastRich": {
+                      "description": "Backblast as Slack rich text"
+                    },
+                    "backblastTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Backblast post timestamp"
+                    },
+                    "created": {
+                      "description": "When the instance was created",
+                      "type": "string"
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Event instance description"
+                    },
+                    "email": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Contact email"
+                    },
+                    "endDate": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "End date"
+                    },
+                    "endTime": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "End time"
+                    },
+                    "fngCount": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Number of FNGs who attended"
+                    },
+                    "highlight": {
+                      "description": "Whether the instance is highlighted",
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "description": "Event instance ID",
+                      "type": "number"
+                    },
+                    "isActive": {
+                      "description": "Whether the instance is active",
+                      "type": "boolean"
+                    },
+                    "isPrivate": {
+                      "description": "Whether the instance is private",
+                      "type": "boolean"
+                    },
+                    "locationId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Location ID"
+                    },
+                    "meta": {
+                      "description": "Additional metadata"
+                    },
+                    "name": {
+                      "description": "Event instance name",
+                      "type": "string"
+                    },
+                    "orgId": {
+                      "description": "Host organization ID",
+                      "type": "number"
+                    },
+                    "paxCount": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Number of PAX who attended"
+                    },
+                    "preblast": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Preblast text"
+                    },
+                    "preblastRich": {
+                      "description": "Preblast as Slack rich text"
+                    },
+                    "preblastTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Preblast post timestamp"
+                    },
+                    "seriesException": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "closed",
+                            "different-time",
+                            "miscellaneous"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "How the instance departs from its series"
+                    },
+                    "seriesId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Series the instance belongs to"
+                    },
+                    "startDate": {
+                      "description": "Start date",
+                      "type": "string"
+                    },
+                    "startTime": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Start time"
+                    },
+                    "updated": {
+                      "description": "When the instance was last updated",
+                      "type": "string"
                     }
-                  ]
+                  },
+                  "required": [
+                    "id",
+                    "orgId",
+                    "locationId",
+                    "seriesId",
+                    "seriesException",
+                    "name",
+                    "description",
+                    "email",
+                    "isActive",
+                    "isPrivate",
+                    "highlight",
+                    "startDate",
+                    "endDate",
+                    "startTime",
+                    "endTime",
+                    "preblast",
+                    "preblastTs",
+                    "backblast",
+                    "backblastTs",
+                    "paxCount",
+                    "fngCount",
+                    "created",
+                    "updated"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -6608,13 +6851,19 @@
                     "type": "array"
                   },
                   "eventInstanceId": {
-                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `orgId` and `eventTypeId` are then required.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
                   },
                   "eventTypeId": {
                     "description": "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "expectedOrgId": {
+                    "description": "For an existing event, refuse the save with a conflict if its current org differs. This does not request a move. Ignored on creation.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6667,7 +6916,7 @@
                     "type": "string"
                   },
                   "orgId": {
-                    "description": "The event's AO (or other org)",
+                    "description": "The event's AO (or other org). Required on creation. Omit to keep the current org.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6708,7 +6957,6 @@
                   }
                 },
                 "required": [
-                  "orgId",
                   "startDate",
                   "name",
                   "backblast",
@@ -9707,6 +9955,32 @@
                               "description": "Event name",
                               "type": "string"
                             },
+                            "recurrenceInterval": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Weeks or months between occurrences; null means one"
+                            },
+                            "recurrencePattern": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "weekly",
+                                    "monthly"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Series recurrence pattern; null means weekly"
+                            },
                             "regions": {
                               "description": "Regions",
                               "items": {
@@ -12703,7 +12977,7 @@
     },
     "/v1/map/location/location-workout": {
       "get": {
-        "description": "Retrieve detailed workout information for a specific location, including all events, associated organizations, and metadata",
+        "description": "Retrieve detailed workout information for a specific location, including weekly events, local dated series for editing, and organization details for dated occurrences",
         "operationId": "map.location.locationWorkout",
         "parameters": [
           {
@@ -12735,6 +13009,319 @@
                               "description": "Location creation date",
                               "type": "string"
                             },
+                            "datedChanges": {
+                              "description": "Public changes through 30 days out for non-weekly workouts shown here",
+                              "items": {
+                                "properties": {
+                                  "description": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Note specific to this date"
+                                  },
+                                  "endTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Local end time"
+                                  },
+                                  "id": {
+                                    "description": "Event instance ID",
+                                    "type": "number"
+                                  },
+                                  "locationId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Instance venue ID, if recorded"
+                                  },
+                                  "movedTo": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Destination address or fallback label for a moved meeting"
+                                  },
+                                  "seriesException": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "closed",
+                                          "different-time",
+                                          "miscellaneous"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Exception type, which can be absent for a move"
+                                  },
+                                  "seriesId": {
+                                    "description": "Parent series ID",
+                                    "type": "number"
+                                  },
+                                  "startDate": {
+                                    "description": "Meeting date (YYYY-MM-DD)",
+                                    "type": "string"
+                                  },
+                                  "startTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Local start time"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "seriesId",
+                                  "locationId",
+                                  "startDate",
+                                  "startTime",
+                                  "endTime",
+                                  "seriesException",
+                                  "description",
+                                  "movedTo"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "datedSeries": {
+                              "description": "Local non-weekly edit targets, not weekday slots",
+                              "items": {
+                                "properties": {
+                                  "aoId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO org ID"
+                                  },
+                                  "aoLogo": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO logo URL"
+                                  },
+                                  "aoName": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO name"
+                                  },
+                                  "aoWebsite": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO website"
+                                  },
+                                  "dayOfWeek": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "monday",
+                                          "tuesday",
+                                          "wednesday",
+                                          "thursday",
+                                          "friday",
+                                          "saturday",
+                                          "sunday"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Day of week"
+                                  },
+                                  "description": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event description"
+                                  },
+                                  "endDate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Date the event stops recurring, or null when open-ended"
+                                  },
+                                  "endTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event end time"
+                                  },
+                                  "eventTypes": {
+                                    "description": "Event types",
+                                    "items": {
+                                      "properties": {
+                                        "id": {
+                                          "type": "number"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "id": {
+                                    "description": "Event ID",
+                                    "type": "number"
+                                  },
+                                  "indexWithinInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first."
+                                  },
+                                  "name": {
+                                    "description": "Event name",
+                                    "type": "string"
+                                  },
+                                  "recurrenceInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Weeks or months between occurrences. Null means 1."
+                                  },
+                                  "recurrencePattern": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "weekly",
+                                          "monthly"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "How the series repeats. Null means every week."
+                                  },
+                                  "startDate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Date the event starts recurring"
+                                  },
+                                  "startTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event start time"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "description",
+                                  "dayOfWeek",
+                                  "startTime",
+                                  "endTime",
+                                  "startDate",
+                                  "endDate",
+                                  "recurrencePattern",
+                                  "recurrenceInterval",
+                                  "indexWithinInterval",
+                                  "eventTypes",
+                                  "aoId",
+                                  "aoLogo",
+                                  "aoWebsite",
+                                  "aoName"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "description": {
                               "anyOf": [
                                 {
@@ -12747,7 +13334,7 @@
                               "description": "Location description"
                             },
                             "events": {
-                              "description": "Events at this location",
+                              "description": "Weekly schedules at this location",
                               "items": {
                                 "properties": {
                                   "aoId": {
@@ -13805,7 +14392,7 @@
     },
     "/v1/map/location/upcoming-instances": {
       "get": {
-        "description": "Returns event instances in the next 30 days that have a series exception (closed, different-time, miscellaneous), are standalone one-off events (no seriesId), or belong to a series but sit at a different location than their parent event (including a parent with no fixed location). Used for map pin status flagging.",
+        "description": "Returns the next public date of each non-weekly series, plus one-offs, weekly exceptions and weekly dates away from their usual location within 30 days.",
         "operationId": "map.location.upcomingInstances",
         "parameters": [
           {
@@ -13841,6 +14428,17 @@
                           }
                         ],
                         "description": "AO name"
+                      },
+                      "cadence": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Schedule label for a non-weekly series, null otherwise"
                       },
                       "description": {
                         "anyOf": [
@@ -13968,7 +14566,7 @@
                             "type": "null"
                           }
                         ],
-                        "description": "Location ID, null when the instance has no location"
+                        "description": "Map venue ID, using the home venue for non-weekly closures without a location; null if unavailable"
                       },
                       "locationState": {
                         "anyOf": [
@@ -13995,6 +14593,28 @@
                       "name": {
                         "description": "Instance name",
                         "type": "string"
+                      },
+                      "regionName": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Region hosting this occurrence"
+                      },
+                      "seriesDescription": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Permanent meeting notes for a dated series"
                       },
                       "seriesException": {
                         "anyOf": [
@@ -14077,7 +14697,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Get upcoming event instance exceptions and one-off events",
+        "summary": "Get upcoming dated workouts and schedule changes",
         "tags": [
           "map.location"
         ]
@@ -14170,6 +14790,7 @@
                 "properties": {
                   "description": {
                     "maxLength": 5000,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "email": {
@@ -14178,6 +14799,7 @@
                   },
                   "subject": {
                     "maxLength": 200,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "type": {
@@ -15617,7 +16239,7 @@
     },
     "/v1/me/regions": {
       "get": {
-        "description": "Return all regions (active and inactive) for the region dropdown. Each region includes an isActive flag so the UI can restrict new selections to active ones.",
+        "description": "Return all regions so a saved choice stays visible. Offer only eligible regions for a new home region.",
         "operationId": "me.regions",
         "parameters": [
           {
@@ -15631,24 +16253,33 @@
                 "schema": {
                   "properties": {
                     "orgs": {
+                      "description": "Every region in name order, including ones not eligible as a new home region.",
                       "items": {
                         "properties": {
                           "id": {
+                            "description": "Region organization ID.",
                             "maximum": 9007199254740991,
                             "minimum": 1,
                             "type": "integer"
                           },
                           "isActive": {
+                            "description": "Whether the region itself is active.",
+                            "type": "boolean"
+                          },
+                          "isHomeRegionEligible": {
+                            "description": "Whether the region has a complete, active path to a root within the home region depth limit.",
                             "type": "boolean"
                           },
                           "name": {
+                            "description": "Region name.",
                             "type": "string"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "isActive"
+                          "isActive",
+                          "isHomeRegionEligible"
                         ],
                         "type": "object"
                       },
@@ -16535,11 +17166,6 @@
                 "required": [
                   "name",
                   "isActive",
-                  "website",
-                  "phone",
-                  "twitter",
-                  "facebook",
-                  "instagram",
                   "orgType"
                 ],
                 "type": "object"

@@ -71,8 +71,24 @@ attendance while respecting Slack's presentation limits.
   leaves the previous message untouched. A post already gone from its recorded
   channel needs no edit. If the bot cannot verify or edit the old message,
   the submitter sees a warning and the old roster and buttons may remain visible.
-  The bot may join the workspace's configured public, unshared preblast channel
-  to verify a post. An AO channel alone does not grant permission to join.
+  If Slack denies history access because the bot is not a member, the bot may
+  join an active, public, unshared channel and retry verification once. The
+  channel must be the workspace's configured preblast channel or, in AO posting
+  mode, the workout's mapped AO channel. An unset mode with no configured
+  channel defaults to AO posting. For an AO join, the recorded previous
+  channel, requested destination and Slack-confirmed replacement channel must
+  match the AO mapping at posting and immediately before joining. When Home
+  loses a save race, its requested and Slack-confirmed copy channel and the
+  winner's recorded channel must match that same mapping. Editors who change
+  the AO mapping can therefore influence where the bot joins. A manual
+  destination alone is not enough.
+  If an edit or attendance refresh races with a repost, Slack must confirm
+  the edited timestamp and channel. Both the edited post and the winner
+  must have that channel recorded, and it must match the AO mapping.
+  Immediately before joining, the bot checks saved workspace settings
+  without a cache fallback. The original regional channel or AO posting
+  mode must still authorize the join. Missing or invalid settings block it.
+  The bot stays in the channel. A successful retry and edit show no warning.
   A failed Home redraw can replace only the post it tried to update. If another
   post won the race, Home retires its redundant copy and refreshes the winner.
   If Home cannot verify where to announce an HC, it warns the member privately.

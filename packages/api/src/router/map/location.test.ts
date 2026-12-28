@@ -6,7 +6,7 @@
  * - Test database to be seeded with test data
  */
 
-import { eq, schema, sql } from "@acme/db";
+import { and, eq, schema, sql } from "@acme/db";
 import {
   afterAll,
   beforeAll,
@@ -2469,54 +2469,226 @@ describe("Map Location Router", () => {
       expect(events.find((e) => e.id === openEnded.id)?.endDate).toBeNull();
     });
 
-    it("should return a series' cadence so the calendar file can repeat it", async () => {
-      const session = await createAdminSession();
-      await mockAuthWithSession(session);
+    it.each([
+      ["monthly", 1, "Monthly · 1st Saturday"],
+      ["weekly", 2, "Every 2 weeks"],
+      ["weekly", 1, null],
+      ["weekly", 0, null],
+      [null, -1, null],
+      [null, 1, null],
+    ] as const)(
+      "maps %s at interval %s to the correct schedule",
+      async (recurrencePattern, recurrenceInterval, cadence) => {
+        const session = await createAdminSession();
+        await mockAuthWithSession(session);
 
+        const today = await getDbCurrentDate();
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create test region");
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create test AO");
+        const location = await createTestLocation(region.id);
+        if (!location) throw new Error("Failed to create test location");
+
+        const series = await createDatedEvent({
+          aoId: ao.id,
+          locationId: location.id,
+          label: "Saturday Ruck",
+          dayOfWeek: "saturday",
+          startDate: shiftDays(today, -30),
+          recurrencePattern,
+          recurrenceInterval,
+          indexWithinInterval: 1,
+        });
+        const away = await createTestLocation(region.id);
+        if (!away) throw new Error("Missing away venue");
+        if (cadence)
+          await db.insert(schema.eventInstances).values({
+            seriesId: series.id,
+            orgId: ao.id,
+            locationId: away.id,
+            name: series.name,
+            startDate: shiftDays(today, 30),
+            startTime: "0630",
+            description: "At the trail",
+            highlight: false,
+            isActive: true,
+            isPrivate: false,
+          });
+        for (const offset of [-1, 0, 1, 2, 14, 16, 18, 19, 35]) {
+          await db.insert(schema.eventInstances).values({
+            seriesId: series.id,
+            orgId: ao.id,
+            locationId: location.id,
+            name: series.name,
+            startDate: shiftDays(today, offset),
+            startTime:
+              cadence && offset === 16
+                ? "0715"
+                : cadence && offset === 18
+                  ? null
+                  : "0530",
+            endTime:
+              cadence && (offset === 18 || offset === 19) ? "0645" : null,
+            highlight: false,
+            isActive: offset !== 0,
+            isPrivate: offset === 1,
+            seriesException:
+              cadence && ![2, 16, 18, 19].includes(offset) ? "closed" : null,
+          });
+        }
+        const client = createTestClient();
+        if (recurrenceInterval === 2)
+          expect(
+            (await client.event.byId({ id: series.id })).event,
+          ).toMatchObject({
+            recurrencePattern: "weekly",
+            recurrenceInterval: 2,
+          });
+        const markers = await client.map.location.eventsAndLocations();
+        const marker = markers.find(([id]) => id === location.id);
+        const result = await client.map.location.locationWorkout({
+          locationId: location.id,
+        });
+        const pins = (await client.map.location.upcomingInstances()).filter(
+          (i) => i.locationId === location.id,
+        );
+        if (!cadence) {
+          expect(marker?.[6].map(([id]) => id)).toEqual([series.id]);
+          expect(result.location?.events).toMatchObject([
+            { id: series.id, recurrencePattern, recurrenceInterval },
+          ]);
+          expect(pins).toEqual([]);
+          return;
+        }
+        expect(marker).toBeUndefined();
+        expect(result.location).toMatchObject({
+          events: [],
+          datedSeries: [{ id: series.id, aoId: ao.id }],
+          datedChanges: [
+            {
+              startDate: shiftDays(today, 14),
+              seriesException: "closed",
+              movedTo: null,
+            },
+            {
+              startDate: shiftDays(today, 16),
+              seriesException: "different-time",
+              startTime: "0715",
+            },
+            {
+              startDate: shiftDays(today, 18),
+              seriesException: "different-time",
+              startTime: "0530",
+              endTime: "0645",
+            },
+            {
+              startDate: shiftDays(today, 19),
+              seriesException: "different-time",
+              startTime: "0530",
+              endTime: "0645",
+            },
+            {
+              startDate: shiftDays(today, 30),
+              locationId: away.id,
+              startTime: "0630",
+              description: "At the trail",
+              movedTo: "Another location",
+            },
+          ],
+          parentId: ao.id,
+          regionId: region.id,
+        });
+        expect(pins).toMatchObject([
+          { seriesId: series.id, startDate: shiftDays(today, 2), cadence },
+        ]);
+      },
+    );
+
+    it("previews the soonest monthly workout first for one AO", async () => {
       const today = await getDbCurrentDate();
       const region = await createTestRegion();
-      if (!region) throw new Error("Failed to create test region");
+      if (!region) throw new Error("Missing region");
       const ao = await createTestAO(region.id);
-      if (!ao) throw new Error("Failed to create test AO");
       const location = await createTestLocation(region.id);
-      if (!location) throw new Error("Failed to create test location");
+      if (!ao || !location) throw new Error("Missing AO or location");
+      for (const offset of [20, 2]) {
+        const series = await createDatedEvent({
+          aoId: ao.id,
+          locationId: location.id,
+          label: "Monthly Ruck",
+          dayOfWeek: "saturday",
+          startDate: today,
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        });
+        await db.insert(schema.eventInstances).values({
+          seriesId: series.id,
+          orgId: ao.id,
+          locationId: location.id,
+          name: series.name,
+          startDate: shiftDays(today, offset),
+          startTime: "0530",
+          highlight: false,
+          isActive: true,
+          isPrivate: false,
+        });
+      }
+      const pins = await createTestClient().map.location.upcomingInstances();
+      expect(
+        pins
+          .filter((i) => i.locationId === location.id)
+          .map((i) => i.startDate),
+      ).toEqual([shiftDays(today, 2), shiftDays(today, 20)]);
+    });
 
+    it("keeps the monthly series in the event directory but only weekly slots on a shared pin", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const { location, included } = await createDateWindowFixture();
+      const weekly = included[0];
+      if (!weekly) throw new Error("Missing weekly fixture");
+      const today = await getDbCurrentDate();
       const monthly = await createDatedEvent({
-        aoId: ao.id,
+        aoId: weekly.orgId,
         locationId: location.id,
-        label: "Monthly Event",
-        dayOfWeek: "saturday",
-        startDate: shiftDays(today, -30),
+        label: "Monthly Ruck",
+        dayOfWeek: weekly.dayOfWeek,
+        startDate: today,
         recurrencePattern: "monthly",
-        recurrenceInterval: 1,
-        indexWithinInterval: 1,
       });
-      const biweekly = await createDatedEvent({
-        aoId: ao.id,
-        locationId: location.id,
-        label: "Biweekly Event",
-        dayOfWeek: "tuesday",
-        startDate: shiftDays(today, -30),
-        recurrencePattern: "weekly",
-        recurrenceInterval: 2,
-        indexWithinInterval: null,
-      });
-
       const client = createTestClient();
-      const result = await client.map.location.locationWorkout({
+      const directory = await client.map.event.all({
+        aoIds: [weekly.orgId],
+        sorting: [
+          { id: "dayOfWeek", desc: false },
+          { id: "startDate", desc: false },
+        ],
+      });
+      const sameDay = directory.events.filter(
+        (e) => e.dayOfWeek === weekly.dayOfWeek,
+      );
+      expect(sameDay.map((e) => e.id)).toEqual([monthly.id, weekly.id]);
+      const otherRegion = await createTestRegion();
+      if (!otherRegion) throw new Error("Missing region");
+      const otherAo = await createTestAO(otherRegion.id);
+      if (!otherAo) throw new Error("Missing AO");
+      await db
+        .update(schema.events)
+        .set({ recurrencePattern: "monthly", orgId: otherAo.id })
+        .where(eq(schema.events.id, weekly.id));
+      await db
+        .update(schema.events)
+        .set({ recurrencePattern: "weekly", orgId: weekly.orgId })
+        .where(eq(schema.events.id, monthly.id));
+      const detail = await client.map.location.locationWorkout({
         locationId: location.id,
       });
-      const events = result.location?.events ?? [];
-      expect(events.find((e) => e.id === monthly.id)).toMatchObject({
-        recurrencePattern: "monthly",
-        recurrenceInterval: 1,
-        indexWithinInterval: 1,
-      });
-      expect(events.find((e) => e.id === biweekly.id)).toMatchObject({
-        recurrencePattern: "weekly",
-        recurrenceInterval: 2,
-        indexWithinInterval: null,
-      });
+      expect(detail.location?.datedSeries).toEqual([]);
+      expect(detail.location?.parentId).toBe(weekly.orgId);
+      expect(detail.location?.events.map((e) => e.id).sort()).toEqual(
+        included.map((e) => (e.id === weekly.id ? monthly.id : e.id)).sort(),
+      );
     });
 
     it("should drop a location whose only event has already ended", async () => {
@@ -2771,6 +2943,291 @@ describe("Map Location Router", () => {
 
       return { region, ao, location, instance };
     };
+
+    it("ranks a moved fifth Saturday across active venues and excludes retired owners", async () => {
+      const { location, region, ao, instance } =
+        await createInstanceOnlyFixture();
+      const retired = await createTestRegion();
+      if (!retired) throw new Error("Missing retired region");
+      const unmapped = await createTestLocation(region.id);
+      if (!unmapped) throw new Error("Missing venue");
+      await db
+        .update(schema.locations)
+        .set({ latitude: null })
+        .where(eq(schema.locations.id, unmapped.id));
+      const hidden = await createTestLocation(retired.id);
+      const away = await createTestLocation(region.id);
+      const inactive = await createTestLocation(region.id);
+      if (!away || !hidden || !inactive) throw new Error("Missing venues");
+      const today = await getDbCurrentDate();
+      const series = await createDatedEvent({
+        aoId: ao.id,
+        locationId: location.id,
+        label: "Travel",
+        dayOfWeek: "saturday",
+        startDate: today,
+        recurrencePattern: "monthly",
+        indexWithinInterval: 5,
+      });
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, retired.id));
+      await db
+        .update(schema.locations)
+        .set({ isActive: false })
+        .where(eq(schema.locations.id, inactive.id));
+      await db
+        .update(schema.eventInstances)
+        .set({ seriesId: series.id, locationId: hidden.id })
+        .where(eq(schema.eventInstances.id, instance.id));
+      await db.insert(schema.eventInstances).values({
+        seriesId: series.id,
+        orgId: retired.id,
+        locationId: location.id,
+        startDate: today,
+        name: series.name,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      });
+      for (const [venue, offset] of [
+        [inactive, 2],
+        [unmapped, 2],
+        [away, 3],
+        [location, 17],
+        [location, 40],
+      ] as const) {
+        await db.insert(schema.eventInstances).values({
+          seriesId: series.id,
+          orgId: ao.id,
+          locationId: venue.id,
+          seriesException: offset === 17 ? "closed" : null,
+          startDate: shiftDays(today, offset),
+          name: series.name,
+          isActive: true,
+          isPrivate: false,
+          highlight: false,
+        });
+      }
+      const client = createTestClient();
+      const dates = async () =>
+        (await client.map.location.upcomingInstances()).filter(
+          (i) => i.seriesId === series.id,
+        );
+      clearMapDataCache();
+      expect(await dates()).toMatchObject([
+        {
+          locationId: away.id,
+          cadence: "5th Saturday",
+          regionName: region.name,
+        },
+      ]);
+      const detail = async (locationId: number) =>
+        (await client.map.location.locationWorkout({ locationId })).location;
+      expect(await detail(away.id)).toMatchObject({
+        parentId: ao.id,
+        regionId: region.id,
+        events: [],
+        datedSeries: [],
+        datedChanges: [
+          { locationId: away.id },
+          { startDate: shiftDays(today, 17), seriesException: "closed" },
+        ],
+      });
+      expect((await client.event.byId({ id: series.id })).event).toMatchObject({
+        recurrencePattern: "monthly",
+      });
+      expect(await detail(location.id)).toBeNull();
+      expect(await detail(hidden.id)).toBeNull();
+      await db
+        .update(schema.events)
+        .set({ locationId: null })
+        .where(eq(schema.events.id, series.id));
+      await db
+        .update(schema.eventInstances)
+        .set({ seriesException: null })
+        .where(
+          and(
+            eq(schema.eventInstances.seriesId, series.id),
+            eq(schema.eventInstances.startDate, shiftDays(today, 17)),
+          ),
+        );
+      await db.insert(schema.eventInstances).values({
+        seriesId: series.id,
+        orgId: ao.id,
+        locationId: away.id,
+        name: series.name,
+        startDate: shiftDays(today, 10),
+        startTime: series.startTime,
+        endTime: series.endTime,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      });
+      expect((await detail(away.id))?.datedChanges).toMatchObject([
+        { locationId: location.id, movedTo: "Another location" },
+      ]);
+      await db
+        .update(schema.events)
+        .set({ locationId: location.id })
+        .where(eq(schema.events.id, series.id));
+      await db
+        .update(schema.locations)
+        .set({ isActive: false })
+        .where(eq(schema.locations.id, location.id));
+      await db
+        .update(schema.events)
+        .set({ description: "Home only" })
+        .where(eq(schema.events.id, series.id));
+      clearMapDataCache();
+      expect(await dates()).toMatchObject([
+        { locationId: away.id, seriesDescription: null },
+      ]);
+      await db
+        .update(schema.events)
+        .set({ recurrenceInterval: 2 })
+        .where(eq(schema.events.id, series.id));
+      clearMapDataCache();
+      expect(await dates()).toMatchObject([
+        { cadence: "5th Saturday · every 2 months that have one" },
+      ]);
+      await db
+        .update(schema.events)
+        .set({ orgId: retired.id })
+        .where(eq(schema.events.id, series.id));
+      clearMapDataCache();
+      expect(await dates()).toEqual([]);
+      expect(await detail(away.id)).toBeNull();
+    });
+
+    it("keeps a monthly-only pin past 30 days and shows the first closure before a later workout", async () => {
+      const { location, ao, region, instance } =
+        await createInstanceOnlyFixture();
+      const today = await getDbCurrentDate();
+      const series = await createDatedEvent({
+        aoId: ao.id,
+        locationId: location.id,
+        label: "Monthly",
+        dayOfWeek: "friday",
+        startDate: shiftDays(today, 35),
+        recurrencePattern: "monthly",
+        indexWithinInterval: 0,
+      });
+      await db
+        .update(schema.events)
+        .set({ description: "Permanent instructions" })
+        .where(eq(schema.events.id, series.id));
+      await db
+        .update(schema.eventInstances)
+        .set({
+          seriesId: series.id,
+          locationId: null,
+          description: "Permanent instructions",
+          startDate: shiftDays(today, 35),
+          seriesException: "closed",
+        })
+        .where(eq(schema.eventInstances.id, instance.id));
+      await db.insert(schema.eventInstances).values({
+        seriesId: series.id,
+        orgId: ao.id,
+        locationId: location.id,
+        startDate: shiftDays(today, 63),
+        name: series.name,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      });
+      const retired = await createTestRegion();
+      if (!retired) throw new Error("Missing type owner");
+      await db
+        .update(schema.orgs)
+        .set({ isActive: false })
+        .where(eq(schema.orgs.id, retired.id));
+      const types = await db
+        .insert(schema.eventTypes)
+        .values([
+          {
+            name: uniqueId(),
+            eventCategory: "first_f",
+            isActive: true,
+            specificOrgId: retired.id,
+          },
+          { name: uniqueId(), eventCategory: "first_f", isActive: false },
+          { name: uniqueId(), eventCategory: "first_f", isActive: true },
+        ])
+        .returning();
+      await db.insert(schema.eventInstancesXEventTypes).values(
+        types.map((type) => ({
+          eventTypeId: type.id,
+          eventInstanceId: instance.id,
+        })),
+      );
+      const client = createTestClient();
+      expect(
+        (await client.map.location.upcomingInstances()).filter(
+          (i) => i.seriesId === series.id,
+        ),
+      ).toMatchObject([
+        {
+          eventTypes: types
+            .filter((t) => t.isActive && !t.specificOrgId)
+            .map(({ id, name }) => ({ id, name })),
+          id: instance.id,
+          seriesDescription: "Permanent instructions",
+          description: null,
+          locationId: location.id,
+          lat: location.latitude,
+          lon: location.longitude,
+          seriesException: "closed",
+          cadence: "Monthly · last Friday",
+          startDate: shiftDays(today, 35),
+        },
+      ]);
+      await db
+        .insert(schema.eventsXEventTypes)
+        .values(
+          types.map((type) => ({ eventId: series.id, eventTypeId: type.id })),
+        );
+      const detail = await client.map.location.locationWorkout({
+        locationId: location.id,
+      });
+      expect(detail.location?.datedSeries?.[0]?.eventTypes).toEqual(
+        types
+          .filter((t) => t.isActive && !t.specificOrgId)
+          .map(({ id, name }) => ({ id, name })),
+      );
+      await db
+        .delete(schema.eventsXEventTypes)
+        .where(eq(schema.eventsXEventTypes.eventId, series.id));
+      await db
+        .delete(schema.eventInstancesXEventTypes)
+        .where(
+          eq(schema.eventInstancesXEventTypes.eventInstanceId, instance.id),
+        );
+      for (const type of types)
+        await db
+          .delete(schema.eventTypes)
+          .where(eq(schema.eventTypes.id, type.id));
+      expect(
+        (await client.map.location.locationWorkout({ locationId: location.id }))
+          .location,
+      ).toMatchObject({
+        events: [],
+        datedSeries: [
+          {
+            id: series.id,
+            aoId: ao.id,
+            description: "Permanent instructions",
+            name: series.name,
+            eventTypes: [],
+          },
+        ],
+        instanceOrgs: [{ instanceId: instance.id }],
+        parentId: ao.id,
+        regionId: region.id,
+      });
+    });
 
     it("should return the location with the instance's AO and region", async () => {
       const session = await createAdminSession();
