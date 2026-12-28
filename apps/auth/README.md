@@ -566,12 +566,11 @@ docker run -p 8080:8080 --env-file .env f3-auth
 
 Triggered by tags matching `auth@*` (e.g. `auth@1.0.0`). Each release deploys Cloud Run service `f3-auth3` (image `f3-auth3`), served at `staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys `f3-auth`; see [auth2 is frozen](#auth2-is-frozen).
 
-| Job                 | Description                                                                           |
-| ------------------- | ------------------------------------------------------------------------------------- |
-| `ci-gate`           | Waits for CI checks to pass on the tagged commit                                      |
-| `build`             | Builds Docker image, pushes to Artifact Registry (staging project)                    |
-| `deploy-staging`    | Deploys to Cloud Run in the staging GCP project (automatic)                           |
-| `deploy-production` | Promotes image to production Artifact Registry and deploys (manual approval required) |
+| Job              | Description                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `ci-gate`        | Waits for CI checks to pass on the tagged commit                                                                                |
+| `deploy-staging` | Builds the Docker image, pushes it to Artifact Registry and deploys to Cloud Run in the staging GCP project (approval required) |
+| `deploy-prod`    | Promotes image to production Artifact Registry and deploys (approval required)                                                  |
 
 **Infrastructure**:
 
