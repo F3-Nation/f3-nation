@@ -357,11 +357,13 @@ linking when email becomes available; it does not create placeholder F3 accounts
 Direct-email Downrange invitations require a usable email address. FNG creation
 can proceed without linking its optional battle buddy when the actor is unlinked.
 
-The disposable PostgreSQL tests run with `SLACKBOT_POSTGRES_TESTS=1`. CI runs
-the suites listed in the `test-slackbot-postgres` job of
-[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) independently of
-affected-workspace selection. The F3versary suite checks attendance
-eligibility and settings persistence against PostgreSQL.
+The disposable PostgreSQL tests carry the `postgres` marker, which
+`requires_postgres` in [`tests/postgres_fixture.py`](tests/postgres_fixture.py)
+applies. With Docker running, run them all with
+`SLACKBOT_POSTGRES_TESTS=1 uv run pytest -m postgres`. CI does the same in its
+`test-slackbot-postgres` job, independently of affected-workspace selection. The
+F3versary suite checks attendance eligibility and settings persistence against
+PostgreSQL.
 `SLACKBOT_POSTGRES_IMAGE` optionally overrides their pinned local PostgreSQL
 image; CI sets it to the same mirrored image the `test-suites` job uses for its
 database service. The fixture starts one container per pytest session, gives

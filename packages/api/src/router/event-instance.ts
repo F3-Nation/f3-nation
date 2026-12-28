@@ -862,8 +862,8 @@ export const eventInstanceRouter = {
         orgId: z.coerce.number(),
         seriesId: z.coerce.number().nullish(), // Link to series if this is a series instance
         seriesException: z.enum(SeriesException).nullish(), // Exception type for series instances
-        startDate: z.string(),
-        endDate: z.string().nullish(),
+        startDate: dbDateSchema,
+        endDate: dbDateSchema.nullish(),
         startTime: z.string().nullish(),
         endTime: z.string().nullish(),
         highlight: z.boolean().optional(),

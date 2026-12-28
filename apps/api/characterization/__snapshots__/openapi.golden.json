@@ -6361,6 +6361,7 @@
                   "endDate": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -6526,6 +6527,7 @@
                     ]
                   },
                   "startDate": {
+                    "format": "date",
                     "type": "string"
                   },
                   "startTime": {
@@ -17145,11 +17147,6 @@
                 "required": [
                   "name",
                   "isActive",
-                  "website",
-                  "phone",
-                  "twitter",
-                  "facebook",
-                  "instagram",
                   "orgType"
                 ],
                 "type": "object"
