@@ -236,6 +236,14 @@ describe("accountMerge.adminDirectMerge", () => {
     expect(await remainingUsers()).toEqual(everyone);
   });
 
+  it("finds an account whose stored email isn't a valid one", async () => {
+    const odd = address("josé..old");
+    await addUser("josé..old");
+    await expect(merge({ oldEmails: [odd] })).resolves.toMatchObject({
+      summary: { oldAccounts: [{ email: odd }] },
+    });
+  });
+
   it("refuses to delete the admin's own account", async () => {
     await expect(
       merge({ oldEmails: [address("admin")], commit: true }),
@@ -248,6 +256,8 @@ describe("accountMerge.adminDirectMerge", () => {
 
   it.each([
     ["a blank reason", { reason: " \n" }],
+    ["a NUL character in the reason", { reason: "a\u0000b" }],
+    ["a NUL character in an email", { oldEmails: ["a\u0000b@example.test"] }],
     ["no old email", { oldEmails: [] }],
     [
       "more than five old emails",

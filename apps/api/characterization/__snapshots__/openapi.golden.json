@@ -2080,11 +2080,15 @@
                   },
                   "keptEmail": {
                     "description": "Email of the account to keep.",
+                    "maxLength": 320,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "oldEmails": {
                     "description": "Emails of the accounts to merge into the kept one and delete, 1 to 5.",
                     "items": {
+                      "maxLength": 320,
+                      "minLength": 1,
                       "type": "string"
                     },
                     "maxItems": 5,

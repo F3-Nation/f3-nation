@@ -677,8 +677,18 @@ describe("executeMerge", () => {
         .update(schema.users)
         .set({ meta: { brought_by: first.userId, my_f3_why: "Health" } })
         .where(eq(schema.users.id, kept.userId));
+      await tx
+        .update(schema.users)
+        .set({ meta: { brought_by: other.userId } })
+        .where(eq(schema.users.id, second.userId));
 
-      await executeMerge(tx, params);
+      const summary = await executeMerge(tx, params);
+
+      // The kept account's own value goes, so the old account's is lost too.
+      expect(summary.oldAccounts.map((old) => old.lostProfileFields)).toEqual([
+        [],
+        ["brought_by"],
+      ]);
 
       const rows = await tx
         .select({ id: schema.users.id, meta: schema.users.meta })

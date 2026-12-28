@@ -535,12 +535,17 @@ const hasValue = (value: unknown) =>
   typeof value === "string" ? value.trim() !== "" : value != null;
 
 type User = typeof schema.users.$inferSelect;
-const lostProfileFields = (old: User, kept: User) => [
+const lostProfileFields = (old: User, kept: User, oldIds: number[]) => [
   ...PROFILE_FIELDS.filter(
     (field) => hasValue(old[field]) && !hasValue(kept[field]),
   ),
   ...META_PROFILE_FIELDS.filter(
-    (field) => hasValue(old.meta?.[field]) && !hasValue(kept.meta?.[field]),
+    (field) =>
+      hasValue(old.meta?.[field]) &&
+      (!hasValue(kept.meta?.[field]) ||
+        // The merge clears a reference from the kept account to itself.
+        (field === "brought_by" &&
+          oldIds.includes(Number(kept.meta?.[field])))),
   ),
 ];
 
@@ -567,7 +572,11 @@ const readMerge = async (
       userId: user.id,
       email: user.email,
       f3Name: user.f3Name,
-      lostProfileFields: lostProfileFields(user, keptUser),
+      lostProfileFields: lostProfileFields(
+        user,
+        keptUser,
+        oldUsers.map((old) => old.id),
+      ),
     })),
     attendance: {
       kept: countAttendance(attendance.kept),
