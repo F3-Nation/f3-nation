@@ -13,7 +13,7 @@ const MAX_USER_ID = 2_147_483_647;
 export const MAX_INTERVAL_DAYS = 30;
 /** How long a claim or release waits for a lock on the subject's user row, held by another one or by any write to it. */
 const LOCK_TIMEOUT = "5s";
-/** How long deleting old rows may delay a claim. With the lock wait, it stays under the 8 seconds the Slack bot waits. */
+/** How long deleting old rows may delay a claim. Short, because a caller that gives up first loses the reminder. */
 const CLEANUP_TIMEOUT = "1s";
 const DB_NOW = sql`timezone('utc'::text, now())`;
 
