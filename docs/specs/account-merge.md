@@ -70,7 +70,8 @@ nothing can create a new account with it.
 
 - **AC-27** — GIVEN any override, cleared decline or lifted email THEN the
   acting admin's user ID, the reason and the time are stored with it, and the
-  database refuses one stored without a non-blank reason.
+  database refuses one stored without an admin or a non-blank reason. Deleting
+  the admin's account later clears only the ID.
 
 ## 5. Roles & authorization (RBAC)
 

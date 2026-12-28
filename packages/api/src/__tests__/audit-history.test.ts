@@ -606,7 +606,7 @@ describe("audit history migration (#664)", () => {
       expect(captured?.count).toBe(1);
     }));
 
-  it("gives the audit helpers to the owner of the tracked tables", async () => {
+  it("gives the audit helpers and every tracked table to one owner", async () => {
     const owners = await db.execute<{ owner: string }>(sql`
       SELECT DISTINCT pg_get_userbyid(nspowner) AS owner
       FROM pg_namespace WHERE nspname IN ('audit', 'public_history')
@@ -614,8 +614,9 @@ describe("audit history migration (#664)", () => {
       SELECT pg_get_userbyid(p.proowner) FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'audit'
       UNION
-      SELECT pg_get_userbyid(relowner) FROM pg_class
-      WHERE oid = 'public.users'::regclass`);
+      SELECT pg_get_userbyid(c.relowner) FROM pg_class c
+      JOIN pg_trigger t ON t.tgrelid = c.oid
+      WHERE t.tgname LIKE 'zz\\_audit\\_%'`);
     expect(owners).toHaveLength(1);
   });
 

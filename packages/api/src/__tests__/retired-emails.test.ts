@@ -258,6 +258,119 @@ describe("retired emails", () => {
   });
 });
 
+describe("admin actions on merges", () => {
+  // Each records an action on the one row the fixture creates.
+  const actions = [
+    [
+      "a lifted email",
+      "retired_emails_lift_admin_update",
+      (admin: number | null) => sql`
+        UPDATE retired_emails
+        SET lifted_at = now(), lift_reason = 'asked', lifted_by_user_id = ${admin}
+        WHERE email = 'old-admin@example.test'`,
+      sql`SELECT lifted_by_user_id AS admin, lift_reason AS reason
+        FROM retired_emails WHERE email = 'old-admin@example.test'`,
+    ],
+    [
+      "an override",
+      "account_merge_emails_override_admin_update",
+      (admin: number | null) => sql`
+        UPDATE account_merge_request_emails
+        SET override_at = now(), override_hold_until = now(),
+          override_reason = 'asked', override_by_user_id = ${admin}
+        WHERE old_email = 'old-admin@example.test'`,
+      sql`SELECT override_by_user_id AS admin, override_reason AS reason
+        FROM account_merge_request_emails WHERE old_email = 'old-admin@example.test'`,
+    ],
+    [
+      "a cleared decline",
+      "account_merge_emails_decline_cleared_admin_update",
+      (admin: number | null) => sql`
+        UPDATE account_merge_request_emails
+        SET decline_cleared_at = now(), decline_cleared_reason = 'asked',
+          decline_cleared_by_user_id = ${admin}
+        WHERE old_email = 'old-admin@example.test'`,
+      sql`SELECT decline_cleared_by_user_id AS admin, decline_cleared_reason AS reason
+        FROM account_merge_request_emails WHERE old_email = 'old-admin@example.test'`,
+    ],
+  ] as const;
+
+  const seed = async (tx: Tx) => {
+    const kept = await insertUser(tx, "kept-admin@example.test");
+    await retire(tx, "old-admin@example.test", kept);
+    await tx.execute(sql`
+      WITH request AS (
+        INSERT INTO account_merge_requests (kept_user_id, expires_at)
+        VALUES (${kept}, now()) RETURNING id
+      )
+      INSERT INTO account_merge_request_emails (request_id, old_email)
+      SELECT id, 'old-admin@example.test' FROM request`);
+    return kept;
+  };
+
+  it.each(actions)(
+    "refuses %s that names no admin",
+    async (_name, constraint, record) => {
+      await fixture(async (tx) => {
+        await seed(tx);
+
+        const error = await refusal(tx, (inner) => inner.execute(record(null)));
+
+        expect(error).toMatchObject({
+          code: "23514",
+          constraint_name: constraint,
+        });
+      });
+    },
+  );
+
+  it.each(actions)(
+    "keeps %s when the admin's account is deleted",
+    async (_name, _constraint, record, read) => {
+      await fixture(async (tx) => {
+        await seed(tx);
+        const admin = await insertUser(tx, "admin-deleted@example.test");
+        await tx.execute(record(admin));
+        expect(await tx.execute(read)).toEqual([{ admin, reason: "asked" }]);
+
+        await tx.delete(schema.users).where(eq(schema.users.id, admin));
+
+        expect(await tx.execute(read)).toEqual([
+          { admin: null, reason: "asked" },
+        ]);
+      });
+    },
+  );
+
+  it("refuses rows inserted with an action that names no admin", async () => {
+    await fixture(async (tx) => {
+      const kept = await seed(tx);
+      const inserts = {
+        retired_emails_lift_admin_insert: sql`
+          INSERT INTO retired_emails (email, retired_into_user_id, lifted_at, lift_reason)
+          VALUES ('second-admin@example.test', ${kept}, now(), 'asked')`,
+        account_merge_emails_override_admin_insert: sql`
+          INSERT INTO account_merge_request_emails
+            (request_id, old_email, override_at, override_hold_until, override_reason)
+          SELECT id, 'second-admin@example.test', now(), now(), 'asked'
+          FROM account_merge_requests WHERE kept_user_id = ${kept}`,
+        account_merge_emails_decline_cleared_admin_insert: sql`
+          INSERT INTO account_merge_request_emails
+            (request_id, old_email, decline_cleared_at, decline_cleared_reason)
+          SELECT id, 'second-admin@example.test', now(), 'asked'
+          FROM account_merge_requests WHERE kept_user_id = ${kept}`,
+      };
+      for (const [constraint, insert] of Object.entries(inserts)) {
+        const error = await refusal(tx, (inner) => inner.execute(insert));
+        expect(error).toMatchObject({
+          code: "23514",
+          constraint_name: constraint,
+        });
+      }
+    });
+  });
+});
+
 describe("account merge requests", () => {
   const openRequest = async (tx: Tx, keptUserId: number) => {
     const [row] = await tx.execute<{ id: number }>(sql`

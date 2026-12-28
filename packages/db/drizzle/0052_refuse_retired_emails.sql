@@ -28,6 +28,13 @@ BEGIN
 END
 $$;
 --> statement-breakpoint
+-- It runs with its owner's rights, so it belongs to the owner of the tables.
+DO $$
+BEGIN
+  EXECUTE format('ALTER FUNCTION public.refuse_retired_email() OWNER TO %I',
+    (SELECT pg_get_userbyid(relowner) FROM pg_class WHERE oid = 'public.users'::regclass));
+END $$;
+--> statement-breakpoint
 REVOKE ALL ON FUNCTION public.refuse_retired_email() FROM PUBLIC;
 --> statement-breakpoint
 CREATE TRIGGER users_refuse_retired_email

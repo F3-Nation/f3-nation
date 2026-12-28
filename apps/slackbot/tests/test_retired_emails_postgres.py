@@ -43,6 +43,7 @@ def retire(session, email, kept_user_id, lifted=False):
             retired_into_user_id=kept_user_id,
             lifted_at=datetime.now(timezone.utc).replace(tzinfo=None) if lifted else None,
             lift_reason="The PAX asked to use it again" if lifted else None,
+            lifted_by_user_id=kept_user_id if lifted else None,
         )
     )
     session.commit()

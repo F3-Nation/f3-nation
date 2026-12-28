@@ -1,6 +1,6 @@
 {
-  "id": "29e1e4f5-ebaf-4a04-9305-0590186ad37d",
-  "prevId": "2b93935e-0862-4b0a-b2d2-7d374fac163f",
+  "id": "a559150e-5ecd-45e8-8dc5-7eb3c634c231",
+  "prevId": "8bc314da-0a53-4a82-8c26-63b74464e0a7",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -328,6 +328,21 @@
         }
       },
       "indexes": {
+        "idx_account_merge_requests_kept_user_id": {
+          "name": "idx_account_merge_requests_kept_user_id",
+          "columns": [
+            {
+              "expression": "kept_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        },
         "account_merge_requests_one_open_per_user": {
           "name": "account_merge_requests_one_open_per_user",
           "columns": [
@@ -5413,7 +5428,23 @@
           "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "idx_retired_emails_retired_into_user_id": {
+          "name": "idx_retired_emails_retired_into_user_id",
+          "columns": [
+            {
+              "expression": "retired_into_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
       "foreignKeys": {
         "retired_emails_retired_into_user_id_users_id_fk": {
           "name": "retired_emails_retired_into_user_id_users_id_fk",

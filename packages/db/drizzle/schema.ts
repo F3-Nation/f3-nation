@@ -582,6 +582,8 @@ export const accountMergeRequests = pgTable(
       .notNull(),
   },
   (table) => [
+    // The partial index below can't serve the foreign key's cascade.
+    index("idx_account_merge_requests_kept_user_id").on(table.keptUserId),
     uniqueIndex("account_merge_requests_one_open_per_user")
       .on(table.keptUserId)
       .where(sql`${table.status} = 'open'`),
@@ -696,6 +698,9 @@ export const retiredEmails = pgTable(
     liftReason: text("lift_reason"),
   },
   (table) => [
+    index("idx_retired_emails_retired_into_user_id").on(
+      table.retiredIntoUserId,
+    ),
     check(
       "retired_emails_lift_complete",
       sql`(${table.liftedAt} IS NULL) = (${table.liftReason} IS NULL) AND (${table.liftReason} IS NULL OR ${table.liftReason} ~ '[^[:space:]]')`,
