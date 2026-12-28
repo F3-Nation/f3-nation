@@ -1113,6 +1113,92 @@ describe("Org Router", () => {
       expect(result.org?.name).toBe(updatedName);
     });
 
+    it("keeps contact fields an update leaves out and clears the ones sent empty", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrgTree().create({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      createdOrgIds.push(region.id);
+      const contact = {
+        website: "https://ao.example.com",
+        phone: "555-0100",
+        twitter: "https://x.com/testao",
+        facebook: "https://www.facebook.com/testao",
+        instagram: "https://www.instagram.com/testao",
+      };
+      const [ao] = await db
+        .insert(schema.orgs)
+        .values({
+          name: `Contact AO ${uniqueId()}`,
+          orgType: "ao",
+          parentId: region.id,
+          isActive: true,
+          ...contact,
+        })
+        .returning();
+      if (!ao) throw new Error("Failed to create AO");
+      createdOrgIds.push(ao.id);
+      const client = createTestClient();
+      const storedAo = async () =>
+        (
+          await db.select().from(schema.orgs).where(eq(schema.orgs.id, ao.id))
+        )[0];
+
+      const update = {
+        id: ao.id,
+        name: `Renamed AO ${uniqueId()}`,
+        orgType: "ao" as const,
+        parentId: region.id,
+        isActive: true,
+        email: null,
+        description: null,
+      };
+      await client.org.crupdate(update);
+      expect(await storedAo()).toMatchObject({ name: update.name, ...contact });
+
+      await client.org.crupdate({ ...update, website: "", phone: null });
+      expect(await storedAo()).toMatchObject({
+        ...contact,
+        website: null,
+        phone: null,
+      });
+    });
+
+    it("creates an org without contact fields", async () => {
+      await mockAuthWithSession(await createAdminSession());
+      const nation = await getOrCreateF3NationOrg();
+      const region = await createOrgTree().create({
+        orgType: "region",
+        parentId: nation.id,
+      });
+      createdOrgIds.push(region.id);
+
+      const { org } = await createTestClient().org.crupdate({
+        name: `No contact AO ${uniqueId()}`,
+        orgType: "ao",
+        parentId: region.id,
+        isActive: true,
+        email: null,
+        description: null,
+      });
+      if (!org) throw new Error("Failed to create AO");
+      createdOrgIds.push(org.id);
+
+      const [stored] = await db
+        .select()
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, org.id));
+      expect(stored).toMatchObject({
+        website: null,
+        phone: null,
+        twitter: null,
+        facebook: null,
+        instagram: null,
+      });
+    });
+
     it("notifies the destination region after moving an AO with another qualifying event there", async () => {
       await mockAuthWithSession(await createAdminSession());
       const client = createTestClient();

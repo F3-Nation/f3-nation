@@ -199,7 +199,14 @@ describe("API client (oRPC)", () => {
 
   it("getRegions returns orgs from me.regions()", async () => {
     mockMe.regions.mockResolvedValueOnce({
-      orgs: [{ id: 1, name: "Charlotte", isActive: true }],
+      orgs: [
+        {
+          id: 1,
+          name: "Charlotte",
+          isActive: true,
+          isHomeRegionEligible: false,
+        },
+      ],
     });
 
     const { getRegions } = await import("@/lib/api/client");
@@ -208,7 +215,35 @@ describe("API client (oRPC)", () => {
     expect(mockMe.regions).toHaveBeenCalledOnce();
     expect(regions).toHaveLength(1);
     expect(regions[0]?.name).toBe("Charlotte");
+    expect(regions[0]?.isHomeRegionEligible).toBe(false);
   });
+
+  it.each([undefined, "false"])(
+    "keeps unverified regions for display only (%s)",
+    async (flag) => {
+      const eligible = {
+        id: 2,
+        name: "South",
+        isActive: true,
+        isHomeRegionEligible: true,
+      };
+      mockMe.regions.mockResolvedValueOnce({
+        orgs: [
+          { id: 1, name: "North", isActive: true, isHomeRegionEligible: flag },
+          eligible,
+        ],
+      });
+      const { getRegions } = await import("@/lib/api/client");
+      expect(await getRegions()).toEqual([
+        { id: 1, name: "North", isActive: true, isHomeRegionEligible: false },
+        eligible,
+      ]);
+      expect(logWarn).toHaveBeenCalledWith("me.regions.invalid_eligibility", {
+        invalidCount: 1,
+        totalCount: 2,
+      });
+    },
+  );
 
   it("getMyBreakdown asks me.breakdown() for the year and returns it", async () => {
     const breakdown = { year: 2025, totals: { posts: 3 } };

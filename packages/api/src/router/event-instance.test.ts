@@ -1866,6 +1866,85 @@ describe("Event Instance Router", () => {
       expect(result).toEqual(saved);
     });
 
+    it.each([
+      ["startDate", "zzz"],
+      ["startDate", ""],
+      ["startDate", "2027-02-30"],
+      ["startDate", "0000-01-01"],
+      ["startDate", "infinity"],
+      ["startDate", "2027-1-6"],
+      ["startDate", "2027-01-06T00:00:00.000Z"],
+      ["endDate", "zzz"],
+      ["endDate", ""],
+      ["endDate", "2027-02-30"],
+      ["endDate", "0000-01-01"],
+      ["endDate", "infinity"],
+    ])(
+      "should reject %s %j and leave the row unchanged",
+      async (field, date) => {
+        await mockAuthWithSession(await createAdminSession());
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create region");
+        const instance = await createTestEventInstance(region.id);
+        if (!instance) throw new Error("Failed to create event instance");
+
+        await expect(
+          createTestClient().eventInstance.crupdate({
+            id: instance.id,
+            name: "Changed",
+            orgId: region.id,
+            startDate: "2027-01-05",
+            [field]: date,
+          }),
+        ).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          data: { issues: [{ path: [field] }] },
+        });
+
+        const [row] = await db
+          .select()
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, instance.id));
+        expect(row).toEqual(instance);
+      },
+    );
+
+    it("should save YYYY-MM-DD dates and clear the end date with null", async () => {
+      await mockAuthWithSession(await createAdminSession());
+
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create region");
+      const instance = await createTestEventInstance(region.id);
+      if (!instance) throw new Error("Failed to create event instance");
+
+      const save = async (endDate: string | null) => {
+        await createTestClient().eventInstance.crupdate({
+          id: instance.id,
+          orgId: region.id,
+          startDate: "2027-01-05",
+          endDate,
+        });
+        const [row] = await db
+          .select({
+            startDate: schema.eventInstances.startDate,
+            endDate: schema.eventInstances.endDate,
+          })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, instance.id));
+        return row;
+      };
+
+      expect(await save("2027-01-06")).toEqual({
+        startDate: "2027-01-05",
+        endDate: "2027-01-06",
+      });
+      expect(await save(null)).toEqual({
+        startDate: "2027-01-05",
+        endDate: null,
+      });
+    });
+
     it("should keep the stored name when an update omits the name", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);

@@ -264,6 +264,9 @@ const saved = async () => {
   return submittedPayload();
 };
 
+const START_DATE_ERROR = "Start date must be a real date with a 4-digit year";
+const END_DATE_ERROR = "End date must be a real date with a 4-digit year";
+
 describe("EventInstanceFormSchema", () => {
   const valid = {
     orgId: 42,
@@ -358,6 +361,21 @@ describe("EventInstanceFormSchema", () => {
     });
   });
 
+  describe("date format", () => {
+    it.each([
+      ["startDate", "20270-01-06", START_DATE_ERROR],
+      ["startDate", "2027-02-30", START_DATE_ERROR],
+      ["endDate", "20270-01-08", END_DATE_ERROR],
+      ["endDate", "2027-02-30", END_DATE_ERROR],
+    ])("rejects %s %s", (field, date, message) => {
+      expect(messagesFor(parse({ [field]: date }), field)).toEqual([message]);
+    });
+
+    it("accepts a cleared end date", () => {
+      expect(parse({ endDate: "" }).success).toBe(true);
+    });
+  });
+
   describe("required fields", () => {
     // The form seeds orgId to 0 before an AO is picked, so a plain
     // `z.number()` would accept the placeholder as a real organization.
@@ -380,9 +398,9 @@ describe("EventInstanceFormSchema", () => {
       const result = parse({ startDate: "" });
 
       expect(result.success).toBe(false);
-      expect(messagesFor(result, "startDate")).toContain(
+      expect(messagesFor(result, "startDate")).toEqual([
         "Start date is required",
-      );
+      ]);
     });
   });
 });
@@ -746,6 +764,26 @@ describe("AdminEventInstancesModal", () => {
       expect(document.activeElement).toBe(field("End time (optional)"));
       expect(crupdateMutateAsync).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ["Start date", "20270-01-06", START_DATE_ERROR],
+      ["End date (optional)", "20270-01-08", END_DATE_ERROR],
+    ])(
+      "blocks the mutation and shows the message when %s is %s",
+      async (label, date, message) => {
+        renderEditing();
+        await waitFor(() => {
+          expect(field("Start date").value).toBe("2026-09-01");
+        });
+
+        fireEvent.change(field(label), { target: { value: date } });
+        save();
+
+        expect(await screen.findByText(message)).toBeTruthy();
+        expect(field(label).getAttribute("aria-invalid")).toBe("true");
+        expect(crupdateMutateAsync).not.toHaveBeenCalled();
+      },
+    );
 
     it("blocks the mutation and shows the message when the dates are out of order", async () => {
       renderEditing({ startDate: "2026-09-01", endDate: "2026-08-31" });

@@ -6361,6 +6361,7 @@
                   "endDate": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -6526,6 +6527,7 @@
                     ]
                   },
                   "startDate": {
+                    "format": "date",
                     "type": "string"
                   },
                   "startTime": {
@@ -6849,13 +6851,19 @@
                     "type": "array"
                   },
                   "eventInstanceId": {
-                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `orgId` and `eventTypeId` are then required.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
                   },
                   "eventTypeId": {
                     "description": "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "expectedOrgId": {
+                    "description": "For an existing event, refuse the save with a conflict if its current org differs. This does not request a move. Ignored on creation.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6908,7 +6916,7 @@
                     "type": "string"
                   },
                   "orgId": {
-                    "description": "The event's AO (or other org)",
+                    "description": "The event's AO (or other org). Required on creation. Omit to keep the current org.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6949,7 +6957,6 @@
                   }
                 },
                 "required": [
-                  "orgId",
                   "startDate",
                   "name",
                   "backblast",
@@ -15860,7 +15867,7 @@
     },
     "/v1/me/regions": {
       "get": {
-        "description": "Return all regions (active and inactive) for the region dropdown. Each region includes an isActive flag so the UI can restrict new selections to active ones.",
+        "description": "Return all regions so a saved choice stays visible. Offer only eligible regions for a new home region.",
         "operationId": "me.regions",
         "parameters": [
           {
@@ -15874,24 +15881,33 @@
                 "schema": {
                   "properties": {
                     "orgs": {
+                      "description": "Every region in name order, including ones not eligible as a new home region.",
                       "items": {
                         "properties": {
                           "id": {
+                            "description": "Region organization ID.",
                             "maximum": 9007199254740991,
                             "minimum": 1,
                             "type": "integer"
                           },
                           "isActive": {
+                            "description": "Whether the region itself is active.",
+                            "type": "boolean"
+                          },
+                          "isHomeRegionEligible": {
+                            "description": "Whether the region has a complete, active path to a root within the home region depth limit.",
                             "type": "boolean"
                           },
                           "name": {
+                            "description": "Region name.",
                             "type": "string"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "isActive"
+                          "isActive",
+                          "isHomeRegionEligible"
                         ],
                         "type": "object"
                       },
@@ -17055,11 +17071,6 @@
                 "required": [
                   "name",
                   "isActive",
-                  "website",
-                  "phone",
-                  "twitter",
-                  "facebook",
-                  "instagram",
                   "orgType"
                 ],
                 "type": "object"
