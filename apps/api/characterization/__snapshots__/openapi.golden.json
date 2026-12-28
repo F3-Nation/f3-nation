@@ -549,7 +549,6 @@
                   "aoLogo": {
                     "anyOf": [
                       {
-                        "format": "uri",
                         "type": "string"
                       },
                       {
@@ -558,13 +557,18 @@
                     ]
                   },
                   "aoName": {
-                    "minLength": 2,
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "aoWebsite": {
                     "anyOf": [
                       {
-                        "format": "uri",
                         "type": "string"
                       },
                       {
@@ -717,7 +721,6 @@
                   "locationAddress": {
                     "anyOf": [
                       {
-                        "minLength": 5,
                         "type": "string"
                       },
                       {
@@ -738,7 +741,6 @@
                   "locationCity": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -749,7 +751,6 @@
                   "locationCountry": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -768,15 +769,28 @@
                     ]
                   },
                   "locationLat": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationLng": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationState": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -787,7 +801,6 @@
                   "locationZip": {
                     "anyOf": [
                       {
-                        "minLength": 3,
                         "type": "string"
                       },
                       {
@@ -24291,7 +24304,6 @@
                       "aoLogo": {
                         "anyOf": [
                           {
-                            "format": "uri",
                             "type": "string"
                           },
                           {
@@ -24300,13 +24312,18 @@
                         ]
                       },
                       "aoName": {
-                        "minLength": 2,
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "aoWebsite": {
                         "anyOf": [
                           {
-                            "format": "uri",
                             "type": "string"
                           },
                           {
@@ -24459,7 +24476,6 @@
                       "locationAddress": {
                         "anyOf": [
                           {
-                            "minLength": 5,
                             "type": "string"
                           },
                           {
@@ -24480,7 +24496,6 @@
                       "locationCity": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -24491,7 +24506,6 @@
                       "locationCountry": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -24510,15 +24524,28 @@
                         ]
                       },
                       "locationLat": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationLng": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationState": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -24529,7 +24556,6 @@
                       "locationZip": {
                         "anyOf": [
                           {
-                            "minLength": 3,
                             "type": "string"
                           },
                           {
