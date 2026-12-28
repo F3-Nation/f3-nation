@@ -16,6 +16,7 @@ from logging import Logger
 from typing import Any, Dict, List, Tuple
 from urllib.parse import urlparse
 
+import pillow_heif
 import pytz
 import requests
 from f3_data_models.models import (
@@ -41,6 +42,9 @@ from utilities import constants, storage
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.database.orm import SlackSettings
 from utilities.slack_tokens.store import SlackSpaceInstallationStore
+
+# Pillow cannot read iPhone HEIC/HEIF photos until pillow-heif registers its opener.
+pillow_heif.register_heif_opener()
 
 REGION_RECORDS: Dict[str, SlackSettings] = {}
 SLACK_USERS: Dict[tuple[str, str], SlackUser] = {}
@@ -1153,6 +1157,19 @@ def listed_names(names: List[str], limit: int = LISTED_NAMES_LIMIT) -> str:
     return shown
 
 
+_HEIC_FILETYPES = {"heic", "heif"}
+_HEIC_MIMETYPES = {"image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"}
+_HEIC_NAME_SUFFIXES = (".heic", ".heif")
+
+
+def _is_heic_upload(file: Dict[str, Any]) -> bool:
+    """True for HEIC/HEIF uploads, identified by Slack's filetype, mimetype or file name."""
+    filetype = str(file.get("filetype") or "").strip().lower()
+    mimetype = str(file.get("mimetype") or "").split(";")[0].strip().lower()
+    name = str(file.get("name") or "").strip().lower()
+    return filetype in _HEIC_FILETYPES or mimetype in _HEIC_MIMETYPES or name.endswith(_HEIC_NAME_SUFFIXES)
+
+
 def upload_files_to_storage(
     files: List[Dict[str, str]],
     client: WebClient,
@@ -1172,6 +1189,10 @@ def upload_files_to_storage(
     every input file. Copies of it already stored are deleted only when ``file_name``
     is unset; under a caller-chosen ``file_name`` they stay, because they replace an
     object a saved URL may point to.
+
+    HEIC/HEIF photos are always converted to PNG, even when no caller flags are set.
+    When a PNG is required (``enforce_png`` or a HEIC/HEIF upload) and the image cannot
+    be opened, the file fails instead of being stored unconverted.
     """
     file_list = []
     file_send_list = []
@@ -1213,13 +1234,17 @@ def upload_files_to_storage(
                     else:
                         logger.error(f"Error downloading thumbnail for file {file['id']}: HTTP {r_low_res.status_code}")
 
-            change_to_png = enforce_png and file["filetype"] != "png"
-            if enforce_square or max_height or change_to_png:
+            is_heic = _is_heic_upload(file)
+            convert_to_png = is_heic or (enforce_png and file["filetype"] != "png")
+            png_required = enforce_png or is_heic
+            if enforce_square or max_height or convert_to_png:
                 img = None
-                if file_mimetype.startswith("image/"):
+                open_error = None
+                if convert_to_png or (file_mimetype or "").lower().startswith("image/"):
                     try:
                         img = Image.open(io.BytesIO(content))
                     except Exception as e:
+                        open_error = e
                         logger.error(f"Error opening image: {e}")
 
                 # If we have an image, apply enforce_square and max_height
@@ -1237,13 +1262,15 @@ def upload_files_to_storage(
                     if max_height is not None and img.height > max_height:
                         img = img.resize((max_height, max_height), Image.LANCZOS)
                     # Re-encode the possibly modified image
-                    img_format = "PNG" if file["filetype"] == "heic" or change_to_png else source_format
+                    img_format = "PNG" if convert_to_png else source_format
                     if img_format == "PNG" and not current_file_name.endswith(".png"):
                         current_file_name = f"{file_id}.png"
                         file_mimetype = "image/png"
                     buffer = io.BytesIO()
                     img.save(buffer, format=img_format, quality=95, optimize=True)
                     content = buffer.getvalue()
+                elif png_required:
+                    raise ValueError(f"Could not convert image to PNG: {open_error or 'not an image'}")
 
             # Nothing is added to the returned lists until every copy is stored, so a
             # failure never returns a thumbnail without its full-size file.
