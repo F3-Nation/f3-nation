@@ -100,11 +100,14 @@ checks editor access on the stored host and rejects an inactive workout or a
 host or region mismatch. Send the closure state and optional reason, not the
 schedule or a copy of metadata: unrelated edits must survive the save.
 
-### Event instance dates
+### Event instance dates and event types
 
 `POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
 `YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
-empty string is refused.
+empty string is refused. An `eventTypeIds` list with an id that doesn't exist,
+or with more than 1,000 ids, is also refused with a 400. So is a legacy
+`eventTypeId` that doesn't exist, but 0 counts as not sent. A retired event
+type is accepted.
 
 ### Recurring workout end dates
 

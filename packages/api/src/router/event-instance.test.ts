@@ -1945,6 +1945,175 @@ describe("Event Instance Router", () => {
       });
     });
 
+    describe("with an event type that does not exist", () => {
+      const UNKNOWN_ID = 999_999_999;
+
+      const setup = async () => {
+        await mockAuthWithSession(await createAdminSession());
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create region");
+        const eventType = await createTestEventType();
+        if (!eventType) throw new Error("Failed to create event type");
+        const instance = await createTestEventInstance(region.id);
+        if (!instance) throw new Error("Failed to create event instance");
+        await db.insert(schema.eventInstancesXEventTypes).values({
+          eventInstanceId: instance.id,
+          eventTypeId: eventType.id,
+        });
+
+        const readSaved = async () => ({
+          rows: await db
+            .select()
+            .from(schema.eventInstances)
+            .where(eq(schema.eventInstances.orgId, region.id)),
+          types: await db
+            .select()
+            .from(schema.eventInstancesXEventTypes)
+            .where(
+              eq(schema.eventInstancesXEventTypes.eventInstanceId, instance.id),
+            ),
+        });
+        return { region, eventType, instance, readSaved };
+      };
+
+      it.each([
+        ["eventTypeIds", () => ({ eventTypeIds: [UNKNOWN_ID] })],
+        [
+          "eventTypeIds next to a real one",
+          (id: number) => ({ eventTypeIds: [id, UNKNOWN_ID] }),
+        ],
+        ["the legacy eventTypeId", () => ({ eventTypeId: UNKNOWN_ID })],
+      ])("should reject it in %s and change nothing", async (_label, types) => {
+        const { region, eventType, instance, readSaved } = await setup();
+        const before = await readSaved();
+        const input = {
+          name: "Changed",
+          orgId: region.id,
+          startDate: "2027-01-05",
+          ...types(eventType.id),
+        };
+        const rejection = {
+          code: "BAD_REQUEST",
+          message: `Event type not found: ${UNKNOWN_ID}`,
+        };
+
+        const { eventInstance } = createTestClient();
+        await expect(
+          eventInstance.crupdate({ ...input, id: instance.id }),
+        ).rejects.toMatchObject(rejection);
+        await expect(eventInstance.crupdate(input)).rejects.toMatchObject(
+          rejection,
+        );
+
+        expect(await readSaved()).toEqual(before);
+      });
+
+      it.each([
+        ["eventTypeIds", { eventTypeIds: [2_147_483_648] }],
+        ["eventTypeIds", { eventTypeIds: [1.5] }],
+        ["eventTypeId", { eventTypeId: 2_147_483_648 }],
+        ["eventTypeId", { eventTypeId: 1.5 }],
+      ])(
+        "should reject an id Postgres cannot store: %s %j",
+        async (field, types) => {
+          const { region, instance, readSaved } = await setup();
+          const before = await readSaved();
+
+          await expect(
+            createTestClient().eventInstance.crupdate({
+              id: instance.id,
+              name: "Changed",
+              orgId: region.id,
+              startDate: "2027-01-05",
+              ...types,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            data: {
+              issues: [{ path: expect.arrayContaining([field]) as string[] }],
+            },
+          });
+
+          expect(await readSaved()).toEqual(before);
+        },
+      );
+
+      it("should reject more than 1000 ids and accept 1000", async () => {
+        const { region, eventType, instance, readSaved } = await setup();
+        const before = await readSaved();
+        const save = (length: number) =>
+          createTestClient().eventInstance.crupdate({
+            id: instance.id,
+            name: "Changed",
+            orgId: region.id,
+            startDate: "2027-01-05",
+            eventTypeIds: Array.from({ length }, () => eventType.id),
+          });
+
+        await expect(save(1001)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          data: { issues: [{ path: ["eventTypeIds"] }] },
+        });
+        expect(await readSaved()).toEqual(before);
+
+        await save(1000);
+        const saved = await readSaved();
+        expect(saved.rows).toMatchObject([{ name: "Changed" }]);
+        expect(saved.types).toEqual(before.types);
+      });
+
+      it("should refuse an editor of another org before checking the id", async () => {
+        const { region, instance, readSaved } = await setup();
+        const before = await readSaved();
+        const other = await createTestRegion();
+        if (!other) throw new Error("Failed to create region");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: other.id, orgName: other.name }),
+        );
+        const input = {
+          name: "Changed",
+          orgId: region.id,
+          startDate: "2027-01-05",
+          eventTypeIds: [UNKNOWN_ID],
+        };
+
+        const { eventInstance } = createTestClient();
+        await expect(
+          eventInstance.crupdate({ ...input, id: instance.id }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+        await expect(eventInstance.crupdate(input)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+        });
+
+        expect(await readSaved()).toEqual(before);
+      });
+
+      it("should still save a retired event type", async () => {
+        const { region, instance, readSaved } = await setup();
+        const retired = await createTestEventType();
+        if (!retired) throw new Error("Failed to create event type");
+        await db
+          .update(schema.eventTypes)
+          .set({ isActive: false })
+          .where(eq(schema.eventTypes.id, retired.id));
+
+        await createTestClient().eventInstance.crupdate({
+          id: instance.id,
+          name: "Changed",
+          orgId: region.id,
+          startDate: "2027-01-05",
+          eventTypeIds: [retired.id],
+        });
+
+        const saved = await readSaved();
+        expect(saved.rows).toMatchObject([{ name: "Changed" }]);
+        expect(saved.types).toEqual([
+          { eventInstanceId: instance.id, eventTypeId: retired.id },
+        ]);
+      });
+    });
+
     it("should keep the stored name when an update omits the name", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
@@ -2587,12 +2756,11 @@ describe("Event Instance Router", () => {
       expect(await readAssociations(instanceId)).toEqual([first.id]);
     });
 
-    // Regression: the association is rewritten as DELETE-then-INSERT. A bogus
-    // eventTypeId violates event_instances_x_event_types_event_type_id_fkey on
-    // the INSERT — i.e. after the DELETE has already run. Without a surrounding
-    // transaction the delete commits on its own and the caller silently loses
-    // the association they never asked to remove.
-    it("should roll back the event type association when the rewrite fails mid-flow", async () => {
+    // The association is rewritten as DELETE-then-INSERT, and the event tag is
+    // written after it. An unknown tag violates a foreign key once the event
+    // types are already cleared. Without a surrounding transaction the caller
+    // would lose the association although the save failed.
+    it("should roll back the event type association when a later write fails", async () => {
       const session = await createAdminSession();
       await mockAuthWithSession(session);
 
@@ -2622,9 +2790,14 @@ describe("Event Instance Router", () => {
           id: instance.id,
           orgId: ao.id,
           startDate: instance.startDate,
-          eventTypeIds: [999999999],
+          eventTypeIds: [],
+          eventTagId: 999999999,
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({
+        cause: {
+          constraint_name: "event_tags_x_event_instances_event_tag_id_fkey",
+        },
+      });
 
       const associations = await db
         .select({
