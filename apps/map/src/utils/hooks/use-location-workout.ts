@@ -48,3 +48,11 @@ export function useLocationWorkout({
 
   return query;
 }
+
+export function editableSeries<T>(
+  location: { events: T[]; datedSeries?: T[] } | null | undefined,
+) {
+  return location
+    ? [...location.events, ...(location.datedSeries ?? [])]
+    : undefined;
+}
