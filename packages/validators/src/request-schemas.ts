@@ -140,6 +140,7 @@ const PriorLocationValues = z.object({
   locationDescription: z.string().nullish(),
 } satisfies PriorValuesShape<LocationFieldsType>);
 
+// Any text, with a blank one read as missing.
 const recordedText = optionalAddressField(z.string());
 
 // The AO and location of a workout being edited. The request doesn't change

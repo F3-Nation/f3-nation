@@ -73,8 +73,8 @@ accurate while regions retain control over their own data.
   map — it is shown read-only and changed only in Admin — so there is no
   user-entered logo URL to validate here.)
   An `edit_event` request doesn't apply the AO and address rules: its form
-  doesn't show those values, and it records the stored ones unchanged so Admin
-  can show where the workout is.
+  doesn't show those values, and it records them, with a blank one as missing,
+  only so a reviewer can see where the workout is.
 - **AC-6** — GIVEN a signed-in user with a session email WHEN a request modal
   opens THEN the "Your Email" field is prefilled with that email and disabled.
 
