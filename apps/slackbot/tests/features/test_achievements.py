@@ -1039,17 +1039,20 @@ def test_an_unreadable_award_reply_is_an_unknown_outcome(award_bot, monkeypatch,
     assert "slackbot.achievement.award_unconfirmed" in award_bot.logger.log.call_args.args[2]
 
 
-def test_the_workspace_stays_locked_until_the_api_answers(award_bot):
+def test_the_workspace_is_held_for_the_api_call_and_released_before_announcing(award_bot):
     release = award_bot.transaction.return_value.__exit__
     release.return_value = False
     released_during_call = []
+    released_during_posts = []
     award_bot.award.side_effect = lambda *_: (
         released_during_call.append(release.called) or {"awardedUserIds": [101, 102], "alreadyAwardedUserIds": []}
     )
+    award_bot.client.chat_postMessage.side_effect = lambda **_: released_during_posts.append(release.called)
 
     award_bot.submit()
 
     assert released_during_call == [False]
+    assert released_during_posts == [True, True]
     release.assert_called_once()
 
 

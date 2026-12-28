@@ -32,8 +32,8 @@ to check the person making the request, not the recipients.
 - **AC-5** — Refusal saves no awards and announces nothing. Slackbot explains
   the refusal privately to the requester when it can reach them.
 - **AC-6** — If a selected PAX already holds the award for the period, the others
-  are still awarded and announced, and Slackbot privately identifies the existing
-  holders.
+  are still awarded, any announcement covers only them, and Slackbot privately
+  identifies the existing holders.
 - **AC-7** — A workspace mismatch triggers a settings refresh and a private
   request to reopen the form.
 
