@@ -54,6 +54,18 @@ describe("proxy middleware", () => {
     expect(response.headers.get("location")).toBeNull();
   });
 
+  it.each([
+    "/account-merge/decline",
+    "/api/account-merge/decline",
+    "/api/account-merge/decline/view",
+  ])("allows %s through, since an email link opens it", async (path) => {
+    const { proxy } = await import("../src/proxy");
+    const response = await proxy(makeRequest(path));
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("location")).toBeNull();
+  });
+
   it("redirects an unauthenticated request to a protected path", async () => {
     const { proxy } = await import("../src/proxy");
     const response = await proxy(makeRequest("/profile"));

@@ -117,9 +117,11 @@ module "app" {
     NEXT_PUBLIC_API_URL     = "https://staging.api.f3nation.com"
     NEXT_PUBLIC_ADMIN_URL   = "https://staging.admin.f3nation.com"
     NEXT_PUBLIC_MAP_URL     = "https://staging.map.f3nation.com"
+    NEXT_PUBLIC_ME_URL      = "https://staging.me.f3nation.com"
     AUTH_TRUSTED_ISSUERS    = "https://staging.auth2.f3nation.com,https://staging.auth3.f3nation.com"
     AUTH_TRUSTED_CLIENT_IDS = "f3-me-staging,f3-admin-staging"
     EMAIL_FROM              = "F3 Support <support@f3nation.com>"
+    EMAIL_IT_DESTINATIONS   = "it@f3nation.com"
     STRAVA_CLIENT_ID        = "185734"
     LOG_LEVEL               = "debug"
   }

@@ -23,8 +23,12 @@ nothing can create a new account with it.
   [migration 0052](../../packages/db/drizzle/0052_refuse_retired_emails.sql).
   The merge itself is
   [`packages/api/src/lib/account-merge.ts`](../../packages/api/src/lib/account-merge.ts),
-  and its endpoints are in
+  requests, codes and declines are in
+  [`packages/api/src/lib/account-merge-requests.ts`](../../packages/api/src/lib/account-merge-requests.ts),
+  and the endpoints are in
   [`packages/api/src/router/account-merge.ts`](../../packages/api/src/router/account-merge.ts).
+  The page behind an email's "This wasn't me" link is
+  [`apps/me/src/app/account-merge/decline`](../../apps/me/src/app/account-merge/decline/page.tsx).
 - How Slack identities link to F3 users:
   [Slack identities within a workspace](slackbot-workspace-identities.md).
 - The merge tables are in [database audit history](database-audit-history.md).
@@ -50,16 +54,76 @@ nothing can create a new account with it.
 
 - As a PAX with two F3 accounts, I want to merge them into the one I sign in
   with so that all my attendance, roles and achievements are in one place.
+- As a PAX who gets a merge code I didn't ask for, I want to stop the merge
+  from the email so that nobody takes my account.
 - As a PAX whose old email was merged away, I want no app to create a new
   account with it so that nobody can sign in to a second, empty account
   instead of mine.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
+### Requesting
+
+A refusal carries a machine-readable reason in the error's `data.reason`.
+
+- **AC-1** — GIVEN a signed-in user WHEN they submit one to five old emails
+  THEN a merge request is created for their account. Each email is pinned to
+  the F3 user ID that holds it at that moment, the request expires 14 days
+  later, and no account data changes.
+- **AC-2** — GIVEN a submission WHEN any email has no F3 user, is the
+  requester's own email (case-insensitive), is already in another open
+  request, or belongs to an account that is the kept account of another open
+  request THEN the call fails with `BAD_REQUEST` and no request is created.
+- **AC-3** — GIVEN a requester whose account is listed as an old email in
+  another open request, or who already has an open request, WHEN they submit
+  THEN the call fails with `CONFLICT` and nothing is created.
+- **AC-4** — GIVEN an open request WHEN the requester reads it THEN they get
+  each old email's status (awaiting code, verified, declined, override hold
+  until a stated time). For the emails already proven, they also get the
+  summary of what moves, what is already on the kept account, what is deleted,
+  and which profile fields exist only on an old account. An email still
+  awaiting its code shows nothing about its account.
+- **AC-5** — GIVEN an open request WHEN the requester cancels it THEN it is
+  cancelled, its codes are rejected, and its decline links show that the
+  request is no longer active. Each old email that was sent a code is told.
+- **AC-6** — GIVEN a request past its expiry WHEN anyone sends a code, enters
+  a code or declines THEN the action is refused and the request shows as
+  expired. The requester may start a new request.
+
 ### Proving ownership
 
+- **AC-7** — GIVEN an open request WHEN the requester asks for a code for an
+  old email THEN a 6-digit code is emailed to that address and to no other.
+  The email names the destination email and F3 name, says that entering the
+  code merges the old account into it and deletes the old account, says never
+  to share the code, and has a "This wasn't me" link. The code is valid for 10
+  minutes, and sending a new one invalidates the previous one. Every email
+  about the same old email in a request has the same link.
+- **AC-8** — GIVEN five codes already sent to one old email in the last 24
+  hours, over all requests, WHEN another is requested THEN the call fails with
+  `TOO_MANY_REQUESTS` and no email is sent. A code that could not be emailed
+  doesn't count.
+- **AC-9** — GIVEN a valid code WHEN the requester enters it from their own
+  signed-in session THEN that old email is verified. The same code entered for
+  a different request or from another user's session is rejected. After five
+  wrong entries the code is invalid and a new one must be sent.
 - **AC-10** — GIVEN any code or decline token THEN only its hash is stored,
-  and history records the hash only as `[redacted]`.
+  history records the hash only as `[redacted]`, and no endpoint response or
+  log line contains the code, the token or its hash.
+
+### Declining
+
+- **AC-11** — GIVEN a "This wasn't me" link WHEN it is opened THEN a page
+  shows the destination email and F3 name with a Decline button, and opening
+  the page alone changes nothing. It needs no sign-in: the link's token is the
+  credential. The token is in the URL fragment, so no server logs it.
+- **AC-12** — GIVEN that page for an open request WHEN Decline is pressed THEN
+  the whole request is declined and nothing merges. One email each goes to the
+  requester, the old email and the IT group (`EMAIL_IT_DESTINATIONS`). The
+  decline stands even if an email fails.
+- **AC-13** — GIVEN a declined old email WHEN the same requester submits a new
+  request listing it THEN the call fails with `FORBIDDEN` until a nation admin
+  clears the decline.
 
 ### Merging
 
@@ -107,10 +171,13 @@ nothing can create a new account with it.
 The database enforces AC-21 for every writer, including the Slackbot's own
 SQL, so no app can bypass it.
 
-| Action                                                                         | Allowed                                          | Explicitly denied                |
-| ------------------------------------------------------------------------------ | ------------------------------------------------ | -------------------------------- |
-| Direct merge                                                                   | Signed-in nation admins (`nationAdminProcedure`) | Everyone else, API keys included |
-| Insert a user, or change a user's email, to a retired email that is not lifted | Nobody                                           | Every database role the apps use |
+| Action                                                                         | Allowed                                                             | Explicitly denied                            |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------- | -------------------------------------------- |
+| Create a request                                                               | Any signed-in user, for their own account (`personalUserProcedure`) | API keys                                     |
+| Read or cancel a request, send or enter a code                                 | The signed-in requester                                             | Every other user, nation admins and API keys |
+| Open or press Decline                                                          | Whoever holds the link's token (`publicProcedure`)                  | Everyone without it                          |
+| Direct merge                                                                   | Signed-in nation admins (`nationAdminProcedure`)                    | Everyone else, API keys included             |
+| Insert a user, or change a user's email, to a retired email that is not lifted | Nobody                                                              | Every database role the apps use             |
 
 ## 6. Out of scope / non-goals
 
@@ -121,6 +188,9 @@ SQL, so no app can bypass it.
 
 ## 7. Critical-path test cases
 
+- A code entered from another user's session is rejected (AC-9).
+- Decline closes the request and notifies all three recipients (AC-12).
+- Two people who list each other's accounts at once get one request (AC-3).
 - Inserting or updating a user to a retired email fails, through both the
   TypeScript and the Python models, and a lifted email succeeds (AC-21,
   AC-23).
@@ -133,5 +203,11 @@ SQL, so no app can bypass it.
 
 - The trigger's refusal carries SQLSTATE `F3R01` (`RETIRED_EMAIL_SQLSTATE` in
   `@acme/db`) and no email.
+- `api.account_merge.request_created`, `code_sent`, `code_verified`,
+  `code_rejected`, `cancelled` and `declined` follow a request. They carry
+  user, request and email row IDs.
+- `api.account_merge.code_send_failed` and `api.account_merge.notice_failed`
+  mean an email was not delivered to the mail server. They leave out the mail
+  error, which can hold an address.
 - `api.account_merge.completed` and `api.account_merge.failed` carry user and
   request IDs, never emails. A failure adds the Postgres code and constraint.

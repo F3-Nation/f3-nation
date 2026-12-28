@@ -32,8 +32,10 @@ src/
 │   ├── profile/page.tsx    — Profile editor (server component)
 │   ├── [year]/page.tsx     — Beatdown Breakdown for a year, e.g. /2026 (server component)
 │   ├── [year]/layout.tsx   — 404s an address that names no year, ahead of the loading screen
+│   ├── account-merge/decline/ — Public "This wasn't me" page of an account merge email
 │   ├── breakdown/page.tsx  — Forwards to the year worth showing today
 │   └── api/
+│       ├── account-merge/  — Views and declines a merge with the email link's token
 │       ├── auth/           — OAuth login/callback/me/logout routes
 │       └── profile/        — Profile CRUD (GET/PATCH, avatar, roles, positions)
 ├── components/

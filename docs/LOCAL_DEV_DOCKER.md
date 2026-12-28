@@ -401,12 +401,13 @@ The `5433` port is where the Docker Postgres container is exposed on your machin
 
 All outbound emails are captured by [Mailpit](https://mailpit.axllent.org/) — no emails actually leave your machine. Open <http://localhost:8025> to read any email the app sends (password resets, notifications, etc.).
 
-| Variable                   | Value                    | Meaning                                                                 |
-| -------------------------- | ------------------------ | ----------------------------------------------------------------------- |
-| `EMAIL_SERVER`             | `smtp://localhost:1025`  | Points to Mailpit's SMTP port                                           |
-| `EMAIL_FROM`               | `noreply@f3nation.local` | Sender address shown in Mailpit                                         |
-| `EMAIL_ADMIN_DESTINATIONS` | `admin@f3nation.local`   | Admin notification recipients (visible in Mailpit)                      |
-| `EMAIL_REGION_IN_A_BOX_CC` | _(unset)_                | Optional CC list (comma-separated) for "region in a box" welcome emails |
+| Variable                   | Value                    | Meaning                                                                           |
+| -------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
+| `EMAIL_SERVER`             | `smtp://localhost:1025`  | Points to Mailpit's SMTP port                                                     |
+| `EMAIL_FROM`               | `noreply@f3nation.local` | Sender address shown in Mailpit                                                   |
+| `EMAIL_ADMIN_DESTINATIONS` | `admin@f3nation.local`   | Admin notification recipients (visible in Mailpit)                                |
+| `EMAIL_IT_DESTINATIONS`    | `it@f3nation.local`      | Told when someone declines an account merge; unset, `EMAIL_ADMIN_DESTINATIONS` is |
+| `EMAIL_REGION_IN_A_BOX_CC` | _(unset)_                | Optional CC list (comma-separated) for "region in a box" welcome emails           |
 
 ### Google Cloud Storage (GCS emulator)
 
@@ -426,6 +427,7 @@ These tell each Next.js app where to find the other apps. Don't change these unl
 | `NEXT_PUBLIC_API_URL`   | `http://localhost:3001` |
 | `NEXT_PUBLIC_MAP_URL`   | `http://localhost:3000` |
 | `NEXT_PUBLIC_ADMIN_URL` | `http://localhost:3002` |
+| `NEXT_PUBLIC_ME_URL`    | `http://localhost:3003` |
 | `NEXT_PUBLIC_AUTH_URL`  | `http://localhost:3004` |
 | `NEXT_PUBLIC_CHANNEL`   | `local`                 |
 

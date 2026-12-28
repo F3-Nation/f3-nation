@@ -31,6 +31,7 @@ env:
   EMAIL_SERVER: smtp://user:pass@localhost:587
   EMAIL_FROM: ci@example.com
   EMAIL_ADMIN_DESTINATIONS: ci@example.com
+  EMAIL_IT_DESTINATIONS: ci-it@example.com
   # API (mocks)
   API_KEY: ci-api-key-placeholder
   SUPER_ADMIN_API_KEY: ci-super-admin-key-placeholder
@@ -41,6 +42,7 @@ env:
   # Next.js (mocks)
   NEXT_PUBLIC_API_URL: http://localhost:3001
   NEXT_PUBLIC_MAP_URL: http://localhost:3000
+  NEXT_PUBLIC_ME_URL: http://localhost:3003
   NEXT_PUBLIC_CHANNEL: ci
   NEXT_PUBLIC_GOOGLE_API_KEY: ci-google-api-key-placeholder
   NEXT_PUBLIC_MAP_API_KEY: ci-map-api-key-placeholder

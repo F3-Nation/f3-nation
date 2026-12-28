@@ -20,6 +20,9 @@ export const env = createEnv({
       .enum(["trace", "debug", "info", "warn", "error", "fatal"])
       .default("info"),
     EMAIL_ADMIN_DESTINATIONS: z.string().min(1),
+    // Comma-separated addresses told when someone declines an account merge.
+    // Unset, EMAIL_ADMIN_DESTINATIONS gets those emails.
+    EMAIL_IT_DESTINATIONS: z.string().min(1).optional(),
     EMAIL_REGION_IN_A_BOX_CC: z.string().min(1).optional(),
     // Test-only database override; not used by normal local dev or production.
     TEST_DATABASE_URL: z.string().min(1).optional(),
@@ -50,6 +53,9 @@ export const env = createEnv({
     NEXT_PUBLIC_API_URL: z.string().min(1),
     NEXT_PUBLIC_AUTH_URL: z.url().optional(),
     NEXT_PUBLIC_MAP_URL: z.string().min(1),
+    // Base URL of the Me app, for links in emails. Unset, the API uses the
+    // channel's known host, or localhost:3003.
+    NEXT_PUBLIC_ME_URL: z.url().optional(),
     NEXT_PUBLIC_CHANNEL: z.enum([
       "local",
       "ci",
@@ -64,6 +70,7 @@ export const env = createEnv({
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL,
     NEXT_PUBLIC_AUTH_URL: process.env.NEXT_PUBLIC_AUTH_URL,
     NEXT_PUBLIC_MAP_URL: process.env.NEXT_PUBLIC_MAP_URL,
+    NEXT_PUBLIC_ME_URL: process.env.NEXT_PUBLIC_ME_URL,
     NEXT_PUBLIC_CHANNEL: process.env.NEXT_PUBLIC_CHANNEL,
   },
   skipValidation: !!process.env.CI || !!process.env.SKIP_ENV_VALIDATION,

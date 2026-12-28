@@ -5,6 +5,9 @@ export enum Templates {
   feedbackForm = "feedback-form",
   mapChangeRequest = "map-change-request",
   regionInABox = "region-in-a-box",
+  accountMergeCode = "account-merge-code",
+  accountMergeDeclined = "account-merge-declined",
+  accountMergeCancelled = "account-merge-cancelled",
 }
 
 /**
@@ -15,6 +18,9 @@ export const DefaultSubject: Partial<Record<Templates, string>> = {
   [Templates.mapChangeRequest]: "F3 Map Change Request",
   [Templates.regionInABox]:
     "You're on the map! We want to send you resources to accelerate your growth",
+  [Templates.accountMergeCode]: "Your code to merge F3 accounts",
+  [Templates.accountMergeDeclined]: "F3 account merge declined",
+  [Templates.accountMergeCancelled]: "F3 account merge cancelled",
 };
 
 /**
@@ -48,6 +54,29 @@ export interface RegionInABoxData {
   regionName: string;
 }
 
+/** The accounts an account merge email is about. */
+export interface AccountMergeData {
+  oldEmail: string;
+  /** The account that would be kept: whoever asked for the merge. */
+  keptEmail: string;
+  keptF3Name: string | null;
+}
+
+/** Sent to an old email, to prove the requester can read it. */
+export interface AccountMergeCodeData extends AccountMergeData {
+  code: string;
+  /** How long the code works. */
+  minutes: number;
+  /** The "This wasn't me" link. */
+  declineUrl: string;
+}
+
+export interface AccountMergeDeclinedData extends AccountMergeData {
+  /** Who this copy is for. */
+  audience: "requester" | "oldEmail" | "it";
+  requestId: number;
+}
+
 /**
  * Template data types mapped by template
  */
@@ -55,6 +84,9 @@ export interface TemplateType {
   [Templates.feedbackForm]: FeedbackFormData;
   [Templates.mapChangeRequest]: MapChangeRequestData;
   [Templates.regionInABox]: RegionInABoxData;
+  [Templates.accountMergeCode]: AccountMergeCodeData;
+  [Templates.accountMergeDeclined]: AccountMergeDeclinedData;
+  [Templates.accountMergeCancelled]: AccountMergeData;
 }
 
 // Shared email styles
@@ -71,6 +103,44 @@ const emailStyles = `
   .field-label { font-weight: bold; color: #333; }
   .field-value { margin-top: 5px; margin-bottom: 15px; padding: 8px; background-color: #f9f9f9; border-left: 3px solid #007bff; color: #222; }
 `;
+
+const keptAccount = (data: AccountMergeData) =>
+  `<span class="highlight">${escapeHtml(data.keptEmail)}</span>${
+    data.keptF3Name ? ` (${escapeHtml(data.keptF3Name)})` : ""
+  }`;
+
+const accountMergeEmail = (title: string, content: string) => `<html>
+  <head><style>${emailStyles}</style></head>
+  <body>
+    <div class="container">
+      <div class="header">${title}</div>
+      <div class="content">${content}</div>
+      <div class="footer">
+        This is an automated message from F3 Nation. Please do not reply to this email.
+      </div>
+    </div>
+  </body>
+</html>`;
+
+const declinedMessage: Record<
+  AccountMergeDeclinedData["audience"],
+  (data: AccountMergeDeclinedData) => string
+> = {
+  requester: (data) => `
+    <p>Whoever reads <strong>${escapeHtml(data.oldEmail)}</strong> said they didn't ask to
+      merge that account into yours, ${keptAccount(data)}. Your whole merge request is
+      declined and no account was changed.</p>
+    <p>You can't list that email again until F3 Nation clears it. If it is your email,
+      contact F3 Nation support.</p>`,
+  oldEmail: (data) => `
+    <p>You declined the request to merge your F3 account into ${keptAccount(data)}.
+      Your account was not changed, and there is nothing else you need to do.</p>`,
+  it: (data) => `
+    <p>The owner of <strong>${escapeHtml(data.oldEmail)}</strong> declined merge request
+      ${data.requestId}, which asked to merge that account into ${keptAccount(data)}.</p>
+    <p>No account was changed. The requester can't list that email again until a nation
+      admin clears the decline.</p>`,
+};
 
 /**
  * Type-safe template render functions
@@ -206,6 +276,39 @@ export const templateRenderers: {
     </div>
   </body>
 </html>`,
+
+  [Templates.accountMergeCode]: (data) =>
+    accountMergeEmail(
+      "Merge your F3 accounts",
+      `
+    <p>Someone signed in as ${keptAccount(data)} asked to merge the F3 account for
+      <strong>${escapeHtml(data.oldEmail)}</strong> into theirs. If that was you, enter this code:</p>
+    <p style="font-size: 32px; font-weight: bold; letter-spacing: 6px;">${escapeHtml(data.code)}</p>
+    <p>The code works for ${data.minutes} minutes.</p>
+    <div class="notice">
+      <p><strong>Entering this code lets them merge the account for ${escapeHtml(data.oldEmail)} into
+        ${keptAccount(data)} and delete it.</strong> Never share the code with anyone. F3 will never
+        ask you for it.</p>
+    </div>
+    <p>If you didn't ask for this, stop the merge:</p>
+    <p><a href="${escapeHtml(data.declineUrl)}" class="action-button">This wasn't me</a></p>`,
+    ),
+
+  [Templates.accountMergeDeclined]: (data) =>
+    accountMergeEmail(
+      "Account merge declined",
+      declinedMessage[data.audience](data),
+    ),
+
+  [Templates.accountMergeCancelled]: (data) =>
+    accountMergeEmail(
+      "Account merge cancelled",
+      `
+    <p>The request to merge the F3 account for <strong>${escapeHtml(data.oldEmail)}</strong> into
+      ${keptAccount(data)} was cancelled by the person who made it.</p>
+    <p>Your account was not changed. Any code you received no longer works, and there is nothing
+      you need to do.</p>`,
+    ),
 };
 
 /**
