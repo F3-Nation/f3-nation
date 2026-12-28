@@ -4,7 +4,7 @@ import {
   QueryClientProvider,
 } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { FormProvider, useForm } from "react-hook-form";
+import { FormProvider, useForm, useWatch } from "react-hook-form";
 import {
   afterAll,
   beforeAll,
@@ -15,6 +15,7 @@ import {
   vi,
 } from "vitest";
 
+import { aoOptionLabels } from "~/app/_components/forms/form-inputs/ao-selector";
 import { RegionAndAOSelector } from "~/app/_components/forms/form-inputs/region-and-ao-selector";
 
 const { getAOsInRegion, getRegions } = vi.hoisted(() => ({
@@ -81,14 +82,18 @@ function SelectorForm({
     },
   });
 
+  const aoField =
+    regionField === "originalRegionId" ? "originalAoId" : "newAoId";
+
+  const chosenAoId = useWatch({ control: form.control, name: aoField });
+
   return (
     <FormProvider {...form}>
       <RegionAndAOSelector
         regionFieldName={regionField}
-        aoFieldName={
-          regionField === "originalRegionId" ? "originalAoId" : "newAoId"
-        }
+        aoFieldName={aoField}
       />
+      <output aria-label="Chosen AO ID">{chosenAoId ?? "none"}</output>
     </FormProvider>
   );
 }
@@ -162,5 +167,121 @@ describe.each<RegionField>(["originalRegionId", "newRegionId"])(
         queryClient.clear();
       },
     );
+
+    it("tells same-named AOs apart and submits the chosen AO's ID", async () => {
+      getAOsInRegion.mockResolvedValue({
+        aos: [
+          { id: 4521, name: "Hornet", workouts: ["Hornet"], address: null },
+          {
+            id: 4522,
+            name: "Hornet",
+            workouts: ["Hornet"],
+            address: "123 Main St, Wichita",
+          },
+          { id: 4523, name: "Depot", workouts: [], address: "9 Rail Rd" },
+        ],
+      });
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 } },
+      });
+      const { unmount } = render(
+        <QueryClientProvider client={queryClient}>
+          <SelectorForm regionField={regionField} initialRegion={null} />
+        </QueryClientProvider>,
+      );
+      await act(() => Promise.resolve());
+      await act(async () => {
+        fireEvent.change(
+          screen.getByRole("combobox", { name: "Select Region" }),
+          { target: { value: "42" } },
+        );
+      });
+
+      const aoSelect = screen.getByRole("combobox", { name: "Select AO" });
+      expect(
+        Array.from(aoSelect.querySelectorAll("option"), (option) => [
+          option.value,
+          option.textContent,
+        ]),
+      ).toEqual([
+        ["", "Select AO"],
+        ["4523", "Depot"],
+        ["4521", "Hornet"],
+        ["4522", "Hornet · 123 Main St, Wichita"],
+      ]);
+
+      await act(async () => {
+        fireEvent.change(aoSelect, { target: { value: "4522" } });
+      });
+      expect(screen.getByLabelText("Chosen AO ID")).toHaveTextContent("4522");
+
+      unmount();
+      queryClient.clear();
+    });
   },
 );
+
+describe("aoOptionLabels", () => {
+  it("keeps a name that appears once plain, even when it has an address", () => {
+    expect(
+      aoOptionLabels([
+        { id: 1, name: "Depot", address: "9 Rail Rd, Wichita" },
+        { id: 2, name: "Hornet", address: null },
+      ]),
+    ).toEqual(["Depot", "Hornet"]);
+  });
+
+  it("adds the address to a repeated name, ignoring case and outer spaces", () => {
+    expect(
+      aoOptionLabels([
+        { id: 1, name: "Hornet", address: "123 Main St, Wichita" },
+        { id: 2, name: " hornet ", address: " 45 Oak Ave, Wichita " },
+        { id: 3, name: "Depot", address: "9 Rail Rd, Wichita" },
+      ]),
+    ).toEqual([
+      "Hornet · 123 Main St, Wichita",
+      " hornet  · 45 Oak Ave, Wichita",
+      "Depot",
+    ]);
+  });
+
+  it("adds the ID when the address is missing, blank or the same", () => {
+    expect(
+      aoOptionLabels([
+        { id: 4521, name: "Hornet" },
+        { id: 4522, name: "Hornet", address: "  " },
+        { id: 4523, name: "Hornet", address: "123 Main St, Wichita" },
+        { id: 4524, name: "Hornet", address: "123 main st, wichita" },
+        { id: 4525, name: "Hornet", address: "45 Oak Ave, Wichita" },
+      ]),
+    ).toEqual([
+      "Hornet #4521",
+      "Hornet #4522",
+      "Hornet · 123 Main St, Wichita #4523",
+      "Hornet · 123 main st, wichita #4524",
+      "Hornet · 45 Oak Ave, Wichita",
+    ]);
+  });
+
+  it("never returns a label twice, even when an AO is named like another's label", () => {
+    const labels = aoOptionLabels([
+      { id: 7, name: "Hornet" },
+      { id: 8, name: "Hornet" },
+      { id: 9, name: "Hornet #7" },
+      { id: 10, name: "Hornet · 1 Elm St" },
+      { id: 11, name: "Hornet", address: "1 Elm St" },
+    ]);
+    expect(labels).toEqual([
+      "Hornet #7 (ID 7)",
+      "Hornet #8",
+      "Hornet #7",
+      "Hornet · 1 Elm St #10",
+      "Hornet · 1 Elm St #11",
+    ]);
+    expect(new Set(labels.map((label) => label.toLowerCase())).size).toBe(5);
+  });
+
+  it("returns no labels for no AOs", () => {
+    expect(aoOptionLabels([])).toEqual([]);
+  });
+});

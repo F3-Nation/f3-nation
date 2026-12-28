@@ -12803,6 +12803,16 @@
                     "aos": {
                       "items": {
                         "properties": {
+                          "address": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "id": {
                             "type": "number"
                           },
@@ -12819,7 +12829,8 @@
                         "required": [
                           "id",
                           "name",
-                          "workouts"
+                          "workouts",
+                          "address"
                         ],
                         "type": "object"
                       },

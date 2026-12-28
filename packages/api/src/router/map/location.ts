@@ -1438,6 +1438,9 @@ export const mapLocationRouter = os.router({
             id: z.number(),
             name: z.string(),
             workouts: z.array(z.string()),
+            // Street and city of the AO's default location, so that two AOs
+            // with the same name can be told apart. Null when there is none.
+            address: z.string().nullable(),
           }),
         ),
       }),
@@ -1451,7 +1454,10 @@ export const mapLocationRouter = os.router({
     })
     .handler(async ({ context: ctx, input }) => {
       if (!ctx.session?.user) void logIfOrgTreeExceedsMaxDepth(ctx.db);
-      const aos = await ctx.db
+      // The outer query joins `events` for the workout names, so the address
+      // check below needs its own name for the table.
+      const addressEvents = aliasedTable(schema.events, "address_events");
+      const rows = await ctx.db
         .select({
           id: schema.orgs.id,
           name: schema.orgs.name,
@@ -1460,8 +1466,36 @@ export const mapLocationRouter = os.router({
             FILTER (WHERE ${schema.events.name} IS NOT NULL),
             ARRAY[]::text[]
           )`,
+          addressStreet: schema.locations.addressStreet,
+          addressCity: schema.locations.addressCity,
         })
         .from(schema.orgs)
+        .leftJoin(
+          schema.locations,
+          and(
+            eq(schema.locations.id, schema.orgs.defaultLocationId),
+            eq(schema.locations.isActive, true),
+            // A location can stay active while all its workouts are private,
+            // inactive, or owned by retired org branches. As in
+            // `location.all`, an anonymous caller gets its address only when
+            // an eligible workout already shows it on the public map.
+            !ctx.session?.user
+              ? exists(
+                  ctx.db
+                    .select({ one: sql`1` })
+                    .from(addressEvents)
+                    .where(
+                      and(
+                        eq(addressEvents.locationId, schema.locations.id),
+                        eq(addressEvents.isActive, true),
+                        eq(addressEvents.isPrivate, false),
+                        orgAndAncestorsAreActive(addressEvents.orgId),
+                      ),
+                    ),
+                )
+              : undefined,
+          ),
+        )
         .leftJoin(
           schema.events,
           and(
@@ -1483,7 +1517,15 @@ export const mapLocationRouter = os.router({
               : undefined,
           ),
         )
-        .groupBy(schema.orgs.id);
+        .groupBy(schema.orgs.id, schema.locations.id);
+      const aos = rows.map(({ addressStreet, addressCity, ...ao }) => ({
+        ...ao,
+        address:
+          [addressStreet, addressCity]
+            .map((part) => part?.trim())
+            .filter(isTruthy)
+            .join(", ") || null,
+      }));
       return { aos };
     }),
 });

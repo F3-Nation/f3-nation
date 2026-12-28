@@ -1014,7 +1014,127 @@ describe("Map Location Router", () => {
         regionId: ` ${region.id} `,
       });
 
-      expect(aos).toEqual([{ id: ao.id, name: ao.name, workouts: [] }]);
+      expect(aos).toEqual([
+        { id: ao.id, name: ao.name, workouts: [], address: null },
+      ]);
+    });
+
+    it("returns each AO's default location street and city as its address", async () => {
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+
+      const aoWithAddress = async (
+        address: {
+          addressStreet?: string | null;
+          addressStreet2?: string | null;
+          addressCity?: string | null;
+          addressState?: string | null;
+        } | null,
+        opts: {
+          locationIsActive?: boolean;
+          workout?: "public" | "private" | "inactive" | "none";
+        } = {},
+      ) => {
+        const ao = await createTestAO(region.id);
+        if (!ao) throw new Error("Failed to create test AO");
+        if (!address) return ao;
+        const location = await createTestLocation(ao.id);
+        if (!location) throw new Error("Failed to create test location");
+        await db
+          .update(schema.locations)
+          .set({ ...address, isActive: opts.locationIsActive ?? true })
+          .where(eq(schema.locations.id, location.id));
+        await db
+          .update(schema.orgs)
+          .set({ defaultLocationId: location.id })
+          .where(eq(schema.orgs.id, ao.id));
+        const workout = opts.workout ?? "public";
+        if (workout !== "none") {
+          const event = await createDatedEvent({
+            aoId: ao.id,
+            locationId: location.id,
+            label: "Address Workout",
+            dayOfWeek: "monday",
+            startDate: "2020-01-06",
+          });
+          await db
+            .update(schema.events)
+            .set({
+              isPrivate: workout === "private",
+              isActive: workout !== "inactive",
+            })
+            .where(eq(schema.events.id, event.id));
+        }
+        return ao;
+      };
+
+      const full = await aoWithAddress({
+        addressStreet: " 123 Main St ",
+        addressStreet2: "Suite 4",
+        addressCity: "Wichita",
+        addressState: "KS",
+      });
+      const cityOnly = await aoWithAddress({
+        addressStreet: "  ",
+        addressCity: "Wichita",
+      });
+      const streetOnly = await aoWithAddress({ addressStreet: "45 Oak Ave" });
+      const blank = await aoWithAddress({
+        addressStreet: "",
+        addressCity: " ",
+      });
+      const noLocation = await aoWithAddress(null);
+      const retiredLocation = await aoWithAddress(
+        { addressStreet: "9 Rail Rd", addressCity: "Wichita" },
+        { locationIsActive: false },
+      );
+      // Not on the public map: no workout, or only private or retired ones.
+      const hidden = { addressStreet: "5 Quiet Ln", addressCity: "Wichita" };
+      const noWorkout = await aoWithAddress(hidden, { workout: "none" });
+      const privateWorkout = await aoWithAddress(hidden, {
+        workout: "private",
+      });
+      const retiredWorkout = await aoWithAddress(hidden, {
+        workout: "inactive",
+      });
+      // A location the AO owns but that isn't its default is not its address.
+      const otherLocation = await createTestLocation(noLocation.id);
+      if (!otherLocation) throw new Error("Failed to create test location");
+      await db
+        .update(schema.locations)
+        .set({ addressStreet: "77 Elm St", addressCity: "Wichita" })
+        .where(eq(schema.locations.id, otherLocation.id));
+
+      const addresses = async () => {
+        const { aos } = await createTestClient().map.location.getAOsInRegion({
+          regionId: region.id,
+        });
+        return Object.fromEntries(aos.map(({ id, address }) => [id, address]));
+      };
+      const shared = {
+        [full.id]: "123 Main St, Wichita",
+        [cityOnly.id]: "Wichita",
+        [streetOnly.id]: "45 Oak Ave",
+        [blank.id]: null,
+        [noLocation.id]: null,
+        [retiredLocation.id]: null,
+      };
+
+      await mockAuthWithSession(null);
+      expect(await addresses()).toEqual({
+        ...shared,
+        [noWorkout.id]: null,
+        [privateWorkout.id]: null,
+        [retiredWorkout.id]: null,
+      });
+
+      await mockAuthWithSession(await createAdminSession());
+      expect(await addresses()).toEqual({
+        ...shared,
+        [noWorkout.id]: "5 Quiet Ln, Wichita",
+        [privateWorkout.id]: "5 Quiet Ln, Wichita",
+        [retiredWorkout.id]: "5 Quiet Ln, Wichita",
+      });
     });
   });
 
@@ -1176,7 +1296,14 @@ describe("Map Location Router", () => {
           });
           expect(aos).toEqual(
             state !== "retired AO" && (signedIn || state === "active")
-              ? [{ id: ao.id, name: ao.name, workouts: [event.name] }]
+              ? [
+                  {
+                    id: ao.id,
+                    name: ao.name,
+                    workouts: [event.name],
+                    address: null,
+                  },
+                ]
               : [],
           );
         }
