@@ -219,6 +219,19 @@ export async function updateMyProfile(
 export async function getRegions() {
   const client = await getApiClient();
   const result = await client.me.regions();
+  const invalidCount = result.orgs.filter(
+    (region) => typeof region.isHomeRegionEligible !== "boolean",
+  ).length;
+  if (invalidCount > 0) {
+    logWarn("me.regions.invalid_eligibility", {
+      invalidCount,
+      totalCount: result.orgs.length,
+    });
+    return result.orgs.map((region) => ({
+      ...region,
+      isHomeRegionEligible: region.isHomeRegionEligible === true,
+    }));
+  }
   return result.orgs;
 }
 

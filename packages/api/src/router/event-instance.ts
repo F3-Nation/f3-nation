@@ -1350,9 +1350,18 @@ export const eventInstanceRouter = {
         eventInstanceId: dbIdSchema
           .optional()
           .describe(
-            "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+            "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `orgId` and `eventTypeId` are then required.",
           ),
-        orgId: dbIdSchema.describe("The event's AO (or other org)"),
+        orgId: dbIdSchema
+          .optional()
+          .describe(
+            "The event's AO (or other org). Required on creation. Omit to keep the current org.",
+          ),
+        expectedOrgId: dbIdSchema
+          .optional()
+          .describe(
+            "For an existing event, refuse the save with a conflict if its current org differs. This does not request a move. Ignored on creation.",
+          ),
         startDate: dbDateSchema.describe("The event's date, YYYY-MM-DD"),
         name: z.string().trim().min(1).describe("The backblast title"),
         locationId: dbIdSchema

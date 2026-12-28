@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 import unittest
 from unittest.mock import MagicMock, patch
@@ -76,6 +77,12 @@ class F3ApiClientTest(unittest.TestCase):
             client = F3ApiClient()
 
         self.assertEqual(client._base_url, "https://api.f3nation.com")
+
+    def test_invalid_key_is_rejected_without_exposing_the_header(self):
+        for key in ("synthetic\n", "synthetic\r injected"):
+            with patch.dict(os.environ, {"F3_API_KEY": key}, clear=True):
+                with self.assertRaisesRegex(ValueError, "^Invalid F3_API_KEY$"):
+                    F3ApiClient()
 
     def test_get_uses_base_url_params_and_timeout(self):
         with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
@@ -163,6 +170,38 @@ class F3ApiClientTest(unittest.TestCase):
                     timeout=12.5,
                     params=None,
                 )
+
+    def test_suggestion_timeout_does_not_shorten_ordinary_requests(self):
+        with (
+            patch("infrastructure.api_client.client.subprocess.run") as run,
+            patch("infrastructure.api_client.client.requests.Session") as session,
+            patch.dict(
+                os.environ,
+                {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local", "F3_API_TIMEOUT_SECONDS": "8"},
+                clear=True,
+            ),
+        ):
+            client = F3ApiClient()
+            run.side_effect = subprocess.TimeoutExpired("lookup", 1)
+            with self.assertRaises(TimeoutError):
+                client.get_suggestion_json("/v1/me/regions")
+            self.assertNotIn("test-key", str(run.call_args.args))
+            self.assertNotIn("F3_API_KEY", run.call_args.kwargs["env"])
+            self.assertEqual(run.call_args.kwargs["stderr"], subprocess.DEVNULL)
+            self.assertEqual(run.call_args.kwargs["timeout"], 1.0)
+            client.get("/v1/me/regions")
+            self.assertEqual(session.return_value.get.call_args.kwargs["timeout"], 8.0)
+
+    def test_suggestion_network_failure_does_not_include_details(self):
+        with (
+            patch("infrastructure.api_client.client.subprocess.run") as run,
+            patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_BASE_URL": "http://api.local"}, clear=True),
+        ):
+            run.side_effect = OSError("private")
+            with self.assertRaises(F3ApiError) as error:
+                F3ApiClient().get_suggestion_json("/v1/me/regions")
+            self.assertEqual(error.exception.status_code, 0)
+            self.assertNotIn("private", error.exception.detail)
 
     def test_invalid_timeout_falls_back_to_default(self):
         with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
