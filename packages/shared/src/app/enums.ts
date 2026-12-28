@@ -20,8 +20,7 @@ export type UpdateRequestStatus = (typeof UpdateRequestStatus)[number];
 
 /**
  * A self-service account merge request (docs/specs/account-merge.md). Only
- * `open` is active; expiry is written when an open request past `expires_at`
- * is next read, and a merge that fails leaves the request `open`.
+ * `open` is active, and a user has at most one open request.
  */
 export const AccountMergeRequestStatus = [
   "open",

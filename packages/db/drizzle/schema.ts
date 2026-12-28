@@ -608,7 +608,7 @@ export const accountMergeRequestEmails = pgTable(
     codeHash: text("code_hash"),
     codeExpiresAt: timestamp("code_expires_at", { mode: "string" }),
     wrongCodeCount: integer("wrong_code_count").default(0).notNull(),
-    // When each code was sent, for the rolling 24-hour send limit.
+    // When each code was sent.
     codeSentAt: timestamp("code_sent_at", { mode: "string" })
       .array()
       .default(sql`'{}'::timestamp[]`)
@@ -682,7 +682,7 @@ export const retiredEmails = pgTable(
       () => users.id,
       { onDelete: "set null" },
     ),
-    // NULL for a nation admin's direct merge, which has no request.
+    // NULL when the retirement came from no merge request.
     requestId: integer("request_id").references(() => accountMergeRequests.id, {
       onDelete: "set null",
     }),

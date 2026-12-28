@@ -6,7 +6,7 @@
 
 ## 1. Summary
 
-Record row-level changes to an explicit set of 24 public-schema tables so
+Record row-level changes to an explicit set of 27 public-schema tables so
 maintainers can inspect previous and new values and the transaction time of
 changes. Database triggers capture API, Python and direct SQL writes alike.
 Each source table has a same-named history table in its sister history schema.
@@ -96,7 +96,7 @@ across primary-key changes.
 ### Independently verifiable criteria
 
 - **AC-1** — GIVEN a database with every migration applied WHEN its audit
-  objects are inspected THEN exactly the 24 listed tables have a same-named
+  objects are inspected THEN exactly the 27 listed tables have a same-named
   history table and one capture trigger each, with no activation outside the
   allowlist; `public_history` holds only those and the two retained history
   tables.
@@ -198,32 +198,35 @@ option list is explicit; join tables do not have an updated column. Keys are
 listed in declared constraint order. Personal data remains in historical
 snapshots under the approved reader access; this is not an anonymized dataset.
 
-| Table                         | Primary key                                       | Ignore            | Redact |
-| ----------------------------- | ------------------------------------------------- | ----------------- | ------ |
-| achievements                  | id                                                | updated           | (none) |
-| achievements_x_users          | achievement_id, user_id, award_year, award_period | (none)            | (none) |
-| api_keys                      | id                                                | updated           | key    |
-| attendance                    | id                                                | updated           | (none) |
-| event_instances               | id                                                | updated           | (none) |
-| event_instances_x_event_types | event_instance_id, event_type_id                  | (none)            | (none) |
-| event_tags                    | id                                                | updated           | (none) |
-| event_tags_x_event_instances  | event_instance_id, event_tag_id                   | (none)            | (none) |
-| event_tags_x_events           | event_id, event_tag_id                            | (none)            | (none) |
-| event_types                   | id                                                | updated           | (none) |
-| events                        | id                                                | updated           | (none) |
-| events_x_event_types          | event_id, event_type_id                           | (none)            | (none) |
-| locations                     | id                                                | updated           | (none) |
-| orgs                          | id                                                | updated, ao_count | (none) |
-| orgs_x_slack_spaces           | org_id, slack_space_id                            | (none)            | (none) |
-| permissions                   | id                                                | updated           | (none) |
-| positions                     | id                                                | updated           | (none) |
-| positions_x_orgs_x_users      | position_id, org_id, user_id                      | (none)            | (none) |
-| roles                         | id                                                | updated           | (none) |
-| roles_x_api_keys_x_org        | role_id, api_key_id, org_id                       | (none)            | (none) |
-| roles_x_permissions           | role_id, permission_id                            | (none)            | (none) |
-| roles_x_users_x_org           | role_id, user_id, org_id                          | (none)            | (none) |
-| update_requests               | id                                                | updated           | token  |
-| users                         | id                                                | updated           | (none) |
+| Table                         | Primary key                                       | Ignore            | Redact                        |
+| ----------------------------- | ------------------------------------------------- | ----------------- | ----------------------------- |
+| account_merge_request_emails  | id                                                | updated           | code_hash, decline_token_hash |
+| account_merge_requests        | id                                                | updated           | (none)                        |
+| achievements                  | id                                                | updated           | (none)                        |
+| achievements_x_users          | achievement_id, user_id, award_year, award_period | (none)            | (none)                        |
+| api_keys                      | id                                                | updated           | key                           |
+| attendance                    | id                                                | updated           | (none)                        |
+| event_instances               | id                                                | updated           | (none)                        |
+| event_instances_x_event_types | event_instance_id, event_type_id                  | (none)            | (none)                        |
+| event_tags                    | id                                                | updated           | (none)                        |
+| event_tags_x_event_instances  | event_instance_id, event_tag_id                   | (none)            | (none)                        |
+| event_tags_x_events           | event_id, event_tag_id                            | (none)            | (none)                        |
+| event_types                   | id                                                | updated           | (none)                        |
+| events                        | id                                                | updated           | (none)                        |
+| events_x_event_types          | event_id, event_type_id                           | (none)            | (none)                        |
+| locations                     | id                                                | updated           | (none)                        |
+| orgs                          | id                                                | updated, ao_count | (none)                        |
+| orgs_x_slack_spaces           | org_id, slack_space_id                            | (none)            | (none)                        |
+| permissions                   | id                                                | updated           | (none)                        |
+| positions                     | id                                                | updated           | (none)                        |
+| positions_x_orgs_x_users      | position_id, org_id, user_id                      | (none)            | (none)                        |
+| retired_emails                | email                                             | (none)            | (none)                        |
+| roles                         | id                                                | updated           | (none)                        |
+| roles_x_api_keys_x_org        | role_id, api_key_id, org_id                       | (none)            | (none)                        |
+| roles_x_permissions           | role_id, permission_id                            | (none)            | (none)                        |
+| roles_x_users_x_org           | role_id, user_id, org_id                          | (none)            | (none)                        |
+| update_requests               | id                                                | updated           | token                         |
+| users                         | id                                                | updated           | (none)                        |
 
 Adding a sensitive source column requires masking review before writes begin.
 Renaming or dropping a masked column requires reviewed reconfiguration in the

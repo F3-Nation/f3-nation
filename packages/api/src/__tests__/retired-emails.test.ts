@@ -103,6 +103,10 @@ describe("retired emails", () => {
       );
 
       expect(error?.code).toBe(RETIRED_EMAIL_SQLSTATE);
+      // postgres.js keeps `message` non-enumerable, so JSON alone misses it.
+      const message = (error as Error | undefined)?.message ?? "";
+      expect(message).toContain("merged into another account");
+      expect(message).not.toContain("old-message");
       expect(JSON.stringify(error)).not.toContain("old-message");
     });
   });
@@ -124,36 +128,138 @@ describe("retired emails", () => {
     });
   });
 
-  it("leaves other updates to a user alone", async () => {
+  it("lets a user who holds a retired email change anything else", async () => {
     await fixture(async (tx) => {
       const kept = await insertUser(tx, "kept-other@example.test");
-      await retire(tx, "old-other@example.test", kept);
+      const holder = await insertUser(tx, "holder@example.test");
+      await retire(tx, "holder@example.test", kept);
 
       await tx
         .update(schema.users)
-        .set({ f3Name: "Renamed" })
-        .where(eq(schema.users.id, kept));
+        .set({ f3Name: "Renamed", email: "Holder@example.test" })
+        .where(eq(schema.users.id, holder));
 
       const [row] = await tx
-        .select({ f3Name: schema.users.f3Name })
+        .select({ f3Name: schema.users.f3Name, email: schema.users.email })
         .from(schema.users)
-        .where(eq(schema.users.id, kept));
-      expect(row?.f3Name).toBe("Renamed");
+        .where(eq(schema.users.id, holder));
+      expect(row).toEqual({ f3Name: "Renamed", email: "Holder@example.test" });
     });
   });
 
-  it("refuses a lift without a reason", async () => {
+  it("applies to a role that cannot read retired_emails", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-role@example.test");
+      await retire(tx, "old-role@example.test", kept);
+      await tx.execute(sql`CREATE ROLE retired_email_test_writer NOLOGIN`);
+      await tx.execute(
+        sql`GRANT USAGE ON SCHEMA public TO retired_email_test_writer`,
+      );
+      await tx.execute(
+        sql`GRANT SELECT, INSERT, UPDATE ON users TO retired_email_test_writer`,
+      );
+      await tx.execute(
+        sql`GRANT USAGE ON SEQUENCE users_id_seq TO retired_email_test_writer`,
+      );
+      await tx.execute(sql`SET LOCAL ROLE retired_email_test_writer`);
+
+      const denied = await refusal(tx, (inner) =>
+        inner.execute(sql`SELECT 1 FROM retired_emails`),
+      );
+      const refused = await refusal(tx, (inner) =>
+        insertUser(inner, "old-role@example.test"),
+      );
+      await insertUser(tx, "new-role@example.test");
+
+      expect(denied?.code).toBe("42501");
+      expect(refused?.code).toBe(RETIRED_EMAIL_SQLSTATE);
+      expect(await usersWithEmail(tx, "new-role@example.test")).toBe(1);
+    });
+  });
+
+  it.each([
+    ["no reason", sql`NULL`],
+    ["a blank reason", sql`'  '`],
+  ])("refuses a lift with %s", async (_name, reason) => {
     await fixture(async (tx) => {
       const kept = await insertUser(tx, "kept-reason@example.test");
       await retire(tx, "old-reason@example.test", kept);
 
       const error = await refusal(tx, (inner) =>
         inner.execute(sql`
-          UPDATE retired_emails SET lifted_at = timezone('utc', now())
+          UPDATE retired_emails
+          SET lifted_at = timezone('utc', now()), lift_reason = ${reason}
           WHERE email = 'old-reason@example.test'`),
       );
 
-      expect(error?.code).toBe("23514");
+      expect(error).toMatchObject({
+        code: "23514",
+        constraint_name: "retired_emails_lift_complete",
+      });
+    });
+  });
+});
+
+describe("account merge requests", () => {
+  const openRequest = async (tx: Tx, keptUserId: number) => {
+    const [row] = await tx.execute<{ id: number }>(sql`
+      INSERT INTO account_merge_requests (kept_user_id, expires_at)
+      VALUES (${keptUserId}, timezone('utc', now()) + interval '14 days')
+      RETURNING id`);
+    if (!row) throw new Error("insert returned no row");
+    return row.id;
+  };
+
+  it("allows one open request per user, and a new one once it is closed", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-open@example.test");
+      const first = await openRequest(tx, kept);
+
+      const error = await refusal(tx, (inner) => openRequest(inner, kept));
+      expect(error).toMatchObject({
+        code: "23505",
+        constraint_name: "account_merge_requests_one_open_per_user",
+      });
+
+      await tx.execute(sql`
+        UPDATE account_merge_requests SET status = 'cancelled'
+        WHERE id = ${first}`);
+      expect(await openRequest(tx, kept)).not.toBe(first);
+    });
+  });
+
+  it.each([
+    ["wrong_code_count", sql`wrong_code_count = -1`],
+    ["code_complete", sql`code_hash = 'hash'`],
+    ["override_complete", sql`override_at = now()`],
+    [
+      "override_complete",
+      sql`override_at = now(), override_hold_until = now(), override_reason = ' '`,
+    ],
+    ["override_hold", sql`status = 'override_hold'`],
+    ["decline_cleared_complete", sql`decline_cleared_at = now()`],
+    [
+      "decline_cleared_complete",
+      sql`decline_cleared_at = now(), decline_cleared_reason = ' '`,
+    ],
+  ])("refuses an old email that breaks %s", async (constraint, change) => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-check@example.test");
+      const request = await openRequest(tx, kept);
+      await tx.execute(sql`
+        INSERT INTO account_merge_request_emails (request_id, old_email)
+        VALUES (${request}, 'old-check@example.test')`);
+
+      const error = await refusal(tx, (inner) =>
+        inner.execute(sql`
+          UPDATE account_merge_request_emails SET ${change}
+          WHERE request_id = ${request}`),
+      );
+
+      expect(error).toMatchObject({
+        code: "23514",
+        constraint_name: `account_merge_request_emails_${constraint}`,
+      });
     });
   });
 });
