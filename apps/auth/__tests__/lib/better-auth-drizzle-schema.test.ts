@@ -11,13 +11,13 @@ import {
   buildBetterAuthOptions,
 } from "../../src/lib/better-auth";
 
-// Runs against the real @acme/db tables rather than memoryAdapter, which
+// Runs against the definitions in better-auth-tables.ts rather than memoryAdapter, which
 // skips both Better Auth's schema check and Drizzle's value mapping. A mock
 // Drizzle client is enough: the schema check reads the table objects, not
 // the database, and toSQL() shows the params the driver would receive.
 const db = drizzle.mock();
 
-describe("Better Auth against the @acme/db Drizzle schema", () => {
+describe("Better Auth against the better-auth-tables.ts Drizzle schema", () => {
   it("passes Better Auth's own schema check", async () => {
     const factory = drizzleAdapter(db, {
       provider: "pg",

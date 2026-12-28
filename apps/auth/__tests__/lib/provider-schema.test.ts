@@ -10,10 +10,11 @@ import { drizzle } from "drizzle-orm/postgres-js";
 
 import { betterAuthSchema } from "@acme/db";
 
-// The new provider's tables (ADR 0009) against the config apps/auth will run
-// (the server config in the provider issue). The schema check reads the table
-// objects, not the database, so a mock Drizzle client is enough; toSQL() shows
-// the params the driver would receive.
+// The provider's tables against the Better Auth options ADR 0009 calls for:
+// `users` as the user table, serial ids, and the emailOTP, jwt and
+// oauthProvider plugins. The schema check reads the table objects, not the
+// database, so a mock Drizzle client is enough; toSQL() shows the params the
+// driver would receive.
 const db = drizzle.mock();
 
 function providerOptions(database: ReturnType<typeof drizzleAdapter>) {

@@ -723,6 +723,18 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
       ARRAY['admin@example.com', 'ops@example.com'],
       '{"owner_email": "carl@aol.com"}')`;
 
+  // The resource tables are kept, so their free-form json has to be scrubbed.
+  // The email sweep fails if any of these addresses survives.
+  await sql`
+    INSERT INTO identity.oauth_resource (identifier, name, custom_claims, metadata)
+    VALUES ('https://synthetic-api.example.com', 'Synthetic API',
+      '{"contact": "claims.owner@example.com"}',
+      '{"owner_email": "resource.owner@example.com"}')`;
+  await sql`
+    INSERT INTO identity.oauth_client_resource (client_id, resource_id, metadata)
+    VALUES ('synthetic-client', 'https://synthetic-api.example.com',
+      '{"added_by": "link.owner@example.com"}')`;
+
   // One row in each identity table the obfuscator empties, so the
   // "<table> empty" checks fail if its truncation is dropped. Each row carries
   // the kind of secret or PII the truncation exists for.
@@ -2126,7 +2138,7 @@ async function main(): Promise<void> {
       "email sweep",
       violations.length === 0,
       violations.length === 0
-        ? `0 non-obfuscated emails across ${columnsScanned} text/json columns (public + auth + slackbot)`
+        ? `0 non-obfuscated emails across ${columnsScanned} text/json columns (public + auth + identity + slackbot)`
         : `${violations.length} leaked: ${violations.slice(0, 5).join("; ")}`,
     );
 

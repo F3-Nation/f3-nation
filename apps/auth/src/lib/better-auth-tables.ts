@@ -1,8 +1,8 @@
-// The Drizzle definitions of the tables behind AUTH_USE_BETTER_AUTH. Those
-// tables are no longer in the database: the OpenID Connect provider uses the
-// identity.* tables in @acme/db instead. This code path stays off, and
-// the tests drive it through memoryAdapter or a mock Drizzle client, so the
-// definitions only keep it compiling until the provider replaces this app.
+// Drizzle definitions for the AUTH_USE_BETTER_AUTH code path. The database has
+// no better_auth_* tables, so any request that reaches them fails: don't turn
+// the flag on, locally or in a deployment. The definitions let that code
+// compile and its tests run on memoryAdapter or a mock Drizzle client. The
+// OpenID Connect provider's own tables are betterAuthSchema in @acme/db.
 import { sql } from "drizzle-orm";
 import {
   boolean,

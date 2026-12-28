@@ -1301,6 +1301,7 @@ describe("user.crupdate org scoping", () => {
       expect(after?.f3Name).toBe("Renamed");
       expect(after?.email).toBe(target.email);
       expect(after?.emailVerified).toBe(target.emailVerified);
+      expect(after?.isEmailVerified).toBe(true);
     });
 
     it("lets a nation admin change a region admin's email and clears its verification", async () => {

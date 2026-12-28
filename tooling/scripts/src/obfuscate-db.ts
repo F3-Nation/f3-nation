@@ -889,8 +889,8 @@ async function obfuscate(sql: Sql): Promise<void> {
   ]);
 
   // The OpenID Connect provider's secret-bearing tables. Grouped for the same
-  // reason as the singular family above: the token tables reference the
-  // session table and each other.
+  // reason as the singular family above: both token tables reference the
+  // session table, and access tokens reference refresh tokens.
   //
   // - identity.session:            token + ip_address + user_agent
   // - identity.account:            access_token/refresh_token/id_token AND

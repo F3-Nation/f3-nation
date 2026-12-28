@@ -8,9 +8,9 @@
  * This factory is deliberately adapter-injectable (see `createAuthInstance`
  * below) rather than exporting one hardwired instance:
  *   - Production (`auth`, at the bottom of this file) uses `drizzleAdapter`
- *     against the real `db` from `~/lib/db`, so every token this instance
- *     issues is backed by real Postgres rows under the `better_auth_*`
- *     tables in packages/db/drizzle/schema.ts.
+ *     against the real `db` from `~/lib/db`, with the table definitions in
+ *     `better-auth-tables.ts`. The database has no tables behind those
+ *     definitions, so this path fails if the flag is turned on.
  *   - Tests use `memoryAdapter` (see `apps/auth/__tests__/lib/
  *     better-auth.test.ts`) so the plugin/claim-shape/PKCE logic below is
  *     verifiable without a live Postgres.
@@ -509,9 +509,8 @@ export function buildBetterAuthOptions(options: CreateAuthInstanceOptions) {
           // that rule has to live; (2) for an email that IS a real user,
           // make the new Better Auth `user.id` literally equal to
           // `users.id` (as a string) instead of a separately-minted id in
-          // an unrelated identity space — see the block comment on
-          // betterAuthUser in packages/db/drizzle/schema.ts for why that
-          // matters (it's what jwt().getSubject below reads).
+          // an unrelated identity space, because jwt().getSubject below
+          // reads this id.
           before: async (user: { email: string } & Record<string, unknown>) => {
             const f3UserId = await options.findF3UserId(user.email);
             if (f3UserId === null) {

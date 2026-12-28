@@ -520,8 +520,9 @@ export const users = pgTable(
     emergencyPhone: varchar("emergency_phone"),
     emergencyNotes: varchar("emergency_notes"),
     emailVerified: timestamp("email_verified", { mode: "string" }),
-    // Better Auth's `emailVerified` (ADR 0009). Not backfilled: set when
-    // someone first signs in with an emailed code.
+    // Better Auth's `emailVerified` (ADR 0009): true once the OpenID Connect
+    // provider has verified the current email. auth2 sign-ins set only
+    // `email_verified`, so false doesn't mean the address was never verified.
     isEmailVerified: boolean("is_email_verified").default(false).notNull(),
     status: userStatus().default("active").notNull(),
   },
@@ -1406,18 +1407,20 @@ export const emailMfaCodes = authProviderSchema.table("email_mfa_codes", {
 // ---------------------------------------------------------------------------
 // The OpenID Connect provider's tables (ADR 0009). Columns, types, defaults,
 // foreign keys and indexes are what `npx auth@<installed better-auth version>
-// generate` emits for apps/auth's config (drizzle, `generateId: "serial"`,
-// plugins emailOTP, jwt and oauthProvider, `rateLimit.storage: "database"`),
-// with `users` as Better Auth's user table, so every `user_id` is an integer
-// foreign key to `users.id`.
+// generate` emits for the options in
+// apps/auth/__tests__/lib/provider-schema.test.ts, except that
+// oauth_client.user_id is ON DELETE SET NULL (see that column). `users` is
+// Better Auth's user table, so every `user_id` is an integer foreign key to
+// `users.id`.
 //
 // They live in their own `identity` schema, under the generator's own table,
 // index and constraint names, so a Better Auth upgrade can be regenerated and
-// diffed as is. The `auth` schema keeps auth2's tables and, on prod, legacy
-// tables named `auth.session`, `auth.oauth_client`, `auth.oauth_access_token`
-// and `auth.oauth_refresh_token` that predate this repo (see
-// tooling/scripts/src/obfuscate-db.ts). The drizzle adapter finds each table by
-// its key in `betterAuthSchema` (packages/db/src/index.ts), never by schema.
+// diffed; keep that exception. The `auth` schema keeps auth2's tables and,
+// on prod, legacy tables named `auth.session`, `auth.oauth_client`,
+// `auth.oauth_access_token` and `auth.oauth_refresh_token` that predate this
+// repo (see tooling/scripts/src/obfuscate-db.ts). The drizzle adapter finds
+// each table by its key in `betterAuthSchema` (packages/db/src/index.ts),
+// never by schema.
 // ---------------------------------------------------------------------------
 
 export const identitySchema = pgSchema("identity");

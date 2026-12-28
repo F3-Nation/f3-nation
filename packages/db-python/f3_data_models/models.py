@@ -1055,7 +1055,7 @@ class User(Base):
         avatar_url (Optional[str]): The URL of the user's avatar.
         meta (Optional[Dict[str, Any]]): Additional metadata for the user.
         email_verified (Optional[datetime]): The timestamp when the user's email was verified.
-        is_email_verified (bool): Whether the user has signed in with an emailed code. Set by the sign-in provider.
+        is_email_verified (bool): Whether the OpenID Connect provider has verified the user's current email. Sign-ins through auth2 set only email_verified. An admin changing the email clears it.
         status (UserStatus): The status of the user. Default is 'active'.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
