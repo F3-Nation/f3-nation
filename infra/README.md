@@ -142,9 +142,12 @@ production deploys only once that re-run passes. A plan that deletes or
 replaces the service, or a secret not listed in `deletable_secrets`, can't be
 applied even by hand, since both are deletion-protected: keep the resource
 declared and fix forward in a new release. To remove a secret on purpose,
-first list it in the stack's `deletable_secrets` and release that to both
-environments while the secret is still declared, which turns its protection
-off. Then remove it from `secrets`, `retained_secrets`, `deletable_secrets`
+first list it in `deletable_secrets` in each stack that declares it and doesn't
+mount it, and release those environments while the secret is still declared,
+which turns its protection off. Before the next step, confirm that no revision
+that serves traffic or may be rolled back to mounts the secret, including
+revisions from before the stack; until then, keep the secret and its readers.
+Then remove it from `secrets`, `retained_secrets`, `deletable_secrets`
 and the import lists in the stack's `imports.tf` in one change: an import
 whose target isn't declared fails the plan. That release's plan deletes the
 secret, so an owner applies it by hand as above. From then on, an earlier
