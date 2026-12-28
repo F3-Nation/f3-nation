@@ -189,10 +189,10 @@ as the slowest one:
 
 - `test-suites` runs `pnpm test` and then both API characterization legs
   against its `postgres:18` service.
-- `test-slackbot-postgres` always runs the Slackbot PostgreSQL suites, the
-  test files its pytest step names in `.github/workflows/ci.yml`, with
-  `SLACKBOT_POSTGRES_TESTS=1`, independently of affected-workspace selection.
-  A new PostgreSQL-backed test file runs in CI only once it is added there.
+- `test-slackbot-postgres` always runs every Slackbot test marked `postgres`,
+  with `SLACKBOT_POSTGRES_TESTS=1`, independently of affected-workspace
+  selection. A test that uses the shared database fixture without the marker
+  fails collection, so it can't be left out unnoticed.
   Its `SLACKBOT_POSTGRES_IMAGE` override selects the same pinned GHCR mirror as
   the `test-suites` service. The fixture starts one container per pytest
   session and gives each test its own database, created before the test and

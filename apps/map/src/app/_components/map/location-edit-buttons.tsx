@@ -12,7 +12,10 @@ import {
   DropdownMenuTrigger,
 } from "@acme/ui/dropdown-menu";
 
-import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
+import {
+  editableSeries,
+  useLocationWorkout,
+} from "~/utils/hooks/use-location-workout";
 import { openRequestModal } from "~/utils/open-request-modal";
 import { appStore } from "~/utils/store/app";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
@@ -120,7 +123,7 @@ export const LocationEditButtons = ({
                   meta: {
                     newRegionId: workoutInfo?.location?.regionId ?? undefined,
                     newAoId:
-                      workoutInfo?.location?.events.find(
+                      editableSeries(workoutInfo?.location)?.find(
                         (event) => event.id === eventId,
                       )?.aoId ?? undefined,
                   },
@@ -307,7 +310,10 @@ export const resolveEditableEventId = ({
   events: { id: number }[] | undefined;
 }): number | null => {
   if (selectedEventId == null) return null;
-  if (!isInstanceEventId(selectedEventId)) return selectedEventId;
+  if (!isInstanceEventId(selectedEventId))
+    return events?.some((e) => e.id === selectedEventId)
+      ? selectedEventId
+      : null;
   const seriesId =
     upcomingInstances?.find((instance) => instance.id === -selectedEventId)
       ?.seriesId ?? null;

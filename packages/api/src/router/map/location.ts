@@ -10,9 +10,9 @@ import {
   eq,
   exists,
   gte,
+  inArray,
   isNotNull,
   isNull,
-  ne,
   lte,
   or,
   schema,
@@ -24,12 +24,14 @@ import {
   SeriesException,
 } from "@acme/shared/app/enums";
 import { getFullAddress } from "@acme/shared/app/functions";
+import { formatSeriesCadence } from "@acme/shared/app/series-schedule";
 import { isTruthy } from "@acme/shared/common/functions";
 import type { LowBandwidthF3Marker } from "@acme/validators";
 import { LowBandwidthF3Marker as LowBandwidthF3MarkerSchema } from "@acme/validators";
 
 import {
   ancestorOrgsAreActive,
+  inactiveOrgAndDescendantIds,
   orgAndAncestorsAreActive,
 } from "../../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../../org-tree";
@@ -52,13 +54,51 @@ export const withinCurrentEventDateWindow = () =>
     ),
   );
 
+const isWeeklySeries = (event: typeof schema.events) =>
+  sql`COALESCE(${event.recurrencePattern}, 'weekly') = 'weekly'
+    AND COALESCE(${event.recurrenceInterval}, 1) <= 1`;
+
+// A closure can omit the venue. Only a non-weekly series needs its home
+// pin restored here; weekly closures already flag their weekday slot.
+const mapVenueId = (
+  instance: typeof schema.eventInstances,
+  series: typeof schema.events,
+) =>
+  sql<
+    number | null
+  >`COALESCE(${instance.locationId}, CASE WHEN ${instance.seriesException} = 'closed' AND NOT (${isWeeklySeries(series)}) THEN ${series.locationId} END)`;
+
+const venue = aliasedTable(schema.locations, "venue");
+const candidate = aliasedTable(schema.eventInstances, "candidate");
+const parent = aliasedTable(schema.events, "parent_series");
+
+// Rank across locations before filtering to a pin. A moved date must not
+// leave a second pin at the home venue for the following occurrence.
+const nextNonWeeklyIds = sql`
+  WITH dated AS MATERIALIZED (
+    SELECT * FROM ${schema.events} AS parent_series
+    WHERE NOT (${isWeeklySeries(parent)}) AND ${parent.isActive} AND NOT ${parent.isPrivate}
+      AND ${orgAndAncestorsAreActive(parent.orgId)}
+  )
+  SELECT DISTINCT ON (${candidate.seriesId}) ${candidate.id}
+  FROM ${schema.eventInstances} AS candidate
+  JOIN dated AS parent_series ON ${parent.id} = ${candidate.seriesId}
+  JOIN ${schema.locations} AS venue ON ${venue.id} = ${mapVenueId(candidate, parent)}
+  WHERE ${candidate.isActive} AND NOT ${candidate.isPrivate}
+    AND ${candidate.startDate} >= CURRENT_DATE
+    AND ${venue.isActive} AND ${venue.latitude} IS NOT NULL AND ${venue.longitude} IS NOT NULL
+    AND ${orgAndAncestorsAreActive(venue.orgId)}
+    AND ${orgAndAncestorsAreActive(candidate.orgId)}
+  ORDER BY ${candidate.seriesId}, ${candidate.startDate}, ${candidate.startTime}, ${candidate.id}
+`;
+
 /**
  * Which event instances the map surfaces as their own pin or pin status.
  * Shared by upcomingInstances and locationWorkout's instance context so a pin
  * drawn from an instance opens a detail panel with its own AO and region.
  *
- * The caller's query must LEFT JOIN `schema.locations` on the instance's
- * location, `aoOrg` on its org, and `seriesEvent` on its series.
+ * Join the series before the location: mapVenueId needs the parent venue
+ * for closures. Join aoOrg on the instance's organization.
  */
 const isVisibleUpcomingInstance = ({
   aoOrg,
@@ -80,29 +120,28 @@ const isVisibleUpcomingInstance = ({
       and(eq(seriesEvent.isActive, true), eq(seriesEvent.isPrivate, false)),
     ),
     sql`${schema.eventInstances.startDate} >= CURRENT_DATE`,
-    sql`${schema.eventInstances.startDate} <= CURRENT_DATE + INTERVAL '30 days'`,
     // Locationless rows pass through (client skips markers without coords);
     // rows with a location must resolve to an active one.
     or(
       isNull(schema.eventInstances.locationId),
       eq(schema.locations.isActive, true),
     ),
-    or(
-      isNotNull(schema.eventInstances.seriesException),
-      isNull(schema.eventInstances.seriesId),
-      and(
-        isNotNull(schema.eventInstances.seriesId),
-        // Include a series occurrence not at its parent's location:
-        // either side null, or the two differ. Both isNull arms are
-        // required — `ne` yields NULL (not true) when a side is NULL,
-        // which would silently drop those rows.
-        or(
-          isNull(seriesEvent.locationId),
-          isNull(schema.eventInstances.locationId),
-          ne(schema.eventInstances.locationId, seriesEvent.locationId),
-        ),
-      ),
-    ),
+    // Collect the small result first so the detail joins use primary keys
+    // instead of scanning every future instance for a matching id.
+    sql`${schema.eventInstances.id} = ANY(ARRAY(
+      SELECT ${candidate.id}
+      FROM ${schema.eventInstances} AS candidate
+      LEFT JOIN ${schema.events} AS parent_series ON ${parent.id} = ${candidate.seriesId}
+      WHERE ${candidate.startDate} BETWEEN CURRENT_DATE AND CURRENT_DATE + 30
+        AND (${candidate.seriesId} IS NULL OR (
+          ${isWeeklySeries(parent)} AND (
+            ${candidate.seriesException} IS NOT NULL
+            OR ${parent.locationId} IS NULL OR ${candidate.locationId} IS NULL
+            OR ${candidate.locationId} <> ${parent.locationId}
+          )
+        ))
+      UNION ALL (${nextNonWeeklyIds})
+    ))`,
   );
 
 /**
@@ -124,6 +163,7 @@ const getInstanceOrgsAtLocation = async (
   return (
     db
       .select({
+        seriesId: schema.eventInstances.seriesId,
         instanceId: schema.eventInstances.id,
         parentId: aoOrg.id,
         parentLogo: aoOrg.logoUrl,
@@ -146,12 +186,12 @@ const getInstanceOrgsAtLocation = async (
         regionType: regionOrg.orgType,
       })
       .from(schema.eventInstances)
+      .leftJoin(seriesEvent, eq(seriesEvent.id, schema.eventInstances.seriesId))
       .leftJoin(
         schema.locations,
-        eq(schema.eventInstances.locationId, schema.locations.id),
+        eq(schema.locations.id, mapVenueId(schema.eventInstances, seriesEvent)),
       )
       .leftJoin(aoOrg, eq(schema.eventInstances.orgId, aoOrg.id))
-      .leftJoin(seriesEvent, eq(seriesEvent.id, schema.eventInstances.seriesId))
       // Same region resolution as locationWorkout's series path: the org is
       // the region itself, or an AO directly under one.
       .leftJoin(
@@ -167,7 +207,15 @@ const getInstanceOrgsAtLocation = async (
       )
       .where(
         and(
-          eq(schema.eventInstances.locationId, locationId),
+          or(
+            eq(schema.eventInstances.locationId, locationId),
+            and(
+              isNull(schema.eventInstances.locationId),
+              eq(schema.eventInstances.seriesException, "closed"),
+              eq(seriesEvent.locationId, locationId),
+            ),
+          ),
+          eq(schema.locations.id, locationId),
           isVisibleUpcomingInstance({ aoOrg, seriesEvent }),
         ),
       )
@@ -178,6 +226,170 @@ const getInstanceOrgsAtLocation = async (
       )
   );
 };
+
+// Generated instances carry a copy of the series description, so only
+// a description someone changed for this date is worth sending.
+// Compared trimmed and with CRLF folded, so a copy that differs only
+// in whitespace still counts as the copy.
+const instanceDescription = (seriesEvent: typeof schema.events) => sql<
+  string | null
+>`CASE
+            WHEN NULLIF(BTRIM(${schema.eventInstances.description}, E' \t\r\n'), '') IS NULL THEN NULL
+            WHEN BTRIM(REPLACE(${schema.eventInstances.description}, E'\r\n', E'\n'), E' \t\r\n')
+              IS NOT DISTINCT FROM BTRIM(REPLACE(${seriesEvent.description}, E'\r\n', E'\n'), E' \t\r\n') THEN NULL
+            ELSE ${schema.eventInstances.description}
+          END`;
+
+const addressFields = {
+  locationAddress: schema.locations.addressStreet,
+  locationAddress2: schema.locations.addressStreet2,
+  locationCity: schema.locations.addressCity,
+  locationState: schema.locations.addressState,
+  locationCountry: schema.locations.addressCountry,
+};
+
+// An instance can be rescheduled without an explicit exception flag.
+const datedException = (series: typeof schema.events) => {
+  const instance = schema.eventInstances;
+  return sql<
+    (typeof schema.eventInstances.$inferSelect)["seriesException"]
+  >`COALESCE(${instance.seriesException}::text,
+    CASE WHEN NOT (${isWeeklySeries(series)}) AND (
+      (${instance.startTime} IS NOT NULL AND ${instance.startTime} IS DISTINCT FROM ${series.startTime})
+      OR (${instance.endTime} IS NOT NULL AND ${instance.endTime} IS DISTINCT FROM ${series.endTime})
+    ) THEN 'different-time' END)`;
+};
+
+const datedStart = (series: typeof schema.events) => sql<
+  string | null
+>`COALESCE(${schema.eventInstances.startTime},
+  CASE WHEN NOT (${isWeeklySeries(series)}) AND ${schema.eventInstances.endTime} IS NOT NULL
+    AND ${schema.eventInstances.seriesException} IS DISTINCT FROM 'closed'
+    THEN ${series.startTime} END)`;
+
+// Keep changes to later dates out of the marker feed: only the next date
+// determines which venue gets a pin.
+const getDatedChanges = async (
+  db: Context["db"],
+  ids: number[],
+  panelId: number,
+) => {
+  if (!ids.length) return [];
+  const instance = schema.eventInstances;
+  const series = schema.events;
+  const location = schema.locations;
+  const referenceVenue = sql<number>`COALESCE(${series.locationId}, ${panelId})`;
+  const rows = await db
+    .select({
+      id: instance.id,
+      seriesId: series.id,
+      homeId: referenceVenue,
+      locationId: instance.locationId,
+      startDate: instance.startDate,
+      startTime: datedStart(series),
+      endTime: instance.endTime,
+      seriesException: datedException(series),
+      description: instanceDescription(series),
+      address: addressFields,
+    })
+    .from(instance)
+    .innerJoin(series, eq(series.id, instance.seriesId))
+    .innerJoin(
+      location,
+      eq(
+        location.id,
+        sql`COALESCE(${instance.locationId}, ${series.locationId})`,
+      ),
+    )
+    .where(
+      and(
+        inArray(series.id, ids),
+        sql`NOT (${isWeeklySeries(series)})`,
+        isNotNull(location.latitude),
+        isNotNull(location.longitude),
+        eq(series.isActive, true),
+        eq(series.isPrivate, false),
+        orgAndAncestorsAreActive(series.orgId),
+        eq(instance.isActive, true),
+        eq(instance.isPrivate, false),
+        orgAndAncestorsAreActive(instance.orgId),
+        eq(location.isActive, true),
+        orgAndAncestorsAreActive(location.orgId),
+        gte(instance.startDate, sql`CURRENT_DATE`),
+        lte(instance.startDate, sql`CURRENT_DATE + 30`),
+        or(
+          isNotNull(datedException(series)),
+          and(
+            isNotNull(instance.locationId),
+            sql`${instance.locationId} <> ${referenceVenue}`,
+          ),
+        ),
+      ),
+    )
+    .orderBy(instance.startDate, instance.startTime, instance.id);
+  return rows.map(({ address, homeId, ...row }) => ({
+    ...row,
+    movedTo:
+      row.locationId != null &&
+      row.locationId !== homeId &&
+      row.seriesException !== "closed"
+        ? (getFullAddress(address) ?? "Another location")
+        : null,
+  }));
+};
+
+const datedChange = z.object({
+  id: z.number().describe("Event instance ID"),
+  seriesId: z.number().describe("Parent series ID"),
+  locationId: z.number().nullable().describe("Instance venue ID, if recorded"),
+  startDate: z.string().describe("Meeting date (YYYY-MM-DD)"),
+  startTime: z.string().nullable().describe("Local start time"),
+  endTime: z.string().nullable().describe("Local end time"),
+  seriesException: z
+    .enum(SeriesException)
+    .nullable()
+    .describe("Exception type, which can be absent for a move"),
+  description: z.string().nullable().describe("Note specific to this date"),
+  movedTo: z
+    .string()
+    .nullable()
+    .describe("Destination address or fallback label for a moved meeting"),
+});
+
+const locationSeries = z.object({
+  id: z.number().describe("Event ID"),
+  name: z.string().describe("Event name"),
+  description: z.string().nullable().describe("Event description"),
+  dayOfWeek: z.enum(DayOfWeek).nullable().describe("Day of week"),
+  startTime: z.string().nullable().describe("Event start time"),
+  endTime: z.string().nullable().describe("Event end time"),
+  startDate: z.string().nullable().describe("Date the event starts recurring"),
+  endDate: z
+    .string()
+    .nullable()
+    .describe("Date the event stops recurring, or null when open-ended"),
+  recurrencePattern: z
+    .enum(EventCadence)
+    .nullable()
+    .describe("How the series repeats. Null means every week."),
+  recurrenceInterval: z
+    .number()
+    .nullable()
+    .describe("Weeks or months between occurrences. Null means 1."),
+  indexWithinInterval: z
+    .number()
+    .nullable()
+    .describe(
+      "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first.",
+    ),
+  eventTypes: z
+    .array(z.object({ id: z.number(), name: z.string() }))
+    .describe("Event types"),
+  aoId: z.number().nullable().describe("AO org ID"),
+  aoLogo: z.string().nullable().describe("AO logo URL"),
+  aoWebsite: z.string().nullable().describe("AO website"),
+  aoName: z.string().nullable().describe("AO name"),
+});
 
 export const mapLocationRouter = os.router({
   eventsAndLocations: publicReadProcedure
@@ -249,6 +461,7 @@ export const mapLocationRouter = os.router({
               eq(schema.events.isActive, true),
               eq(schema.events.isPrivate, false),
               withinCurrentEventDateWindow(),
+              isWeeklySeries(schema.events),
             ),
           )
           .leftJoin(aoOrg, eq(schema.events.orgId, aoOrg.id))
@@ -370,15 +583,26 @@ export const mapLocationRouter = os.router({
       method: "GET",
       path: "/upcoming-instances",
       tags: ["map.location"],
-      summary: "Get upcoming event instance exceptions and one-off events",
+      summary: "Get upcoming dated workouts and schedule changes",
       description:
-        "Returns event instances in the next 30 days that have a series exception (closed, different-time, miscellaneous), are standalone one-off events (no seriesId), or belong to a series but sit at a different location than their parent event (including a parent with no fixed location). Used for map pin status flagging.",
+        "Returns the next public date of each non-weekly series, plus one-offs, weekly exceptions and weekly dates away from their usual location within 30 days.",
     })
     .output(
       z
         .array(
           z.object({
             id: z.number().describe("Event instance ID"),
+            seriesDescription: z
+              .string()
+              .nullable()
+              .optional()
+              .describe("Permanent meeting notes for a dated series"),
+            cadence: z
+              .string()
+              .nullish()
+              .describe(
+                "Schedule label for a non-weekly series, null otherwise",
+              ),
             seriesId: z
               .number()
               .nullable()
@@ -386,7 +610,9 @@ export const mapLocationRouter = os.router({
             locationId: z
               .number()
               .nullable()
-              .describe("Location ID, null when the instance has no location"),
+              .describe(
+                "Map venue ID, using the home venue for non-weekly closures without a location; null if unavailable",
+              ),
             startDate: z.string().describe("Instance start date (YYYY-MM-DD)"),
             startTime: z.string().nullable().describe("Instance start time"),
             endTime: z.string().nullable().describe("Instance end time"),
@@ -409,6 +635,10 @@ export const mapLocationRouter = os.router({
             lat: z.number().nullable().describe("Location latitude"),
             lon: z.number().nullable().describe("Location longitude"),
             aoName: z.string().nullable().describe("AO name"),
+            regionName: z
+              .string()
+              .nullish()
+              .describe("Region hosting this occurrence"),
             aoLogo: z.string().nullable().describe("AO logo URL"),
             locationAddress: z.string().nullable().describe("Street address"),
             locationAddress2: z
@@ -434,48 +664,48 @@ export const mapLocationRouter = os.router({
         )
         .describe("Upcoming event instances for map pin status flagging"),
     )
-    .handler(async ({ context: ctx }) => {
-      void logIfOrgTreeExceedsMaxDepth(ctx.db);
+    .handler(({ context: ctx }) =>
+      mapDataFor(ctx.reqHeaders, "upcomingInstances", async () => {
+        void logIfOrgTreeExceedsMaxDepth(ctx.db);
 
-      const aoOrg = aliasedTable(schema.orgs, "ao_org");
-      const regionOrg = aliasedTable(schema.orgs, "region_org");
-      const seriesEvent = aliasedTable(schema.events, "series_event");
+        const aoOrg = aliasedTable(schema.orgs, "ao_org");
+        const regionOrg = aliasedTable(schema.orgs, "region_org");
+        const seriesEvent = aliasedTable(schema.events, "series_event");
 
-      const instances = await ctx.db
-        .select({
-          id: schema.eventInstances.id,
-          seriesId: schema.eventInstances.seriesId,
-          locationId: schema.eventInstances.locationId,
-          startDate: schema.eventInstances.startDate,
-          startTime: schema.eventInstances.startTime,
-          endTime: schema.eventInstances.endTime,
-          seriesException: schema.eventInstances.seriesException,
-          highlight: schema.eventInstances.highlight,
-          name: schema.eventInstances.name,
-          // Generated instances carry a copy of the series description, so only
-          // a description someone changed for this date is worth sending.
-          // Compared trimmed and with CRLF folded, so a copy that differs only
-          // in whitespace still counts as the copy.
-          description: sql<string | null>`CASE
-            WHEN NULLIF(BTRIM(${schema.eventInstances.description}, E' \t\r\n'), '') IS NULL THEN NULL
-            WHEN BTRIM(REPLACE(${schema.eventInstances.description}, E'\r\n', E'\n'), E' \t\r\n')
-              IS NOT DISTINCT FROM BTRIM(REPLACE(${seriesEvent.description}, E'\r\n', E'\n'), E' \t\r\n') THEN NULL
-            ELSE ${schema.eventInstances.description}
-          END`,
-          lat: schema.locations.latitude,
-          lon: schema.locations.longitude,
-          aoName: aoOrg.name,
-          // Same empty-logo fallback as eventsAndLocations: a one-off whose AO
-          // has no logo shows the region's, then the client uses the F3 mark.
-          aoLogo: sql<
-            string | null
-          >`COALESCE(NULLIF(${aoOrg.logoUrl}, ''), NULLIF(${regionOrg.logoUrl}, ''))`,
-          locationAddress: schema.locations.addressStreet,
-          locationAddress2: schema.locations.addressStreet2,
-          locationCity: schema.locations.addressCity,
-          locationState: schema.locations.addressState,
-          locationCountry: schema.locations.addressCountry,
-          eventTypes: sql<{ id: number; name: string }[]>`COALESCE(
+        const instances = await ctx.db
+          .select({
+            id: schema.eventInstances.id,
+            seriesId: schema.eventInstances.seriesId,
+            schedule: {
+              dayOfWeek: seriesEvent.dayOfWeek,
+              recurrencePattern: seriesEvent.recurrencePattern,
+              recurrenceInterval: seriesEvent.recurrenceInterval,
+              indexWithinInterval: seriesEvent.indexWithinInterval,
+            },
+            locationId: schema.locations.id,
+            seriesDescription: sql<
+              string | null
+            >`CASE WHEN ${seriesEvent.locationId} IS NULL
+            OR (${venue.isActive} AND inactive_home.id IS NULL)
+            THEN ${seriesEvent.description} END`,
+            startDate: schema.eventInstances.startDate,
+            startTime: datedStart(seriesEvent),
+            endTime: schema.eventInstances.endTime,
+            seriesException: datedException(seriesEvent),
+            highlight: schema.eventInstances.highlight,
+            name: schema.eventInstances.name,
+            description: instanceDescription(seriesEvent),
+            lat: schema.locations.latitude,
+            lon: schema.locations.longitude,
+            aoName: aoOrg.name,
+            regionName: regionOrg.name,
+            // Same empty-logo fallback as eventsAndLocations: a one-off whose AO
+            // has no logo shows the region's, then the client uses the F3 mark.
+            aoLogo: sql<
+              string | null
+            >`COALESCE(NULLIF(${aoOrg.logoUrl}, ''), NULLIF(${regionOrg.logoUrl}, ''))`,
+            ...addressFields,
+            eventTypes: sql<{ id: number; name: string }[]>`COALESCE(
             json_agg(
               DISTINCT jsonb_build_object(
                 'id', ${schema.eventTypes.id},
@@ -487,64 +717,97 @@ export const mapLocationRouter = os.router({
             ),
             '[]'
           )`,
-        })
-        .from(schema.eventInstances)
-        // LEFT join so locationless exceptions (e.g. "closed") still reach the
-        // client to flag their parent series. The active-location check moves to
-        // the WHERE clause, applied only to rows that have a location.
-        .leftJoin(
-          schema.locations,
-          eq(schema.eventInstances.locationId, schema.locations.id),
-        )
-        .leftJoin(aoOrg, eq(schema.eventInstances.orgId, aoOrg.id))
-        .leftJoin(
-          regionOrg,
-          and(
-            eq(regionOrg.id, aoOrg.parentId),
-            eq(regionOrg.orgType, "region"),
-          ),
-        )
-        .leftJoin(
-          seriesEvent,
-          eq(seriesEvent.id, schema.eventInstances.seriesId),
-        )
-        .leftJoin(
-          schema.eventInstancesXEventTypes,
-          eq(
-            schema.eventInstancesXEventTypes.eventInstanceId,
+          })
+          .from(schema.eventInstances)
+          // LEFT join so locationless exceptions (e.g. "closed") still reach the
+          // client to flag their parent series. The active-location check moves to
+          // the WHERE clause, applied only to rows that have a location.
+          .leftJoin(
+            seriesEvent,
+            eq(seriesEvent.id, schema.eventInstances.seriesId),
+          )
+          .leftJoin(
+            schema.locations,
+            eq(
+              schema.locations.id,
+              mapVenueId(schema.eventInstances, seriesEvent),
+            ),
+          )
+          .leftJoin(venue, eq(venue.id, seriesEvent.locationId))
+          .leftJoin(
+            sql`(${inactiveOrgAndDescendantIds()}) AS inactive_home`,
+            sql`inactive_home.id = ${venue.orgId}`,
+          )
+          .leftJoin(aoOrg, eq(schema.eventInstances.orgId, aoOrg.id))
+          .leftJoin(
+            regionOrg,
+            and(
+              or(
+                and(eq(aoOrg.orgType, "ao"), eq(regionOrg.id, aoOrg.parentId)),
+                eq(regionOrg.id, aoOrg.id),
+              ),
+              eq(regionOrg.orgType, "region"),
+            ),
+          )
+          .leftJoin(
+            schema.eventInstancesXEventTypes,
+            eq(
+              schema.eventInstancesXEventTypes.eventInstanceId,
+              schema.eventInstances.id,
+            ),
+          )
+          .leftJoin(
+            schema.eventTypes,
+            and(
+              eq(
+                schema.eventTypes.id,
+                schema.eventInstancesXEventTypes.eventTypeId,
+              ),
+              eq(schema.eventTypes.isActive, true),
+              orgAndAncestorsAreActive(schema.eventTypes.specificOrgId),
+            ),
+          )
+          .where(isVisibleUpcomingInstance({ aoOrg, seriesEvent }))
+          .groupBy(
             schema.eventInstances.id,
-          ),
-        )
-        .leftJoin(
-          schema.eventTypes,
-          eq(
-            schema.eventTypes.id,
-            schema.eventInstancesXEventTypes.eventTypeId,
-          ),
-        )
-        .where(isVisibleUpcomingInstance({ aoOrg, seriesEvent }))
-        .groupBy(
-          schema.eventInstances.id,
-          schema.locations.id,
-          schema.locations.latitude,
-          schema.locations.longitude,
-          schema.locations.addressStreet,
-          schema.locations.addressStreet2,
-          schema.locations.addressCity,
-          schema.locations.addressState,
-          schema.locations.addressCountry,
-          aoOrg.id,
-          aoOrg.name,
-          aoOrg.logoUrl,
-          regionOrg.logoUrl,
-          seriesEvent.id,
-        );
+            schema.locations.id,
+            schema.locations.latitude,
+            schema.locations.longitude,
+            schema.locations.addressStreet,
+            schema.locations.addressStreet2,
+            schema.locations.addressCity,
+            schema.locations.addressState,
+            schema.locations.addressCountry,
+            aoOrg.id,
+            aoOrg.name,
+            aoOrg.logoUrl,
+            regionOrg.logoUrl,
+            regionOrg.name,
+            venue.id,
+            sql`inactive_home.id`,
+            seriesEvent.id,
+            seriesEvent.dayOfWeek,
+            seriesEvent.recurrencePattern,
+            seriesEvent.recurrenceInterval,
+            seriesEvent.indexWithinInterval,
+          )
+          .orderBy(
+            schema.eventInstances.startDate,
+            schema.eventInstances.startTime,
+            schema.eventInstances.id,
+          );
 
-      return instances.map((instance) => ({
-        ...instance,
-        fullAddress: getFullAddress(instance),
-      }));
-    }),
+        return instances.map(({ schedule, seriesDescription, ...instance }) => {
+          const cadence = schedule ? formatSeriesCadence(schedule) : null;
+          return {
+            ...instance,
+            cadence,
+            seriesDescription: cadence ? seriesDescription : null,
+            fullAddress: getFullAddress(instance),
+          };
+        });
+      }),
+    ),
   locationWorkout: publicReadProcedure
     .input(
       z.object({
@@ -559,7 +822,7 @@ export const mapLocationRouter = os.router({
       tags: ["map.location"],
       summary: "Get location workout data",
       description:
-        "Retrieve detailed workout information for a specific location, including all events, associated organizations, and metadata",
+        "Retrieve detailed workout information for a specific location, including weekly events, local dated series for editing, and organization details for dated occurrences",
     })
     .output(
       z.object({
@@ -620,6 +883,16 @@ export const mapLocationRouter = os.router({
             regionFacebook: z.string().nullable().describe("Region Facebook"),
             regionInstagram: z.string().nullable().describe("Region Instagram"),
             regionType: z.string().nullable().describe("Region org type"),
+            datedSeries: z
+              .array(locationSeries)
+              .optional()
+              .describe("Local non-weekly edit targets, not weekday slots"),
+            datedChanges: z
+              .array(datedChange)
+              .optional()
+              .describe(
+                "Public changes through 30 days out for non-weekly workouts shown here",
+              ),
             instanceOrgs: z
               .array(
                 z.object({
@@ -653,56 +926,8 @@ export const mapLocationRouter = os.router({
               .nullable()
               .describe("Full formatted address"),
             events: z
-              .array(
-                z.object({
-                  id: z.number().describe("Event ID"),
-                  name: z.string().describe("Event name"),
-                  description: z
-                    .string()
-                    .nullable()
-                    .describe("Event description"),
-                  dayOfWeek: z
-                    .enum(DayOfWeek)
-                    .nullable()
-                    .describe("Day of week"),
-                  startTime: z.string().nullable().describe("Event start time"),
-                  endTime: z.string().nullable().describe("Event end time"),
-                  startDate: z
-                    .string()
-                    .nullable()
-                    .describe("Date the event starts recurring"),
-                  endDate: z
-                    .string()
-                    .nullable()
-                    .describe(
-                      "Date the event stops recurring, or null when open-ended",
-                    ),
-                  recurrencePattern: z
-                    .enum(EventCadence)
-                    .nullable()
-                    .describe("How the series repeats. Null means every week."),
-                  recurrenceInterval: z
-                    .number()
-                    .nullable()
-                    .describe(
-                      "Weeks or months between occurrences. Null means 1.",
-                    ),
-                  indexWithinInterval: z
-                    .number()
-                    .nullable()
-                    .describe(
-                      "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first.",
-                    ),
-                  eventTypes: z
-                    .array(z.object({ id: z.number(), name: z.string() }))
-                    .describe("Event types"),
-                  aoId: z.number().nullable().describe("AO org ID"),
-                  aoLogo: z.string().nullable().describe("AO logo URL"),
-                  aoWebsite: z.string().nullable().describe("AO website"),
-                  aoName: z.string().nullable().describe("AO name"),
-                }),
-              )
-              .describe("Events at this location"),
+              .array(locationSeries)
+              .describe("Weekly schedules at this location"),
           })
           .nullable()
           .describe("Location with events"),
@@ -796,7 +1021,10 @@ export const mapLocationRouter = os.router({
             eq(schema.locations.id, schema.events.locationId),
             eq(schema.events.isActive, true),
             eq(schema.events.isPrivate, false),
-            withinCurrentEventDateWindow(),
+            or(
+              withinCurrentEventDateWindow(),
+              sql`NOT (${isWeeklySeries(schema.events)})`,
+            ),
             // Org checks live in the join, not the WHERE: a location whose
             // only series sits under a retired org must still come back (with
             // no events) so the instance fallback below can run for one-offs
@@ -833,6 +1061,7 @@ export const mapLocationRouter = os.router({
           and(
             eq(schema.eventTypes.id, schema.eventsXEventTypes.eventTypeId),
             eq(schema.eventTypes.isActive, true),
+            orgAndAncestorsAreActive(schema.eventTypes.specificOrgId),
           ),
         )
         .where(
@@ -852,8 +1081,10 @@ export const mapLocationRouter = os.router({
         locationQuery,
         getInstanceOrgsAtLocation(ctx.db, input.locationId),
       ]);
-      const location = results[0]?.location;
-      const events = results
+      const location =
+        results.find(({ event }) => event.id && !formatSeriesCadence(event))
+          ?.location ?? results[0]?.location;
+      const parents = results
         .map((r) => r.event)
         .filter(
           (
@@ -865,12 +1096,20 @@ export const mapLocationRouter = os.router({
         )
         .map((e) => ({ ...e, id: e.id, name: e.name }));
 
+      const events = parents.filter((event) => !formatSeriesCadence(event));
+      const localSeriesIds = new Set(
+        upcomingInstanceOrgs.map((row) => row.seriesId),
+      );
+      const datedSeries = parents.filter(
+        (event) => localSeriesIds.has(event.id) && formatSeriesCadence(event),
+      );
+
       // One-off instances and away-from-home occurrences can belong to different
       // orgs even when this location also hosts a recurring workout. Return each
       // visible instance's AO/region context for the selected workout. Only use
-      // the soonest instance as the location-level default when no series exists.
+      // the soonest instance as the location-level default when no weekly slot exists.
       const instanceOrgs = (location ? upcomingInstanceOrgs : []).map(
-        (orgs) => ({
+        ({ seriesId: _seriesId, ...orgs }) => ({
           ...orgs,
           // Same empty-string logo handling as the location-level fields below
           // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
@@ -906,6 +1145,12 @@ export const mapLocationRouter = os.router({
         ...location,
         ...defaultInstanceOrgs,
         instanceOrgs,
+        datedSeries,
+        datedChanges: await getDatedChanges(
+          ctx.db,
+          [...localSeriesIds].filter((id) => id != null),
+          input.locationId,
+        ),
         // Need to handle empty string values for parent and region logos
         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
         parentLogo: !parentLogo ? null : parentLogo,

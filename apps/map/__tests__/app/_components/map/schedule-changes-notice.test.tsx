@@ -44,7 +44,7 @@ describe("ScheduleChangesNotice", () => {
     render(<ScheduleChangesNotice />);
 
     expect(notice()?.textContent).toBe(
-      "Some schedule changes may not be showing",
+      "Some workouts and schedule changes may be missing",
     );
   });
 

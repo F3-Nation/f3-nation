@@ -107,7 +107,17 @@ checks editor access on the stored host and rejects an inactive workout or a
 host or region mismatch. Send the closure state and optional reason, not the
 schedule or a copy of metadata: unrelated edits must survive the save.
 
+### Event instance dates
+
+`POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
+`YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
+empty string is refused.
+
 ### Recurring workout end dates
+
+The [series client](../infrastructure/api_client/series_repository.py) reads
+the recurrence pattern and interval from the single-workout lookup. A weekday
+alone does not tell the bot whether the workout runs every week.
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API
 checks the active AOs against the workspace region under lock.
@@ -117,6 +127,12 @@ one, it also sends the original value, including when the date was blank.
 The API checks that value while holding the event row lock. If the dates
 differ, reopen the series to review the current date instead of retrying
 the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
+
+### AOs
+
+Edit AO leaves out the AO's website, phone and social links, which its form
+doesn't show, and `POST /v1/org` keeps them. An empty string or null clears
+them.
 
 ### Backblasts
 
