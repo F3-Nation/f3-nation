@@ -1,25 +1,35 @@
 import hashlib
-import os
 
 import pytest
-from f3_data_models.models import SlackUser, User
+from f3_data_models.models import Base, SlackUser, User
+from sqlalchemy import text
 from sqlalchemy.orm import Session
-from test_create_user_postgres import isolated_postgres  # noqa: F401
 
 from features.strava import (
     STRAVA_OAUTH_STATE_META_KEY,
     consume_strava_oauth_state,
     issue_strava_oauth_state,
 )
+from tests import postgres_fixture
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get("SLACKBOT_POSTGRES_TESTS") != "1",
-    reason="set SLACKBOT_POSTGRES_TESTS=1 to run disposable-Postgres integration tests",
-)
+pytestmark = postgres_fixture.requires_postgres
+isolated_postgres = postgres_fixture.isolated_postgres
 
 
 @pytest.fixture
-def slack_user_pk(isolated_postgres):  # noqa: F811
+def postgres_schema():
+    def create(engine):
+        with engine.begin() as connection:
+            connection.execute(text("CREATE EXTENSION citext"))
+            # users.home_region_id references orgs; only the key is needed.
+            connection.execute(text("CREATE TABLE orgs (id integer PRIMARY KEY)"))
+        Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in ("users", "slack_users")])
+
+    return create
+
+
+@pytest.fixture
+def slack_user_pk(isolated_postgres):
     with Session(isolated_postgres) as session:
         user = User(email="strava-state@example.invalid")
         session.add(user)
@@ -45,7 +55,7 @@ def _reread_meta(engine, pk):
         return session.get(SlackUser, pk).meta
 
 
-def test_state_is_persisted_and_consumed_once(isolated_postgres, slack_user_pk):  # noqa: F811
+def test_state_is_persisted_and_consumed_once(isolated_postgres, slack_user_pk):
     pk, user_id = slack_user_pk
 
     state = issue_strava_oauth_state(pk)
