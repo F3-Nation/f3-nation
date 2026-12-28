@@ -291,3 +291,24 @@ run "declares_the_alert_metrics_when_asked" {
     error_message = "A production stack that asks for the alert counters declares all three in its project."
   }
 }
+
+# A bucket the project holds but buckets doesn't list fails this run through
+# the project module's untracked_buckets check, which is tested there.
+run "accepts_a_bucket_listed_in_buckets" {
+  command = plan
+
+  override_data {
+    target = module.project.data.external.enabled_services
+    values = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage.googleapis.com" } }
+  }
+
+  override_data {
+    target = module.project.data.google_storage_buckets.live[0]
+    values = { buckets = [{ name = "app-uploads", labels = null, location = null, self_link = null, storage_class = null }] }
+  }
+
+  variables {
+    services = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"]
+    buckets  = ["app-uploads"]
+  }
+}
