@@ -129,8 +129,9 @@ resource "google_secret_manager_secret" "this" {
   project   = module.project.project_id
   secret_id = each.key
   # Applying an older release's stack that lacks this secret fails instead
-  # of deleting every stored value.
-  deletion_protection = true
+  # of deleting every stored value. deletable_secrets turns it off for a
+  # secret about to be removed.
+  deletion_protection = !contains(var.deletable_secrets, each.key)
 
   replication {
     auto {}

@@ -582,8 +582,9 @@ the plan's summary and have it fixed in a stack PR before the release ships:
 otherwise a rollback, or a deploy that fails partway, leaves a revision that
 can't start new instances.
 
-Removing a secret itself is a reviewed change of its own, since the secret is
-deletion-protected (see
+Removing a secret itself takes two releases: one that lists it in the
+stack's `deletable_secrets`, then one that removes it, which an owner
+applies by hand (see
 [`infra/README.md` § App stacks and releases](../../../infra/README.md#app-stacks-and-releases)).
 Once a secret is removed, revisions that mount it can't start new instances:
 flag a rollback to before that release as unsafe for that app, and recommend
