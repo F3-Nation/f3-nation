@@ -1,11 +1,12 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
-import { eq, schema } from "@acme/db";
+import type { AppDb } from "@acme/db/client";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { Permission } from "@acme/shared/app/permissions";
 
 import { actingUserNotAllowed } from "../acting-user";
+import type { AssertCanManage } from "../lib/reminder-state";
 import {
   claimFngReminder,
   FNG_CATCH_UP_DAYS,
@@ -13,7 +14,6 @@ import {
   MAX_FNG_REMINDERS,
   releaseFngReminder,
 } from "../lib/reminder-state";
-import type { Context } from "../shared";
 import { permissionProcedure } from "../shared";
 
 const MAX_INTERVAL_DAYS = 30;
@@ -43,19 +43,13 @@ const reminderJobProcedure = permissionProcedure(Permission.EntitiesManage).use(
   },
 );
 
-const assertCanManageUser = async (
-  ctx: Pick<Context, "db"> & {
-    assertPermissionsOnOrg: (orgId: number) => Promise<void>;
-  },
-  userId: number,
-) => {
-  const [user] = await ctx.db
-    .select({ homeRegionId: schema.users.homeRegionId })
-    .from(schema.users)
-    .where(eq(schema.users.id, userId));
-  if (!user) throw new ORPCError("NOT_FOUND", { message: "User not found" });
-  await ctx.assertPermissionsOnOrg(user.homeRegionId ?? F3_NATION_ORG_ID);
-};
+/** The org a caller needs the permission on: the person's home region, or the nation if they have none. */
+const canManageHomeRegion =
+  (ctx: {
+    assertPermissionsOnOrg: (orgId: number, db: AppDb) => Promise<void>;
+  }): AssertCanManage =>
+  (homeRegionId, db) =>
+    ctx.assertPermissionsOnOrg(homeRegionId ?? F3_NATION_ORG_ID, db);
 
 const WHO_MAY_CALL =
   "Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.";
@@ -88,10 +82,13 @@ export const reminderRouter = {
       }),
     )
     .handler(async ({ context: ctx, input }) => {
-      await assertCanManageUser(ctx, input.userId);
       return {
         userId: input.userId,
-        optedOut: await hasOptedOutOfHomeRegionNudge(ctx.db, input.userId),
+        optedOut: await hasOptedOutOfHomeRegionNudge(
+          ctx.db,
+          input.userId,
+          canManageHomeRegion(ctx),
+        ),
       };
     }),
 
@@ -146,8 +143,13 @@ export const reminderRouter = {
       }),
     )
     .handler(async ({ context: ctx, input }) => {
-      await assertCanManageUser(ctx, input.fngUserId);
-      return { reminder: await claimFngReminder(ctx.db, input) };
+      return {
+        reminder: await claimFngReminder(
+          ctx.db,
+          input,
+          canManageHomeRegion(ctx),
+        ),
+      };
     }),
 
   releaseFng: reminderJobProcedure
@@ -196,7 +198,12 @@ export const reminderRouter = {
       }),
     )
     .handler(async ({ context: ctx, input }) => {
-      await assertCanManageUser(ctx, input.fngUserId);
-      return { releasedUserIds: await releaseFngReminder(ctx.db, input) };
+      return {
+        releasedUserIds: await releaseFngReminder(
+          ctx.db,
+          input,
+          canManageHomeRegion(ctx),
+        ),
+      };
     }),
 };

@@ -294,7 +294,12 @@
     {
       "path": "docs/specs/reminder-state.md",
       "description": "Feature spec: Reminder opt-outs and FNG reminder counts. Acceptance criteria and RBAC to judge changed behavior against.",
-      "scope": ["packages/api/**", "apps/api/**", "packages/db/**"]
+      "scope": [
+        "packages/api/**",
+        "apps/api/**",
+        "packages/db/**",
+        "packages/db-python/**"
+      ]
     },
     {
       "path": "docs/specs/series-status-cascade.md",

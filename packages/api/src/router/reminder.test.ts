@@ -239,6 +239,22 @@ describe("reminder.claimFng", () => {
     expect((await stateOf(fng))?.counts).toEqual({ "11": 1 });
   });
 
+  it("uses the contacts from a profile edit that was under way", async () => {
+    const fng = await createFng(3, { battle_buddy: 11 });
+    let pending: ReturnType<typeof claim> | undefined;
+    await db.transaction(async (tx) => {
+      await tx
+        .update(schema.users)
+        .set({ meta: { battle_buddy: 12 } })
+        .where(eq(schema.users.id, fng));
+      pending = claim(fng);
+      await waitUntilBlockedBy(tx);
+    });
+    expect((await pending)?.reminder?.contacts).toEqual([
+      { userId: 12, previousCount: 0 },
+    ]);
+  });
+
   it("gives up with CONFLICT, recording nothing, when the row stays locked", async () => {
     const fng = await createFng(3, { battle_buddy: 11 });
     await db.insert(userReminderState).values({ userId: fng });
@@ -425,6 +441,28 @@ describe("who may call the reminder endpoints", () => {
     },
   );
 
+  it.each(["claimFng", "releaseFng"] as const)(
+    "%s refuses the old region's key once a move under way is saved",
+    async (name) => {
+      const fng = await createFng(3, { battle_buddy: 11 });
+      const counts = { "11": name === "claimFng" ? 0 : 1 };
+      await db
+        .insert(userReminderState)
+        .values({ userId: fng, fngRemindersSent: counts });
+      let outcome: Promise<unknown> | undefined;
+      await db.transaction(async (tx) => {
+        await tx
+          .update(schema.users)
+          .set({ homeRegionId: otherRegionId })
+          .where(eq(schema.users.id, fng));
+        outcome = calls[name](fng).catch((error: unknown) => error);
+        await waitUntilBlockedBy(tx);
+      });
+      expect(await outcome).toMatchObject({ code: "UNAUTHORIZED" });
+      expect((await stateOf(fng))?.counts).toEqual(counts);
+    },
+  );
+
   it.each(endpoints)(
     "%s needs the nation for someone with no home region",
     async (name) => {
@@ -461,11 +499,13 @@ describe("when the save fails", () => {
       return createTestClient().me.optOutOfHomeRegionNudge();
     },
   };
-  const names = Object.keys(saves) as (keyof typeof saves)[];
 
-  it.each(names)(
-    "%s reports CONFLICT for a user deleted at the same moment",
-    async (name) => {
+  it.each([
+    { name: "claim", code: "NOT_FOUND" },
+    { name: "optOut", code: "CONFLICT" },
+  ] as const)(
+    "$name reports $code for a user deleted at the same moment",
+    async ({ name, code }) => {
       const user = await createFng(3, { battle_buddy: 11 });
       let outcome: Promise<unknown> | undefined;
       await db.transaction(async (tx) => {
@@ -473,7 +513,7 @@ describe("when the save fails", () => {
         outcome = saves[name](user).catch((error: unknown) => error);
         await waitUntilBlockedBy(tx);
       });
-      expect(await outcome).toMatchObject({ code: "CONFLICT" });
+      expect(await outcome).toMatchObject({ code });
     },
   );
 

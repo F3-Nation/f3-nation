@@ -81,27 +81,56 @@ const rethrow = (
   });
 };
 
+/** Throws unless the caller may manage a person with this home region. `db` is the connection to check on. */
+export type AssertCanManage = (
+  homeRegionId: number | null,
+  db: AppDb,
+) => Promise<void>;
+
+const userNotFound = () =>
+  new ORPCError("NOT_FOUND", { message: "User not found" });
+
 /**
- * Locks the user's row, creating it first if there is none, and returns its counts, or null if the user is gone.
- * Counts are read and written under this lock, so overlapping requests can't both claim one reminder.
+ * Locks the FNG's `users` row and checks the caller's permission, so his home region and contacts stay as they were
+ * checked and read until the transaction ends. Take this lock before the one on his counts: deleting a user locks
+ * them in that order.
  */
-const lockCounts = async (
+const lockFng = async (
   tx: AppDb,
   userId: number,
-): Promise<Record<string, number> | null> => {
+  assertCanManage: AssertCanManage,
+) => {
   await tx.execute(
     sql`SELECT set_config('lock_timeout', ${LOCK_TIMEOUT}, true)`,
   );
-  await tx.execute(sql`
-    INSERT INTO ${userReminderState} (user_id)
-    SELECT id FROM ${schema.users} WHERE id = ${userId}
-    ON CONFLICT DO NOTHING`);
+  const [fng] = await tx
+    .select({
+      homeRegionId: schema.users.homeRegionId,
+      meta: schema.users.meta,
+      // Whole Central calendar days, whatever time of day he was added.
+      days: sql<number>`(timezone('America/Chicago', now())::date
+        - timezone('America/Chicago', timezone('UTC', ${schema.users.created}))::date)::int`,
+    })
+    .from(schema.users)
+    .where(eq(schema.users.id, userId))
+    .for("share");
+  if (!fng) throw userNotFound();
+  await assertCanManage(fng.homeRegionId, tx);
+  return fng;
+};
+
+/** Creates the counts if there are none, and locks them so overlapping requests can't both claim one reminder. */
+const lockCounts = async (
+  tx: AppDb,
+  userId: number,
+): Promise<Record<string, number>> => {
+  await tx.insert(userReminderState).values({ userId }).onConflictDoNothing();
   const [state] = await tx
     .select({ counts: userReminderState.fngRemindersSent })
     .from(userReminderState)
     .where(eq(userReminderState.userId, userId))
     .for("update");
-  return state?.counts ?? null;
+  return state?.counts ?? {};
 };
 
 const saveCounts = (
@@ -118,26 +147,17 @@ const saveCounts = (
 export const claimFngReminder = async (
   db: AppDb,
   { fngUserId, intervalDays }: { fngUserId: number; intervalDays: number },
+  assertCanManage: AssertCanManage,
 ): Promise<FngReminder | null> => {
   try {
     return await db.transaction(async (transaction) => {
       const tx = transaction as unknown as AppDb;
-      const [fng] = await tx
-        .select({
-          meta: schema.users.meta,
-          // Whole Central calendar days, whatever time of day he was added.
-          days: sql<number>`(timezone('America/Chicago', now())::date
-            - timezone('America/Chicago', timezone('UTC', ${schema.users.created}))::date)::int`,
-        })
-        .from(schema.users)
-        .where(eq(schema.users.id, fngUserId));
-      if (!fng) return null;
+      const fng = await lockFng(tx, fngUserId, assertCanManage);
       const due = fngRemindersDue(fng.days, intervalDays);
       const contactIds = fngContactIds(fng.meta);
       if (due === 0 || contactIds.length === 0) return null;
 
       const counts = await lockCounts(tx, fngUserId);
-      if (!counts) return null;
       const contacts = contactIds
         .map((userId) => ({ userId, previousCount: counts[userId] ?? 0 }))
         .filter(({ previousCount }) => previousCount < due);
@@ -172,14 +192,14 @@ export const releaseFngReminder = async (
     due,
     contacts,
   }: { fngUserId: number; due: number; contacts: FngContact[] },
+  assertCanManage: AssertCanManage,
 ): Promise<number[]> => {
   try {
     return await db.transaction(async (transaction) => {
       const tx = transaction as unknown as AppDb;
+      await lockFng(tx, fngUserId, assertCanManage);
       const counts = await lockCounts(tx, fngUserId);
-      const released = contacts.filter(
-        ({ userId }) => counts?.[userId] === due,
-      );
+      const released = contacts.filter(({ userId }) => counts[userId] === due);
       if (released.length === 0) return [];
       await saveCounts(tx, fngUserId, {
         ...counts,
@@ -215,10 +235,18 @@ export const saveHomeRegionNudgeOptOut = async (
 export const hasOptedOutOfHomeRegionNudge = async (
   db: AppDb,
   userId: number,
+  assertCanManage: AssertCanManage,
 ): Promise<boolean> => {
-  const [state] = await db
-    .select({ optedOut: userReminderState.homeRegionNudgeOptOut })
-    .from(userReminderState)
-    .where(eq(userReminderState.userId, userId));
-  return state?.optedOut ?? false;
+  // One query, so the opt-out belongs to the same moment as the home region checked.
+  const [user] = await db
+    .select({
+      homeRegionId: schema.users.homeRegionId,
+      optedOut: userReminderState.homeRegionNudgeOptOut,
+    })
+    .from(schema.users)
+    .leftJoin(userReminderState, eq(userReminderState.userId, schema.users.id))
+    .where(eq(schema.users.id, userId));
+  if (!user) throw userNotFound();
+  await assertCanManage(user.homeRegionId, db);
+  return user.optedOut ?? false;
 };
