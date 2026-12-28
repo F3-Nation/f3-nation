@@ -294,11 +294,13 @@ Listing service accounts needs the IAM API, so every stack declares
 `iam.googleapis.com` in its services; while that API is neither enabled nor
 declared, the `iam_api_enabled` check warns that accounts weren't checked.
 
-To delete a managed account, secret or bucket, remove its resource block, its
+To delete a managed account or bucket, remove its resource block, its
 `import` block if it has one, and its name from the stack's list
-(`service_accounts`, `secrets`, `buckets`) in the same change. An `import`
-block whose resource block is gone fails the plan. That change's plan warns
-about the resource, since it still exists until the apply deletes it.
+(`service_accounts`, `buckets`) in the same change. An `import` block whose
+resource block is gone fails the plan. That change's plan warns about the
+resource, since it still exists until the apply deletes it. A secret is
+deletion-protected, so removing one takes two releases: see
+[App stacks and releases](#app-stacks-and-releases).
 
 `prevent_destroy` doesn't stop such a deletion: it is part of the resource
 block, so removing the block removes it too. Never delete a resource marked
