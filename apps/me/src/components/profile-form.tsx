@@ -101,6 +101,8 @@ export function ProfileForm({
               <p className="text-xs text-muted-foreground">
                 <a
                   href="https://help.f3nation.com/pax/duplicate-profile/"
+                  target="_blank"
+                  rel="noopener noreferrer"
                   className="text-primary underline hover:text-primary/80"
                 >
                   Change your email or merge F3 profiles
