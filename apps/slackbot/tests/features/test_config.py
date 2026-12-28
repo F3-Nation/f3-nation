@@ -1,5 +1,6 @@
 import os
 import sys
+from contextlib import nullcontext
 from unittest.mock import MagicMock
 
 import pytest
@@ -72,6 +73,9 @@ def test_valid_kotter_config_saves_and_updates_success_wait_view(monkeypatch):
 
 
 def _general_form_initial_weather(monkeypatch, region_record):
+    monkeypatch.setattr(
+        config.DbManager, "find_first_record", lambda *args, **kwargs: config.SlackSpace(settings=vars(region_record))
+    )
     client = MagicMock()
     config.build_config_general_form({"trigger_id": "TR1"}, client, MagicMock(), {}, region_record)
     view = client.views_push.call_args.kwargs["view"]
@@ -101,10 +105,15 @@ def test_backblast_weather_setting_shows_saved_choice(monkeypatch, weather_enabl
     assert _general_form_initial_weather(monkeypatch, region_record) == expected
 
 
+def _general_settings_query(monkeypatch):
+    session = MagicMock()
+    monkeypatch.setattr(config, "session_scope", lambda: nullcontext(session))
+    return session.query.return_value
+
+
 def _submit_general_form(monkeypatch, weather_choice):
     region_record = SlackSettings(team_id="T1")
-    update_db = MagicMock()
-    monkeypatch.setattr(config.DbManager, "update_records", update_db)
+    query = _general_settings_query(monkeypatch)
     monkeypatch.setattr(config, "update_local_region_records", MagicMock())
     body = {
         "view": {
@@ -122,7 +131,7 @@ def _submit_general_form(monkeypatch, weather_choice):
         }
     }
     config.handle_config_general_post(body, MagicMock(), MagicMock(), {}, region_record)
-    saved = update_db.call_args.kwargs["fields"][config.SlackSpace.settings].right.clause.value
+    saved = query.filter.return_value.update.call_args.args[0][config.SlackSpace.settings].right.clause.value
     return saved["backblast_weather_enabled"], saved["backblast_gloom_index_enabled"]
 
 
@@ -139,3 +148,93 @@ def _submit_general_form(monkeypatch, weather_choice):
 )
 def test_backblast_weather_setting_saves_choice(monkeypatch, choice, expected):
     assert _submit_general_form(monkeypatch, choice) == expected
+
+
+@pytest.mark.parametrize(("enabled", "expected"), [(None, "on"), (False, "off"), (True, "on")])
+def test_preblast_reminder_choice_in_general_settings(monkeypatch, enabled, expected):
+    settings = {"team_id": "T1", "org_id": 1}
+    if enabled is not None:
+        settings["preblast_reminders_enabled"] = enabled
+    monkeypatch.setattr(
+        config.DbManager, "find_first_record", lambda *args, **kwargs: config.SlackSpace(settings=settings)
+    )
+    client = MagicMock()
+    cached = SlackSettings(team_id="T1", preblast_reminders_enabled=not enabled)
+    config.build_config_general_form({"trigger_id": "TR1", "user": {"id": "U1"}}, client, MagicMock(), {}, cached)
+
+    blocks = client.views_push.call_args.kwargs["view"]["blocks"]
+    time_index = next(
+        i for i, block in enumerate(blocks) if block.get("block_id") == actions.CONFIG_PREBLAST_REMINDER_TIME
+    )
+    switch = blocks[time_index - 1]
+    assert switch["block_id"] == "preblast_reminders_enabled"
+    assert switch["element"]["initial_option"]["value"] == expected
+
+
+@pytest.mark.parametrize(("choice", "expected"), [("off", False), ("on", True), (None, None)])
+def test_general_settings_patch_preblast_reminders_only_for_explicit_choice(monkeypatch, choice, expected):
+    record = SlackSettings(team_id="T1", preblast_reminders_enabled=not expected, preblast_reminder_hour_cst=0)
+    query = _general_settings_query(monkeypatch)
+    refresh = MagicMock()
+    monkeypatch.setattr(config, "update_local_region_records", refresh)
+    time = actions.CONFIG_PREBLAST_REMINDER_TIME
+    switch = actions.CONFIG_PREBLAST_REMINDERS_ENABLED
+    values = {time: {time: {"type": "timepicker", "selected_time": "00:00"}}}
+    if choice is not None:
+        values[switch] = {switch: {"type": "radio_buttons", "selected_option": {"value": choice}}}
+
+    body = {"view": {"blocks": [], "state": {"values": values}}}
+    config.handle_config_general_post(body, MagicMock(), MagicMock(), {}, record)
+
+    refresh.assert_called_once_with()
+    assert query.filter.call_args.args[0].compare(config.SlackSpace.team_id == "T1")
+    saved = query.filter.return_value.update.call_args.args[0][config.SlackSpace.settings].right.clause.value
+    assert saved["preblast_reminder_hour_cst"] == 0
+    if choice is None:
+        assert "preblast_reminders_enabled" not in saved
+    else:
+        assert saved["preblast_reminders_enabled"] is expected
+
+
+def test_rejected_general_settings_save_warns_with_workspace_only(monkeypatch):
+    query = _general_settings_query(monkeypatch)
+    query.filter.return_value.update.return_value = 0
+    refresh = MagicMock()
+    monkeypatch.setattr(config, "update_local_region_records", refresh)
+    logger = MagicMock()
+    client = MagicMock()
+    body = {"user": {"id": "U1"}, "view": {"blocks": [], "state": {"values": {}}}}
+
+    config.handle_config_general_post(body, client, logger, {}, SlackSettings(team_id="T1"))
+
+    logger.warning.assert_called_once_with("slack.config.general_save_rejected team_id=%s", "T1")
+    assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
+    refresh.assert_not_called()
+
+
+def test_failed_general_settings_save_leaves_cached_reminders_unchanged(monkeypatch):
+    record = SlackSettings(team_id="T1", preblast_reminders_enabled=True)
+    query = _general_settings_query(monkeypatch)
+    query.filter.return_value.update.side_effect = RuntimeError("write failed")
+    switch = actions.CONFIG_PREBLAST_REMINDERS_ENABLED
+    values = {switch: {switch: {"type": "radio_buttons", "selected_option": {"value": "off"}}}}
+    body = {"user": {"id": "U1"}, "view": {"blocks": [], "state": {"values": values}}}
+    client = MagicMock()
+
+    logger = MagicMock()
+    config.handle_config_general_post(body, client, logger, {}, record)
+    client.chat_postMessage.assert_called_once()
+    assert "error_type=RuntimeError" in str(logger.mock_calls)
+    assert "write failed" not in str(logger.mock_calls)
+
+    assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
+    assert record.preblast_reminders_enabled is True
+
+
+def test_missing_stored_settings_do_not_offer_cached_reminder_choice(monkeypatch):
+    monkeypatch.setattr(config.DbManager, "find_first_record", lambda *args, **kwargs: None)
+    client = MagicMock()
+    body = {"trigger_id": "TR1", "user": {"id": "U1"}}
+    config.build_config_general_form(body, client, MagicMock(), {}, SlackSettings(team_id="T1"))
+    client.views_push.assert_not_called()
+    assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"

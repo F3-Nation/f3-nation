@@ -70,7 +70,7 @@ src/
 ### Key Procedures
 
 - `client.me.profile()` — Load authenticated user's profile (user fields + roles + positions)
-- `client.me.regions()` — List active regions for the region picker
+- `client.me.regions()` — List every region; offer only those with `isHomeRegionEligible` as new choices
 - `client.me.breakdown({ year })` — The user's own year in review ([spec](../../docs/specs/me-breakdown-page.md))
 - `client.me.updateProfile(payload)` — Update user profile fields
 - `client.me.removeRole({ roleId })` — Remove a role from the user
