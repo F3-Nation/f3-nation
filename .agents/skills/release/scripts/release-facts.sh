@@ -232,13 +232,16 @@ deployable_json="$(git ls-tree --full-name --name-only "$release_sha" .github/wo
   | jq -R -s 'split("\n") | map(select(length > 0))')" \
   || die "can't list the deploy workflows at $release_sha"
 
+apps_shipping_json="$(jq -c --argjson deployable "$deployable_json" \
+  '[.[] | sub("@[^@]*$"; "") | select(. != "analytics" and IN($deployable[]))] | unique' <<<"$tags_json")"
+
 # Release tags whose deploy has no deployment waiting for approval: already
 # approved, failed, cancelled, still deploying to Staging, or started again
 # from main. The Homepage deploys without approval and Analytics is left out
 # of the plans.
-missing_runs_json="$(jq -c --argjson pending "$pending_json" --argjson deployable "$deployable_json" \
-  '[.[] | select(sub("@[^@]*$"; "") | IN($deployable[]))
-    | select((startswith("homepage@") or startswith("analytics@")) | not)
+missing_runs_json="$(jq -c --argjson pending "$pending_json" --argjson apps "$apps_shipping_json" \
+  '[.[] | select(sub("@[^@]*$"; "") | IN($apps[]))
+    | select(startswith("homepage@") | not)
     | select(. as $t | $pending | map(.tag) | index($t) | not)]' <<<"$tags_json")"
 
 jq -n \
@@ -249,6 +252,7 @@ jq -n \
   --arg previous_sha "$previous_sha" \
   --argjson components "$components_json" \
   --argjson tags "$tags_json" \
+  --argjson apps_shipping "$apps_shipping_json" \
   --argjson migrations "$migrations_json" \
   --argjson env_files "$env_files_json" \
   --argjson unlisted "$unlisted_json" \
@@ -258,7 +262,7 @@ jq -n \
   --argjson missing_runs "$missing_runs_json" \
   '{repo: $repo, pr: $pr, merged_at: $merged_at, release_sha: $release_sha,
     previous_release_sha: $previous_sha, components: $components, tags: $tags,
-    migrations: $migrations, env_files_changed: $env_files,
+    apps_shipping: $apps_shipping, migrations: $migrations, env_files_changed: $env_files,
     commits_without_pr: $unlisted, release_steps: $release_steps,
     pending_deploys: $pending,
     tags_without_waiting_run: $missing_runs, homepage_deploy: $homepage}'

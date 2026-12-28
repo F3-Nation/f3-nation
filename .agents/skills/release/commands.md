@@ -64,7 +64,7 @@ stops the release before anything changes:
   readable (the stack check in Step 0 reads it).
 
 The read-only `psql` login is checked in the next item, once the proxy is up.
-When the skill drafts the plan interactively, it runs this block for the
+When the skill drafts the plan, it runs this block for the
 person asking and stops there unless every line prints `true`.
 
 ## Checks print true or false
@@ -268,10 +268,10 @@ A release step that runs a script over production data (a repair, a
 backfill) says how long it should take, and what to do when it doesn't
 finish:
 
-- **Timing it.** Interactive runs only: time the script on Staging with its
+- **Timing it.** Time the script on Staging with its
   own dry-run or read-only mode. When it has none, don't run it; give a
   read-only `SELECT count(*)` of the rows it will touch, and say it wasn't
-  timed. Unattended runs say it wasn't timed.
+  timed.
 - **The step** gives the time as **Expected:** `~N min` and runs the script
   under `timeout` at three times that (`gtimeout` on macOS, from
   `brew install coreutils`). Its **Stop if** names the timeout.
@@ -315,7 +315,7 @@ migration step's proxy running:
 `ALTER DEFAULT PRIVILEGES FOR ROLE db_migrator` needs membership in
 `db_migrator`, and on Production `db_migrator` is already a member of the
 operator's role, so granting that membership back is refused as circular.
-Interactive, when the check already printed `f`, write the login it named;
+When the check already printed `f`, write the login it named;
 otherwise write one block per login in `logins` and say to run only those in
 `missing_logins`. Never a placeholder. The block below is a Production
 plan's; a Staging plan reads `MIGRATE_DATABASE_URL_STAGING` instead:
