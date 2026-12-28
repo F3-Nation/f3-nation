@@ -5,6 +5,7 @@ import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
 import { ORPCError } from "@orpc/server";
 
 interface Ancestor extends Record<string, unknown> {
+  regionId: number;
   id: number;
   parentId: number | null;
   orgType: string;
@@ -12,59 +13,86 @@ interface Ancestor extends Record<string, unknown> {
   depth: number;
 }
 
-const readAncestry = (db: AppDb, regionId: number) =>
+type HomeRegionState = "eligible" | "ineligible" | "missing" | "changed";
+
+const readAncestry = (db: AppDb, regionIds: number[]) =>
   db.execute<Ancestor>(sql`
   WITH RECURSIVE ancestors AS (
-    SELECT id, parent_id AS "parentId", org_type AS "orgType", is_active AS "isActive", 0 AS depth, ARRAY[id] AS path
-    FROM ${schema.orgs} WHERE id = ${regionId}
+    SELECT id AS "regionId", id, parent_id AS "parentId", org_type AS "orgType", is_active AS "isActive", 0 AS depth, ARRAY[id] AS path
+    FROM ${schema.orgs} WHERE ${inArray(schema.orgs.id, regionIds)}
     UNION ALL
-    SELECT parent.id, parent.parent_id, parent.org_type, parent.is_active, ancestors.depth + 1, ancestors.path || parent.id
+    SELECT ancestors."regionId", parent.id, parent.parent_id, parent.org_type, parent.is_active, ancestors.depth + 1, ancestors.path || parent.id
     FROM ${schema.orgs} AS parent JOIN ancestors ON parent.id = ancestors."parentId"
     WHERE ancestors.depth < ${ORG_TREE_MAX_DEPTH} AND NOT parent.id = ANY(ancestors.path)
-  ) SELECT id, "parentId", "orgType", "isActive", depth FROM ancestors ORDER BY depth
+  ) SELECT "regionId", id, "parentId", "orgType", "isActive", depth FROM ancestors ORDER BY depth
 `);
 
-/** Hold destination eligibility stable until the surrounding profile transaction commits. */
-export async function lockHomeRegion(
+/**
+ * Lock every region with its ancestors until the transaction ends, and report
+ * each region's state. An `eligible` or `ineligible` region has its whole
+ * walked ancestry locked, so it can't move before then. A `changed` one moved
+ * while the locks were waiting, under a row this transaction did not lock.
+ */
+export async function lockHomeRegions(
   db: AppDb,
-  regionId: number,
-): Promise<void> {
-  const discovered = await readAncestry(db, regionId);
+  regionIds: number[],
+): Promise<Map<number, HomeRegionState>> {
+  if (!regionIds.length) return new Map();
+  const discovered = await readAncestry(db, regionIds);
+  const discoveredRegions = new Set(discovered.map((row) => row.regionId));
   if (!discovered.length)
-    throw new ORPCError("NOT_FOUND", { message: "Home region not found" });
+    return new Map(regionIds.map((id) => [id, "missing"]));
   // One globally ordered lock acquisition avoids inversions between profile saves.
   // SHARE also blocks non-key activity updates, unlike KEY SHARE.
   const locked = await db
     .select({ id: schema.orgs.id })
     .from(schema.orgs)
     .where(
-      inArray(
-        schema.orgs.id,
-        discovered.map((row) => row.id),
-      ),
+      inArray(schema.orgs.id, [...new Set(discovered.map((row) => row.id))]),
     )
     .orderBy(asc(schema.orgs.id))
     .for("share");
   // A separate statement sees commits that finished while row locks were waiting.
-  const fresh = await readAncestry(db, regionId);
+  const fresh = await readAncestry(db, regionIds);
   const lockedIds = new Set(locked.map((row) => row.id));
-  if (!fresh.length || fresh.some((row) => !lockedIds.has(row.id))) {
-    // Never acquire newly discovered rows out of order; retry from a new snapshot.
+  const freshByRegion = new Map<number, Ancestor[]>();
+  for (const row of fresh) {
+    const rows = freshByRegion.get(row.regionId);
+    if (rows) rows.push(row);
+    else freshByRegion.set(row.regionId, [row]);
+  }
+
+  const stateOf = (regionId: number): HomeRegionState => {
+    if (!discoveredRegions.has(regionId)) return "missing";
+    const rows = freshByRegion.get(regionId) ?? [];
+    // Never acquire newly discovered rows out of order.
+    if (!rows.length || rows.some((row) => !lockedIds.has(row.id)))
+      return "changed";
+    // A non-root terminal means the bounded walk was truncated or encountered a cycle.
+    return rows[0]?.orgType === "region" &&
+      rows.every((row) => row.isActive) &&
+      rows.at(-1)?.parentId === null
+      ? "eligible"
+      : "ineligible";
+  };
+  return new Map(regionIds.map((id) => [id, stateOf(id)]));
+}
+
+/** Hold destination eligibility stable until the surrounding profile transaction commits. */
+export async function lockHomeRegion(
+  db: AppDb,
+  regionId: number,
+): Promise<void> {
+  const state = (await lockHomeRegions(db, [regionId])).get(regionId);
+  if (state === "missing")
+    throw new ORPCError("NOT_FOUND", { message: "Home region not found" });
+  if (state === "changed")
     throw new ORPCError("CONFLICT", {
       message:
         "The home region hierarchy changed. Reload the profile and home regions and try again.",
     });
-  }
-  const destination = fresh[0];
-  const terminal = fresh.at(-1);
-  if (
-    destination?.orgType !== "region" ||
-    fresh.some((row) => !row.isActive) ||
-    terminal?.parentId !== null
-  ) {
-    // A non-root terminal means the bounded walk was truncated or encountered a cycle.
+  if (state !== "eligible")
     throw new ORPCError("BAD_REQUEST", {
       message: "Home region must be an active region with active ancestors",
     });
-  }
 }
