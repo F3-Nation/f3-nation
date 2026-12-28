@@ -143,7 +143,7 @@ jobs:
       # says what each permission reads. The action declares no input for
       # actions-variables, so the runner warns about it, but the action passes
       # every permission-* input on to GitHub.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         if: matrix.key == 'github'
         id: app-token
         with:
