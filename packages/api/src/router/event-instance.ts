@@ -205,6 +205,25 @@ async function assertEventTypesExist(
   }
 }
 
+/**
+ * `assertEventTypesExist` for the event tag. A retired tag passes here too: the
+ * Slackbot sends an instance's stored tag back when it saves other changes.
+ */
+async function assertEventTagExists(
+  db: Context["db"],
+  id: number,
+): Promise<void> {
+  const [existing] = await db
+    .select({ id: schema.eventTags.id })
+    .from(schema.eventTags)
+    .where(eq(schema.eventTags.id, id));
+  if (!existing) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag not found: ${id}`,
+    });
+  }
+}
+
 // The series an instance belongs to. Queries that use `publicInstanceFilter`
 // left-join it on the instance's seriesId.
 const seriesEvent = aliasedTable(schema.events, "series_event");
@@ -912,7 +931,11 @@ export const eventInstanceRouter = {
           .max(2_147_483_647)
           .optional()
           .describe("Deprecated: use `eventTypeIds`. A single event type id."),
-        eventTagId: z.coerce.number().nullish(),
+        eventTagId: dbIdSchema
+          .nullish()
+          .describe(
+            "Event tag to associate. Null clears the association; omit the field to leave it untouched.",
+          ),
         preblast: z.string().nullish(),
         preblastRich: z.record(z.string(), z.unknown()).nullish(),
         preblastTs: z.number().nullish(),
@@ -1050,6 +1073,9 @@ export const eventInstanceRouter = {
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
       await assertEventTypesExist(ctx.db, resolvedEventTypeIds);
+      if (input.eventTagId != null) {
+        await assertEventTagExists(ctx.db, input.eventTagId);
+      }
 
       // An omitted name keeps the stored one; an empty or blank name asks for
       // the default, so callers can reset a custom name.

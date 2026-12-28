@@ -1945,6 +1945,131 @@ describe("Event Instance Router", () => {
       });
     });
 
+    describe("with an event tag that does not exist", () => {
+      const UNKNOWN_ID = 999_999_999;
+
+      const setup = async () => {
+        await mockAuthWithSession(await createAdminSession());
+
+        const region = await createTestRegion();
+        if (!region) throw new Error("Failed to create region");
+        const eventTag = await createTestEventTag();
+        if (!eventTag) throw new Error("Failed to create event tag");
+        const instance = await createTestEventInstance(region.id);
+        if (!instance) throw new Error("Failed to create event instance");
+        await db.insert(schema.eventTagsXEventInstances).values({
+          eventInstanceId: instance.id,
+          eventTagId: eventTag.id,
+        });
+
+        const readSaved = async () => ({
+          rows: await db
+            .select()
+            .from(schema.eventInstances)
+            .where(eq(schema.eventInstances.orgId, region.id)),
+          tags: await db
+            .select()
+            .from(schema.eventTagsXEventInstances)
+            .where(
+              eq(schema.eventTagsXEventInstances.eventInstanceId, instance.id),
+            ),
+        });
+        const input = {
+          name: "Changed",
+          orgId: region.id,
+          startDate: "2027-01-05",
+        };
+        return { eventTag, instance, input, readSaved };
+      };
+
+      it("should reject it on update and create, and change nothing", async () => {
+        const { instance, input, readSaved } = await setup();
+        const before = await readSaved();
+        const rejection = {
+          code: "BAD_REQUEST",
+          message: `Event tag not found: ${UNKNOWN_ID}`,
+        };
+
+        const { eventInstance } = createTestClient();
+        await expect(
+          eventInstance.crupdate({
+            ...input,
+            id: instance.id,
+            eventTagId: UNKNOWN_ID,
+          }),
+        ).rejects.toMatchObject(rejection);
+        await expect(
+          eventInstance.crupdate({ ...input, eventTagId: UNKNOWN_ID }),
+        ).rejects.toMatchObject(rejection);
+
+        expect(await readSaved()).toEqual(before);
+      });
+
+      it.each([2_147_483_648, 1.5, 0, -1])(
+        "should reject an id no event tag can have: %d",
+        async (eventTagId) => {
+          const { instance, input, readSaved } = await setup();
+          const before = await readSaved();
+
+          await expect(
+            createTestClient().eventInstance.crupdate({
+              ...input,
+              id: instance.id,
+              eventTagId,
+            }),
+          ).rejects.toMatchObject({
+            code: "BAD_REQUEST",
+            data: { issues: [{ path: ["eventTagId"] }] },
+          });
+
+          expect(await readSaved()).toEqual(before);
+        },
+      );
+
+      it("should refuse an editor of another org before checking the id", async () => {
+        const { instance, input, readSaved } = await setup();
+        const before = await readSaved();
+        const other = await createTestRegion();
+        if (!other) throw new Error("Failed to create region");
+        await mockAuthWithSession(
+          createEditorSession({ orgId: other.id, orgName: other.name }),
+        );
+
+        const { eventInstance } = createTestClient();
+        await expect(
+          eventInstance.crupdate({
+            ...input,
+            id: instance.id,
+            eventTagId: UNKNOWN_ID,
+          }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+        await expect(
+          eventInstance.crupdate({ ...input, eventTagId: UNKNOWN_ID }),
+        ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+        expect(await readSaved()).toEqual(before);
+      });
+
+      it("should still save a retired event tag", async () => {
+        const { eventTag, instance, input, readSaved } = await setup();
+        const before = await readSaved();
+        await db
+          .update(schema.eventTags)
+          .set({ isActive: false })
+          .where(eq(schema.eventTags.id, eventTag.id));
+
+        await createTestClient().eventInstance.crupdate({
+          ...input,
+          id: instance.id,
+          eventTagId: eventTag.id,
+        });
+
+        const saved = await readSaved();
+        expect(saved.rows).toMatchObject([{ name: "Changed" }]);
+        expect(saved.tags).toEqual(before.tags);
+      });
+    });
+
     describe("with an event type that does not exist", () => {
       const UNKNOWN_ID = 999_999_999;
 
@@ -2784,7 +2909,7 @@ describe("Event Instance Router", () => {
     });
 
     // The association is rewritten as DELETE-then-INSERT, and the event tag is
-    // written after it. An unknown tag violates a foreign key once the event
+    // written after it. The trigger makes the tag's insert fail once the event
     // types are already cleared. Without a surrounding transaction the caller
     // would lose the association although the save failed.
     it("should roll back the event type association when a later write fails", async () => {
@@ -2800,6 +2925,9 @@ describe("Event Instance Router", () => {
       const eventType = await createTestEventType();
       if (!eventType) throw new Error("Failed to create event type");
 
+      const eventTag = await createTestEventTag();
+      if (!eventTag) throw new Error("Failed to create event tag");
+
       const instance = await createTestEventInstance(ao.id);
       if (!instance) throw new Error("Failed to create event instance");
 
@@ -2812,19 +2940,29 @@ describe("Event Instance Router", () => {
         eventTypeIds: [eventType.id],
       });
 
-      await expect(
-        client.eventInstance.crupdate({
-          id: instance.id,
-          orgId: ao.id,
-          startDate: instance.startDate,
-          eventTypeIds: [],
-          eventTagId: 999999999,
-        }),
-      ).rejects.toMatchObject({
-        cause: {
-          constraint_name: "event_tags_x_event_instances_event_tag_id_fkey",
-        },
-      });
+      await db.execute(sql`
+        CREATE FUNCTION event_instance_test_fail_tag() RETURNS trigger LANGUAGE plpgsql AS
+        $$ BEGIN RAISE EXCEPTION 'event tag insert failed'; END $$`);
+      try {
+        await db.execute(sql`
+          CREATE TRIGGER fail_tag BEFORE INSERT ON event_tags_x_event_instances
+          FOR EACH ROW EXECUTE FUNCTION event_instance_test_fail_tag()`);
+        await expect(
+          client.eventInstance.crupdate({
+            id: instance.id,
+            orgId: ao.id,
+            startDate: instance.startDate,
+            eventTypeIds: [],
+            eventTagId: eventTag.id,
+          }),
+        ).rejects.toMatchObject({
+          cause: { message: "event tag insert failed" },
+        });
+      } finally {
+        await db.execute(
+          sql`DROP FUNCTION event_instance_test_fail_tag() CASCADE`,
+        );
+      }
 
       const associations = await db
         .select({
