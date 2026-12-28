@@ -113,7 +113,7 @@ the correction event records who made the change.
   event. Do not include names, email addresses or other private profile data.
 
 - **AC-10** — GIVEN a member who chose “No, keep current” on a Slack
-  home-region nudge or opted out of those nudges, WHEN a signed-in
+  home-region nudge or has `home_region_nudge_opt_out` set, WHEN a signed-in
   administrator or API key makes an otherwise authorized correction, THEN
   the correction succeeds subject to the same permission, destination and
   concurrency checks. Neither nudge preference blocks the correction or

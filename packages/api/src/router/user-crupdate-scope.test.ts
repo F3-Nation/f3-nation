@@ -53,7 +53,6 @@ function expectUsageLogOnly(apiKey: boolean) {
 
 import type { Session } from "@acme/auth";
 import { eq, schema, sql } from "@acme/db";
-import { userReminderState } from "@acme/db/schema/schema";
 import { mail } from "@acme/mail";
 import { notifyWebhooks } from "../lib/notify-webhooks";
 import { ERRORS } from "@acme/shared/app/errors";
@@ -414,13 +413,10 @@ describe("user.crupdate org scoping", () => {
     "lets a source admin correct a member without destination rights ($apiKey, $optOut)",
     async ({ apiKey, optOut }) => {
       const sendMail = vi.spyOn(mail, "sendTemplateMessages");
-      const meta = { my_f3_why: "kept" };
-      const target = await createUser({ homeRegionId: regionA.id, meta });
-      if (optOut) {
-        await db
-          .insert(userReminderState)
-          .values({ userId: target.id, homeRegionNudgeOptOut: true });
-      }
+      const target = await createUser({
+        homeRegionId: regionA.id,
+        meta: optOut ? { home_region_nudge_opt_out: true } : null,
+      });
       await grantRole(target.id, regionB.id, "editor");
       const session = apiKey ? asKey(adminOf(regionA)) : adminOf(regionA);
       await mockAuthWithSession(session);
@@ -436,13 +432,10 @@ describe("user.crupdate org scoping", () => {
         homeRegionId: regionB.id,
         f3Name: "Corrected",
         email: target.email,
-        meta,
       });
-      const reminderStates = await db
-        .select({ optOut: userReminderState.homeRegionNudgeOptOut })
-        .from(userReminderState)
-        .where(eq(userReminderState.userId, target.id));
-      expect(reminderStates).toEqual(optOut ? [{ optOut: true }] : []);
+      expect((await readUser(target.id))?.meta).toEqual(
+        optOut ? { home_region_nudge_opt_out: true } : null,
+      );
       expect(sendMail).not.toHaveBeenCalled();
       expect(notifyWebhooks).not.toHaveBeenCalled();
       const roles = await db

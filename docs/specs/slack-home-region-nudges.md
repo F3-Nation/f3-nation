@@ -26,11 +26,6 @@ status. A rejected credential stops the job before the public destination lookup
 or any message delivery. A region having a display name does not make it an
 eligible destination.
 
-Once a member's "No, don't ask again" is saved, every later check skips them; a
-nudge the job is already sending can still arrive. The bot keeps that choice in
-`user_reminder_state`, not in the member's profile. "No, keep current" records
-nothing, so the member can be nudged again the next month.
-
 ## Acceptance checks
 
 - Region activity and AO activity under an eligible region can produce a nudge
@@ -39,5 +34,3 @@ nothing, so the member can be nudged again the next month.
   destination, even if the organization's parent happens to be a region.
 - A destination omitted by the API cannot be offered.
 - The API request includes the active-ancestor filter and follows pagination.
-- A member who opted out receives no nudge while another qualifying member still
-  does. Opting out changes nothing in the member's profile.

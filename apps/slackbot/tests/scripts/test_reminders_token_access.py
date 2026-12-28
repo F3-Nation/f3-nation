@@ -121,11 +121,11 @@ def test_home_region_nudge_serves_next_workspace_then_reports_failure(monkeypatc
         lambda: MagicMock(get=MagicMock(return_value={"orgs": [{"id": 200, "name": "Region"}]})),
     )
     monkeypatch.setattr(home_region_nudge, "fetch_all_pages", lambda *args, **kwargs: [{"id": 200, "name": "Region"}])
-    monkeypatch.setattr(db, "get", lambda cls, record_id: SimpleNamespace(f3_name="PAX"))
+    monkeypatch.setattr(db, "get", lambda cls, record_id: SimpleNamespace(meta={}, f3_name="PAX"))
     monkeypatch.setattr(
         db,
         "find_first_record",
-        lambda *args, **kwargs: SimpleNamespace(slack_id="U_NEXT", user_name=None, home_region_nudge_opt_out=False),
+        lambda *args, **kwargs: SimpleNamespace(slack_id="U_NEXT", user_name=None),
     )
     installed_client = MagicMock()
     monkeypatch.setattr(home_region_nudge, "slack_client_for_team", _client_for(installed_client))

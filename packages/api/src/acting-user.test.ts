@@ -10,6 +10,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 
 import { randomUUID } from "node:crypto";
 import { and, eq, schema, sql } from "@acme/db";
+import { userReminderState } from "@acme/db/schema/schema";
 import type { UserRole } from "@acme/shared/app/enums";
 import { Permission } from "@acme/shared/app/permissions";
 import { createRouterClient } from "@orpc/server";
@@ -367,6 +368,41 @@ describe("a delegated call to me.updateProfile", () => {
       { id: member, f3Name: "Only Me" },
       { id: other, f3Name: null },
     ]);
+  });
+});
+
+describe("a delegated call to me.optOutOfHomeRegionNudge", () => {
+  const optedOut = async () =>
+    (
+      await db
+        .select({ userId: userReminderState.userId })
+        .from(userReminderState)
+        .where(eq(userReminderState.homeRegionNudgeOptOut, true))
+    ).map(({ userId }) => userId);
+
+  it("opts out the member named, under a grant on the nation", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const member = await createUser();
+
+    await clientWith(
+      delegatedHeaders(key, member),
+    ).me.optOutOfHomeRegionNudge();
+
+    expect(await optedOut()).toContain(member);
+  });
+
+  it("is refused under a grant on a region", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: regionId },
+    ]);
+    const member = await createUser();
+
+    await expect(
+      clientWith(delegatedHeaders(key, member)).me.optOutOfHomeRegionNudge(),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(await optedOut()).not.toContain(member);
   });
 });
 

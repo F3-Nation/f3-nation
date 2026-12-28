@@ -38,12 +38,8 @@ def run_nudge(monkeypatch):
         lambda *a, **k: [(SimpleNamespace(team_id="T_TEST"), SimpleNamespace(org_id=100))],
     )
     monkeypatch.setattr(nudge.DbManager, "find_records", lambda *a, **k: [])
-    monkeypatch.setattr(nudge.DbManager, "get", lambda *a: SimpleNamespace(f3_name="Test PAX"))
-    monkeypatch.setattr(
-        nudge.DbManager,
-        "find_first_record",
-        lambda *a, **k: SimpleNamespace(slack_id="U_TEST", home_region_nudge_opt_out=False),
-    )
+    monkeypatch.setattr(nudge.DbManager, "get", lambda *a: SimpleNamespace(meta={}, f3_name="Test PAX"))
+    monkeypatch.setattr(nudge.DbManager, "find_first_record", lambda *a, **k: SimpleNamespace(slack_id="U_TEST"))
     client = MagicMock()
     monkeypatch.setattr(nudge, "slack_client_for_team", lambda *a: client)
     api = MagicMock()

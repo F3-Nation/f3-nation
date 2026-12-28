@@ -1,4 +1,5 @@
 import { lockHomeRegion } from "../../lib/lock-home-region";
+import { saveHomeRegionNudgeOptOut } from "../../lib/reminder-state";
 import { getPgError } from "../../lib/user";
 import { logError } from "../../logger";
 import {
@@ -363,6 +364,30 @@ export const meRouter = {
 
       const user = await fetchFullProfile(ctx.db, userId);
       return { user };
+    }),
+
+  /** Stop the monthly message that suggests a different home region. */
+  optOutOfHomeRegionNudge: personalUserProcedure
+    .meta({ actsForUser: true })
+    .route({
+      method: "POST",
+      path: "/home-region-nudge-opt-out",
+      tags: ["Me"],
+      summary: "Opt out of home-region nudges",
+      description:
+        "Record that the authenticated user doesn't want to be nudged about their home region again. Repeating it changes nothing, and the API has no way to opt back in. " +
+        "Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+    })
+    .output(
+      z.object({
+        optedOut: z.literal(true).describe("Always true: the opt-out is saved"),
+      }),
+    )
+    .handler(async ({ context: ctx }) => {
+      if (!(await saveHomeRegionNudgeOptOut(ctx.db, ctx.session!.id))) {
+        throw new ORPCError("NOT_FOUND", { message: "User not found" });
+      }
+      return { optedOut: true as const };
     }),
 
   /**

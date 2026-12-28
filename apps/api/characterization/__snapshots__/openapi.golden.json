@@ -15153,6 +15153,42 @@
         ]
       }
     },
+    "/v1/me/home-region-nudge-opt-out": {
+      "post": {
+        "description": "Record that the authenticated user doesn't want to be nudged about their home region again. Repeating it changes nothing, and the API has no way to opt back in. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+        "operationId": "me.optOutOfHomeRegionNudge",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "optedOut": {
+                      "const": true,
+                      "description": "Always true: the opt-out is saved"
+                    }
+                  },
+                  "required": [
+                    "optedOut"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Opt out of home-region nudges",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/v1/me/positions": {
       "delete": {
         "description": "Remove the authenticated user from a specific position at a specific org.",
@@ -21241,6 +21277,287 @@
         "summary": "List regions for the region directory",
         "tags": [
           "region-pages"
+        ]
+      }
+    },
+    "/v1/reminder/fng/claim": {
+      "post": {
+        "description": "Work out which of an FNG's contacts (the battle buddy and whoever brought him) are due a reminder about him, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every `intervalDays` Central calendar days after the FNG was added, at most 3, and can be claimed until 7 days after the last one falls due. If several were missed, only the latest is claimed. An FNG without a battle buddy gets none. Hand back contacts who weren't reached with `/reminder/fng/release`. Returns CONFLICT, with nothing recorded, when another request holds the FNG's reminders for too long. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.claimFng",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "fngUserId": {
+                    "description": "F3 user id of the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "intervalDays": {
+                    "description": "Days between reminders, as the FNG's region has it set",
+                    "maximum": 30,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "fngUserId",
+                  "intervalDays"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reminder": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "contacts": {
+                              "description": "Contacts to remind now",
+                              "items": {
+                                "properties": {
+                                  "previousCount": {
+                                    "description": "Reminders the contact had before this claim. Pass it back to release the claim",
+                                    "maximum": 2,
+                                    "minimum": 0,
+                                    "type": "integer"
+                                  },
+                                  "userId": {
+                                    "description": "F3 user id of the contact to remind",
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "previousCount"
+                                ],
+                                "type": "object"
+                              },
+                              "minItems": 1,
+                              "type": "array"
+                            },
+                            "daysSinceAdded": {
+                              "description": "Central calendar days since the FNG was added",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "due": {
+                              "description": "Which reminder this is, counting from 1. Pass it back to release the claim",
+                              "maximum": 3,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            "isLast": {
+                              "description": "True if no reminder follows it",
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "due",
+                            "isLast",
+                            "daysSinceAdded",
+                            "contacts"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The claimed reminder, or null when nobody is due one"
+                    }
+                  },
+                  "required": [
+                    "reminder"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Claim the FNG reminder due now",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/fng/release": {
+      "post": {
+        "description": "Undo a claim for contacts whose message definitely wasn't delivered, so a later claim returns them again. Don't release a contact who may have received it. A contact whose count has changed since the claim is left alone and not returned. Send it again only after CONFLICT: if the response was lost, repeating it can undo a newer claim and send the reminder twice. Returns CONFLICT, with nothing changed, when another request holds the FNG's reminders for too long. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.releaseFng",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "contacts": {
+                    "description": "The claimed contacts who didn't get the reminder",
+                    "items": {
+                      "properties": {
+                        "previousCount": {
+                          "description": "`previousCount` from the claim",
+                          "maximum": 2,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "userId": {
+                          "description": "F3 user id of the contact",
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "userId",
+                        "previousCount"
+                      ],
+                      "type": "object"
+                    },
+                    "maxItems": 10,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "due": {
+                    "description": "`due` from the claim",
+                    "maximum": 3,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "fngUserId": {
+                    "description": "F3 user id of the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "fngUserId",
+                  "due",
+                  "contacts"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "releasedUserIds": {
+                      "description": "F3 user ids of the contacts handed back",
+                      "items": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "releasedUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Hand back a claimed FNG reminder",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/home-region-nudge/{userId}": {
+      "get": {
+        "description": "Say whether a member asked not to be nudged about their home region again. Read it right before each nudge, so an opt-out saved while a job runs is honored. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.homeRegionNudge",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "description": "F3 user id of the member",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "optedOut": {
+                      "description": "True if the member must not be nudged again",
+                      "type": "boolean"
+                    },
+                    "userId": {
+                      "description": "F3 user id of the member",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "optedOut"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get a member's home-region nudge opt-out",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },

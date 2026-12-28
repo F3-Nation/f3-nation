@@ -40,9 +40,7 @@ def run(
     delivered=(7,),
     spaces=None,
     dm_side_effect=None,
-    received=None,
     locked=None,
-    locked_received=None,
     hand_back_error=None,
     **settings,
 ):
@@ -62,15 +60,15 @@ def run(
     monkeypatch.setattr(
         fng_reminders.DbManager, "find_first_record", MagicMock(return_value=SimpleNamespace() if joined else None)
     )
-    # What is read under the lock is what the job read first, unless a test says an overlapping run already changed it.
+    # The row read under the lock is the job's copy unless a test says an overlapping run already changed it.
     rows = {fng.id: fng for fng in fngs} if locked is None else locked
-    first_read = received or {}
-    states = {
-        fng.id: SimpleNamespace(fng_reminders_sent=first_read if locked_received is None else locked_received)
-        for fng in fngs
-    }
     session = MagicMock()
-    session.get.side_effect = lambda _model, user_id: rows.get(user_id)
+    session.lock_options = []
+    session.query.return_value.filter.side_effect = lambda clause: SimpleNamespace(
+        with_for_update=lambda **options: (
+            session.lock_options.append(options) or SimpleNamespace(one_or_none=lambda: rows.get(clause.right.value))
+        )
+    )
     in_transaction = []
 
     @contextmanager
@@ -83,15 +81,15 @@ def run(
 
     claimed = set()
 
-    def lock_reminder_state(_session, user_id):
-        assert in_transaction
+    def save_reminders_sent(_session, user_id, received):
         if user_id in claimed and hand_back_error:
             raise hand_back_error
         claimed.add(user_id)
-        return states[user_id] if user_id in rows else None
+        row = rows[user_id]
+        row.meta = {**(row.meta or {}), fng_reminders.FNG_META_REMINDERS_SENT: received}
 
     def send(*args, **kwargs):
-        assert not in_transaction, "a Slack DM was sent while a transaction (and the FNG's lock) was open"
+        assert not in_transaction, "a Slack DM was sent while a transaction (and the FNG's row lock) was open"
         outcome = dm_side_effect.pop(0) if isinstance(dm_side_effect, list) else dm_side_effect
         if isinstance(outcome, Exception):
             raise outcome
@@ -102,10 +100,9 @@ def run(
         return outcome
 
     monkeypatch.setattr(fng_reminders, "session_scope", session_scope)
-    monkeypatch.setattr(fng_reminders, "_reminders_received", lambda user_id: first_read)
-    monkeypatch.setattr(fng_reminders, "_lock_reminder_state", MagicMock(side_effect=lock_reminder_state))
+    monkeypatch.setattr(fng_reminders, "save_reminders_sent", MagicMock(side_effect=save_reminders_sent))
     dm = MagicMock(side_effect=send)
-    dm.states = states
+    dm.session = session
     monkeypatch.setattr(fng_reminders, "dm_fng_contacts", dm)
     monkeypatch.setattr(fng_reminders, "slack_client_for_team", MagicMock())
     monkeypatch.setattr(fng_reminders, "logger", MagicMock())
@@ -142,28 +139,28 @@ def test_days_count_in_central_dates_across_a_dst_change(monkeypatch):
 
 @pytest.mark.parametrize("days, already_sent", [(0, 0), (2, 0), (3, 1), (4, 1), (9, 3), (12, 3)])
 def test_no_reminder_until_the_next_one_is_due(monkeypatch, days, already_sent):
-    run(monkeypatch, [fng_created_days_ago(days)], received={"7": already_sent}).assert_not_called()
+    fng = fng_created_days_ago(days, meta={"battle_buddy": 7, "fng_reminders_sent": {"7": already_sent}})
+    run(monkeypatch, [fng]).assert_not_called()
 
 
 def test_sent_reminder_is_recorded_so_a_rerun_sends_nothing(monkeypatch):
-    dm = run(monkeypatch, [fng_created_days_ago(6)], received={"7": 1})
+    run(monkeypatch, [fng_created_days_ago(6, meta={"battle_buddy": 7, "fng_reminders_sent": {"7": 1}})])
 
-    dm.assert_called_once()
-    assert dm.states[42].fng_reminders_sent == {"7": 2}
+    fng_reminders.save_reminders_sent.assert_called_once_with(ANY, 42, {"7": 2})
 
 
 def test_missed_reminder_goes_out_the_next_day_once(monkeypatch):
-    dm = run(monkeypatch, [fng_created_days_ago(7)])
+    text = run(monkeypatch, [fng_created_days_ago(7)]).call_args.args[3]
 
-    assert "7 days later" in dm.call_args.args[3]
-    assert dm.states[42].fng_reminders_sent == {"7": 2}
+    assert "7 days later" in text
+    assert fng_reminders.save_reminders_sent.call_args.args[2] == {"7": 2}
 
 
 def test_undelivered_reminder_is_retried(monkeypatch):
-    dm = run(monkeypatch, [fng_created_days_ago(3)], delivered=())
+    fng = fng_created_days_ago(3)
 
-    assert dm.called
-    assert dm.states[42].fng_reminders_sent == {}  # the claim was handed back
+    assert run(monkeypatch, [fng], delivered=()).called
+    assert fng.meta["fng_reminders_sent"] == {}  # the claim was handed back
     fng_reminders.logger.warning.assert_called_once()
     assert fng_reminders.logger.warning.call_args.args[0] == "fng.reminder_undeliverable"
 
@@ -173,20 +170,22 @@ def test_contact_whose_dm_failed_is_retried_without_repeating_it_to_the_other(mo
     dm = run(monkeypatch, [fng_created_days_ago(3, meta=both)], delivered=(9,))
 
     assert [c.kwargs["contact_ids"] for c in dm.call_args_list] == [[7], [9]]
-    received = dm.states[42].fng_reminders_sent
+    received = fng_reminders.save_reminders_sent.call_args.args[2]
     assert received == {"9": 1}
 
-    dm = run(monkeypatch, [fng_created_days_ago(4, meta=both)], received=received, delivered=(7,))
+    dm = run(monkeypatch, [fng_created_days_ago(4, meta={**both, "fng_reminders_sent": received})], delivered=(7,))
 
     assert [c.kwargs["contact_ids"] for c in dm.call_args_list] == [[7]]
-    assert dm.states[42].fng_reminders_sent == {"9": 1, "7": 1}
+    assert fng_reminders.save_reminders_sent.call_args.args[2] == {"9": 1, "7": 1}
 
 
 def test_failed_last_reminder_is_retried_the_next_day(monkeypatch):
     # Created at 09:00 Central, so at the day-10 run he is more than 10 x 24 hours old.
     central = pytz.timezone("US/Central")
     created = central.localize(datetime(2026, 10, 16, 9, 0)).astimezone(pytz.utc).replace(tzinfo=None)
-    dm = run(monkeypatch, [fng_created_days_ago(0, created=created)], received={"7": 2})
+    fng = fng_created_days_ago(0, created=created, meta={"battle_buddy": 7, "fng_reminders_sent": {"7": 2}})
+
+    dm = run(monkeypatch, [fng])
 
     assert "This is the last reminder." in dm.call_args.args[3]
     cutoff = fng_reminders.DbManager.find_records.call_args.kwargs["filters"][1].right.value
@@ -243,7 +242,10 @@ def test_a_failing_fng_does_not_stop_the_next_one(monkeypatch):
 
     assert [c.args[2].id for c in dm.call_args_list] == [42, 43]
     # 7 was in flight when 42's send raised and may have got it, so his claim stands rather than risk a repeat.
-    assert {user_id: state.fng_reminders_sent for user_id, state in dm.states.items()} == {42: {"7": 1}, 43: {"7": 1}}
+    assert [c.args[1:] for c in fng_reminders.save_reminders_sent.call_args_list] == [
+        (42, {"7": 1}),
+        (43, {"7": 1}),
+    ]
     fng_reminders.logger.error.assert_called_once()
     assert fng_reminders.logger.error.call_args.args[0].startswith("fng.reminder_failed")
 
@@ -264,24 +266,25 @@ def test_without_invite_link_the_reminder_still_goes_out(monkeypatch):
 
 
 def test_counts_are_reread_under_the_lock_so_an_overlapping_run_sends_nothing(monkeypatch):
-    # Both runs read him before either sent; by the time this one holds the lock, the other has saved its counts.
-    dm = run(monkeypatch, [fng_created_days_ago(3)], locked_received={"7": 1})
+    # Both runs read him before either sent; by the time this one holds his row, the other has saved its counts.
+    already_sent = fng_created_days_ago(3, meta={"battle_buddy": 7, "fng_reminders_sent": {"7": 1}})
 
-    dm.assert_not_called()
-    fng_reminders._lock_reminder_state.assert_called_once()
-    assert dm.states[42].fng_reminders_sent == {"7": 1}
+    run(monkeypatch, [fng_created_days_ago(3)], locked={42: already_sent}).assert_not_called()
+    fng_reminders.save_reminders_sent.assert_not_called()
 
 
-def test_reminder_uses_his_profile_as_reread_with_the_claim(monkeypatch):
-    renamed = fng_created_days_ago(3, f3_name="Renamed")
+def test_reminder_uses_the_locked_row(monkeypatch):
+    locked = fng_created_days_ago(3, f3_name="Locked")
 
-    dm = run(monkeypatch, [fng_created_days_ago(3)], locked={42: renamed})
+    dm = run(monkeypatch, [fng_created_days_ago(3)], locked={42: locked})
 
-    assert dm.call_args.args[3].startswith("*Renamed (John S.)*")
+    assert dm.call_args.args[3].startswith("*Locked (John S.)*")
+    assert locked.meta["fng_reminders_sent"] == {"7": 1}
 
 
 def test_deleted_fng_is_skipped(monkeypatch):
     run(monkeypatch, [fng_created_days_ago(3)], locked={}).assert_not_called()
+    fng_reminders.save_reminders_sent.assert_not_called()
     fng_reminders.logger.error.assert_not_called()
 
 
@@ -298,11 +301,23 @@ def test_fng_deleted_while_his_reminder_is_sent_is_not_an_error(monkeypatch):
     fng_reminders.logger.error.assert_not_called()
 
 
-def test_failed_reminder_restores_the_count_he_had(monkeypatch):
-    dm = run(monkeypatch, [fng_created_days_ago(6)], received={"7": 1}, delivered=())
+def test_lock_wait_is_bounded_instead_of_skipped(monkeypatch):
+    # Waits for the lock (bounded by LOCK_TIMEOUT) instead of NOWAIT or SKIP LOCKED, so another writer's brief hold
+    # doesn't cost him the day's reminder.
+    session = run(monkeypatch, [fng_created_days_ago(3)]).session
 
-    assert dm.called
-    assert dm.states[42].fng_reminders_sent == {"7": 1}
+    assert session.lock_options and all(options == {} for options in session.lock_options)
+    timeouts = session.execute.call_args_list
+    assert timeouts and all("lock_timeout" in str(c.args[0]) for c in timeouts)
+    assert all(c.args[1] == {"timeout": fng_reminders.LOCK_TIMEOUT} for c in timeouts)
+
+
+def test_failed_reminder_restores_the_count_he_had(monkeypatch):
+    fng = fng_created_days_ago(6, meta={"battle_buddy": 7, "fng_reminders_sent": {"7": 1}})
+
+    run(monkeypatch, [fng], delivered=())
+
+    assert fng.meta["fng_reminders_sent"] == {"7": 1}
 
 
 @pytest.mark.parametrize(
@@ -340,13 +355,15 @@ def test_failed_hand_back_is_logged_without_hiding_the_send_error(monkeypatch, d
 
 def test_handing_back_a_failed_claim_keeps_a_newer_count(monkeypatch):
     # While this run's DM fails, a later run records a newer count; handing back only undoes this run's own.
+    fng = fng_created_days_ago(3)
+
     def newer_count_lands_then_dm_fails(*args, **kwargs):
-        fng_reminders.dm_fng_contacts.states[42].fng_reminders_sent = {"7": 2}
+        fng.meta = {**fng.meta, "fng_reminders_sent": {"7": 2}}
         return []
 
-    dm = run(monkeypatch, [fng_created_days_ago(3)], dm_side_effect=newer_count_lands_then_dm_fails)
+    run(monkeypatch, [fng], dm_side_effect=newer_count_lands_then_dm_fails)
 
-    assert dm.states[42].fng_reminders_sent == {"7": 2}
+    assert fng.meta["fng_reminders_sent"] == {"7": 2}
 
 
 @pytest.mark.parametrize("failing", ["region", "fng"])
@@ -378,10 +395,10 @@ def test_reminder_leaves_out_a_saved_link_with_no_url(monkeypatch):
 def test_error_after_a_delivered_dm_does_not_repeat_it(monkeypatch):
     fng = fng_created_days_ago(3, meta={"battle_buddy": 7, "brought_by": 9})
 
-    dm = run(monkeypatch, [fng], dm_side_effect=[[7], TimeoutError("read timed out")])
+    run(monkeypatch, [fng], dm_side_effect=[[7], TimeoutError("read timed out")])
 
     # 7 got it and 9 was in flight, so neither is handed back: losing 9's reminder beats repeating 7's.
-    assert dm.states[42].fng_reminders_sent == {"7": 1, "9": 1}
+    assert fng.meta["fng_reminders_sent"] == {"7": 1, "9": 1}
     assert fng_reminders.logger.error.call_args.args[0].startswith("fng.reminder_failed")
 
 
@@ -391,24 +408,24 @@ def test_error_on_the_first_dm_hands_back_the_contacts_not_yet_tried(monkeypatch
     dm = run(monkeypatch, [fng], dm_side_effect=[TimeoutError("read timed out")])
 
     dm.assert_called_once()
-    assert dm.states[42].fng_reminders_sent == {"7": 1}
+    assert fng.meta["fng_reminders_sent"] == {"7": 1}
 
 
 def test_hand_back_restores_every_contact_it_claimed(monkeypatch):
-    fng = fng_created_days_ago(6, meta={"battle_buddy": 7, "brought_by": 9})
+    fng = fng_created_days_ago(6, meta={"battle_buddy": 7, "brought_by": 9, "fng_reminders_sent": {"9": 1}})
 
-    dm = run(monkeypatch, [fng], received={"9": 1}, dm_side_effect=[[], []])
+    run(monkeypatch, [fng], dm_side_effect=[[], []])
 
-    assert dm.states[42].fng_reminders_sent == {"9": 1}
+    assert fng.meta["fng_reminders_sent"] == {"9": 1}
 
 
 def test_hand_back_skips_a_newer_count_and_still_restores_the_next_contact(monkeypatch):
     fng = fng_created_days_ago(3, meta={"battle_buddy": 7, "brought_by": 9})
 
     def newer_count_for_7_then_nothing_delivered(*args, **kwargs):
-        fng_reminders.dm_fng_contacts.states[42].fng_reminders_sent = {"7": 2, "9": 1}
+        fng.meta = {**fng.meta, "fng_reminders_sent": {"7": 2, "9": 1}}
         return []
 
-    dm = run(monkeypatch, [fng], dm_side_effect=newer_count_for_7_then_nothing_delivered)
+    run(monkeypatch, [fng], dm_side_effect=newer_count_for_7_then_nothing_delivered)
 
-    assert dm.states[42].fng_reminders_sent == {"7": 2}
+    assert fng.meta["fng_reminders_sent"] == {"7": 2}
