@@ -1,5 +1,5 @@
 {
-  "id": "8cf4e06f-f001-4624-bb99-e4a1c11b1058",
+  "id": "f8af1494-6c99-49e8-a26d-6f1547c0453c",
   "prevId": "e2f96efd-98b4-49aa-a11f-3a8a29612737",
   "version": "7",
   "dialect": "postgresql",
@@ -5003,6 +5003,132 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.reminder_deliveries": {
+      "name": "reminder_deliveries",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "reminder_key": {
+          "name": "reminder_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_id": {
+          "name": "subject_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recipient_user_id": {
+          "name": "recipient_user_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "step": {
+          "name": "step",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claimed_at": {
+          "name": "claimed_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "timezone('utc'::text, now())"
+        },
+        "released_at": {
+          "name": "released_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "reminder_deliveries_active_key": {
+          "name": "reminder_deliveries_active_key",
+          "columns": [
+            {
+              "expression": "reminder_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "subject_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "step",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "released_at IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_reminder_deliveries_reminder_key_claimed_at": {
+          "name": "idx_reminder_deliveries_reminder_key_claimed_at",
+          "columns": [
+            {
+              "expression": "reminder_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "claimed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "reminder_deliveries_recipient_user_id_fkey": {
+          "name": "reminder_deliveries_recipient_user_id_fkey",
+          "tableFrom": "reminder_deliveries",
+          "tableTo": "users",
+          "columnsFrom": [
+            "recipient_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.roles": {
       "name": "roles",
       "schema": "",
@@ -5916,36 +6042,27 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.user_reminder_state": {
-      "name": "user_reminder_state",
+    "public.user_preferences": {
+      "name": "user_preferences",
       "schema": "",
       "columns": {
         "user_id": {
           "name": "user_id",
           "type": "integer",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true
         },
-        "home_region_nudge_opt_out": {
-          "name": "home_region_nudge_opt_out",
-          "type": "boolean",
+        "key": {
+          "name": "key",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": true
         },
-        "fng_reminders_sent": {
-          "name": "fng_reminders_sent",
+        "value": {
+          "name": "value",
           "type": "jsonb",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "created": {
-          "name": "created",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "timezone('utc'::text, now())"
+          "notNull": true
         },
         "updated": {
           "name": "updated",
@@ -5957,9 +6074,9 @@
       },
       "indexes": {},
       "foreignKeys": {
-        "user_reminder_state_user_id_fkey": {
-          "name": "user_reminder_state_user_id_fkey",
-          "tableFrom": "user_reminder_state",
+        "user_preferences_user_id_fkey": {
+          "name": "user_preferences_user_id_fkey",
+          "tableFrom": "user_preferences",
           "tableTo": "users",
           "columnsFrom": [
             "user_id"
@@ -5971,7 +6088,15 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "user_preferences_pkey": {
+          "name": "user_preferences_pkey",
+          "columns": [
+            "user_id",
+            "key"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},

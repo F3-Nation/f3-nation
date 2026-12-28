@@ -705,8 +705,10 @@ const KEPT_TABLES = new Set([
   "public.roles_x_api_keys_x_org",
   "public.roles_x_permissions",
   "public.roles_x_users_x_org",
-  // User ids, a yes/no and reminder counts only.
-  "public.user_reminder_state",
+  // Ids, a reminder's name and times only.
+  "public.reminder_deliveries",
+  // User ids and yes/no choices only.
+  "public.user_preferences",
   "auth.drizzle_migrations",
 ]);
 

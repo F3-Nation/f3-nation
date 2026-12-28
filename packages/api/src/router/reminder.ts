@@ -6,25 +6,26 @@ import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { Permission } from "@acme/shared/app/permissions";
 
 import { actingUserNotAllowed } from "../acting-user";
-import type { AssertCanManage } from "../lib/reminder-state";
+import { preferencesSchema } from "../lib/preferences";
+import type { AssertCanManage } from "../lib/reminders";
 import {
-  claimFngReminder,
-  FNG_CATCH_UP_DAYS,
-  hasOptedOutOfHomeRegionNudge,
-  MAX_FNG_REMINDERS,
-  releaseFngReminder,
-} from "../lib/reminder-state";
+  claimReminder,
+  MAX_INTERVAL_DAYS,
+  readManagedPreferences,
+  releaseReminder,
+  REMINDER_KEYS,
+  REMINDERS,
+} from "../lib/reminders";
 import { permissionProcedure } from "../shared";
 
-const MAX_INTERVAL_DAYS = 30;
-
 const userIdSchema = z.number().int().min(1).max(2_147_483_647);
-const dueSchema = z.number().int().min(1).max(MAX_FNG_REMINDERS);
-const previousCountSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(MAX_FNG_REMINDERS - 1);
+const claimIdSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER);
+const reminderSchema = z
+  .enum(REMINDER_KEYS)
+  .describe("Which reminder: `fng_followup` is about an FNG, to his contacts");
+const subjectIdSchema = userIdSchema.describe(
+  "F3 user id of the person the reminder is about, such as the FNG",
+);
 
 /** Apps call these from scheduled jobs, as themselves. No person takes part. */
 const reminderJobProcedure = permissionProcedure(Permission.EntitiesManage).use(
@@ -55,7 +56,7 @@ const WHO_MAY_CALL =
   "Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.";
 
 export const reminderRouter = {
-  homeRegionNudge: reminderJobProcedure
+  preferences: reminderJobProcedure
     .input(
       z.object({
         userId: z.coerce
@@ -68,142 +69,116 @@ export const reminderRouter = {
     )
     .route({
       method: "GET",
-      path: "/home-region-nudge/{userId}",
+      path: "/preferences/{userId}",
       tags: ["reminder"],
-      summary: "Get a member's home-region nudge opt-out",
-      description: `Say whether a member asked not to be nudged about their home region again. Read it right before each nudge, so an opt-out saved while a job runs is honored. ${WHO_MAY_CALL}`,
+      summary: "Get a member's preferences",
+      description: `Return what a member chose about being contacted, with the default for anything they never set. Read it right before each message, so a choice saved while a job runs is honored. ${WHO_MAY_CALL}`,
     })
     .output(
       z.object({
         userId: z.number().int().describe("F3 user id of the member"),
-        optedOut: z
-          .boolean()
-          .describe("True if the member must not be nudged again"),
+        preferences: preferencesSchema,
       }),
     )
-    .handler(async ({ context: ctx, input }) => {
-      return {
-        userId: input.userId,
-        optedOut: await hasOptedOutOfHomeRegionNudge(
-          ctx.db,
-          input.userId,
-          canManageHomeRegion(ctx),
-        ),
-      };
-    }),
+    .handler(async ({ context: ctx, input }) => ({
+      userId: input.userId,
+      preferences: await readManagedPreferences(
+        ctx.db,
+        input.userId,
+        canManageHomeRegion(ctx),
+      ),
+    })),
 
-  claimFng: reminderJobProcedure
+  claim: reminderJobProcedure
     .input(
       z.object({
-        fngUserId: userIdSchema.describe("F3 user id of the FNG"),
+        reminder: reminderSchema,
+        subjectId: subjectIdSchema,
         intervalDays: z
           .number()
           .int()
           .min(1)
           .max(MAX_INTERVAL_DAYS)
-          .describe("Days between reminders, as the FNG's region has it set"),
+          .describe(
+            "Days between reminders, as the person's region has it set",
+          ),
       }),
     )
     .route({
       method: "POST",
-      path: "/fng/claim",
+      path: "/{reminder}/claim",
       tags: ["reminder"],
-      summary: "Claim the FNG reminder due now",
-      description: `Work out which of an FNG's contacts (the battle buddy and whoever brought him) are due a reminder about him, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every \`intervalDays\` Central calendar days after the FNG was added, at most ${MAX_FNG_REMINDERS}, and can be claimed until ${FNG_CATCH_UP_DAYS} days after the last one falls due. If several were missed, only the latest is claimed. An FNG without a battle buddy gets none. Hand back contacts who weren't reached with \`/v1/reminder/fng/release\`. Returns CONFLICT, with nothing recorded, when another request holds the FNG's user record or reminders for too long. ${WHO_MAY_CALL}`,
+      summary: "Claim the reminder due now",
+      description: `Work out who is due a reminder about a person, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every \`intervalDays\` Central calendar days after the person was added. If several were missed, only the latest is claimed. Hand back claims that weren't delivered with \`/v1/reminder/{reminder}/release\`. \`fng_followup\` goes to the FNG's battle buddy and whoever brought him, at most ${REMINDERS.fng_followup.maxSteps} times, and can be claimed until ${REMINDERS.fng_followup.catchUpDays} days after the last one falls due; an FNG without a battle buddy gets none. Returns CONFLICT, with nothing recorded, when another request holds the person's user record or reminders for too long, or when someone due the reminder is being deleted. ${WHO_MAY_CALL}`,
     })
     .output(
       z.object({
         reminder: z
           .object({
-            due: dueSchema.describe(
-              "Which reminder this is, counting from 1. Pass it back to release the claim",
-            ),
+            step: z
+              .number()
+              .int()
+              .describe("Which reminder this is, counting from 1"),
             isLast: z.boolean().describe("True if no reminder follows it"),
             daysSinceAdded: z
               .number()
               .int()
-              .describe("Central calendar days since the FNG was added"),
-            contacts: z
+              .describe("Central calendar days since the person was added"),
+            claims: z
               .array(
                 z.object({
+                  id: claimIdSchema.describe(
+                    "The claim's id. Pass it back to release the claim",
+                  ),
                   userId: z
                     .number()
                     .int()
-                    .describe("F3 user id of the contact to remind"),
-                  previousCount: previousCountSchema.describe(
-                    "Reminders the contact had before this claim. Pass it back to release the claim",
-                  ),
+                    .describe("F3 user id of the person to remind"),
                 }),
               )
-              .min(1)
-              .describe("Contacts to remind now"),
+              .describe("Who to send this reminder to, one claim each"),
           })
           .nullable()
-          .describe("The claimed reminder, or null when nobody is due one"),
+          .describe("The reminder to send now, or null if there is none"),
       }),
     )
-    .handler(async ({ context: ctx, input }) => {
-      return {
-        reminder: await claimFngReminder(
-          ctx.db,
-          input,
-          canManageHomeRegion(ctx),
-        ),
-      };
-    }),
+    .handler(async ({ context: ctx, input }) => ({
+      reminder: await claimReminder(ctx.db, input, canManageHomeRegion(ctx)),
+    })),
 
-  releaseFng: reminderJobProcedure
+  release: reminderJobProcedure
     .input(
-      z
-        .object({
-          fngUserId: userIdSchema.describe("F3 user id of the FNG"),
-          due: dueSchema.describe("`due` from the claim"),
-          contacts: z
-            .array(
-              z.object({
-                userId: userIdSchema.describe("F3 user id of the contact"),
-                previousCount: previousCountSchema.describe(
-                  "`previousCount` from the claim",
-                ),
-              }),
-            )
-            .min(1)
-            .max(10)
-            .describe("The claimed contacts who didn't get the reminder"),
-        })
-        .refine(
-          ({ due, contacts }) =>
-            contacts.every(({ previousCount }) => previousCount < due),
-          { error: "previousCount must be lower than due" },
-        )
-        .refine(
-          ({ contacts }) =>
-            new Set(contacts.map(({ userId }) => userId)).size ===
-            contacts.length,
-          { error: "Each contact may appear only once" },
-        ),
+      z.object({
+        reminder: reminderSchema,
+        subjectId: subjectIdSchema,
+        claimIds: z
+          .array(claimIdSchema)
+          .min(1)
+          .max(100)
+          .describe("Ids of the claims whose message wasn't delivered"),
+      }),
     )
     .route({
       method: "POST",
-      path: "/fng/release",
+      path: "/{reminder}/release",
       tags: ["reminder"],
-      summary: "Hand back a claimed FNG reminder",
-      description: `Undo a claim for contacts whose message definitely wasn't delivered, so a later claim returns them again. Don't release a contact who may have received it. A contact whose count has changed since the claim is left alone and not returned. Send it again only after CONFLICT: if the response was lost, repeating it can undo a newer claim and send the reminder twice. Returns CONFLICT, with nothing changed, when another request holds the FNG's user record or reminders for too long. ${WHO_MAY_CALL}`,
+      summary: "Release claims that weren't delivered",
+      description: `Undo claims whose message definitely wasn't delivered, so a later claim returns those people again. Don't release a claim whose message may have arrived. Repeating a release is safe: claiming again gives a new id, so an old release can't undo it. Returns CONFLICT, with nothing changed, when another request holds the person's user record for too long. ${WHO_MAY_CALL}`,
     })
     .output(
       z.object({
-        releasedUserIds: z
-          .array(z.number().int())
-          .describe("F3 user ids of the contacts handed back"),
+        releasedClaimIds: z
+          .array(claimIdSchema)
+          .describe(
+            "The claims this call released. One released earlier, or that isn't a claim of this reminder about this person, is left out",
+          ),
       }),
     )
-    .handler(async ({ context: ctx, input }) => {
-      return {
-        releasedUserIds: await releaseFngReminder(
-          ctx.db,
-          input,
-          canManageHomeRegion(ctx),
-        ),
-      };
-    }),
+    .handler(async ({ context: ctx, input }) => ({
+      releasedClaimIds: await releaseReminder(
+        ctx.db,
+        input,
+        canManageHomeRegion(ctx),
+      ),
+    })),
 };

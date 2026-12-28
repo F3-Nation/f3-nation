@@ -10,7 +10,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 
 import { randomUUID } from "node:crypto";
 import { and, eq, schema, sql } from "@acme/db";
-import { userReminderState } from "@acme/db/schema/schema";
+import { userPreferences } from "@acme/db/schema/schema";
 import type { UserRole } from "@acme/shared/app/enums";
 import { Permission } from "@acme/shared/app/permissions";
 import { createRouterClient } from "@orpc/server";
@@ -371,26 +371,27 @@ describe("a delegated call to me.updateProfile", () => {
   });
 });
 
-describe("a delegated call to me.optOutOfHomeRegionNudge", () => {
-  const optedOut = async () =>
-    (
-      await db
-        .select({ userId: userReminderState.userId })
-        .from(userReminderState)
-        .where(eq(userReminderState.homeRegionNudgeOptOut, true))
-    ).map(({ userId }) => userId);
+describe("a delegated call to the member's preferences", () => {
+  const saved = (userId: number) =>
+    db
+      .select({ key: userPreferences.key, value: userPreferences.value })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId));
+  const choice = { key: "home_region_nudge", value: false } as const;
 
-  it("opts out the member named, under a grant on the nation", async () => {
+  it("saves and reads the choice of the member named, under a grant on the nation", async () => {
     const { key } = await createKey([
       { role: "act_for_users", orgId: nationId },
     ]);
     const member = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
 
-    await clientWith(
-      delegatedHeaders(key, member),
-    ).me.optOutOfHomeRegionNudge();
+    await client.me.setPreference(choice);
 
-    expect(await optedOut()).toContain(member);
+    expect(await saved(member)).toEqual([choice]);
+    expect(await client.me.preferences()).toEqual({
+      preferences: { home_region_nudge: false },
+    });
   });
 
   it("is refused under a grant on a region", async () => {
@@ -398,11 +399,15 @@ describe("a delegated call to me.optOutOfHomeRegionNudge", () => {
       { role: "act_for_users", orgId: regionId },
     ]);
     const member = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
 
-    await expect(
-      clientWith(delegatedHeaders(key, member)).me.optOutOfHomeRegionNudge(),
-    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    expect(await optedOut()).not.toContain(member);
+    await expect(client.me.setPreference(choice)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await expect(client.me.preferences()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(await saved(member)).toEqual([]);
   });
 });
 

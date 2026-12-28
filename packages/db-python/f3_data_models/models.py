@@ -21,6 +21,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
+    Text,
     UniqueConstraint,
     Uuid,
     func,
@@ -470,27 +472,62 @@ class F3versaryDeliveryPage(Base):
     )
 
 
-class UserReminderState(Base):
-    """One user's home-region nudge opt-out, and the follow-up reminders sent about them.
+class UserPreference(Base):
+    """A choice a user made. A key without a row has its default, which the F3 API defines.
 
     Attributes:
-        user_id (int): The user this state belongs to.
-        home_region_nudge_opt_out (bool): Whether the user asked not to be nudged about their home region again.
-        fng_reminders_sent (Dict[str, int]): For a user added with /fng, how many follow-up reminders about them each
-            contact has received, keyed by the contact's user id.
+        user_id (int): The user who made the choice.
+        key (str): The preference's name.
+        value (Any): The chosen value. Its shape depends on the key.
+        updated (datetime): When the choice was last saved.
     """
 
-    __tablename__ = "user_reminder_state"
+    __tablename__ = "user_preferences"
 
     user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
     )
-    home_region_nudge_opt_out: Mapped[bool] = mapped_column(Boolean, server_default="false")
-    fng_reminders_sent: Mapped[Dict[str, int]] = mapped_column(JSONB, server_default=sql_text("'{}'::jsonb"))
-    created: Mapped[dt_create]
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB)
     updated: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.timezone("utc", func.now()), onupdate=func.timezone("utc", func.now())
     )
+
+
+class ReminderDelivery(Base):
+    """A reminder claimed for one recipient, saved before it is sent.
+
+    Attributes:
+        id (int): The claim's id.
+        reminder_key (str): Which reminder it is.
+        subject_id (int): Who or what the reminder is about. The kind depends on the reminder.
+        recipient_user_id (int): The user the reminder is for.
+        step (int): Which reminder in the series this is, counting from 1.
+        claimed_at (datetime): When the reminder was claimed.
+        released_at (Optional[datetime]): Set when the message wasn't delivered, so the step can be claimed again.
+    """
+
+    __tablename__ = "reminder_deliveries"
+    __table_args__ = (
+        Index(
+            "reminder_deliveries_active_key",
+            "reminder_key",
+            "subject_id",
+            "recipient_user_id",
+            "step",
+            unique=True,
+            postgresql_where=sql_text("released_at IS NULL"),
+        ),
+        Index("idx_reminder_deliveries_reminder_key_claimed_at", "reminder_key", "claimed_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    reminder_key: Mapped[str] = mapped_column(Text)
+    subject_id: Mapped[int] = mapped_column(Integer)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    step: Mapped[int] = mapped_column(SmallInteger)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.timezone("utc", func.now()))
+    released_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class Role(Base):

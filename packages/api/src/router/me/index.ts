@@ -1,5 +1,10 @@
 import { lockHomeRegion } from "../../lib/lock-home-region";
-import { saveHomeRegionNudgeOptOut } from "../../lib/reminder-state";
+import {
+  preferenceInputSchema,
+  preferencesSchema,
+  readPreferences,
+  savePreference,
+} from "../../lib/preferences";
 import { getPgError } from "../../lib/user";
 import { logError } from "../../logger";
 import {
@@ -366,28 +371,38 @@ export const meRouter = {
       return { user };
     }),
 
-  /** Stop the monthly message that suggests a different home region. */
-  optOutOfHomeRegionNudge: personalUserProcedure
+  preferences: personalUserProcedure
     .meta({ actsForUser: true })
     .route({
-      method: "POST",
-      path: "/home-region-nudge-opt-out",
+      method: "GET",
+      path: "/preferences",
       tags: ["Me"],
-      summary: "Opt out of home-region nudges",
+      summary: "Get own preferences",
       description:
-        "Record that the authenticated user doesn't want to be nudged about their home region again. Repeating it changes nothing, and the API has no way to opt back in. " +
+        "Return the authenticated user's preferences, with the default for anything they never set. " +
         "Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
     })
-    .output(
-      z.object({
-        optedOut: z.literal(true).describe("Always true: the opt-out is saved"),
-      }),
-    )
-    .handler(async ({ context: ctx }) => {
-      if (!(await saveHomeRegionNudgeOptOut(ctx.db, ctx.session!.id))) {
-        throw new ORPCError("NOT_FOUND", { message: "User not found" });
-      }
-      return { optedOut: true as const };
+    .output(z.object({ preferences: preferencesSchema }))
+    .handler(async ({ context: ctx }) => ({
+      preferences: await readPreferences(ctx.db, ctx.session!.id),
+    })),
+
+  setPreference: personalUserProcedure
+    .meta({ actsForUser: true })
+    .input(preferenceInputSchema)
+    .route({
+      method: "PUT",
+      path: "/preferences/{key}",
+      tags: ["Me"],
+      summary: "Set one of your own preferences",
+      description:
+        "Save one preference of the authenticated user and return them all. Repeating it changes nothing. A value of the wrong shape returns BAD_REQUEST. " +
+        "Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+    })
+    .output(z.object({ preferences: preferencesSchema }))
+    .handler(async ({ context: ctx, input }) => {
+      await savePreference(ctx.db, ctx.session!.id, input);
+      return { preferences: await readPreferences(ctx.db, ctx.session!.id) };
     }),
 
   /**

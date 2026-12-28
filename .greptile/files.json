@@ -304,8 +304,8 @@
       "scope": ["apps/region-pages/**", "packages/api/**", "apps/api/**"]
     },
     {
-      "path": "docs/specs/reminder-state.md",
-      "description": "Feature spec: Reminder opt-outs and FNG reminder counts. Acceptance criteria and RBAC to judge changed behavior against.",
+      "path": "docs/specs/reminders.md",
+      "description": "Feature spec: Reminder preferences and deliveries. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [
         "packages/api/**",
         "apps/api/**",
