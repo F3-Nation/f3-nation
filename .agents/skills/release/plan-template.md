@@ -11,7 +11,7 @@
 
 <!-- OPTIONAL (Staging only, when Homepage is in the release): -->
 
-**Homepage has no Staging.** Merging the release PR published the Homepage straight to **production** (apps.f3nation.com).
+**Homepage has no Staging.** Its production deploy (apps.f3nation.com) waits for a `github-pages` approval, which the Production release plan gives.
 
 Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. One person, the Release lead, runs every step except the Staging refresh re-grant.
 
@@ -23,7 +23,7 @@ Every command below is a block to copy, and every check prints `true` or `false`
 | Deploy approver | Only for a deploy run the Release lead started or re-ran, in an environment that blocks approving your own deployment. Any one person listed for that app                                                                                                                                                                                                                                                              | {{EACH_APP_AND_APPROVERS}} |
 | Refresh admin   | Only after a Production migration that can change the refresh login's grants (`docs/STAGING_REFRESH.md`, "Migrations that need the full setup"): re-runs the full Staging refresh setup, which re-grants the refresh job's read-only database login. An Owner of the `f3data` Google Cloud project who can read the spuds database passwords in Secret Manager (`DB_SPUDS_PASSWORD_PROD`, `DB_SPUDS_PASSWORD_STAGING`) | @dnishiyama (Spuds)        |
 
-<!-- Deploy approver: Production only; delete the row in a Staging plan. One line per released app whose <app>-production environment has prevent_self_review on, listing its reviewers other than the Release lead. -->
+<!-- Deploy approver: Production only; delete the row in a Staging plan. One line per released app whose production environment (<app>-production, or github-pages for Homepage) has prevent_self_review on, listing its reviewers other than the Release lead. -->
 <!-- Keep the Refresh admin row only when the plan has the re-grant item. -->
 
 **Slack channel:** `#monorepo`. Announce the start there.
@@ -369,7 +369,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 ### Step 6: Decide whether to proceed to Production
 
-- [ ] **Verify Staging tests.** If this release has a Staging test plan, verify that its tests passed. If the release ships an app but the plan is missing, stop before Go. Owner: Release lead
+- [ ] **Verify Staging tests.** If this release has a Staging test plan, verify that its tests passed. If the release ships an app other than Homepage but the plan is missing, stop before Go. Owner: Release lead
 - [ ] **Complete rollout checks.** Wait out any observation period the rollout requires and run its required infrastructure drift checks. Decide whether extra observation or checks are warranted and complete them before Go. Owner: Release lead
 - [ ] **Review Staging errors.** Just before Go, run the [app error query](#monitoring-reference) for every app this release deployed to Staging and every running Staging app its migrations affected, even if no app shipped. Review from the start of the deploy or the first migration affecting that app through now. If both apply, use the earlier start time. Owner: Release lead
 - [ ] **Go/no-go for Production.** The Release lead posts the decision as a comment. **Go** means every box above is checked and no errors are unexplained. Production then gets its own release plan. Owner: Release lead
@@ -412,10 +412,25 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   Traffic then stays on that revision until `--to-latest` sends it back.{{APPS_NOT_TO_ROLL_BACK_AND_WHY}}
 
+<!-- OPTIONAL (Production, only when Homepage is in the release): -->
+
+- **Homepage misbehaves:** post it in `#monorepo` first. If rolling back makes sense, the Release lead re-deploys, from `main`, the tag that last published before this release's. Runs can publish out of tag order and an older tag may never have published, so go by GitHub Pages' own record: the block lists each successful `github-pages` deployment by the time it succeeded, newest first. A deploy started from `main` lists `main`; its tag is the `homepage@` tag on its commit. A `github-pages` reviewer other than the Release lead approves the rollback's `deploy` job. If a newer Homepage deploy replaces the rollback while it waits, its run ends cancelled: start it again.
+
+  ```bash
+  gh api 'repos/F3-Nation/f3-nation/deployments?environment=github-pages&per_page=30' --jq '.[] | [.id, .ref, .sha] | @tsv' |
+    while IFS=$'\t' read -r id ref sha; do
+      at=$(gh api "repos/F3-Nation/f3-nation/deployments/$id/statuses" --jq '[.[] | select(.state == "success")][0].created_at // empty')
+      [ -n "$at" ] && printf '%s\t%s\t%s\n' "$at" "$ref" "$sha"
+    done | sort -r | head -6
+  git fetch --tags origin && git tag --points-at paste-the-sha-of-a-main-row 'homepage@*'
+  TAG=paste-the-tag-that-last-published-before-this-release
+  gh workflow run deploy-homepage.yml --repo F3-Nation/f3-nation --ref main -f tag="$TAG"
+  ```
+
 <!-- OPTIONAL (only if there is a migration): one bullet on how to undo it, naming the backup (the newest of the time-stamped files; the backup refuses to run once the migration is in, so every file is from before it) and any restore notes. -->
 <!-- OPTIONAL (one bullet per setting change, with its rollback block). -->
 
-- **In every case:** don't approve any more Production deploys.
+- **In every case:** don't approve any more Production deploys, except a rollback above.
 
 ## Monitoring reference
 

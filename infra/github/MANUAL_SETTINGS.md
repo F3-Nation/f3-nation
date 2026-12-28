@@ -68,10 +68,9 @@ the repository's settings.
 
 ### Variables
 
-| Variable                      | On                         | Why the stack leaves it alone                      |
-| ----------------------------- | -------------------------- | -------------------------------------------------- |
-| `CODEOWNERS_SLACK_IDS`        | Repository                 | Maps people to Slack accounts, so it is membership |
-| `NEXT_PUBLIC_ORG_MAP_API_KEY` | `github-pages` environment | Holds an API key                                   |
+| Variable               | On         | Why the stack leaves it alone                      |
+| ---------------------- | ---------- | -------------------------------------------------- |
+| `CODEOWNERS_SLACK_IDS` | Repository | Maps people to Slack accounts, so it is membership |
 
 Plans read every live variable to find undeclared ones, so these values are in
 the private state bucket.
