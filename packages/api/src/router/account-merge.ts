@@ -34,6 +34,7 @@ import {
   publicProcedure,
 } from "../shared";
 
+const DEADLOCK_SQLSTATE = "40P01";
 const MAX_OLD_ACCOUNTS = 5;
 
 const emailSchema = z.string().trim().toLowerCase().pipe(z.email());
@@ -356,16 +357,28 @@ export const accountMergeRouter = {
         return { committed: true, summary };
       } catch (error) {
         if (error instanceof ORPCError) throw error;
-        // The raw error can hold an email, so only its database code is logged.
+        // The raw error can hold an email, so only its kind is logged.
         const pg = getPgError(error);
         logError("api.account_merge.failed", {
           ...ids,
           adminId,
           pgCode: pg?.code,
           constraint: pg?.constraint_name,
+          errorName: error instanceof Error ? error.name : typeof error,
         });
+        if (pg?.code === DEADLOCK_SQLSTATE)
+          throw refuseMerge(
+            "CONFLICT",
+            AccountMergeRefusal.busy,
+            "Someone was changing the same records. Nothing was merged; try again.",
+          );
+        // Only an error from the database itself proves the merge rolled back:
+        // a connection can drop after the commit was sent.
+        const rolledBack = /^[0-9A-Z]{5}$/.test(pg?.code ?? "");
         throw new ORPCError("INTERNAL_SERVER_ERROR", {
-          message: "The merge failed and nothing was changed.",
+          message: rolledBack
+            ? "The merge failed and nothing was changed."
+            : "The merge may not have finished. Preview it again to see whether the old accounts still exist.",
         });
       }
     }),

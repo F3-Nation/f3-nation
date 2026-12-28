@@ -14,6 +14,7 @@ import {
   inArray,
   lte,
   ne,
+  notInArray,
   or,
   schema,
   sql,
@@ -25,6 +26,7 @@ export type MergeTx = Parameters<Parameters<AppDb["transaction"]>[0]>[0];
 /** Machine-readable reasons a merge is refused, in the error's `data.reason`. */
 export const AccountMergeRefusal = {
   accountChanged: "account_changed",
+  busy: "busy",
   dataChanged: "data_changed",
   emailNotFound: "email_not_found",
   keptEmailListedAsOld: "kept_email_listed_as_old",
@@ -71,6 +73,17 @@ const PROFILE_FIELDS = [
   "emergencyNotes",
 ] as const;
 
+/** Profile fields the apps keep in `users.meta`. */
+const META_PROFILE_FIELDS = [
+  "start_date_override",
+  "brought_by",
+  "f3_name_origin",
+  "my_f3_why",
+] as const;
+
+/** Keys of `users.meta` that hold another user's id, with no foreign key. */
+const META_USER_REFERENCES = ["brought_by", "battle_buddy"] as const;
+
 const itemSchema = z.object({
   userId: z.number().describe("The account that holds the item today."),
   label: z.string().describe("Human-readable name of the item."),
@@ -111,7 +124,7 @@ export const mergeSummarySchema = z.object({
     .array(
       accountSchema.extend({
         lostProfileFields: z
-          .array(z.enum(PROFILE_FIELDS))
+          .array(z.enum([...PROFILE_FIELDS, ...META_PROFILE_FIELDS]))
           .describe(
             "Profile fields set on this account and empty on the kept one. They are not copied, so their values are lost.",
           ),
@@ -518,8 +531,18 @@ const loadConnections = async (tx: MergeTx, userIds: number[]) => {
   return items;
 };
 
-const hasValue = (value: string | number | null) =>
-  value !== null && String(value).trim() !== "";
+const hasValue = (value: unknown) =>
+  typeof value === "string" ? value.trim() !== "" : value != null;
+
+type User = typeof schema.users.$inferSelect;
+const lostProfileFields = (old: User, kept: User) => [
+  ...PROFILE_FIELDS.filter(
+    (field) => hasValue(old[field]) && !hasValue(kept[field]),
+  ),
+  ...META_PROFILE_FIELDS.filter(
+    (field) => hasValue(old.meta?.[field]) && !hasValue(kept.meta?.[field]),
+  ),
+];
 
 const readMerge = async (
   tx: MergeTx,
@@ -544,9 +567,7 @@ const readMerge = async (
       userId: user.id,
       email: user.email,
       f3Name: user.f3Name,
-      lostProfileFields: PROFILE_FIELDS.filter(
-        (field) => hasValue(user[field]) && !hasValue(keptUser[field]),
-      ),
+      lostProfileFields: lostProfileFields(user, keptUser),
     })),
     attendance: {
       kept: countAttendance(attendance.kept),
@@ -580,16 +601,6 @@ const readMerge = async (
   };
   return { summary, attendance };
 };
-
-/** What a merge would do. Reads one consistent snapshot and changes nothing. */
-export const previewMerge = (
-  db: AppDb,
-  params: MergeParams,
-): Promise<MergeSummary> =>
-  db.transaction(
-    async (tx) => (await readMerge(tx, params, { lock: false })).summary,
-    { isolationLevel: "repeatable read", accessMode: "read only" },
-  );
 
 // ---------------------------------------------------------------------------
 // Merging
@@ -630,6 +641,23 @@ const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
       { requestId: open.id },
     );
 };
+
+/**
+ * What a merge would do, refused for the same reasons the merge would be. Reads
+ * one consistent snapshot and changes nothing.
+ */
+export const previewMerge = (
+  db: AppDb,
+  params: MergeParams,
+): Promise<MergeSummary> =>
+  db.transaction(
+    async (tx) => {
+      const { summary } = await readMerge(tx, params, { lock: false });
+      await refuseOpenRequests(tx, params);
+      return summary;
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
 
 const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
   /** Matches a duplicate that is kept instead of the row being deleted. */
@@ -805,6 +833,32 @@ const deleteSignIns = async (tx: MergeTx, userIds: number[]) => {
     .where(inArray(authSchema.oauthRefreshTokens.userId, userIds));
 };
 
+/** Points other users' profiles at the kept account instead of an old one. */
+const moveMetaReferences = async (
+  tx: MergeTx,
+  keptId: number,
+  oldIds: number[],
+) => {
+  const { users } = schema;
+  for (const key of META_USER_REFERENCES)
+    await tx
+      .update(users)
+      .set({
+        // The kept account can't refer to itself, so it loses the reference.
+        meta: sql`CASE WHEN ${users.id} = ${keptId}
+          THEN ${users.meta} - ${key}::text
+          ELSE ${users.meta} || jsonb_build_object(${key}::text, ${keptId}::int)
+        END`,
+      })
+      .where(
+        and(
+          // As text, because the id can be stored as a number or a string.
+          inArray(sql`${users.meta} ->> ${key}::text`, oldIds.map(String)),
+          notInArray(users.id, oldIds),
+        ),
+      );
+};
+
 /** Keeps merge history and admin attribution pointing at the same person. */
 const moveMergeHistory = async (
   tx: MergeTx,
@@ -952,6 +1006,7 @@ export const executeMerge = async (
     .where(inArray(schema.slackUsers.userId, oldIds));
   await deleteSignIns(tx, oldIds);
   await moveMergeHistory(tx, keptId, oldIds);
+  await moveMetaReferences(tx, keptId, oldIds);
   await checkResult(tx, plan);
 
   // Strava connections are deleted with the user, by their foreign key.

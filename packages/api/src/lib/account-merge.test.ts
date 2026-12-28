@@ -230,7 +230,8 @@ const addRequest = async (
 describe("executeMerge", () => {
   it("knows every column that references a user", async () => {
     // A column missing here is one the merge doesn't handle: rows in a new
-    // table would block the merge, or be deleted with the old account.
+    // table would block the merge, or be deleted with the old account. User ids
+    // inside JSON have no foreign key: META_USER_REFERENCES lists those.
     const rows = await db.execute<{ reference: string }>(sql`
       SELECT c.conrelid::regclass || '.' || a.attname AS reference
       FROM pg_constraint c
@@ -618,12 +619,22 @@ describe("executeMerge", () => {
 
   it("copies no profile field, and names those only an old account has", async () => {
     await fixture(async (tx) => {
-      const kept = await addUser(tx, "Kept", { f3Name: "Tackle", phone: " " });
+      const kept = await addUser(tx, "Kept", {
+        f3Name: "Tackle",
+        phone: " ",
+        meta: { f3_name_origin: "Fishing" },
+      });
       const old = await addUser(tx, "Old", {
         f3Name: "Other",
         phone: "555-0100",
         emergencyContact: "Mom",
         lastName: "",
+        meta: {
+          start_date_override: "2015-01-01",
+          brought_by: 1,
+          f3_name_origin: "Football",
+          my_f3_why: " ",
+        },
       });
 
       const summary = await executeMerge(tx, { kept, olds: [old] });
@@ -632,7 +643,12 @@ describe("executeMerge", () => {
         {
           ...old,
           f3Name: "Other",
-          lostProfileFields: ["phone", "emergencyContact"],
+          lostProfileFields: [
+            "phone",
+            "emergencyContact",
+            "start_date_override",
+            "brought_by",
+          ],
         },
       ]);
       expect(
@@ -645,6 +661,44 @@ describe("executeMerge", () => {
           .from(schema.users)
           .where(inArray(schema.users.id, [kept.userId, old.userId])),
       ).toEqual([{ f3Name: "Tackle", phone: " ", emergencyContact: null }]);
+    });
+  });
+
+  it("points other profiles at the kept account", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      const fng = await addUser(tx, "Fng", {
+        meta: { brought_by: first.userId, battle_buddy: `${second.userId}` },
+      });
+      const other = await addUser(tx, "Other", {
+        meta: { brought_by: fng.userId, my_f3_why: `${first.userId}` },
+      });
+      await tx
+        .update(schema.users)
+        .set({ meta: { brought_by: first.userId, my_f3_why: "Health" } })
+        .where(eq(schema.users.id, kept.userId));
+
+      await executeMerge(tx, params);
+
+      const rows = await tx
+        .select({ id: schema.users.id, meta: schema.users.meta })
+        .from(schema.users)
+        .where(
+          inArray(schema.users.id, [kept.userId, fng.userId, other.userId]),
+        )
+        .orderBy(schema.users.id);
+      expect(rows).toEqual([
+        // Nobody brought himself.
+        { id: kept.userId, meta: { my_f3_why: "Health" } },
+        {
+          id: fng.userId,
+          meta: { brought_by: kept.userId, battle_buddy: kept.userId },
+        },
+        {
+          id: other.userId,
+          meta: { brought_by: fng.userId, my_f3_why: `${first.userId}` },
+        },
+      ]);
     });
   });
 

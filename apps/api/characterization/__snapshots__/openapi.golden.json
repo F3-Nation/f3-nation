@@ -2639,7 +2639,11 @@
                                     "avatarUrl",
                                     "emergencyContact",
                                     "emergencyPhone",
-                                    "emergencyNotes"
+                                    "emergencyNotes",
+                                    "start_date_override",
+                                    "brought_by",
+                                    "f3_name_origin",
+                                    "my_f3_why"
                                   ],
                                   "type": "string"
                                 },

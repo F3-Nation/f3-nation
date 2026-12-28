@@ -135,7 +135,8 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
   Old Slack identities are linked to the kept account, not deleted. Old
   sign-in accounts, sessions, OAuth codes and tokens, and Strava connections
   are deleted, no profile field is copied, the old accounts are deleted, and no
-  row references them.
+  row references them. Another user's profile that names an old account as who
+  brought him or as his battle buddy names the kept account.
 - **AC-19** — GIVEN a completed merge THEN each old email is retired against
   the kept account, as is every email retired earlier against an old account.
 
@@ -158,13 +159,14 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
   the admin's account later clears only the ID.
 - **AC-28** — GIVEN a nation admin WHEN they call the direct-merge endpoint
   with a kept email, one to five old emails and a reason THEN it returns the
-  summary without changes, or, when asked to commit, merges under AC-18 and
-  AC-19 and stores the merge as a completed request with the admin and reason
+  summary without changes, naming each profile field that would be lost, or,
+  when asked to commit, merges under AC-18 and AC-19 and stores the merge as a completed request with the admin and reason
   on each old email. The merge is one transaction: any failure, or a result
   that differs from the summary, leaves nothing changed. It is refused while an
   old account is linked to a Slack identity or a Slack identity has its email,
-  while any of the accounts is part of another open request, and when an old
-  account is the admin's own.
+  while an old account is part of another open request or the kept account is
+  listed as an old email in one, and when an old account is the admin's own. The
+  summary is refused for the same reasons.
 
 ## 5. Roles & authorization (RBAC)
 
