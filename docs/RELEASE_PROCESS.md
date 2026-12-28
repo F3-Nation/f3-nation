@@ -72,7 +72,7 @@ If multiple PRs are merged to `main` before the Release Please PR is merged, Rel
 
 The PR is purely mechanical (version + changelog). Review the changelog entries to make sure they're accurate. When ready, merge it into `main`.
 
-After the release PR merges, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. It drafts the Staging release plan and, when the release ships an app, the Staging test plan, and files them, linked to each other, once you approve the drafts. After the Staging go/no-go, run the same skill for the Production release plan. The skill works only from a merged release PR: an open one is only a running changelog.
+After the release PR merges, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. It drafts the Staging release plan and, when the release ships an app, the Staging test plan, and files them, linked to each other, once you approve the drafts. Run the same skill for the Production release plan only after the release lead verifies [Staging readiness](../.agents/skills/release/plan-template.md#step-6-decide-whether-to-proceed-to-production) and posts a Go comment. The skill works only from a merged release PR: an open one is only a running changelog.
 
 Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. The release plan covers each PR in the release whose section lists steps, or whose body has no such section and asks for some, and rebuilds those steps as checked commands in the plan itself.
 

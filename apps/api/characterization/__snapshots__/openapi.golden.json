@@ -21252,6 +21252,17 @@
                         "workouts": {
                           "items": {
                             "properties": {
+                              "cadence": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "How often it runs, e.g. \"Monthly · 3rd Wednesday\"; null when it runs every week"
+                              },
                               "city": {
                                 "anyOf": [
                                   {
@@ -21367,6 +21378,7 @@
                               "type",
                               "types",
                               "group",
+                              "cadence",
                               "notes",
                               "latitude",
                               "longitude",
@@ -28315,6 +28327,130 @@
         "summary": "Search users by F3 name",
         "tags": [
           "user"
+        ]
+      }
+    },
+    "/v1/user/home-region/backfill": {
+      "post": {
+        "description": "Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets the first of `fallbackRegionIds` that is an active region with active ancestors, and keeps no home region if none is. Only a region where the caller has the permission is given: a fallback elsewhere is passed over, and a user whose attendance names a region elsewhere is left unchanged. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than 500 users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "user.backfillHomeRegions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "users": {
+                    "description": "Users to give a home region, at most 500",
+                    "items": {
+                      "properties": {
+                        "fallbackRegionIds": {
+                          "description": "Regions to try, in order, when the user's attendance names none, for example the regions of their Slack workspaces",
+                          "items": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "maxItems": 20,
+                          "type": "array"
+                        },
+                        "userId": {
+                          "description": "F3 user ID",
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "userId"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "users"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "assigned": {
+                      "description": "Users this request gave a home region",
+                      "items": {
+                        "properties": {
+                          "homeRegionId": {
+                            "description": "Home region now stored",
+                            "type": "number"
+                          },
+                          "source": {
+                            "description": "Whether attendance or the fallback chose the region",
+                            "enum": [
+                              "attendance",
+                              "fallback"
+                            ],
+                            "type": "string"
+                          },
+                          "userId": {
+                            "description": "F3 user ID",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "homeRegionId",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "ineligibleFallbackUserIds": {
+                      "description": "Users left without a home region because no fallback was usable: each is not an active region with active ancestors, is one the caller has no permission on, or moved in the org tree during the request",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "unauthorizedRegionUserIds": {
+                      "description": "Users left without a home region because their attendance names a region the caller has no permission on, or one that moved in the org tree during the request",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "assigned",
+                    "ineligibleFallbackUserIds",
+                    "unauthorizedRegionUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Fill in missing home regions",
+        "tags": [
+          "user"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },

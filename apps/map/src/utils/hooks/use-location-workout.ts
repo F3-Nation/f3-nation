@@ -5,7 +5,10 @@ import { useEffect } from "react";
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 
 import { orpc, useQuery } from "~/orpc/react";
-import { reportQueryError } from "~/utils/report-query-error";
+import {
+  clearQueryErrorReport,
+  reportQueryError,
+} from "~/utils/report-query-error";
 
 /**
  * The location lookup behind the details panel, the hover card, the mobile
@@ -18,7 +21,7 @@ import { reportQueryError } from "~/utils/report-query-error";
  * (`app/error.tsx`, or `global-error.tsx` for the modal) and replace the map.
  * Callers handle a failure with their own fallback. Skipping the throw also
  * skips the boundary's exception capture, so the failure is reported here,
- * once per error object however many observers share it.
+ * once per location until it succeeds again, however many observers share it.
  *
  * Reports only what the app-wide rule would have thrown: not a failed refresh
  * behind data that is still on screen, and not an API outage, which
@@ -39,12 +42,17 @@ export function useLocationWorkout({
     }),
   );
 
-  const { error } = query;
+  const { error, isSuccess } = query;
   const hasData = query.data !== undefined;
+  const reportKey = `map.location_workout.fetch_failed:${locationId}`;
   useEffect(() => {
     if (hasData || isApiUnavailableError(error)) return;
-    reportQueryError(error, "map.location_workout.fetch_failed");
-  }, [error, hasData]);
+    reportQueryError(error, "map.location_workout.fetch_failed", reportKey);
+  }, [error, hasData, reportKey]);
+
+  useEffect(() => {
+    if (isSuccess) clearQueryErrorReport(reportKey);
+  }, [isSuccess, reportKey]);
 
   return query;
 }

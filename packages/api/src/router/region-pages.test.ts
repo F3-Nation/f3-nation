@@ -243,6 +243,112 @@ describe("Region Pages Router", () => {
 
       expect(result?.workouts.map((w) => w.id)).toEqual([String(newer.id)]);
     });
+
+    it("says how often a workout runs when it isn't every week", async () => {
+      const { region, ao, location, eventType } = await createRegionFixture();
+      const create = (values: Partial<typeof schema.events.$inferInsert>) =>
+        createEvent(ao.id, location.id, [eventType.id], values);
+      const weekly = await create({
+        recurrencePattern: "weekly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 1,
+      });
+      const unset = await create({ recurrencePattern: null });
+      const everyOther = await create({
+        recurrencePattern: "weekly",
+        recurrenceInterval: 2,
+        indexWithinInterval: 1,
+      });
+      const monthly = await create({
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 3,
+      });
+
+      const client = createTestClient();
+      const result = await client.regionPages.region({
+        slug: kebabCase(region.name),
+      });
+
+      expect(
+        Object.fromEntries(
+          result?.workouts.map((w) => [w.id, w.cadence]) ?? [],
+        ),
+      ).toEqual({
+        [weekly.id]: null,
+        [unset.id]: null,
+        [everyOther.id]: "Every 2 weeks",
+        [monthly.id]: "Monthly · 3rd Monday",
+      });
+    });
+
+    it("lists and counts one workout held on two weeks of the month", async () => {
+      const { region, ao, location, eventType } = await createRegionFixture();
+      const monthly = {
+        name: `RP Monthly ${uniqueId()}`,
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+      } as const;
+      const first = await createEvent(ao.id, location.id, [eventType.id], {
+        ...monthly,
+        indexWithinInterval: 1,
+      });
+      const third = await createEvent(ao.id, location.id, [eventType.id], {
+        ...monthly,
+        indexWithinInterval: 3,
+      });
+
+      const client = createTestClient();
+      const result = await client.regionPages.region({
+        slug: kebabCase(region.name),
+      });
+      const listed = await client.regionPages.regions();
+
+      expect(result?.workouts.map((w) => w.id)).toEqual([
+        String(first.id),
+        String(third.id),
+      ]);
+      expect(listed.find((r) => r.id === String(region.id))?.workoutCount).toBe(
+        2,
+      );
+    });
+
+    it.each([
+      ["opposite weeks", "2020-01-13", null],
+      ["the same weeks", "2020-01-20", "Every 2 weeks"],
+    ])(
+      "lists and counts every-2-weeks copies on %s once",
+      async (_name, startDate, cadence) => {
+        const { region, ao, location, eventType } = await createRegionFixture();
+        const series = {
+          name: `RP Every Other ${uniqueId()}`,
+          recurrencePattern: "weekly",
+          recurrenceInterval: 2,
+        } as const;
+        await createEvent(ao.id, location.id, [eventType.id], {
+          ...series,
+          startDate: "2020-01-06",
+        });
+        const newer = await createEvent(ao.id, location.id, [eventType.id], {
+          ...series,
+          startDate,
+        });
+
+        const client = createTestClient();
+        const result = await client.regionPages.region({
+          slug: kebabCase(region.name),
+        });
+        const listed = await client.regionPages.regions();
+
+        expect(result?.workouts.map((w) => [w.id, w.cadence])).toEqual([
+          [String(newer.id), cadence],
+        ]);
+        expect(
+          listed.find((r) => r.id === String(region.id))?.workoutCount,
+        ).toBe(1);
+      },
+    );
+
     it("returns one workout per series with every event type, ordered by id", async () => {
       const { region, ao, location, eventType } = await createRegionFixture();
       const second = await createEventType();
