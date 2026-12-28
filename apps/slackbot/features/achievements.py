@@ -281,8 +281,9 @@ class AchievementRefused(Exception):
 ACHIEVEMENT_SAVE_REFUSED = "The achievement couldn't be saved. Check its name, image URL and auto-award settings."
 ACHIEVEMENT_AWARD_REFUSED = "The achievement couldn't be awarded. Reopen the form and try again."
 ACHIEVEMENT_AWARD_UNCONFIRMED = (
-    "We couldn't confirm whether the awards were saved. Submitting the form again is safe: nobody is awarded twice, "
-    "and you'll be told who already has the achievement. Awards that were already saved won't be announced."
+    "We couldn't confirm whether the awards were saved. Submitting the form again with the same date is safe: nobody "
+    "is awarded twice, and you'll be told who already has the achievement. The form opens with today's date, so check "
+    "it first. Awards that were already saved won't be announced."
 )
 ACHIEVEMENT_HIDDEN_FILTER_REFUSED = (
     "This achievement has a filter that isn't shown here and can no longer be saved. "

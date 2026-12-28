@@ -47,7 +47,9 @@ const periodOf = (
  * week 1. A lifetime award has one key whatever the date, so a user can hold it
  * once. Both values are part of the award's key, so changing how they are
  * computed would let a user be given an award they already hold for the same
- * period.
+ * period. `apps/slackbot/scripts/award_achievements.py` computes the same key
+ * for automatic awards: change both together, or an award given one way stops
+ * blocking the other.
  */
 export const getAwardPeriod = (
   cadence: AchievementCadence | null,

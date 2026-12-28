@@ -86,7 +86,8 @@ award saved one way blocks the other for the same period.
 
 - **AC-8** — GIVEN the API's answer to an award is lost, unreadable or a server
   error THEN the person who submitted is told the awards may have been saved, that
-  submitting again is safe, and that awards already saved won't be announced.
+  submitting again with the same date is safe, and that awards already saved
+  won't be announced.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -116,9 +117,9 @@ The PAX must be active but can be from any region, so a region can award a visit
 ## 8. Observability
 
 - `slackbot.achievement.award_refused` (warning): the API rejected an award with
-  a 400; carries the error code, org id and achievement id. Any other 4xx, such
-  as a missing permission, goes to the bot's shared error handler instead and
-  doesn't log this event.
+  a 400; carries the error code, org id and achievement id. Any other 4xx except
+  a 408 timeout, such as a missing permission, goes to the bot's shared error
+  handler instead and doesn't log this event.
 - `slackbot.achievement.award_unconfirmed` (error): the API's answer was lost,
   unreadable, a timeout or a server error, so the awards may or may not be saved; carries the status,
   the class name of the network error if there was one, org id and achievement id.
