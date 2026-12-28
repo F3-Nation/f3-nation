@@ -31,8 +31,9 @@ ENABLE_HINT = "set SLACKBOT_POSTGRES_TESTS=1 to run disposable-Postgres integrat
 requires_postgres = pytest.mark.postgres
 
 
-# First, so the marker check also sees the tests `-m` is about to deselect.
-@pytest.hookimpl(tryfirst=True)
+# A wrapper, so the marker check sees the tests `-m` is about to deselect and the
+# rest sees only the tests it kept.
+@pytest.hookimpl(wrapper=True)
 def pytest_collection_modifyitems(config, items):
     """Skip the marked tests unless they are enabled, and reject the runs that would hide them."""
     unmarked = [
@@ -42,14 +43,16 @@ def pytest_collection_modifyitems(config, items):
     ]
     if unmarked:
         raise pytest.UsageError(f"mark tests that use the database with requires_postgres: {', '.join(unmarked)}")
+    result = yield
     if os.environ.get("SLACKBOT_POSTGRES_TESTS") == "1":
-        return
+        return result
     # Every selected test would be skipped, which pytest reports as success.
-    if config.option.markexpr == "postgres":
+    if config.option.markexpr and items and all(item.get_closest_marker("postgres") for item in items):
         raise pytest.UsageError(ENABLE_HINT)
     for item in items:
         if item.get_closest_marker("postgres"):
             item.add_marker(pytest.mark.skip(reason=ENABLE_HINT))
+    return result
 
 
 def _url(port, database):

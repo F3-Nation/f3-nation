@@ -59,8 +59,13 @@ def test_database_tests_are_skipped_in_an_ordinary_run(run):
     run(enabled=False, test_db=MARKED).assert_outcomes(passed=1, skipped=1)
 
 
-def test_selecting_database_tests_without_enabling_them_is_an_error(run):
-    result = run("-m", "postgres", enabled=False, test_db=MARKED)
+def test_ordinary_tests_can_be_selected_without_enabling_the_database(run):
+    run("-m", "not postgres", enabled=False, test_db=MARKED).assert_outcomes(passed=1, deselected=1)
+
+
+@pytest.mark.parametrize("expression", ["postgres", "(postgres)", "postgres and not skipif"])
+def test_selecting_only_database_tests_without_enabling_them_is_an_error(run, expression):
+    result = run("-m", expression, enabled=False, test_db=MARKED)
 
     assert result.ret == pytest.ExitCode.USAGE_ERROR
     result.stderr.fnmatch_lines(["*SLACKBOT_POSTGRES_TESTS=1*"])
