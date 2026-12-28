@@ -1,5 +1,36 @@
 # Changelog
 
+## [7.14.2](https://github.com/F3-Nation/f3-nation/compare/map@7.14.1...map@7.14.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **api:** restrict Co-Q assignments to event leaders and org editors ([#2273](https://github.com/F3-Nation/f3-nation/issues/2273)) ([d65c5e9](https://github.com/F3-Nation/f3-nation/commit/d65c5e96662af06b5f45fe282a5f944f474cf2a2))
+* **map,api:** require a subject and description on the Help form ([#2397](https://github.com/F3-Nation/f3-nation/issues/2397)) ([3045434](https://github.com/F3-Nation/f3-nation/commit/30454346cf99f305183916e41b2eef5bcfc2c17f))
+* **map,api:** show the next date for non-weekly workouts ([#2416](https://github.com/F3-Nation/f3-nation/issues/2416)) ([923847e](https://github.com/F3-Nation/f3-nation/commit/923847e730b98448a72cec839f446e9cdf517569))
+* **map,observability,region-pages:** route browser PostHog events through the F3 domain ([#2244](https://github.com/F3-Nation/f3-nation/issues/2244)) ([4730cf6](https://github.com/F3-Nation/f3-nation/commit/4730cf61db871f05726121771004182e1c1cd240))
+* **map,shared:** ignore a damaged saved map position ([#2324](https://github.com/F3-Nation/f3-nation/issues/2324)) ([1519b2c](https://github.com/F3-Nation/f3-nation/commit/1519b2cb3fa4f0b9cd08a637d9ace87ae7a4c0d3))
+* **map:** connect the Help form's labels to their fields ([#2389](https://github.com/F3-Nation/f3-nation/issues/2389)) ([52dba49](https://github.com/F3-Nation/f3-nation/commit/52dba4927a84ae907443a77d8abaa81a08064ca5))
+* **map:** reload once when a code chunk fails to load ([#2402](https://github.com/F3-Nation/f3-nation/issues/2402)) ([6076e89](https://github.com/F3-Nation/f3-nation/commit/6076e891450e4392c2850050983715a2b163767d))
+* **map:** remove nested links from help video cards ([#2393](https://github.com/F3-Nation/f3-nation/issues/2393)) ([adef9f5](https://github.com/F3-Nation/f3-nation/commit/adef9f5d758bea4542dcc2e9fc90f46257372334))
+* **map:** report a failing query once until it succeeds again ([#2015](https://github.com/F3-Nation/f3-nation/issues/2015)) ([2797c2c](https://github.com/F3-Nation/f3-nation/commit/2797c2c737e9cf6ef31ca1115ecaa8d0b4b9f5d8))
+* **map:** report failed place lookups to PostHog ([#2349](https://github.com/F3-Nation/f3-nation/issues/2349)) ([945f18c](https://github.com/F3-Nation/f3-nation/commit/945f18c3c04cfc42ee6c46657bada524c0ac527c))
+* **map:** skip the closeModal click restore once the document is gone ([#2330](https://github.com/F3-Nation/f3-nation/issues/2330)) ([dc456ce](https://github.com/F3-Nation/f3-nation/commit/dc456ce2a8f5fb63447ff001441f822c99e6d433))
+* **map:** stop the endless requests when upcoming changes fail to load ([#2457](https://github.com/F3-Nation/f3-nation/issues/2457)) ([2d3de68](https://github.com/F3-Nation/f3-nation/commit/2d3de6807d4d09bebb95fcf37784eee58e81fc07))
+* **map:** stop waiting for place lookups after 10 seconds ([#2325](https://github.com/F3-Nation/f3-nation/issues/2325)) ([6110894](https://github.com/F3-Nation/f3-nation/commit/61108940f3a543a0d32bcf6cc72630e5423ae5a7))
+* **ui,map:** keep long dropdown names inside their box ([#2398](https://github.com/F3-Nation/f3-nation/issues/2398)) ([92fc1ad](https://github.com/F3-Nation/f3-nation/commit/92fc1adbe3ebeabb2422a9481eecab115fb4bfcc))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.4.0
+    * @acme/auth bumped to 0.3.7
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+    * @acme/validators bumped to 0.7.4
+
 ## [7.14.1](https://github.com/F3-Nation/f3-nation/compare/map@7.14.0...map@7.14.1) (2026-12-23)
 
 
