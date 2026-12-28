@@ -207,11 +207,22 @@ describe("reminder.claimFng", () => {
       [11],
     ],
     ["a battle buddy that isn't an id", { battle_buddy: 1.5 }, null],
+    ["a battle buddy that isn't positive", { battle_buddy: 0 }, null],
+    [
+      "a brought_by above the id range",
+      { battle_buddy: 11, brought_by: 2_147_483_648 },
+      [11],
+    ],
   ])("handles %s", async (_label, meta, contacts) => {
     const fng = await createFng(3, meta);
     const { reminder } = await claim(fng);
     expect(reminder?.contacts.map(({ userId }) => userId) ?? null).toEqual(
       contacts,
+    );
+    expect((await stateOf(fng))?.counts).toEqual(
+      contacts
+        ? Object.fromEntries(contacts.map((id) => [String(id), 1]))
+        : undefined,
     );
   });
 
@@ -406,7 +417,7 @@ describe("who may call the reminder endpoints", () => {
     "%s refuses everyone but a permitted key",
     async (name) => {
       const fng = await createFng(3, { battle_buddy: 11 });
-      const counts = { "11": 1 };
+      const counts = { "11": name === "claimFng" ? 0 : 1 };
       await db
         .insert(userReminderState)
         .values({ userId: fng, fngRemindersSent: counts });

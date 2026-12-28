@@ -109,7 +109,7 @@ export const reminderRouter = {
       path: "/fng/claim",
       tags: ["reminder"],
       summary: "Claim the FNG reminder due now",
-      description: `Work out which of an FNG's contacts (the battle buddy and whoever brought him) are due a reminder about him, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every \`intervalDays\` Central calendar days after the FNG was added, at most ${MAX_FNG_REMINDERS}, and can be claimed until ${FNG_CATCH_UP_DAYS} days after the last one falls due. If several were missed, only the latest is claimed. An FNG without a battle buddy gets none. Hand back contacts who weren't reached with \`/reminder/fng/release\`. Returns CONFLICT, with nothing recorded, when another request holds the FNG's reminders for too long. ${WHO_MAY_CALL}`,
+      description: `Work out which of an FNG's contacts (the battle buddy and whoever brought him) are due a reminder about him, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every \`intervalDays\` Central calendar days after the FNG was added, at most ${MAX_FNG_REMINDERS}, and can be claimed until ${FNG_CATCH_UP_DAYS} days after the last one falls due. If several were missed, only the latest is claimed. An FNG without a battle buddy gets none. Hand back contacts who weren't reached with \`/reminder/fng/release\`. Returns CONFLICT, with nothing recorded, when another request holds the FNG's user record or reminders for too long. ${WHO_MAY_CALL}`,
     })
     .output(
       z.object({
@@ -188,7 +188,7 @@ export const reminderRouter = {
       path: "/fng/release",
       tags: ["reminder"],
       summary: "Hand back a claimed FNG reminder",
-      description: `Undo a claim for contacts whose message definitely wasn't delivered, so a later claim returns them again. Don't release a contact who may have received it. A contact whose count has changed since the claim is left alone and not returned. Send it again only after CONFLICT: if the response was lost, repeating it can undo a newer claim and send the reminder twice. Returns CONFLICT, with nothing changed, when another request holds the FNG's reminders for too long. ${WHO_MAY_CALL}`,
+      description: `Undo a claim for contacts whose message definitely wasn't delivered, so a later claim returns them again. Don't release a contact who may have received it. A contact whose count has changed since the claim is left alone and not returned. Send it again only after CONFLICT: if the response was lost, repeating it can undo a newer claim and send the reminder twice. Returns CONFLICT, with nothing changed, when another request holds the FNG's user record or reminders for too long. ${WHO_MAY_CALL}`,
     })
     .output(
       z.object({

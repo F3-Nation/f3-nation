@@ -10,7 +10,7 @@ import { getPgError, isForeignKeyViolationError } from "./user";
 export const MAX_FNG_REMINDERS = 3;
 /** Days after the last reminder is due during which an undelivered one can still be claimed. */
 export const FNG_CATCH_UP_DAYS = 7;
-/** How long a claim or release waits for another one on the same FNG. */
+/** How long a claim or release waits for a lock on the FNG's user row or counts, held by another claim or by any write to his user record. */
 const LOCK_TIMEOUT = "5s";
 
 const MAX_USER_ID = 2_147_483_647;
@@ -66,7 +66,7 @@ const rethrow = (
   if (code === "55P03") {
     throw new ORPCError("CONFLICT", {
       message:
-        "Another request is updating this person's reminders. Nothing was changed; try again later.",
+        "Another request is changing this person or their reminders. Nothing was changed; try again later.",
     });
   }
   // The row is added for a user who is being deleted at the same moment.
