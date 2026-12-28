@@ -31,6 +31,7 @@ import {
   cleanup,
   createAdminSession,
   createEditorSession,
+  createNoPermissionSession,
   createTestClient,
   db,
   getOrCreateF3NationOrg,
@@ -3120,19 +3121,7 @@ describe("Event Instance Router", () => {
       if (!ao) throw new Error("Failed to create AO");
 
       // Create session without editor role for this AO
-      const noPermSession = {
-        id: 999,
-        email: "noperm@example.com",
-        user: {
-          id: "999",
-          email: "noperm@example.com",
-          name: "No Permission User",
-          roles: [],
-        },
-        roles: [],
-        expires: new Date(Date.now() + 1000 * 60 * 60 * 24).toISOString(),
-      };
-      await mockAuthWithSession(noPermSession);
+      await mockAuthWithSession(createNoPermissionSession());
 
       const client = createTestClient();
 
