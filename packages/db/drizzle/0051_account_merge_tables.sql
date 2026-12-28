@@ -80,7 +80,7 @@ FOR EACH ROW EXECUTE FUNCTION public.set_updated_column();
 --> statement-breakpoint
 -- An override, a cleared decline and a lifted email are stored with the admin
 -- who made them. A CHECK can't require that: deleting the admin's account sets
--- the ID to NULL. These triggers look only at a write that records an action.
+-- the ID to NULL. These triggers look only at a write that records or edits an action.
 CREATE FUNCTION public.refuse_action_without_admin() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -97,7 +97,8 @@ EXECUTE FUNCTION public.refuse_action_without_admin();
 CREATE TRIGGER account_merge_emails_override_admin_update
 AFTER UPDATE ON public.account_merge_request_emails
 FOR EACH ROW WHEN (NEW.override_at IS NOT NULL AND NEW.override_by_user_id IS NULL
-  AND NEW.override_at IS DISTINCT FROM OLD.override_at)
+  AND (NEW.override_at, NEW.override_reason, NEW.override_hold_until)
+    IS DISTINCT FROM (OLD.override_at, OLD.override_reason, OLD.override_hold_until))
 EXECUTE FUNCTION public.refuse_action_without_admin();
 --> statement-breakpoint
 CREATE TRIGGER account_merge_emails_decline_cleared_admin_insert
@@ -108,7 +109,8 @@ EXECUTE FUNCTION public.refuse_action_without_admin();
 CREATE TRIGGER account_merge_emails_decline_cleared_admin_update
 AFTER UPDATE ON public.account_merge_request_emails
 FOR EACH ROW WHEN (NEW.decline_cleared_at IS NOT NULL AND NEW.decline_cleared_by_user_id IS NULL
-  AND NEW.decline_cleared_at IS DISTINCT FROM OLD.decline_cleared_at)
+  AND (NEW.decline_cleared_at, NEW.decline_cleared_reason)
+    IS DISTINCT FROM (OLD.decline_cleared_at, OLD.decline_cleared_reason))
 EXECUTE FUNCTION public.refuse_action_without_admin();
 --> statement-breakpoint
 CREATE TRIGGER retired_emails_lift_admin_insert
@@ -119,7 +121,7 @@ EXECUTE FUNCTION public.refuse_action_without_admin();
 CREATE TRIGGER retired_emails_lift_admin_update
 AFTER UPDATE ON public.retired_emails
 FOR EACH ROW WHEN (NEW.lifted_at IS NOT NULL AND NEW.lifted_by_user_id IS NULL
-  AND NEW.lifted_at IS DISTINCT FROM OLD.lifted_at)
+  AND (NEW.lifted_at, NEW.lift_reason) IS DISTINCT FROM (OLD.lifted_at, OLD.lift_reason))
 EXECUTE FUNCTION public.refuse_action_without_admin();
 --> statement-breakpoint
 -- History tracking requires a table to have the same owner as public_history,
