@@ -112,6 +112,16 @@ module "app" {
     "TEST_DATABASE_URL"                   = [local.pre_stack_reader]
   }
 
+  # No code reads these. Their deletion protection is off so the change that
+  # removes them from secrets can delete them.
+  deletable_secrets = [
+    "GOOGLE_LOGO_BUCKET_CLIENT_EMAIL",
+    "GOOGLE_LOGO_BUCKET_PRIVATE_KEY",
+    "NEXT_PUBLIC_GOOGLE_API_KEY",
+    "NOTIFY_WEBHOOK_URLS_COMMA_SEPARATED",
+    "TEST_DATABASE_URL",
+  ]
+
   env = {
     NODE_ENV                 = "production"
     NEXT_PUBLIC_CHANNEL      = "prod"

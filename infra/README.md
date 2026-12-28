@@ -141,10 +141,13 @@ production's, as the deploy job's promotion step does (`docker pull`,
 production deploys only once that re-run passes. A plan that deletes or
 replaces a secret or the service can't be applied even by hand, since both
 are deletion-protected: keep the resource declared and fix forward in a new
-release. Removing one on purpose is a reviewed change of its own: the module
-sets `deletion_protection = true` for every secret and the service, so first
-change the module to let that resource's protection be turned off, and apply
-that while the resource is still declared.
+release. To remove a secret on purpose, first list it in the stack's
+`deletable_secrets` and release that while the secret is still declared,
+which turns its protection off. Then remove it from `secrets`,
+`retained_secrets` and `deletable_secrets` in one change; that release's plan
+deletes the secret, so an owner applies it by hand as above. The service's
+protection has no such switch: removing the service is a module change of its
+own.
 
 Release Please counts files under `apps/<app>/` as part of the app, so a
 `fix` or `feat` change to an app's stacks alone makes a release of its own,

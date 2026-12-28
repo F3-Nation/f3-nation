@@ -138,6 +138,49 @@ run "secrets_are_deletion_protected" {
   }
 }
 
+run "lifts_protection_only_from_deletable_secrets" {
+  command = plan
+
+  variables {
+    deletable_secrets = ["unused-secret", "retained-secret"]
+  }
+
+  assert {
+    condition     = !google_secret_manager_secret.this["unused-secret"].deletion_protection && !google_secret_manager_secret.this["retained-secret"].deletion_protection
+    error_message = "A secret listed in deletable_secrets must be deletable by the apply that removes it."
+  }
+
+  assert {
+    condition     = google_secret_manager_secret.this["oauth-client-secret"].deletion_protection
+    error_message = "Secrets not listed in deletable_secrets must stay deletion-protected."
+  }
+
+  assert {
+    condition     = local.secret_readers["retained-secret"] == toset(["serviceAccount:runtime@p.iam.gserviceaccount.com"])
+    error_message = "A retained secret stays readable by the runtime account until it is removed, even once deletable."
+  }
+}
+
+run "rejects_a_deletable_secret_that_is_mounted" {
+  command = plan
+
+  variables {
+    deletable_secrets = ["oauth-client-secret"]
+  }
+
+  expect_failures = [var.deletable_secrets]
+}
+
+run "rejects_a_deletable_secret_that_isnt_declared" {
+  command = plan
+
+  variables {
+    deletable_secrets = ["missing-secret"]
+  }
+
+  expect_failures = [var.deletable_secrets]
+}
+
 run "a_placeholder_image_skips_the_release_lookup" {
   command = plan
 

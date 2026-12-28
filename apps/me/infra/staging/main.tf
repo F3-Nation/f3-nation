@@ -92,6 +92,9 @@ module "app" {
   # Earlier releases mount it as GCS_CREDENTIALS, so their revisions need it
   # to start.
   retained_secrets = ["gcs-credentials"]
+  # No code reads it. Its deletion protection is off so the change that
+  # removes it from secrets can delete it.
+  deletable_secrets = ["gcs-credentials"]
   env_secrets = {
     OAUTH_CLIENT_SECRET = "oauth-client-secret"
   }

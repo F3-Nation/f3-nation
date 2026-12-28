@@ -89,6 +89,20 @@ variable "retained_secrets" {
   }
 }
 
+variable "deletable_secrets" {
+  description = "Secrets about to be removed, whose deletion protection is off so the apply that drops them from secrets can delete them. Each must be a key of secrets that env_secrets doesn't mount."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for id in var.deletable_secrets :
+      contains(keys(var.secrets), id) && !contains(values(var.env_secrets), id)
+    ])
+    error_message = "Every deletable secret must be declared in secrets and not mounted."
+  }
+}
+
 variable "min_instances" {
   description = "Fewest instances the service keeps running."
   type        = number
