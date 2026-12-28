@@ -100,6 +100,12 @@ checks editor access on the stored host and rejects an inactive workout or a
 host or region mismatch. Send the closure state and optional reason, not the
 schedule or a copy of metadata: unrelated edits must survive the save.
 
+### Event instance dates
+
+`POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
+`YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
+empty string is refused.
+
 ### Recurring workout end dates
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API
