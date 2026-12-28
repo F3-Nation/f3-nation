@@ -55,7 +55,8 @@ stops the release before anything changes:
 - The Release lead is a required reviewer of the environment each released
   app deploys through in the plan's stage: its deploy workflow's
   `staging_environment` for a Staging plan and `prod_environment` for a
-  Production plan (Homepage has neither and gets no reviewer check):
+  Production plan. Homepage has no Staging, and its production environment
+  is `github-pages`:
   `approvers="$(set -eo pipefail; gh api repos/<owner>/<repo>/environments/<env> --jq '.protection_rules[].reviewers[]? | if .type == "Team" then "team:\(.reviewer.slug)" else .reviewer.login end' | while read -r r; do case "$r" in (team:*) gh api --paginate "orgs/<owner>/teams/${r#team:}/members" --jq '.[].login' || exit ;; (*) echo "$r" ;; esac; done | sort -u)" && { grep -qx '<login>' <<<"$approvers" && echo "<env> reviewer: true" || echo "<env> reviewer: false"; } || echo "<env> reviewer: false (lookup failed)"`.
   A reviewer team counts through its members.
 - With a migration, the migration login's secret is readable
@@ -368,9 +369,8 @@ variable doesn't count) and in the scopes the job reading it can see:
 - **Read by a job with no `environment:`**, such as a caller passing a secret
   to a reusable workflow: the repository's and the organization's lists only.
 - **Read by a job with an `environment:`:** those lists and that
-  environment's own. Take `<env>` from the job, not the app's name: most
-  Production jobs run in `<app>-production`, but Homepage's build reads its
-  inputs in `github-pages`.
+  environment's own. Take `<env>` from the job, not the app's name; a job with
+  no `environment:` reads only the repository's and organization's lists.
 
 Listing them needs admin access to the repository; it never reads a value.
 Every list must load, or the block prints `false`:

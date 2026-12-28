@@ -213,15 +213,14 @@ locals {
       tags              = []
       variables         = {}
     }
-    # Homepage's deploy job publishes to GitHub Pages through this one.
+    # Homepage's production environment: its deploy job publishes to GitHub
+    # Pages once a reviewer approves.
     "github-pages" = {
-      reviewers         = []
-      can_admins_bypass = true
+      reviewers         = ["BigGillyStyle", "evanpetzoldt", "michaeldpotter", "taterhead247"]
+      can_admins_bypass = false
       branches          = ["main"]
       tags              = ["homepage@*"]
-      # Holds an API key.
-      unmanaged_variables = ["NEXT_PUBLIC_ORG_MAP_API_KEY"]
-      variables           = {}
+      variables         = {}
     }
     # Holds the key posthog-alerts.yml writes the alert config with.
     "posthog-production" = {

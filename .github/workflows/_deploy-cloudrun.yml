@@ -262,7 +262,7 @@ jobs:
           persist-credentials: false
 
       - name: Authenticate to GCP (staging project for AR)
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.WIF_SA }}
@@ -372,7 +372,7 @@ jobs:
 
       - name: Authenticate to GCP as the staging apply account
         if: inputs.infra_stack != ''
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.TOFU_APPLY_SA }}
@@ -385,7 +385,7 @@ jobs:
         run: bash infra/scripts/release-apply.sh "${STACK}" "${RELEASE}" "${GITHUB_STEP_SUMMARY}"
 
       - name: Authenticate to GCP (staging)
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.WIF_SA }}
@@ -481,7 +481,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Authenticate to GCP as the plan account
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.TOFU_PLAN_SA }}
@@ -573,7 +573,7 @@ jobs:
           tofu_wrapper: false
 
       - name: Authenticate to GCP (staging — pull image from staging AR)
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.WIF_SA }}
@@ -598,7 +598,7 @@ jobs:
 
       - name: Authenticate to GCP as the production apply account
         if: inputs.infra_stack != ''
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.WIF_PROVIDER }}
           service_account: ${{ vars.TOFU_APPLY_SA }}

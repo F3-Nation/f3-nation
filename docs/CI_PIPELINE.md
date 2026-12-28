@@ -249,8 +249,10 @@ gate. Reusable-workflow jobs include the caller in their check names, such as
 of the same name.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes to
-GitHub Pages through `ci-check` → `build-homepage` → `deploy`. Its top-level
-build check is named `build-homepage` to stay distinct from CI's `build`.
+GitHub Pages through `ci-check` → `build-homepage` → `deploy`. Only `deploy`
+runs in the `github-pages` environment, so a release waits for a required
+reviewer to approve it before anything is published. Its top-level build check
+is named `build-homepage` to stay distinct from CI's `build`.
 
 ## Observations
 

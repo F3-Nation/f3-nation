@@ -5,11 +5,13 @@
 #
 #   issue-fields.sh options
 #   issue-fields.sh get <number>...
+#   issue-fields.sh list
 #   issue-fields.sh untriaged
 #   issue-fields.sh set <number> [--type T] [--priority P] [--effort E] [--app "A,B"]
 #   issue-fields.sh apply <file.tsv>
 #
-# `get` and `untriaged` print one JSON object per issue. `apply` reads rows of
+# `get`, `list` (every open issue) and `untriaged` (open issues missing a value)
+# print one JSON object per issue. `apply` reads rows of
 # number<TAB>type<TAB>priority<TAB>effort<TAB>app (app comma-separated; an
 # empty cell leaves that field unchanged; lines starting with # are skipped;
 # further columns are ignored). It checks every row's names and looks up every
@@ -84,7 +86,7 @@ load_catalog() {
   [ -z "$missing" ] || die "organization $OWNER has no issue field named: $missing"
 }
 
-# Projects an issue node into the flat shape `get` and `untriaged` print.
+# Projects an issue node into the flat shape every read command prints.
 ISSUE_SELECTION='number title url author{ login } labels(first:100){ nodes{ name } } parent{ number title } subIssuesSummary{ total } body issueType{ name } issueFieldValues(first:20){ nodes{ ... on IssueFieldSingleSelectValue{ name field{ ... on IssueFieldSingleSelect{ name } } } ... on IssueFieldMultiSelectValue{ options{ name } field{ ... on IssueFieldMultiSelect{ name } } } } }'
 # shellcheck disable=SC2016 # jq program, expanded by jq not the shell
 ISSUE_PROJECTION='{
@@ -121,14 +123,15 @@ cmd_get() {
   done
 }
 
-cmd_untriaged() {
+# Prints every open issue, a page per request.
+cmd_list() {
   local cursor="" next page
   while :; do
     page=$(jq -n --arg o "$OWNER" --arg r "$NAME" --arg c "$cursor" --arg sel "$ISSUE_SELECTION" '{
       query: ("query($o:String!,$r:String!,$c:String){ repository(owner:$o,name:$r){ issues(first:50,after:$c,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){ pageInfo{ hasNextPage endCursor } nodes{ " + $sel + " } } } }"),
       variables: { o: $o, r: $r, c: (if $c == "" then null else $c end) }
     }' | graphql)
-    printf '%s' "$page" | jq -c --argjson limit "$BODY_LIMIT" ".data.repository.issues.nodes[] | $ISSUE_PROJECTION | select(.type == null or .priority == null or .effort == null or (.app | length) == 0)"
+    printf '%s' "$page" | jq -c --argjson limit "$BODY_LIMIT" ".data.repository.issues.nodes[] | $ISSUE_PROJECTION"
     [ "$(printf '%s' "$page" | jq -r '.data.repository.issues.pageInfo.hasNextPage')" = true ] || break
     next=$(printf '%s' "$page" | jq -r '.data.repository.issues.pageInfo.endCursor // ""')
     if [ -z "$next" ] || [ "$next" = "$cursor" ]; then
@@ -136,6 +139,10 @@ cmd_untriaged() {
     fi
     cursor=$next
   done
+}
+
+cmd_untriaged() {
+  cmd_list | jq -c 'select(.type == null or .priority == null or .effort == null or (.app | length) == 0)'
 }
 
 # Resolves one row of names to IDs. Prints {number, typeId, fields}, or prints
@@ -277,7 +284,7 @@ main() {
   local cmd=$1
   shift
   case "$cmd" in
-    options | get | untriaged | set | apply) ;;
+    options | get | list | untriaged | set | apply) ;;
     -h | --help | help) usage ;;
     *) die "unknown command: $cmd" ;;
   esac
