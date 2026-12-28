@@ -96,6 +96,11 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+The PAXminer mapping form is the exception: its region picker lets an admin
+move imported events to an AO in another region, so the bot doesn't compare
+the AO with the workspace's region. See
+[PAXminer mapping](../../../docs/specs/slack-paxminer-mapping.md).
+
 Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
 own key. The bot checks that the member is a region admin or Site Q. The API
 checks editor access on the stored host and rejects an inactive workout or a

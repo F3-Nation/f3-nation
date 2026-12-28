@@ -32,12 +32,14 @@ RELEASE_ENV="release-please"
 RELEASE_KEY_SECRET="RELEASE_PLEASE_APP_PRIVATE_KEY"
 
 # Production environment and the release-tag pattern it deploys from, one per
-# line. It must match the prod_environment inputs in .github/workflows/;
+# line. It must match the prod_environment inputs in .github/workflows/ plus
+# github-pages, the environment Homepage's deploy job publishes through;
 # scripts/release-protections.test.sh fails otherwise.
 PROD_ENVIRONMENTS='admin-production admin@*
 analytics-production analytics@*
 api-production api@*
 auth-production auth@*
+github-pages homepage@*
 map-production map@*
 me-production me@*
 region-pages-production region-pages@*
