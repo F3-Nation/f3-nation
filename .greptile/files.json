@@ -21,6 +21,18 @@
       "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
     },
     {
+      "path": "docs/specs/home-region-backfill.md",
+      "description": "Scheduled assignment of missing home regions: attendance first, then an eligible Slack fallback, nation-level permission, batch limit and all-or-nothing saves.",
+      "scope": [
+        "packages/api/src/router/user*",
+        "packages/api/src/lib/home-region-backfill.ts",
+        "packages/api/src/lib/lock-home-region.ts",
+        "apps/slackbot/scripts/update_slack_users.py",
+        "apps/slackbot/scripts/hourly_runner.py",
+        "apps/slackbot/tests/scripts/test_home_region_backfill_postgres.py"
+      ]
+    },
+    {
       "path": "docs/specs/admin-user-home-region.md",
       "description": "Source-admin home-region correction permissions, active destination validation, concurrency, confirmation and attribution; no member notifications.",
       "scope": [

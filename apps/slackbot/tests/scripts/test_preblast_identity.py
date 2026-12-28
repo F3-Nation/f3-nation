@@ -652,16 +652,35 @@ def test_reminder_promises_an_automated_preblast_only_when_one_would_be_sent(
 
 
 @pytest.mark.parametrize(
-    "preblast,expected_hours",
+    "preblast,scheduled_hour,expected_hours",
     [
-        ({}, [12]),
-        ({"preblast": "The Q's own preblast"}, [18]),
-        ({"preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
-        ({"preblast": "The Q's own preblast", "preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
+        ({}, {"scheduled_preblast_hour_cst": 18}, [12]),
+        ({"preblast": "The Q's own preblast"}, {"scheduled_preblast_hour_cst": 18}, [18]),
+        ({"preblast_rich": {"type": "rich_text", "elements": []}}, {"scheduled_preblast_hour_cst": 18}, [18]),
+        (
+            {"preblast": "The Q's own preblast", "preblast_rich": {"type": "rich_text", "elements": []}},
+            {"scheduled_preblast_hour_cst": 18},
+            [18],
+        ),
+        ({"preblast": "The Q's own preblast"}, {"scheduled_preblast_hour_cst": 0}, [0]),
+        ({}, {"scheduled_preblast_hour_cst": 0}, [12]),
+        ({"preblast": "The Q's own preblast"}, {}, [12]),
+        ({"preblast": "The Q's own preblast"}, {"scheduled_preblast_hour_cst": None}, [12]),
     ],
-    ids=["unwritten", "plain-text", "rich-text-only", "both"],
+    ids=[
+        "unwritten",
+        "plain-text",
+        "rich-text-only",
+        "both",
+        "plain-text-midnight",
+        "unwritten-midnight-schedule",
+        "plain-text-schedule-absent",
+        "plain-text-schedule-null",
+    ],
 )
-def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data, monkeypatch, preblast, expected_hours):
+def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(
+    query_data, monkeypatch, preblast, scheduled_hour, expected_hours
+):
     add_identities(query_data, {}, {"id": 11})
     if preblast:
         query_data.session.query(query_data.models.EventInstance).update(preblast)
@@ -671,7 +690,7 @@ def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data,
                 **query_data.settings,
                 "automated_preblast_option": "all",
                 "automated_preblast_hour_cst": 12,
-                "scheduled_preblast_hour_cst": 18,
+                **scheduled_hour,
             }
         }
     )
@@ -681,7 +700,7 @@ def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data,
     monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", Mock())
 
     sent_at = []
-    for hour in (12, 18):
+    for hour in (0, 12, 18):
         monkeypatch.setattr(
             auto_preblast_send,
             "datetime",

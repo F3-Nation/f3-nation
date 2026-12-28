@@ -34,9 +34,9 @@ existing="$(gh api --paginate "repos/${GH_REPO}/issues?state=open&per_page=100" 
     | first | .number // empty')"
 
 if [[ -z "${bad}" ]]; then
-  echo "Every stack matches live state."
+  echo "Every stack matches everything this run could read of live state."
   if [[ -n "${existing}" ]]; then
-    gh issue close "${existing}" --comment "Every stack matches live state as of ${RUN_URL}."
+    gh issue close "${existing}" --comment "Every stack matches everything the drift run could read of live state, as of ${RUN_URL}."
   fi
   exit 0
 fi
