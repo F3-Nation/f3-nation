@@ -114,6 +114,10 @@ empty string is refused.
 
 ### Recurring workout end dates
 
+The [series client](../infrastructure/api_client/series_repository.py) reads
+the recurrence pattern and interval from the single-workout lookup. A weekday
+alone does not tell the bot whether the workout runs every week.
+
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API
 checks the active AOs against the workspace region under lock.
 

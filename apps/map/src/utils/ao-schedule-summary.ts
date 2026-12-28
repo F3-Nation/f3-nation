@@ -27,6 +27,7 @@ export interface ScheduleEvent {
   startTime: string | null;
   eventTypes: { name: string }[];
   mapStatus?: MapStatus;
+  cadence?: string | null;
 }
 
 export interface ScheduleDay {
@@ -36,6 +37,7 @@ export interface ScheduleDay {
   meets: boolean;
   /** The most urgent upcoming status of any workout on this day. */
   status: MapStatus;
+  cadence?: string | null;
   /** The day meets at a time other than the row's headline time. */
   differs: boolean;
 }
@@ -243,6 +245,8 @@ export function summarizeAoSchedule(
       day,
       letter,
       meets: weekly.some((e) => e.dayOfWeek === day),
+      cadence: onDay.find((e) => e.mapStatus === "event-instance" && e.cadence)
+        ?.cadence,
       status: getDominantStatus(
         onDay.map((e) => ({ mapStatus: e.mapStatus ?? null })),
       ),

@@ -1,4 +1,5 @@
 import type { DayOfWeek, EventCadence } from "./enums";
+import { getReadableDayOfWeek } from "./functions";
 
 /** The fields of a series that decide which dates it falls on. */
 export interface SeriesSchedule {
@@ -167,4 +168,43 @@ export function seriesRhythm(series: SeriesSchedule): number | null {
     return ((months % interval) + interval) % interval;
   }
   return ((weekIndex(first) % interval) + interval) % interval;
+}
+
+const WEEK_OF_MONTH = ["last", "1st", "2nd", "3rd", "4th", "5th"];
+
+/**
+ * How often a series runs, for display, or null when it runs every week.
+ * Unset fields take the same defaults as in `seriesScheduleDates`, so the
+ * label matches the dates that are generated. A week of the month outside 0-5,
+ * which has no dates, is left out of the label.
+ */
+export function formatSeriesCadence(
+  series: Pick<
+    SeriesSchedule,
+    | "dayOfWeek"
+    | "recurrencePattern"
+    | "recurrenceInterval"
+    | "indexWithinInterval"
+  >,
+): string | null {
+  const interval = series.recurrenceInterval ?? 1;
+  const skips = interval > 1;
+  if ((series.recurrencePattern ?? "weekly") === "weekly") {
+    // A weekly series can still carry an indexWithinInterval; it means nothing.
+    return skips ? `Every ${interval} weeks` : null;
+  }
+
+  const index = series.indexWithinInterval ?? 1;
+  const week = WEEK_OF_MONTH[index];
+  const day = getReadableDayOfWeek(series.dayOfWeek);
+  const months = skips ? `Every ${interval} months` : "Monthly";
+  if (!week || !day) return months;
+  // Most months have no fifth weekday, and the interval counts only those
+  // that do, so "Monthly" or a plain "Every 2 months" would be wrong.
+  if (index === 5) {
+    return skips
+      ? `${week} ${day} · every ${interval} months that have one`
+      : `${week} ${day}`;
+  }
+  return `${months} · ${week} ${day}`;
 }
