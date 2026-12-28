@@ -72,9 +72,9 @@ accurate while regions retain control over their own data.
   submission is blocked with no API call. (The logo is not editable from the
   map — it is shown read-only and changed only in Admin — so there is no
   user-entered logo URL to validate here.)
-  An `edit_event` request doesn't apply the AO and address rules: its form
-  doesn't show those values, and it records them, with a blank one as missing,
-  only so a reviewer can see where the workout is.
+  An `edit_event` request doesn't apply the AO and location rules, including
+  the one for missing lat/lng: its form doesn't show those values, and it
+  records them only so a reviewer can see where the workout is.
 - **AC-6** — GIVEN a signed-in user with a session email WHEN a request modal
   opens THEN the "Your Email" field is prefilled with that email and disabled.
 
