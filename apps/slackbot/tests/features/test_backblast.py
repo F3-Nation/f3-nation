@@ -1606,6 +1606,79 @@ def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(reg
     assert fields == {actions.CUSTOM_FIELD_PREFIX + "weather": ""}
 
 
+def test_edit_form_keeps_custom_fields_of_the_same_type_separate(region_record):
+    region_record.custom_fields = {
+        "Route": {"name": "Route", "type": "Text", "enabled": True},
+        "Theme": {"name": "Theme", "type": "Text", "enabled": True},
+        "Unanswered": {"name": "Unanswered", "type": "Text", "enabled": True},
+        "Miles": {"name": "Miles", "type": "Number", "enabled": True},
+        "Burpees": {"name": "Burpees", "type": "Number", "enabled": True},
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Road", "Trail"]},
+        "Coffee": {"name": "Coffee", "type": "Dropdown", "enabled": True, "options": ["Yes", "No"]},
+    }
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"Route": "River", "Theme": "Hills", "Miles": 3, "Burpees": 100, "Surface": "Trail", "Coffee": "Yes"},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    elements = {
+        block["block_id"].removeprefix(actions.CUSTOM_FIELD_PREFIX): block["element"]
+        for block in view["blocks"]
+        if block.get("block_id", "").startswith(actions.CUSTOM_FIELD_PREFIX)
+    }
+    assert {name: elements[name].get("initial_value") for name in ("Route", "Theme", "Unanswered")} == {
+        "Route": "River",
+        "Theme": "Hills",
+        "Unanswered": "",
+    }
+    assert {name: float(elements[name]["initial_value"]) for name in ("Miles", "Burpees")} == {
+        "Miles": 3,
+        "Burpees": 100,
+    }
+    assert {name: [option["value"] for option in elements[name]["options"]] for name in ("Surface", "Coffee")} == {
+        "Surface": ["Road", "Trail"],
+        "Coffee": ["Yes", "No"],
+    }
+    assert {name: elements[name]["initial_option"]["value"] for name in ("Surface", "Coffee")} == {
+        "Surface": "Trail",
+        "Coffee": "Yes",
+    }
+
+
 ATTENDEE_IDS = {"U_Q": 1, "U_COQ": 2, "U_PAX": 3}
 
 
