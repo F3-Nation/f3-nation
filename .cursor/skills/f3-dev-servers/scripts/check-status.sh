@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Check status of f3-nation dev servers
 # Uses netcat for fast port checking (lsof is too slow on macOS)
 
