@@ -41,6 +41,7 @@
     "@acme/tailwind-config": "workspace:*",
     "@acme/tsconfig": "workspace:*",
     "@acme/vitest-config": "workspace:*",
+    "@f3nation/sso": "workspace:*",
     "@tailwindcss/postcss": "catalog:",
     "@testing-library/react": "catalog:",
     "@types/node": "catalog:",

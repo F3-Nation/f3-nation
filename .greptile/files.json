@@ -7,8 +7,8 @@
     },
     {
       "path": "docs/specs/sso.md",
-      "description": "The OpenID Connect provider: issuer, claims, lifetimes, onboarding, client rules, acceptance criteria and its deviations from Better Auth's defaults.",
-      "scope": ["apps/auth/**", "packages/db/src/index.ts"]
+      "description": "The OpenID Connect provider and its client library: issuer, claims, lifetimes, onboarding, client rules, the relying-party and token-verifier contract, acceptance criteria and its deviations from Better Auth's defaults.",
+      "scope": ["apps/auth/**", "packages/db/src/index.ts", "packages/sso/**"]
     },
     {
       "path": "docs/specs/api-database-recovery.md",
@@ -145,6 +145,11 @@
       "path": "packages/sso-old/AGENTS.md",
       "description": "Conventions for packages/sso-old/.",
       "scope": ["packages/sso-old/**"]
+    },
+    {
+      "path": "packages/sso/AGENTS.md",
+      "description": "Conventions for packages/sso/.",
+      "scope": ["packages/sso/**"]
     },
     {
       "path": "packages/ui/AGENTS.md",
