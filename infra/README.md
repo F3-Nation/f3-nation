@@ -139,15 +139,18 @@ then copies the release image from staging's registry to
 production's, as the deploy job's promotion step does (`docker pull`,
 `docker tag`, `docker push`): the stack looks the image up there. Production's job needs staging's, so when staging stops here,
 production deploys only once that re-run passes. A plan that deletes or
-replaces a secret or the service can't be applied even by hand, since both
-are deletion-protected: keep the resource declared and fix forward in a new
-release. To remove a secret on purpose, first list it in the stack's
-`deletable_secrets` and release that while the secret is still declared,
-which turns its protection off. Then remove it from `secrets`,
-`retained_secrets` and `deletable_secrets` in one change; that release's plan
-deletes the secret, so an owner applies it by hand as above. The service's
-protection has no such switch: removing the service is a module change of its
-own.
+replaces the service, or a secret not listed in `deletable_secrets`, can't be
+applied even by hand, since both are deletion-protected: keep the resource
+declared and fix forward in a new release. To remove a secret on purpose,
+first list it in the stack's `deletable_secrets` and release that to both
+environments while the secret is still declared, which turns its protection
+off. Then remove it from `secrets`, `retained_secrets`, `deletable_secrets`
+and the import lists in the stack's `imports.tf` in one change: an import
+whose target isn't declared fails the plan. That release's plan deletes the
+secret, so an owner applies it by hand as above. From then on, an earlier
+release whose `imports.tf` imports the secret can't be redeployed. The
+service's protection has no such switch: removing the service is a module
+change of its own.
 
 Release Please counts files under `apps/<app>/` as part of the app, so a
 `fix` or `feat` change to an app's stacks alone makes a release of its own,
