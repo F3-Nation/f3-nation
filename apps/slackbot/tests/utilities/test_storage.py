@@ -490,6 +490,7 @@ def test_upload_files_to_storage_converts_heic_to_png_without_flags(emulator, sl
         ("IMG_0003.HEIC", "jpg", "image/jpeg"),
         ("IMG_0004.jpg", "jpg", "image/heic"),
         ("IMG_0005.HEIC", "heic", "application/octet-stream"),
+        ("IMG_0006.HEIC", "png", "image/heic"),
     ],
 )
 def test_upload_files_to_storage_converts_heic_detected_by_metadata(

@@ -1263,9 +1263,10 @@ def upload_files_to_storage(
                         img = img.resize((max_height, max_height), Image.LANCZOS)
                     # Re-encode the possibly modified image
                     img_format = "PNG" if convert_to_png else source_format
-                    if img_format == "PNG" and not current_file_name.endswith(".png"):
-                        current_file_name = f"{file_id}.png"
+                    if img_format == "PNG":
                         file_mimetype = "image/png"
+                        if not current_file_name.endswith(".png"):
+                            current_file_name = f"{file_id}.png"
                     buffer = io.BytesIO()
                     img.save(buffer, format=img_format, quality=95, optimize=True)
                     content = buffer.getvalue()
