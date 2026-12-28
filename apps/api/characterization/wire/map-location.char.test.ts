@@ -35,7 +35,7 @@ describe.runIf(target.sharesDatabase)("map location AOs in region", () => {
       .returning({ id: schema.orgs.id, name: schema.orgs.name });
     if (!ao) throw new Error("failed to insert fixture AO");
 
-    const expected = { aos: [{ ...ao, workouts: [] }] };
+    const expected = { aos: [{ ...ao, workouts: [], address: null }] };
     const rpc = await rpcResponse(
       (client) => client.map.location.getAOsInRegion({ regionId: region.id }),
       { "x-forwarded-for": "10.96.0.1" },

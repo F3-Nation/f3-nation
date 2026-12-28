@@ -74,6 +74,16 @@ accurate while regions retain control over their own data.
   user-entered logo URL to validate here.)
 - **AC-6** — GIVEN a signed-in user with a session email WHEN a request modal
   opens THEN the "Your Email" field is prefilled with that email and disabled.
+- **AC-21** — GIVEN a request modal with an AO dropdown WHEN the chosen region
+  has two or more active AOs with the same name (ignoring case) THEN each of
+  them shows the street and city of its default location after its name
+  ("Hornet · 123 Main St, Wichita"), or its ID ("Hornet #4521") when that
+  address is missing or also the same, both in the open list and in the closed
+  field after one is picked, where a long label wraps instead of being cut
+  off. An AO whose name appears once shows its plain name, and the form submits
+  the chosen AO's ID. The address comes from an active location only, and a
+  signed-out caller gets it only when an active public workout in an active
+  org branch meets there, as on the public map.
 
 ### Submission outcomes
 

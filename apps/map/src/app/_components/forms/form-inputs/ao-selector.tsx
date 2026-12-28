@@ -18,6 +18,54 @@ interface AOSelectorFormValues {
   originalEventId?: number | null;
 }
 
+interface AOOptionSource {
+  id: number;
+  name: string;
+  address?: string | null;
+}
+
+const repeatedLabels = (labels: readonly string[]) => {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const label of labels) {
+    if (seen.has(label)) repeated.add(label);
+    seen.add(label);
+  }
+  return repeated;
+};
+
+/**
+ * AO names repeat inside a region (two "Hornet" AOs), and the closed field
+ * shows only the option's label. A name used once stays plain. A repeated name
+ * (ignoring case) gets the AO's address, and if two labels still read the same
+ * it gets the AO ID, so no two options look alike. Returns one label per AO, in
+ * the order given. Options are never merged because their names match.
+ */
+export function aoOptionLabels(aos: readonly AOOptionSource[]): string[] {
+  const key = (label: string) => label.trim().toLowerCase();
+
+  const sameName = repeatedLabels(aos.map((ao) => key(ao.name)));
+  const withAddress = aos.map((ao) => {
+    const address = ao.address?.trim();
+    return sameName.has(key(ao.name)) && address
+      ? `${ao.name} · ${address}`
+      : ao.name;
+  });
+
+  const sameAfterAddress = repeatedLabels(withAddress.map(key));
+  const taken = new Set(withAddress.map(key));
+  return aos.map((ao, index) => {
+    let label = withAddress[index] ?? ao.name;
+    if (!sameAfterAddress.has(key(label))) return label;
+    label = `${label} #${ao.id}`;
+    // A label with an ID can equal another AO's own name (an AO literally
+    // called "Hornet #4521"), so spell the ID out until the label is free.
+    while (taken.has(key(label))) label = `${label} (ID ${ao.id})`;
+    taken.add(key(label));
+    return label;
+  });
+}
+
 /**
  * AO selector component - handles AO selection based on selected region
  * Single Responsibility: Display and manage AO selection
@@ -46,14 +94,15 @@ export function AOSelector<_T extends AOSelectorFormValues>({
     throwOnError: false,
   });
 
+  const aoLabels = aoOptionLabels(results?.aos ?? []);
   const aoOptions =
     results?.aos
-      .map((ao) => ({
-        label: ao.name,
+      .map((ao, index) => ({
+        label: aoLabels[index] ?? ao.name,
         value: ao.id.toString(),
         labelComponent: (
           <div className="flex flex-col">
-            <div>{ao.name}</div>
+            <div>{aoLabels[index] ?? ao.name}</div>
             {ao.workouts.length > 0 && (
               <div className="text-[10px] text-muted-foreground">
                 {ao.workouts.join(", ")}
@@ -94,6 +143,9 @@ export function AOSelector<_T extends AOSelectorFormValues>({
                 }
               }}
               searchPlaceholder="Select AO"
+              // The address or ID that tells same-named AOs apart comes last,
+              // so wrap a long label instead of cutting it off.
+              className="h-auto min-h-9 whitespace-normal [&>div]:min-w-0 [&>div]:leading-5 [&>div]:break-words"
             />
             {isError ? (
               <SelectorLoadError onRetry={() => void refetch()} />
