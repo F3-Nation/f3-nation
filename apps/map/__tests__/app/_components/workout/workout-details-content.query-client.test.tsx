@@ -5,7 +5,7 @@
  */
 
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { ORPCError } from "@orpc/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -88,6 +88,11 @@ const failWith = (code: string, status: number) => () =>
     setTimeout(() => reject(new ORPCError(code, { status })), RESPONSE_MS);
   });
 
+const advance = (ms: number) =>
+  act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+
 const warning = () =>
   screen.queryByText("Some workouts and schedule changes may be missing");
 
@@ -99,7 +104,11 @@ describe("WorkoutDetailsContent when upcoming changes fail to load", () => {
     // Pin the banner's retry jitter to exactly the base delay.
     vi.spyOn(Math, "random").mockReturnValue(0.5);
     captureException.mockReset().mockReturnValue({ uuid: "captured-event" });
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // The query client logs each failure; let anything else through.
+    const logError = console.error;
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      if (args[0] !== "map.query_failed") logError(...args);
+    });
     clearQueryErrorReport("map.upcoming_instances.fetch_failed");
     fetchInstances
       .mockReset()
@@ -128,7 +137,9 @@ describe("WorkoutDetailsContent when upcoming changes fail to load", () => {
     ["in place of a workout it can't find", -42],
   ])("keeps the warning %s instead of asking over and over", async (_, id) => {
     renderPanel(id);
-    await vi.advanceTimersByTimeAsync(RETRY_BASE_MS / 2);
+    await advance(RESPONSE_MS - 1);
+    expect(warning()).toBeNull();
+    await advance(RETRY_BASE_MS / 2);
 
     // The panel's request, then one more from the warning mounting.
     expect(fetchInstances).toHaveBeenCalledTimes(2);
@@ -138,7 +149,7 @@ describe("WorkoutDetailsContent when upcoming changes fail to load", () => {
 
   it("keeps the warning up while the banner retries, and drops it once the list loads", async () => {
     renderPanel();
-    await vi.advanceTimersByTimeAsync(RETRY_BASE_MS / 2);
+    await advance(RETRY_BASE_MS / 2);
     fetchInstances.mockClear();
 
     let succeed: (instances: unknown[]) => void = () => undefined;
@@ -148,12 +159,12 @@ describe("WorkoutDetailsContent when upcoming changes fail to load", () => {
           succeed = resolve;
         }),
     );
-    await vi.advanceTimersByTimeAsync(RETRY_BASE_MS);
+    await advance(RETRY_BASE_MS);
     expect(fetchInstances).toHaveBeenCalledTimes(1);
     expect(warning()).not.toBeNull();
 
     succeed([]);
-    await vi.advanceTimersByTimeAsync(0);
+    await advance(0);
     expect(warning()).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -162,10 +173,10 @@ describe("WorkoutDetailsContent when upcoming changes fail to load", () => {
   it("stops after its retries when the API refuses, and asks again when a panel opens", async () => {
     fetchInstances.mockImplementation(failWith("TOO_MANY_REQUESTS", 429));
     const { unmount } = renderPanel();
-    await vi.advanceTimersByTimeAsync(60_000);
+    await advance(60_000);
     // Four tries for the panel, then four from the warning mounting.
     expect(fetchInstances).toHaveBeenCalledTimes(8);
-    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    await advance(5 * 60_000);
     expect(fetchInstances).toHaveBeenCalledTimes(8);
     expect(warning()).not.toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -173,7 +184,7 @@ describe("WorkoutDetailsContent when upcoming changes fail to load", () => {
     unmount();
     fetchInstances.mockResolvedValue([]);
     renderPanel();
-    await vi.advanceTimersByTimeAsync(0);
+    await advance(0);
     expect(fetchInstances).toHaveBeenCalledTimes(9);
     expect(warning()).toBeNull();
   });

@@ -53,10 +53,10 @@ export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
   }, [isSuccess]);
 
   // Refetching a list that never loaded clears `isError` until the answer
-  // arrives. The workout panel shows <ScheduleChangesNotice /> only while this
-  // is unavailable, and the notice calls this hook, so its mount can refetch.
-  // If that hid the notice, each failure would mount it again and refetch in an
-  // endless loop. So a failed list stays unavailable until it loads.
+  // arrives. A failure can mount <ScheduleChangesNotice />, which calls this
+  // hook, and mounting refetches a failed list. If that refetch hid the notice,
+  // the next failure would mount it again, in an endless loop. So a failed list
+  // stays unavailable until it loads.
   const isUnavailable = isError || (!hasData && errorUpdateCount > 0);
 
   return { instances: data, isUnavailable };
