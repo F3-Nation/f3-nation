@@ -269,16 +269,21 @@ const datedStart = (series: typeof schema.events) => sql<
 
 // Keep changes to later dates out of the marker feed: only the next date
 // determines which venue gets a pin.
-const getDatedChanges = async (db: Context["db"], ids: number[]) => {
+const getDatedChanges = async (
+  db: Context["db"],
+  ids: number[],
+  panelId: number,
+) => {
   if (!ids.length) return [];
   const instance = schema.eventInstances;
   const series = schema.events;
   const location = schema.locations;
+  const referenceVenue = sql<number>`COALESCE(${series.locationId}, ${panelId})`;
   const rows = await db
     .select({
       id: instance.id,
       seriesId: series.id,
-      homeId: series.locationId,
+      homeId: referenceVenue,
       locationId: instance.locationId,
       startDate: instance.startDate,
       startTime: datedStart(series),
@@ -316,7 +321,7 @@ const getDatedChanges = async (db: Context["db"], ids: number[]) => {
           isNotNull(datedException(series)),
           and(
             isNotNull(instance.locationId),
-            sql`${instance.locationId} IS DISTINCT FROM ${series.locationId}`,
+            sql`${instance.locationId} <> ${referenceVenue}`,
           ),
         ),
       ),
@@ -1144,6 +1149,7 @@ export const mapLocationRouter = os.router({
         datedChanges: await getDatedChanges(
           ctx.db,
           [...localSeriesIds].filter((id) => id != null),
+          input.locationId,
         ),
         // Need to handle empty string values for parent and region logos
         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing

@@ -3053,8 +3053,19 @@ describe("Map Location Router", () => {
             eq(schema.eventInstances.startDate, shiftDays(today, 17)),
           ),
         );
+      await db.insert(schema.eventInstances).values({
+        seriesId: series.id,
+        orgId: ao.id,
+        locationId: away.id,
+        name: series.name,
+        startDate: shiftDays(today, 10),
+        startTime: series.startTime,
+        endTime: series.endTime,
+        isActive: true,
+        isPrivate: false,
+        highlight: false,
+      });
       expect((await detail(away.id))?.datedChanges).toMatchObject([
-        { locationId: away.id },
         { locationId: location.id, movedTo: "Another location" },
       ]);
       await db
