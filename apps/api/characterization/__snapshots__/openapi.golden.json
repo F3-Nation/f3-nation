@@ -6391,13 +6391,18 @@
                   },
                   "eventTypeId": {
                     "description": "Deprecated: use `eventTypeIds`. A single event type id.",
-                    "type": "number"
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "eventTypeIds": {
-                    "description": "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+                    "description": "Event types to associate (at most 1000). An empty array clears the association; omit the field to leave it untouched.",
                     "items": {
-                      "type": "number"
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
                     },
+                    "maxItems": 1000,
                     "type": "array"
                   },
                   "fngCount": {
@@ -7753,6 +7758,82 @@
           }
         },
         "summary": "Get past events where user is Q/Co-Q",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/reassign": {
+      "post": {
+        "description": "Moves the listed event instances to an AO and replaces each one's event types with the one sent, in one transaction: if any of them is refused, none changes. Every event instance must exist, the AO must be active, and the event type must be active and either nation-wide or from the AO's region. The caller must be an editor of the AO and of every org the event instances are in now. Nothing else on an event instance changes. Repeating a call has no further effect.",
+        "operationId": "eventInstance.reassign",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "aoId": {
+                    "description": "Org ID of the AO to move them to",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "eventInstanceIds": {
+                    "description": "The event instances to move, active or not (at most 1000). A repeated id counts once.",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "eventTypeId": {
+                    "description": "The event type that replaces all of their current ones",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventInstanceIds",
+                  "aoId",
+                  "eventTypeId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reassignedCount": {
+                      "description": "How many event instances now have that AO and event type through this call",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "reassignedCount"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Reassign event instances to an AO",
         "tags": [
           "event-instance"
         ]
@@ -28327,6 +28408,130 @@
         "summary": "Search users by F3 name",
         "tags": [
           "user"
+        ]
+      }
+    },
+    "/v1/user/home-region/backfill": {
+      "post": {
+        "description": "Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets the first of `fallbackRegionIds` that is an active region with active ancestors, and keeps no home region if none is. Only a region where the caller has the permission is given: a fallback elsewhere is passed over, and a user whose attendance names a region elsewhere is left unchanged. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than 500 users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "user.backfillHomeRegions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "users": {
+                    "description": "Users to give a home region, at most 500",
+                    "items": {
+                      "properties": {
+                        "fallbackRegionIds": {
+                          "description": "Regions to try, in order, when the user's attendance names none, for example the regions of their Slack workspaces",
+                          "items": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "maxItems": 20,
+                          "type": "array"
+                        },
+                        "userId": {
+                          "description": "F3 user ID",
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "userId"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "users"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "assigned": {
+                      "description": "Users this request gave a home region",
+                      "items": {
+                        "properties": {
+                          "homeRegionId": {
+                            "description": "Home region now stored",
+                            "type": "number"
+                          },
+                          "source": {
+                            "description": "Whether attendance or the fallback chose the region",
+                            "enum": [
+                              "attendance",
+                              "fallback"
+                            ],
+                            "type": "string"
+                          },
+                          "userId": {
+                            "description": "F3 user ID",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "homeRegionId",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "ineligibleFallbackUserIds": {
+                      "description": "Users left without a home region because no fallback was usable: each is not an active region with active ancestors, is one the caller has no permission on, or moved in the org tree during the request",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "unauthorizedRegionUserIds": {
+                      "description": "Users left without a home region because their attendance names a region the caller has no permission on, or one that moved in the org tree during the request",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "assigned",
+                    "ineligibleFallbackUserIds",
+                    "unauthorizedRegionUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Fill in missing home regions",
+        "tags": [
+          "user"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },
