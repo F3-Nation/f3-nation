@@ -111,8 +111,8 @@ module "app" {
     "TEST_DATABASE_URL"                   = [local.pre_stack_reader]
   }
 
-  # No code reads these. Their deletion protection is off so the change that
-  # removes them from secrets can delete them.
+  # The service mounts none of these. Their deletion protection is off so the
+  # change that removes them from secrets can delete them.
   deletable_secrets = [
     "GOOGLE_LOGO_BUCKET_CLIENT_EMAIL",
     "GOOGLE_LOGO_BUCKET_PRIVATE_KEY",
