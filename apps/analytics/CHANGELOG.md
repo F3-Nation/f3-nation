@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.5.0](https://github.com/F3-Nation/f3-nation/compare/analytics@1.4.0...analytics@1.5.0) (2026-12-28)
+
+
+### Features
+
+* **analytics:** publish event type and tag ids in event_info ([#2381](https://github.com/F3-Nation/f3-nation/issues/2381)) ([854d60b](https://github.com/F3-Nation/f3-nation/commit/854d60b4359598672e29559ea106e36e17209e54))
+* **analytics:** report ETL errors to PostHog ([#2157](https://github.com/F3-Nation/f3-nation/issues/2157)) ([d6fc68c](https://github.com/F3-Nation/f3-nation/commit/d6fc68ca11eafff94839a3d7d1350a460923d956))
+
 ## [1.4.0](https://github.com/F3-Nation/f3-nation/compare/analytics@1.3.0...analytics@1.4.0) (2026-12-01)
 
 

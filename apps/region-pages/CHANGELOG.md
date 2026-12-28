@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.3.4](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.3.3...region-pages@0.3.4) (2026-12-28)
+
+
+### Bug Fixes
+
+* **auth,me,region-pages:** align app viewport colors and enable React strict mode ([#2247](https://github.com/F3-Nation/f3-nation/issues/2247)) ([5c9b483](https://github.com/F3-Nation/f3-nation/commit/5c9b483df0ee0603b41fd498307551eff05f1d24))
+* **map,observability,region-pages:** route browser PostHog events through the F3 domain ([#2244](https://github.com/F3-Nation/f3-nation/issues/2244)) ([4730cf6](https://github.com/F3-Nation/f3-nation/commit/4730cf61db871f05726121771004182e1c1cd240))
+* **region-pages,api:** show how often non-weekly workouts run ([#2360](https://github.com/F3-Nation/f3-nation/issues/2360)) ([038eb49](https://github.com/F3-Nation/f3-nation/commit/038eb492638151f732e251a586421123d3a7ee88))
+* **region-pages:** show line breaks in region descriptions ([#2364](https://github.com/F3-Nation/f3-nation/issues/2364)) ([879f759](https://github.com/F3-Nation/f3-nation/commit/879f75926c3836e262912c702d82b1c12bbb2a77))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.1
+  * devDependencies
+    * @acme/api bumped to 1.4.0
+
 ## [0.3.3](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.3.2...region-pages@0.3.3) (2026-12-23)
 
 
