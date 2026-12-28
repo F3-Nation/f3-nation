@@ -40,7 +40,7 @@ variable "services" {
 }
 
 variable "project_iam_bindings" {
-  description = "The project's whole IAM policy, role => members, Google's service agents included. The module adds no project-level grant of its own."
+  description = "The project's whole IAM policy, role => members, including the roles that Google's service agents of the enabled APIs hold. The module adds no project-level grant of its own."
   type        = map(set(string))
 }
 
