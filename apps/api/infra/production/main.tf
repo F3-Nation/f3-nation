@@ -86,12 +86,10 @@ module "app" {
     "roles/iam.securityReviewer" = [local.tofu_plan]
     # Managers run and debug the app, which takes editor, and manage its
     # secrets, whose values editor can't read.
-    "roles/editor"                         = [local.managers]
-    "roles/secretmanager.admin"            = [local.managers]
-    "roles/artifactregistry.serviceAgent"  = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
-    "roles/containerregistry.ServiceAgent" = ["serviceAccount:service-${local.project_number}@containerregistry.iam.gserviceaccount.com"]
-    "roles/pubsub.serviceAgent"            = ["serviceAccount:service-${local.project_number}@gcp-sa-pubsub.iam.gserviceaccount.com"]
-    "roles/run.serviceAgent"               = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
+    "roles/editor"                        = [local.managers]
+    "roles/secretmanager.admin"           = [local.managers]
+    "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
+    "roles/run.serviceAgent"              = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
   }
   extra_service_accounts = [local.compute_email]
 
