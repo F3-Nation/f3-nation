@@ -470,14 +470,15 @@ for RUN in 111 222; do
     && { echo "approved $RUN: true"; APPROVED="$APPROVED $RUN"; } || echo "approved $RUN: false"
 done
 for RUN in $APPROVED; do
-  STATUS=""; DEADLINE=$((SECONDS + 3600))
+  STATUS=""; DEADLINE=$((SECONDS + 3600)); STAGING_SEEN=""
   while [ "$SECONDS" -lt "$DEADLINE" ] \
     && STATUS=$(gh run view "$RUN" -R <owner>/<repo> --json status --jq .status) && [ "$STATUS" != completed ]; do
     PENDING=$(gh api repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments) \
       || { echo "approved $RUN (later job): false (read failed)"; break; }
     ENV_ID=$(printf '%s' "$PENDING" | jq -r '[.[] | select(.environment.name | test("-(staging|nonprod)$") | not)][0].environment.id // empty')
     if [ -z "$ENV_ID" ] && [ "$(printf '%s' "$PENDING" | jq length)" -gt 0 ]; then
-      echo "approved $RUN (later job): false (only its Staging deployment is waiting)"; break
+      [ -n "$STAGING_SEEN" ] || echo "approved $RUN (later job): false (only its Staging deployment is waiting)"
+      STAGING_SEEN=1
     elif [ -n "$ENV_ID" ]; then
       gh api -X POST repos/<owner>/<repo>/actions/runs/$RUN/pending_deployments \
         -F "environment_ids[]=$ENV_ID" -f state=approved -f comment="Release #<number>" --silent \
