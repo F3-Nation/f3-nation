@@ -371,7 +371,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 - [ ] **Verify Staging tests.** If this release has a Staging test plan, verify that its tests passed. If the release ships an app but the plan is missing, stop before Go. Owner: Release lead
 - [ ] **Complete rollout checks.** Wait out any observation period the rollout requires and run its required infrastructure drift checks. Decide whether extra observation or checks are warranted and complete them before Go. Owner: Release lead
-- [ ] **Review Staging errors.** Just before Go, run the [app error query](#monitoring-reference) for every app this release deployed and every running app its migrations affected, even if no app shipped. Review from the start of the deploy or the first migration affecting that app through now. If both apply, use the earlier start time. Owner: Release lead
+- [ ] **Review Staging errors.** Just before Go, run the [app error query](#monitoring-reference) for every app this release deployed to Staging and every running Staging app its migrations affected, even if no app shipped. Review from the start of the deploy or the first migration affecting that app through now. If both apply, use the earlier start time. Owner: Release lead
 - [ ] **Go/no-go for Production.** The Release lead posts the decision as a comment. **Go** means every box above is checked and no errors are unexplained. Production then gets its own release plan. Owner: Release lead
 
 <!-- OPTIONAL (follow-ups the release needs that aren't part of the deploy; one item each, with its command, check and rollback): -->
