@@ -43,8 +43,11 @@ const config: KnipConfig = {
       // deliberately — see build.mjs), so `./instrument.js` never exists as a
       // real repo file for knip's GitHub Actions plugin to resolve.
       ignoreUnresolved: ["./instrument.js"],
-      // Run by scripts/lint.sh, which knip does not parse.
+      // knip parses neither scripts/lint.sh, which runs the check-* scripts,
+      // nor .claude/settings.json, whose SessionStart hook runs
+      // sync-agent-skills.mjs.
       entry: [
+        ".claude/scripts/sync-agent-skills.mjs",
         "scripts/check-eslint-suppressions.mjs",
         "scripts/check-review-links.mjs",
         "scripts/check-skill-frontmatter.mjs",
@@ -65,9 +68,9 @@ const config: KnipConfig = {
       ignoreDependencies: tailwindLintDeps,
     },
     "apps/admin": {
-      // vi.mock("@f3nation/sso") in auth-login tests intercepts handleLoginRoute's
+      // vi.mock("@f3nation/sso-old") in auth-login tests intercepts handleLoginRoute's
       // internal call; no static import exists for knip to trace.
-      ignoreDependencies: ["@f3nation/sso", ...tailwindLintDeps],
+      ignoreDependencies: ["@f3nation/sso-old", ...tailwindLintDeps],
       // Nothing imports typed-routes.ts; tsc loads it through the tsconfig
       // `include` to pull in the generated typedRoutes declarations.
       entry: ["typed-routes.ts"],
@@ -75,9 +78,9 @@ const config: KnipConfig = {
     "apps/homepage": { ignoreDependencies: tailwindLintDeps },
     "apps/map": { ignoreDependencies: tailwindLintDeps },
     "apps/me": {
-      // vi.mock("@f3nation/sso") in auth-login tests intercepts handleLoginRoute's
+      // vi.mock("@f3nation/sso-old") in auth-login tests intercepts handleLoginRoute's
       // internal call; no static import exists for knip to trace.
-      ignoreDependencies: ["@f3nation/sso", ...tailwindLintDeps],
+      ignoreDependencies: ["@f3nation/sso-old", ...tailwindLintDeps],
     },
     "packages/ui": {
       // Its Tailwind lint entry point is @acme/tailwind-config/web.css.

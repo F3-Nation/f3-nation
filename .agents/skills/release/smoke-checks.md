@@ -41,4 +41,5 @@ Homepage has no Staging, so the Staging test plan leaves it out. The
 Production release plan's test step runs these checks once its deploy is
 approved.
 
+- [ ] https://apps.f3nation.com/ loads, and the version shown at the bottom of the page matches the release.
 - [ ] https://apps.f3nation.com/org loads and the org chart expands.

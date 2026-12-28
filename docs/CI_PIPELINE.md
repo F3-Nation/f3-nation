@@ -43,9 +43,6 @@ merge to main (ruleset "main": PR required, merge queue required, the nine
   └─ posthog-alerts.yml ·· apply alert-config changes; daily drift check files an issue
   │
 release-please.yml ····· accumulates merges into per-app release PRs
-  │  └─ release-plan.yml ·· when a release PR merges, files the Staging
-  │                         release plan, and test plan when an app ships
-  │                         (Claude Code)
   │
 tag push (e.g. map@1.2.3) → deploy-<app>.yml → _deploy-cloudrun.yml
        ├─ ci-gate ······· tag must be on main, then waits for the required
@@ -189,10 +186,10 @@ as the slowest one:
 
 - `test-suites` runs `pnpm test` and then both API characterization legs
   against its `postgres:18` service.
-- `test-slackbot-postgres` always runs the Slackbot PostgreSQL suites, the
-  test files its pytest step names in `.github/workflows/ci.yml`, with
-  `SLACKBOT_POSTGRES_TESTS=1`, independently of affected-workspace selection.
-  A new PostgreSQL-backed test file runs in CI only once it is added there.
+- `test-slackbot-postgres` always runs every Slackbot test marked `postgres`,
+  with `SLACKBOT_POSTGRES_TESTS=1`, independently of affected-workspace
+  selection. A test that uses the shared database fixture without the marker
+  fails collection, so it can't be left out unnoticed.
   Its `SLACKBOT_POSTGRES_IMAGE` override selects the same pinned GHCR mirror as
   the `test-suites` service. The fixture starts one container per pytest
   session and gives each test its own database, created before the test and

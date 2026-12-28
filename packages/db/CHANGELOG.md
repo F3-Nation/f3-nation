@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.16.0...pkg-db@0.16.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+
 ## [0.16.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.15.0...pkg-db@0.16.0) (2026-12-21)
 
 

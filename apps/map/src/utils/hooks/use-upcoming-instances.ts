@@ -7,8 +7,8 @@ import { reportQueryError } from "~/utils/report-query-error";
 const STALE_LIST_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The next 30 days of schedule exceptions — closures, time changes, one-off
- * relocations — shared by every surface that flags them.
+ * The next date of each non-weekly series, plus the next 30 days of
+ * one-offs and weekly schedule changes.
  *
  * Opts out of the app-wide `throwOnError` (see `~/orpc/query-client`) so a
  * failure decorating the map can't replace it with the global error page. Two

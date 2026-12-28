@@ -2,6 +2,7 @@
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = ["--strict-config", "--strict-markers"]
+markers = ["postgres: needs the disposable Postgres container (SLACKBOT_POSTGRES_TESTS=1)"]
 
 [tool.coverage.run]
 source = ["application", "infrastructure", "utilities", "features"]
@@ -31,7 +32,7 @@ follow_imports = "silent"
 
 [project]
 name = "f3-nation-slack-bot"
-version = "2.17.1"
+version = "2.17.2"
 description = ""
 authors = [{ name = "Evan Petzoldt", email = "evan.petzoldt@protonmail.com" }]
 readme = "README.md"

@@ -7,7 +7,7 @@ import { logError } from "~/lib/logging";
 import { env } from "~/env";
 
 /**
- * Relying parties fetch keys from the origin root (packages/sso resolves
+ * Relying parties fetch keys from the origin root (packages/sso-old resolves
  * "/.well-known/jwks.json" against the auth URL; packages/api appends it),
  * never from Better Auth's own /api/auth2/jwks. So with the flag on, this
  * also serves Better Auth's keys, next to the hand-rolled f3-auth-1 key that
@@ -15,7 +15,7 @@ import { env } from "~/env";
  * generated ids.
  *
  * auth3 and auth2 share the f3-auth-1 key (same secret), so this document is
- * only safe because every verifier pins `iss` exactly (packages/sso and
+ * only safe because every verifier pins `iss` exactly (packages/sso-old and
  * packages/api). Don't loosen those issuer checks.
  */
 export async function GET() {

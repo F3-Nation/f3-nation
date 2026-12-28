@@ -6,15 +6,7 @@ import { cn } from "@acme/ui";
 
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
 
-/**
- * Shown when the schedule-exception fetch failed, on the surfaces whose only
- * other signal is an absence: an unflagged pin and an empty "upcoming changes"
- * list both read as "running as scheduled". Someone acting on that could show
- * up to a cancelled workout, so the failure has to say so out loud.
- *
- * Deliberately non-blocking — everything else on the map is still accurate, and
- * the query it reports on is shared, so this adds no fetch of its own.
- */
+// A failed feed can hide entire dated workouts as well as changes to weekly ones.
 export const ScheduleChangesNotice = ({
   className,
 }: {
@@ -33,7 +25,7 @@ export const ScheduleChangesNotice = ({
       )}
     >
       <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
-      <span>Some schedule changes may not be showing</span>
+      <span>Some workouts and schedule changes may be missing</span>
     </div>
   );
 };

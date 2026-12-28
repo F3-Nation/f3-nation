@@ -11,7 +11,7 @@ from utilities.slack import orm
 EMULATOR = "http://localhost:9023"
 
 
-def _posted_blocks(monkeypatch, avatar_url):
+def _posted_blocks(monkeypatch, avatar_url, home_region=None):
     monkeypatch.setenv("GCS_EMULATOR_HOST", "localhost:9023")
     monkeypatch.setattr(user, "get_user", lambda *args: SimpleNamespace(user_id=42))
     profile = SimpleNamespace(
@@ -22,7 +22,8 @@ def _posted_blocks(monkeypatch, avatar_url):
         emergency_phone=None,
         emergency_notes=None,
         meta=None,
-        home_region_id=None,
+        home_region_id=home_region.id if home_region else None,
+        home_region_org=home_region,
     )
     monkeypatch.setattr(user.DbManager, "get", lambda *args, **kwargs: profile)
     posted = []
@@ -50,3 +51,18 @@ def test_user_form_links_avatar_slack_cannot_download(monkeypatch):
     assert not any(isinstance(b, orm.ImageBlock) for b in blocks)
     link = next(b for b in blocks if isinstance(b, orm.SectionBlock) and avatar_url in (b.label or ""))
     assert link.as_form_field()["text"]["text"] == f"<{avatar_url}|User Image>"
+
+
+def test_user_form_keeps_the_saved_inactive_region(monkeypatch):
+    blocks = _posted_blocks(monkeypatch, None, SimpleNamespace(id=7, name="Retired", is_active=False))
+    picker = next(block for block in blocks if block.action == user.USER_FORM_HOME_REGION)
+    initial = picker.element.as_form_field()["initial_option"]
+    assert initial["value"] == "7"
+    assert initial["text"]["text"] == "Retired"
+
+
+def test_home_region_is_optional_only_without_a_saved_region(monkeypatch):
+    for region, optional in [(None, True), (SimpleNamespace(id=7, name="North"), False)]:
+        blocks = _posted_blocks(monkeypatch, None, region)
+        picker = next(block for block in blocks if block.action == user.USER_FORM_HOME_REGION)
+        assert picker.as_form_field()["optional"] is optional

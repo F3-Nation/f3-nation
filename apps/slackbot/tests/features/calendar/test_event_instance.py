@@ -7,8 +7,6 @@ from unittest.mock import ANY, MagicMock, patch
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
-from f3_data_models.models import Attendance_Type
-
 from application.event_instance import EventInstanceData
 from application.event_instance.service import EventInstanceService
 from application.preblast.service import PreblastService
@@ -25,6 +23,7 @@ from features.calendar.event_instance import (
     CALENDAR_ADD_EVENT_INSTANCE_TYPE,
     CLEAR_LOCATION_OPTION_VALUE,
     META_PREBLAST_CHANNEL_ID,
+    EventCreatorNotQError,
     _build_event_instance_service,
     build_event_instance_add_form,
     build_event_instance_list_form,
@@ -37,7 +36,7 @@ from infrastructure.api_client.event_instance_repository import (
     ApiEventInstanceRepository,
     get_api_event_instance_repository,
 )
-from infrastructure.api_client.exceptions import F3ApiNotFoundError
+from infrastructure.api_client.exceptions import F3ApiError, F3ApiNotFoundError
 from utilities.slack import actions
 
 
@@ -1057,12 +1056,12 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
 
     @patch("features.calendar.event_instance.event_preblast.send_preblast")
     @patch("features.calendar.event_instance.get_user")
-    @patch("features.calendar.event_instance.DbManager.create_record")
+    @patch("features.calendar.event_instance.event_preblast._build_attendance_service")
     @patch("features.calendar.event_instance._build_event_instance_service")
     def test_unscheduled_preblast_channel_saved_and_location_can_be_cleared(
         self,
         mock_build_service,
-        mock_create_record,
+        mock_attendance_service,
         mock_get_user,
         mock_send_preblast,
     ):
@@ -1070,6 +1069,7 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         service.create_instance.return_value = _make_instance(id=42)
         mock_build_service.return_value = service
         mock_get_user.return_value = SimpleNamespace(user_id=99)
+        take_q = mock_attendance_service.return_value.take_q
 
         body = {
             "user": {"id": "U123"},
@@ -1138,14 +1138,11 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
             {META_PREBLAST_CHANNEL_ID: "CSELECTED"},
         )
         self.assertEqual(service.create_instance.call_args.kwargs["location_id"], 20)
-        mock_create_record.assert_called_once()
-        attendance = mock_create_record.call_args.args[0]
-        self.assertEqual(attendance.user_id, 99)
-        self.assertEqual(attendance.attendance_type, Attendance_Type.q)
+        take_q.assert_called_once_with(42, 99)
         mock_send_preblast.assert_called_once()
 
         service.reset_mock()
-        mock_create_record.reset_mock()
+        take_q.reset_mock()
         mock_send_preblast.reset_mock()
         body["view"]["blocks"][0]["element"]["initial_option"] = {"value": "20"}
         body["view"]["state"]["values"][CALENDAR_ADD_EVENT_INSTANCE_LOCATION][CALENDAR_ADD_EVENT_INSTANCE_LOCATION][
@@ -1155,14 +1152,22 @@ class EventInstancePreblastChannelTest(unittest.TestCase):
         self.assertIsNone(service.create_instance.call_args.kwargs["location_id"])
 
         service.reset_mock()
-        mock_create_record.reset_mock()
+        take_q.reset_mock()
         mock_send_preblast.reset_mock()
         with patch("features.calendar.event_instance.get_user", side_effect=ValueError("unlinked identity")):
             with self.assertRaisesRegex(ValueError, "unlinked identity"):
                 handle_event_instance_add(body, MagicMock(), MagicMock(), {}, self._region_record())
         service.create_instance.assert_not_called()
         service.update_instance.assert_not_called()
-        mock_create_record.assert_not_called()
+        take_q.assert_not_called()
+        mock_send_preblast.assert_not_called()
+
+        failure = F3ApiError(500, "down")
+        take_q.side_effect = failure
+        with self.assertRaises(EventCreatorNotQError) as raised:
+            handle_event_instance_add(body, MagicMock(), MagicMock(), {}, self._region_record())
+        self.assertIs(raised.exception.failure, failure)
+        service.create_instance.assert_called_once()
         mock_send_preblast.assert_not_called()
 
 
