@@ -497,11 +497,18 @@ out="$(run --bogus)"
 code=$?
 assert_eq "unknown argument is a usage error" "2" "$code"
 
-# 9. PROD_ENVIRONMENTS and the deploy workflows' prod_environment inputs match.
+# 9. PROD_ENVIRONMENTS matches the production environments the deploy
+# workflows use: the reusable workflows' prod_environment inputs, plus the
+# environment of Homepage's deploy job, which doesn't use the reusable workflows.
 listed="$(environments | LC_ALL=C sort -u)"
-used="$(grep -hE '^[[:space:]]+prod_environment:' "$repo_root"/.github/workflows/*.yml | awk '{print $2}' | LC_ALL=C sort -u)"
+homepage_env="$(sed -n '/^  deploy:$/,/^  [^ ]/s/^      name: //p' "$repo_root/.github/workflows/deploy-homepage.yml")"
+assert_eq "Homepage's deploy job names one environment" "1" "$(grep -c . <<<"$homepage_env")"
+used="$( {
+  grep -hE '^[[:space:]]+prod_environment:' "$repo_root"/.github/workflows/*.yml | awk '{print $2}'
+  echo "$homepage_env"
+} | LC_ALL=C sort -u)"
 missing="$(LC_ALL=C comm -13 <(echo "$listed") <(echo "$used"))"
-assert_eq "every workflow prod_environment is listed in PROD_ENVIRONMENTS" "" "$missing"
+assert_eq "every production environment a deploy workflow uses is listed in PROD_ENVIRONMENTS" "" "$missing"
 extra="$(LC_ALL=C comm -23 <(echo "$listed") <(echo "$used"))"
 assert_eq "every PROD_ENVIRONMENTS entry is used by a deploy workflow" "" "$extra"
 
