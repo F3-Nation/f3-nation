@@ -10,15 +10,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 interface QueryResult {
   data?: unknown;
+  isSuccess?: boolean;
   error?: Error | null;
 }
 
 const { captureException, queryCalls, queryResult } = vi.hoisted(() => {
   const queryCalls: Record<string, unknown>[] = [];
   const queryResult: { current: QueryResult } = {
-    current: { data: undefined, error: null },
+    current: { data: undefined, isSuccess: false, error: null },
   };
-  return { captureException: vi.fn(), queryCalls, queryResult };
+  return {
+    captureException: vi.fn(() => ({ uuid: "captured-event" })),
+    queryCalls,
+    queryResult,
+  };
 });
 
 vi.mock("posthog-js", () => ({ default: { captureException } }));
@@ -44,6 +49,7 @@ vi.mock("~/orpc/react", () => ({
 }));
 
 import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
+import { clearQueryErrorReport } from "~/utils/report-query-error";
 
 const EVENT = { event: "map.location_workout.fetch_failed" };
 
@@ -51,7 +57,10 @@ describe("useLocationWorkout", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     queryCalls.length = 0;
-    queryResult.current = { data: undefined, error: null };
+    queryResult.current = { data: undefined, isSuccess: false, error: null };
+    for (const id of [7, 8]) {
+      clearQueryErrorReport(`map.location_workout.fetch_failed:${id}`);
+    }
   });
 
   it("opts out of the app-wide throwOnError", () => {
@@ -103,5 +112,45 @@ describe("useLocationWorkout", () => {
     renderHook(() => useLocationWorkout({ locationId: 7, enabled: true }));
 
     expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed lookup once across retries and again after a success", () => {
+    queryResult.current = { data: undefined, error: new Error("first") };
+    const view = renderHook(() =>
+      useLocationWorkout({ locationId: 7, enabled: true }),
+    );
+
+    queryResult.current = { data: undefined, error: new Error("retry") };
+    view.rerender();
+    expect(captureException).toHaveBeenCalledTimes(1);
+
+    queryResult.current = {
+      data: { location: { id: 7 } },
+      isSuccess: true,
+      error: null,
+    };
+    view.rerender();
+
+    const later = new Error("later");
+    queryResult.current = { data: undefined, isSuccess: false, error: later };
+    view.rerender();
+
+    expect(captureException).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenNthCalledWith(2, later, EVENT);
+  });
+
+  it("reports failed lookups separately per location id", () => {
+    const first = new Error("first location");
+    const second = new Error("second location");
+
+    queryResult.current = { data: undefined, error: first };
+    renderHook(() => useLocationWorkout({ locationId: 7, enabled: true }));
+
+    queryResult.current = { data: undefined, error: second };
+    renderHook(() => useLocationWorkout({ locationId: 8, enabled: true }));
+
+    expect(captureException).toHaveBeenCalledTimes(2);
+    expect(captureException).toHaveBeenNthCalledWith(1, first, EVENT);
+    expect(captureException).toHaveBeenNthCalledWith(2, second, EVENT);
   });
 });
