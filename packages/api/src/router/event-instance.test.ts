@@ -2050,12 +2050,22 @@ describe("Event Instance Router", () => {
         expect(await readSaved()).toEqual(before);
       });
 
-      it("should still save a retired event tag", async () => {
+      it.each([
+        ["a retired event tag", () => ({ isActive: false })],
+        [
+          "another org's event tag",
+          async () => {
+            const other = await createTestRegion();
+            if (!other) throw new Error("Failed to create region");
+            return { specificOrgId: other.id };
+          },
+        ],
+      ])("should still save %s", async (_label, change) => {
         const { eventTag, instance, input, readSaved } = await setup();
         const before = await readSaved();
         await db
           .update(schema.eventTags)
-          .set({ isActive: false })
+          .set(await change())
           .where(eq(schema.eventTags.id, eventTag.id));
 
         await createTestClient().eventInstance.crupdate({
@@ -2940,10 +2950,10 @@ describe("Event Instance Router", () => {
         eventTypeIds: [eventType.id],
       });
 
-      await db.execute(sql`
-        CREATE FUNCTION event_instance_test_fail_tag() RETURNS trigger LANGUAGE plpgsql AS
-        $$ BEGIN RAISE EXCEPTION 'event tag insert failed'; END $$`);
       try {
+        await db.execute(sql`
+          CREATE OR REPLACE FUNCTION event_instance_test_fail_tag() RETURNS trigger LANGUAGE plpgsql AS
+          $$ BEGIN RAISE EXCEPTION 'event tag insert failed'; END $$`);
         await db.execute(sql`
           CREATE TRIGGER fail_tag BEFORE INSERT ON event_tags_x_event_instances
           FOR EACH ROW EXECUTE FUNCTION event_instance_test_fail_tag()`);
@@ -2960,7 +2970,7 @@ describe("Event Instance Router", () => {
         });
       } finally {
         await db.execute(
-          sql`DROP FUNCTION event_instance_test_fail_tag() CASCADE`,
+          sql`DROP FUNCTION IF EXISTS event_instance_test_fail_tag() CASCADE`,
         );
       }
 

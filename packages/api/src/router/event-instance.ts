@@ -206,8 +206,10 @@ async function assertEventTypesExist(
 }
 
 /**
- * `assertEventTypesExist` for the event tag. A retired tag passes here too: the
- * Slackbot sends an instance's stored tag back when it saves other changes.
+ * Without this, an unknown id violates the link table's foreign key and the
+ * caller gets a 500. Checks existence only, so a retired tag or another org's
+ * passes: the Slackbot sends an instance's stored tag back when it saves other
+ * changes, and refusing it would block them.
  */
 async function assertEventTagExists(
   db: Context["db"],
