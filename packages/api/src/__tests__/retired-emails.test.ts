@@ -1,6 +1,7 @@
-import { eq, RETIRED_EMAIL_SQLSTATE, schema, sql } from "@acme/db";
+import { eq, like, RETIRED_EMAIL_SQLSTATE, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
-import { describe, expect, it } from "vitest";
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 
 import { getPgError } from "../lib/user";
 import { db } from "./test-utils";
@@ -147,6 +148,63 @@ describe("retired emails", () => {
     });
   });
 
+  // Commits its rows, because the second connection has to see them.
+  it.each(["insert", "email change"])(
+    "refuses an %s that waited for the merge to commit",
+    async (write) => {
+      const suffix = randomUUID();
+      const old = `old-race-${suffix}@example.test`;
+      const [kept, other] = await db
+        .insert(schema.users)
+        .values([
+          { email: `kept-race-${suffix}@example.test` },
+          { email: `other-race-${suffix}@example.test` },
+        ])
+        .returning({ id: schema.users.id });
+      if (!kept || !other) throw new Error("insert returned no rows");
+      await db.insert(schema.users).values({ email: old });
+
+      try {
+        let waiting: Promise<unknown> | undefined;
+        await db.transaction(async (tx) => {
+          await retire(tx, old, kept.id);
+          await tx.delete(schema.users).where(eq(schema.users.email, old));
+          const attempt =
+            write === "insert"
+              ? db.insert(schema.users).values({ email: old })
+              : db
+                  .update(schema.users)
+                  .set({ email: old })
+                  .where(eq(schema.users.id, other.id));
+          waiting = attempt.then(
+            () => undefined,
+            (error: unknown) => getPgError(error),
+          );
+          // Commit only once the other connection is blocked by this one.
+          await vi.waitFor(async () => {
+            const [row] = await tx.execute<{ blocked: number }>(sql`
+              SELECT count(*)::int AS blocked FROM pg_locks
+              WHERE NOT granted
+                AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`);
+            expect(row?.blocked).toBeGreaterThan(0);
+          }, 4000);
+        });
+
+        expect(await waiting).toMatchObject({ code: RETIRED_EMAIL_SQLSTATE });
+        const rows = await db
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(eq(schema.users.email, old));
+        expect(rows).toEqual([]);
+      } finally {
+        await db.execute(sql`DELETE FROM retired_emails WHERE email = ${old}`);
+        await db
+          .delete(schema.users)
+          .where(like(schema.users.email, `%${suffix}@example.test`));
+      }
+    },
+  );
+
   it("applies to a role that cannot read retired_emails", async () => {
     await fixture(async (tx) => {
       const kept = await insertUser(tx, "kept-role@example.test");
@@ -179,7 +237,7 @@ describe("retired emails", () => {
 
   it.each([
     ["no reason", sql`NULL`],
-    ["a blank reason", sql`'  '`],
+    ["a reason of only whitespace", sql`E' \\n\\t'`],
   ])("refuses a lift with %s", async (_name, reason) => {
     await fixture(async (tx) => {
       const kept = await insertUser(tx, "kept-reason@example.test");
@@ -228,19 +286,42 @@ describe("account merge requests", () => {
     });
   });
 
+  it("moves updated when a request or one of its emails changes", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-updated@example.test");
+      const request = await openRequest(tx, kept);
+      await tx.execute(sql`
+        INSERT INTO account_merge_request_emails (request_id, old_email, updated)
+        VALUES (${request}, 'old-updated@example.test', '2020-01-01')`);
+      await tx.execute(sql`
+        UPDATE account_merge_requests SET status = 'cancelled', updated = '2020-01-01'
+        WHERE id = ${request}`);
+      await tx.execute(sql`
+        UPDATE account_merge_request_emails SET status = 'verified'
+        WHERE request_id = ${request}`);
+
+      const [row] = await tx.execute<{ request: boolean; email: boolean }>(sql`
+        SELECT r.updated > '2020-01-01' AS request, e.updated > '2020-01-01' AS email
+        FROM account_merge_requests r
+        JOIN account_merge_request_emails e ON e.request_id = r.id
+        WHERE r.id = ${request}`);
+      expect(row).toEqual({ request: true, email: true });
+    });
+  });
+
   it.each([
     ["wrong_code_count", sql`wrong_code_count = -1`],
     ["code_complete", sql`code_hash = 'hash'`],
     ["override_complete", sql`override_at = now()`],
     [
       "override_complete",
-      sql`override_at = now(), override_hold_until = now(), override_reason = ' '`,
+      sql`override_at = now(), override_hold_until = now(), override_reason = E' \\n'`,
     ],
     ["override_hold", sql`status = 'override_hold'`],
     ["decline_cleared_complete", sql`decline_cleared_at = now()`],
     [
       "decline_cleared_complete",
-      sql`decline_cleared_at = now(), decline_cleared_reason = ' '`,
+      sql`decline_cleared_at = now(), decline_cleared_reason = E' \\n'`,
     ],
   ])("refuses an old email that breaks %s", async (constraint, change) => {
     await fixture(async (tx) => {

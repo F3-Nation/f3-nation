@@ -1,5 +1,5 @@
 {
-  "id": "230efd5d-b331-415f-a460-373fabfded65",
+  "id": "2b93935e-0862-4b0a-b2d2-7d374fac163f",
   "prevId": "e2f96efd-98b4-49aa-a11f-3a8a29612737",
   "version": "7",
   "dialect": "postgresql",
@@ -263,7 +263,7 @@
         },
         "account_merge_request_emails_override_complete": {
           "name": "account_merge_request_emails_override_complete",
-          "value": "(\"account_merge_request_emails\".\"override_at\" IS NULL) = (\"account_merge_request_emails\".\"override_reason\" IS NULL) AND (\"account_merge_request_emails\".\"override_at\" IS NULL) = (\"account_merge_request_emails\".\"override_hold_until\" IS NULL) AND (\"account_merge_request_emails\".\"override_reason\" IS NULL OR length(btrim(\"account_merge_request_emails\".\"override_reason\")) > 0)"
+          "value": "(\"account_merge_request_emails\".\"override_at\" IS NULL) = (\"account_merge_request_emails\".\"override_reason\" IS NULL) AND (\"account_merge_request_emails\".\"override_at\" IS NULL) = (\"account_merge_request_emails\".\"override_hold_until\" IS NULL) AND (\"account_merge_request_emails\".\"override_reason\" IS NULL OR \"account_merge_request_emails\".\"override_reason\" ~ '[^[:space:]]')"
         },
         "account_merge_request_emails_override_hold": {
           "name": "account_merge_request_emails_override_hold",
@@ -271,7 +271,7 @@
         },
         "account_merge_request_emails_decline_cleared_complete": {
           "name": "account_merge_request_emails_decline_cleared_complete",
-          "value": "(\"account_merge_request_emails\".\"decline_cleared_at\" IS NULL) = (\"account_merge_request_emails\".\"decline_cleared_reason\" IS NULL) AND (\"account_merge_request_emails\".\"decline_cleared_reason\" IS NULL OR length(btrim(\"account_merge_request_emails\".\"decline_cleared_reason\")) > 0)"
+          "value": "(\"account_merge_request_emails\".\"decline_cleared_at\" IS NULL) = (\"account_merge_request_emails\".\"decline_cleared_reason\" IS NULL) AND (\"account_merge_request_emails\".\"decline_cleared_reason\" IS NULL OR \"account_merge_request_emails\".\"decline_cleared_reason\" ~ '[^[:space:]]')"
         }
       },
       "isRLSEnabled": false
@@ -5461,7 +5461,7 @@
       "checkConstraints": {
         "retired_emails_lift_complete": {
           "name": "retired_emails_lift_complete",
-          "value": "(\"retired_emails\".\"lifted_at\" IS NULL) = (\"retired_emails\".\"lift_reason\" IS NULL) AND (\"retired_emails\".\"lift_reason\" IS NULL OR length(btrim(\"retired_emails\".\"lift_reason\")) > 0)"
+          "value": "(\"retired_emails\".\"lifted_at\" IS NULL) = (\"retired_emails\".\"lift_reason\" IS NULL) AND (\"retired_emails\".\"lift_reason\" IS NULL OR \"retired_emails\".\"lift_reason\" ~ '[^[:space:]]')"
         }
       },
       "isRLSEnabled": false

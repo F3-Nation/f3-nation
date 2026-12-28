@@ -61,7 +61,8 @@ nothing can create a new account with it.
 
 - **AC-21** — GIVEN a retired email WHEN anything inserts a user with it or
   changes a user's email to it, in any letter case THEN the database refuses
-  the write with SQLSTATE `F3R01`, and the error names no email.
+  the write with SQLSTATE `F3R01`, and the error names no email. This includes a
+  write that was waiting for the merge to commit.
 - **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be
   created with it again.
 

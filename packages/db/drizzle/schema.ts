@@ -657,7 +657,7 @@ export const accountMergeRequestEmails = pgTable(
     ),
     check(
       "account_merge_request_emails_override_complete",
-      sql`(${table.overrideAt} IS NULL) = (${table.overrideReason} IS NULL) AND (${table.overrideAt} IS NULL) = (${table.overrideHoldUntil} IS NULL) AND (${table.overrideReason} IS NULL OR length(btrim(${table.overrideReason})) > 0)`,
+      sql`(${table.overrideAt} IS NULL) = (${table.overrideReason} IS NULL) AND (${table.overrideAt} IS NULL) = (${table.overrideHoldUntil} IS NULL) AND (${table.overrideReason} IS NULL OR ${table.overrideReason} ~ '[^[:space:]]')`,
     ),
     check(
       "account_merge_request_emails_override_hold",
@@ -665,7 +665,7 @@ export const accountMergeRequestEmails = pgTable(
     ),
     check(
       "account_merge_request_emails_decline_cleared_complete",
-      sql`(${table.declineClearedAt} IS NULL) = (${table.declineClearedReason} IS NULL) AND (${table.declineClearedReason} IS NULL OR length(btrim(${table.declineClearedReason})) > 0)`,
+      sql`(${table.declineClearedAt} IS NULL) = (${table.declineClearedReason} IS NULL) AND (${table.declineClearedReason} IS NULL OR ${table.declineClearedReason} ~ '[^[:space:]]')`,
     ),
   ],
 );
@@ -698,7 +698,7 @@ export const retiredEmails = pgTable(
   (table) => [
     check(
       "retired_emails_lift_complete",
-      sql`(${table.liftedAt} IS NULL) = (${table.liftReason} IS NULL) AND (${table.liftReason} IS NULL OR length(btrim(${table.liftReason})) > 0)`,
+      sql`(${table.liftedAt} IS NULL) = (${table.liftReason} IS NULL) AND (${table.liftReason} IS NULL OR ${table.liftReason} ~ '[^[:space:]]')`,
     ),
   ],
 );

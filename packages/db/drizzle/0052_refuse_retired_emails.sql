@@ -7,11 +7,15 @@ SET LOCAL lock_timeout = '3s';
 -- email. citext's case-insensitive = lives in public, the schema migration
 -- 0000 installed the extension into; the pinned search_path would otherwise
 -- resolve a case-sensitive text comparison.
+--
+-- The trigger is AFTER, not BEFORE: a write to an email whose old account a
+-- merge is deleting waits on the unique key until that merge commits. A lookup
+-- made before the wait would miss the retirement the merge commits.
 CREATE FUNCTION public.refuse_retired_email() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
   IF TG_OP = 'UPDATE' AND NEW.email OPERATOR(public.=) OLD.email THEN
-    RETURN NEW;
+    RETURN NULL;
   END IF;
   IF EXISTS (
     SELECT FROM public.retired_emails r
@@ -20,12 +24,12 @@ BEGIN
     RAISE EXCEPTION 'users: this email was merged into another account'
       USING ERRCODE = 'F3R01', TABLE = 'users', COLUMN = 'email';
   END IF;
-  RETURN NEW;
+  RETURN NULL;
 END
 $$;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION public.refuse_retired_email() FROM PUBLIC;
 --> statement-breakpoint
 CREATE TRIGGER users_refuse_retired_email
-BEFORE INSERT OR UPDATE OF email ON public.users
+AFTER INSERT OR UPDATE OF email ON public.users
 FOR EACH ROW EXECUTE FUNCTION public.refuse_retired_email();
