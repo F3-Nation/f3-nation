@@ -475,6 +475,27 @@ describe("preferences", () => {
     expect(await set(true)).toEqual({ preferences: on });
   });
 
+  it("records when a choice was last changed", async () => {
+    const member = await createUser();
+    await db.insert(userPreferences).values({
+      userId: member,
+      key: "home_region_nudge",
+      value: true,
+      updated: "2020-01-01 00:00:00",
+    });
+    await signInAs(member);
+    await set(false);
+    const [saved] = await db
+      .select({
+        value: userPreferences.value,
+        updated: userPreferences.updated,
+      })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, member));
+    expect(saved!.value).toBe(false);
+    expect(saved!.updated).not.toMatch(/^2020-01-01/);
+  });
+
   it("ignores a saved value that doesn't fit, and a key it doesn't know", async () => {
     const member = await createUser();
     await db.insert(userPreferences).values([
@@ -521,7 +542,7 @@ describe("preferences", () => {
 });
 
 describe("who may call the reminder endpoints", () => {
-  /** Each call would change something for a permitted key. */
+  /** For a permitted key, `claim` and `release` change the deliveries about the person. `preferences` only reads. */
   const calls = {
     preferences: (userId: number) =>
       createTestClient().reminder.preferences({ userId }),
@@ -711,22 +732,56 @@ describe("when the save fails", () => {
     }
   });
 
-  it("still returns the claim when deleting old rows fails", async () => {
+  it("claims and releases on one connection, even when the permission check needs a query", async () => {
     const fng = await createFng(3, { battle_buddy: buddy });
-    // Everything else in a claim runs on its transaction, which this doesn't touch.
+    // A grant on an org above the region, so the check has to look up the org tree.
+    await mockAuthWithSession(keySession(F3_NATION_ORG_ID));
+    const transaction = spyOnDb("transaction");
+    // Queries on a transaction don't go through this.
     const execute = spyOnDb("execute").mockRejectedValue(
-      new Error("private detail"),
+      new Error("used a second connection"),
     );
     try {
-      expect(await claimedBy(fng)).toEqual([buddy]);
-      expect(execute).toHaveBeenCalledTimes(1);
-      expect(logError).toHaveBeenCalledWith(
-        "api.reminder.cleanup_failed",
-        { reminder: "fng_followup" },
-        expect.any(Error),
-      );
+      const { reminder } = await claim(fng);
+      const ids = reminder!.claims.map(({ id }) => id);
+      expect(ids).toHaveLength(1);
+      expect(await release(fng, ids)).toEqual({ releasedClaimIds: ids });
+      expect(execute).not.toHaveBeenCalled();
+      // One for the claim and one for the release.
+      expect(transaction).toHaveBeenCalledTimes(2);
     } finally {
+      transaction.mockRestore();
       execute.mockRestore();
     }
+  });
+
+  it("still saves and returns the claim when deleting old rows takes too long", async () => {
+    const fng = await createFng(3, { battle_buddy: buddy });
+    const old = await deliver(await createUser(), buddy, 1, {
+      claimedAt: "2020-01-01 00:00:00",
+    });
+    await db.execute(sql`
+      CREATE FUNCTION reminder_test_slow_delete() RETURNS trigger LANGUAGE plpgsql AS
+      $$ BEGIN PERFORM pg_sleep(3); RETURN OLD; END $$`);
+    try {
+      await db.execute(sql`
+        CREATE TRIGGER slow_delete BEFORE DELETE ON reminder_deliveries
+        FOR EACH ROW EXECUTE FUNCTION reminder_test_slow_delete()`);
+      expect(await claimedBy(fng)).toEqual([buddy]);
+    } finally {
+      await db.execute(sql`DROP FUNCTION reminder_test_slow_delete() CASCADE`);
+    }
+    expect(await deliveriesAbout(fng)).toEqual([[buddy, 1]]);
+    expect(logError).toHaveBeenCalledWith(
+      "api.reminder.cleanup_failed",
+      { reminder: "fng_followup" },
+      expect.any(Error),
+    );
+    expect(
+      await db
+        .delete(reminderDeliveries)
+        .where(eq(reminderDeliveries.id, old))
+        .returning({ id: reminderDeliveries.id }),
+    ).toEqual([{ id: old }]);
   });
 });

@@ -13,6 +13,8 @@ const MAX_USER_ID = 2_147_483_647;
 export const MAX_INTERVAL_DAYS = 30;
 /** How long a claim or release waits for a lock on the subject's user row, held by another one or by any write to it. */
 const LOCK_TIMEOUT = "5s";
+/** How long deleting old rows may delay a claim. With the lock wait, it stays under the 8 seconds the Slack bot waits. */
+const CLEANUP_TIMEOUT = "1s";
 const DB_NOW = sql`timezone('utc'::text, now())`;
 
 /** `meta` is free-form JSON that members can edit, so a contact counts only when it is a usable user id. */
@@ -137,21 +139,27 @@ const lockSubject = async (
 
 /**
  * Deletes rows of this reminder too old to affect a claim: a subject added at least that long ago has none left to
- * send, whatever the interval. This also clears rows whose subject was deleted. A failure is only logged, because the
- * claim is already saved and the caller must learn what to send.
+ * send, whatever the interval. This also clears rows whose subject was deleted. Runs in the claim's transaction, so it
+ * never waits for a second connection. The savepoint keeps a failed or slow delete, which is only logged, from undoing
+ * the claim.
  */
-const deleteExpiredDeliveries = async (db: AppDb, reminder: ReminderKey) => {
+const deleteExpiredDeliveries = async (tx: AppDb, reminder: ReminderKey) => {
   const { maxSteps, catchUpDays } = REMINDERS[reminder];
   // One more day, because a claim's age counts hours and the window counts calendar days.
   const keepDays = MAX_INTERVAL_DAYS * maxSteps + catchUpDays + 1;
   try {
-    await db.execute(sql`
-      DELETE FROM ${reminderDeliveries} WHERE id IN (
-        SELECT id FROM ${reminderDeliveries}
-        WHERE reminder_key = ${reminder}
-          AND claimed_at < ${DB_NOW} - make_interval(days => ${keepDays})
-        LIMIT 1000
-        FOR UPDATE SKIP LOCKED)`);
+    await tx.transaction(async (savepoint) => {
+      await savepoint.execute(
+        sql`SELECT set_config('statement_timeout', ${CLEANUP_TIMEOUT}, true)`,
+      );
+      await savepoint.execute(sql`
+        DELETE FROM ${reminderDeliveries} WHERE id IN (
+          SELECT id FROM ${reminderDeliveries}
+          WHERE reminder_key = ${reminder}
+            AND claimed_at < ${DB_NOW} - make_interval(days => ${keepDays})
+          LIMIT 1000
+          FOR UPDATE SKIP LOCKED)`);
+    });
   } catch (error) {
     logError("api.reminder.cleanup_failed", { reminder }, error);
   }
@@ -168,9 +176,8 @@ export const claimReminder = async (
   assertCanManage: AssertCanManage,
 ): Promise<ClaimedReminder | null> => {
   const definition = REMINDERS[reminder];
-  let claimed: ClaimedReminder | null;
   try {
-    claimed = await db.transaction(async (transaction) => {
+    return await db.transaction(async (transaction) => {
       const tx = transaction as unknown as AppDb;
       const subject = await lockSubject(tx, subjectId, assertCanManage);
       const step = stepDue(definition, subject.days, intervalDays);
@@ -196,6 +203,7 @@ export const claimReminder = async (
             recipientIds.indexOf(a.userId) - recipientIds.indexOf(b.userId),
         );
       if (claims.length === 0) return null;
+      await deleteExpiredDeliveries(tx, reminder);
       return {
         step,
         isLast: step === definition.maxSteps,
@@ -206,8 +214,6 @@ export const claimReminder = async (
   } catch (error) {
     return rethrow("api.reminder.claim_failed", reminder, subjectId, error);
   }
-  if (claimed) await deleteExpiredDeliveries(db, reminder);
-  return claimed;
 };
 
 /**

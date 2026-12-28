@@ -4,10 +4,10 @@
 
 ## 1. Summary
 
-F3 sends members two kinds of reminder: a monthly suggestion to change their
-home region, and follow-ups to an FNG's contacts while he hasn't joined Slack.
-The API keeps what each member chose about being contacted, and which reminders
-were already sent to whom, so any app that sends them follows the same rules.
+The API keeps what each member chose about being contacted, such as whether to
+get the monthly suggestion to change their home region. It also keeps which
+follow-ups about an FNG who hasn't joined Slack were already sent to his
+contacts. Any app that sends these messages then follows the same rules.
 
 The Slack bot keeps its own copy of both in `users.meta`, and the API doesn't
 read it. An app must not send reminders from these endpoints until those values

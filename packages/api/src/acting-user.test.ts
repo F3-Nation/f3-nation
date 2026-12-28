@@ -11,6 +11,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 import { randomUUID } from "node:crypto";
 import { and, eq, schema, sql } from "@acme/db";
 import { userPreferences } from "@acme/db/schema/schema";
+import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import type { UserRole } from "@acme/shared/app/enums";
 import { Permission } from "@acme/shared/app/permissions";
 import { createRouterClient } from "@orpc/server";
@@ -19,6 +20,7 @@ import { z } from "zod";
 
 import type { Session } from "@acme/auth";
 
+import { delegationCoversRoot, isOrgInDelegationScope } from "./acting-user";
 import {
   checkHasPermissionsOnOrg,
   checkHasRoleOnAnyOrg,
@@ -565,6 +567,18 @@ describe("which credentials may send the acting-user header", () => {
 });
 
 describe("the delegation's scope", () => {
+  it("covers no org for a caller who isn't acting for anyone, even a nation admin", async () => {
+    for (const undelegated of [await createAdminSession(), null]) {
+      expect(
+        await isOrgInDelegationScope(
+          { session: undelegated, db },
+          F3_NATION_ORG_ID,
+        ),
+      ).toBe(false);
+      expect(delegationCoversRoot(undelegated)).toBe(false);
+    }
+  });
+
   it("only recognizes a delegated Q inside the key's scope", async () => {
     const { key } = await createKey([
       { role: "act_for_users", orgId: regionId },
