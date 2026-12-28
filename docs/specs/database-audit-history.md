@@ -60,6 +60,7 @@ Only these public tables are enabled:
 | Attendance (1)       | attendance                                                                                                                                                          |
 | Achievements (2)     | achievements, achievements_x_users                                                                                                                                  |
 | Requests (1)         | update_requests                                                                                                                                                     |
+| Account merges (3)   | account_merge_requests, account_merge_request_emails, retired_emails                                                                                                |
 
 `public_history` also keeps the history of `attendance_types` and
 `attendance_x_attendance_types`, which were tracked until they were dropped

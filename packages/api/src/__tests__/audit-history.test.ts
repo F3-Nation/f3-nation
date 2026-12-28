@@ -17,6 +17,12 @@ import {
 // Literal approved spec matrix: [primary key in declared order, ignore, redact].
 // Do not derive this expectation from the schema or migration under test.
 const approvedTracking = {
+  account_merge_request_emails: [
+    ["id"],
+    ["updated"],
+    ["code_hash", "decline_token_hash"],
+  ],
+  account_merge_requests: [["id"], ["updated"], []],
   achievements: [["id"], ["updated"], []],
   achievements_x_users: [
     ["achievement_id", "user_id", "award_year", "award_period"],
@@ -43,6 +49,7 @@ const approvedTracking = {
   permissions: [["id"], ["updated"], []],
   positions: [["id"], ["updated"], []],
   positions_x_orgs_x_users: [["position_id", "org_id", "user_id"], [], []],
+  retired_emails: [["email"], [], []],
   roles: [["id"], ["updated"], []],
   roles_x_api_keys_x_org: [["role_id", "api_key_id", "org_id"], [], []],
   roles_x_permissions: [["role_id", "permission_id"], [], []],
@@ -1133,7 +1140,7 @@ describe("audit history migration (#664)", () => {
       }
     }));
 
-  it("enforces history grants for all 24 tracked tables and permits source writers through the trigger", async () =>
+  it("enforces history grants for every tracked table and permits source writers through the trigger", async () =>
     fixture(async (tx) => {
       // All synthetic roles are transaction-scoped and rolled back with the fixture.
       await tx.execute(sql`CREATE ROLE audit_test_writer NOLOGIN`);
@@ -1161,22 +1168,8 @@ describe("audit history migration (#664)", () => {
       );
       // Re-enable tracking to verify cleanup of non-owner history grants.
       for (const table of tables) {
-        const columns = await tx.execute<{
-          updated: boolean;
-        }>(sql`SELECT EXISTS (
-        SELECT FROM information_schema.columns WHERE table_schema='public'
-        AND table_name=${table} AND column_name='updated') AS updated`);
-        const ignored = columns[0]?.updated
-          ? table === "orgs"
-            ? ["updated", "ao_count"]
-            : ["updated"]
-          : [];
-        const masked =
-          table === "api_keys"
-            ? ["key"]
-            : table === "update_requests"
-              ? ["token"]
-              : [];
+        const [, ignored, masked] =
+          approvedTracking[table as keyof typeof approvedTracking];
         await tx.execute(sql`SELECT audit.enable_tracking(${`public.${table}`}::regclass,
         ${`{${ignored.join(",")}}`}::text[], ${`{${masked.join(",")}}`}::text[])`);
       }

@@ -125,6 +125,42 @@ class Update_Request_Status(enum.Enum):
     rejected = 3
 
 
+class Account_Merge_Request_Status(enum.Enum):
+    """
+    Enum representing the status of a self-service account merge request.
+
+    Attributes:
+        open
+        cancelled
+        declined
+        expired
+        completed
+    """
+
+    open = 1
+    cancelled = 2
+    declined = 3
+    expired = 4
+    completed = 5
+
+
+class Account_Merge_Email_Status(enum.Enum):
+    """
+    Enum representing where one old email of an account merge request stands.
+
+    Attributes:
+        awaiting_code
+        verified
+        declined
+        override_hold
+    """
+
+    awaiting_code = 1
+    verified = 2
+    declined = 3
+    override_hold = 4
+
+
 class Day_Of_Week(enum.Enum):
     """
     Enum representing the days of the week.
@@ -1103,6 +1139,33 @@ class UserStravaCredential(Base):
     def to_json(self):
         """Exclude credentials from inherited string and JSON representations."""
         return {"user_id": self.user_id, "athlete_id": self.athlete_id}
+
+
+class RetiredEmail(Base):
+    """
+    An email merged into another account (docs/specs/account-merge.md). A
+    trigger on `users` refuses to insert a user with, or change a user's email
+    to, one that is retired and not lifted; the refusal's SQLSTATE is F3R01.
+
+    `request_id` references `account_merge_requests`, which is not mirrored
+    here, so it carries no foreign key in this model.
+    """
+
+    __tablename__ = "retired_emails"
+    __table_args__ = (
+        CheckConstraint(
+            "(lifted_at IS NULL) = (lift_reason IS NULL) AND (lift_reason IS NULL OR length(btrim(lift_reason)) > 0)",
+            name="retired_emails_lift_complete",
+        ),
+    )
+
+    email: Mapped[str] = mapped_column(CIText, primary_key=True)
+    retired_into_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    request_id: Mapped[Optional[int]]
+    retired_at: Mapped[dt_create]
+    lifted_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    lifted_at: Mapped[Optional[datetime]]
+    lift_reason: Mapped[Optional[str]] = mapped_column(TEXT)
 
 
 class SlackUser(Base):
