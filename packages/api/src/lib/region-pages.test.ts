@@ -266,6 +266,12 @@ describe("dedupeWorkouts by cadence", () => {
   it.each<[string, Partial<RegionPageWorkoutRow>, string[], string | null]>([
     ["opposite weeks", everyOtherWeek, ["2026-01-02", "2026-01-09"], null],
     [
+      "opposite weeks, one of them entered twice",
+      everyOtherWeek,
+      ["2026-01-02", "2026-01-02", "2026-01-09"],
+      null,
+    ],
+    [
       "the same weeks",
       everyOtherWeek,
       ["2026-01-02", "2026-01-16"],

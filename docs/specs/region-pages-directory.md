@@ -6,11 +6,11 @@
 
 A public, crawlable directory of every active F3 region at
 `regions.f3nation.com`: an A–Z / search / near-me list of regions, and one
-page per region listing its public weekly workouts (day, time, type,
-address, notes, directions) plus region contact links and any hand-curated
-upcoming region events. It is the SEO-friendly, link-shareable counterpart to
-the map, and reads live F3 data through the public API, so edits show up
-without an import.
+page per region listing its public recurring workouts (day, how often, time,
+type, address, notes, directions) plus region contact links and any
+hand-curated upcoming region events. It is the SEO-friendly, link-shareable
+counterpart to the map, and reads live F3 data through the public API, so
+edits show up without an import.
 
 ## 2. Context & links
 
