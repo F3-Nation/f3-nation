@@ -6505,13 +6505,18 @@
                   },
                   "eventTypeId": {
                     "description": "Deprecated: use `eventTypeIds`. A single event type id.",
-                    "type": "number"
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "eventTypeIds": {
-                    "description": "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+                    "description": "Event types to associate (at most 1000). An empty array clears the association; omit the field to leave it untouched.",
                     "items": {
-                      "type": "number"
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
                     },
+                    "maxItems": 1000,
                     "type": "array"
                   },
                   "fngCount": {

@@ -118,11 +118,16 @@ The scheduled home-region job calls `POST /v1/user/home-region/backfill` with
 no acting user. The bot's key needs `entities.manage` on F3 Nation. See
 [Home-region backfill](../../../docs/specs/home-region-backfill.md).
 
-### Event instance dates
+### Event instance dates and event types
 
 `POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
 `YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
-empty string is refused.
+empty string is refused. An event type id that doesn't exist is also refused
+with a 400, whether it is sent in `eventTypeIds` or, without that field, as the
+legacy `eventTypeId`. A retired event type is accepted. An `eventTypeId` of 0
+counts as not sent. When both fields are sent, `eventTypeIds` is used and an
+`eventTypeId` that doesn't exist is ignored, but a negative, fractional or
+out-of-range one still refuses the request.
 
 ### Recurring workout end dates
 

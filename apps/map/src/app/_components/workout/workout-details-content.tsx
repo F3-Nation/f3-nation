@@ -322,7 +322,7 @@ export const WorkoutDetailsContent = ({
   // parent-series fallback. A missing event only means a broken link once every
   // source that could still supply one has settled — otherwise the panel would
   // flash the deleted-workout warning mid-fetch. A failed query counts as
-  // settled: the answer is never arriving.
+  // settled, or an outage would leave the panel loading forever.
   const isResolvingEvent = useMemo(() => {
     // With no series events, the default selection can only come from the
     // instance list too.
