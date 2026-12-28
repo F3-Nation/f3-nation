@@ -11,6 +11,7 @@ SET LOCAL lock_timeout = '3s';
 -- The trigger is AFTER, not BEFORE: a write to an email whose old account a
 -- merge is deleting waits on the unique key until that merge commits. A lookup
 -- made before the wait would miss the retirement the merge commits.
+-- This needs READ COMMITTED: a REPEATABLE READ snapshot misses it either way.
 CREATE FUNCTION public.refuse_retired_email() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
