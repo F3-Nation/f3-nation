@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.17.0](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.16.1...pkg-db@0.17.0) (2026-12-28)
+
+
+### Features
+
+* **api,db:** tables and API endpoints for contact preferences and sent reminders ([#2405](https://github.com/F3-Nation/f3-nation/issues/2405)) ([56e686a](https://github.com/F3-Nation/f3-nation/commit/56e686a62ee582cc760263931c575b557d8e57c1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.1
+
 ## [0.16.1](https://github.com/F3-Nation/f3-nation/compare/pkg-db@0.16.0...pkg-db@0.16.1) (2026-12-23)
 
 

@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.15.2](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.1...admin@2.15.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **admin:** keep unsaved position edits across background reloads ([#2057](https://github.com/F3-Nation/f3-nation/issues/2057)) ([1135d08](https://github.com/F3-Nation/f3-nation/commit/1135d08c5dddcf4e21f341c6c935a4b18e26e591))
+* **api:** reject an invalid event instance date instead of returning a 500 ([#2413](https://github.com/F3-Nation/f3-nation/issues/2413)) ([a003eaf](https://github.com/F3-Nation/f3-nation/commit/a003eaf2e18ec1d936f70a7bf4efb10210a6ee40))
+* **api:** reset a cleared event instance name to the default ([#2220](https://github.com/F3-Nation/f3-nation/issues/2220)) ([60257f4](https://github.com/F3-Nation/f3-nation/commit/60257f40eafbc23157b3a174708c5421639301ab))
+* **api:** restrict Co-Q assignments to event leaders and org editors ([#2273](https://github.com/F3-Nation/f3-nation/issues/2273)) ([d65c5e9](https://github.com/F3-Nation/f3-nation/commit/d65c5e96662af06b5f45fe282a5f944f474cf2a2))
+* **ui,map:** keep long dropdown names inside their box ([#2398](https://github.com/F3-Nation/f3-nation/issues/2398)) ([92fc1ad](https://github.com/F3-Nation/f3-nation/commit/92fc1adbe3ebeabb2422a9481eecab115fb4bfcc))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.4.0
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+    * @acme/validators bumped to 0.7.4
+
 ## [2.15.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.0...admin@2.15.1) (2026-12-23)
 
 
