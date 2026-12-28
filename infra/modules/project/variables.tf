@@ -9,7 +9,7 @@ variable "services" {
 }
 
 variable "iam_bindings" {
-  description = "The project's whole IAM policy, role => members. Authoritative: an apply removes every grant not listed, Google service agents included, so list those of the enabled APIs."
+  description = "The project's whole IAM policy, role => members. Authoritative: an apply removes every grant not listed, Google service agents' included, so list the roles that agents of the enabled APIs hold."
   type        = map(set(string))
 }
 

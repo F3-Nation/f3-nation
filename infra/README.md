@@ -271,7 +271,8 @@ the config. On a resource another team or project owns, a stack adds only its
 own members (`google_*_iam_member`).
 
 Google's service agents (`service-<number>@gcp-sa-*` and similar) hold roles
-on each project they serve. A project's policy lists the agents of the APIs
+on each project they serve. Not every API has an agent that needs
+a project role. A project's policy lists each role held by the agent of an API
 in its stack's `services`; dropping one breaks the service it belongs to. An
 agent of an API the project doesn't enable is left out, and the apply removes
 its grant.
