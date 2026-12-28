@@ -10,6 +10,8 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 
 import { randomUUID } from "node:crypto";
 import { and, eq, schema, sql } from "@acme/db";
+import { userPreferences } from "@acme/db/schema/schema";
+import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import type { UserRole } from "@acme/shared/app/enums";
 import { Permission } from "@acme/shared/app/permissions";
 import { createRouterClient } from "@orpc/server";
@@ -18,6 +20,7 @@ import { z } from "zod";
 
 import type { Session } from "@acme/auth";
 
+import { delegationCoversRoot, isOrgInDelegationScope } from "./acting-user";
 import {
   checkHasPermissionsOnOrg,
   checkHasRoleOnAnyOrg,
@@ -370,6 +373,46 @@ describe("a delegated call to me.updateProfile", () => {
   });
 });
 
+describe("a delegated call to the member's preferences", () => {
+  const saved = (userId: number) =>
+    db
+      .select({ key: userPreferences.key, value: userPreferences.value })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId));
+  const choice = { key: "home_region_nudge", value: false } as const;
+
+  it("saves and reads the choice of the member named, under a grant on the nation", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const member = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
+
+    await client.me.setPreference(choice);
+
+    expect(await saved(member)).toEqual([choice]);
+    expect(await client.me.preferences()).toEqual({
+      preferences: { home_region_nudge: false },
+    });
+  });
+
+  it("is refused under a grant on a region", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: regionId },
+    ]);
+    const member = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
+
+    await expect(client.me.setPreference(choice)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await expect(client.me.preferences()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(await saved(member)).toEqual([]);
+  });
+});
+
 const hc = (
   headers: Record<string, string>,
   eventInstanceId: number,
@@ -524,6 +567,18 @@ describe("which credentials may send the acting-user header", () => {
 });
 
 describe("the delegation's scope", () => {
+  it("covers no org for a caller who isn't acting for anyone, even a nation admin", async () => {
+    for (const undelegated of [await createAdminSession(), null]) {
+      expect(
+        await isOrgInDelegationScope(
+          { session: undelegated, db },
+          F3_NATION_ORG_ID,
+        ),
+      ).toBe(false);
+      expect(delegationCoversRoot(undelegated)).toBe(false);
+    }
+  });
+
   it("only recognizes a delegated Q inside the key's scope", async () => {
     const { key } = await createKey([
       { role: "act_for_users", orgId: regionId },

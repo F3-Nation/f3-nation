@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.15.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.14.0...homepage@1.15.0) (2026-12-28)
+
+
+### Features
+
+* **ci,infra,release:** require production approval before publishing Homepage ([#2251](https://github.com/F3-Nation/f3-nation/issues/2251)) ([a21cfe5](https://github.com/F3-Nation/f3-nation/commit/a21cfe55a9ef581a5a420e613c0947b3527d3e40))
+* **homepage:** expose release version in static export metadata ([#2261](https://github.com/F3-Nation/f3-nation/issues/2261)) ([b25967b](https://github.com/F3-Nation/f3-nation/commit/b25967b56301976ff1caaa5118d56dfa7b527bb0))
+* **slackbot:** restrict manual awards to region admins ([#2383](https://github.com/F3-Nation/f3-nation/issues/2383)) ([667f365](https://github.com/F3-Nation/f3-nation/commit/667f3655b01210b072dd7392dadaf030d1f6a731))
+
+
+### Bug Fixes
+
+* **auth,me,region-pages:** align app viewport colors and enable React strict mode ([#2247](https://github.com/F3-Nation/f3-nation/issues/2247)) ([5c9b483](https://github.com/F3-Nation/f3-nation/commit/5c9b483df0ee0603b41fd498307551eff05f1d24))
+* **homepage:** make the active level button's label readable on the org directory ([#2362](https://github.com/F3-Nation/f3-nation/issues/2362)) ([4f48f46](https://github.com/F3-Nation/f3-nation/commit/4f48f46e255eef497cd2076c67c1d95eae8f90e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+
 ## [1.14.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.13.0...homepage@1.14.0) (2026-12-23)
 
 

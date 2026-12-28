@@ -40,6 +40,7 @@ import {
 import { logWarn } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
+import type { Context } from "../shared";
 import {
   editorProcedure,
   protectedProcedure,
@@ -159,11 +160,11 @@ const backblastTsField = z
   .nullable()
   .describe("Slack timestamp of the posted backblast, or null if none");
 
-// The list is public, so its filters reject what Postgres would otherwise
-// turn into a 500: ids outside the int4 range and unbounded id lists.
+// Rejects what Postgres would otherwise turn into a 500: ids outside the int4
+// range and, with MAX_FILTER_IDS, unbounded id lists.
 const dbIdSchema = z.coerce.number().int().min(1).max(2_147_483_647);
-// Above any region or AO selection the admin filters can make, while keeping
-// an anonymous request's IN list small.
+// Above any list a real request sends, while keeping an anonymous request's IN
+// list small.
 const MAX_FILTER_IDS = 1000;
 // Bounds how many rows one reassign call locks and rewrites.
 const MAX_REASSIGN_IDS = 1000;
@@ -179,6 +180,30 @@ const idListSchema = z.preprocess(
   (val) => (val === undefined || Array.isArray(val) ? val : [val]),
   z.array(dbIdSchema).max(MAX_FILTER_IDS),
 );
+
+/**
+ * Without this, an unknown id violates the link table's foreign key and the
+ * caller gets a 500. Checks existence only, so a retired type passes, newly
+ * added or not. A check for active types must skip those the instance already
+ * has, or it would block unrelated edits to that instance.
+ */
+async function assertEventTypesExist(
+  db: Context["db"],
+  ids: number[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const existing = await db
+    .select({ id: schema.eventTypes.id })
+    .from(schema.eventTypes)
+    .where(inArray(schema.eventTypes.id, ids));
+  const existingIds = new Set(existing.map(({ id }) => id));
+  const missing = new Set(ids.filter((id) => !existingIds.has(id)));
+  if (missing.size > 0) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event type not found: ${[...missing].join(", ")}`,
+    });
+  }
+}
 
 // The series an instance belongs to. Queries that use `publicInstanceFilter`
 // left-join it on the instance's seriesId.
@@ -870,10 +895,11 @@ export const eventInstanceRouter = {
         meta: z.record(z.string(), z.unknown()).nullish(),
         isPrivate: z.boolean().optional(),
         eventTypeIds: z
-          .array(z.coerce.number())
+          .array(dbIdSchema)
+          .max(MAX_FILTER_IDS)
           .optional()
           .describe(
-            "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+            `Event types to associate (at most ${MAX_FILTER_IDS}). An empty array clears the association; omit the field to leave it untouched.`,
           ),
         // Legacy single-event-type field. The Slackbot (and any other existing
         // API client) still posts `eventTypeId`, so keep accepting it — dropping
@@ -881,6 +907,9 @@ export const eventInstanceRouter = {
         // means "not provided", matching the pre-`eventTypeIds` behaviour.
         eventTypeId: z.coerce
           .number()
+          .int()
+          .min(0)
+          .max(2_147_483_647)
           .optional()
           .describe("Deprecated: use `eventTypeIds`. A single event type id."),
         eventTagId: z.coerce.number().nullish(),
@@ -1020,6 +1049,7 @@ export const eventInstanceRouter = {
       const resolvedEventTypeIds =
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
+      await assertEventTypesExist(ctx.db, resolvedEventTypeIds);
 
       // An omitted name keeps the stored one; an empty or blank name asks for
       // the default, so callers can reset a custom name.
