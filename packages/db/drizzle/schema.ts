@@ -1426,7 +1426,7 @@ export const emailMfaCodes = authProviderSchema.table("email_mfa_codes", {
 // `databaseHooks.user.create.before` bridge in apps/auth/src/lib/
 // better-auth.ts — that's what keeps `sub` on a Better Auth-issued access
 // token equal to the same numeric user id every existing verifier
-// (packages/sso's isAccessTokenPayload, apps/auth's own /userinfo, etc.)
+// (packages/sso-old's isAccessTokenPayload, apps/auth's own /userinfo, etc.)
 // already expects, instead of minting a second, unrelated identity space
 // that nothing downstream knows how to resolve.
 // ---------------------------------------------------------------------------
@@ -1817,8 +1817,8 @@ export const betterAuthOauthClientAssertion = authProviderSchema.table(
 // each table by its key in `betterAuthSchema` (packages/db/src/index.ts),
 // never by schema.
 //
-// The `better_auth_*` tables above belong to the earlier auth3 attempt and are
-// unrelated; a later change drops them.
+// The `better_auth_*` tables above are a separate set that the earlier auth3
+// code maps; they don't back these provider tables.
 // ---------------------------------------------------------------------------
 
 export const identitySchema = pgSchema("identity");

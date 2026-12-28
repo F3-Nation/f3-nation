@@ -95,9 +95,8 @@ export const apiUserColumns = () => {
 };
 
 /**
- * Writes caller-supplied `created` / `updated` strings the way they were
- * always written: Postgres parses the text, as it did when the columns were in
- * Drizzle's string mode.
+ * Casts caller-supplied `created` / `updated` text in SQL, so Postgres parses
+ * and stores it while the Drizzle columns use Date mode.
  */
 export const withTimestampWrites = <
   T extends { created?: string; updated?: string },
