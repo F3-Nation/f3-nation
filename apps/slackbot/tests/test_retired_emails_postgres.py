@@ -31,7 +31,8 @@ def postgres_schema():
         Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in ("users", "retired_emails")])
         with engine.begin() as connection:
             for statement in TRIGGER_MIGRATION.read_text().split("--> statement-breakpoint"):
-                connection.exec_driver_sql(statement)
+                # The driver reads a bare % as a parameter.
+                connection.exec_driver_sql(statement.replace("%", "%%"))
 
     return create
 
