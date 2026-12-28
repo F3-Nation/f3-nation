@@ -20,7 +20,7 @@ variable "teams" {
 }
 
 variable "environments" {
-  description = "Environment name => its reviewers (logins in users) and reviewer teams (slugs in teams), whether a reviewer may approve a deployment they started (prevent_self_review, which defaults to true when the environment has reviewers), whether admins may bypass them, the branches and tags that may deploy (or any_ref, to let every branch and tag deploy), its plain variables, and the names of live variables to leave alone (unmanaged_variables)."
+  description = "Environment name => its reviewers (logins in users) and reviewer teams (slugs in teams), whether a reviewer is barred from approving a deployment they started (prevent_self_review, which defaults to true when the environment has reviewers), whether admins may bypass them, the branches and tags that may deploy (or any_ref, to let every branch and tag deploy), its plain variables, and the names of live variables to leave alone (unmanaged_variables)."
   type = map(object({
     reviewers           = list(string)
     reviewer_teams      = optional(list(string), [])

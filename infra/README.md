@@ -189,7 +189,9 @@ CLOUDFLARE_API_TOKEN="${CLOUDFLARE_EDIT_TOKEN:?set the Cloudflare edit token}" t
 ```
 
 `github/` holds the repository's settings too, in
-[`github/repository.tf`](github/repository.tf): change one there and apply it.
+[`github/repository.tf`](github/repository.tf): change one there and
+apply it, except the `main` ruleset, which is
+[changed in GitHub first](github/MANUAL_SETTINGS.md#checked-by-every-plan).
 [`github/MANUAL_SETTINGS.md`](github/MANUAL_SETTINGS.md) lists the settings and
 secrets that are set by hand instead.
 

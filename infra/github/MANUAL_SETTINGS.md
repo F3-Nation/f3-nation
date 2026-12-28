@@ -16,7 +16,9 @@ approves each deploy; their members are never in code.
 `manual_settings` and `pull_request.unmanaged` in
 [`repository.tf`](repository.tf) hold the expected values. A plan warns when a
 live value differs, and the daily drift run reports it. To change one, change
-it in GitHub and update its expected value in a PR.
+it in GitHub and update its expected value in a PR. Deploy keys have no
+expected value to update: the module's `untracked_deploy_keys` check allows
+none.
 
 Paths start at the repository's **Settings** tab.
 

@@ -103,8 +103,10 @@ No staging environment — GitHub Pages has one deployment target. Review change
 
 ### GitHub Pages setup
 
-The Pages source (GitHub Actions) and the custom domain are set in
-[`infra/github/repository.tf`](../../infra/github/repository.tf).
+The custom domain is set in
+[`infra/github/repository.tf`](../../infra/github/repository.tf). The Pages
+source (GitHub Actions) is fixed by
+[`infra/modules/github-repository`](../../infra/modules/github-repository/main.tf).
 
 The DNS CNAME record for `apps.f3nation.com` must point to `f3-nation.github.io`.
 

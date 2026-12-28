@@ -119,7 +119,9 @@ if [[ "${code}" == 2 ]]; then
     if [[ -f "${dir}/drift-unreadable.json" ]]; then
       if hidden="$(hidden_updates)"; then
         if [[ -n "${hidden}" ]]; then
-          changes="$(grep -vxF -- "${hidden}" <<<"${changes}")"
+          # grep exits 1 when it leaves nothing. On an error, list every change.
+          kept="$(grep -vxF -- "${hidden}" <<<"${changes}")" || [[ $? -eq 1 ]] || kept="${changes}"
+          changes="${kept}"
           note="Not compared, because the drift run's token can't read them: the attributes in \`${dir}/drift-unreadable.json\`."
           if [[ -z "${changes}" ]]; then parts=(); fi
         fi

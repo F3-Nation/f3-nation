@@ -109,6 +109,24 @@ locals {
     if try(e.deployment_branch_policy.custom_branch_policies, false)
   ]
 
+  # Approvers by environment, compared with the live listing because the
+  # provider keeps the old reviewers in state when the whole approval rule is
+  # removed, so the plan shows no change.
+  live_reviewers = {
+    for e in local.live_environments_page.environments : lower(e.name) => sort(flatten([
+      for rule in try(e.protection_rules, []) : [
+        for r in try(rule.reviewers, []) : "${r.type}/${r.reviewer.id}"
+      ]
+    ]))
+  }
+  changed_reviewers = sort([
+    for env, e in local.live_environments : env
+    if jsonencode(local.live_reviewers[lower(env)]) != jsonencode(sort(concat(
+      [for login in e.reviewers : "User/${var.users[login]}"],
+      [for slug in e.reviewer_teams : "Team/${var.teams[slug]}"],
+    )))
+  ])
+
   known_environments_lower = [
     for name in concat(keys(var.environments), var.unmanaged_environments) : lower(name)
   ]
@@ -139,6 +157,13 @@ check "untracked_environments" {
   assert {
     condition     = length(local.untracked_environments) == 0
     error_message = "Environments in ${var.repository} not in the config: ${join(", ", local.untracked_environments)}. Add each to environments or unmanaged_environments, or delete it."
+  }
+}
+
+check "environment_reviewers" {
+  assert {
+    condition     = length(local.changed_reviewers) == 0
+    error_message = "Environments in ${var.repository} whose reviewers differ from the config: ${join(", ", local.changed_reviewers)}. If the plan shows no update to one, set its reviewers back in GitHub."
   }
 }
 

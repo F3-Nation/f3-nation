@@ -3,7 +3,7 @@
 # unmanaged "Other".
 mock_provider "github" {
   mock_data "github_rest_api" {
-    defaults = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
+    defaults = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"protection_rules\": [{\"type\": \"required_reviewers\", \"reviewers\": [{\"type\": \"User\", \"reviewer\": {\"id\": 1}}]}, {\"type\": \"branch_policy\"}], \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
   }
   mock_data "github_actions_environment_variables" {
     defaults = { variables = [] }
@@ -103,7 +103,7 @@ run "warns_when_the_environment_list_is_incomplete" {
 
   override_data {
     target = data.github_rest_api.environments
-    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
+    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\", \"protection_rules\": [{\"type\": \"required_reviewers\", \"reviewers\": [{\"type\": \"User\", \"reviewer\": {\"id\": 1}}]}, {\"type\": \"branch_policy\"}], \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
   }
 
   expect_failures = [check.environments_listed]
@@ -114,10 +114,21 @@ run "warns_on_an_environment_not_declared" {
 
   override_data {
     target = data.github_rest_api.environments
-    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}, {\"name\": \"rogue\"}]}" }
+    values = { body = "{\"total_count\": 4, \"environments\": [{\"name\": \"Prod\", \"protection_rules\": [{\"type\": \"required_reviewers\", \"reviewers\": [{\"type\": \"User\", \"reviewer\": {\"id\": 1}}]}, {\"type\": \"branch_policy\"}], \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}, {\"name\": \"rogue\"}]}" }
   }
 
   expect_failures = [check.untracked_environments]
+}
+
+run "warns_when_the_approval_rule_is_removed" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.environments
+    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"protection_rules\": [{\"type\": \"branch_policy\"}], \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
+  }
+
+  expect_failures = [check.environment_reviewers]
 }
 
 run "warns_on_a_variable_not_declared" {
@@ -163,6 +174,11 @@ run "requires_approval_from_a_team" {
       prod    = { reviewers = [], reviewer_teams = ["deployers"], can_admins_bypass = false, branches = ["main"], tags = ["app@*"], variables = { SA = "a" } }
       staging = { reviewers = [], can_admins_bypass = true, branches = ["main"], tags = [], variables = {} }
     }
+  }
+
+  override_data {
+    target = data.github_rest_api.environments
+    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"protection_rules\": [{\"type\": \"required_reviewers\", \"reviewers\": [{\"type\": \"Team\", \"reviewer\": {\"id\": 7}}]}, {\"type\": \"branch_policy\"}], \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"Other\"}]}" }
   }
 
   assert {
@@ -221,7 +237,7 @@ run "lets_any_ref_deploy_when_told_to" {
 
   override_data {
     target = data.github_rest_api.environments
-    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": null}, {\"name\": \"Other\"}]}" }
+    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"protection_rules\": [{\"type\": \"required_reviewers\", \"reviewers\": [{\"type\": \"User\", \"reviewer\": {\"id\": 1}}]}, {\"type\": \"branch_policy\"}], \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": null}, {\"name\": \"Other\"}]}" }
   }
 
   variables {
@@ -280,7 +296,7 @@ run "restricts_an_environment_that_is_open_to_any_ref" {
 
   override_data {
     target = data.github_rest_api.environments
-    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": null}, {\"name\": \"Other\"}]}" }
+    values = { body = "{\"total_count\": 3, \"environments\": [{\"name\": \"Prod\", \"protection_rules\": [{\"type\": \"required_reviewers\", \"reviewers\": [{\"type\": \"User\", \"reviewer\": {\"id\": 1}}]}, {\"type\": \"branch_policy\"}], \"deployment_branch_policy\": {\"protected_branches\": false, \"custom_branch_policies\": true}}, {\"name\": \"staging\", \"deployment_branch_policy\": null}, {\"name\": \"Other\"}]}" }
   }
 
   assert {

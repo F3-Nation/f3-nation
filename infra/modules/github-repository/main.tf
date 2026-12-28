@@ -190,6 +190,14 @@ data "github_rest_api" "manual_settings" {
   for_each = var.manual_settings
 
   endpoint = trimsuffix("repos/${var.owner}/${var.repository}/${each.key}", "/")
+
+  # The provider returns GitHub's error object as the body on a 404.
+  lifecycle {
+    postcondition {
+      condition     = self.code == 200
+      error_message = "GitHub answered ${self.code} for ${self.endpoint}, so it couldn't be checked."
+    }
+  }
 }
 
 data "github_rest_api" "rulesets" {
@@ -208,6 +216,14 @@ data "github_rest_api" "teams" {
 
 data "github_rest_api" "deploy_keys" {
   endpoint = "repos/${var.owner}/${var.repository}/keys?per_page=100"
+
+  # The provider returns GitHub's error object as the body on a 404.
+  lifecycle {
+    postcondition {
+      condition     = self.code == 200
+      error_message = "GitHub answered ${self.code} for ${self.endpoint}, so it couldn't be checked."
+    }
+  }
 }
 
 data "github_actions_variables" "live" {
@@ -333,7 +349,7 @@ check "manual_settings" {
 check "ruleset_rules" {
   assert {
     condition     = length(local.changed_rules) == 0
-    error_message = "Ruleset rules in ${var.repository} that differ from the config: ${join(", ", local.changed_rules)}. An apply fixes the ones the provider can set; set the pull_request.unmanaged ones in GitHub."
+    error_message = "Ruleset rules in ${var.repository} that differ from the config: ${join(", ", local.changed_rules)}. An apply can set the ones the provider supports, but updating a ruleset may drop its pull_request.unmanaged parameters; set those in GitHub."
   }
 }
 

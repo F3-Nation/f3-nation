@@ -18,17 +18,17 @@ override_data {
 
 override_data {
   target = data.github_rest_api.deploy_keys
-  values = { body = "[]" }
+  values = { code = 200, body = "[]" }
 }
 
 override_data {
   target = data.github_rest_api.manual_settings[""]
-  values = { body = "{\"has_wiki\":true,\"scanning\":{\"a\":\"on\",\"b\":\"on\",\"undeclared\":\"off\"}}" }
+  values = { code = 200, body = "{\"has_wiki\":true,\"scanning\":{\"a\":\"on\",\"b\":\"on\",\"undeclared\":\"off\"}}" }
 }
 
 override_data {
   target = data.github_rest_api.manual_settings["immutable-releases"]
-  values = { body = "{\"enabled\":false,\"other\":1}" }
+  values = { code = 200, body = "{\"enabled\":false,\"other\":1}" }
 }
 
 override_data {
@@ -197,7 +197,7 @@ run "warns_when_a_manual_setting_changes" {
 
   override_data {
     target = data.github_rest_api.manual_settings["immutable-releases"]
-    values = { body = "{\"enabled\":true}" }
+    values = { code = 200, body = "{\"enabled\":true}" }
   }
 
   expect_failures = [check.manual_settings]
@@ -208,7 +208,7 @@ run "warns_when_part_of_a_nested_manual_setting_changes" {
 
   override_data {
     target = data.github_rest_api.manual_settings[""]
-    values = { body = "{\"scanning\":{\"a\":\"on\",\"b\":\"off\"}}" }
+    values = { code = 200, body = "{\"scanning\":{\"a\":\"on\",\"b\":\"off\"}}" }
   }
 
   expect_failures = [check.manual_settings]
@@ -219,7 +219,7 @@ run "warns_when_a_manual_setting_is_missing_from_the_response" {
 
   override_data {
     target = data.github_rest_api.manual_settings[""]
-    values = { body = "{\"has_wiki\":true}" }
+    values = { code = 200, body = "{\"has_wiki\":true}" }
   }
 
   expect_failures = [check.manual_settings]
@@ -357,12 +357,34 @@ run "warns_on_a_team_not_declared" {
   expect_failures = [check.untracked_teams]
 }
 
+run "fails_when_a_manual_setting_cant_be_read" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.manual_settings["immutable-releases"]
+    values = { code = 404, body = "{\"message\":\"Not Found\",\"status\":\"404\"}" }
+  }
+
+  expect_failures = [data.github_rest_api.manual_settings["immutable-releases"]]
+}
+
+run "fails_when_deploy_keys_cant_be_read" {
+  command = plan
+
+  override_data {
+    target = data.github_rest_api.deploy_keys
+    values = { code = 404, body = "{\"message\":\"Not Found\",\"status\":\"404\"}" }
+  }
+
+  expect_failures = [data.github_rest_api.deploy_keys]
+}
+
 run "warns_on_a_deploy_key" {
   command = plan
 
   override_data {
     target = data.github_rest_api.deploy_keys
-    values = { body = "[{\"id\":1,\"title\":\"k\"}]" }
+    values = { code = 200, body = "[{\"id\":1,\"title\":\"k\"}]" }
   }
 
   expect_failures = [check.untracked_deploy_keys]
