@@ -368,6 +368,18 @@ export const WorkoutDetailsContent = ({
           (series) => series.id === selectedInstance.seriesId,
         )
       : undefined;
+  const datedChanges = useMemo(
+    () =>
+      selectedInstance?.cadence
+        ? (location?.datedChanges?.filter(
+            (i) =>
+              i.seriesId === selectedInstance.seriesId &&
+              i.id !== selectedInstance.id &&
+              i.startDate >= selectedInstance.startDate,
+          ) ?? [])
+        : [],
+    [location?.datedChanges, selectedInstance],
+  );
   const linkEventId = homeSeries?.id ?? selectedEventId;
   useUpdateEventSearchParams(location?.id ?? null, linkEventId);
 
@@ -468,10 +480,14 @@ export const WorkoutDetailsContent = ({
         : i.id === selectedInstance?.id;
     });
 
-    // The API returns these unordered, so sort for display — the list reads as
-    // a timeline, and the soonest change is the one that matters most.
-    return sortUpcomingInstancesByDate(matches);
-  }, [selectedEventId, upcomingInstancesData, selectedInstance, bannerEvents]);
+    return sortUpcomingInstancesByDate([...matches, ...datedChanges]);
+  }, [
+    selectedEventId,
+    upcomingInstancesData,
+    selectedInstance,
+    bannerEvents,
+    datedChanges,
+  ]);
 
   // The soonest notice across the banner's series, each read against its own
   // start time.
@@ -526,9 +542,12 @@ export const WorkoutDetailsContent = ({
             const first = group.events[0];
             if (!first || !group.startTime) return [];
             const ids = new Set(group.events.map((e) => e.id));
-            const changes = (upcomingInstancesData ?? []).filter(
-              (i) => !i.cadence && i.seriesId != null && ids.has(i.seriesId),
-            );
+            const changes = homeSeries
+              ? datedChanges.map((i) => ({ ...i, fullAddress: i.movedTo }))
+              : (upcomingInstancesData ?? []).filter(
+                  (i) =>
+                    !i.cadence && i.seriesId != null && ids.has(i.seriesId),
+                );
             return [
               {
                 id: first.id,
@@ -596,6 +615,7 @@ export const WorkoutDetailsContent = ({
     location,
     linkEventId,
     homeSeries,
+    datedChanges,
     bannerGroups,
     selectedInstance,
     upcomingInstancesData,

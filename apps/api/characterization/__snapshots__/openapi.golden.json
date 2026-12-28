@@ -13007,6 +13007,109 @@
                               "description": "Location creation date",
                               "type": "string"
                             },
+                            "datedChanges": {
+                              "description": "Public changes through 30 days out for non-weekly workouts shown here",
+                              "items": {
+                                "properties": {
+                                  "description": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Note specific to this date"
+                                  },
+                                  "endTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Local end time"
+                                  },
+                                  "id": {
+                                    "description": "Event instance ID",
+                                    "type": "number"
+                                  },
+                                  "locationId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Instance venue ID, if recorded"
+                                  },
+                                  "movedTo": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Destination address or fallback label for a moved meeting"
+                                  },
+                                  "seriesException": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "closed",
+                                          "different-time",
+                                          "miscellaneous"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Exception type, which can be absent for a move"
+                                  },
+                                  "seriesId": {
+                                    "description": "Parent series ID",
+                                    "type": "number"
+                                  },
+                                  "startDate": {
+                                    "description": "Meeting date (YYYY-MM-DD)",
+                                    "type": "string"
+                                  },
+                                  "startTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Local start time"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "seriesId",
+                                  "locationId",
+                                  "startDate",
+                                  "startTime",
+                                  "endTime",
+                                  "seriesException",
+                                  "description",
+                                  "movedTo"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "datedSeries": {
                               "description": "Local non-weekly edit targets, not weekday slots",
                               "items": {

@@ -1567,6 +1567,75 @@ describe("WorkoutDetailsContent panel content", () => {
     ).toBeNull();
   });
 
+  it("shows and excludes a later closed date from a biweekly home download", async () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("Missing fixture");
+    data.location.datedSeries = [
+      {
+        ...roost(2, "thursday"),
+        startDate: "2026-12-31",
+        recurrencePattern: "weekly",
+        recurrenceInterval: 2,
+      },
+    ];
+    data.location.datedChanges = [
+      {
+        ...roostDate({
+          id: 51,
+          startDate: "2027-01-14",
+          description: "Park closed",
+        }),
+        seriesId: 2,
+        movedTo: null,
+      },
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          cadence: "Every 2 weeks",
+          seriesException: null,
+          startDate: "2026-12-31",
+        }),
+      ],
+    });
+    renderPanel(-50);
+    const ics = await downloadedIcs();
+    expect(ics).toContain("EXDATE:20270114T051500");
+    expect(screen.getByText("Park closed")).toBeInTheDocument();
+    expect(screen.getByText(/1\/14/)).toBeInTheDocument();
+  });
+
+  it("shows the destination of a later move without a note", () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("Missing fixture");
+    data.location.datedChanges = [
+      {
+        ...roostDate({
+          id: 52,
+          startDate: "2027-01-14",
+          locationId: 13,
+          seriesException: null,
+        }),
+        seriesId: 2,
+        movedTo: "42 Trail Road",
+      },
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          cadence: "Every 2 weeks",
+          seriesException: null,
+          startDate: "2026-12-31",
+        }),
+      ],
+    });
+    renderPanel(-50);
+    expect(screen.getByText("Moved")).toBeInTheDocument();
+    expect(screen.getByText(/42 Trail Road/)).toBeInTheDocument();
+  });
+
   it("copies the series and starts its repeat rule on the first visible home date", async () => {
     const data = locationWorkout([]);
     if (!data.location) throw new Error("Missing fixture");

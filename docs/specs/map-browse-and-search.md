@@ -124,7 +124,10 @@ city X" to "this workout, this address, this time" in a few interactions.
   schedules, including an unset pattern with no skipped weeks, still appear
   by weekday. A moved date appears only at its destination. For a non-weekly
   date, the venue owner and its ancestors must be active. An ordinary date at
-  home shares and exports the repeating series. Moved or exceptional dates
+  home shares and exports the repeating series. The panel and repeating
+  download include public changes through 30 days out, including cancellations,
+  moves and time changes, without adding pins. AO search previews the earliest
+  date when the AO has only dated workouts. Moved or exceptional dates
   export one meeting; closed dates offer no calendar download.
 - **AC-9** — GIVEN a location with multiple workouts WHEN its panel is open
   THEN all of that location's workouts are listed, one entry per workout with

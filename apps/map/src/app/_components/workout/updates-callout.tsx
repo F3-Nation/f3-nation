@@ -18,6 +18,7 @@ export interface UpdateInstance {
   id: number;
   seriesId: number | null;
   cadence?: string | null;
+  movedTo?: string | null;
   startDate: string;
   startTime: string | null;
   seriesException: SeriesException | null;
@@ -91,10 +92,13 @@ export function UpdatesCallout({
                     />
                     <span>
                       <span className="font-semibold">
-                        {statusLabel(status, instance.cadence)}
+                        {instance.movedTo
+                          ? "Moved"
+                          : statusLabel(status, instance.cadence)}
                       </span>
                       {" — "}
                       {formatUpdateRow(instance)}
+                      {instance.movedTo ? ` · ${instance.movedTo}` : null}
                     </span>
                   </div>
                   {note ? (

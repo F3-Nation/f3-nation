@@ -107,7 +107,6 @@ export function findNextExceptionNotice(
       status == null || instanceMapStatus(instance.seriesException) === status,
   );
 
-  // The API returns these unordered, and only the soonest is announced.
   const next = sortUpcomingInstancesByDate(matches)[0];
   if (!next) return undefined;
 

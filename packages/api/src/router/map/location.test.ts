@@ -6,7 +6,7 @@
  * - Test database to be seeded with test data
  */
 
-import { eq, schema, sql } from "@acme/db";
+import { and, eq, schema, sql } from "@acme/db";
 import {
   afterAll,
   beforeAll,
@@ -2500,6 +2500,21 @@ describe("Map Location Router", () => {
           recurrenceInterval,
           indexWithinInterval: 1,
         });
+        const away = await createTestLocation(region.id);
+        if (!away) throw new Error("Missing away venue");
+        if (cadence)
+          await db.insert(schema.eventInstances).values({
+            seriesId: series.id,
+            orgId: ao.id,
+            locationId: away.id,
+            name: series.name,
+            startDate: shiftDays(today, 30),
+            startTime: "0630",
+            description: "At the trail",
+            highlight: false,
+            isActive: true,
+            isPrivate: false,
+          });
         for (const offset of [-1, 0, 1, 2, 14, 35]) {
           await db.insert(schema.eventInstances).values({
             seriesId: series.id,
@@ -2511,7 +2526,7 @@ describe("Map Location Router", () => {
             highlight: false,
             isActive: offset !== 0,
             isPrivate: offset === 1,
-            seriesException: cadence && offset === 14 ? "closed" : null,
+            seriesException: cadence && offset !== 2 ? "closed" : null,
           });
         }
         const client = createTestClient();
@@ -2542,6 +2557,20 @@ describe("Map Location Router", () => {
         expect(result.location).toMatchObject({
           events: [],
           datedSeries: [{ id: series.id, aoId: ao.id }],
+          datedChanges: [
+            {
+              startDate: shiftDays(today, 14),
+              seriesException: "closed",
+              movedTo: null,
+            },
+            {
+              startDate: shiftDays(today, 30),
+              locationId: away.id,
+              startTime: "0630",
+              description: "At the trail",
+              movedTo: "Another location",
+            },
+          ],
           parentId: ao.id,
           regionId: region.id,
         });
@@ -2550,6 +2579,44 @@ describe("Map Location Router", () => {
         ]);
       },
     );
+
+    it("previews the soonest monthly workout first for one AO", async () => {
+      const today = await getDbCurrentDate();
+      const region = await createTestRegion();
+      if (!region) throw new Error("Missing region");
+      const ao = await createTestAO(region.id);
+      const location = await createTestLocation(region.id);
+      if (!ao || !location) throw new Error("Missing AO or location");
+      for (const offset of [20, 2]) {
+        const series = await createDatedEvent({
+          aoId: ao.id,
+          locationId: location.id,
+          label: "Monthly Ruck",
+          dayOfWeek: "saturday",
+          startDate: today,
+          recurrencePattern: "monthly",
+          recurrenceInterval: 1,
+          indexWithinInterval: 1,
+        });
+        await db.insert(schema.eventInstances).values({
+          seriesId: series.id,
+          orgId: ao.id,
+          locationId: location.id,
+          name: series.name,
+          startDate: shiftDays(today, offset),
+          startTime: "0530",
+          highlight: false,
+          isActive: true,
+          isPrivate: false,
+        });
+      }
+      const pins = await createTestClient().map.location.upcomingInstances();
+      expect(
+        pins
+          .filter((i) => i.locationId === location.id)
+          .map((i) => i.startDate),
+      ).toEqual([shiftDays(today, 2), shiftDays(today, 20)]);
+    });
 
     it("keeps the monthly series in the event directory but only weekly slots on a shared pin", async () => {
       await mockAuthWithSession(await createAdminSession());
@@ -2903,12 +2970,14 @@ describe("Map Location Router", () => {
         [inactive, 2],
         [unmapped, 2],
         [away, 3],
+        [location, 17],
         [location, 40],
       ] as const) {
         await db.insert(schema.eventInstances).values({
           seriesId: series.id,
           orgId: ao.id,
           locationId: venue.id,
+          seriesException: offset === 17 ? "closed" : null,
           startDate: shiftDays(today, offset),
           name: series.name,
           isActive: true,
@@ -2936,12 +3005,37 @@ describe("Map Location Router", () => {
         regionId: region.id,
         events: [],
         datedSeries: [],
+        datedChanges: [
+          { locationId: away.id },
+          { startDate: shiftDays(today, 17), seriesException: "closed" },
+        ],
       });
       expect((await client.event.byId({ id: series.id })).event).toMatchObject({
         recurrencePattern: "monthly",
       });
       expect(await detail(location.id)).toBeNull();
       expect(await detail(hidden.id)).toBeNull();
+      await db
+        .update(schema.events)
+        .set({ locationId: null })
+        .where(eq(schema.events.id, series.id));
+      await db
+        .update(schema.eventInstances)
+        .set({ seriesException: null })
+        .where(
+          and(
+            eq(schema.eventInstances.seriesId, series.id),
+            eq(schema.eventInstances.startDate, shiftDays(today, 17)),
+          ),
+        );
+      expect((await detail(away.id))?.datedChanges).toMatchObject([
+        { locationId: away.id },
+        { locationId: location.id, movedTo: "Another location" },
+      ]);
+      await db
+        .update(schema.events)
+        .set({ locationId: location.id })
+        .where(eq(schema.events.id, series.id));
       await db
         .update(schema.locations)
         .set({ isActive: false })

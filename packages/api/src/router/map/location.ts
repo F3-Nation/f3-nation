@@ -10,6 +10,7 @@ import {
   eq,
   exists,
   gte,
+  inArray,
   isNotNull,
   isNull,
   lte,
@@ -225,6 +226,111 @@ const getInstanceOrgsAtLocation = async (
       )
   );
 };
+
+// Generated instances carry a copy of the series description, so only
+// a description someone changed for this date is worth sending.
+// Compared trimmed and with CRLF folded, so a copy that differs only
+// in whitespace still counts as the copy.
+const instanceDescription = (seriesEvent: typeof schema.events) => sql<
+  string | null
+>`CASE
+            WHEN NULLIF(BTRIM(${schema.eventInstances.description}, E' \t\r\n'), '') IS NULL THEN NULL
+            WHEN BTRIM(REPLACE(${schema.eventInstances.description}, E'\r\n', E'\n'), E' \t\r\n')
+              IS NOT DISTINCT FROM BTRIM(REPLACE(${seriesEvent.description}, E'\r\n', E'\n'), E' \t\r\n') THEN NULL
+            ELSE ${schema.eventInstances.description}
+          END`;
+
+const addressFields = {
+  locationAddress: schema.locations.addressStreet,
+  locationAddress2: schema.locations.addressStreet2,
+  locationCity: schema.locations.addressCity,
+  locationState: schema.locations.addressState,
+  locationCountry: schema.locations.addressCountry,
+};
+
+// Keep changes to later dates out of the marker feed: only the next date
+// determines which venue gets a pin.
+const getDatedChanges = async (db: Context["db"], ids: number[]) => {
+  if (!ids.length) return [];
+  const instance = schema.eventInstances;
+  const series = schema.events;
+  const location = schema.locations;
+  const rows = await db
+    .select({
+      id: instance.id,
+      seriesId: series.id,
+      homeId: series.locationId,
+      locationId: instance.locationId,
+      startDate: instance.startDate,
+      startTime: instance.startTime,
+      endTime: instance.endTime,
+      seriesException: instance.seriesException,
+      description: instanceDescription(series),
+      address: addressFields,
+    })
+    .from(instance)
+    .innerJoin(series, eq(series.id, instance.seriesId))
+    .innerJoin(
+      location,
+      eq(
+        location.id,
+        sql`COALESCE(${instance.locationId}, ${series.locationId})`,
+      ),
+    )
+    .where(
+      and(
+        inArray(series.id, ids),
+        sql`NOT (${isWeeklySeries(series)})`,
+        isNotNull(location.latitude),
+        isNotNull(location.longitude),
+        eq(series.isActive, true),
+        eq(series.isPrivate, false),
+        orgAndAncestorsAreActive(series.orgId),
+        eq(instance.isActive, true),
+        eq(instance.isPrivate, false),
+        orgAndAncestorsAreActive(instance.orgId),
+        eq(location.isActive, true),
+        orgAndAncestorsAreActive(location.orgId),
+        gte(instance.startDate, sql`CURRENT_DATE`),
+        lte(instance.startDate, sql`CURRENT_DATE + 30`),
+        or(
+          isNotNull(instance.seriesException),
+          and(
+            isNotNull(instance.locationId),
+            sql`${instance.locationId} IS DISTINCT FROM ${series.locationId}`,
+          ),
+        ),
+      ),
+    )
+    .orderBy(instance.startDate, instance.startTime, instance.id);
+  return rows.map(({ address, homeId, ...row }) => ({
+    ...row,
+    movedTo:
+      row.locationId != null &&
+      row.locationId !== homeId &&
+      row.seriesException !== "closed"
+        ? (getFullAddress(address) ?? "Another location")
+        : null,
+  }));
+};
+
+const datedChange = z.object({
+  id: z.number().describe("Event instance ID"),
+  seriesId: z.number().describe("Parent series ID"),
+  locationId: z.number().nullable().describe("Instance venue ID, if recorded"),
+  startDate: z.string().describe("Meeting date (YYYY-MM-DD)"),
+  startTime: z.string().nullable().describe("Local start time"),
+  endTime: z.string().nullable().describe("Local end time"),
+  seriesException: z
+    .enum(SeriesException)
+    .nullable()
+    .describe("Exception type, which can be absent for a move"),
+  description: z.string().nullable().describe("Note specific to this date"),
+  movedTo: z
+    .string()
+    .nullable()
+    .describe("Destination address or fallback label for a moved meeting"),
+});
 
 const locationSeries = z.object({
   id: z.number().describe("Event ID"),
@@ -564,16 +670,7 @@ export const mapLocationRouter = os.router({
             seriesException: schema.eventInstances.seriesException,
             highlight: schema.eventInstances.highlight,
             name: schema.eventInstances.name,
-            // Generated instances carry a copy of the series description, so only
-            // a description someone changed for this date is worth sending.
-            // Compared trimmed and with CRLF folded, so a copy that differs only
-            // in whitespace still counts as the copy.
-            description: sql<string | null>`CASE
-            WHEN NULLIF(BTRIM(${schema.eventInstances.description}, E' \t\r\n'), '') IS NULL THEN NULL
-            WHEN BTRIM(REPLACE(${schema.eventInstances.description}, E'\r\n', E'\n'), E' \t\r\n')
-              IS NOT DISTINCT FROM BTRIM(REPLACE(${seriesEvent.description}, E'\r\n', E'\n'), E' \t\r\n') THEN NULL
-            ELSE ${schema.eventInstances.description}
-          END`,
+            description: instanceDescription(seriesEvent),
             lat: schema.locations.latitude,
             lon: schema.locations.longitude,
             aoName: aoOrg.name,
@@ -583,11 +680,7 @@ export const mapLocationRouter = os.router({
             aoLogo: sql<
               string | null
             >`COALESCE(NULLIF(${aoOrg.logoUrl}, ''), NULLIF(${regionOrg.logoUrl}, ''))`,
-            locationAddress: schema.locations.addressStreet,
-            locationAddress2: schema.locations.addressStreet2,
-            locationCity: schema.locations.addressCity,
-            locationState: schema.locations.addressState,
-            locationCountry: schema.locations.addressCountry,
+            ...addressFields,
             eventTypes: sql<{ id: number; name: string }[]>`COALESCE(
             json_agg(
               DISTINCT jsonb_build_object(
@@ -673,6 +766,11 @@ export const mapLocationRouter = os.router({
             seriesEvent.recurrencePattern,
             seriesEvent.recurrenceInterval,
             seriesEvent.indexWithinInterval,
+          )
+          .orderBy(
+            schema.eventInstances.startDate,
+            schema.eventInstances.startTime,
+            schema.eventInstances.id,
           );
 
         return instances.map(({ schedule, seriesDescription, ...instance }) => {
@@ -765,6 +863,12 @@ export const mapLocationRouter = os.router({
               .array(locationSeries)
               .optional()
               .describe("Local non-weekly edit targets, not weekday slots"),
+            datedChanges: z
+              .array(datedChange)
+              .optional()
+              .describe(
+                "Public changes through 30 days out for non-weekly workouts shown here",
+              ),
             instanceOrgs: z
               .array(
                 z.object({
@@ -1018,6 +1122,10 @@ export const mapLocationRouter = os.router({
         ...defaultInstanceOrgs,
         instanceOrgs,
         datedSeries,
+        datedChanges: await getDatedChanges(
+          ctx.db,
+          [...localSeriesIds].filter((id) => id != null),
+        ),
         // Need to handle empty string values for parent and region logos
         // eslint-disable-next-line @typescript-eslint/prefer-nullish-coalescing
         parentLogo: !parentLogo ? null : parentLogo,
