@@ -63,7 +63,7 @@ variable "secrets" {
 }
 
 variable "buckets" {
-  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other."
+  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other. Checked while storage.googleapis.com or storage-api.googleapis.com is enabled."
   type        = set(string)
   default     = []
 }
