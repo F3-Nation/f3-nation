@@ -21,6 +21,10 @@ nothing can create a new account with it.
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
   the trigger on `users` in
   [migration 0052](../../packages/db/drizzle/0052_refuse_retired_emails.sql).
+  The merge itself is
+  [`packages/api/src/lib/account-merge.ts`](../../packages/api/src/lib/account-merge.ts),
+  and its endpoints are in
+  [`packages/api/src/router/account-merge.ts`](../../packages/api/src/router/account-merge.ts).
 - How Slack identities link to F3 users:
   [Slack identities within a workspace](slackbot-workspace-identities.md).
 - The merge tables are in [database audit history](database-audit-history.md).
@@ -57,6 +61,20 @@ nothing can create a new account with it.
 - **AC-10** — GIVEN any code or decline token THEN only its hash is stored,
   and history records the hash only as `[redacted]`.
 
+### Merging
+
+- **AC-18** — GIVEN a completed merge THEN attendance, roles, positions,
+  achievements, API keys and expansion requests from the old accounts are on
+  the kept account. Where both accounts held the same item, one copy is kept,
+  and the higher of Q, Co-Q or PAX credit for the same event is kept. Where
+  several old accounts held it, the earliest award or expansion request moves.
+  Old Slack identities are linked to the kept account, not deleted. Old
+  sign-in accounts, sessions, OAuth codes and tokens, and Strava connections
+  are deleted, no profile field is copied, the old accounts are deleted, and no
+  row references them.
+- **AC-19** — GIVEN a completed merge THEN each old email is retired against
+  the kept account, as is every email retired earlier against an old account.
+
 ### Retired emails
 
 - **AC-21** — GIVEN a retired email WHEN anything inserts a user with it or
@@ -74,15 +92,25 @@ nothing can create a new account with it.
   acting admin's user ID, the reason and the time are stored with it, and the
   database refuses one stored without an admin or a non-blank reason. Deleting
   the admin's account later clears only the ID.
+- **AC-28** — GIVEN a nation admin WHEN they call the direct-merge endpoint
+  with a kept email, one to five old emails and a reason THEN it returns the
+  summary without changes, or, when asked to commit, merges under AC-18 and
+  AC-19 and stores the merge as a completed request with the admin and reason
+  on each old email. The merge is one transaction: any failure, or a result
+  that differs from the summary, leaves nothing changed. It is refused while an
+  old account is linked to a Slack identity or a Slack identity has its email,
+  while any of the accounts is part of another open request, and when an old
+  account is the admin's own.
 
 ## 5. Roles & authorization (RBAC)
 
 The database enforces AC-21 for every writer, including the Slackbot's own
 SQL, so no app can bypass it.
 
-| Action                                                                         | Allowed | Explicitly denied                |
-| ------------------------------------------------------------------------------ | ------- | -------------------------------- |
-| Insert a user, or change a user's email, to a retired email that is not lifted | Nobody  | Every database role the apps use |
+| Action                                                                         | Allowed                                          | Explicitly denied                |
+| ------------------------------------------------------------------------------ | ------------------------------------------------ | -------------------------------- |
+| Direct merge                                                                   | Signed-in nation admins (`nationAdminProcedure`) | Everyone else, API keys included |
+| Insert a user, or change a user's email, to a retired email that is not lifted | Nobody                                           | Every database role the apps use |
 
 ## 6. Out of scope / non-goals
 
@@ -96,8 +124,14 @@ SQL, so no app can bypass it.
 - Inserting or updating a user to a retired email fails, through both the
   TypeScript and the Python models, and a lifted email succeeds (AC-21,
   AC-23).
+- Attendance, roles, positions, awards and expansion requests held by several
+  accounts merge with the best credit kept, and every column that references a
+  user is accounted for (AC-18).
+- A merge the database refuses changes nothing (AC-28).
 
 ## 8. Observability
 
 - The trigger's refusal carries SQLSTATE `F3R01` (`RETIRED_EMAIL_SQLSTATE` in
   `@acme/db`) and no email.
+- `api.account_merge.completed` and `api.account_merge.failed` carry user and
+  request IDs, never emails. A failure adds the Postgres code and constraint.

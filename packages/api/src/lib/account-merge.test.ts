@@ -1,0 +1,844 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+
+import {
+  authSchema,
+  eq,
+  inArray,
+  RETIRED_EMAIL_SQLSTATE,
+  schema,
+  sql,
+} from "@acme/db";
+import { db } from "@acme/db/client";
+
+import type { MergeParams, MergeTx } from "./account-merge";
+import { executeMerge, planAttendance, planItems } from "./account-merge";
+import { getPgError } from "./user";
+
+const KEPT = 1;
+type Attendance = Parameters<typeof planAttendance>[0][number];
+
+const record = (
+  id: number,
+  userId: number,
+  attendanceType: Attendance["attendanceType"],
+  slot: Partial<Attendance> = {},
+): Attendance => ({
+  id,
+  userId,
+  attendanceType,
+  eventInstanceId: 10,
+  isPlanned: false,
+  ...slot,
+});
+
+const planIds = (rows: Attendance[]) => {
+  const plan = planAttendance(rows, KEPT);
+  const ids = (list: Attendance[]) => list.map((row) => row.id).sort();
+  return {
+    kept: ids(plan.kept),
+    moving: ids(plan.moving),
+    deleted: ids(plan.deleted),
+    upgrades: plan.upgrades,
+  };
+};
+
+describe("planAttendance", () => {
+  it("moves a record for a workout the kept account has none for", () => {
+    expect(
+      planIds([
+        record(1, KEPT, "pax", { eventInstanceId: 11 }),
+        record(2, 2, "q"),
+      ]),
+    ).toEqual({ kept: [1], moving: [2], deleted: [], upgrades: [] });
+  });
+
+  it.each([
+    ["pax", "pax", undefined],
+    ["pax", "co_q", "co_q"],
+    ["pax", "q", "q"],
+    ["co_q", "q", "q"],
+    ["q", "co_q", undefined],
+    ["q", "pax", undefined],
+  ] as const)(
+    "keeps the higher credit when kept is %s and old is %s",
+    (own, old, upgrade) => {
+      expect(planIds([record(1, KEPT, own), record(2, 2, old)])).toEqual({
+        kept: [1],
+        moving: [],
+        deleted: [2],
+        upgrades: upgrade ? [{ id: 1, attendanceType: upgrade }] : [],
+      });
+    },
+  );
+
+  it("treats planned and attended records of one workout separately", () => {
+    expect(
+      planIds([
+        record(1, KEPT, "pax", { isPlanned: true }),
+        record(2, 2, "q", { isPlanned: false }),
+      ]),
+    ).toEqual({ kept: [1], moving: [2], deleted: [], upgrades: [] });
+  });
+
+  it("moves one record per workout when several old accounts attended", () => {
+    expect(
+      planIds([record(1, 2, "pax"), record(2, 3, "q"), record(3, 4, "co_q")]),
+    ).toEqual({ kept: [], moving: [2], deleted: [1, 3], upgrades: [] });
+  });
+
+  it("moves the lowest id when old records tie", () => {
+    expect(planIds([record(8, 3, "q"), record(7, 2, "q")])).toMatchObject({
+      moving: [7],
+      deleted: [8],
+    });
+  });
+
+  it("takes the best credit of several old accounts for the kept record", () => {
+    expect(
+      planIds([
+        record(1, KEPT, "pax"),
+        record(2, 2, "co_q"),
+        record(3, 3, "q"),
+      ]),
+    ).toEqual({
+      kept: [1],
+      moving: [],
+      deleted: [2, 3],
+      upgrades: [{ id: 1, attendanceType: "q" }],
+    });
+  });
+});
+
+describe("planItems", () => {
+  const rows = [
+    { userId: 2, label: "early", key: "a" },
+    { userId: 3, label: "late", key: "a" },
+    { userId: 2, label: "dup", key: "b" },
+    { userId: KEPT, label: "own", key: "b" },
+  ];
+  const labels = (rule: Parameters<typeof planItems>[2]) => {
+    const plan = planItems(rows, KEPT, rule);
+    return {
+      kept: plan.kept.map((item) => item.label),
+      moving: plan.moving.map((item) => item.label),
+      deleted: plan.deleted.map((item) => item.label),
+    };
+  };
+
+  it("moves the first old copy of an item the kept account lacks", () => {
+    expect(labels("dedupe")).toEqual({
+      kept: ["own"],
+      moving: ["early"],
+      deleted: ["late", "dup"],
+    });
+  });
+
+  it("moves or deletes every old item under the other rules", () => {
+    expect(labels("move").moving).toEqual(["early", "late", "dup"]);
+    expect(labels("delete").deleted).toEqual(["early", "late", "dup"]);
+  });
+});
+
+// AC-18 and AC-19 of docs/specs/account-merge.md, against the database. Each
+// test runs in a transaction that is rolled back.
+const rollback = new Error("rollback account merge fixture");
+
+async function fixture(run: (tx: MergeTx) => Promise<void>) {
+  try {
+    await db.transaction(async (tx) => {
+      await run(tx);
+      throw rollback;
+    });
+  } catch (error) {
+    if (error !== rollback) throw error;
+  }
+}
+
+const one = <T>(rows: T[]): T => {
+  const [row] = rows;
+  if (!row) throw new Error("expected one row");
+  return row;
+};
+
+const addUser = async (
+  tx: MergeTx,
+  name: string,
+  profile: Partial<typeof schema.users.$inferInsert> = {},
+) => {
+  const email = `${name}-${randomUUID()}@example.test`;
+  const { userId } = one(
+    await tx
+      .insert(schema.users)
+      .values({ email, ...profile })
+      .returning({ userId: schema.users.id }),
+  );
+  return { userId, email };
+};
+
+const addAccounts = async (tx: MergeTx) => {
+  const kept = await addUser(tx, "Kept");
+  const first = await addUser(tx, "Old-First");
+  const second = await addUser(tx, "Old-Second");
+  const params: MergeParams = { kept, olds: [first, second] };
+  return { kept, first, second, params };
+};
+
+const addOrg = async (tx: MergeTx) =>
+  one(
+    await tx
+      .insert(schema.orgs)
+      .values({ name: "Merge Region", orgType: "region", isActive: true })
+      .returning({ id: schema.orgs.id }),
+  ).id;
+
+const addWorkout = async (tx: MergeTx, orgId: number) =>
+  one(
+    await tx
+      .insert(schema.eventInstances)
+      .values({
+        name: "Merge Workout",
+        orgId,
+        isActive: true,
+        highlight: false,
+        startDate: "2026-01-01",
+      })
+      .returning({ id: schema.eventInstances.id }),
+  ).id;
+
+const refusal = async (tx: MergeTx, params: MergeParams) => {
+  try {
+    await tx.transaction((inner) => executeMerge(inner, params));
+  } catch (error) {
+    return error;
+  }
+  return undefined;
+};
+
+const addRequest = async (
+  tx: MergeTx,
+  keptUserId: number,
+  values: Partial<typeof schema.accountMergeRequests.$inferInsert> = {},
+) =>
+  one(
+    await tx
+      .insert(schema.accountMergeRequests)
+      .values({ keptUserId, expiresAt: "2999-01-01", ...values })
+      .returning({ id: schema.accountMergeRequests.id }),
+  ).id;
+
+describe("executeMerge", () => {
+  it("knows every column that references a user", async () => {
+    // A column missing here is one the merge doesn't handle: rows in a new
+    // table would block the merge, or be deleted with the old account.
+    const rows = await db.execute<{ reference: string }>(sql`
+      SELECT c.conrelid::regclass || '.' || a.attname AS reference
+      FROM pg_constraint c
+      JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+      WHERE c.contype = 'f' AND c.confrelid = 'public.users'::regclass
+      ORDER BY 1`);
+    expect(rows.map((row) => row.reference).sort()).toEqual([
+      "account_merge_request_emails.decline_cleared_by_user_id",
+      "account_merge_request_emails.old_user_id",
+      "account_merge_request_emails.override_by_user_id",
+      "account_merge_requests.kept_user_id",
+      "achievements_x_users.user_id",
+      "api_keys.owner_id",
+      "attendance.user_id",
+      "auth.better_auth_user.f3_user_id",
+      "auth.oauth_access_tokens.user_id",
+      "auth.oauth_authorization_codes.user_id",
+      "auth.oauth_refresh_tokens.user_id",
+      "auth_accounts.user_id",
+      "auth_sessions.user_id",
+      "expansions_x_users.user_id",
+      "positions_x_orgs_x_users.user_id",
+      "retired_emails.lifted_by_user_id",
+      "retired_emails.retired_into_user_id",
+      "roles_x_users_x_org.user_id",
+      "slack_users.user_id",
+      "user_strava_credentials.user_id",
+    ]);
+  });
+
+  it("moves attendance and copies the highest credit", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      const orgId = await addOrg(tx);
+      const shared = await addWorkout(tx, orgId);
+      const planned = await addWorkout(tx, orgId);
+      const oldOnly = await addWorkout(tx, orgId);
+      const add = (
+        userId: number,
+        eventInstanceId: number,
+        attendanceType: "pax" | "co_q" | "q",
+        isPlanned = false,
+      ) =>
+        tx
+          .insert(schema.attendance)
+          .values({ userId, eventInstanceId, attendanceType, isPlanned });
+      await add(kept.userId, shared, "pax");
+      await add(first.userId, shared, "co_q");
+      // A workout has at most one planned Q, so the old one must be deleted
+      // before the kept record becomes one.
+      await add(kept.userId, planned, "pax", true);
+      await add(first.userId, planned, "q", true);
+      await add(first.userId, oldOnly, "pax");
+      await add(second.userId, oldOnly, "q");
+
+      const summary = await executeMerge(tx, params);
+
+      expect(summary.attendance).toEqual({
+        kept: { attended: 1, planned: 1, q: 0, coQ: 0 },
+        moving: { attended: 1, planned: 0, q: 1, coQ: 0 },
+        deleted: { attended: 2, planned: 1, q: 1, coQ: 1 },
+        upgraded: 2,
+      });
+      const rows = await tx
+        .select({
+          userId: schema.attendance.userId,
+          workout: schema.attendance.eventInstanceId,
+          type: schema.attendance.attendanceType,
+          isPlanned: schema.attendance.isPlanned,
+        })
+        .from(schema.attendance)
+        .where(
+          inArray(schema.attendance.eventInstanceId, [
+            shared,
+            planned,
+            oldOnly,
+          ]),
+        )
+        .orderBy(schema.attendance.eventInstanceId);
+      expect(rows).toEqual([
+        {
+          userId: kept.userId,
+          workout: shared,
+          type: "co_q",
+          isPlanned: false,
+        },
+        { userId: kept.userId, workout: planned, type: "q", isPlanned: true },
+        { userId: kept.userId, workout: oldOnly, type: "q", isPlanned: false },
+      ]);
+    });
+  });
+
+  it("moves one copy of each role, position, award and expansion request", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      const orgId = await addOrg(tx);
+      const otherOrgId = await addOrg(tx);
+      const role = one(
+        await tx
+          .select({ id: schema.roles.id })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, "editor")),
+      );
+      const position = one(
+        await tx
+          .insert(schema.positions)
+          .values({ name: "Weasel Shaker", orgId })
+          .returning({ id: schema.positions.id }),
+      );
+      const award = one(
+        await tx
+          .insert(schema.achievements)
+          .values({ name: "The Six Pack" })
+          .returning({ id: schema.achievements.id }),
+      );
+      const area = one(
+        await tx
+          .insert(schema.expansions)
+          .values({
+            area: "Nowhere",
+            pinnedLat: 0,
+            pinnedLon: 0,
+            userLat: 0,
+            userLon: 0,
+            interestedInOrganizing: true,
+          })
+          .returning({ id: schema.expansions.id }),
+      );
+      // The kept account and both old ones share `orgId`; only the old ones
+      // hold `otherOrgId`, so exactly one of those copies has to move.
+      const holders = [
+        [kept.userId, orgId],
+        [first.userId, orgId],
+        [first.userId, otherOrgId],
+        [second.userId, otherOrgId],
+      ] as const;
+      await tx.insert(schema.rolesXUsersXOrg).values(
+        holders.map(([userId, org]) => ({
+          userId,
+          orgId: org,
+          roleId: role.id,
+        })),
+      );
+      await tx.insert(schema.positionsXOrgsXUsers).values(
+        holders.map(([userId, org]) => ({
+          userId,
+          orgId: org,
+          positionId: position.id,
+        })),
+      );
+      const awarded = (userId: number, awardYear: number, day: string) => ({
+        userId,
+        achievementId: award.id,
+        awardYear,
+        dateAwarded: `2026-01-${day} 00:00:00`,
+      });
+      await tx
+        .insert(schema.achievementsXUsers)
+        .values([
+          awarded(kept.userId, 2025, "09"),
+          awarded(first.userId, 2025, "01"),
+          awarded(first.userId, 2026, "05"),
+          awarded(second.userId, 2026, "02"),
+        ]);
+      await tx.insert(schema.expansionsXUsers).values([
+        {
+          userId: first.userId,
+          expansionId: area.id,
+          requestDate: "2026-01-05 00:00:00",
+          notes: "late",
+        },
+        {
+          userId: second.userId,
+          expansionId: area.id,
+          requestDate: "2026-01-02 00:00:00",
+          notes: "early",
+        },
+      ]);
+
+      const summary = await executeMerge(tx, params);
+
+      const outcome = (
+        category: "roles" | "positions" | "achievements" | "expansionRequests",
+      ) => {
+        const { kept, moving, deleted } = summary[category];
+        return [kept.length, moving.length, deleted.length];
+      };
+      expect(outcome("roles")).toEqual([1, 1, 2]);
+      expect(outcome("positions")).toEqual([1, 1, 2]);
+      expect(outcome("achievements")).toEqual([1, 1, 2]);
+      expect(outcome("expansionRequests")).toEqual([0, 1, 1]);
+      expect(summary.roles.moving).toEqual([
+        { userId: first.userId, label: "Merge Region: editor", count: 1 },
+      ]);
+      expect(summary.achievements.moving).toEqual([
+        { userId: second.userId, label: "The Six Pack 2026", count: 1 },
+      ]);
+
+      const orgsOf = async (
+        table:
+          typeof schema.rolesXUsersXOrg | typeof schema.positionsXOrgsXUsers,
+      ) =>
+        (
+          await tx
+            .select({ userId: table.userId, orgId: table.orgId })
+            .from(table)
+            .where(inArray(table.orgId, [orgId, otherOrgId]))
+            .orderBy(table.orgId)
+        ).map((row) => [row.userId, row.orgId]);
+      const both = [
+        [kept.userId, orgId],
+        [kept.userId, otherOrgId],
+      ];
+      expect(await orgsOf(schema.rolesXUsersXOrg)).toEqual(both);
+      expect(await orgsOf(schema.positionsXOrgsXUsers)).toEqual(both);
+      // The kept account's own award stays, and the earlier old one moves.
+      expect(
+        await tx
+          .select({
+            userId: schema.achievementsXUsers.userId,
+            year: schema.achievementsXUsers.awardYear,
+            date: schema.achievementsXUsers.dateAwarded,
+          })
+          .from(schema.achievementsXUsers)
+          .where(eq(schema.achievementsXUsers.achievementId, award.id))
+          .orderBy(schema.achievementsXUsers.awardYear),
+      ).toEqual([
+        { userId: kept.userId, year: 2025, date: "2026-01-09 00:00:00" },
+        { userId: kept.userId, year: 2026, date: "2026-01-02 00:00:00" },
+      ]);
+      expect(
+        await tx
+          .select({
+            userId: schema.expansionsXUsers.userId,
+            notes: schema.expansionsXUsers.notes,
+          })
+          .from(schema.expansionsXUsers)
+          .where(eq(schema.expansionsXUsers.expansionId, area.id)),
+      ).toEqual([{ userId: kept.userId, notes: "early" }]);
+    });
+  });
+
+  it("moves API keys and Slack accounts", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, params } = await addAccounts(tx);
+      const key = one(
+        await tx
+          .insert(schema.apiKeys)
+          .values({ key: randomUUID(), name: "Old key", ownerId: first.userId })
+          .returning({ id: schema.apiKeys.id }),
+      );
+      const slack = one(
+        await tx
+          .insert(schema.slackUsers)
+          .values({
+            slackId: `U${randomUUID()}`,
+            slackTeamId: "T-MERGE",
+            userName: "oldie",
+            email: "elsewhere@example.test",
+            isAdmin: false,
+            isOwner: false,
+            isBot: false,
+            userId: first.userId,
+          })
+          .returning({ id: schema.slackUsers.id }),
+      );
+
+      const summary = await executeMerge(tx, params);
+
+      expect(summary.apiKeys.moving).toEqual([
+        { userId: first.userId, label: "Old key", count: 1 },
+      ]);
+      expect(summary.slackIdentities.moving).toEqual([
+        { userId: first.userId, label: "oldie in T-MERGE", count: 1 },
+      ]);
+      expect(
+        await tx
+          .select({ ownerId: schema.apiKeys.ownerId })
+          .from(schema.apiKeys)
+          .where(eq(schema.apiKeys.id, key.id)),
+      ).toEqual([{ ownerId: kept.userId }]);
+      expect(
+        await tx
+          .select({ userId: schema.slackUsers.userId })
+          .from(schema.slackUsers)
+          .where(eq(schema.slackUsers.id, slack.id)),
+      ).toEqual([{ userId: kept.userId }]);
+    });
+  });
+
+  it("deletes the old accounts' sign-ins and leaves the kept one's", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, params } = await addAccounts(tx);
+      const client = one(
+        await tx
+          .insert(authSchema.oauthClients)
+          .values({
+            id: randomUUID(),
+            name: "Client",
+            clientSecretHash: "hash",
+            redirectUris: "[]",
+            allowedOrigin: "https://example.test",
+          })
+          .returning({ id: authSchema.oauthClients.id }),
+      );
+      const expiresAt = "2999-01-01";
+      for (const { userId, email } of [kept, first]) {
+        await tx.insert(authSchema.betterAuthUser).values({
+          id: String(userId),
+          name: "Name",
+          email,
+        });
+        await tx.insert(authSchema.betterAuthSession).values({
+          id: randomUUID(),
+          token: randomUUID(),
+          userId: String(userId),
+          expiresAt: new Date(expiresAt),
+        });
+        await tx
+          .insert(schema.authSessions)
+          .values({ sessionToken: randomUUID(), userId, expires: expiresAt });
+        await tx.insert(schema.authAccounts).values({
+          userId,
+          type: "email",
+          provider: "email",
+          providerAccountId: randomUUID(),
+        });
+        const token = { clientId: client.id, userId, expiresAt };
+        await tx.insert(authSchema.oauthAuthorizationCodes).values({
+          ...token,
+          code: randomUUID(),
+          redirectUri: "https://example.test",
+        });
+        await tx
+          .insert(authSchema.oauthAccessTokens)
+          .values({ ...token, token: randomUUID() });
+        await tx
+          .insert(authSchema.oauthRefreshTokens)
+          .values({ ...token, token: randomUUID() });
+        await tx.insert(schema.userStravaCredentials).values({
+          userId,
+          athleteId: userId,
+          accessToken: "access",
+          refreshToken: "refresh",
+          expiresAt: 1,
+        });
+      }
+
+      const summary = await executeMerge(tx, params);
+
+      const labels = [
+        "Sign-in account",
+        "App session",
+        "Legacy sign-in account",
+        "OAuth authorization code",
+        "OAuth access token",
+        "OAuth refresh token",
+        "Strava connection",
+      ];
+      const items = (userId: number) =>
+        labels.map((label) => ({ label, userId, count: 1 }));
+      expect(summary.connections).toEqual({
+        kept: items(kept.userId),
+        moving: [],
+        deleted: items(first.userId),
+      });
+      const holders = await tx.execute<{ source: string; user_id: string }>(sql`
+        SELECT * FROM (
+          SELECT 'better_auth_user' AS source, f3_user_id::text AS user_id FROM auth.better_auth_user
+          UNION ALL SELECT 'better_auth_session', user_id FROM auth.better_auth_session
+          UNION ALL SELECT 'auth_sessions', user_id::text FROM auth_sessions
+          UNION ALL SELECT 'auth_accounts', user_id::text FROM auth_accounts
+          UNION ALL SELECT 'oauth_authorization_codes', user_id::text FROM auth.oauth_authorization_codes
+          UNION ALL SELECT 'oauth_access_tokens', user_id::text FROM auth.oauth_access_tokens
+          UNION ALL SELECT 'oauth_refresh_tokens', user_id::text FROM auth.oauth_refresh_tokens
+          UNION ALL SELECT 'strava', user_id::text FROM user_strava_credentials
+        ) s
+        WHERE user_id IN (${String(kept.userId)}, ${String(first.userId)})`);
+      expect(holders).toHaveLength(8);
+      expect(new Set(holders.map((row) => row.user_id))).toEqual(
+        new Set([String(kept.userId)]),
+      );
+    });
+  });
+
+  it("copies no profile field, and names those only an old account has", async () => {
+    await fixture(async (tx) => {
+      const kept = await addUser(tx, "Kept", { f3Name: "Tackle", phone: " " });
+      const old = await addUser(tx, "Old", {
+        f3Name: "Other",
+        phone: "555-0100",
+        emergencyContact: "Mom",
+        lastName: "",
+      });
+
+      const summary = await executeMerge(tx, { kept, olds: [old] });
+
+      expect(summary.oldAccounts).toEqual([
+        {
+          ...old,
+          f3Name: "Other",
+          lostProfileFields: ["phone", "emergencyContact"],
+        },
+      ]);
+      expect(
+        await tx
+          .select({
+            f3Name: schema.users.f3Name,
+            phone: schema.users.phone,
+            emergencyContact: schema.users.emergencyContact,
+          })
+          .from(schema.users)
+          .where(inArray(schema.users.id, [kept.userId, old.userId])),
+      ).toEqual([{ f3Name: "Tackle", phone: " ", emergencyContact: null }]);
+    });
+  });
+
+  it("retires every old email, including one that was lifted before", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      await tx.insert(schema.retiredEmails).values({
+        email: first.email,
+        retiredAt: "2020-01-01",
+        liftedAt: "2020-02-01",
+        liftReason: "asked",
+        liftedByUserId: kept.userId,
+      });
+      const requestId = await addRequest(tx, kept.userId);
+
+      await executeMerge(tx, { ...params, requestId });
+
+      const retired = await tx
+        .select()
+        .from(schema.retiredEmails)
+        .where(inArray(schema.retiredEmails.email, [first.email, second.email]))
+        .orderBy(schema.retiredEmails.email);
+      expect(retired).toEqual(
+        [first, second].map(({ email }) => ({
+          email,
+          retiredIntoUserId: kept.userId,
+          requestId,
+          retiredAt: expect.not.stringMatching(/^2020/) as string,
+          liftedByUserId: null,
+          liftedAt: null,
+          liftReason: null,
+        })),
+      );
+      const reuse = tx.transaction((inner) =>
+        inner.insert(schema.users).values({ email: first.email.toUpperCase() }),
+      );
+      await expect(reuse.catch(getPgError)).resolves.toMatchObject({
+        code: RETIRED_EMAIL_SQLSTATE,
+      });
+    });
+  });
+
+  it("keeps earlier merges and admin actions on the kept account", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, params } = await addAccounts(tx);
+      const other = await addUser(tx, "Other");
+      const at = "2026-01-01 00:00:00";
+      const completed = await addRequest(tx, first.userId, {
+        status: "completed",
+      });
+      const stale = await addRequest(tx, first.userId, {
+        expiresAt: "2020-01-01",
+      });
+      await tx.insert(schema.accountMergeRequestEmails).values({
+        requestId: await addRequest(tx, other.userId),
+        oldEmail: "elsewhere@example.test",
+        overrideByUserId: first.userId,
+        overrideReason: "asked",
+        overrideAt: at,
+        overrideHoldUntil: at,
+        declineClearedByUserId: first.userId,
+        declineClearedReason: "asked",
+        declineClearedAt: at,
+      });
+      await tx.insert(schema.retiredEmails).values({
+        email: `chain-${randomUUID()}@example.test`,
+        retiredIntoUserId: first.userId,
+        liftedByUserId: first.userId,
+        liftedAt: at,
+        liftReason: "asked",
+      });
+
+      await executeMerge(tx, params);
+
+      expect(
+        await tx
+          .select({
+            id: schema.accountMergeRequests.id,
+            status: schema.accountMergeRequests.status,
+          })
+          .from(schema.accountMergeRequests)
+          .where(eq(schema.accountMergeRequests.keptUserId, kept.userId))
+          .orderBy(schema.accountMergeRequests.id),
+      ).toEqual([
+        { id: completed, status: "completed" },
+        { id: stale, status: "expired" },
+      ]);
+      expect(
+        await tx
+          .select({
+            override: schema.accountMergeRequestEmails.overrideByUserId,
+            cleared: schema.accountMergeRequestEmails.declineClearedByUserId,
+          })
+          .from(schema.accountMergeRequestEmails)
+          .where(
+            eq(
+              schema.accountMergeRequestEmails.oldEmail,
+              "elsewhere@example.test",
+            ),
+          ),
+      ).toEqual([{ override: kept.userId, cleared: kept.userId }]);
+      expect(
+        await tx
+          .select({ into: schema.retiredEmails.retiredIntoUserId })
+          .from(schema.retiredEmails)
+          .where(eq(schema.retiredEmails.liftedByUserId, kept.userId)),
+      ).toEqual([{ into: kept.userId }]);
+    });
+  });
+
+  it.each([
+    ["an old account is the kept one", "first", undefined],
+    ["an old account is listed", "other", "first"],
+    ["the kept account is listed", "other", "kept"],
+  ] as const)(
+    "refuses while %s in someone's open request",
+    async (_name, requester, listed) => {
+      await fixture(async (tx) => {
+        const { params, ...accounts } = await addAccounts(tx);
+        const users = { ...accounts, other: await addUser(tx, "Other") };
+        const requestId = await addRequest(tx, users[requester].userId);
+        if (listed)
+          await tx.insert(schema.accountMergeRequestEmails).values({
+            requestId,
+            oldUserId: users[listed].userId,
+            oldEmail: users[listed].email,
+          });
+
+        expect(await refusal(tx, params)).toMatchObject({
+          code: "CONFLICT",
+          data: { reason: "open_request", requestId },
+        });
+
+        await tx
+          .update(schema.accountMergeRequests)
+          .set({ expiresAt: "2020-01-01" })
+          .where(eq(schema.accountMergeRequests.id, requestId));
+        expect(await refusal(tx, params)).toBeUndefined();
+      });
+    },
+  );
+
+  it("isn't blocked by the request it completes", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, params } = await addAccounts(tx);
+      const requestId = await addRequest(tx, kept.userId);
+      await tx.insert(schema.accountMergeRequestEmails).values({
+        requestId,
+        oldUserId: first.userId,
+        oldEmail: first.email,
+      });
+      expect(await refusal(tx, params)).toMatchObject({ code: "CONFLICT" });
+
+      expect(await refusal(tx, { ...params, requestId })).toBeUndefined();
+    });
+  });
+
+  it.each(["kept", "first"] as const)(
+    "refuses when the %s account's email changed since it was chosen",
+    async (changed) => {
+      await fixture(async (tx) => {
+        const { params, ...accounts } = await addAccounts(tx);
+        const { userId } = accounts[changed];
+        await tx
+          .update(schema.users)
+          .set({ email: `moved-${randomUUID()}@example.test` })
+          .where(eq(schema.users.id, userId));
+
+        expect(await refusal(tx, params)).toMatchObject({
+          code: "CONFLICT",
+          data: { reason: "account_changed", userId },
+        });
+      });
+    },
+  );
+
+  it("refuses when the kept account doesn't end up as the summary says", async () => {
+    await fixture(async (tx) => {
+      const { first, params } = await addAccounts(tx);
+      await tx
+        .insert(schema.apiKeys)
+        .values({ key: randomUUID(), name: "Old key", ownerId: first.userId });
+      // Silently drops the move, as a write the engine doesn't expect would.
+      await tx.execute(sql`
+        CREATE FUNCTION pg_temp.skip_row() RETURNS trigger LANGUAGE plpgsql
+        AS 'BEGIN RETURN NULL; END'`);
+      await tx.execute(sql`
+        CREATE TRIGGER skip_move BEFORE UPDATE ON api_keys
+        FOR EACH ROW EXECUTE FUNCTION pg_temp.skip_row()`);
+
+      expect(await refusal(tx, params)).toMatchObject({
+        code: "CONFLICT",
+        data: { reason: "data_changed", categories: ["apiKeys"] },
+      });
+    });
+  });
+});

@@ -1,0 +1,187 @@
+import { ORPCError } from "@orpc/server";
+import { z } from "zod";
+
+import { inArray, or, schema, sql, toAuditUserId } from "@acme/db";
+
+import {
+  AccountMergeRefusal,
+  executeMerge,
+  lockMergeAccounts,
+  mergeSummarySchema,
+  previewMerge,
+  refuseMerge,
+  resolveMergeAccounts,
+} from "../lib/account-merge";
+import type { MergeParams, MergeTx } from "../lib/account-merge";
+import { getPgError } from "../lib/user";
+import { logError, logInfo } from "../logger";
+import type { Context } from "../shared";
+import { nationAdminProcedure } from "../shared";
+
+const MAX_OLD_ACCOUNTS = 5;
+
+const emailSchema = z.string().trim().toLowerCase().pipe(z.email());
+
+/**
+ * Refuses old accounts that a Slack workspace still knows. Until the API can
+ * ask Slack whether such an identity is still in use, its next sync could look
+ * for an account with the retired email.
+ */
+const refuseSlackIdentities = async (
+  db: Context["db"] | MergeTx,
+  olds: MergeParams["olds"],
+) => {
+  const [identity] = await db
+    .select({ id: schema.slackUsers.id })
+    .from(schema.slackUsers)
+    .where(
+      or(
+        inArray(
+          schema.slackUsers.userId,
+          olds.map((old) => old.userId),
+        ),
+        inArray(
+          sql`lower(trim(${schema.slackUsers.email}))`,
+          olds.map((old) => old.email.toLowerCase()),
+        ),
+      ),
+    )
+    .limit(1);
+  if (identity)
+    throw refuseMerge(
+      "PRECONDITION_FAILED",
+      AccountMergeRefusal.slackIdentityLinked,
+      "An old account is still linked to Slack, or a Slack profile still has its email.",
+    );
+};
+
+/** Stores who ran a direct merge and why, as a completed, overridden request. */
+const recordDirectMerge = async (
+  tx: MergeTx,
+  { kept, olds }: MergeParams,
+  { adminId, reason }: { adminId: number; reason: string },
+) => {
+  const now = sql`timezone('utc'::text, now())`;
+  const [request] = await tx
+    .insert(schema.accountMergeRequests)
+    .values({ keptUserId: kept.userId, status: "completed", expiresAt: now })
+    .returning({ id: schema.accountMergeRequests.id });
+  if (!request)
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "The merge could not be recorded.",
+    });
+  await tx.insert(schema.accountMergeRequestEmails).values(
+    olds.map((old) => ({
+      requestId: request.id,
+      oldUserId: old.userId,
+      oldEmail: old.email,
+      status: "override_hold" as const,
+      overrideByUserId: adminId,
+      overrideReason: reason,
+      overrideAt: now,
+      overrideHoldUntil: now,
+    })),
+  );
+  return request.id;
+};
+
+export const accountMergeRouter = {
+  adminDirectMerge: nationAdminProcedure
+    .input(
+      z.object({
+        keptEmail: emailSchema.describe("Email of the account to keep."),
+        oldEmails: z
+          .array(emailSchema)
+          .min(1)
+          .max(MAX_OLD_ACCOUNTS)
+          .describe(
+            `Emails of the accounts to merge into the kept one and delete, 1 to ${MAX_OLD_ACCOUNTS}.`,
+          ),
+        reason: z
+          .string()
+          .trim()
+          .min(1)
+          .max(1000)
+          .describe("Why this merge is done by an admin. Stored with it."),
+        commit: z
+          .boolean()
+          .default(false)
+          .describe(
+            "False returns the summary and changes nothing. True merges, which can't be undone.",
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/admin-direct-merge",
+      tags: ["account-merge"],
+      summary: "Preview or run an account merge",
+      description:
+        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while an old account is linked to Slack or part of an open merge request. Requires a signed-in F3 Nation admin; API keys are refused.",
+    })
+    .output(
+      z.object({
+        committed: z.boolean().describe("Whether the merge was carried out."),
+        summary: mergeSummarySchema.describe(
+          "What the merge does, or did when committed is true.",
+        ),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const adminId = toAuditUserId(ctx.session?.id);
+      if (adminId === null)
+        throw new ORPCError("UNAUTHORIZED", {
+          message: "A merge is recorded with the person who ran it. Sign in.",
+        });
+
+      const accounts = await resolveMergeAccounts(ctx.db, input);
+      const ids = {
+        keptUserId: accounts.kept.userId,
+        oldUserIds: accounts.olds.map((old) => old.userId),
+      };
+      if (ids.oldUserIds.includes(adminId))
+        throw refuseMerge(
+          "BAD_REQUEST",
+          AccountMergeRefusal.ownAccount,
+          "You can't delete the account you are signed in with. Sign in with the one to keep.",
+        );
+
+      if (!input.commit) {
+        await refuseSlackIdentities(ctx.db, accounts.olds);
+        return {
+          committed: false,
+          summary: await previewMerge(ctx.db, accounts),
+        };
+      }
+
+      try {
+        const { requestId, summary } = await ctx.db.transaction(async (tx) => {
+          await lockMergeAccounts(tx, accounts);
+          await refuseSlackIdentities(tx, accounts.olds);
+          const requestId = await recordDirectMerge(tx, accounts, {
+            adminId,
+            reason: input.reason,
+          });
+          return {
+            requestId,
+            summary: await executeMerge(tx, { ...accounts, requestId }),
+          };
+        });
+        logInfo("api.account_merge.completed", { ...ids, requestId, adminId });
+        return { committed: true, summary };
+      } catch (error) {
+        if (error instanceof ORPCError) throw error;
+        // The raw error can hold an email, so only its database code is logged.
+        const pg = getPgError(error);
+        logError("api.account_merge.failed", {
+          ...ids,
+          adminId,
+          pgCode: pg?.code,
+          constraint: pg?.constraint_name,
+        });
+        throw new ORPCError("INTERNAL_SERVER_ERROR", {
+          message: "The merge failed and nothing was changed.",
+        });
+      }
+    }),
+};
