@@ -2515,18 +2515,26 @@ describe("Map Location Router", () => {
             isActive: true,
             isPrivate: false,
           });
-        for (const offset of [-1, 0, 1, 2, 14, 35]) {
+        for (const offset of [-1, 0, 1, 2, 14, 16, 18, 19, 35]) {
           await db.insert(schema.eventInstances).values({
             seriesId: series.id,
             orgId: ao.id,
             locationId: location.id,
             name: series.name,
             startDate: shiftDays(today, offset),
-            startTime: "0530",
+            startTime:
+              cadence && offset === 16
+                ? "0715"
+                : cadence && offset === 18
+                  ? null
+                  : "0530",
+            endTime:
+              cadence && (offset === 18 || offset === 19) ? "0645" : null,
             highlight: false,
             isActive: offset !== 0,
             isPrivate: offset === 1,
-            seriesException: cadence && offset !== 2 ? "closed" : null,
+            seriesException:
+              cadence && ![2, 16, 18, 19].includes(offset) ? "closed" : null,
           });
         }
         const client = createTestClient();
@@ -2562,6 +2570,23 @@ describe("Map Location Router", () => {
               startDate: shiftDays(today, 14),
               seriesException: "closed",
               movedTo: null,
+            },
+            {
+              startDate: shiftDays(today, 16),
+              seriesException: "different-time",
+              startTime: "0715",
+            },
+            {
+              startDate: shiftDays(today, 18),
+              seriesException: "different-time",
+              startTime: "0530",
+              endTime: "0645",
+            },
+            {
+              startDate: shiftDays(today, 19),
+              seriesException: "different-time",
+              startTime: "0530",
+              endTime: "0645",
             },
             {
               startDate: shiftDays(today, 30),

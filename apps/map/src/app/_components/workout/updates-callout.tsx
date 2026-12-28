@@ -21,6 +21,7 @@ export interface UpdateInstance {
   movedTo?: string | null;
   startDate: string;
   startTime: string | null;
+  endTime?: string | null;
   seriesException: SeriesException | null;
   /** Null unless someone wrote this date its own description. */
   description: string | null;
@@ -39,7 +40,14 @@ function formatUpdateRow(instance: UpdateInstance) {
       : null;
   // The workout name is deliberately absent: every row carries the same one, and
   // it is already the modal's title a line above.
-  return time ? `${date} at ${time}` : date;
+  if (!time) return date;
+  const end =
+    instance.seriesException === "different-time" && instance.endTime
+      ? dayjs(instance.endTime, START_END_TIME_DB_FORMAT).format(
+          START_END_TIME_DISPLAY_FORMAT,
+        )
+      : null;
+  return `${date} at ${time}${end ? "–" + end : ""}`;
 }
 
 /**

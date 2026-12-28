@@ -1567,44 +1567,64 @@ describe("WorkoutDetailsContent panel content", () => {
     ).toBeNull();
   });
 
-  it("shows and excludes a later closed date from a biweekly home download", async () => {
-    const data = locationWorkout([]);
-    if (!data.location) throw new Error("Missing fixture");
-    data.location.datedSeries = [
-      {
-        ...roost(2, "thursday"),
-        startDate: "2026-12-31",
-        recurrencePattern: "weekly",
-        recurrenceInterval: 2,
-      },
-    ];
-    data.location.datedChanges = [
-      {
-        ...roostDate({
-          id: 51,
-          startDate: "2027-01-14",
-          description: "Park closed",
-        }),
-        seriesId: 2,
-        movedTo: null,
-      },
-    ];
-    queryStates.set("locationWorkout", { data });
-    queryStates.set("upcomingInstances", {
-      data: [
-        roostDate({
-          cadence: "Every 2 weeks",
-          seriesException: null,
+  it.each([
+    ["closed", "0515", "5:15AM"],
+    ["different-time", "0715", "7:15AM"],
+    ["different-time", "0515", "5:15AM"],
+  ] as const)(
+    "shows a later %s date at %s and adjusts the biweekly download",
+    async (seriesException, startTime, displayTime) => {
+      const data = locationWorkout([]);
+      if (!data.location) throw new Error("Missing fixture");
+      data.location.datedSeries = [
+        {
+          ...roost(2, "thursday"),
           startDate: "2026-12-31",
-        }),
-      ],
-    });
-    renderPanel(-50);
-    const ics = await downloadedIcs();
-    expect(ics).toContain("EXDATE:20270114T051500");
-    expect(screen.getByText("Park closed")).toBeInTheDocument();
-    expect(screen.getByText(/1\/14/)).toBeInTheDocument();
-  });
+          recurrencePattern: "weekly",
+          recurrenceInterval: 2,
+        },
+      ];
+      data.location.datedChanges = [
+        {
+          ...roostDate({
+            id: 51,
+            startDate: "2027-01-14",
+            seriesException,
+            startTime,
+            endTime: "0800",
+            description: seriesException === "closed" ? "Park closed" : null,
+          }),
+          seriesId: 2,
+          movedTo: null,
+        },
+      ];
+      queryStates.set("locationWorkout", { data });
+      queryStates.set("upcomingInstances", {
+        data: [
+          roostDate({
+            cadence: "Every 2 weeks",
+            seriesException: null,
+            startDate: "2026-12-31",
+          }),
+        ],
+      });
+      renderPanel(-50);
+      const ics = await downloadedIcs();
+      if (seriesException === "closed") {
+        expect(ics).toContain("EXDATE:20270114T051500");
+        expect(screen.getByText("Park closed")).toBeInTheDocument();
+      } else {
+        expect(ics).toContain("RECURRENCE-ID:20270114T051500");
+        expect(ics).toContain(`DTSTART:20270114T${startTime}00`);
+        expect(ics).toContain("DTEND:20270114T080000");
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          `${displayTime}–8:00AM`,
+        );
+        expect(screen.getByText("Different time")).toBeInTheDocument();
+      }
+      expect(screen.getByText(/1\/14/)).toBeInTheDocument();
+    },
+  );
 
   it("shows the destination of a later move without a note", () => {
     const data = locationWorkout([]);

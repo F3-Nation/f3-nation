@@ -248,6 +248,25 @@ const addressFields = {
   locationCountry: schema.locations.addressCountry,
 };
 
+// An instance can be rescheduled without an explicit exception flag.
+const datedException = (series: typeof schema.events) => {
+  const instance = schema.eventInstances;
+  return sql<
+    (typeof schema.eventInstances.$inferSelect)["seriesException"]
+  >`COALESCE(${instance.seriesException}::text,
+    CASE WHEN NOT (${isWeeklySeries(series)}) AND (
+      (${instance.startTime} IS NOT NULL AND ${instance.startTime} IS DISTINCT FROM ${series.startTime})
+      OR (${instance.endTime} IS NOT NULL AND ${instance.endTime} IS DISTINCT FROM ${series.endTime})
+    ) THEN 'different-time' END)`;
+};
+
+const datedStart = (series: typeof schema.events) => sql<
+  string | null
+>`COALESCE(${schema.eventInstances.startTime},
+  CASE WHEN NOT (${isWeeklySeries(series)}) AND ${schema.eventInstances.endTime} IS NOT NULL
+    AND ${schema.eventInstances.seriesException} IS DISTINCT FROM 'closed'
+    THEN ${series.startTime} END)`;
+
 // Keep changes to later dates out of the marker feed: only the next date
 // determines which venue gets a pin.
 const getDatedChanges = async (db: Context["db"], ids: number[]) => {
@@ -262,9 +281,9 @@ const getDatedChanges = async (db: Context["db"], ids: number[]) => {
       homeId: series.locationId,
       locationId: instance.locationId,
       startDate: instance.startDate,
-      startTime: instance.startTime,
+      startTime: datedStart(series),
       endTime: instance.endTime,
-      seriesException: instance.seriesException,
+      seriesException: datedException(series),
       description: instanceDescription(series),
       address: addressFields,
     })
@@ -294,7 +313,7 @@ const getDatedChanges = async (db: Context["db"], ids: number[]) => {
         gte(instance.startDate, sql`CURRENT_DATE`),
         lte(instance.startDate, sql`CURRENT_DATE + 30`),
         or(
-          isNotNull(instance.seriesException),
+          isNotNull(datedException(series)),
           and(
             isNotNull(instance.locationId),
             sql`${instance.locationId} IS DISTINCT FROM ${series.locationId}`,
@@ -665,9 +684,9 @@ export const mapLocationRouter = os.router({
             OR (${venue.isActive} AND inactive_home.id IS NULL)
             THEN ${seriesEvent.description} END`,
             startDate: schema.eventInstances.startDate,
-            startTime: schema.eventInstances.startTime,
+            startTime: datedStart(seriesEvent),
             endTime: schema.eventInstances.endTime,
-            seriesException: schema.eventInstances.seriesException,
+            seriesException: datedException(seriesEvent),
             highlight: schema.eventInstances.highlight,
             name: schema.eventInstances.name,
             description: instanceDescription(seriesEvent),
