@@ -532,7 +532,8 @@ describe("Better Auth instance (#876 Phase 3) — apps/auth/src/lib/better-auth.
   });
 
   it("can't rotate a secret onto a migrated client that has none, even for a nation admin", async () => {
-    // A confidential client owned by the nation, but with no secret.
+    // Shaped like a row apps/auth/scripts/migrate-oauth-clients-to-better-auth.ts
+    // inserts for a confidential client: owned by the nation, but no secret.
     const memoryDb: MemoryDB = {};
     const options = {
       baseURL: BASE_URL,

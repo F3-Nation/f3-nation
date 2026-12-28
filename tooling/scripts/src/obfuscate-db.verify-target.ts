@@ -102,6 +102,14 @@ const EMPTY_TABLES = [
   "auth.session",
   "auth.verification_tokens",
   "auth.verificationToken",
+  "auth.better_auth_oauth_access_token",
+  "auth.better_auth_oauth_refresh_token",
+  "auth.better_auth_oauth_consent",
+  "auth.better_auth_oauth_client_assertion",
+  "auth.better_auth_session",
+  "auth.better_auth_account",
+  "auth.better_auth_verification",
+  "auth.better_auth_jwks",
   "identity.oauth_access_token",
   "identity.oauth_refresh_token",
   "identity.oauth_consent",
@@ -496,32 +504,40 @@ async function main(): Promise<void> {
         WHERE client_secret IS NOT NULL AND client_secret NOT LIKE 'revoked:%'`;
       singularSecretsLive = singularSecrets?.n ?? 0;
     }
-    let providerSecretsLive = 0;
-    if (await tableExists(sql, "identity.oauth_client")) {
+    let betterAuthSecretsLive = 0;
+    for (const table of [
+      "auth.better_auth_oauth_client",
+      "identity.oauth_client",
+    ]) {
+      if (!(await tableExists(sql, table))) continue;
       checkedAny = true;
-      const [providerSecrets] = await sql<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM identity.oauth_client
+      const [betterAuthSecrets] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM ${sql(table)}
         WHERE client_secret IS NOT NULL AND client_secret NOT LIKE 'revoked:%'`;
-      providerSecretsLive = providerSecrets?.n ?? 0;
+      betterAuthSecretsLive += betterAuthSecrets?.n ?? 0;
     }
     check(
       "oauth client secrets invalidated",
       pluralSecretsLive === 0 &&
         singularSecretsLive === 0 &&
-        providerSecretsLive === 0,
+        betterAuthSecretsLive === 0,
       checkedAny
-        ? `${pluralSecretsLive} plural / ${singularSecretsLive} singular / ${providerSecretsLive} provider live secrets`
+        ? `${pluralSecretsLive} plural / ${singularSecretsLive} singular / ${betterAuthSecretsLive} Better Auth live secrets`
         : "absent (neither oauth client table in this schema — skipped)",
     );
 
     // No kept OAuth client may still send a code, logout, or CORS grant to a
     // production F3 host (anything under f3nation.com not prefixed staging.).
     const clientTargets: string[] = [];
-    if (await tableExists(sql, "identity.oauth_client")) {
+    for (const table of [
+      "auth.better_auth_oauth_client",
+      "identity.oauth_client",
+    ]) {
+      if (!(await tableExists(sql, table))) continue;
       const rows = await sql<{ u: string | null }[]>`
         SELECT unnest(redirect_uris || coalesce(post_logout_redirect_uris, '{}')
           || ARRAY[backchannel_logout_uri]) AS u
-        FROM identity.oauth_client`;
+        FROM ${sql(table)}`;
       for (const r of rows) if (r.u) clientTargets.push(r.u);
     }
     for (const table of ["auth.oauth_clients", "auth.oauth_client"]) {

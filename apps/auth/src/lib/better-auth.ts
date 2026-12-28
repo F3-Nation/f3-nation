@@ -8,9 +8,9 @@
  * This factory is deliberately adapter-injectable (see `createAuthInstance`
  * below) rather than exporting one hardwired instance:
  *   - Production (`auth`, at the bottom of this file) uses `drizzleAdapter`
- *     against the real `db` from `~/lib/db`, with the table definitions in
- *     `better-auth-tables.ts`. The database has no tables behind those
- *     definitions, so this path fails if the flag is turned on.
+ *     against the real `db` from `~/lib/db`, so every token this instance
+ *     issues is backed by real Postgres rows under the `better_auth_*`
+ *     tables in packages/db/drizzle/schema.ts.
  *   - Tests use `memoryAdapter` (see `apps/auth/__tests__/lib/
  *     better-auth.test.ts`) so the plugin/claim-shape/PKCE logic below is
  *     verifiable without a live Postgres.
@@ -25,6 +25,10 @@
  * plugin re-checks on every authorize pass, including /oauth2/continue and
  * /oauth2/consent resumes. Login and onboarding both round-trip through
  * /api/oauth/authorize (see app/oauth/login and app/oauth/onboarding).
+ *
+ * Existing oauth_clients rows are migrated by
+ * apps/auth/scripts/migrate-oauth-clients-to-better-auth.ts, which nothing
+ * here runs.
  *
  * Prefers Better Auth's own defaults over matching the hand-rolled server's
  * exact behavior, even where that means disruption at cutover (forced
@@ -55,6 +59,12 @@ import { z } from "zod";
 import type { db as authDbType } from "~/lib/db";
 import { logError, logInfo, logWarn } from "~/lib/logging";
 import {
+  F3_NATION_CLIENT_REFERENCE_ID,
+  SUPPORTED_OAUTH_SCOPES,
+} from "~/lib/oauth-client-reference";
+
+import { getUserRoles } from "@acme/db";
+import {
   betterAuthAccount,
   betterAuthJwks,
   betterAuthOauthAccessToken,
@@ -67,14 +77,8 @@ import {
   betterAuthSession,
   betterAuthUser,
   betterAuthVerification,
-} from "~/lib/better-auth-tables";
-import {
-  F3_NATION_CLIENT_REFERENCE_ID,
-  SUPPORTED_OAUTH_SCOPES,
-} from "~/lib/oauth-client-reference";
-
-import { getUserRoles } from "@acme/db";
-import { users } from "@acme/db/schema/schema";
+  users,
+} from "@acme/db/schema/schema";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 
 // The OAuth Provider plugin's `claims.accessToken` extension is strictly
@@ -509,8 +513,9 @@ export function buildBetterAuthOptions(options: CreateAuthInstanceOptions) {
           // that rule has to live; (2) for an email that IS a real user,
           // make the new Better Auth `user.id` literally equal to
           // `users.id` (as a string) instead of a separately-minted id in
-          // an unrelated identity space, because jwt().getSubject below
-          // reads this id.
+          // an unrelated identity space — see the block comment on
+          // betterAuthUser in packages/db/drizzle/schema.ts for why that
+          // matters (it's what jwt().getSubject below reads).
           before: async (user: { email: string } & Record<string, unknown>) => {
             const f3UserId = await options.findF3UserId(user.email);
             if (f3UserId === null) {
@@ -565,8 +570,9 @@ export function buildBetterAuthOptions(options: CreateAuthInstanceOptions) {
       // Must precede accessTokenClaimShapePlugin — see that plugin's comment.
       oauthProvider({
         loginPage: OAUTH_LOGIN_PAGE,
-        // There is no consent page: every client is registered with
-        // skipConsent, and production can't create new clients. A client without it, or a
+        // There is no consent page: every migrated client has skipConsent
+        // (see scripts/migrate-oauth-clients-to-better-auth.ts), and
+        // production can't create new clients. A client without it, or a
         // request with prompt=consent, lands on a 404 and gets no code.
         consentPage: "/consent",
         signup: {
@@ -681,7 +687,9 @@ export function buildBetterAuthOptions(options: CreateAuthInstanceOptions) {
         // Auth's own default secret hashing over matching the hand-rolled
         // server's sha256 scheme, even though it means confidential clients
         // (admin, me) need new secrets issued at cutover instead of
-        // carrying today's forward unchanged.
+        // carrying today's forward unchanged. See
+        // apps/auth/scripts/migrate-oauth-clients-to-better-auth.ts, which
+        // no longer copies client_secret_hash for exactly this reason.
       }),
       accessTokenClaimShapePlugin,
       // Lets callers authenticate with a plain `Authorization: Bearer

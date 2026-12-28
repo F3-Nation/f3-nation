@@ -89,7 +89,8 @@ export function isValidRedirectUri(uri: string, isPublic: boolean): boolean {
 /**
  * Normalizes a space-separated scope string (repeats dropped, order kept) and
  * checks it against what auth3 serves: only SUPPORTED_OAUTH_SCOPES, and
- * openid is required.
+ * openid is required. The same rule the admin PATCH and the oauth_clients
+ * migration apply, so a client saved here migrates to auth3 unchanged.
  */
 export function parseClientScopes(
   raw: string,

@@ -564,7 +564,7 @@ docker run -p 8080:8080 --env-file .env f3-auth
 
 ### GitHub Actions (`.github/workflows/deploy-auth.yml`)
 
-Triggered by tags matching `auth@*` (e.g. `auth@1.0.0`). Each release deploys Cloud Run service `f3-auth3` (image `f3-auth3`), served at `staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys `f3-auth`; see [auth2 is frozen](#auth2-is-frozen). `f3-auth3` runs with `AUTH_USE_BETTER_AUTH=true` (set in `apps/auth/scripts/cloud-run-env-auth3.sh`), so it can't serve sign-ins: the `better_auth_*` tables that path needs are gone from the database.
+Triggered by tags matching `auth@*` (e.g. `auth@1.0.0`). Each release deploys Cloud Run service `f3-auth3` (image `f3-auth3`), served at `staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys `f3-auth`; see [auth2 is frozen](#auth2-is-frozen).
 
 | Job                 | Description                                                                           |
 | ------------------- | ------------------------------------------------------------------------------------- |
