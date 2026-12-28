@@ -167,6 +167,14 @@ for var in "${ENV_FILE_VARS[@]}" "${!SECRET_MAP[@]}"; do
   fi
 done
 
+# The bot refuses to create its API client without this outside production.
+api_base_url="${F3_API_BASE_URL:-}"
+if [[ "$SLACKBOT_DEPLOYMENT_ENV" != "production" && -z "${api_base_url//[[:space:]]/}" ]]; then
+  echo "Error: F3_API_BASE_URL is required when --env is $ENV_NAME."
+  exit 1
+fi
+unset api_base_url
+
 # Validate SLACK_TOKEN_ENCRYPTION_KEY before any cloud call. A pushed bad value
 # makes every stored refresh token unreadable. Each comma-separated entry must
 # have a Fernet key's shape (32 bytes, url-safe base64); a placeholder fails.

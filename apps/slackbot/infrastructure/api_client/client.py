@@ -12,8 +12,8 @@ Required outside production:
     F3_API_BASE_URL  –  The API to call. When ``SLACKBOT_ENV`` is
                         ``production`` it defaults to
                         https://api.f3nation.com; in any other environment
-                        an unset or blank value raises ``ValueError`` so a
-                        misconfigured bot never calls the Production API.
+                        an unset or blank value raises ``ValueError``
+                        rather than defaulting to the Production API.
 
 Optional:
     F3_API_ACT_FOR_USERS  –  ``true`` sends the acting user a caller names
