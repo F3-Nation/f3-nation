@@ -15,6 +15,7 @@ const makeWorkout = (overrides: Partial<Workout> = {}): Workout => ({
   time: "5:30 AM - 6:15 AM",
   type: "Bootcamp",
   types: ["Bootcamp"],
+  cadence: null,
   group: "thursday",
   notes: null,
   latitude: null,
