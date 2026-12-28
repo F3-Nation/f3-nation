@@ -723,6 +723,59 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
       ARRAY['admin@example.com', 'ops@example.com'],
       '{"owner_email": "carl@aol.com"}')`;
 
+  // One row in each identity table the obfuscator empties, so the
+  // "<table> empty" checks fail if its truncation is dropped. Each row carries
+  // the kind of secret or PII the truncation exists for.
+  const [providerSession] = await sql<{ id: number }[]>`
+    INSERT INTO identity.session (expires_at, token, updated_at, ip_address,
+      user_agent, user_id)
+    VALUES (now() + interval '1 day', 'synthetic-session-token', now(),
+      '203.0.113.7', 'Synthetic Agent/1.0', ${user.id})
+    RETURNING id`;
+  if (!providerSession) throw new Error("Failed to plant identity.session");
+  const [providerRefresh] = await sql<{ id: number }[]>`
+    INSERT INTO identity.oauth_refresh_token (token, client_id, session_id,
+      user_id, expires_at, created_at, scopes)
+    VALUES ('synthetic-refresh-token', 'synthetic-client', ${providerSession.id},
+      ${user.id}, now() + interval '30 days', now(),
+      ARRAY['openid', 'offline_access'])
+    RETURNING id`;
+  if (!providerRefresh) {
+    throw new Error("Failed to plant identity.oauth_refresh_token");
+  }
+  await sql`
+    INSERT INTO identity.oauth_access_token (token, client_id, session_id,
+      user_id, refresh_id, expires_at, created_at, scopes)
+    VALUES ('synthetic-access-token', 'synthetic-client', ${providerSession.id},
+      ${user.id}, ${providerRefresh.id}, now() + interval '1 hour', now(),
+      ARRAY['openid'])`;
+  await sql`
+    INSERT INTO identity.oauth_consent (client_id, user_id, scopes, created_at,
+      updated_at)
+    VALUES ('synthetic-client', ${user.id}, ARRAY['openid', 'email'], now(),
+      now())`;
+  await sql`
+    INSERT INTO identity.oauth_client_assertion (expires_at)
+    VALUES (now() + interval '5 minutes')`;
+  await sql`
+    INSERT INTO identity.account (account_id, provider_id, user_id,
+      access_token, refresh_token, id_token, password, updated_at)
+    VALUES (${String(user.id)}, 'credential', ${user.id},
+      'synthetic-account-access', 'synthetic-account-refresh',
+      'synthetic-id-token', 'synthetic-password-hash', now())`;
+  await sql`
+    INSERT INTO identity.verification (identifier, value, expires_at)
+    VALUES ('sign-in-otp-jane@example.com', '123456',
+      now() + interval '10 minutes')`;
+  await sql`
+    INSERT INTO identity.jwks (public_key, private_key, created_at, alg)
+    VALUES ('{"kty":"RSA","n":"synthetic"}', 'synthetic-private-key', now(),
+      'RS256')`;
+  await sql`
+    INSERT INTO identity.rate_limit (key, count, last_request)
+    VALUES ('203.0.113.7/email-otp/send-verification-otp', 3,
+      ${Date.now()})`;
+
   // A legacy (NextAuth-era) client with prod URIs: redirect_uris is a JSON
   // array in a text column and allowed_origin is a bare origin, so both
   // exercise different code than the text[] columns above.
@@ -1950,6 +2003,16 @@ async function main(): Promise<void> {
       ) private_only`;
     const expectedDroppedLocations =
       (privateOnlyBefore?.n ?? 0) + planted.inheritedLocationIds.length;
+
+    for (const table of EMPTY_TABLES.filter((t) => t.startsWith("identity."))) {
+      const [row] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM ${sql(table)}`;
+      check(
+        `${table} planted before obfuscation`,
+        (row?.n ?? 0) > 0,
+        `${row?.n ?? "?"} rows`,
+      );
+    }
 
     const preCounts = new Map<string, number>();
     for (const table of KEPT_TABLES) {

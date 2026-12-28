@@ -71,6 +71,35 @@ describe("mail router · handlers", () => {
     });
   });
 
+  it("refuses an admin of a region on every procedure", async () => {
+    const roles = [
+      { orgId: 999, orgName: "Synthetic Region", roleName: "admin" as const },
+    ];
+    const session = await createNationAdminSession();
+    await mockAuthWithSession({
+      ...session,
+      roles,
+      user: { ...session.user, roles },
+    });
+    const client = createTestClient();
+
+    await expect(client.mail.templates()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await expect(
+      client.mail.sendTest({
+        template: Templates.feedbackForm,
+        to: "sink@example.com",
+        data: {},
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      client.mail.preview({ template: Templates.feedbackForm, data: {} }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(sendTemplateMessages).not.toHaveBeenCalled();
+    expect(getTemplate).not.toHaveBeenCalled();
+  });
+
   it("sends a feedback form with defaults for missing fields", async () => {
     await mockAuthWithSession(await createNationAdminSession());
     const result = await createTestClient().mail.sendTest({
