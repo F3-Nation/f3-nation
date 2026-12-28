@@ -5,7 +5,7 @@ import { eq, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { userPreferences } from "@acme/db/schema/schema";
 
-import { logError } from "../logger";
+import { logError, logWarn } from "../logger";
 import { isForeignKeyViolationError } from "./user";
 
 /**
@@ -49,15 +49,20 @@ export const preferenceInputSchema = z.object({
   value: PREFERENCES.home_region_nudge.schema,
 }) satisfies z.ZodType<PreferenceInput>;
 
-/** Fills in the default for each preference that has no row, or one that doesn't fit its schema. */
+/** Fills in the default for each preference that has no row, or one that doesn't fit its schema. Logs the misfit. */
 export const resolvePreferences = (
+  userId: number,
   rows: { key: string; value: unknown }[],
 ): Preferences => {
   const saved = new Map(rows.map(({ key, value }) => [key, value]));
   return Object.fromEntries(
     PREFERENCE_KEYS.map((key) => {
       const { schema, default: fallback } = PREFERENCES[key];
-      return [key, schema.catch(fallback).parse(saved.get(key))];
+      if (!saved.has(key)) return [key, fallback];
+      const parsed = schema.safeParse(saved.get(key));
+      if (parsed.success) return [key, parsed.data];
+      logWarn("api.preference.invalid_saved_value", { userId, key });
+      return [key, fallback];
     }),
   ) as Preferences;
 };
@@ -67,6 +72,7 @@ export const readPreferences = async (
   userId: number,
 ): Promise<Preferences> =>
   resolvePreferences(
+    userId,
     await db
       .select({ key: userPreferences.key, value: userPreferences.value })
       .from(userPreferences)

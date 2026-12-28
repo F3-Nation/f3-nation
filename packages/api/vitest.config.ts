@@ -13,10 +13,10 @@ export default mergeConfig(
       coverage: {
         thresholds: {
           autoUpdate: true,
-          statements: 95.41,
-          branches: 88.85,
-          functions: 97.63,
-          lines: 95.58,
+          statements: 95.44,
+          branches: 88.89,
+          functions: 97.64,
+          lines: 95.61,
         },
       },
     },

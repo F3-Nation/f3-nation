@@ -63,10 +63,10 @@ endpoint.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                                                           | Allowed                                                                                                         | Explicitly denied                                                                   |
-| ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Read or set your own preferences                                 | The member, or an API key acting for them under a grant on F3 Nation                                            | An API key acting as itself, and anyone else                                        |
-| Read a member's preferences, claim a reminder or release a claim | An API key with `entities.manage` on the person's home region, or on F3 Nation for a person with no home region | Signed-in people, calls on behalf of a user, and keys without that permission there |
+| Action                                                           | Allowed                                                                                                                            | Explicitly denied                                                                   |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Read or set your own preferences                                 | The member, or an API key acting for them under a grant on F3 Nation                                                               | An API key acting as itself, and anyone else                                        |
+| Read a member's preferences, claim a reminder or release a claim | An API key with `entities.manage` on the person's home region or an org above it, or on F3 Nation for a person with no home region | Signed-in people, calls on behalf of a user, and keys without that permission there |
 
 ## 6. Out of scope / non-goals
 
@@ -88,3 +88,5 @@ endpoint.
   went through, and a later claim tries again.
 - `api.preference.save_failed`: an unexpected database error, with the user id and
   the preference.
+- `api.preference.invalid_saved_value`: a saved preference didn't fit its schema,
+  so its default was used, with the user id and the preference.

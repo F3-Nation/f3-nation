@@ -265,6 +265,7 @@ export const readManagedPreferences = async (
   if (!rows[0]) throw userNotFound();
   await assertCanManage(rows[0].homeRegionId, db);
   return resolvePreferences(
+    userId,
     rows.flatMap(({ key, value }) => (key === null ? [] : [{ key, value }])),
   );
 };

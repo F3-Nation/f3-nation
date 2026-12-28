@@ -26,7 +26,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
-import { logError } from "../logger";
+import { logError, logWarn } from "../logger";
 
 const createdUserIds: number[] = [];
 const createdOrgIds: number[] = [];
@@ -481,9 +481,16 @@ describe("preferences", () => {
       { userId: member, key: "home_region_nudge", value: "off" },
       { userId: member, key: "retired", value: false },
     ]);
+    vi.mocked(logWarn).mockClear();
     expect((await read(member)).preferences).toEqual({
       home_region_nudge: true,
     });
+    expect(vi.mocked(logWarn).mock.calls).toEqual([
+      [
+        "api.preference.invalid_saved_value",
+        { userId: member, key: "home_region_nudge" },
+      ],
+    ]);
   });
 
   it.each([["off"], [null], [undefined]])(
