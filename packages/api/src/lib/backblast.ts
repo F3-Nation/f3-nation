@@ -67,7 +67,7 @@ const hasFinalWeather = (meta: unknown): boolean => {
  * a region's own event may use its own and its AOs'. Any other org uses only
  * its own.
  */
-async function regionScopeOrgIds(
+export async function regionScopeOrgIds(
   db: Context["db"],
   orgId: number,
 ): Promise<number[]> {
@@ -116,7 +116,7 @@ async function assertLocationUsable(
   return location;
 }
 
-async function assertEventTypeUsable(
+export async function assertEventTypeUsable(
   db: Context["db"],
   eventTypeId: number,
   scope: number[],
