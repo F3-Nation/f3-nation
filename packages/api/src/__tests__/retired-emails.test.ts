@@ -270,6 +270,8 @@ describe("admin actions on merges", () => {
         WHERE email = 'old-admin@example.test'`,
       sql`SELECT lifted_by_user_id AS admin, lift_reason AS reason
         FROM retired_emails WHERE email = 'old-admin@example.test'`,
+      sql`UPDATE retired_emails SET lift_reason = 'rewritten'
+        WHERE email = 'old-admin@example.test'`,
     ],
     [
       "an override",
@@ -281,6 +283,8 @@ describe("admin actions on merges", () => {
         WHERE old_email = 'old-admin@example.test'`,
       sql`SELECT override_by_user_id AS admin, override_reason AS reason
         FROM account_merge_request_emails WHERE old_email = 'old-admin@example.test'`,
+      sql`UPDATE account_merge_request_emails SET override_reason = 'rewritten'
+        WHERE old_email = 'old-admin@example.test'`,
     ],
     [
       "a cleared decline",
@@ -292,6 +296,8 @@ describe("admin actions on merges", () => {
         WHERE old_email = 'old-admin@example.test'`,
       sql`SELECT decline_cleared_by_user_id AS admin, decline_cleared_reason AS reason
         FROM account_merge_request_emails WHERE old_email = 'old-admin@example.test'`,
+      sql`UPDATE account_merge_request_emails SET decline_cleared_reason = 'rewritten'
+        WHERE old_email = 'old-admin@example.test'`,
     ],
   ] as const;
 
@@ -326,7 +332,7 @@ describe("admin actions on merges", () => {
 
   it.each(actions)(
     "keeps %s when the admin's account is deleted",
-    async (_name, _constraint, record, read) => {
+    async (_name, constraint, record, read, edit) => {
       await fixture(async (tx) => {
         await seed(tx);
         const admin = await insertUser(tx, "admin-deleted@example.test");
@@ -338,6 +344,13 @@ describe("admin actions on merges", () => {
         expect(await tx.execute(read)).toEqual([
           { admin: null, reason: "asked" },
         ]);
+
+        // Editing the action afterwards needs an admin again.
+        const edited = await refusal(tx, (inner) => inner.execute(edit));
+        expect(edited).toMatchObject({
+          code: "23514",
+          constraint_name: constraint,
+        });
       });
     },
   );

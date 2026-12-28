@@ -582,7 +582,7 @@ export const accountMergeRequests = pgTable(
       .notNull(),
   },
   (table) => [
-    // The partial index below can't serve the foreign key's cascade.
+    // The open-request partial index can't serve the foreign key's cascade.
     index("idx_account_merge_requests_kept_user_id").on(table.keptUserId),
     uniqueIndex("account_merge_requests_one_open_per_user")
       .on(table.keptUserId)
