@@ -905,6 +905,7 @@ export const eventInstanceRouter = {
         eventTypeId: z.coerce
           .number()
           .int()
+          .min(0)
           .max(2_147_483_647)
           .optional()
           .describe("Deprecated: use `eventTypeIds`. A single event type id."),

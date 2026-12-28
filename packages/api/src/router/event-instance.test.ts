@@ -2014,8 +2014,10 @@ describe("Event Instance Router", () => {
         ["eventTypeIds", { eventTypeIds: [1.5] }],
         ["eventTypeId", { eventTypeId: 2_147_483_648 }],
         ["eventTypeId", { eventTypeId: 1.5 }],
+        ["eventTypeIds", { eventTypeIds: [-1] }],
+        ["eventTypeId", { eventTypeId: -1 }],
       ])(
-        "should reject an id Postgres cannot store: %s %j",
+        "should reject an id no event type can have: %s %j",
         async (field, types) => {
           const { region, instance, readSaved } = await setup();
           const before = await readSaved();
@@ -2038,6 +2040,31 @@ describe("Event Instance Router", () => {
           expect(await readSaved()).toEqual(before);
         },
       );
+
+      it("should save eventTypeIds when both fields are sent, unless eventTypeId is malformed", async () => {
+        const { region, eventType, instance, readSaved } = await setup();
+        const before = await readSaved();
+        const save = (eventTypeId: number) =>
+          createTestClient().eventInstance.crupdate({
+            id: instance.id,
+            name: "Changed",
+            orgId: region.id,
+            startDate: "2027-01-05",
+            eventTypeIds: [eventType.id],
+            eventTypeId,
+          });
+
+        await expect(save(1.5)).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          data: { issues: [{ path: ["eventTypeId"] }] },
+        });
+        expect(await readSaved()).toEqual(before);
+
+        await save(UNKNOWN_ID);
+        const saved = await readSaved();
+        expect(saved.rows).toMatchObject([{ name: "Changed" }]);
+        expect(saved.types).toEqual(before.types);
+      });
 
       it("should reject more than 1000 ids and accept 1000", async () => {
         const { region, eventType, instance, readSaved } = await setup();

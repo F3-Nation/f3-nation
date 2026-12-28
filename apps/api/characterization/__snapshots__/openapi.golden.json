@@ -6392,7 +6392,7 @@
                   "eventTypeId": {
                     "description": "Deprecated: use `eventTypeIds`. A single event type id.",
                     "maximum": 2147483647,
-                    "minimum": -9007199254740991,
+                    "minimum": 0,
                     "type": "integer"
                   },
                   "eventTypeIds": {

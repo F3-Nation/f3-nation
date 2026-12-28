@@ -105,9 +105,11 @@ schedule or a copy of metadata: unrelated edits must survive the save.
 `POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
 `YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
 empty string is refused. An event type id that doesn't exist is also refused
-with a 400, whether it is sent in `eventTypeIds` or as the legacy
-`eventTypeId`. An `eventTypeId` of 0 counts as not sent, and `eventTypeId` is
-ignored when `eventTypeIds` is sent too. A retired event type is accepted.
+with a 400, whether it is sent in `eventTypeIds` or, without that field, as the
+legacy `eventTypeId`. A retired event type is accepted. An `eventTypeId` of 0
+counts as not sent. When both fields are sent, `eventTypeIds` is used and an
+`eventTypeId` that doesn't exist is ignored, but a negative, fractional or
+out-of-range one still refuses the request.
 
 ### Recurring workout end dates
 
