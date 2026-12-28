@@ -146,8 +146,9 @@ For `slackbot@*`, the workflow runs two deploy tracks from one tag:
 2. Scripts Cloud Run Job deploy (`f3-slackbot-scripts` in `f3-slackbot-staging` and `f3-slackbot`)
 
 For `analytics@*`, the workflow deploys Cloud Run jobs in project `f3data`, in
-this order, each production step waiting for its own `analytics-production`
-approval:
+this order, each step waiting for its own approval of `analytics-nonprod` or
+`analytics-production` (see
+[Deploy approvals](ANALYTICS_ETL_OPERATIONS.md#deploy-approvals)):
 
 1. Publisher job: `analytics-etl-nonprod`, then `analytics-etl`
 2. Release cleanup job, with the publisher's image digest:

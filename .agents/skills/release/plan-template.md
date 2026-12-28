@@ -158,8 +158,8 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   - **If the deploy stops with "the plan differs from the change list published before approval":** nothing was applied. Read the differences it lists; if a PR in this release or a settled change explains them, stop the block above if it is still running (it approves a watched run's new deployment by itself), re-run the run's `plan-prod` job, read its new list, and only then approve the deploy again.
   - **Watch:** each service shows a new Ready revision.
   - **Staging: if an `approved` line prints `false`:** GitHub refused the approval. Check that the access check's reviewer line for that app still prints `true` and that `gh auth status` works, then run the block again.
-  - **Staging: if a tag stays `running` with no `approved` line:** another run of that app's deploy workflow may be waiting for its Staging approval and holding the app's deploy queue, so this release's job can't reach its own approval. Find that run on the [Actions page](https://github.com/F3-Nation/f3-nation/actions); if it is another tag, post in `#monorepo` and reject it there, then run the block again.
-  - **Production: if an `approved` line prints `false (only its Staging deployment is waiting)`:** that run's Staging deploy was never approved. Go back to the Staging plan's deploy step for that app before approving its Production deploy.
+  - **Staging: if a tag prints no `approved` line for several minutes, or ends with `green: false (running)`:** CI may still be running on the release commit, or another run of that app's deploy workflow may be waiting for its Staging approval and holding the app's deploy queue, so this release's job can't reach its own approval. Look for that run on the [Actions page](https://github.com/F3-Nation/f3-nation/actions); if it is another tag, post in `#monorepo` and reject it there, then run the block again.
+  - **Production: if an `approved` line prints `false (only its Staging deployment is waiting)`:** that run's Staging job is waiting for approval, because it was re-run or never approved. Go back to the Staging plan's deploy step for that app, and its "Confirm Staging runs this release" check, before approving its Production deploy.
   - **Production: if an `approved` line prints `false` for a run you started or re-ran:** its environment blocks approving your own deployment. Ask that app's Deploy approver (Who's who) to approve it on the Actions page, then run the block again: a run they approved counts as approved and is watched. A later job of that run needs their approval too.
   - **Stop if:** any other line prints `false`.
 
@@ -419,7 +419,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 <!-- OPTIONAL (only if there is a migration): one bullet on how to undo it, naming the backup (the newest of the time-stamped files; the backup refuses to run once the migration is in, so every file is from before it) and any restore notes. -->
 <!-- OPTIONAL (one bullet per setting change, with its rollback block). -->
 
-- **In every case:** don't approve any more Production deploys.
+- **In every case:** don't approve any more deploys, in Staging or Production.
 
 ## Monitoring reference
 

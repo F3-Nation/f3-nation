@@ -19,8 +19,9 @@ what to click and what they should see. Shorter is better: every line has to
 earn its place.
 
 The target is always a **merged** release PR. Its deploy runs started when
-it merged, and each waits for an approval before its Staging deploy and again
-before its Production deploy; never plan the merge. An open release PR is
+it merged. Each waits for an approval before its Staging deploy and again
+before its Production deploy, except the Homepage's, which publishes straight
+to production with no approval. Never plan the merge. An open release PR is
 only a running changelog, so never plan from one.
 
 ## Steps
@@ -260,8 +261,8 @@ only a running changelog, so never plan from one.
 
     For Staging when an app ships, file the test plan first, with its
     reporting line ending at "…what you did." (no release plan number yet)
-    and, when the release has a migration, its migration line already in
-    place. File the release plan with the test plan's number in its Test
+    and, when an app with a Staging service is in the release or it has a
+    migration, its "Start after Staging is ready" line already in place. File the release plan with the test plan's number in its Test
     step, then edit the test plan to add the release plan's clause, so no
     filed issue ever holds a `{{PLACEHOLDER}}`:
 
@@ -373,8 +374,9 @@ check is not a deploy; see the
    its lines from [`smoke-checks.md`](smoke-checks.md) plus that app's app
    checks. Apps with only one or two checks may share a section.
 3. **Nothing above the first story** but the template's URL table,
-   test-accounts line, reporting line, migration line (only when the release
-   has a migration) and claiming line.
+   test-accounts line, reporting line, "Start after Staging is ready" line
+   (only when an app with a Staging service is in the release, or it has a
+   migration) and claiming line.
 4. **Each story:** a `###` heading naming the feature, `~N min`, at most one
    sentence of context, then checkboxes. **Each checkbox:** one action and
    what the tester should see, in one or two plain sentences, starting with

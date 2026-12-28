@@ -711,3 +711,23 @@ def test_staging_deploy_waits_for_one_approval(workflow):
     assert any("docker push" in step.get("run", "") for step in staging["steps"])
     needs = _job(jobs, "deploy-prod")["needs"]
     assert "deploy-staging" in ([needs] if isinstance(needs, str) else needs)
+
+    # Staging deploys, and production promotes, the image this job built.
+    deploy_prod = _job(jobs, "deploy-prod")
+    assert staging["outputs"]["image"] == "${{ steps.meta.outputs.image }}"
+    if workflow == "_deploy-cloudrun.yml":
+        assert _deploy_action(staging)["with"]["image"] == "${{ steps.meta.outputs.image }}"
+        [promote] = [s for s in deploy_prod["steps"] if "STAGING_IMAGE" in s.get("env", {})]
+        assert promote["env"]["STAGING_IMAGE"] == "${{ needs.deploy-staging.outputs.image }}"
+    else:
+        [deploy] = [s for s in staging["steps"] if s.get("name") == "Deploy Cloud Run Job (staging)"]
+        assert deploy["env"]["IMAGE"] == "${{ steps.meta.outputs.image }}@${{ steps.digest.outputs.digest }}"
+        [promote] = [s for s in deploy_prod["steps"] if "DIGEST" in s.get("env", {})]
+        for key in ("version", "image", "digest"):
+            assert promote["env"][key.upper()] == f"${{{{ needs.deploy-staging.outputs.{key} }}}}"
+        # The Analytics cleanup jobs consume the staging image this output names.
+        doc = yaml.safe_load((REPO_ROOT / ".github/workflows" / workflow).read_text())
+        assert (
+            doc[True]["workflow_call"]["outputs"]["staging_image"]["value"]
+            == "${{ jobs.deploy-staging.outputs.image }}@${{ jobs.deploy-staging.outputs.digest }}"
+        )
