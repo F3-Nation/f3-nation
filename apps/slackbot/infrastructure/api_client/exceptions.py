@@ -6,6 +6,12 @@ class F3ApiError(Exception):
         self.detail = message
         super().__init__(f"F3 API request failed with status {status_code}.")
 
+    @property
+    def refused(self) -> bool:
+        """Whether the API refused the request, so it saved nothing. After a network error (status 0), a timeout (408)
+        or a server error, a write may have been saved."""
+        return 400 <= self.status_code < 500 and self.status_code != 408
+
 
 class F3ApiNotFoundError(F3ApiError):
     """Raised when the API returns 404."""

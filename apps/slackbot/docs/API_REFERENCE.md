@@ -28,9 +28,11 @@ changes.
 
 `get_f3_api_client()` in
 [`infrastructure/api_client/client.py`](../infrastructure/api_client/client.py)
-returns one shared client per process, so every call reuses the same
-connection pool. It sends the API key and the bot's client name on every
-request, and reads its configuration from the environment:
+returns one shared client per process. Ordinary calls share a connection
+pool. Home-region suggestions run in isolated processes so a stalled DNS
+lookup or response read can be stopped without interrupting other requests.
+The client sends the API key and the bot's client name on every request,
+and reads its configuration from the environment:
 
 - `F3_API_KEY`: the bot's API key. The client won't start without it, and
   the key's role decides which operations succeed.
@@ -47,6 +49,13 @@ request, and reads its configuration from the environment:
   saves through, refuse the bot's key on its own: they work only with this on
   and the key's act-for-users grant on F3 Nation. Lookups such as
   `/v1/me/regions` accept the bot's key without an acting user.
+  User Settings offers only regions marked `isHomeRegionEligible` because an
+  inactive ancestor can disqualify an active region. Unlike a profile save, a suggestion
+  request cannot show an error in the form. If the lookup fails or times out,
+  the bot logs the failure and offers no new choices. The saved region stays visible.
+  Members without a saved region can still submit other edits, including
+  a sharing opt-out. A blank picker omits the region from the update so it
+  cannot clear an assignment made while the form was open.
 
 Strava connections are
 [`POST /v1/strava/connection`](../../../packages/api/src/router/strava.ts) and
@@ -55,7 +64,10 @@ with its own key and no acting user. The key needs `strava_credentials` on F3
 Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
 the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
 authorize URL. Those two calls wait 20 seconds so they outlast the API's
-Strava request. Other calls keep `F3_API_TIMEOUT_SECONDS`.
+Strava request. Ordinary calls use `F3_API_TIMEOUT_SECONDS`. Home-region
+suggestions [bound the whole request](../infrastructure/api_client/client.py)
+and [limit how long the handler waits](../utilities/options.py) so it can
+acknowledge Slack promptly.
 
 The client raises the exceptions in
 [`exceptions.py`](../infrastructure/api_client/exceptions.py) instead of
@@ -88,7 +100,17 @@ checks editor access on the stored host and rejects an inactive workout or a
 host or region mismatch. Send the closure state and optional reason, not the
 schedule or a copy of metadata: unrelated edits must survive the save.
 
+### Event instance dates
+
+`POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
+`YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
+empty string is refused.
+
 ### Recurring workout end dates
+
+The [series client](../infrastructure/api_client/series_repository.py) reads
+the recurrence pattern and interval from the single-workout lookup. A weekday
+alone does not tell the bot whether the workout runs every week.
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API
 checks the active AOs against the workspace region under lock.
@@ -99,6 +121,12 @@ The API checks that value while holding the event row lock. If the dates
 differ, reopen the series to review the current date instead of retrying
 the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
 
+### AOs
+
+Edit AO leaves out the AO's website, phone and social links, which its form
+doesn't show, and `POST /v1/org` keeps them. An empty string or null clears
+them.
+
 ### Backblasts
 
 The bot saves backblasts through `saveBackblast`. For scheduled events, it
@@ -107,7 +135,11 @@ are in [`features/backblast.py`](../features/backblast.py). What each stores is 
 [Saving a backblast](../../../docs/specs/backblast-save.md) and
 [Backblast weather](../../../docs/specs/slackbot-backblast-weather.md).
 
-- For an existing event, the bot sends `formMetaKeys` to preserve the stored
+- For an existing event, the bot omits `orgId` and `eventTypeId` so the save
+  keeps the current AO and all event types. It sends the host it read at
+  submission as `expectedOrgId`. After checking editor access to the current
+  host, the API returns 409 if the host changed. Slack sends `formMetaKeys`
+  to preserve the stored
   date, location and unlisted form fields. A listed form field omitted from
   `meta` is cleared. An empty list makes no form metadata edits. The API retains the
   weather reading and recalculates the Gloom Misery Index independently.
@@ -150,6 +182,13 @@ from the backup afterwards. The Slack app setup itself is in the
 [bot's README](../README.md).
 
 ## Planned Co-Q edits
+
+An HC through `attendance.createPlanned` does not grant leadership. It sends
+`keepExisting: true`, so a member who is already Q or Co-Q keeps that role, and
+the response's `attendanceType` is the stored one. To set
+`co_q`, the caller must already be a planned Q or Co-Q on that event or
+have editor access to its org. A delegated leader can act only within the
+key's scope. Only an editor can turn another member's Q into a Co-Q.
 
 Preblast saves send explicit Co-Q additions and removals through
 `attendance.adjustCoQs`, relative to the Co-Q baseline stored in the modal's

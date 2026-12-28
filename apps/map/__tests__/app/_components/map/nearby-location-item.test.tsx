@@ -57,6 +57,27 @@ describe("NearbyLocationItem", () => {
     h.setView.mockReset();
   });
 
+  it("announces a dated schedule without claiming it meets every Tuesday", () => {
+    render(
+      <NearbyLocationItem
+        item={item([
+          event({
+            id: -1,
+            startDate: "2026-11-17",
+            cadence: "Every 2 weeks",
+            mapStatus: "event-instance",
+          }),
+        ])}
+      />,
+    );
+    expect(
+      screen.getByRole("img", { name: "No weekly days. Tue: every 2 weeks" }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Tue Nov 17, 5:15 AM · Every 2 weeks"),
+    ).toBeTruthy();
+  });
+
   it("shows the AO, its types, address, meeting days and the odd day's time", () => {
     render(
       <NearbyLocationItem

@@ -7,6 +7,9 @@ session; each test gets its own freshly created database in it, dropped
 afterwards, so no test sees another's schema, rows or connections. The fixture
 points `f3_data_models.utils.get_session` at that database, so
 `session_scope()` in application code writes to it.
+
+`requires_postgres` is the `postgres` marker, so `pytest -m postgres` selects
+every test that needs the database without a list of files.
 """
 
 import os
@@ -24,10 +27,32 @@ POSTGRES_IMAGE = os.environ.get(
     "SLACKBOT_POSTGRES_IMAGE",
     "postgres:18.6-trixie@sha256:4ef4dbc939d61acea57712655ddb4b4ab27419c913f94cca0cd57cb3ea3c2280",
 )
-requires_postgres = pytest.mark.skipif(
-    os.environ.get("SLACKBOT_POSTGRES_TESTS") != "1",
-    reason="set SLACKBOT_POSTGRES_TESTS=1 to run disposable-Postgres integration tests",
-)
+ENABLE_HINT = "set SLACKBOT_POSTGRES_TESTS=1 to run disposable-Postgres integration tests"
+requires_postgres = pytest.mark.postgres
+
+
+# A wrapper, so the marker check sees the tests `-m` is about to deselect and the
+# rest sees only the tests it kept.
+@pytest.hookimpl(wrapper=True)
+def pytest_collection_modifyitems(config, items):
+    """Skip the marked tests unless they are enabled, and reject the runs that would hide them."""
+    unmarked = [
+        item.nodeid
+        for item in items
+        if "postgres_server" in item.fixturenames and not item.get_closest_marker("postgres")
+    ]
+    if unmarked:
+        raise pytest.UsageError(f"mark tests that use the database with requires_postgres: {', '.join(unmarked)}")
+    result = yield
+    if os.environ.get("SLACKBOT_POSTGRES_TESTS") == "1":
+        return result
+    # Every selected test would be skipped, which pytest reports as success.
+    if config.option.markexpr and items and all(item.get_closest_marker("postgres") for item in items):
+        raise pytest.UsageError(ENABLE_HINT)
+    for item in items:
+        if item.get_closest_marker("postgres"):
+            item.add_marker(pytest.mark.skip(reason=ENABLE_HINT))
+    return result
 
 
 def _url(port, database):

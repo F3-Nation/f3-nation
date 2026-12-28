@@ -206,8 +206,17 @@ export const EventInstanceFormSchema = z
     regionId: z.number().optional(),
     orgId: z.number().refine((n) => n > 0, { error: "Select an organization" }),
     locationId: z.number().nullable().optional(),
-    startDate: z.string().min(1, { error: "Start date is required" }),
-    endDate: z.string().nullable().optional(),
+    startDate: z.iso.date({
+      error: (issue) =>
+        issue.input === ""
+          ? "Start date is required"
+          : "Start date must be a real date with a 4-digit year",
+    }),
+    endDate: z.iso
+      .date({ error: "End date must be a real date with a 4-digit year" })
+      .or(z.literal(""))
+      .nullable()
+      .optional(),
     name: z.string().optional(),
     description: z.string().nullish(),
     startTime: z.string().nullable().optional(),

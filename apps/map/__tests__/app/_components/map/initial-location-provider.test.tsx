@@ -1,8 +1,9 @@
+import { CLOSE_ZOOM } from "~/map-constants";
 import { ORPCError } from "@orpc/client";
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CLOSE_ZOOM, USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
+import { USER_LOCATION_ZOOM } from "@acme/shared/app/constants";
 
 import {
   InitialLocationProvider,

@@ -7,6 +7,7 @@ import {
   resolveAoId,
   resolveEditableEventId,
 } from "~/app/_components/map/location-edit-buttons";
+import { editableSeries } from "~/utils/hooks/use-location-workout";
 import { resolveModalEventId } from "~/app/_components/modal/workout-details-modal";
 
 describe("resolveModalEventId", () => {
@@ -196,4 +197,47 @@ describe("isInstanceEventId", () => {
     expect(isInstanceEventId(null)).toBe(false);
     expect(isInstanceEventId(undefined)).toBe(false);
   });
+});
+
+it("edits the monthly parent at its own AO without borrowing a shared pin's weekly workout", () => {
+  const weekly = {
+    id: 1,
+    name: "Run",
+    aoId: 10,
+    dayOfWeek: null,
+    startTime: null,
+  };
+  const monthly = { ...weekly, id: 2, aoId: 20, name: "Ruck" };
+  const events = editableSeries({ events: [weekly], datedSeries: [monthly] });
+  const selection = {
+    selectedEventId: -42,
+    upcomingInstances: [{ id: 42, seriesId: 2 }],
+  };
+  const id = resolveEditableEventId({ ...selection, events });
+  expect(id).toBe(2);
+  expect(events?.find((e) => e.id === id)?.aoId).toBe(20);
+  expect(
+    resolveEditableEventId({
+      ...selection,
+      events: editableSeries({ events: [weekly] }),
+    }),
+  ).toBeNull();
+});
+
+it("uses the soonest date instead of the first editable parent", () => {
+  expect(
+    resolveModalEventId({
+      dataEventId: undefined,
+      selectedEventId: null,
+      events: [{ id: 20 }, { id: 10 }],
+      defaultEventId: -42,
+    }),
+  ).toBe(-42);
+  expect(
+    resolveEditableEventId({
+      selectedEventId: 20,
+      events: [{ id: 10 }],
+      upcomingInstances: [],
+    }),
+  ).toBeNull();
 });

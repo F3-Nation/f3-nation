@@ -68,7 +68,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import log_error_event
+from utilities.helper_functions import escape_mrkdwn, log_error_event
 from utilities.slack_tokens.client import slack_client_for_team
 
 logger = logging.getLogger(__name__)
@@ -359,9 +359,9 @@ class RegionAchievementGroup:
 
 def _build_achievement_message(achievement: Achievement, user_tag: str) -> str:
     """Build a message for a single achievement award."""
-    msg = f"🏆 *{achievement.name}*"
+    msg = f"🏆 *{escape_mrkdwn(achievement.name)}*"
     if achievement.description:
-        msg += f"\n_{achievement.description}_"
+        msg += f"\n_{escape_mrkdwn(achievement.description)}_"
     msg += f"\n\nEarned by {user_tag}!"
     if achievement.image_url:
         msg += f"\n{achievement.image_url}"
@@ -373,11 +373,13 @@ def _build_achievement_blocks(achievement: Achievement, user_tag: str) -> List[D
     blocks = [
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": f"🏆 *{achievement.name}*\nEarned by {user_tag}!"},
+            "text": {"type": "mrkdwn", "text": f"🏆 *{escape_mrkdwn(achievement.name)}*\nEarned by {user_tag}!"},
         }
     ]
     if achievement.description:
-        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{achievement.description}_"}]})
+        blocks.append(
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{escape_mrkdwn(achievement.description)}_"}]}
+        )
     if achievement.image_url:
         blocks.append({"type": "image", "image_url": achievement.image_url, "alt_text": achievement.name})
     return blocks
@@ -398,15 +400,15 @@ def _build_summary_message(achievement: Achievement, user_awards: List[Tuple[Awa
         user_mentions.append(mention)
 
     earners = ", ".join(user_mentions)
-    desc = f": {achievement.description}" if achievement.description else ""
-    return f"🏆 *{achievement.name}*{desc}\nEarned by {earners}"
+    desc = f": {escape_mrkdwn(achievement.description)}" if achievement.description else ""
+    return f"🏆 *{escape_mrkdwn(achievement.name)}*{desc}\nEarned by {earners}"
 
 
 def _build_dm_message(achievement: Achievement) -> str:
     """Build a DM message for an individual achievement notification."""
-    msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement.name}*"
+    msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{escape_mrkdwn(achievement.name)}*"
     if achievement.description:
-        msg += f"\n_{achievement.description}_"
+        msg += f"\n_{escape_mrkdwn(achievement.description)}_"
     if achievement.image_url:
         msg += f"\n{achievement.image_url}"
     return msg
@@ -419,12 +421,14 @@ def _build_dm_blocks(achievement: Achievement) -> List[Dict]:
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement.name}*",
+                "text": f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{escape_mrkdwn(achievement.name)}*",
             },
         }
     ]
     if achievement.description:
-        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{achievement.description}_"}]})
+        blocks.append(
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{escape_mrkdwn(achievement.description)}_"}]}
+        )
     if achievement.image_url:
         blocks.append({"type": "image", "image_url": achievement.image_url, "alt_text": achievement.name})
     return blocks

@@ -90,6 +90,7 @@ vi.mock("~/utils/hooks/use-update-event-search-params", () => ({
 vi.mock("posthog-js", () => ({ default: { captureException } }));
 vi.mock("~/env", () => ({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } }));
 
+import { useUpdateEventSearchParams } from "~/utils/hooks/use-update-event-search-params";
 import {
   createWorkoutEventFromInstance,
   WorkoutDetailsContent,
@@ -374,7 +375,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     renderPanel(1);
 
     expect(
-      screen.getByText("Some schedule changes may not be showing"),
+      screen.getByText("Some workouts and schedule changes may be missing"),
     ).toBeTruthy();
     expect(
       screen.queryByRole("button", { name: "Add to calendar" }),
@@ -387,7 +388,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     renderPanel(1);
 
     expect(
-      screen.queryByText("Some schedule changes may not be showing"),
+      screen.queryByText("Some workouts and schedule changes may be missing"),
     ).toBeNull();
   });
 
@@ -395,8 +396,10 @@ describe("WorkoutDetailsContent event resolution", () => {
     queryStates.set("upcomingInstances", { isError: true });
 
     renderPanel(-5);
-
-    expect(warning()).toBeTruthy();
+    expect(warning()).toBeNull();
+    expect(
+      screen.getByText("Some workouts and schedule changes may be missing"),
+    ).toBeTruthy();
   });
 });
 
@@ -431,6 +434,112 @@ describe("WorkoutDetailsContent with one-off workouts", () => {
     queryStates.clear();
     enabledCalls.length = 0;
     queryStates.set("locationWorkout", { data: locationWorkout([]) });
+  });
+
+  it.each([
+    ["monthly", 1, "Monthly"],
+    ["weekly", 2, "Every 2 weeks"],
+  ] as const)(
+    "does not render a moved %s parent at interval %i as weekly at its former pin",
+    (recurrencePattern, recurrenceInterval, cadence) => {
+      queryStates.set("locationWorkout", {
+        data: locationWorkout([locationEvent()]),
+      });
+      queryStates.set("upcomingInstances", {
+        data: [{ ...oneOff, locationId: 11, seriesId: 42, cadence }],
+      });
+      queryStates.set("eventById", {
+        data: {
+          event: {
+            ...locationEvent({ id: 42, recurrencePattern, recurrenceInterval }),
+            aos: [],
+            eventTypes: [],
+          },
+        },
+      });
+      renderPanel(42);
+      expect(warning()).toBeTruthy();
+      expect(screen.queryByText("Add to calendar")).toBeNull();
+    },
+  );
+
+  it("waits for a monthly link before declaring it unavailable", () => {
+    queryStates.set("eventById", {
+      data: {
+        event: {
+          ...locationEvent({ id: 42, recurrencePattern: "monthly" }),
+          aos: [],
+          eventTypes: [],
+        },
+      },
+    });
+    renderPanel(42);
+    expect(warning()).toBeNull();
+  });
+  it("shows a note on a routine monthly date", () => {
+    queryStates.set("upcomingInstances", {
+      data: [
+        {
+          ...oneOff,
+          seriesId: 42,
+          cadence: "Monthly",
+          seriesDescription: "Home",
+          description: "Bring a ruck this month",
+        },
+      ],
+    });
+    renderPanel(-5);
+    expect(screen.getByText("Bring a ruck this month")).toBeTruthy();
+  });
+  it("shares a home date by its stable series id", () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("No location");
+    data.location.datedSeries = [
+      locationEvent({ id: 42, recurrencePattern: "monthly" }),
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [{ ...oneOff, seriesId: 42, cadence: "Monthly" }],
+    });
+    renderPanel(-5);
+    expect(useUpdateEventSearchParams).toHaveBeenLastCalledWith(10, 42);
+  });
+  it.each([null, 42])(
+    "shows a dated monthly workout instead of a weekly slot for selection %s",
+    (id) => {
+      queryStates.set("upcomingInstances", {
+        data: [
+          {
+            ...oneOff,
+            seriesId: 42,
+            cadence: "Monthly · 3rd Sunday",
+            seriesDescription: "Meet at the gate",
+          },
+        ],
+      });
+      renderPanel(id);
+      expect(screen.getAllByText("Meet at the gate")).toHaveLength(1);
+      expect(screen.getByText("Monthly · 3rd Sunday")).toBeTruthy();
+      expect(screen.getByText(/Sun May 17 ·/i)).toBeTruthy();
+      expect(screen.queryByText(/special|upcoming change/i)).toBeNull();
+    },
+  );
+
+  it("keeps the cancellation visible on a closed monthly date", () => {
+    queryStates.set("upcomingInstances", {
+      data: [
+        {
+          ...oneOff,
+          seriesId: 42,
+          cadence: "Monthly · 3rd Sunday",
+          seriesException: "closed",
+        },
+      ],
+    });
+    renderPanel(null);
+    expect(screen.getByText("Closed Sun May 17")).toBeTruthy();
+    expect(screen.getByText("Sun May 17")).toBeTruthy();
+    expect(screen.queryByText("Add to calendar")).toBeNull();
   });
 
   it("renders the instance when the sidebar chip supplies its negative id", () => {
@@ -1458,6 +1567,153 @@ describe("WorkoutDetailsContent panel content", () => {
     ).toBeNull();
   });
 
+  it.each([
+    ["closed", "0515", "5:15AM"],
+    ["different-time", "0715", "7:15AM"],
+    ["different-time", "0515", "5:15AM"],
+  ] as const)(
+    "shows a later %s date at %s and adjusts the biweekly download",
+    async (seriesException, startTime, displayTime) => {
+      const data = locationWorkout([]);
+      if (!data.location) throw new Error("Missing fixture");
+      data.location.datedSeries = [
+        {
+          ...roost(2, "thursday"),
+          startDate: "2026-12-31",
+          recurrencePattern: "weekly",
+          recurrenceInterval: 2,
+        },
+      ];
+      data.location.datedChanges = [
+        {
+          ...roostDate({
+            id: 51,
+            startDate: "2027-01-14",
+            seriesException,
+            startTime,
+            endTime: "0800",
+            description: seriesException === "closed" ? "Park closed" : null,
+          }),
+          seriesId: 2,
+          movedTo: null,
+        },
+      ];
+      queryStates.set("locationWorkout", { data });
+      queryStates.set("upcomingInstances", {
+        data: [
+          roostDate({
+            cadence: "Every 2 weeks",
+            seriesException: null,
+            startDate: "2026-12-31",
+          }),
+        ],
+      });
+      renderPanel(-50);
+      const ics = await downloadedIcs();
+      if (seriesException === "closed") {
+        expect(ics).toContain("EXDATE:20270114T051500");
+        expect(screen.getByText("Park closed")).toBeInTheDocument();
+      } else {
+        expect(ics).toContain("RECURRENCE-ID:20270114T051500");
+        expect(ics).toContain(`DTSTART:20270114T${startTime}00`);
+        expect(ics).toContain("DTEND:20270114T080000");
+        expect(screen.getByRole("alert")).toHaveTextContent(
+          `${displayTime}–8:00AM`,
+        );
+        expect(screen.getByText("Different time")).toBeInTheDocument();
+      }
+      expect(screen.getByText(/1\/14/)).toBeInTheDocument();
+    },
+  );
+
+  it("shows the destination of a later move without a note", () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("Missing fixture");
+    data.location.datedChanges = [
+      {
+        ...roostDate({
+          id: 52,
+          startDate: "2027-01-14",
+          locationId: 13,
+          seriesException: null,
+        }),
+        seriesId: 2,
+        movedTo: "42 Trail Road",
+      },
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          cadence: "Every 2 weeks",
+          seriesException: null,
+          startDate: "2026-12-31",
+        }),
+      ],
+    });
+    renderPanel(-50);
+    expect(screen.getByText("Moved")).toBeInTheDocument();
+    expect(screen.getByText(/42 Trail Road/)).toBeInTheDocument();
+  });
+
+  it("copies the series and starts its repeat rule on the first visible home date", async () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("Missing fixture");
+    data.location.datedSeries = [
+      {
+        ...roost(2, "thursday"),
+        startDate: "2026-10-22",
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 4,
+      },
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [
+        roostDate({
+          cadence: "Monthly",
+          seriesException: null,
+          startDate: "2026-12-24",
+        }),
+      ],
+    });
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    renderPanel(-50);
+    fireEvent.click(screen.getByText("Copy Link to Event"));
+    expect(writeText).toHaveBeenCalledWith(
+      expect.stringMatching(/locationId=10&eventId=2$/),
+    );
+    const ics = await downloadedIcs();
+    expect(ics).toContain("RRULE:FREQ=MONTHLY;BYDAY=4TH");
+    expect(ics).toContain("DTSTART:20261224T051500");
+  });
+  it("does not offer an empty repeating download when the parent has no time", () => {
+    const data = locationWorkout([]);
+    if (!data.location) throw new Error("Missing fixture");
+    data.location.datedSeries = [
+      {
+        ...roost(2, "thursday"),
+        startTime: null,
+        startDate: "2026-10-22",
+        recurrencePattern: "monthly",
+        recurrenceInterval: 1,
+        indexWithinInterval: 4,
+      },
+    ];
+    queryStates.set("locationWorkout", { data });
+    queryStates.set("upcomingInstances", {
+      data: [roostDate({ cadence: "Monthly", seriesException: null })],
+    });
+    renderPanel(-50);
+    expect(
+      screen.queryByRole("button", { name: "Add to calendar" }),
+    ).toBeNull();
+  });
   it("starts a first-Saturday download on the next first Saturday", async () => {
     queryStates.set("locationWorkout", {
       data: locationWorkout([

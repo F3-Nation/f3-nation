@@ -39,7 +39,7 @@ export const QRCodeModal = ({
         className={cn(`max-w-[90%] rounded-lg lg:max-w-[600px]`)}
       >
         <DialogHeader>
-          <DialogTitle className="text-center">
+          <DialogTitle className="px-8 text-center">
             {`${data.title} QR Code`}
           </DialogTitle>
         </DialogHeader>

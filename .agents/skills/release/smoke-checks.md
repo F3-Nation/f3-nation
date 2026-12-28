@@ -40,4 +40,5 @@ Keep this list to 2–3 checks per app; edit it here when an app changes.
 Homepage has no Staging; it is already live when the release PR merges. Title
 its section in the issue "Homepage (live site, no Staging)".
 
+- [ ] https://apps.f3nation.com/ loads, and the version shown at the bottom of the page matches the release.
 - [ ] https://apps.f3nation.com/org loads and the org chart expands.

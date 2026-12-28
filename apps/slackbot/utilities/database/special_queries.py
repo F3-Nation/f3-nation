@@ -232,8 +232,8 @@ def home_schedule_query(
 
 
 def get_event_region_id(event_instance_id: int) -> int | None:
-    """The region an event belongs to: its org when that is a region, otherwise its org's parent. None when there is
-    no such event."""
+    """The org an event is listed under: its AO's parent region, otherwise its own org, a region or an area. None
+    when there is no such event."""
     with get_session() as session:
         row = session.execute(
             select(Org.id, Org.org_type, Org.parent_id)
@@ -242,7 +242,7 @@ def get_event_region_id(event_instance_id: int) -> int | None:
         ).first()
     if row is None:
         return None
-    return row[0] if row[1] == Org_Type.region else row[2]
+    return row[2] if row[1] == Org_Type.ao else row[0]
 
 
 def open_to_other_regions():
@@ -295,6 +295,33 @@ def upcoming_qs_awaiting_preblast(user_id: int, home_region_id: int, from_date: 
                 EventInstance.org_id == home_region_id,
                 EventInstance.org.has(Org.parent_id == home_region_id),
                 open_to_other_regions(),
+            ),
+        ],
+    )
+
+
+def past_qs_awaiting_backblast(user_id: int, home_region_id: int, through_date: date) -> List[EventInstance]:
+    """The active events up to `through_date` that the user is planned to Q or Co-Q, whose backblast isn't posted and
+    whose backblast reminder wasn't dismissed: those of the home region and its AOs, and other regions' events open to
+    other regions."""
+    return event_attendance_query(
+        attendance_filter=[
+            Attendance.user_id == user_id,
+            Attendance.is_planned,
+            Attendance.attendance_type.in_(LEADER_ATTENDANCE_TYPES),
+        ],
+        event_filter=[
+            EventInstance.start_date <= through_date,
+            EventInstance.backblast_ts.is_(None),
+            EventInstance.is_active,
+            or_(
+                EventInstance.org_id == home_region_id,
+                EventInstance.org.has(Org.parent_id == home_region_id),
+                open_to_other_regions(),
+            ),
+            or_(
+                EventInstance.meta.is_(None),
+                func.coalesce(EventInstance.meta["backblast_reminder_dismissed"].as_boolean(), False).is_(False),
             ),
         ],
     )

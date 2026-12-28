@@ -158,7 +158,9 @@ def send_automated_preblasts(force: bool = False):
             or constants.AUTOMATED_PREBLAST_DISABLE
         )
         automated_hour = safe_get(preblast.slack_settings.__dict__, "automated_preblast_hour_cst")
-        scheduled_hour = safe_get(preblast.slack_settings.__dict__, "scheduled_preblast_hour_cst") or automated_hour
+        scheduled_hour = safe_get(preblast.slack_settings.__dict__, "scheduled_preblast_hour_cst")
+        if scheduled_hour is None:
+            scheduled_hour = automated_hour
 
         # Skip if feature is disabled
         if automated_option == constants.AUTOMATED_PREBLAST_DISABLE:
