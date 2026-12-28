@@ -17071,11 +17071,6 @@
                 "required": [
                   "name",
                   "isActive",
-                  "website",
-                  "phone",
-                  "twitter",
-                  "facebook",
-                  "instagram",
                   "orgType"
                 ],
                 "type": "object"

@@ -117,6 +117,12 @@ The API checks that value while holding the event row lock. If the dates
 differ, reopen the series to review the current date instead of retrying
 the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
 
+### AOs
+
+Edit AO leaves out the AO's website, phone and social links, which its form
+doesn't show, and `POST /v1/org` keeps them. An empty string or null clears
+them.
+
 ### Backblasts
 
 The bot saves backblasts through `saveBackblast`. For scheduled events, it
