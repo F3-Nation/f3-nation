@@ -5,6 +5,7 @@ import type { Session } from "@acme/auth";
 import { eq, inArray, schema, sql } from "@acme/db";
 import { TEST_REGION_1_ORG_ID } from "@acme/shared/app/constants";
 
+import { executeMerge } from "../lib/account-merge";
 import * as logger from "../logger";
 import { API_KEY_SESSION_USER_ID } from "../shared";
 import {
@@ -14,6 +15,11 @@ import {
   db,
   mockAuthWithSession,
 } from "../__tests__/test-utils";
+
+vi.mock("../lib/account-merge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../lib/account-merge")>();
+  return { ...actual, executeMerge: vi.fn(actual.executeMerge) };
+});
 
 // AC-28 of docs/specs/account-merge.md.
 const tag = `merge-${randomUUID()}`;
@@ -294,9 +300,192 @@ describe("accountMerge.adminDirectMerge", () => {
           adminId,
           pgCode: "23503",
           constraint: "merge_unknown_reference_user_id_fkey",
+          errorName: expect.any(String) as string,
         },
       ],
     ]);
+  });
+
+  it("doesn't promise a rollback when the error isn't the database's", async () => {
+    const logError = vi.spyOn(logger, "logError").mockReturnValue(undefined);
+    vi.mocked(executeMerge).mockRejectedValueOnce(
+      Object.assign(new TypeError("closed"), { code: "CONNECTION_CLOSED" }),
+    );
+
+    await expect(merge({ commit: true })).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: expect.stringContaining("may not have finished") as string,
+    });
+    expect(logError.mock.calls[0]?.[1]).toMatchObject({
+      errorName: "TypeError",
+    });
+  });
+
+  it.each([false, true])(
+    "refuses an old account in an open request (commit: %s)",
+    async (commit) => {
+      const [request] = await db
+        .insert(schema.accountMergeRequests)
+        .values({ keptUserId: oldId, expiresAt: "2999-01-01" })
+        .returning({ id: schema.accountMergeRequests.id });
+
+      await expect(merge({ commit })).rejects.toMatchObject({
+        code: "CONFLICT",
+        data: { reason: "open_request", requestId: request?.id },
+      });
+      expect(await remainingUsers()).toEqual(everyone);
+    },
+  );
+
+  describe("while something else is writing", () => {
+    /**
+     * Runs `write` in a transaction that stays open until `calls` calls started
+     * by `start` are waiting for it, then `last`, then commits.
+     */
+    const whileBlocked = async <T>(
+      write: (tx: Tx) => Promise<unknown>,
+      start: () => Promise<T>[],
+      last: (tx: Tx) => Promise<unknown> = () => Promise.resolve(),
+    ) => {
+      let settled: Promise<PromiseSettledResult<T>[]> | undefined;
+      await db.transaction(async (tx) => {
+        await write(tx);
+        const [holder] = await tx.execute<{ pid: number }>(
+          sql`SELECT pg_backend_pid() AS pid`,
+        );
+        const calls = start();
+        settled = Promise.allSettled(calls);
+        await vi.waitFor(
+          async () => {
+            const [waiting] = await db.execute<{ count: number }>(sql`
+              WITH RECURSIVE blocked AS (
+                SELECT ${holder!.pid}::int AS pid
+                UNION
+                SELECT activity.pid FROM pg_stat_activity activity
+                JOIN blocked ON blocked.pid = ANY (pg_blocking_pids(activity.pid))
+              )
+              SELECT count(*)::int - 1 AS count FROM blocked`);
+            expect(waiting?.count).toBe(calls.length);
+          },
+          { timeout: 5000, interval: 20 },
+        );
+        await last(tx);
+      });
+      return settled!;
+    };
+    type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+    const addAttendance = async () => {
+      const [workout] = await db
+        .insert(schema.eventInstances)
+        .values({
+          name: tag,
+          orgId: TEST_REGION_1_ORG_ID,
+          isActive: true,
+          highlight: false,
+          startDate: "2026-01-01",
+        })
+        .returning({ id: schema.eventInstances.id });
+      await db.insert(schema.attendance).values(
+        [keptId, oldId].map((userId) => ({
+          userId,
+          eventInstanceId: workout!.id,
+          attendanceType: "pax" as const,
+          isPlanned: false,
+        })),
+      );
+    };
+    const giveOldQ = (tx: Tx) =>
+      tx
+        .update(schema.attendance)
+        .set({ attendanceType: "q" })
+        .where(eq(schema.attendance.userId, oldId));
+
+    afterEach(async () => {
+      await db
+        .delete(schema.attendance)
+        .where(inArray(schema.attendance.userId, [keptId, oldId]));
+      await db
+        .delete(schema.eventInstances)
+        .where(eq(schema.eventInstances.name, tag));
+    });
+
+    it("keeps credit that was raised while the merge waited", async () => {
+      await addAttendance();
+
+      const [result] = await whileBlocked(giveOldQ, () => [
+        merge({ commit: true }),
+      ]);
+
+      expect(result).toMatchObject({
+        status: "fulfilled",
+        value: { summary: { attendance: { upgraded: 1 } } },
+      });
+      expect(
+        await db
+          .select({ type: schema.attendance.attendanceType })
+          .from(schema.attendance)
+          .where(eq(schema.attendance.userId, keptId)),
+      ).toEqual([{ type: "q" }]);
+    });
+
+    it("refuses an account whose email changed while the merge waited", async () => {
+      const [result] = await whileBlocked(
+        (tx) =>
+          tx
+            .update(schema.users)
+            .set({ email: address("renamed") })
+            .where(eq(schema.users.id, oldId)),
+        () => [merge({ commit: true })],
+      );
+
+      expect(result).toMatchObject({
+        reason: { code: "CONFLICT", data: { reason: "account_changed" } },
+      });
+      expect(await remainingUsers()).toContain(address("renamed"));
+    });
+
+    it("runs two merges of the same accounts one after the other", async () => {
+      const results = await whileBlocked(
+        (tx) =>
+          tx
+            .select({ id: schema.users.id })
+            .from(schema.users)
+            .where(eq(schema.users.id, oldId))
+            .for("update"),
+        () => [merge({ commit: true }), merge({ commit: true })],
+      );
+
+      expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+      expect(results.find((r) => r.status === "rejected")).toMatchObject({
+        reason: { data: { reason: "account_changed" } },
+      });
+    });
+
+    it("asks to try again after a deadlock", async () => {
+      vi.spyOn(logger, "logError").mockReturnValue(undefined);
+      await addAttendance();
+
+      const [result] = await whileBlocked(
+        async (tx) => {
+          // Postgres then always stops the merge, not this transaction.
+          await tx.execute(sql`SET LOCAL deadlock_timeout = '30s'`);
+          await giveOldQ(tx);
+        },
+        () => [merge({ commit: true })],
+        // The merge holds the users and waits for attendance.
+        (tx) =>
+          tx
+            .update(schema.users)
+            .set({ f3Name: "Edited" })
+            .where(eq(schema.users.id, oldId)),
+      );
+
+      expect(result).toMatchObject({
+        reason: { code: "CONFLICT", data: { reason: "busy" } },
+      });
+      expect(await remainingUsers()).toEqual(everyone);
+    });
   });
 
   describe("authorization", () => {
