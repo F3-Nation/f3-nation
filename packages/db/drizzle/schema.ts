@@ -362,6 +362,9 @@ export const reminderDeliveries = pgTable(
       table.reminderKey,
       table.claimedAt,
     ),
+    index("idx_reminder_deliveries_recipient_user_id").on(
+      table.recipientUserId,
+    ),
   ],
 );
 

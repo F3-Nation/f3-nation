@@ -519,6 +519,7 @@ class ReminderDelivery(Base):
             postgresql_where=sql_text("released_at IS NULL"),
         ),
         Index("idx_reminder_deliveries_reminder_key_claimed_at", "reminder_key", "claimed_at"),
+        Index("idx_reminder_deliveries_recipient_user_id", "recipient_user_id"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)

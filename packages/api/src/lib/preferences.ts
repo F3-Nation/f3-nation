@@ -10,7 +10,9 @@ import { isForeignKeyViolationError } from "./user";
 
 /**
  * Every preference a person can set, and what applies until they do. Give a new shape a new key: a saved value that no
- * longer fits its schema is read as the default.
+ * longer fits its schema is read as the default. The staging refresh copies `user_preferences` unscrubbed because every
+ * value here is a yes/no choice; a preference that can hold text or contact details needs an obfuscation rule in
+ * `tooling/scripts/src/obfuscate-db.ts` and `docs/STAGING_REFRESH.md`.
  */
 const PREFERENCES = {
   home_region_nudge: {

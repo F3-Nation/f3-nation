@@ -464,6 +464,8 @@ describe("preferences", () => {
     expect(await set(false)).toEqual({ preferences: off });
     expect(await set(false)).toEqual({ preferences: off });
     expect(await own()).toEqual({ preferences: off });
+    await signInAs(other);
+    expect(await own()).toEqual({ preferences: on });
 
     await mockAuthWithSession(keySession(regionId));
     expect(await read(member)).toEqual({ userId: member, preferences: off });

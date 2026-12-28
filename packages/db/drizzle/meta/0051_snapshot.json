@@ -1,5 +1,5 @@
 {
-  "id": "f8af1494-6c99-49e8-a26d-6f1547c0453c",
+  "id": "cf2c22d1-e51b-4850-8db5-58d88a65409f",
   "prevId": "e2f96efd-98b4-49aa-a11f-3a8a29612737",
   "version": "7",
   "dialect": "postgresql",
@@ -5097,6 +5097,21 @@
             },
             {
               "expression": "claimed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_reminder_deliveries_recipient_user_id": {
+          "name": "idx_reminder_deliveries_recipient_user_id",
+          "columns": [
+            {
+              "expression": "recipient_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
