@@ -23,6 +23,7 @@ import {
   PopoverContentWithoutPortal,
   PopoverTrigger,
 } from "./popover";
+import { Spinner } from "./spinner";
 
 interface Option<T> {
   value: string;
@@ -41,6 +42,11 @@ interface VirtualizedCommandProps<T> {
   onSelectOption?: (option: string) => void;
   onClear?: () => void;
   hideClearButton?: boolean;
+  isLoading?: boolean;
+  loadingMessage?: string;
+  isError?: boolean;
+  errorMessage?: string;
+  emptyMessage?: string;
 }
 
 const VirtualizedCommandElement = forwardRef<
@@ -57,6 +63,11 @@ const VirtualizedCommand = <T,>({
   onSelectOption,
   onClear,
   hideClearButton,
+  isLoading,
+  loadingMessage = "Loading...",
+  isError,
+  errorMessage = "Failed to load items.",
+  emptyMessage = "No item found.",
 }: VirtualizedCommandProps<T>) => {
   "use no memo";
 
@@ -186,7 +197,26 @@ const VirtualizedCommand = <T,>({
       >
         <VirtualizedCommandElement aria-activedescendant={activeDescendant}>
           {sortedFilteredOptions.length === 0 ? (
-            <CommandEmpty>No item found.</CommandEmpty>
+            isLoading ? (
+              <div
+                role="status"
+                className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground"
+              >
+                <span aria-hidden="true" className="inline-flex">
+                  <Spinner className="size-4 border-2" />
+                </span>
+                <span>{loadingMessage}</span>
+              </div>
+            ) : isError ? (
+              <div
+                role="alert"
+                className="py-6 text-center text-sm text-destructive"
+              >
+                {errorMessage}
+              </div>
+            ) : (
+              <CommandEmpty>{emptyMessage}</CommandEmpty>
+            )
           ) : null}
           <CommandGroup>
             <div
@@ -291,6 +321,11 @@ interface VirtualizedComboboxProps<T> {
   className?: string;
   popoverContentAlign?: "start" | "center" | "end";
   hideClearButton?: boolean;
+  isLoading?: boolean;
+  loadingMessage?: string;
+  isError?: boolean;
+  errorMessage?: string;
+  emptyMessage?: string;
 }
 
 export function VirtualizedCombobox<T>({
@@ -305,6 +340,11 @@ export function VirtualizedCombobox<T>({
   disabled,
   className,
   popoverContentAlign,
+  isLoading,
+  loadingMessage,
+  isError,
+  errorMessage,
+  emptyMessage,
 }: VirtualizedComboboxProps<T>) {
   const [open, setOpen] = useState<boolean>(false);
   const selectionDescriptionId = useId();
@@ -425,6 +465,11 @@ export function VirtualizedCombobox<T>({
           selectedOptions={selectedOptions}
           onSelectOption={handleSelect}
           hideClearButton={hideClearButton}
+          isLoading={isLoading}
+          loadingMessage={loadingMessage}
+          isError={isError}
+          errorMessage={errorMessage}
+          emptyMessage={emptyMessage}
           onClear={() => {
             setSelectedOptions([]);
             setOpen(false);

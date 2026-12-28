@@ -48,7 +48,11 @@ const USER_SEARCH_PAGE_SIZE = 10;
 export const AssignmentsTable = () => {
   const [selectedOrg, setSelectedOrg] = useState<AccessibleOrg | null>(null);
 
-  const { data: orgs } = useFetchAllPages({
+  const {
+    data: orgs,
+    isLoading: isLoadingOrgs,
+    isError: isOrgsError,
+  } = useFetchAllPages({
     path: ["org", "accessible"],
     queryKey: ["org.accessible.assignmentsTable"],
     fetchPage: async ({ pageIndex, pageSize }) => {
@@ -94,6 +98,10 @@ export const AssignmentsTable = () => {
             options={orgOptions}
             value={selectedOrg?.id.toString()}
             searchPlaceholder="Select an organization..."
+            isLoading={isLoadingOrgs}
+            loadingMessage="Loading organizations…"
+            isError={isOrgsError}
+            errorMessage="Failed to load organizations."
             hideClearButton
             onSelect={(value) => {
               const org = orgs?.find((o) => o.id.toString() === value);
