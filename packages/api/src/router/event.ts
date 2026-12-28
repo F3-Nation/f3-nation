@@ -735,6 +735,16 @@ export const eventRouter = {
             locationId: z.number().nullable().describe("Location ID"),
             startDate: z.string().nullable().describe("Event start date"),
             endDate: z.string().nullable().describe("Event end date"),
+            recurrencePattern: z
+              .enum(EventCadence)
+              .nullable()
+              .optional()
+              .describe("Series recurrence pattern; null means weekly"),
+            recurrenceInterval: z
+              .number()
+              .nullable()
+              .optional()
+              .describe("Weeks or months between occurrences; null means one"),
             dayOfWeek: z
               .enum(DayOfWeek)
               .nullable()
@@ -797,6 +807,8 @@ export const eventRouter = {
           location: aoOrg.name,
           locationId: schema.events.locationId,
           locationIsActive: schema.locations.isActive,
+          recurrencePattern: schema.events.recurrencePattern,
+          recurrenceInterval: schema.events.recurrenceInterval,
           startDate: schema.events.startDate,
           endDate: schema.events.endDate,
           dayOfWeek: schema.events.dayOfWeek,

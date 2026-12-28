@@ -24,7 +24,9 @@ export const DayStrip = ({
   const label = [
     meetingDays.length ? `Meets ${meetingDays.join(", ")}` : "No weekly days",
     ...days.flatMap((d) =>
-      d.status ? [`${short(d)}: ${statusLabel(d.status).toLowerCase()}`] : [],
+      d.status
+        ? [`${short(d)}: ${statusLabel(d.status, d.cadence).toLowerCase()}`]
+        : [],
     ),
     ...days.flatMap((d) => (d.differs ? [`${short(d)} at another time`] : [])),
   ].join(". ");
