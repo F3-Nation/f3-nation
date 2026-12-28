@@ -111,6 +111,9 @@ const KEPT_TABLES = [
 
 const EMPTY_TABLES = [
   "user_strava_credentials",
+  "account_merge_request_emails",
+  "account_merge_requests",
+  "retired_emails",
   "auth_sessions",
   "auth_verification_tokens",
   "auth_accounts",
@@ -356,6 +359,18 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
 
   await sql`UPDATE users SET meta = meta || '{"strava_access_token":"synthetic-access","strava_refresh_token":"synthetic-refresh","strava_future":"synthetic-future"}'::jsonb WHERE id = ${user.id}`;
   await sql`INSERT INTO user_strava_credentials (user_id, athlete_id, access_token, refresh_token, expires_at) VALUES (${user.id}, 7000001, 'synthetic-access', 'synthetic-refresh', 2000000000)`;
+
+  const [mergeRequest] = await sql<{ id: number }[]>`
+    INSERT INTO account_merge_requests (kept_user_id, expires_at)
+    VALUES (${user.id}, now() + interval '14 days') RETURNING id`;
+  if (!mergeRequest) throw new Error("Failed to insert synthetic merge");
+  await sql`
+    INSERT INTO account_merge_request_emails (request_id, old_email,
+      decline_token_hash)
+    VALUES (${mergeRequest.id}, 'merge.pending@gmail.com', 'synthetic-hash')`;
+  await sql`
+    INSERT INTO retired_emails (email, retired_into_user_id, request_id)
+    VALUES ('merge.retired@gmail.com', ${user.id}, ${mergeRequest.id})`;
 
   const [expansion] = await sql<{ id: number }[]>`
     INSERT INTO expansions (area, pinned_lat, pinned_lon, user_lat, user_lon,
@@ -2096,7 +2111,7 @@ async function main(): Promise<void> {
     }
     check(
       "historical and obfuscation-generated snapshots discarded",
-      historyTables.length === 26 && populatedHistory.length === 0,
+      historyTables.length === 29 && populatedHistory.length === 0,
       `${historyTables.length} history tables, ${populatedHistory.length} populated${populatedHistory.length > 0 ? `: ${populatedHistory.join(", ")}` : ""}`,
     );
     const [auditStructure] = await sql<
@@ -2113,7 +2128,7 @@ async function main(): Promise<void> {
             AND NOT t.tgisinternal AND t.tgenabled = 'O') AS triggers`;
     check(
       "audit helpers and enabled source triggers retained",
-      auditStructure?.functions === 3 && auditStructure.triggers === 24,
+      auditStructure?.functions === 3 && auditStructure.triggers === 27,
       `${auditStructure?.functions ?? "?"} helpers, ${auditStructure?.triggers ?? "?"} enabled triggers`,
     );
     // Prove capture still works after the purge. Roll back both the source

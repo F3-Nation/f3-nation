@@ -838,7 +838,7 @@ legacy. Two things are specific to them:
      and `auth` schemas except `dev.staging-email-sink+<tag>@f3nation.com`;
    - every user is renamed to `F3/First/Last <id>` and emailed at `sink+<id>`;
    - sessions/tokens/api-key tables and the Slack tables are empty;
-   - all 26 history tables are empty, including historical-only PII and OLD
+   - all history tables are empty, including historical-only PII and OLD
      values generated during obfuscation; audit helpers and capture triggers
      remain present;
    - row counts of all kept tables are unchanged (referential integrity);
