@@ -367,9 +367,11 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
     `rebuild started: false` means no run was created (the line after it says why); `run found: false` means it started but `gh` printed no link, so check the Actions page instead of starting another.
 
-### Step 6: Let it run, then decide
+### Step 6: Decide whether to proceed to Production
 
-- [ ] **Let Staging run for 24–48 hours,** checking the app error logs once a day. Owner: Release lead
+- [ ] **Verify Staging tests.** If this release has a Staging test plan, verify that its tests passed. If the release ships an app but the plan is missing, stop before Go. Owner: Release lead
+- [ ] **Complete rollout checks.** Wait out any observation period the rollout requires and run its required infrastructure drift checks. Decide whether extra observation or checks are warranted and complete them before Go. Owner: Release lead
+- [ ] **Review Staging errors.** Just before Go, run the [app error query](#monitoring-reference) for every app this release deployed to Staging and every running Staging app its migrations affected, even if no app shipped. Review from the start of the deploy or the first migration affecting that app through now. If both apply, use the earlier start time. Owner: Release lead
 - [ ] **Go/no-go for Production.** The Release lead posts the decision as a comment. **Go** means every box above is checked and no errors are unexplained. Production then gets its own release plan. Owner: Release lead
 
 <!-- OPTIONAL (follow-ups the release needs that aren't part of the deploy; one item each, with its command, check and rollback): -->
@@ -419,7 +421,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 Opening these needs a Google account with at least viewer access to the project.
 
-<!-- Keep only rows for apps in this release. -->
+<!-- Keep rows for apps in this release and, on Staging, running apps affected by its migrations, even if they did not deploy. -->
 
 | What                                                         | Where                                                                                                                                                                                                                        |
 | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -433,7 +435,7 @@ Opening these needs a Google account with at least viewer access to the project.
 | Slackbot                                                     | [Cloud Run](https://console.cloud.google.com/run/detail/us-central1/f3-slackbot/revisions?project=f3-slackbot-staging) · [Logs](https://console.cloud.google.com/logs/query?project=f3-slackbot-staging)                     |
 | Database (Cloud SQL `f3data-nonprod`, database `f3_staging`) | [Overview and metrics](https://console.cloud.google.com/sql/instances/f3data-nonprod/overview?project=f3data) · [Logs](https://console.cloud.google.com/logs/query?project=f3data)                                           |
 
-**App error query:** paste into Logs, set the range to "Last 1 hour", and turn on **Stream logs**.
+**App error query:** paste into Logs. For the Staging Go decision, start at this release's deploy time for the app or the start of its first applicable migration, whichever came first, and end at the current time. For live monitoring, select "Last 1 hour" and turn on **Stream logs**.
 
 ```
 (resource.type="cloud_run_revision" OR resource.type="cloud_run_job") AND severity>=ERROR

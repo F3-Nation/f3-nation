@@ -21252,6 +21252,17 @@
                         "workouts": {
                           "items": {
                             "properties": {
+                              "cadence": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "How often it runs, e.g. \"Monthly · 3rd Wednesday\"; null when it runs every week"
+                              },
                               "city": {
                                 "anyOf": [
                                   {
@@ -21367,6 +21378,7 @@
                               "type",
                               "types",
                               "group",
+                              "cadence",
                               "notes",
                               "latitude",
                               "longitude",
