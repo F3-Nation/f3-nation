@@ -10,9 +10,9 @@ export function reportClientError(
   // internal SDK flag, not a documented readiness contract, and can be
   // false/undefined during early app startup, dropping early error reports.
   if (!env.NEXT_PUBLIC_POSTHOG_KEY) return;
-  // Callers are error boundaries, the last stop for this error. If
-  // captureException itself throws (e.g. the ingest host is blocked by an
-  // ad-blocker/privacy list), the throw must not escape.
+  // Callers are error boundaries, the last stop for this error. The try/catch
+  // is a defensive guard so that a failure inside reporting can never escape
+  // into the caller and break it.
   try {
     posthog.captureException(...args);
   } catch (reportErr) {
