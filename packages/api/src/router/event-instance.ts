@@ -180,8 +180,9 @@ const idListSchema = z.preprocess(
 
 /**
  * Without this, an unknown id violates the link table's foreign key and the
- * caller gets a 500. Retired types pass: a save sends back the types the
- * instance already has.
+ * caller gets a 500. Checks existence only, so a retired type passes even when
+ * newly added: refusing every retired type would block edits to an instance
+ * that already has one.
  */
 async function assertEventTypesExist(
   db: Context["db"],
