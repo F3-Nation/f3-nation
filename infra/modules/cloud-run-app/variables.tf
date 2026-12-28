@@ -62,6 +62,12 @@ variable "secrets" {
   default     = {}
 }
 
+variable "buckets" {
+  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other."
+  type        = set(string)
+  default     = []
+}
+
 variable "env" {
   description = "Plain environment variables on the service."
   type        = map(string)

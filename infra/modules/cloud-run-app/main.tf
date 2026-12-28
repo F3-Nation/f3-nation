@@ -28,6 +28,7 @@ module "project" {
     var.extra_service_accounts,
   )
   secrets     = keys(var.secrets)
+  buckets     = var.buckets
   log_metrics = flatten(module.alert_metrics[*].names)
 }
 
