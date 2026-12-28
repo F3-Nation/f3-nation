@@ -1159,7 +1159,11 @@ describe("user.crupdate org scoping", () => {
     const VERIFIED_AT = "2026-01-01T00:00:00.000Z";
 
     const createHomedUser = () =>
-      createUser({ homeRegionId: regionA.id, emailVerified: VERIFIED_AT });
+      createUser({
+        homeRegionId: regionA.id,
+        emailVerified: VERIFIED_AT,
+        isEmailVerified: true,
+      });
 
     const changeEmail = (target: { id: number }, email: string) =>
       createTestClient().user.crupdate({ id: target.id, email, roles: [] });
@@ -1168,6 +1172,7 @@ describe("user.crupdate org scoping", () => {
       id: number;
       email: string;
       emailVerified: string | null;
+      isEmailVerified: boolean;
     }) => {
       await expect(
         changeEmail(target, `${uniqueId()}@attacker.example`),
@@ -1179,6 +1184,7 @@ describe("user.crupdate org scoping", () => {
       expect(after?.email).toBe(target.email);
       expect(after?.emailVerified).toBe(target.emailVerified);
       expect(target.emailVerified).not.toBeNull();
+      expect(after?.isEmailVerified).toBe(true);
     };
 
     const sessionWithRole = (
@@ -1231,6 +1237,7 @@ describe("user.crupdate org scoping", () => {
       const target = await createUser({
         homeRegionId: region.id,
         emailVerified: VERIFIED_AT,
+        isEmailVerified: true,
       });
       await mockAuthWithSession(sessionWithRole(area, "admin"));
 
@@ -1311,6 +1318,7 @@ describe("user.crupdate org scoping", () => {
       const after = await readUser(target.id);
       expect(after?.email).toBe(email);
       expect(after?.emailVerified).toBeNull();
+      expect(after?.isEmailVerified).toBe(false);
     });
 
     it("clears verification when a nation admin changes email in a home-region correction", async () => {
@@ -1333,6 +1341,7 @@ describe("user.crupdate org scoping", () => {
       expect(after?.email).toBe(email);
       expect(after?.homeRegionId).toBe(regionB.id);
       expect(after?.emailVerified).toBeNull();
+      expect(after?.isEmailVerified).toBe(false);
     });
 
     it("lets a nation admin change their own email and clears its verification", async () => {
@@ -1348,6 +1357,7 @@ describe("user.crupdate org scoping", () => {
       const after = await readUser(target.id);
       expect(after?.email).toBe(email);
       expect(after?.emailVerified).toBeNull();
+      expect(after?.isEmailVerified).toBe(false);
     });
   });
 

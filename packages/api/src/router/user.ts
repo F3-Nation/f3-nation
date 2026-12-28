@@ -658,7 +658,7 @@ export const userRouter = {
 
       // The new address is unproven until its owner signs in with it.
       const saveSet = isEmailChange
-        ? { ...updateSet, emailVerified: null }
+        ? { ...updateSet, emailVerified: null, isEmailVerified: false }
         : updateSet;
 
       if (!input.id && !_email) {
