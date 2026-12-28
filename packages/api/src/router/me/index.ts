@@ -10,6 +10,7 @@ import { z } from "zod";
 
 import { and, asc, eq, ilike, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
+import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
 import { UserRole } from "@acme/shared/app/enums";
 
 import { personalUserProcedure, protectedProcedure } from "../../shared";
@@ -365,10 +366,9 @@ export const meRouter = {
     }),
 
   /**
-   * List all regions for the region-select dropdown.
-   * Returns both active and inactive so the dropdown isn't broken if
-   * the user's current homeRegionId points to an inactive region.
-   * The isActive flag lets the UI restrict new selections to active regions.
+   * List every region, so a saved home region that can no longer be chosen
+   * still has a name to show. Restrict new choices with isHomeRegionEligible,
+   * not isActive: an active region under an inactive ancestor is refused on save.
    */
   regions: protectedProcedure
     .route({
@@ -377,27 +377,52 @@ export const meRouter = {
       tags: ["Me"],
       summary: "List regions",
       description:
-        "Return all regions (active and inactive) for the region dropdown. Each region includes an isActive flag so the UI can restrict new selections to active ones.",
+        "Return all regions so a saved choice stays visible. Offer only eligible regions for a new home region.",
     })
     .output(
       z.object({
-        orgs: z.array(
-          z.object({
-            id: z.number().int().min(1),
-            name: z.string(),
-            isActive: z.boolean(),
-          }),
-        ),
+        orgs: z
+          .array(
+            z.object({
+              id: z.number().int().min(1).describe("Region organization ID."),
+              name: z.string().describe("Region name."),
+              isActive: z
+                .boolean()
+                .describe("Whether the region itself is active."),
+              isHomeRegionEligible: z
+                .boolean()
+                .describe(
+                  "Whether the region has a complete, active path to a root within the home region depth limit.",
+                ),
+            }),
+          )
+          .describe(
+            "Every region in name order, including ones not eligible as a new home region.",
+          ),
       }),
     )
     .handler(async ({ context: ctx }) => {
+      // Walk only region ancestry. A cycle or truncated path never reaches
+      // a root, so it cannot qualify even if every visited row is active.
+      const eligible = sql`(
+        WITH RECURSIVE active_path(region_id, parent_id, depth) AS (
+          SELECT id, parent_id, 0 FROM ${schema.orgs} WHERE org_type = 'region' AND is_active
+          UNION ALL
+          SELECT active_path.region_id, parent.parent_id, active_path.depth + 1
+          FROM active_path JOIN ${schema.orgs} AS parent ON parent.id = active_path.parent_id
+          WHERE parent.is_active AND active_path.depth < ${ORG_TREE_MAX_DEPTH}
+        )
+        SELECT region_id AS id FROM active_path WHERE parent_id IS NULL
+      ) AS eligible`;
       const regions = await ctx.db
         .select({
           id: schema.orgs.id,
           name: schema.orgs.name,
           isActive: schema.orgs.isActive,
+          isHomeRegionEligible: sql<boolean>`eligible.id IS NOT NULL`,
         })
         .from(schema.orgs)
+        .leftJoin(eligible, sql`eligible.id = ${schema.orgs.id}`)
         .where(eq(schema.orgs.orgType, "region"))
         .orderBy(asc(schema.orgs.name));
 

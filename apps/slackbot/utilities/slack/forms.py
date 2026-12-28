@@ -527,11 +527,23 @@ CONFIG_GENERAL_FORM = orm.BlockView(
         ),
         orm.DividerBlock(),
         orm.InputBlock(
+            label="Preblast reminder DMs to Qs",
+            action=actions.CONFIG_PREBLAST_REMINDERS_ENABLED,
+            optional=False,
+            element=orm.RadioButtonsElement(
+                options=orm.as_selector_options(names=["On", "Off"], values=["on", "off"]),
+            ),
+            hint="Turning reminders off does not stop automatic preblast posts.",
+        ),
+        orm.InputBlock(
             label="Preblast Reminder Time (CST)",
             action=actions.CONFIG_PREBLAST_REMINDER_TIME,
             optional=True,
             element=orm.TimepickerElement(),
-            hint="Reminder DMs will be sent to Qs this time the day before their event. Set this earlier than your automated/scheduled preblast times so Qs have a chance to fill out their own preblast first.",  # noqa
+            hint=(
+                "When reminders are on, Qs get a DM the day before their event. "
+                "Choose an hour before automated or scheduled posts so Qs have time to write their preblast."
+            ),
         ),
         orm.InputBlock(
             label="Automated Preblast Options",
