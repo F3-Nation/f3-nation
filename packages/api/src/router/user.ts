@@ -1,4 +1,3 @@
-import { getTableColumns } from "drizzle-orm";
 import {
   backfillHomeRegions,
   HOME_REGION_BACKFILL_MAX_FALLBACKS,
