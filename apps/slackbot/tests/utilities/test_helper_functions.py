@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import sys
+import time
 from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
@@ -236,6 +237,11 @@ class _FakeSession:
         return SimpleNamespace(first=lambda: None)
 
 
+def _mark_cached_rows_just_read(monkeypatch, *keys):
+    """Rows a test puts in the cache itself have no age, so a lookup would try to re-read them from the database."""
+    monkeypatch.setattr(helper_functions, "_SLACK_USERS_CHECKED_AT", dict.fromkeys(keys, time.monotonic()))
+
+
 def _use_fake_nonproduction_db(monkeypatch, slack_users=None, after_lock=None):
     slack_users = slack_users or {}
     session = _FakeSession(slack_users.get("record"), after_lock=after_lock)
@@ -258,6 +264,7 @@ def test_nonproduction_unknown_user_is_synthetic_and_repeatable(monkeypatch):
 
     region = SimpleNamespace(org_id=9, team_id="T_SYNTH")
     slack_user = helper_functions.get_user("U_SYNTHETIC", region, client, None)
+    _mark_cached_rows_just_read(monkeypatch, ("T_SYNTH", "U_SYNTHETIC"))
     same_slack_user = helper_functions.get_user("U_SYNTHETIC", region, client, None)
 
     user = next(record for record in session.records if isinstance(record, helper_functions.User))
@@ -294,9 +301,7 @@ def test_nonproduction_known_user_preserves_link_without_slack_lookup(monkeypatc
     assert result.user_id == 77
 
 
-def test_nonproduction_get_user_preloads_complete_cache_for_positions(monkeypatch):
-    from features import positions
-
+def test_nonproduction_get_user_preloads_complete_cache(monkeypatch):
     first = SimpleNamespace(slack_id="U_FIRST", user_id=78, slack_team_id="T_CACHE")
     second = SimpleNamespace(slack_id="U_SECOND", user_id=79, slack_team_id="T_CACHE")
     session = _use_fake_nonproduction_db(monkeypatch, {"record": first})
@@ -314,7 +319,7 @@ def test_nonproduction_get_user_preloads_complete_cache_for_positions(monkeypatc
     )
 
     assert result is first
-    assert positions._user_id_to_slack_id_map("T_CACHE") == {78: "U_FIRST", 79: "U_SECOND"}
+    assert helper_functions.SLACK_USERS == {("T_CACHE", "U_FIRST"): first, ("T_CACHE", "U_SECOND"): second}
     assert session.lookup_count == 0
 
 
@@ -323,6 +328,7 @@ def test_nonproduction_get_user_returns_linked_cache_without_database_lookup(mon
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: False)
     helper_functions.SLACK_USERS.clear()
     helper_functions.SLACK_USERS[("T_CACHED", cached.slack_id)] = cached
+    _mark_cached_rows_just_read(monkeypatch, ("T_CACHED", cached.slack_id))
     monkeypatch.setattr(
         helper_functions,
         "create_user",
@@ -519,6 +525,7 @@ def test_production_get_user_returns_linked_cache_without_slack_lookup(monkeypat
     helper_functions.SLACK_USERS.clear()
     cached = SimpleNamespace(slack_id="U_PROD", user_id=88)
     helper_functions.SLACK_USERS[("T_PROD", cached.slack_id)] = cached
+    _mark_cached_rows_just_read(monkeypatch, ("T_PROD", cached.slack_id))
     monkeypatch.setattr(helper_functions, "create_user", lambda *_args: pytest.fail("must not call create_user"))
     client = SimpleNamespace(users_info=lambda **_kwargs: pytest.fail("users_info must not be called"))
 
@@ -867,6 +874,7 @@ def test_get_user_selects_only_requested_workspace(monkeypatch, production):
     first = SimpleNamespace(slack_id="USHARED", slack_team_id="T_FIRST", user_id=11)
     second = SimpleNamespace(slack_id="USHARED", slack_team_id="T_SECOND", user_id=22)
     helper_functions.SLACK_USERS.update({("T_FIRST", "USHARED"): first, ("T_SECOND", "USHARED"): second})
+    _mark_cached_rows_just_read(monkeypatch, ("T_FIRST", "USHARED"), ("T_SECOND", "USHARED"))
     monkeypatch.setattr(helper_functions, "create_user", lambda *_a, **_k: pytest.fail("linked pair must be reused"))
     client = SimpleNamespace(users_info=lambda **_k: pytest.fail("linked pair must not fetch profile"))
     assert helper_functions.get_user("USHARED", SimpleNamespace(team_id="T_SECOND", org_id=9), client, None) is second
@@ -890,8 +898,6 @@ def test_names_and_avatars_are_workspace_scoped_with_raw_id_fallback(return_urls
 
 
 def test_refresh_retains_pairs_and_deterministically_selects_legacy_duplicates(monkeypatch):
-    from features import positions
-
     cache = helper_functions.SLACK_USERS
     rows = [
         SimpleNamespace(id=4, slack_team_id="T_FIRST", slack_id="USHARED", user_id=11, slack_updated=None),
@@ -901,10 +907,8 @@ def test_refresh_retains_pairs_and_deterministically_selects_legacy_duplicates(m
     ]
     monkeypatch.setattr(helper_functions.DbManager, "find_records", lambda *_a, **_k: rows)
     helper_functions.update_local_slack_users()
-    assert helper_functions.SLACK_USERS is cache is positions.SLACK_USERS
+    assert helper_functions.SLACK_USERS is cache
     assert cache == {("T_FIRST", "USHARED"): rows[2], ("T_SECOND", "USHARED"): rows[3]}
-    assert positions._user_id_to_slack_id_map("T_FIRST") == {13: "USHARED"}
-    assert positions._user_id_to_slack_id_map("T_SECOND") == {22: "USHARED"}
     helper_functions.update_local_slack_users(rows[0])
     assert cache[("T_FIRST", "USHARED")] is rows[0]
     assert cache[("T_SECOND", "USHARED")] is rows[3]
@@ -1375,7 +1379,7 @@ def test_ensure_region_records_loaded_coalesces_concurrent_cold_starts(monkeypat
     assert list(helper_functions.REGION_RECORDS.keys()) == ["T_CONC"]
 
 
-def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name, extra_cache_modules=()):
+def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name):
     """Start four threads on an empty cache whose first DB load blocks, and return the query count."""
     import threading
     import time
@@ -1392,10 +1396,7 @@ def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name, extra_cache
         release_query.wait(timeout=5)
         return [row]
 
-    cache = {}
-    monkeypatch.setattr(helper_functions, cache_name, cache)
-    for module in extra_cache_modules:
-        monkeypatch.setattr(module, cache_name, cache)
+    monkeypatch.setattr(helper_functions, cache_name, {})
     monkeypatch.setattr(helper_functions.DbManager, "find_records", slow_find_records)
 
     results = []
@@ -1449,23 +1450,6 @@ def test_get_region_record_cold_cache_runs_one_slack_space_query_for_concurrent_
     assert [(r.team_id, r.workspace_name) for r in results] == [("T_CONC", "Concurrent")] * 4
 
 
-def test_positions_user_map_loads_an_empty_slack_user_cache(monkeypatch):
-    from features import positions
-
-    row = SimpleNamespace(id=1, slack_team_id="T_POS", slack_id="U_POS", user_id=42, slack_updated=1)
-
-    calls, results = _run_cold_cache_threads(
-        monkeypatch,
-        row,
-        lambda: positions._user_id_to_slack_id_map("T_POS"),
-        cache_name="SLACK_USERS",
-        extra_cache_modules=(positions,),
-    )
-
-    assert calls == 1
-    assert results == [{42: "U_POS"}] * 4
-
-
 @pytest.mark.parametrize(
     ("refresh_name", "cache_name", "row"),
     [
@@ -1515,6 +1499,201 @@ def test_overlapping_full_refreshes_run_one_at_a_time(monkeypatch, refresh_name,
         t.join(timeout=5)
         assert not t.is_alive()
     assert events == ["A-enter", "A-exit", "B-enter", "B-exit"]
+
+
+@pytest.fixture
+def cache_clock(monkeypatch):
+    """Empty caches and a clock that only moves when the test moves it."""
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(helper_functions, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(helper_functions, "SLACK_USERS", {})
+    monkeypatch.setattr(helper_functions, "_SLACK_USERS_CHECKED_AT", {})
+    monkeypatch.setattr(helper_functions, "REGION_RECORDS", {})
+    monkeypatch.setattr(helper_functions, "_region_records_checked_at", None)
+    return clock
+
+
+def _identity(user_id):
+    return SimpleNamespace(id=1, slack_team_id="T_AGE", slack_id="U_AGE", user_id=user_id, slack_updated=1)
+
+
+def _use_slack_user_row(monkeypatch, user_id):
+    """Load the cache with one linked row, and count the single-row reads that follow."""
+    database = SimpleNamespace(row=_identity(user_id), error=None, reads=0)
+
+    def read_row(*_args, **_kwargs):
+        database.reads += 1
+        if database.error:
+            raise database.error
+        return database.row
+
+    monkeypatch.setattr(helper_functions.DbManager, "find_records", lambda *_a, **_k: [database.row])
+    monkeypatch.setattr(helper_functions.DbManager, "find_first_record", read_row)
+    return database
+
+
+def _linked_user_id():
+    client = SimpleNamespace(users_info=lambda **_k: pytest.fail("a linked identity must not fetch its profile"))
+    return helper_functions.get_user("U_AGE", SimpleNamespace(team_id="T_AGE", org_id=9), client, None).user_id
+
+
+def _refresh_failures(caplog):
+    return [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") == "slack.cache.refresh_failed"]
+
+
+@pytest.mark.parametrize("production", [False, True])
+def test_get_user_picks_up_a_relink_once_the_cached_row_is_stale(monkeypatch, cache_clock, production):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
+    database = _use_slack_user_row(monkeypatch, user_id=10)
+    assert _linked_user_id() == 10
+
+    database.row = _identity(99)
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS
+    assert _linked_user_id() == 10
+    assert database.reads == 0
+
+    cache_clock.now += 1
+    assert [_linked_user_id() for _ in range(30)] == [99] * 30
+    assert database.reads == 1
+
+    database.row = _identity(123)
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS + 1
+    assert _linked_user_id() == 123
+    assert database.reads == 2
+
+
+def test_get_user_keeps_the_cached_link_when_the_re_read_fails(monkeypatch, cache_clock, caplog):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    database = _use_slack_user_row(monkeypatch, user_id=10)
+    assert _linked_user_id() == 10
+    database.row, database.error = _identity(99), RuntimeError(SENSITIVE_TEXT)
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS + 1
+
+    assert [_linked_user_id() for _ in range(30)] == [10] * 30
+
+    assert database.reads == 1
+    [record] = _refresh_failures(caplog)
+    assert record.levelno == logging.WARNING
+    assert record.json_fields["cache"] == "slack_users"
+    assert record.json_fields["error_type"] == "RuntimeError"
+    for marker in SENSITIVE_MARKERS:
+        assert marker not in repr(record.__dict__)
+
+    database.error = None
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS + 1
+    assert _linked_user_id() == 99
+
+
+@pytest.mark.parametrize("row", [None, _identity(None)], ids=["deleted", "unlinked"])
+def test_get_user_resolves_again_when_the_stored_link_is_gone(monkeypatch, cache_clock, row):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    database = _use_slack_user_row(monkeypatch, user_id=10)
+    assert _linked_user_id() == 10
+    database.row = row
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS + 1
+    created = _identity(55)
+    monkeypatch.setattr(helper_functions, "create_user", lambda *_a, **_k: created)
+    client = SimpleNamespace(users_info=lambda **_k: {"user": {"id": "U_AGE", "profile": {}}})
+
+    result = helper_functions.get_user("U_AGE", SimpleNamespace(team_id="T_AGE", org_id=9), client, None)
+
+    assert result is created
+    assert helper_functions.SLACK_USERS == {("T_AGE", "U_AGE"): created}
+
+
+def _use_slack_space_row(monkeypatch, workspace_name):
+    """Serve one workspace's settings, and count the full reads."""
+    database = SimpleNamespace(workspace_name=workspace_name, error=None, reads=0)
+
+    def read_rows(*_args, **_kwargs):
+        database.reads += 1
+        if database.error:
+            raise database.error
+        settings = {"team_id": "T_AGE", "workspace_name": database.workspace_name}
+        return [SimpleNamespace(team_id="T_AGE", settings=settings)]
+
+    monkeypatch.setattr(helper_functions.DbManager, "find_records", read_rows)
+    return database
+
+
+def _workspace_name():
+    return helper_functions.get_region_record("T_AGE", {}, {}, None, None).workspace_name
+
+
+def test_get_region_record_reloads_settings_once_they_are_stale(monkeypatch, cache_clock):
+    database = _use_slack_space_row(monkeypatch, "Before")
+    assert _workspace_name() == "Before"
+
+    database.workspace_name = "After"
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS
+    assert _workspace_name() == "Before"
+    assert database.reads == 1
+
+    cache_clock.now += 1
+    assert [_workspace_name() for _ in range(30)] == ["After"] * 30
+    assert database.reads == 2
+
+
+def test_get_region_record_keeps_cached_settings_when_the_reload_fails(monkeypatch, cache_clock, caplog):
+    database = _use_slack_space_row(monkeypatch, "Before")
+    assert _workspace_name() == "Before"
+    database.workspace_name, database.error = "After", RuntimeError(SENSITIVE_TEXT)
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS + 1
+
+    assert [_workspace_name() for _ in range(30)] == ["Before"] * 30
+
+    assert database.reads == 2
+    [record] = _refresh_failures(caplog)
+    assert record.levelno == logging.WARNING
+    assert record.json_fields["cache"] == "region_settings"
+    for marker in SENSITIVE_MARKERS:
+        assert marker not in repr(record.__dict__)
+
+    database.error = None
+    cache_clock.now += helper_functions.CACHE_MAX_AGE_SECONDS + 1
+    assert _workspace_name() == "After"
+
+
+def test_get_region_record_does_not_hide_a_failed_first_load(monkeypatch, cache_clock):
+    database = _use_slack_space_row(monkeypatch, "Before")
+    database.error = RuntimeError("database unavailable")
+
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        _workspace_name()
+
+
+def test_get_region_record_serves_cached_settings_while_another_thread_reloads(monkeypatch, cache_clock):
+    import threading
+
+    database = _use_slack_space_row(monkeypatch, "Before")
+    assert _workspace_name() == "Before"
+    database.workspace_name = "After"
+    # Always stale, so only the lock keeps the second thread from reloading too.
+    monkeypatch.setattr(helper_functions, "_is_stale", lambda _checked_at: True)
+    read_rows = helper_functions.DbManager.find_records
+    reloading, finish = threading.Event(), threading.Event()
+
+    def slow_read(*args, **kwargs):
+        reloading.set()
+        assert finish.wait(timeout=5)
+        return read_rows(*args, **kwargs)
+
+    monkeypatch.setattr(helper_functions.DbManager, "find_records", slow_read)
+    names = []
+    first = threading.Thread(target=lambda: names.append(_workspace_name()))
+    second = threading.Thread(target=lambda: names.append(_workspace_name()))
+    first.start()
+    assert reloading.wait(timeout=5)
+    second.start()
+    second.join(timeout=2)
+    served_while_reloading = list(names)
+    finish.set()
+    first.join(timeout=5)
+    second.join(timeout=5)
+
+    assert served_while_reloading == ["Before"]
+    assert names == ["Before", "After"]
+    assert database.reads == 2
 
 
 def _raise_and_catch(error: BaseException) -> BaseException:

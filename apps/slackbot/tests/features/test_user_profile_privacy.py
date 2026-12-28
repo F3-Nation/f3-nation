@@ -1,5 +1,7 @@
+import json
 import os
 import sys
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -57,8 +59,9 @@ def _minimal_form_values() -> dict:
     }
 
 
-def _body(values: dict, slack_id: str = "U_SYNTHETIC") -> dict:
-    return {"user": {"id": slack_id}, "view": {"id": "V1", "state": {"values": values}, "blocks": []}}
+def _body(values: dict, slack_id: str = "U_SYNTHETIC", private_metadata: str = '{"f3_user_id": 42}') -> dict:
+    view = {"id": "V1", "state": {"values": values}, "blocks": [], "private_metadata": private_metadata}
+    return {"user": {"id": slack_id}, "view": view}
 
 
 @pytest.fixture
@@ -77,8 +80,8 @@ def submit(monkeypatch):
 
     form = SimpleNamespace(save=save, upload=upload, send_error=send_error, client=client, logger=logger, body=None)
 
-    def run(values: dict):
-        form.body = _body(values)
+    def run(values: dict, **body):
+        form.body = _body(values, **body)
         user.handle_user_form(form.body, client, logger, {}, MagicMock())
         return form
 
@@ -292,11 +295,78 @@ def test_user_form_leaves_other_api_failures_to_the_shared_error_handler(submit,
     submit.send_error.assert_not_called()
 
 
+@pytest.fixture
+def opened_form(monkeypatch):
+    """Opens the real form for F3 user 42 and returns the metadata Slack was sent with it."""
+    profile = SimpleNamespace(
+        id=42,
+        f3_name="Synthetic Test Pax",
+        emergency_contact="Synthetic Contact",
+        emergency_phone=None,
+        emergency_notes=None,
+        meta=None,
+        home_region_id=None,
+        avatar_url=None,
+    )
+    monkeypatch.setattr(user, "get_user", lambda *_args: SimpleNamespace(user_id=42))
+    monkeypatch.setattr(user.DbManager, "get", lambda *_args, **_kwargs: profile)
+
+    def open_form(loading: bool = False, first_attempt_fails: bool = False) -> str:
+        client = MagicMock()
+        post = client.views_update if loading else client.views_push
+        if first_attempt_fails:
+            post.side_effect = [RuntimeError("synthetic image failure"), MagicMock()]
+        body = {"user": {"id": "U_SYNTHETIC"}, "trigger_id": "T1"}
+        if loading:
+            body[user.actions.LOADING_ID] = "V_LOADING"
+        user.build_user_form(body, client, MagicMock(), {}, MagicMock())
+        assert post.call_count == (2 if first_attempt_fails else 1)
+        return post.call_args.kwargs["view"]["private_metadata"]
+
+    return open_form
+
+
+@pytest.mark.parametrize(("loading", "first_attempt_fails"), [(False, False), (False, True), (True, False)])
+def test_user_form_records_whose_profile_it_shows(opened_form, loading, first_attempt_fails):
+    assert json.loads(opened_form(loading, first_attempt_fails)) == {"f3_user_id": 42}
+
+
+def test_user_form_saves_when_the_member_is_still_linked_to_the_same_user(opened_form, submit):
+    result = submit.run(_minimal_form_values(), private_metadata=opened_form())
+
+    result.save.assert_called_once()
+    assert result.save.call_args.args[0] == 42
+    result.send_error.assert_not_called()
+
+
+def test_user_form_opened_before_a_relink_changes_neither_profile(opened_form, submit, monkeypatch):
+    opened_for_previous_user = opened_form()
+    monkeypatch.setattr(user, "get_user", lambda *_args: SimpleNamespace(user_id=99))
+
+    result = submit.run(_full_form_values(), private_metadata=opened_for_previous_user)
+
+    result.save.assert_not_called()
+    result.upload.assert_not_called()
+    result.send_error.assert_called_once_with(result.body, result.client, user.FORM_OUT_OF_DATE)
+    result.logger.warning.assert_called_once_with("slackbot.profile.save_refused reason=form_out_of_date")
+
+
+@pytest.mark.parametrize("private_metadata", ["", "{}", "not json"])
+def test_user_form_that_does_not_say_whose_profile_it_shows_is_not_saved(submit, private_metadata):
+    result = submit.run(_full_form_values(), private_metadata=private_metadata)
+
+    result.save.assert_not_called()
+    result.upload.assert_not_called()
+    result.send_error.assert_called_once_with(result.body, result.client, user.FORM_OUT_OF_DATE)
+
+
 def test_nonproduction_user_form_saves_only_the_linked_user_without_slack_profile_fetch(monkeypatch):
     monkeypatch.setattr(constants, "is_production_deployment", lambda: False, raising=False)
     slack_user = SimpleNamespace(user_id=42, slack_id="U_NONPROD_PROFILE")
     helper_functions.SLACK_USERS.clear()
     helper_functions.SLACK_USERS[("T_NONPROD", slack_user.slack_id)] = slack_user
+    just_read = {("T_NONPROD", slack_user.slack_id): time.monotonic()}
+    monkeypatch.setattr(helper_functions, "_SLACK_USERS_CHECKED_AT", just_read)
     save = MagicMock(return_value={"user": {"id": 42}})
     monkeypatch.setattr(user, "save_profile", save)
     client = MagicMock()

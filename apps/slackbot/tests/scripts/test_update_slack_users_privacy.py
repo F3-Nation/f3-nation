@@ -215,7 +215,7 @@ def test_sync_scopes_updates_and_creation_to_active_workspace(monkeypatch, caplo
         if getattr(record, "json_fields", {}).get("event") == "slack.identity.sync_summary"
     ]
     assert [record.json_fields for record in summaries] == [
-        {"event": "slack.identity.sync_summary", "team_id": team, "created": count}
+        {"event": "slack.identity.sync_summary", "team_id": team, "created": count, "relinked": 0}
         for team, count in [("T_FIRST", 0), ("T_SECOND", 0), ("T_THIRD", 1), ("T_THIRD", 0)]
     ]
     assert all(f"created={record.json_fields['created']}" in record.getMessage() for record in summaries)

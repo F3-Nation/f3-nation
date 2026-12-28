@@ -83,3 +83,14 @@ def test_health_route_is_still_served():
 
     assert response.status_code == 200
     importlib.reload(main)
+
+
+def test_no_public_route_reloads_the_caches():
+    handler = _deployed_handler()
+
+    with patch("utilities.helper_functions.DbManager") as database:
+        response = handler(_request("/hourly-runner-complete"))
+
+    assert response.status_code == 404
+    assert database.mock_calls == []
+    importlib.reload(main)

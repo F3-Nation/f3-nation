@@ -14,6 +14,7 @@ from slack_sdk.web import WebClient
 
 from utilities import constants
 from utilities.database.orm import SlackSettings
+from utilities.database.special_queries import get_admin_users
 from utilities.helper_functions import safe_get
 from utilities.slack import actions, forms
 
@@ -201,6 +202,29 @@ def add_debug_form(body: dict, client: WebClient, new_or_add: str = "new") -> st
 
 def ignore_event(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     logger.debug("Ignoring event")
+
+
+NOT_REGION_ADMIN = (
+    "Your changes weren't saved because your Slack account isn't linked to a region admin. "
+    "Please ask one of your region's admins for help."
+)
+
+
+def confirm_region_admin(body: dict, client: WebClient, logger: Logger, region_record: SlackSettings) -> bool:
+    """Whether the submitter is a region admin right now. If not, tell them nothing was saved.
+
+    The settings menu checks this too, but a form can still be submitted after its user loses the role or their Slack
+    account is relinked. This reads the link from the database, because a cached one can still name the old F3 user.
+    """
+    if constants.ALL_USERS_ARE_ADMINS:
+        return True
+    submitter_id = safe_get(body, "user", "id")
+    admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
+    if any(slack_user and slack_user.slack_id == submitter_id for _, slack_user in admin_users):
+        return True
+    logger.warning("slackbot.settings.save_refused reason=not_region_admin")
+    send_error_response(body, client, NOT_REGION_ADMIN)
+    return False
 
 
 def send_error_response(body: dict, client: WebClient, error: str) -> None:

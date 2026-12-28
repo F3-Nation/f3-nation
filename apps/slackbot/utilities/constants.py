@@ -170,6 +170,9 @@ DEFAULT_PREBLAST_MOLESKINE_TEMPLATE = {
 
 STATE_METADATA = "STATE_METADATA"
 
+# private_metadata key for the record of who a form showed when it opened (see `opened_with_metadata`).
+FORM_OPENED_WITH = "opened_with"
+
 HC_STANDARD_RESPONSE = "{user} has HC'd!"
 UNHC_STANDARD_RESPONSE = "{user} has Un-HC'd"
 

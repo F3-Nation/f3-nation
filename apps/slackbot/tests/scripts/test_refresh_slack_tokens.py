@@ -234,7 +234,7 @@ def test_hourly_runner_runs_sweep_first(monkeypatch):
 
 def test_hourly_runner_reports_failed_refreshes_after_running_every_job(monkeypatch):
     calls = []
-    silence_other_jobs(monkeypatch, completion_callback=lambda *args, **kwargs: calls.append("completion"))
+    silence_other_jobs(monkeypatch)
     monkeypatch.setattr(hourly_runner.refresh_slack_tokens, "refresh_expiring_tokens", _sweep_returning(calls, 1))
     jobs = [
         (hourly_runner.calendar_images, "generate_calendar_images"),
@@ -253,7 +253,7 @@ def test_hourly_runner_reports_failed_refreshes_after_running_every_job(monkeypa
 
     assert hourly_runner.run_all_hourly_scripts(run_reporting=False) is False
 
-    assert calls == ["sweep", *(function for _, function in jobs), "completion"]
+    assert calls == ["sweep", *(function for _, function in jobs)]
 
 
 def test_hourly_runner_continues_when_sweep_fails(monkeypatch):

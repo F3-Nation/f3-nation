@@ -7,7 +7,6 @@ sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 import argparse
 
-import requests
 from google.cloud.logging_v2.handlers import StructuredLogHandler, setup_logging
 
 from infrastructure.error_tracking import flush_error_tracking, install_error_tracking
@@ -29,8 +28,6 @@ from scripts import (
 )
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.slack_tokens.crypto import check_encryption_key
-
-APP_URL = os.getenv("APP_URL", "http://localhost:8080")
 
 
 def configure_logging():
@@ -163,12 +160,6 @@ def run_all_hourly_scripts(
             kotter_reports.send_kotter_reports(force=force, run_org_id=reporting_org_id)
         except Exception as e:
             log_job_failure("kotter_reports.send_kotter_reports", e)
-
-    print("Notifying completion endpoint to update settings cache")
-    try:
-        requests.post(f"{APP_URL}/hourly-runner-complete")
-    except Exception as e:
-        log_job_failure("hourly_runner.notify_completion", e)
 
     print("Hourly scripts complete")
     return sweep_ok

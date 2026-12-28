@@ -34,6 +34,8 @@ has two distinct Slack accounts there.
   within a scheduled run.
 - As a release owner, I can reconcile unambiguous duplicate account records
   without discarding user links or integration data.
+- As a member whose new Slack email belongs to another F3 user, my later Slack
+  attendance is recorded for that user.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
@@ -54,7 +56,8 @@ has two distinct Slack accounts there.
   placeholders are not matching evidence. Without an email, the workspace
   identity remains unlinked, preserves its display profile, and creates no F3
   user. A later email can link that same identity. Established links remain
-  unchanged. Nonproduction resolution preserves synthetic profile handling.
+  unchanged except as AC-15 describes. Nonproduction resolution preserves
+  synthetic profile handling.
 - **AC-5** — GIVEN caller workspace context WHEN a Slack payload omits its team
   THEN that context supplies the workspace; explicit context takes precedence.
   If neither source supplies a workspace, creation fails before database work.
@@ -114,16 +117,47 @@ has two distinct Slack accounts there.
   an F3 account link. Import and sync
   preserve unlinked identities without inventing placeholder F3 users.
 
+- **AC-15** — GIVEN a linked identity, even one whose stored Slack update
+  timestamp is already current, WHEN a production Slack user sync finds a usable
+  Slack email that differs from the stored one THEN, without creating an F3 user
+  or changing an F3 user's email, it acts on who has that email:
+  - Another F3 user: the identity is relinked to them and the stored Slack email
+    is updated. Past attendance, roles and positions stay with the original
+    user.
+  - The linked F3 user: only the stored Slack email is updated.
+  - No F3 user: the link and the stored Slack email stay as they are.
+  - If another sync changed the link or email first, its result is kept.
+- **AC-16** — GIVEN a running Slackbot instance WHEN it resolves a linked
+  identity it last read more than five minutes ago THEN it re-reads that row
+  first, so a relink reaches every instance without a restart. Cached workspace
+  settings reload at the same age. If a read fails, the cached data is used for
+  another five minutes. No public route forces a reload.
+- **AC-17** — GIVEN an open User Settings form WHEN it is submitted and the Slack
+  account no longer resolves to the F3 user the form was filled from, or the form
+  does not record that user, THEN nothing is saved and the member is asked to
+  reopen it.
+- **AC-18** — GIVEN the SLT Members or Edit Region form WHEN it is opened or saved
+  THEN it uses the stored Slack links, not cached ones, and a save keeps every
+  position holder or region admin who has no linked Slack account in the
+  workspace. If anyone it showed was relinked, if the people it would show have
+  changed, or if it does not record who it showed, nothing is saved and the user
+  is asked to reopen it.
+- **AC-19** — GIVEN an SLT Members or Edit Region save, or a position being added,
+  edited or deleted, WHEN the submitting Slack account is not linked in the
+  database to a current region admin THEN nothing is saved and the user is told
+  why.
+
 ## 5. Roles & authorization (RBAC)
 
 This feature adds no API endpoint or procedure tier and grants no permission.
 Existing Slack interaction authorization and F3-user matching continue to apply.
 
-| Action                                              | Allowed                                                    | Explicitly denied                                                  |
-| --------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| Resolve an identity for an interaction              | Existing authorized bot flow with workspace context        | Creation with no workspace context                                 |
-| Import/synchronize workspace members                | Existing authorized production bot flow                    | Profile enumeration/import outside production                      |
-| Reconcile shared data or apply its schema migration | Human-approved release owner using the migration procedure | Member requests, normal bot requests and read-only database access |
+| Action                                                             | Allowed                                                           | Explicitly denied                                                  |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Resolve an identity for an interaction                             | Existing authorized bot flow with workspace context               | Creation with no workspace context                                 |
+| Import/synchronize workspace members                               | Existing authorized production bot flow                           | Profile enumeration/import outside production                      |
+| Save SLT Members or Edit Region, or add, edit or delete a position | Slack account linked to a region admin when the save is submitted | Anyone else, including an admin relinked while the form was open   |
+| Reconcile shared data or apply its schema migration                | Human-approved release owner using the migration procedure        | Member requests, normal bot requests and read-only database access |
 
 ## 6. Out of scope / non-goals
 
@@ -132,6 +166,10 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
 - Removing nonduplicate system-account rows.
 - Changing profile privacy, API contracts or authorization policies.
 - Exactly-once delivery across scheduled job executions or network retries.
+- Keeping the original link when a changed Slack email later gets its own F3
+  user, such as by joining another workspace with it. The next sync relinks the
+  original identity to that user.
+- Checking the age of cached identities when showing names or avatars.
 
 ## 7. Critical-path test cases
 
@@ -144,6 +182,16 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
 - Real query execution and stubbed delivery for duplicate and distinct account
   matches, with deterministic ordering and preserved event-type behavior.
 - Existing nonproduction privacy regressions and repeated import behavior.
+- Each AC-15 outcome, including a row whose Slack update timestamp is already
+  current, and overlapping syncs.
+- A cached link before and after it is old enough to re-read, a failed re-read,
+  and a User Settings form submitted before and after a relink.
+- The SLT Members and Edit Region forms with an outdated cached link, with a
+  person they cannot show, and submitted after a relink or a change of holders or
+  admins, including a relink to someone the form also shows and one made before a
+  position is added or edited from the SLT Members form.
+- Each AC-19 action submitted after its editor is relinked from a region admin to
+  someone who is not one.
 
 ## 8. Observability
 
@@ -153,7 +201,12 @@ Existing Slack interaction authorization and F3-user matching continue to apply.
   and include only bounded SQLSTATE and allowlisted constraint diagnostics.
 - The hourly entrypoint configures structured logging for deployment and stream
   logging locally. Each completed workspace-region sync pass emits a summary
-  counting identities created or linked; Slack API failures emit the sync failure event.
+  counting identities created or linked and Slack accounts relinked after an
+  email change; Slack API failures emit the sync failure event.
+- A failed cache re-read logs `slack.cache.refresh_failed`, and a refused
+  out-of-date User Settings, SLT Members or Edit Region form logs a warning, as
+  does a save refused because its editor is not a region admin. None includes
+  identifiers.
 - Identity changes do not add profile data, credentials or personal identifiers
   to logs or public review artifacts.
 - Existing delivery eligibility and error handling remain observable through
