@@ -36,6 +36,9 @@ from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 PREBLAST_CHANNEL_SELECTOR = "preblast_channel_selector"
 PREBLAST_CHANNEL_SELECTOR_HINT = "preblast_channel_selector_hint"
 
+# Slack rejects a select with more options than this.
+SLACK_SELECT_OPTION_LIMIT = 100
+
 
 # ---------------------------------------------------------------------------
 # Blocks shared by both preblast forms
@@ -235,9 +238,15 @@ class PreblastViews:
             blocks.append(_remove_q_block(actions.EVENT_PREBLAST_REMOVE_Q, event))
 
         # ── Event Tag ────────────────────────────────────────────────────
+        visible_tags = [tag for tag in event_tags if tag.get("name") != "Open" and "id" in tag]
+        if len(visible_tags) > SLACK_SELECT_OPTION_LIMIT:
+            # Always keep the stored tag: with no option for it, saving would clear it.
+            stored = [tag for tag in visible_tags if tag["id"] in event.event_tag_ids[:1]]
+            others = [tag for tag in visible_tags if tag not in stored]
+            visible_tags = others[: SLACK_SELECT_OPTION_LIMIT - len(stored)] + stored
         tag_options = as_selector_options(
-            names=[str(tag.get("name", tag.get("id", ""))) for tag in event_tags if tag.get("name") != "Open"],
-            values=[str(tag["id"]) for tag in event_tags if tag.get("name") != "Open" and "id" in tag],
+            names=[str(tag.get("name", tag["id"])) for tag in visible_tags],
+            values=[str(tag["id"]) for tag in visible_tags],
         )
         blocks.append(
             InputBlock(

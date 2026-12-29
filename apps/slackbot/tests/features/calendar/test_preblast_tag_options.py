@@ -20,10 +20,11 @@ TAGS = {
     READER_REGION: [_tag(1, "Nationwide"), _tag(2, "Reader", READER_REGION)],
     EVENT_REGION: [_tag(1, "Nationwide"), _tag(3, "Host", EVENT_REGION)],
     AREA: [_tag(1, "Nationwide"), _tag(4, "Area", AREA)],
+    AO: [_tag(1, "Nationwide"), _tag(5, "Own", AO)],
 }
 
 
-def _shown_tags(stored, org_id=AO, parent_id=EVENT_REGION):
+def _shown_tags(stored, org_id=AO, parent_id=EVENT_REGION, tags=TAGS):
     """Build the form and return the ids it offers and the ids it preselects."""
     event = EventInstanceData(
         id=EVENT_ID,
@@ -52,7 +53,7 @@ def _shown_tags(stored, org_id=AO, parent_id=EVENT_REGION):
     ):
         event_type_svc.return_value.get_all_event_types_for_org.return_value = []
         location_svc.return_value.get_org_locations.return_value = []
-        tag_svc.return_value.get_all_tags_for_org.side_effect = TAGS.get
+        tag_svc.return_value.get_all_tags_for_org.side_effect = tags.get
         event_preblast._build_and_show_preblast_form(
             body={},
             client=MagicMock(),
@@ -70,18 +71,31 @@ def _shown_tags(stored, org_id=AO, parent_id=EVENT_REGION):
 
 @pytest.mark.parametrize(
     ("org_id", "parent_id", "offered"),
-    [(AO, READER_REGION, ["1", "2"]), (AO, EVENT_REGION, ["1", "3"]), (AREA, None, ["1", "4"])],
+    [(AO, READER_REGION, ["1", "2", "5"]), (AO, EVENT_REGION, ["1", "3", "5"]), (AREA, None, ["1", "4"])],
     ids=["ao-in-reader-region", "ao-in-another-region", "area-event"],
 )
-def test_form_offers_the_tags_of_the_event_region_or_area(org_id, parent_id, offered):
+def test_form_offers_the_tags_of_the_event_org_and_its_region(org_id, parent_id, offered):
     assert _shown_tags([], org_id, parent_id) == (offered, [])
 
 
 @pytest.mark.parametrize("stored", [(2, "Reader"), (99, "Retired")])
 def test_form_keeps_a_stored_tag_that_is_not_offered(stored):
     """Without its option the form would open with no tag selected, and saving would clear it."""
-    assert _shown_tags([stored]) == (["1", "3", str(stored[0])], [str(stored[0])])
+    assert _shown_tags([stored]) == (["1", "3", "5", str(stored[0])], [str(stored[0])])
 
 
 def test_form_lists_a_stored_tag_once():
-    assert _shown_tags([(3, "Host")]) == (["1", "3"], ["3"])
+    assert _shown_tags([(3, "Host")]) == (["1", "3", "5"], ["3"])
+
+
+@pytest.mark.parametrize("stored_id", [999, 101], ids=["not-offered", "offered-past-the-limit"])
+def test_form_stays_within_the_slack_option_limit_and_keeps_the_stored_tag(stored_id):
+    """Slack rejects a select with more than 100 options."""
+    tags = {EVENT_REGION: [_tag(i, f"Tag {i}", EVENT_REGION) for i in range(1, 102)], AO: []}
+    offered = [str(i) for i in range(1, 100)] + [str(stored_id)]
+    assert _shown_tags([(stored_id, "Stored")], tags=tags) == (offered, [str(stored_id)])
+
+
+def test_form_does_not_count_hidden_tags_towards_the_option_limit():
+    tags = {EVENT_REGION: [_tag(1, "Open")] + [_tag(i, f"Tag {i}", EVENT_REGION) for i in range(2, 102)], AO: []}
+    assert _shown_tags([], tags=tags) == ([str(i) for i in range(2, 102)], [])
