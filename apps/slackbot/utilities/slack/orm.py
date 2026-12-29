@@ -199,18 +199,28 @@ class SelectorOption:
     description: str = None
 
 
-def as_selector_options(names: List[str], values: List[str] = [], descriptions: List[str] = []) -> List[SelectorOption]:  # noqa: B006
+def _option_description(description: str | None) -> str | None:
+    """Cut a description to Slack's 75-character limit. A missing or blank one becomes None, so it isn't sent."""
+    return (description or "").strip()[:75] or None
+
+
+def as_selector_options(
+    names: List[str],
+    values: List[str] = [],  # noqa: B006
+    descriptions: List[str | None] = [],  # noqa: B006
+) -> List[SelectorOption]:
     if values == [] and descriptions == []:
         selectors = [SelectorOption(name=x, value=x) for x in names]
     elif values == []:
         selectors = [
-            SelectorOption(name=x, value=x, description=y[:75]) for x, y in zip(names, descriptions, strict=False)
+            SelectorOption(name=x, value=x, description=_option_description(y))
+            for x, y in zip(names, descriptions, strict=False)
         ]
     elif descriptions == []:
         selectors = [SelectorOption(name=x, value=y) for x, y in zip(names, values, strict=False)]
     else:
         selectors = [
-            SelectorOption(name=x, value=y, description=z[:75])
+            SelectorOption(name=x, value=y, description=_option_description(z))
             for x, y, z in zip(names, values, descriptions, strict=False)
         ]
     return selectors

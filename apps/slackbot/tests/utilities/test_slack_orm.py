@@ -10,8 +10,12 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 from utilities.slack.orm import (
     BlockView,
+    CheckboxInputElement,
     DividerBlock,
+    MultiStaticSelectElement,
     NumberInputElement,
+    StaticSelectElement,
+    as_selector_options,
 )
 
 
@@ -93,3 +97,36 @@ def test_update_modal_can_propagate_after_logging(caplog):
 def test_decimal_number_input_shows_whole_numbers_without_a_decimal_part(stored, shown):
     field = NumberInputElement(initial_value=stored).as_form_field(action="miles")
     assert field["initial_value"] == shown
+
+
+@pytest.mark.parametrize("values", [["1", "2"], []], ids=["values", "names-as-values"])
+@pytest.mark.parametrize("element", [StaticSelectElement, MultiStaticSelectElement, CheckboxInputElement])
+@pytest.mark.parametrize("missing", [None, "", "   ", "\n"])
+def test_an_option_without_a_description_is_sent_without_one(values, element, missing):
+    options = as_selector_options(["Badge", "Ironman"], values, ["Monthly award", missing])
+    badge, ironman = element(options=options).as_form_field(action="pick")["options"]
+
+    assert badge["description"] == {"type": "plain_text", "text": "Monthly award", "emoji": True}
+    assert ironman == {
+        "text": {"type": "plain_text", "text": "Ironman", "emoji": True},
+        "value": values[1] if values else "Ironman",
+    }
+
+
+@pytest.mark.parametrize("values", [["1", "2"], []], ids=["values", "names-as-values"])
+def test_options_can_all_lack_a_description(values):
+    options = as_selector_options(["Badge", "Ironman"], values, [None, None])
+
+    assert [(option.name, option.value, option.description) for option in options] == [
+        ("Badge", values[0] if values else "Badge", None),
+        ("Ironman", values[1] if values else "Ironman", None),
+    ]
+
+
+@pytest.mark.parametrize("values", [["1"], []], ids=["values", "names-as-values"])
+@pytest.mark.parametrize(
+    ("description", "shown"),
+    [("x" * 75, "x" * 75), ("x" * 76, "x" * 75), (" " * 75 + "Monthly award", "Monthly award")],
+)
+def test_an_option_description_is_cut_to_75_characters(values, description, shown):
+    assert [option.description for option in as_selector_options(["Badge"], values, [description])] == [shown]
