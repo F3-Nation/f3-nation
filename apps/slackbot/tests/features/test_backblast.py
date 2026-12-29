@@ -716,6 +716,8 @@ def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_menti
         (region_record.team_id, "U_LISTED"),
         SimpleNamespace(user_name="Listed", avatar_url=None),
     )
+    names_db = MagicMock()
+    monkeypatch.setattr("features.calendar.other_region_preblast.DbManager", names_db)
     _post_downrange_backblast(
         submission_body,
         posting_context,
@@ -726,6 +728,8 @@ def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_menti
         region_name="Region <!here>",
     )
 
+    # The copies are built after the save, where a failed lookup would show the Q an error for a saved backblast.
+    names_db.find_join_records2.assert_not_called()
     own = posting_context.client.chat_update.call_args.kwargs["blocks"]
     assert "T <!here> @channel" in own[0]["text"]["text"] and "F <!channel>" in own[0]["text"]["text"]
     assert own[1]["elements"][0]["elements"] == [channel]

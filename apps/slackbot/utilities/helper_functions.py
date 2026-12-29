@@ -1066,7 +1066,7 @@ def escape_mrkdwn(text: str) -> str:
 # mention of an @ right after an unaccented letter or digit, with or without an underscore between them. The URL part
 # stops at a word that notifies a whole channel, because where Slack ends a link can't be told reliably.
 _NOTIFIES_CHANNEL = r"@(?:channel|here|everyone|group)(?![A-Za-z0-9])"
-_URL_CHAR = rf"(?!{_NOTIFIES_CHANNEL})[A-Za-z0-9!#$%'+,./:;=?@_-]"
+_URL_CHAR = rf"(?!{_NOTIFIES_CHANNEL})(?:[\w!#$%'+,./:;=?@-]|~(?=\w))"
 _LINK_OR_MENTION_AT = re.compile(
     rf"(?:https?://|www\.)[A-Za-z0-9](?:&amp;(?!@)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
     r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
@@ -1078,8 +1078,9 @@ def defuse_mentions(text: str) -> str:
     """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block.
 
     Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
-    and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `/@here` or
-    another word that notifies a channel gets the joiner too, so that link no longer works."""
+    and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `@here` or
+    another word that notifies a channel gets the joiner too, so that link no longer works. Any other `@name` in a URL
+    or right after one is left alone, so in rare cases it can still mention that one person."""
     return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
 
 

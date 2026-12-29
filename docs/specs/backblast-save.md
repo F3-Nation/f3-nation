@@ -116,10 +116,11 @@ rules.
   with a server error, WHEN the save may still have committed, THEN the post
   stays and the Q is told to check the event before trying again, so it isn't
   saved twice.
-- **AC-10 — Slack, copies notify no one:** GIVEN a mention such as `@channel`
+- **AC-10 — Slack, copies notify no channel:** GIVEN a mention such as `@channel`
   or `@here`, picked or typed, in any field of a backblast, WHEN a copy goes to
-  another region's downrange channel, THEN it shows there as plain text. The
-  post in the event's own region keeps its mentions.
+  another region's downrange channel, THEN it shows there as plain text. A
+  typed `@name` does too, except inside or right after a web address. The post
+  in the event's own region keeps its mentions.
 
 ## 5. Roles & authorization (RBAC)
 
