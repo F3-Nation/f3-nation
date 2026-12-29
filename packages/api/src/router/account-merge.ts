@@ -37,7 +37,20 @@ import {
 const DEADLOCK_SQLSTATE = "40P01";
 const MAX_OLD_ACCOUNTS = 5;
 
-const emailSchema = z.string().trim().toLowerCase().pipe(z.email());
+/** Postgres text can't hold this character. */
+const NUL = "\u0000";
+const withoutNul = (value: string) => !value.includes(NUL);
+/**
+ * An email that has to match an existing account. Its format isn't checked:
+ * accounts exist whose stored email a format check would refuse.
+ */
+const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(320)
+  .refine(withoutNul, "Invalid character");
 
 /**
  * Refuses old accounts that a Slack workspace still knows. Until the API can
@@ -289,6 +302,7 @@ export const accountMergeRouter = {
           .trim()
           .min(1)
           .max(1000)
+          .refine(withoutNul, "Invalid character")
           .describe("Why this merge is done by an admin. Stored with it."),
         commit: z
           .boolean()
