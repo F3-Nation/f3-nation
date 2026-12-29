@@ -1720,9 +1720,8 @@ def cross_post_downrange(
             )
 
             # Shown alone when Slack won't take the blocks, so it carries the moleskine too.
-            fallback_text = f"{cross_post_msg}\n\n{parse_rich_block(moleskin, escape_text=True)}"[
-                :SLACK_TEXT_FALLBACK_MAX_CHARS
-            ]
+            moleskin_text = defuse_mentions(parse_rich_block(moleskin, escape_text=True))
+            fallback_text = f"{cross_post_msg}\n\n{moleskin_text}"[:SLACK_TEXT_FALLBACK_MAX_CHARS]
             dr_client = slack_client_for_team(dr_slack_space.team_id)
             if dr_client is None:
                 continue

@@ -240,10 +240,16 @@ def get_channel_names(
     logger: Logger,
     client: WebClient,
 ):
-    names = []
+    names = _channel_names_by_id(array_of_channel_ids, client)
+    return [names[channel_id] for channel_id in array_of_channel_ids if channel_id in names]
+
+
+def _channel_names_by_id(channel_ids: List[str], client: WebClient) -> Dict[str, str]:
+    """The name of each channel, leaving out any that Slack gives no name for."""
+    names = {}
     channel_records = client.conversations_list().get("channels")
 
-    for channel_id in array_of_channel_ids:
+    for channel_id in dict.fromkeys(channel_ids):
         channel = [u for u in channel_records if u.get("id") == channel_id]
         if channel:
             channel_name = channel[0].get("name")
@@ -251,7 +257,7 @@ def get_channel_names(
             channel_info_dict = client.conversations_info(channel=channel_id)
             channel_name = safe_get(channel_info_dict, "channel", "name") or None
         if channel_name:
-            names.append(channel_name)
+            names[channel_id] = channel_name
 
     return names
 
@@ -900,6 +906,19 @@ def replace_rich_text_user_channel(
     if not new_block or new_block.get("type") != "rich_text":
         return new_block
 
+    def channel_ids_in(elements: List[Dict[str, Any]]) -> List[str]:
+        found = []
+        for element in elements:
+            if element["type"] == "channel":
+                found.append(element["channel_id"])
+            else:
+                found.extend(channel_ids_in(safe_get(element, "elements") or []))
+        return found
+
+    # Looked up together, since each lookup fetches the workspace's channel list.
+    channel_ids = channel_ids_in(safe_get(new_block, "elements") or [])
+    channel_names = _channel_names_by_id(channel_ids, client) if channel_ids else {}
+
     def replace_in(elements: List[Dict[str, Any]]) -> None:
         for element in elements:
             if element["type"] == "user":
@@ -910,10 +929,11 @@ def replace_rich_text_user_channel(
                 element["type"] = "text"
                 del element["user_id"]
             elif element["type"] == "channel":
-                channel_name = get_channel_names([element["channel_id"]], logger, client)[0]
-                element["text"] = f"#{channel_name}"
-                element["type"] = "text"
-                del element["channel_id"]
+                channel_name = channel_names.get(element["channel_id"])
+                if channel_name:
+                    element["text"] = f"#{channel_name}"
+                    element["type"] = "text"
+                    del element["channel_id"]
             else:
                 # Sections, quotes and preformatted text hold elements, and a list holds sections.
                 replace_in(safe_get(element, "elements") or [])

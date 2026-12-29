@@ -1929,6 +1929,7 @@ def _downrange(
     title="Workout",
     image_alt_text="Workout",
     image_urls=(),
+    moleskin_text="Great workout",
 ):
     """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100.
 
@@ -1980,7 +1981,7 @@ def _downrange(
             custom_fields={},
             moleskin={
                 "type": "rich_text",
-                "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Great workout"}]}],
+                "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": moleskin_text}]}],
             },
             image_urls=list(image_urls),
             icon_url=None,
@@ -2120,6 +2121,19 @@ def test_downrange_blocks_slack_rejects_are_sent_as_text():
     # Readers see only the text, so it carries the moleskine too.
     assert retry["text"].endswith("\n\nGreat workout")
     record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+
+
+def test_a_downrange_copy_sent_as_text_has_no_mentions():
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "msg_blocks_too_long"}),
+        {"channel": "C_DR", "ts": "999.000"},
+    ]
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, title="T @here", moleskin_text="M @channel")
+
+    text = client.chat_postMessage.call_args.kwargs["text"]
+    assert "T @\u2060here" in text and text.endswith("\n\nM @\u2060channel")
 
 
 @pytest.mark.parametrize(
