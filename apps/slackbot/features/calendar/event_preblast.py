@@ -560,8 +560,16 @@ def _build_and_show_preblast_form(
     from infrastructure.api_client import get_api_event_tag_repository
 
     tag_svc = EventTagService(repository=get_api_event_tag_repository())
-    tag_data = tag_svc.get_all_tags_for_org(org_id)
+    # The API refuses a new tag from a region other than the event's, which may not be the reader's.
+    tag_data = tag_svc.get_all_tags_for_org(record.org_parent_id or record.org_id)
     event_tags_list = [{"id": tag.id, "name": tag.name} for tag in tag_data]
+    # Keep the stored tag selectable even if it is retired or from another region, or saving would clear it.
+    offered_tag_ids = {tag.id for tag in tag_data}
+    event_tags_list += [
+        {"id": tag_id, "name": name}
+        for tag_id, name in zip(record.event_tag_ids, record.event_tag_names, strict=False)
+        if tag_id not in offered_tag_ids
+    ]
 
     title_text = "Edit Event Preblast"
     submit_button_text = "Update"
