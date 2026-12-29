@@ -567,7 +567,14 @@ def test_existing_backblast_preserves_inactive_historical_event_type(region_reco
 
 
 def _post_downrange_backblast(
-    submission_body, posting_context, region_record, monkeypatch, client_for_team, meta, saved_meta=None
+    submission_body,
+    posting_context,
+    region_record,
+    monkeypatch,
+    client_for_team,
+    meta,
+    saved_meta=None,
+    region_name="Test Region",
 ):
     """Edit a backblast whose two PAX come from home regions (100, 200) that both accept cross-posts."""
     event_record = SimpleNamespace(
@@ -603,7 +610,7 @@ def _post_downrange_backblast(
         if model is EventInstance:
             return event_record
         if model is Org:
-            return SimpleNamespace(id=10, name="Test Region")
+            return SimpleNamespace(id=10, name=region_name)
         return spaces[record_id]
 
     def find_records(model, *args, **kwargs):
@@ -669,6 +676,81 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         text = json.dumps(call.kwargs["blocks"])
         assert "weather" not in text.lower()
         assert "gloom_misery_index" not in text and "GLOOM" not in text
+
+
+def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_mentions(
+    region_record, submission_body, posting_context, monkeypatch
+):
+    values = submission_body["view"]["state"]["values"]
+
+    def type_in(action, value):
+        values[action] = {action: {"type": "plain_text_input", "value": value}}
+
+    type_in(actions.BACKBLAST_TITLE, "T <!here> @channel")
+    type_in(actions.BACKBLAST_FNGS, "F <!channel>")
+    type_in(actions.BACKBLAST_NONSLACK_PAX, "N <!everyone>")
+    type_in(actions.BACKBLAST_COUNT, "<!here>")
+    values[actions.BACKBLAST_COQ] = {actions.BACKBLAST_COQ: {"type": "multi_users_select", "selected_users": ["U_COQ"]}}
+    region_record.custom_fields = {"Coupons": {"name": "Coupons", "type": "Text", "enabled": True}}
+    type_in(actions.CUSTOM_FIELD_PREFIX + "Coupons", "C <!here>")
+    channel, user = {"type": "broadcast", "range": "channel"}, {"type": "user", "user_id": "U_LISTED"}
+    values[actions.BACKBLAST_MOLESKIN][actions.BACKBLAST_MOLESKIN]["rich_text_value"] = {
+        "type": "rich_text",
+        "elements": [
+            {"type": "rich_text_section", "elements": [channel]},
+            {
+                "type": "rich_text_list",
+                "style": "bullet",
+                "elements": [{"type": "rich_text_section", "elements": [channel, user]}],
+            },
+        ],
+    }
+    posting_context.ao_record.name = "AO <!here>"
+    posting_context.get_user.return_value.user_name = "Q & <!here>"
+    downrange_client = MagicMock()
+    downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    with patch("features.calendar.other_region_preblast.DbManager") as names_db:
+        names_db.find_join_records2.return_value = [
+            (SimpleNamespace(slack_id="U_LISTED"), SimpleNamespace(f3_name="Listed"))
+        ]
+        _post_downrange_backblast(
+            submission_body,
+            posting_context,
+            region_record,
+            monkeypatch,
+            lambda team_id: downrange_client,
+            meta={},
+            region_name="Region <!here>",
+        )
+
+    own = posting_context.client.chat_update.call_args.kwargs["blocks"]
+    assert "T <!here> @channel" in own[0]["text"]["text"] and "F <!channel>" in own[0]["text"]["text"]
+    assert own[1]["elements"][0]["elements"] == [channel]
+    assert own[1]["elements"][1]["elements"][0]["elements"] == [channel, user]
+
+    assert downrange_client.chat_postMessage.call_count == 2
+    for call in downrange_client.chat_postMessage.call_args_list:
+        header = call.kwargs["blocks"][0]["text"]["text"]
+        assert header.split("\n") == [
+            ":airplane: *Downrange! T &lt;!here&gt; @\u2060channel*",
+            "*DATE*: 2026-09-30",
+            "*REGION*: Region &lt;!here&gt;",
+            "*AO*: AO &lt;!here&gt;",
+            "*Q*: Q &amp; &lt;!here&gt;, Q &amp; &lt;!here&gt;",
+            "*PAX*: Q &amp; &lt;!here&gt;, N &lt;!everyone&gt;, F &lt;!channel&gt;",
+            "*FNGs*: 1 F &lt;!channel&gt;",
+            "*COUNT*: &lt;!here&gt;",
+            "*Coupons*: C &lt;!here&gt;",
+        ]
+        assert call.kwargs["text"] == header
+        as_text = {"type": "text", "text": "@channel"}
+        moleskin = call.kwargs["blocks"][1]["elements"]
+        assert moleskin[0]["elements"] == [as_text]
+        assert moleskin[1]["elements"][0]["elements"] == [as_text, {"type": "text", "text": "Listed"}]
+        assert "<!" not in json.dumps(call.kwargs["blocks"])
+        # Slack shows the poster's name as typed, so it is not escaped.
+        assert call.kwargs["username"] == "Q & <!here> (via F3 Nation)"
 
 
 def test_downrange_posts_are_recorded_through_the_single_key_write(
@@ -1704,6 +1786,7 @@ def _downrange(
             the_date=datetime.date(2026, 10, 5),
             ao_name="The AO",
             q_name="Q",
+            poster_name="Q",
             coqs_names="",
             pax_names="User 1, User 2",
             fngs_formatted="",
@@ -1770,6 +1853,17 @@ def test_a_downrange_photo_is_described_by_the_unescaped_title():
     blocks = client.chat_postMessage.call_args.kwargs["blocks"]
     assert blocks[0]["text"]["text"].startswith(":airplane: *Downrange! Hill &amp; Valley*")
     assert [b["alt_text"] for b in blocks if b["type"] == "image"] == ["Hill & Valley"]
+
+
+def test_a_downrange_copy_names_a_region_called_after_a_mention_without_notifying():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, region_name="@here Region")
+
+    blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+    assert "*REGION*: @\u2060here Region" in blocks[0]["text"]["text"]
+    assert blocks[-1]["elements"][0]["text"] == "Cross-posted from *@\u2060here Region* for PAX: User 2"
 
 
 def test_an_edit_updates_the_downrange_copy_already_posted():
@@ -1914,6 +2008,7 @@ def test_a_failed_destination_lookup_skips_only_that_region():
             the_date=datetime.date(2026, 10, 5),
             ao_name="The AO",
             q_name="Q",
+            poster_name="Q",
             coqs_names="",
             pax_names="User 2, User 4",
             fngs_formatted="",

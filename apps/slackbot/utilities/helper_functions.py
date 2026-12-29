@@ -1058,6 +1058,19 @@ def escape_mrkdwn(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+# Matches a URL, so that an @ inside it is skipped, or the @ that starts a mention. An @ after a letter or digit isn't
+# one: it is in an email address.
+_URL_OR_MENTION_AT = re.compile(r"https?://[^\s()<>|*]+|(?<![^\W_])@(?=\w)")
+
+
+def defuse_mentions(text: str) -> str:
+    """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block.
+
+    Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
+    and leaves links clickable, which the block's `verbatim` option doesn't."""
+    return _URL_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
+
+
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.
 LISTED_NAME_LIMIT = 200
 

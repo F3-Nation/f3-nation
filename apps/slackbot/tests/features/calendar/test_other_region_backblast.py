@@ -368,6 +368,7 @@ def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
     assert downrange["event_region_id"] == 200
     assert downrange["region_name"] == "Brook"
     assert downrange["user_ids"] == [42, 43, 50, 51]
+    assert downrange["poster_name"] == "Visitor"
     assert downrange["custom_fields"] == {"Coupons": "yes"}
     assert downrange["moleskin"] == post["blocks"][1]
     assert _result(client)[0] == "Complete!"
