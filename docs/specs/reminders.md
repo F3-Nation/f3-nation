@@ -10,10 +10,8 @@ follow-ups about an FNG who hasn't joined Slack were already sent to his
 contacts. Any app that sends these messages then follows the same rules.
 
 The Slack bot sends both. `users.meta` can still hold
-`home_region_nudge_opt_out` and `fng_reminders_sent`. The bot and the API don't
-read them. Only running
-[the migration that copies them](../../packages/db/drizzle/0052_copy_slackbot_reminder_state.sql)
-into the tables below does.
+`home_region_nudge_opt_out` and `fng_reminders_sent`, but the bot and the API
+don't read them. They use only the tables below.
 
 ## 2. Context & links
 

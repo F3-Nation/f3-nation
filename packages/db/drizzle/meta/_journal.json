@@ -365,13 +365,6 @@
       "when": 1798476687956,
       "tag": "0051_user_preferences_and_reminder_deliveries",
       "breakpoints": true
-    },
-    {
-      "idx": 52,
-      "version": "7",
-      "when": 1798502815193,
-      "tag": "0052_copy_slackbot_reminder_state",
-      "breakpoints": true
     }
   ]
 }
