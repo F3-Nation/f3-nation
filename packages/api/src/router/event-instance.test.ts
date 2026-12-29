@@ -2131,6 +2131,72 @@ describe("Event Instance Router", () => {
         },
       );
 
+      it.each(["cleared from the instance", "retired"])(
+        "should refuse a tag that is %s while the save waits",
+        async (change) => {
+          const { eventTag, instance, input, readSaved } = await setup();
+          const link = schema.eventTagsXEventInstances;
+          const thisTag = eq(schema.eventTags.id, eventTag.id);
+          if (change === "retired") {
+            await db.delete(link).where(eq(link.eventInstanceId, instance.id));
+          } else {
+            await db
+              .update(schema.eventTags)
+              .set({ isActive: false })
+              .where(thisTag);
+          }
+          const before = await readSaved();
+          const client = createTestClient();
+          let save: Promise<unknown> | undefined;
+          try {
+            await db.transaction(async (tx) => {
+              if (change === "retired") {
+                await tx
+                  .update(schema.eventTags)
+                  .set({ isActive: false })
+                  .where(thisTag);
+              } else {
+                await tx
+                  .select({ id: schema.eventInstances.id })
+                  .from(schema.eventInstances)
+                  .where(eq(schema.eventInstances.id, instance.id))
+                  .for("no key update");
+                await tx
+                  .delete(link)
+                  .where(eq(link.eventInstanceId, instance.id));
+              }
+              const [blocker] = await tx.execute<{ pid: number }>(
+                sql`select pg_backend_pid() as pid`,
+              );
+              save = client.eventInstance
+                .crupdate({
+                  ...input,
+                  id: instance.id,
+                  eventTagId: eventTag.id,
+                })
+                .catch((error: unknown) => error);
+              await vi.waitFor(
+                async () => {
+                  const waiting = await db.execute(
+                    sql`select 1 from pg_stat_activity where ${blocker!.pid}::int = any(pg_blocking_pids(pid))`,
+                  );
+                  expect(waiting.length).toBeGreaterThan(0);
+                },
+                { timeout: 3000 },
+              );
+            });
+          } finally {
+            await save;
+          }
+
+          expect(await save).toMatchObject({
+            code: "BAD_REQUEST",
+            message: `Event tag is retired or not available to this org: ${eventTag.id}`,
+          });
+          expect(await readSaved()).toEqual({ rows: before.rows, tags: [] });
+        },
+      );
+
       it.each(["the AO", "the AO's region", "no org"])(
         "should save a new event tag that belongs to %s",
         async (owner) => {

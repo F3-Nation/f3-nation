@@ -211,22 +211,26 @@ async function assertEventTypesExist(
  * active and either nation-wide (no `specificOrgId`) or specific to `orgId` or
  * its parent. A tag the instance already has skips that second check: the
  * Slackbot sends it back when it saves other changes.
+ *
+ * Call it in the saving transaction, after locking the instance, so neither the
+ * instance's tag nor the tag itself can change before the save commits.
  */
 async function assertEventTagAssignable(
-  db: Context["db"],
+  tx: Pick<Context["db"], "select">,
   {
     eventTagId,
     instanceId,
     orgId,
   }: { eventTagId: number; instanceId: number | undefined; orgId: number },
 ): Promise<void> {
-  const [tag] = await db
+  const [tag] = await tx
     .select({
       isActive: schema.eventTags.isActive,
       specificOrgId: schema.eventTags.specificOrgId,
     })
     .from(schema.eventTags)
-    .where(eq(schema.eventTags.id, eventTagId));
+    .where(eq(schema.eventTags.id, eventTagId))
+    .for("share");
   if (!tag) {
     throw new ORPCError("BAD_REQUEST", {
       message: `Event tag not found: ${eventTagId}`,
@@ -235,7 +239,7 @@ async function assertEventTagAssignable(
 
   if (instanceId != null) {
     const link = schema.eventTagsXEventInstances;
-    const [linked] = await db
+    const [linked] = await tx
       .select({ eventTagId: link.eventTagId })
       .from(link)
       .where(
@@ -247,7 +251,7 @@ async function assertEventTagAssignable(
     if (linked) return;
   }
 
-  const [org] = await db
+  const [org] = await tx
     .select({ parentId: schema.orgs.parentId })
     .from(schema.orgs)
     .where(eq(schema.orgs.id, orgId));
@@ -1112,13 +1116,6 @@ export const eventInstanceRouter = {
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
       await assertEventTypesExist(ctx.db, resolvedEventTypeIds);
-      if (input.eventTagId != null) {
-        await assertEventTagAssignable(ctx.db, {
-          eventTagId: input.eventTagId,
-          instanceId: input.id,
-          orgId: input.orgId,
-        });
-      }
 
       // An omitted name keeps the stored one; an empty or blank name asks for
       // the default, so callers can reset a custom name.
@@ -1253,6 +1250,13 @@ export const eventInstanceRouter = {
             target != null && target === existingSeriesId
               ? originalSlot(current, input.startDate)
               : null;
+        }
+        if (eventTagId != null) {
+          await assertEventTagAssignable(tx, {
+            eventTagId,
+            instanceId: input.id,
+            orgId: input.orgId,
+          });
         }
         if (moved && target != null) {
           void logIfOrgTreeExceedsMaxDepth(ctx.db);
