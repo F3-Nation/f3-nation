@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint,
+  bigserial,
   boolean,
   check,
   customType,
@@ -16,6 +17,7 @@ import {
   primaryKey,
   real,
   serial,
+  smallint,
   text,
   timestamp,
   unique,
@@ -312,6 +314,66 @@ export const f3versaryDeliveryPages = slackbotSchema.table(
     check(
       "f3versary_delivery_pages_status_check",
       sql`${table.status} IN ('pending', 'claimed', 'sent')`,
+    ),
+  ],
+);
+
+/** What each person chose. A key without a row has its default; the API lists the keys, their shapes and defaults. */
+export const userPreferences = pgTable(
+  "user_preferences",
+  {
+    userId: integer("user_id").notNull(),
+    key: text().notNull(),
+    value: jsonb().notNull(),
+    updated: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "user_preferences_pkey",
+      columns: [table.userId, table.key],
+    }),
+    foreignKey({
+      columns: [table.userId],
+      foreignColumns: [users.id],
+      name: "user_preferences_user_id_fkey",
+    }).onDelete("cascade"),
+  ],
+);
+
+/** One row per reminder claimed for a recipient, saved before it is sent. */
+export const reminderDeliveries = pgTable(
+  "reminder_deliveries",
+  {
+    id: bigserial({ mode: "number" }).primaryKey().notNull(),
+    reminderKey: text("reminder_key").notNull(),
+    // Who or what the reminder is about. The kind depends on the reminder, so it has no foreign key.
+    subjectId: integer("subject_id").notNull(),
+    recipientUserId: integer("recipient_user_id").notNull(),
+    // Which reminder in the series this is, counting from 1.
+    step: smallint().notNull(),
+    claimedAt: timestamp("claimed_at", { mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+    // Set when the message wasn't delivered, so the step can be claimed again.
+    releasedAt: timestamp("released_at", { mode: "string" }),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.recipientUserId],
+      foreignColumns: [users.id],
+      name: "reminder_deliveries_recipient_user_id_fkey",
+    }).onDelete("cascade"),
+    uniqueIndex("reminder_deliveries_active_key")
+      .on(table.reminderKey, table.subjectId, table.recipientUserId, table.step)
+      .where(sql`released_at IS NULL`),
+    index("idx_reminder_deliveries_reminder_key_claimed_at").on(
+      table.reminderKey,
+      table.claimedAt,
+    ),
+    index("idx_reminder_deliveries_recipient_user_id").on(
+      table.recipientUserId,
     ),
   ],
 );

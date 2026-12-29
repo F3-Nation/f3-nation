@@ -11,7 +11,7 @@
 
 <!-- OPTIONAL (Staging only, when Homepage is in the release): -->
 
-**Homepage has no Staging.** Merging the release PR published the Homepage straight to **production** (apps.f3nation.com).
+**Homepage has no Staging.** Its production deploy (apps.f3nation.com) waits for a `github-pages` approval, which the Production release plan gives.
 
 Every command below is a block to copy, and every check prints `true` or `false` (`t` or `f` in `psql`). Run shell blocks from the repository root, signed in to `gcloud` and `gh`. One person, the Release lead, runs every step except the Staging refresh re-grant.
 
@@ -23,14 +23,14 @@ Every command below is a block to copy, and every check prints `true` or `false`
 | Deploy approver | Only for a deploy run the Release lead started or re-ran, in an environment that blocks approving your own deployment. Any one person listed for that app                                                                                                                                                                                                                                                              | {{EACH_APP_AND_APPROVERS}} |
 | Refresh admin   | Only after a Production migration that can change the refresh login's grants (`docs/STAGING_REFRESH.md`, "Migrations that need the full setup"): re-runs the full Staging refresh setup, which re-grants the refresh job's read-only database login. An Owner of the `f3data` Google Cloud project who can read the spuds database passwords in Secret Manager (`DB_SPUDS_PASSWORD_PROD`, `DB_SPUDS_PASSWORD_STAGING`) | @dnishiyama (Spuds)        |
 
-<!-- Deploy approver: Production only; delete the row in a Staging plan. One line per released app whose <app>-production environment has prevent_self_review on, listing its reviewers other than the Release lead. -->
+<!-- Deploy approver: one line per released app whose environment in this plan's stage (for Homepage, only github-pages, in Production) has prevent_self_review on, listing its reviewers other than the Release lead; delete the row when none has. -->
 <!-- Keep the Refresh admin row only when the plan has the re-grant item. -->
 
 **Slack channel:** `#monorepo`. Announce the start there.
 
 ## Stop rule
 
-If anything under **Stop if** happens, pause and post in `#monorepo` what happened. Approve no more Production deployments until you've decided what to do next; ask a codeowner there when you want a second opinion.
+If anything under **Stop if** happens, pause and post in `#monorepo` what happened. Approve no more deployments until you've decided what to do next; ask a codeowner there when you want a second opinion.
 
 ---
 
@@ -105,47 +105,6 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 - [ ] **Confirm it's a go.** The Staging plan (#{{STAGING_PLAN_ISSUE}}) has a **Go** comment{{AND_ANY_ROLLOUT_GATES}}. Owner: Release lead
   - **Stop if:** it doesn't.
 
-<!-- OPTIONAL (Staging only, when an app with a Staging service is in the release): -->
-
-- [ ] **Confirm Staging runs this release.** The plans are filed when the release is cut, so a deploy may still be running or building. Nothing below, and no test in the test plan, starts until every app prints `serves: true` and `deploy in flight: false`: its Staging service serves a ready revision of this release's exact image with all its traffic, and no run of its deploy workflow can still replace it. An app deployed by its stacks runs the tag's digest rather than the tag, so the check accepts either. Owner: Release lead
-
-  ```bash
-  for ROW in {{EACH_STAGING_SERVICE_ROW}}; do
-    read -r APP SERVICE PROJECT REGION IMAGE <<<"$ROW"
-    VERSION="${IMAGE##*:}"
-    if DIGEST=$(gcloud artifacts docker images describe "$IMAGE" --format='value(image_summary.fully_qualified_digest)') \
-      && [ -n "$DIGEST" ] \
-      && SVC=$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format=json); then
-      SERVES=$(jq --arg image "$IMAGE" --arg digest "$DIGEST" '.status.latestReadyRevisionName as $ready
-        | .status.observedGeneration == .metadata.generation
-        and any(.status.conditions[]?; .type == "Ready" and .status == "True")
-        and (.spec.template.spec.containers[0].image | . == $image or . == $digest)
-        and $ready == .status.latestCreatedRevisionName
-        and ([.status.traffic[] | select(.latestRevision == true or .revisionName == $ready) | .percent] | add // 0) == 100' <<<"$SVC")
-    else
-      SERVES="lookup failed"
-    fi
-    IN_FLIGHT=false
-    for STATUS in requested queued pending waiting in_progress; do
-      RUNS=$(gh run list -R F3-Nation/f3-nation --workflow "deploy-$APP.yml" --status "$STATUS" --limit 1000 --json databaseId --jq '.[].databaseId') \
-        || { IN_FLIGHT="lookup failed"; break; }
-      for RUN in $RUNS; do
-        STAGING_PENDING=$(gh run view "$RUN" -R F3-Nation/f3-nation --json jobs \
-          --jq '[.jobs[] | select(.name | endswith("deploy-staging"))] | length == 0 or any(.status != "completed")') \
-          || STAGING_PENDING="lookup failed"
-        [ "$STAGING_PENDING" = false ] || IN_FLIGHT="$STAGING_PENDING"
-      done
-    done
-    echo "$APP serves $VERSION: $SERVES"
-    echo "$APP deploy in flight: $IN_FLIGHT"
-  done
-  ```
-
-  - **`lookup failed`:** fix your access (`gcloud auth login`, `gh auth status`) and run the check again. Don't redeploy for this.
-  - **`deploy in flight: true`:** a run of the app's deploy workflow on the [Actions page](https://github.com/F3-Nation/f3-nation/actions) hasn't finished its `deploy-staging` job (or hasn't reached it). Wait for that job, not the whole run (its `deploy-prod` job waits for a Production approval), then run the check again.
-  - **`serves: false` with nothing in flight:** the deploy failed, was cancelled, or a deploy of another tag replaced it. Run the app's deploy workflow from `main` with this release's tag, wait for its `deploy-staging` job, and run the check again. If that deploy fails too, post in `#monorepo` and stop.
-  - **Until the go/no-go,** nobody deploys another tag of a released app to Staging; say so when announcing the start. If one is needed, post in `#monorepo` first and run this check again afterwards.
-
 - [ ] **Announce the start** in `#monorepo`. Owner: Release lead
 
 <!-- OPTIONAL (only if the migration can refuse data): Production adds "Run it a day early" to the Overview. -->
@@ -184,7 +143,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   - **Expected:** `true`.
   - **Stop if:** the change fails or the check prints `false`.
 
-<!-- OPTIONAL (Production only). Split into one step per approval group when the migration sits between them. -->
+<!-- OPTIONAL (whenever an app with an approval-gated deploy is in the release). Split into one step per approval group when the migration sits between them. {{APPROVE_AND_WATCH_LOOP}} is "Staging deploy approvals" in a Staging plan and "Deploy approvals" in a Production plan (commands.md). -->
 
 ### Step 2: Deploy {{WHICH_APPS}} (~{{N}} min)
 
@@ -194,13 +153,58 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   {{APPROVE_AND_WATCH_LOOP}}
   ```
 
+  <!-- Production only: the two stack bullets below. -->
   - **Before approving {{APP}}** (once per app deployed by its stacks): open its run on the Actions page and read the summary's `{{STACK_DIR}}: changes` … `planned before approval` section, which the `plan-prod` job wrote from Production's own plan. The deploy applies exactly that list after approval, and stops before applying anything if its plan differs. Read it before starting the block above: the block approves a run that reaches its approval later by itself. **Stop if** it lists a change no PR in this release explains, or the `plan-prod` job failed.
   - **If the deploy stops with "the plan differs from the change list published before approval":** nothing was applied. Read the differences it lists; if a PR in this release or a settled change explains them, stop the block above if it is still running (it approves a watched run's new deployment by itself), re-run the run's `plan-prod` job, read its new list, and only then approve the deploy again.
   - **Watch:** each service shows a new Ready revision.
-  - **If an `approved` line prints `false` for a run you started or re-ran:** its environment blocks approving your own deployment. Ask that app's Deploy approver (Who's who) to approve it on the Actions page, then run the block again: a run they approved counts as approved and is watched. A later job of that run needs their approval too.
+  - **Staging: if an `approved` line prints `false`:** GitHub refused the approval. Check that the access check's reviewer line for that app still prints `true` and that `gh auth status` works, then run the block again.
+  - **Staging: if a tag prints no `approved` line for several minutes, or ends with `green: false (running)`:** CI may still be running on the release commit, or another run of that app's deploy workflow may be waiting for its Staging approval and holding the app's deploy queue, so this release's job can't reach its own approval. Look for that run on the [Actions page](https://github.com/F3-Nation/f3-nation/actions); if it is another tag, post in `#monorepo` and reject it there, then run the block again.
+  - **Production: if an `approved` line prints `false (only its Staging deployment is waiting)`:** that run's Staging job is waiting for approval, because it was re-run or never approved. Go back to the Staging plan's deploy step for that app, and its "Confirm Staging runs this release" check, before approving its Production deploy. Once that Staging check passes, run this block again: it approves the run's remaining Production deployment and watches it.
+  - **Production: if an `approved` line prints `false` for a run you started or re-ran:** its environment blocks approving your own deployment. Ask that app's Deploy approver (Who's who) to approve it on the Actions page, then run the block again: a run they approved counts as approved and is watched. A later job of that run needs their approval too.
   - **Stop if:** any other line prints `false`.
 
-<!-- OPTIONAL (only if there is a migration). Production: place it per the order in the Overview. -->
+<!-- OPTIONAL (Staging only, when an app with a Staging service is in the release). Place it after the last Staging deploy step. When the approvals are split around the migration, also place a copy right before the migration, with only the rows of the apps the migration needs live and "Nothing below" in place of "Nothing below, and no test in the test plan,". -->
+
+- [ ] **Confirm Staging runs this release.** Nothing below, and no test in the test plan, starts until every app prints `serves: true` and `deploy in flight: false`: its Staging service serves a ready revision of this release's exact image with all its traffic, and no run of its deploy workflow can still replace it. An app deployed by its stacks runs the tag's digest rather than the tag, so the check accepts either. Owner: Release lead
+
+  ```bash
+  for ROW in {{EACH_STAGING_SERVICE_ROW}}; do
+    read -r APP SERVICE PROJECT REGION IMAGE <<<"$ROW"
+    VERSION="${IMAGE##*:}"
+    if DIGEST=$(gcloud artifacts docker images describe "$IMAGE" --format='value(image_summary.fully_qualified_digest)') \
+      && [ -n "$DIGEST" ] \
+      && SVC=$(gcloud run services describe "$SERVICE" --project "$PROJECT" --region "$REGION" --format=json); then
+      SERVES=$(jq --arg image "$IMAGE" --arg digest "$DIGEST" '.status.latestReadyRevisionName as $ready
+        | .status.observedGeneration == .metadata.generation
+        and any(.status.conditions[]?; .type == "Ready" and .status == "True")
+        and (.spec.template.spec.containers[0].image | . == $image or . == $digest)
+        and $ready == .status.latestCreatedRevisionName
+        and ([.status.traffic[] | select(.latestRevision == true or .revisionName == $ready) | .percent] | add // 0) == 100' <<<"$SVC")
+    else
+      SERVES="lookup failed"
+    fi
+    IN_FLIGHT=false
+    for STATUS in requested queued pending waiting in_progress; do
+      RUNS=$(gh run list -R F3-Nation/f3-nation --workflow "deploy-$APP.yml" --status "$STATUS" --limit 1000 --json databaseId --jq '.[].databaseId') \
+        || { IN_FLIGHT="lookup failed"; break; }
+      for RUN in $RUNS; do
+        STAGING_PENDING=$(gh run view "$RUN" -R F3-Nation/f3-nation --json jobs \
+          --jq '[.jobs[] | select(.name | endswith("deploy-staging"))] | length == 0 or any(.status != "completed")') \
+          || STAGING_PENDING="lookup failed"
+        [ "$STAGING_PENDING" = false ] || IN_FLIGHT="$STAGING_PENDING"
+      done
+    done
+    echo "$APP serves $VERSION: $SERVES"
+    echo "$APP deploy in flight: $IN_FLIGHT"
+  done
+  ```
+
+  - **`lookup failed`:** fix your access (`gcloud auth login`, `gh auth status`) and run the check again. Don't redeploy for this.
+  - **`deploy in flight: true`:** a run of the app's deploy workflow on the [Actions page](https://github.com/F3-Nation/f3-nation/actions) hasn't finished its `deploy-staging` job (or hasn't reached it, or is waiting for its Staging approval). Approve it only if it is this release's tag; for any other tag, post in `#monorepo` and reject it there. Wait for that job, not the whole run (its `deploy-prod` job waits for a Production approval), then run the check again.
+  - **`serves: false` with nothing in flight:** the deploy failed, was cancelled, or a deploy of another tag replaced it. Run the app's deploy workflow from `main` with this release's tag, approve and wait for its `deploy-staging` job (the deploy block above does both once that run's ID is added at the end of the app's row), and run the check again. If that deploy fails too, post in `#monorepo` and stop.
+  - **Until the go/no-go,** nobody approves a Staging deploy of another tag of a released app; say so when announcing the start. If one is needed, post in `#monorepo` first and run this check again afterwards.
+
+<!-- OPTIONAL (only if there is a migration). Place it per the order in the Overview. -->
 
 ### Step 3: Run the database migration (~5 min)
 
@@ -369,7 +373,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 ### Step 6: Decide whether to proceed to Production
 
-- [ ] **Verify Staging tests.** If this release has a Staging test plan, verify that its tests passed. If the release ships an app but the plan is missing, stop before Go. Owner: Release lead
+- [ ] **Verify Staging tests.** If this release has a Staging test plan, verify that its tests passed. If the release ships an app other than Homepage but the plan is missing, stop before Go. Owner: Release lead
 - [ ] **Complete rollout checks.** Wait out any observation period the rollout requires and run its required infrastructure drift checks. Decide whether extra observation or checks are warranted and complete them before Go. Owner: Release lead
 - [ ] **Review Staging errors.** Just before Go, run the [app error query](#monitoring-reference) for every app this release deployed to Staging and every running Staging app its migrations affected, even if no app shipped. Review from the start of the deploy or the first migration affecting that app through now. If both apply, use the earlier start time. Owner: Release lead
 - [ ] **Go/no-go for Production.** The Release lead posts the decision as a comment. **Go** means every box above is checked and no errors are unexplained. Production then gets its own release plan. Owner: Release lead
@@ -412,10 +416,25 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   Traffic then stays on that revision until `--to-latest` sends it back.{{APPS_NOT_TO_ROLL_BACK_AND_WHY}}
 
+<!-- OPTIONAL (Production, only when Homepage is in the release): -->
+
+- **Homepage misbehaves:** post it in `#monorepo` first. If rolling back makes sense, the Release lead re-deploys, from `main`, the tag that last published before this release's. Runs can publish out of tag order and an older tag may never have published, so go by GitHub Pages' own record: the block lists each successful `github-pages` deployment by the time it succeeded, newest first. A deploy started from `main` lists `main`; its tag is the `homepage@` tag on its commit. A `github-pages` reviewer other than the Release lead approves the rollback's `deploy` job. If a newer Homepage deploy replaces the rollback while it waits, its run ends cancelled: start it again.
+
+  ```bash
+  gh api 'repos/F3-Nation/f3-nation/deployments?environment=github-pages&per_page=30' --jq '.[] | [.id, .ref, .sha] | @tsv' |
+    while IFS=$'\t' read -r id ref sha; do
+      at=$(gh api "repos/F3-Nation/f3-nation/deployments/$id/statuses" --jq '[.[] | select(.state == "success")][0].created_at // empty')
+      [ -n "$at" ] && printf '%s\t%s\t%s\n' "$at" "$ref" "$sha"
+    done | sort -r | head -6
+  git fetch --tags origin && git tag --points-at paste-the-sha-of-a-main-row 'homepage@*'
+  TAG=paste-the-tag-that-last-published-before-this-release
+  gh workflow run deploy-homepage.yml --repo F3-Nation/f3-nation --ref main -f tag="$TAG"
+  ```
+
 <!-- OPTIONAL (only if there is a migration): one bullet on how to undo it, naming the backup (the newest of the time-stamped files; the backup refuses to run once the migration is in, so every file is from before it) and any restore notes. -->
 <!-- OPTIONAL (one bullet per setting change, with its rollback block). -->
 
-- **In every case:** don't approve any more Production deploys.
+- **In every case:** don't approve any more deploys, in Staging or Production, except a rollback above.
 
 ## Monitoring reference
 

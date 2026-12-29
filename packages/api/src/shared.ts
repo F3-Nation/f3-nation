@@ -394,7 +394,9 @@ export const adminProcedure = withSessionAndDb.use(({ context, next }) => {
  *
  * - The handler gets `context.assertPermissionsOnOrg(orgId)`, which throws
  *   `UNAUTHORIZED` unless the caller has every one of them on that org (or an
- *   ancestor). The handler must call it with the org it acts on.
+ *   ancestor). The handler must call it with the org it acts on. Inside a
+ *   transaction, pass the transaction too, so the check doesn't wait for a
+ *   second connection while this one holds locks.
  * - Before the handler runs, the caller must have each permission on at
  *   least one org. Without this, a handler that forgot the org check would be
  *   open to every signed-in caller; with it, only to callers who hold the
@@ -429,11 +431,14 @@ export const permissionProcedure = (
             message: `This action needs ${needed}: ${displayNames}`,
           });
         }
-        const assertPermissionsOnOrg = async (orgId: number) => {
+        const assertPermissionsOnOrg = async (
+          orgId: number,
+          executor: Pick<Context["db"], "execute"> = db,
+        ) => {
           if (
             !(await checkHasPermissionsOnOrg({
               session,
-              db,
+              db: executor,
               orgId,
               permissions,
             }))
