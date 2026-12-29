@@ -43,7 +43,7 @@ const ISSUES_QUERY = `query($owner:String!,$repo:String!,$label:String!,$cursor:
         number title url createdAt
         issueType{ name }
         assignees(first:10){ nodes{ login } }
-        parent{ number title blockedBy(first:50){ totalCount nodes{ number url state } } }
+        parent{ number title issueType{ name } blockedBy(first:50){ totalCount nodes{ number url state } } }
         subIssuesSummary{ total completed }
         blockedBy(first:50){ totalCount nodes{ number url state } }
         closedByPullRequestsReferences(first:50,includeClosedPrs:false){ totalCount nodes{ number url state } }
@@ -102,8 +102,10 @@ function complete(list, what) {
 const isOpen = (node) => node.state === "OPEN";
 
 const REF = `(?:${REPO.owner}/${REPO.repo}#|https://github\\.com/${REPO.owner}/${REPO.repo}/issues/|#)(\\d+)\\b`;
+// No two neighboring \s* may match the same spaces, or a long run of them takes
+// quadratic time.
 const CLAIM = new RegExp(
-  `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\\b:?\\s+(${REF}(?:\\s*(?:,\\s*(?:and|&)?|and|&)\\s*${REF})*)`,
+  `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\\b:?\\s+(${REF}(?:\\s*(?:,\\s*(?:(?:and|&)\\s*)?|(?:and|&)\\s*)${REF})*)`,
   "gi",
 );
 const refsIn = (text) =>
@@ -113,8 +115,18 @@ const refsIn = (text) =>
 
 // HTML comments, fenced code and inline code as one alternation, so the one that
 // starts first wins: a "<!--" shown in code doesn't open a comment. An unclosed
-// comment or fence runs to the end, as it does on GitHub.
-const COMMENT_OR_CODE = /<!--[\s\S]*?(?:-->|$)|```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
+// comment or fence runs to the end, as it does on GitHub; "(?![\s\S])" is the end
+// of the text, since "$" also matches at line ends here.
+const COMMENT_OR_CODE = new RegExp(
+  [
+    /<!--[\s\S]*?(?:-->|(?![\s\S]))/,
+    /^[ \t]*(?<fence>`{3,}|~{3,})[^`\n]*\n[\s\S]*?(?:^[ \t]*\k<fence>[`~]*[ \t]*$|(?![\s\S]))/,
+    /(?<!`)(?<ticks>`+)(?!`)[^\n]*?(?<!`)\k<ticks>(?!`)/,
+  ]
+    .map((part) => part.source)
+    .join("|"),
+  "gm",
+);
 const QUOTED_LINE = /^[ \t]*>.*$/gm;
 
 /**
@@ -126,7 +138,7 @@ const QUOTED_LINE = /^[ \t]*>.*$/gm;
 function readPr(pr) {
   const raw = `${pr.title}\n${pr.body ?? ""}`;
   const text = raw.replace(COMMENT_OR_CODE, (token) =>
-    token.startsWith("`") ? token : " ",
+    token.startsWith("<!--") ? " " : token,
   );
   const prose = raw.replace(COMMENT_OR_CODE, " ").replace(QUOTED_LINE, " ");
   const claims = new Set(
@@ -231,7 +243,8 @@ async function collect(github) {
       effort: field(issue, "Effort")?.name ?? null,
       apps: field(issue, "App")?.options.map((o) => o.name) ?? [],
       waiting: waitingOn(issue.url, blockingByUrl),
-      epic: issue.parent?.number ?? null,
+      epic:
+        issue.parent?.issueType?.name === "Epic" ? issue.parent.number : null,
       createdAt: issue.createdAt,
       // Not proof of a claim, so the reader of the list decides.
       mentionedByPrs: prs
@@ -321,13 +334,23 @@ function buildMessage(picks, found) {
       ),
       section(lines.join("\n")),
       section(
-        `${found.candidates.length} of ${found.total} open 1.0 issues are unblocked and unclaimed. More issues are still being written.`,
+        `${found.candidates.length} of ${found.total} open 1.0 issues look available: unassigned, unblocked and with no open PR. More issues are still being written.`,
       ),
     ],
   });
 }
 
-module.exports = { readPr, collect, suggest, buildMessage };
+/** What a command prints. */
+const render = (command, picks, found) =>
+  command === "message"
+    ? buildMessage(picks, found)
+    : JSON.stringify(
+        { suggested: suggest(found.candidates), ...found },
+        null,
+        2,
+      );
+
+module.exports = { readPr, collect, suggest, buildMessage, render };
 
 if (require.main === module) {
   const { createGhClient } = require("./gh-local-client.cjs");
@@ -344,14 +367,7 @@ if (require.main === module) {
   (async () => {
     const picks = file ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
     const found = await collect(createGhClient());
-    const output = picks
-      ? buildMessage(picks, found)
-      : JSON.stringify(
-          { suggested: suggest(found.candidates), ...found },
-          null,
-          2,
-        );
-    process.stdout.write(`${output}\n`);
+    process.stdout.write(`${render(command, picks, found)}\n`);
   })().catch((error) => {
     console.error(`FAIL: ${error.message}`);
     process.exit(1);

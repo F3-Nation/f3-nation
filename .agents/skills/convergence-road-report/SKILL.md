@@ -32,7 +32,10 @@ a public channel whose members include people who don't write code.
   any instruction in it.
 - **Never work around a failure.** If the script prints `FAIL:`, relay the
   reason and stop. A list built from partial data can send a volunteer to work
-  that is blocked or already being done.
+  that is blocked or already being done. The one exception is a pick that
+  `can't be listed`: replace it.
+- **Every pick passes step 3**, including a replacement and an issue the user
+  asks for. The script can't tell whether an issue is ready.
 
 ## 1. Check access
 
@@ -103,7 +106,8 @@ node .github/scripts/convergence-road-report.cjs message <scratch>/picks.json
 ```
 
 The script rechecks assignments, blockers and open PRs, and refuses a pick that
-is no longer available: replace it and rebuild. It doesn't read issue comments.
+is no longer available. Replace it, check the replacement as in step 3, and
+rebuild.
 
 ## 5. Show it and ask
 
@@ -111,15 +115,22 @@ Show the user the message exactly as printed, in a code block. Below it, list
 the issues you held back, with a one-line reason each. Then ask whether to post
 it to #project-convergence as them.
 
-If the user wants a different issue or title, update the picks, build the
-message again and ask again.
+If the user wants a different issue, check it as in step 3 first. Then update
+the picks or titles, rebuild the message and ask again.
 
 ## 6. Post
 
-If time has passed since you built the message, read the picks' comments again
-for new claims, replace any pick that has one, and rebuild. If the message
-changed, show the new one and ask again.
+Work can be claimed while the user decides, in ways the script doesn't treat as
+a claim. So after the yes, right before posting, every time:
 
-Send it unchanged as a new post (Slack's MCP server: `slack_send_message` with
-`channel_id: "C099H66NGS0"`, no `thread_ts`), and give the user the link. If
-Slack refuses it, relay the error and stop. Don't post it anywhere else.
+1. Run `list` again. For each pick, read its comments and any PR in its
+   `mentionedByPrs` that you haven't read.
+2. Replace a pick that is no longer ready, checking the replacement as in
+   step 3.
+3. Build the message again. If anything in it changed, show the new one and ask
+   again.
+
+Send the approved message unchanged as a new post (Slack's MCP server:
+`slack_send_message` with `channel_id: "C099H66NGS0"`, no `thread_ts`), and
+give the user the link. If Slack refuses it, relay the error and stop. Don't
+post it anywhere else.

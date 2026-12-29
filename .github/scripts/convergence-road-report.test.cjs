@@ -8,6 +8,7 @@ const {
   collect,
   suggest,
   buildMessage,
+  render,
 } = require("./convergence-road-report.cjs");
 
 const url = (n) => `https://github.com/F3-Nation/f3-nation/issues/${n}`;
@@ -22,6 +23,7 @@ function issue(number, options = {}) {
     effort = "Medium",
     apps = ["API"],
     epic = null,
+    parentType = "Epic",
     epicBlockedBy = refs([]),
     createdAt = "2026-01-01T00:00:00Z",
     assignees = [],
@@ -37,7 +39,12 @@ function issue(number, options = {}) {
     createdAt,
     issueType: { name: type },
     assignees: { nodes: assignees.map((login) => ({ login })) },
-    parent: epic && { number: epic, title: "Epic", blockedBy: epicBlockedBy },
+    parent: epic && {
+      number: epic,
+      title: "Parent",
+      issueType: { name: parentType },
+      blockedBy: epicBlockedBy,
+    },
     subIssuesSummary: sub,
     blockedBy,
     blocking,
@@ -185,6 +192,38 @@ test("readPr counts a claim shown in code or a quote as a mention", () => {
   assert.deepEqual([...mentions], [1, 2, 3]);
 });
 
+test("readPr recognizes every form of Markdown code", () => {
+  const { claims, mentions } = readPr(
+    pr(
+      70,
+      [
+        "Two backticks: ``Closes #1 `x` ``",
+        "~~~",
+        "Closes #2",
+        "~~~",
+        "````md",
+        "```",
+        "Closes #3",
+        "```",
+        "````",
+        "Closes #4",
+        "~~~ never closed",
+        "Closes #5",
+      ].join("\n"),
+    ),
+  );
+  assert.deepEqual([...claims], [4]);
+  assert.deepEqual([...mentions], [1, 2, 3, 5]);
+});
+
+test("readPr stays fast on a long run of spaces", () => {
+  const started = Date.now();
+  const { claims } = readPr(pr(70, `Closes #1,${" ".repeat(200_000)}x`));
+  assert.deepEqual([...claims], [1]);
+  // Quadratic matching takes tens of seconds at this length.
+  assert.ok(Date.now() - started < 2_000);
+});
+
 test("counts issues waiting behind one without the label", async () => {
   const found = await collect(
     fakeGithub(
@@ -235,6 +274,22 @@ test("suggests five, at most two from one Epic, with no cap outside Epics", asyn
   assert.deepEqual(suggest(candidates), [1, 2, 4, 5, 6]);
 });
 
+test("a parent that isn't an Epic has no cap", async () => {
+  const found = await collect(
+    fakeGithub(
+      [1, 2, 3].map((n) => issue(n, { epic: 80, parentType: "Task" })),
+    ),
+  );
+  assert.deepEqual(suggest(found.candidates), [1, 2, 3]);
+  assert.match(
+    buildMessage(
+      [1, 2, 3].map((number) => ({ number, title: "A title" })),
+      found,
+    ),
+    /^3 issues ready/m,
+  );
+});
+
 test("builds the message in ranked order with facts from GitHub", async () => {
   const found = await collect(
     fakeGithub([
@@ -259,7 +314,7 @@ test("builds the message in ranked order with facts from GitHub", async () => {
       "2 issues ready to pick up. Assign yourself on GitHub to claim one.",
       `1. [Second](${url(2)}) · API · Medium effort · 1 issue waits on it\n` +
         `2. [Tell @\u200bchannel &lt;b&gt; (now)](${url(1)}) · API, Slackbot · Low effort`,
-      "2 of 3 open 1.0 issues are unblocked and unclaimed. More issues are still being written.",
+      "2 of 3 open 1.0 issues look available: unassigned, unblocked and with no open PR. More issues are still being written.",
     ].join("\n\n"),
   );
 });
@@ -283,4 +338,11 @@ test("refuses picks that can't be listed", async () => {
   refuses(pick(1, 2, 3), /More than 2 picks belong to Epic #80/);
   refuses([{ number: 1, title: " " }], /#1 needs a title/);
   refuses([{ number: 1, title: "x".repeat(81) }], /#1 needs a title/);
+});
+
+test("the message command validates its picks even when they are empty JSON", async () => {
+  const found = await collect(fakeGithub([issue(1)]));
+  for (const picks of [null, false, 0])
+    assert.throws(() => render("message", picks, found), /1 to 5 issues/);
+  assert.deepEqual(JSON.parse(render("list", null, found)).suggested, [1]);
 });
