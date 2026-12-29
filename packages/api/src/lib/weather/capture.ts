@@ -169,7 +169,7 @@ function dateOf(wallClockMs: number): string {
  */
 function parseLocalStart(startDate: string, startTime: string): number | null {
   const date = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startDate);
-  const time = /^(2[0-3]|[01]\d|\d)([0-5]\d|\d)$/.exec(startTime);
+  const time = /^(2[0-3]|[01]\d|\d)([0-5]\d)$/.exec(startTime);
   if (!date || !time) return null;
   const [year, month, day] = [
     Number(date[1]),
