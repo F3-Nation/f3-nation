@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.11.1](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.11.0...pkg-shared@0.11.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **map,api:** require a subject and description on the Help form ([#2397](https://github.com/F3-Nation/f3-nation/issues/2397)) ([3045434](https://github.com/F3-Nation/f3-nation/commit/30454346cf99f305183916e41b2eef5bcfc2c17f))
+* **map,api:** show the next date for non-weekly workouts ([#2416](https://github.com/F3-Nation/f3-nation/issues/2416)) ([923847e](https://github.com/F3-Nation/f3-nation/commit/923847e730b98448a72cec839f446e9cdf517569))
+* **map,shared:** ignore a damaged saved map position ([#2324](https://github.com/F3-Nation/f3-nation/issues/2324)) ([1519b2c](https://github.com/F3-Nation/f3-nation/commit/1519b2cb3fa4f0b9cd08a637d9ace87ae7a4c0d3))
+* **region-pages,api:** show how often non-weekly workouts run ([#2360](https://github.com/F3-Nation/f3-nation/issues/2360)) ([038eb49](https://github.com/F3-Nation/f3-nation/commit/038eb492638151f732e251a586421123d3a7ee88))
+
 ## [0.11.0](https://github.com/F3-Nation/f3-nation/compare/pkg-shared@0.10.0...pkg-shared@0.11.0) (2026-12-21)
 
 

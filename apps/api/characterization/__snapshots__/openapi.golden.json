@@ -549,7 +549,6 @@
                   "aoLogo": {
                     "anyOf": [
                       {
-                        "format": "uri",
                         "type": "string"
                       },
                       {
@@ -558,13 +557,18 @@
                     ]
                   },
                   "aoName": {
-                    "minLength": 2,
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "aoWebsite": {
                     "anyOf": [
                       {
-                        "format": "uri",
                         "type": "string"
                       },
                       {
@@ -717,7 +721,6 @@
                   "locationAddress": {
                     "anyOf": [
                       {
-                        "minLength": 5,
                         "type": "string"
                       },
                       {
@@ -738,7 +741,6 @@
                   "locationCity": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -749,7 +751,6 @@
                   "locationCountry": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -768,15 +769,28 @@
                     ]
                   },
                   "locationLat": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationLng": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationState": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -787,7 +801,6 @@
                   "locationZip": {
                     "anyOf": [
                       {
-                        "minLength": 3,
                         "type": "string"
                       },
                       {
@@ -6382,22 +6395,30 @@
                   "eventTagId": {
                     "anyOf": [
                       {
-                        "type": "number"
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
                       },
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Event tag to associate. Null clears the association; omit the field to leave it untouched."
                   },
                   "eventTypeId": {
                     "description": "Deprecated: use `eventTypeIds`. A single event type id.",
-                    "type": "number"
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "eventTypeIds": {
-                    "description": "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+                    "description": "Event types to associate (at most 1000). An empty array clears the association; omit the field to leave it untouched.",
                     "items": {
-                      "type": "number"
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
                     },
+                    "maxItems": 1000,
                     "type": "array"
                   },
                   "fngCount": {
@@ -15669,6 +15690,125 @@
         ]
       }
     },
+    "/v1/me/preferences": {
+      "get": {
+        "description": "Return the authenticated user's preferences, with the default for anything they never set. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+        "operationId": "me.preferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get own preferences",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/v1/me/preferences/{key}": {
+      "put": {
+        "description": "Save one preference of the authenticated user and return them all. Repeating it changes nothing. A value of the wrong shape returns BAD_REQUEST. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+        "operationId": "me.setPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "The preference to set",
+              "enum": [
+                "home_region_nudge"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "value": {
+                    "description": "Whether the person may be nudged about changing their home region",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Set one of your own preferences",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/v1/me/profile": {
       "get": {
         "description": "Return the authenticated user's full profile including PII, roles, and position assignments in a single call.",
@@ -21704,6 +21844,295 @@
         ]
       }
     },
+    "/v1/reminder/preferences/{userId}": {
+      "get": {
+        "description": "Return what a member chose about being contacted, with the default for anything they never set. Read it right before each message, so a choice saved while a job runs is honored. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.preferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "description": "F3 user id of the member",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    },
+                    "userId": {
+                      "description": "F3 user id of the member",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get a member's preferences",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/{reminder}/claim": {
+      "post": {
+        "description": "Work out who is due a reminder about a person, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every `intervalDays` Central calendar days after the person was added. If several were missed, only the latest is claimed. Hand back claims that weren't delivered with `/v1/reminder/{reminder}/release`. `fng_followup` goes to the FNG's battle buddy and whoever brought him, at most 3 times, and can be claimed until 7 days after the last one falls due; an FNG without a battle buddy gets none. Returns CONFLICT, with nothing recorded, when another request holds the person's user record or reminders for too long, or when someone due the reminder is being deleted. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.claim",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "reminder",
+            "required": true,
+            "schema": {
+              "description": "Which reminder: `fng_followup` is about an FNG, to his contacts",
+              "enum": [
+                "fng_followup"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "intervalDays": {
+                    "description": "Days between reminders, as the person's region has it set",
+                    "maximum": 30,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "subjectId": {
+                    "description": "F3 user id of the person the reminder is about, such as the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "subjectId",
+                  "intervalDays"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reminder": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "claims": {
+                              "description": "Who to send this reminder to, one claim each",
+                              "items": {
+                                "properties": {
+                                  "id": {
+                                    "description": "The claim's id. Pass it back to release the claim",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  "userId": {
+                                    "description": "F3 user id of the person to remind",
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "userId"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "daysSinceAdded": {
+                              "description": "Central calendar days since the person was added",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "isLast": {
+                              "description": "True if no reminder follows it",
+                              "type": "boolean"
+                            },
+                            "step": {
+                              "description": "Which reminder this is, counting from 1",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "step",
+                            "isLast",
+                            "daysSinceAdded",
+                            "claims"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The reminder to send now, or null if there is none"
+                    }
+                  },
+                  "required": [
+                    "reminder"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Claim the reminder due now",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/{reminder}/release": {
+      "post": {
+        "description": "Undo claims whose message definitely wasn't delivered, so a later claim returns those people again. Don't release a claim whose message may have arrived. Repeating a release is safe: claiming again gives a new id, so an old release can't undo it. Returns CONFLICT, with nothing changed, when another request holds the person's user record for too long. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.release",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "reminder",
+            "required": true,
+            "schema": {
+              "description": "Which reminder: `fng_followup` is about an FNG, to his contacts",
+              "enum": [
+                "fng_followup"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "claimIds": {
+                    "description": "Ids of the claims whose message wasn't delivered",
+                    "items": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "subjectId": {
+                    "description": "F3 user id of the person the reminder is about, such as the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "subjectId",
+                  "claimIds"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "releasedClaimIds": {
+                      "description": "The claims this call released. One released earlier, or that isn't a claim of this reminder about this person, is left out",
+                      "items": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "releasedClaimIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Release claims that weren't delivered",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
     "/v1/request": {
       "get": {
         "description": "Get a paginated list of map change requests with optional filtering and sorting. Limited to requests affecting regions or AOs where the requester has editor or admin role, unless they hold a Nation-level role.",
@@ -23878,7 +24307,6 @@
                       "aoLogo": {
                         "anyOf": [
                           {
-                            "format": "uri",
                             "type": "string"
                           },
                           {
@@ -23887,13 +24315,18 @@
                         ]
                       },
                       "aoName": {
-                        "minLength": 2,
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "aoWebsite": {
                         "anyOf": [
                           {
-                            "format": "uri",
                             "type": "string"
                           },
                           {
@@ -24046,7 +24479,6 @@
                       "locationAddress": {
                         "anyOf": [
                           {
-                            "minLength": 5,
                             "type": "string"
                           },
                           {
@@ -24067,7 +24499,6 @@
                       "locationCity": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -24078,7 +24509,6 @@
                       "locationCountry": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -24097,15 +24527,28 @@
                         ]
                       },
                       "locationLat": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationLng": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationState": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -24116,7 +24559,6 @@
                       "locationZip": {
                         "anyOf": [
                           {
-                            "minLength": 3,
                             "type": "string"
                           },
                           {

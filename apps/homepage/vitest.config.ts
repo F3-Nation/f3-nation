@@ -23,7 +23,7 @@ export default mergeConfig(
           autoUpdate: true,
           statements: 98.69,
           branches: 96.64,
-          functions: 98.57,
+          functions: 98.75,
           lines: 99.42,
         },
       },

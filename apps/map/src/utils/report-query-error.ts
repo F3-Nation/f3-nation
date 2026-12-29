@@ -51,11 +51,10 @@ export function reportQueryError(
       reportedQueries.add(queryKey);
     }
   } catch {
-    // Swallowed deliberately, and without a console.error: unlike the
-    // reporter's own failure paths (docs/OBSERVABILITY_PLAN.md §6), this is
-    // ordinary app code with a working logger available — but it runs in the
-    // browser where @acme/logger (pino) does not. Dropping one decoration's
-    // error report is the right trade against breaking the map.
+    // Swallowed deliberately, without console.error: this is browser code,
+    // where @acme/logger (pino) does not run, and the root AGENTS.md forbids
+    // console.* outside the reporter's own failure paths. Losing one
+    // decoration's error report beats breaking the map.
   }
 }
 
