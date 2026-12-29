@@ -33,6 +33,7 @@ from utilities.builders import update_submission_wait_view
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_event_region_id, is_event_open_to_other_regions
 from utilities.helper_functions import (
+    defuse_mentions,
     escape_mrkdwn,
     extract_state_values,
     fix_from_llm_tags,
@@ -286,10 +287,12 @@ def handle_other_region_preblast_edit(
         meta_updates = _upload_preblast_image(file_obj, event_instance_id, client, logger)
         image_upload_failed = meta_updates is None
 
+    # Defused as saved, not only as posted, since the day-before job and that region's own edits post the title too.
+    title = form_data.get(actions.EVENT_PREBLAST_TITLE)
     svc = _build_preblast_service()
     command = svc.build_update_command(
         event,
-        name=form_data.get(actions.EVENT_PREBLAST_TITLE),
+        name=defuse_mentions(title) if title else None,
         preblast_rich=preblast_rich,
         preblast=preblast_plain,
         meta_updates=meta_updates,

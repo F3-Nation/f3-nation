@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 from datetime import date
 
@@ -1028,3 +1029,69 @@ def test_a_failed_new_photo_and_a_text_post_are_reported_together(brook):
         "Backblast posted in that region's Slack, but its new photo couldn't be saved and its saved photo isn't on "
         "the post and the post has no Edit button.",
     )
+
+
+def _submit_with_typed_mentions(send="Send now") -> dict:
+    return _submit_body(
+        send=send,
+        **{
+            actions.BACKBLAST_TITLE: {"type": "plain_text_input", "value": "Hills @channel"},
+            actions.BACKBLAST_NONSLACK_PAX: {"type": "plain_text_input", "value": "Bob @here"},
+            actions.BACKBLAST_FNGS: {"type": "plain_text_input", "value": "Newbie @everyone"},
+        },
+    )
+
+
+LIVE_MENTION = re.compile(r"@(?:channel|here|everyone)")
+
+
+def test_mentions_typed_in_the_title_and_names_notify_no_one_in_the_post_and_bot_log(brook):
+    orb.handle_other_region_backblast_post(_submit_with_typed_mentions(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    header = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+    assert "*Backblast! Hills @\u2060channel*" in header
+    assert "Bob @\u2060here, Newbie @\u2060everyone\n" in header
+    assert "*FNGs*: 1 Newbie @\u2060everyone" in header
+    assert not LIVE_MENTION.search(header)
+    assert "*Hills @\u2060channel*" in brook.bot_log.call_args.kwargs["text"]
+
+
+@pytest.mark.parametrize("send", ["Send now", "Save and send later"])
+def test_mentions_typed_in_the_title_and_names_are_saved_so_that_no_later_post_can_make_them_live(brook, send):
+    orb.handle_other_region_backblast_post(_submit_with_typed_mentions(send), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    fields = brook.save.call_args.args[0]
+    assert fields["name"] == "Hills @\u2060channel"
+    assert fields["meta"]["backblast_untaggable_pax"] == "Bob @\u2060here"
+    assert fields["meta"]["backblast_fngs"] == "Newbie @\u2060everyone"
+    if send == "Send now":
+        # That region's own Edit button refills its form from this.
+        edit = brook.target_client.chat_postMessage.call_args.kwargs["metadata"]["event_payload"]
+        assert edit[actions.BACKBLAST_TITLE] == "Hills @\u2060channel"
+        assert edit[actions.BACKBLAST_NONSLACK_PAX] == "Bob @\u2060here"
+        assert edit[actions.BACKBLAST_FNGS] == "Newbie @\u2060everyone"
+
+
+def test_the_text_fallback_keeps_mentions_typed_anywhere_in_the_form_plain(brook):
+    brook.target_client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_BROOK_BB", "ts": "1700000000.000100"},
+    ]
+
+    body = _submit_with_typed_mentions()
+    picked = {"type": "broadcast", "range": "channel"}
+    moleskin = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Great work "}, picked]}],
+    }
+    body["view"]["state"]["values"][actions.BACKBLAST_MOLESKIN][actions.BACKBLAST_MOLESKIN]["rich_text_value"] = (
+        moleskin
+    )
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    retry = brook.target_client.chat_postMessage.call_args.kwargs
+    assert "Hills @\u2060channel" in retry["blocks"][0]["text"]["text"]
+    assert "Great work @\u2060channel" in retry["blocks"][0]["text"]["text"]
+    assert not LIVE_MENTION.search(retry["blocks"][0]["text"]["text"])
+    assert not LIVE_MENTION.search(retry["text"])

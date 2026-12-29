@@ -49,6 +49,7 @@ from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_event_region_id, is_event_open_to_other_regions
 from utilities.helper_functions import (
     current_date_cst,
+    defuse_mentions,
     escape_mrkdwn,
     fix_from_llm_tags,
     get_user,
@@ -340,13 +341,14 @@ def handle_other_region_backblast_post(
         return
 
     form_data: dict[str, Any] = _form().get_selected_values(body)
-    title = form_data.get(actions.BACKBLAST_TITLE)
+    # Defused as saved, not only as posted, since that region's Edit button posts these again from its own form.
+    title = defuse_mentions(form_data.get(actions.BACKBLAST_TITLE) or "")
     leader_ids = [q_id, *co_q_ids]
     picked = [i for i in (safe_convert(v, int) for v in form_data.get(actions.USER_OPTION_LOAD) or []) if i]
     pax_ids = [i for i in dict.fromkeys(picked) if i not in leader_ids]
     attendee_ids = [*leader_ids, *pax_ids]
-    untaggable = form_data.get(actions.BACKBLAST_NONSLACK_PAX) or ""
-    fngs = form_data.get(actions.BACKBLAST_FNGS) or ""
+    untaggable = defuse_mentions(form_data.get(actions.BACKBLAST_NONSLACK_PAX) or "")
+    fngs = defuse_mentions(form_data.get(actions.BACKBLAST_FNGS) or "")
     fng_count = fngs.count(",") + 1 if fngs else 0
     auto_count = len(attendee_ids) + (untaggable.count(",") + 1 if untaggable else 0) + fng_count
     typed_count = safe_convert(form_data.get(actions.BACKBLAST_COUNT), int)
@@ -563,7 +565,9 @@ def handle_other_region_backblast_post(
             if isinstance(error, SlackApiError) and error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
                 raise
             logger.warning(f"Slack rejected the backblast blocks of event instance {event_instance_id}; posting text")
-            posted, buttons_kept = _post_as_text(target_client, post, escape_mrkdwn(backblast_plain), event_instance_id)
+            # The moleskine is mrkdwn here, where even its plain text could mention someone.
+            plain_text = defuse_mentions(escape_mrkdwn(backblast_plain))
+            posted, buttons_kept = _post_as_text(target_client, post, plain_text, event_instance_id)
             photo_left_off = bool(images)
     except Exception as error:
         slack_error = isinstance(error, SlackApiError)

@@ -140,8 +140,9 @@ region decides whether PAX from other regions may take its Qs this way.
   preblast text and photo are saved and nothing else about the event changes.
   User mentions in the text become the mentioned PAX's F3 name (or "a PAX"), channel
   and group mentions become plain text, and `@here`, `@channel` and
-  `@everyone` become plain text that notifies no one. The title can't mention
-  anyone either: it shows as typed. When it is sent now, or
+  `@everyone` become plain text that notifies no one. The title can't mention anyone
+  either: it shows as typed, and still notifies no one when that region or its
+  automatic preblasts post it later. When it is sent now, or
   was already posted, it is posted or updated in the event region's channel
   through that workspace's bot, named after the Q's account there or else in
   their own workspace, and that region's bot log names the member as AC-12
@@ -184,7 +185,9 @@ region decides whether PAX from other regions may take its Qs this way.
   event type, stored weather reading and other stored `meta` stay as they
   were, except the PAX Vault option, which follows the form, and the Gloom
   Misery Index, which the API works out again from the new count. Mentions in
-  the moleskine are converted as AC-13b describes.
+  the moleskine are converted as AC-13b describes. The title, untaggable PAX
+  and FNGs can't mention anyone either, also when that region edits the
+  backblast: they show as typed.
   An attendee whose F3 account is inactive is named, and nothing is saved or
   posted; when it is the event's Q or a Co-Q, the member is asked to have that
   region change its Q. When sent now, it is posted in the channel that region saved for
