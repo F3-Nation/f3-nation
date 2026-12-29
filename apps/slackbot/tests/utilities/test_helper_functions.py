@@ -942,10 +942,19 @@ def test_text_and_rich_text_names_use_workspace_context():
     assert helper_functions.replace_user_channel_ids("Hello <@USHARED>", region, client, None) == "Hello Second Name"
     block = {
         "type": "rich_text",
-        "elements": [{"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]}],
+        "elements": [
+            {"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]},
+            {
+                "type": "rich_text_list",
+                "style": "bullet",
+                "elements": [{"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]}],
+            },
+        ],
     }
     result = helper_functions.replace_rich_text_user_channel(block, region, None, None)
-    assert result["elements"][0]["elements"] == [{"type": "text", "text": "@Second Name"}]
+    named = [{"type": "text", "text": "@Second Name"}]
+    assert result["elements"][0]["elements"] == named
+    assert result["elements"][1]["elements"][0]["elements"] == named
     assert block["elements"][0]["elements"][0]["type"] == "user"
 
 

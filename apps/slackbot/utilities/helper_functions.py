@@ -900,21 +900,25 @@ def replace_rich_text_user_channel(
     if not new_block or new_block.get("type") != "rich_text":
         return new_block
 
-    for element in safe_get(new_block, "elements") or []:
-        if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text_element in element["elements"]:
-                if text_element["type"] == "user":
-                    user_name = get_user_names(
-                        [text_element["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
-                    )[0]
-                    text_element["text"] = f"@{user_name}"
-                    text_element["type"] = "text"
-                    del text_element["user_id"]
-                elif text_element["type"] == "channel":
-                    channel_name = get_channel_names([text_element["channel_id"]], logger, client)[0]
-                    text_element["text"] = f"#{channel_name}"
-                    text_element["type"] = "text"
-                    del text_element["channel_id"]
+    def replace_in(elements: List[Dict[str, Any]]) -> None:
+        for element in elements:
+            if element["type"] == "user":
+                user_name = get_user_names(
+                    [element["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
+                )[0]
+                element["text"] = f"@{user_name}"
+                element["type"] = "text"
+                del element["user_id"]
+            elif element["type"] == "channel":
+                channel_name = get_channel_names([element["channel_id"]], logger, client)[0]
+                element["text"] = f"#{channel_name}"
+                element["type"] = "text"
+                del element["channel_id"]
+            else:
+                # Sections, quotes and preformatted text hold elements, and a list holds sections.
+                replace_in(safe_get(element, "elements") or [])
+
+    replace_in(safe_get(new_block, "elements") or [])
 
     return new_block
 
@@ -1058,17 +1062,25 @@ def escape_mrkdwn(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-# Matches a URL, so that an @ inside it is skipped, or the @ that starts a mention. An @ after a letter or digit isn't
-# one: it is in an email address.
-_URL_OR_MENTION_AT = re.compile(r"https?://[^\s()<>|*]+|(?<![^\W_])@(?=\w)")
+# Matches a URL or an email address, so that an @ inside it is skipped, or the @ that starts a mention. Slack makes no
+# mention of an @ right after an unaccented letter or digit, with or without an underscore between them. The URL part
+# stops at a word that notifies a whole channel, because where Slack ends a link can't be told reliably.
+_NOTIFIES_CHANNEL = r"@(?:channel|here|everyone|group)(?![A-Za-z0-9])"
+_URL_CHAR = rf"(?!{_NOTIFIES_CHANNEL})[A-Za-z0-9!#$%'+,./:;=?@_-]"
+_LINK_OR_MENTION_AT = re.compile(
+    rf"(?:https?://|www\.)[A-Za-z0-9](?:&amp;(?!@)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
+    r"|@(?=\w)"
+)
 
 
 def defuse_mentions(text: str) -> str:
     """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block.
 
     Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
-    and leaves links clickable, which the block's `verbatim` option doesn't."""
-    return _URL_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
+    and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `/@here` or
+    another word that notifies a channel gets the joiner too, so that link no longer works."""
+    return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
 
 
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.

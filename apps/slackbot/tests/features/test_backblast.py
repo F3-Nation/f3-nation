@@ -29,6 +29,7 @@ from features.backblast import (
     save_backblast,
 )
 from infrastructure.api_client.exceptions import F3ApiError
+from utilities import helper_functions
 from utilities.helper_functions import UnlinkedSlackIdentityError
 from utilities.slack import actions, forms
 
@@ -710,19 +711,18 @@ def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_menti
     downrange_client = MagicMock()
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
 
-    with patch("features.calendar.other_region_preblast.DbManager") as names_db:
-        names_db.find_join_records2.return_value = [
-            (SimpleNamespace(slack_id="U_LISTED"), SimpleNamespace(f3_name="Listed"))
-        ]
-        _post_downrange_backblast(
-            submission_body,
-            posting_context,
-            region_record,
-            monkeypatch,
-            lambda team_id: downrange_client,
-            meta={},
-            region_name="Region <!here>",
-        )
+    monkeypatch.setitem(
+        helper_functions.SLACK_USERS, (region_record.team_id, "U_LISTED"), SimpleNamespace(user_name="Listed")
+    )
+    _post_downrange_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team_id: downrange_client,
+        meta={},
+        region_name="Region <!here>",
+    )
 
     own = posting_context.client.chat_update.call_args.kwargs["blocks"]
     assert "T <!here> @channel" in own[0]["text"]["text"] and "F <!channel>" in own[0]["text"]["text"]
@@ -747,7 +747,7 @@ def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_menti
         as_text = {"type": "text", "text": "@channel"}
         moleskin = call.kwargs["blocks"][1]["elements"]
         assert moleskin[0]["elements"] == [as_text]
-        assert moleskin[1]["elements"][0]["elements"] == [as_text, {"type": "text", "text": "Listed"}]
+        assert moleskin[1]["elements"][0]["elements"] == [as_text, {"type": "text", "text": "@Listed"}]
         assert "<!" not in json.dumps(call.kwargs["blocks"])
         # Slack shows the poster's name as typed, so it is not escaped.
         assert call.kwargs["username"] == "Q & <!here> (via F3 Nation)"
