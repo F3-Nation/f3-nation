@@ -116,11 +116,13 @@ describe("asking for a merge", () => {
       id: request.id,
       status: "open",
       expiresAt: request.expiresAt,
+      slackCheckedAt: request.slackCheckedAt,
       emails: ["old", "second"].map((name) => ({
         email: address(name),
         status: "awaiting_code",
         codeExpiresAt: null,
         holdUntil: null,
+        slack: null,
       })),
       summary: null,
     });
@@ -241,6 +243,97 @@ describe("reading a request", () => {
       .where(eq(schema.users.id, ids.old));
 
     expect((await accountMerge.get()).request?.summary).toBeNull();
+  });
+});
+
+describe("Slack", () => {
+  const profile = (email: string) =>
+    Response.json({ ok: true, user: { profile: { email } } });
+  const allowRefresh = (requestId: number) =>
+    db
+      .update(requests)
+      .set({
+        slackCheckedAt: sql`timezone('utc', now()) - interval '61 seconds'`,
+      })
+      .where(eq(requests.id, requestId));
+
+  beforeEach(async () => {
+    await db.insert(schema.slackSpaces).values({
+      teamId: tag,
+      workspaceName: "F3 Test",
+      botToken: "xoxb-test",
+    });
+    await db.insert(schema.slackUsers).values({
+      slackId: "U1",
+      slackTeamId: tag,
+      userName: "old.pax",
+      email: address("old"),
+      isAdmin: false,
+      isOwner: false,
+      isBot: false,
+    });
+  });
+  afterEach(async () => {
+    await db
+      .delete(schema.slackUsers)
+      .where(eq(schema.slackUsers.slackTeamId, tag));
+    await db
+      .delete(schema.slackSpaces)
+      .where(eq(schema.slackSpaces.teamId, tag));
+  });
+
+  it("checks when the request is made, and shows it once the email is proven", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(profile(address("old")));
+
+    const { id, emails: listed, slackCheckedAt } = await create();
+    expect(Date.now() - Date.parse(slackCheckedAt!)).toBeLessThan(60_000);
+    expect(listed[0]?.slack).toBeNull();
+
+    await send(id);
+    const { request } = await verify(id, lastCode().code);
+    expect(request.emails[0]?.slack).toEqual([
+      { workspace: "F3 Test", userName: "old.pax", status: "holds_email" },
+    ]);
+  });
+
+  it("checks again on refresh, at most once a minute", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(profile(address("old")));
+    const { id } = await create();
+    await send(id);
+    await verify(id, lastCode().code);
+    const refresh = () => accountMerge.refreshSlack({ requestId: id });
+
+    await expect(refresh()).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+      data: { reason: "slack_checked_recently" },
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await allowRefresh(id);
+    fetchMock.mockResolvedValue(profile("new@example.test"));
+    const results = await Promise.allSettled([refresh(), refresh()]);
+    expect(results.map((result) => result.status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ]);
+    expect((await accountMerge.get()).request?.emails[0]?.slack).toMatchObject([
+      { status: "clear" },
+    ]);
+  });
+
+  it("refuses to refresh a closed request", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(profile(address("old")));
+    const { id } = await create();
+    await allowRefresh(id);
+    await accountMerge.cancel({ requestId: id });
+    await expect(
+      accountMerge.refreshSlack({ requestId: id }),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      data: { reason: "request_closed", status: "cancelled" },
+    });
   });
 });
 
@@ -617,6 +710,7 @@ describe("authorization", () => {
   const everyCall = (requestId: number) => [
     () => accountMerge.get({ requestId }),
     () => accountMerge.cancel({ requestId }),
+    () => accountMerge.refreshSlack({ requestId }),
     () => send(requestId),
     () => verify(requestId, "123456"),
   ];

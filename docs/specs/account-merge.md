@@ -23,6 +23,8 @@ nothing can create a new account with it.
   [migration 0052](../../packages/db/drizzle/0052_refuse_retired_emails.sql).
   The merge itself is
   [`packages/api/src/lib/account-merge.ts`](../../packages/api/src/lib/account-merge.ts),
+  the Slack check is
+  [`packages/api/src/lib/account-merge-slack.ts`](../../packages/api/src/lib/account-merge-slack.ts),
   requests, codes and declines are in
   [`packages/api/src/lib/account-merge-requests.ts`](../../packages/api/src/lib/account-merge-requests.ts),
   and the endpoints are in
@@ -82,7 +84,7 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
   until a stated time). For the emails already proven, they also get the
   summary of what moves, what is already on the kept account, what is deleted,
   and which profile fields exist only on an old account. An email still
-  awaiting its code shows nothing about its account.
+  awaiting its code shows nothing about its account or its Slack profiles.
 - **AC-5** — GIVEN an open request WHEN the requester cancels it THEN it is
   cancelled, its codes are rejected, and its decline links show that the
   request is no longer active. Each old email that was sent a code is told.
@@ -125,6 +127,21 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
   request listing it THEN the call fails with `FORBIDDEN` until a nation admin
   clears the decline.
 
+### Slack
+
+- **AC-14** — GIVEN an open request WHEN it is created or the requester
+  presses Refresh THEN the API asks Slack about each profile that is linked to
+  an old account or whose stored email matches an old email, and stores the
+  result. A profile is clear when Slack reports it deleted or deactivated, or
+  when its email no longer matches the old email. A workspace that F3's Slack
+  app can't read counts as clear and is shown as "couldn't check": the app
+  can't create accounts from its members, and the retired email (AC-21) covers
+  a later reinstall. When Slack doesn't answer, the profile is not clear.
+- **AC-15** — GIVEN a Slack profile that is not clear, for an email that is
+  proven, WHEN the requester reads the request THEN they get the workspace
+  name, the profile's name and why it isn't clear. Refresh runs at most once a
+  minute per request, and refuses sooner with `TOO_MANY_REQUESTS`.
+
 ### Merging
 
 - **AC-18** — GIVEN a completed merge THEN attendance, roles, positions,
@@ -162,9 +179,8 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
   summary without changes, naming each profile field that would be lost, or,
   when asked to commit, merges under AC-18 and AC-19 and stores the merge as a completed request with the admin and reason
   on each old email. The merge is one transaction: any failure, or a result
-  that differs from the summary, leaves nothing changed. It is refused while an
-  old account is linked to a Slack identity or a Slack identity has its email,
-  while an old account is part of another open request or the kept account is
+  that differs from the summary, leaves nothing changed. It asks Slack
+  first and is refused while a Slack profile isn't clear (AC-14), while an old account is part of another open request or the kept account is
   listed as an old email in one, and when an old account is the admin's own. The
   summary is refused for the same reasons.
 
@@ -176,7 +192,7 @@ SQL, so no app can bypass it.
 | Action                                                                         | Allowed                                                             | Explicitly denied                            |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------- | -------------------------------------------- |
 | Create a request                                                               | Any signed-in user, for their own account (`personalUserProcedure`) | API keys                                     |
-| Read or cancel a request, send or enter a code                                 | The signed-in requester                                             | Every other user, nation admins and API keys |
+| Read or cancel a request, send or enter a code, refresh Slack                  | The signed-in requester                                             | Every other user, nation admins and API keys |
 | Open or press Decline                                                          | Whoever holds the link's token (`publicProcedure`)                  | Everyone without it                          |
 | Direct merge                                                                   | Signed-in nation admins (`nationAdminProcedure`)                    | Everyone else, API keys included             |
 | Insert a user, or change a user's email, to a retired email that is not lifted | Nobody                                                              | Every database role the apps use             |
@@ -211,5 +227,8 @@ SQL, so no app can bypass it.
 - `api.account_merge.code_send_failed` and `api.account_merge.notice_failed`
   mean an email was not delivered to the mail server. They leave out the mail
   error, which can hold an address.
+- `api.account_merge.slack_check_failed` carries the workspace's Slack team ID
+  and why Slack gave no answer. `api.account_merge.slack_check_errored` means
+  the check at creation didn't run.
 - `api.account_merge.completed` and `api.account_merge.failed` carry user and
   request IDs, never emails. A failure adds the Postgres code and constraint.

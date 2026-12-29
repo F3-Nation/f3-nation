@@ -32,7 +32,7 @@ export const AccountMergeRefusal = {
   keptEmailListedAsOld: "kept_email_listed_as_old",
   openRequest: "open_request",
   ownAccount: "own_account",
-  slackIdentityLinked: "slack_identity_linked",
+  slackNotClear: "slack_not_clear",
 } as const;
 type AccountMergeRefusal =
   (typeof AccountMergeRefusal)[keyof typeof AccountMergeRefusal];
