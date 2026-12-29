@@ -241,10 +241,16 @@ def get_channel_names(
     logger: Logger,
     client: WebClient,
 ):
-    names = []
+    names = _channel_names_by_id(array_of_channel_ids, client)
+    return [names[channel_id] for channel_id in array_of_channel_ids if channel_id in names]
+
+
+def _channel_names_by_id(channel_ids: List[str], client: WebClient) -> Dict[str, str]:
+    """The name of each channel, leaving out any that Slack gives no name for."""
+    names = {}
     channel_records = client.conversations_list().get("channels")
 
-    for channel_id in array_of_channel_ids:
+    for channel_id in dict.fromkeys(channel_ids):
         channel = [u for u in channel_records if u.get("id") == channel_id]
         if channel:
             channel_name = channel[0].get("name")
@@ -252,7 +258,7 @@ def get_channel_names(
             channel_info_dict = client.conversations_info(channel=channel_id)
             channel_name = safe_get(channel_info_dict, "channel", "name") or None
         if channel_name:
-            names.append(channel_name)
+            names[channel_id] = channel_name
 
     return names
 
@@ -913,21 +919,39 @@ def replace_rich_text_user_channel(
     if not new_block or new_block.get("type") != "rich_text":
         return new_block
 
-    for element in safe_get(new_block, "elements") or []:
-        if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text_element in element["elements"]:
-                if text_element["type"] == "user":
-                    user_name = get_user_names(
-                        [text_element["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
-                    )[0]
-                    text_element["text"] = f"@{user_name}"
-                    text_element["type"] = "text"
-                    del text_element["user_id"]
-                elif text_element["type"] == "channel":
-                    channel_name = get_channel_names([text_element["channel_id"]], logger, client)[0]
-                    text_element["text"] = f"#{channel_name}"
-                    text_element["type"] = "text"
-                    del text_element["channel_id"]
+    def channel_ids_in(elements: List[Dict[str, Any]]) -> List[str]:
+        found = []
+        for element in elements:
+            if element["type"] == "channel":
+                found.append(element["channel_id"])
+            else:
+                found.extend(channel_ids_in(safe_get(element, "elements") or []))
+        return found
+
+    # Looked up together, since each lookup fetches the workspace's channel list.
+    channel_ids = channel_ids_in(safe_get(new_block, "elements") or [])
+    channel_names = _channel_names_by_id(channel_ids, client) if channel_ids else {}
+
+    def replace_in(elements: List[Dict[str, Any]]) -> None:
+        for element in elements:
+            if element["type"] == "user":
+                user_name = get_user_names(
+                    [element["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
+                )[0]
+                element["text"] = f"@{user_name}"
+                element["type"] = "text"
+                del element["user_id"]
+            elif element["type"] == "channel":
+                channel_name = channel_names.get(element["channel_id"])
+                if channel_name:
+                    element["text"] = f"#{channel_name}"
+                    element["type"] = "text"
+                    del element["channel_id"]
+            else:
+                # Sections, quotes and preformatted text hold elements, and a list holds sections.
+                replace_in(safe_get(element, "elements") or [])
+
+    replace_in(safe_get(new_block, "elements") or [])
 
     return new_block
 
@@ -1069,6 +1093,35 @@ def current_date_cst() -> date:
 def escape_mrkdwn(text: str) -> str:
     """Escape the characters Slack treats as control sequences in mrkdwn (`<!channel>`, `<@U…>`, links)."""
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+# Matches a URL or an email address, so that an @ inside it is skipped, or the @ that starts a mention. Slack makes no
+# mention of an @ right after an unaccented letter or digit, with or without an underscore between them. The URL part
+# stops at a word that notifies a whole channel, because where Slack ends a link can't be told reliably. Slack
+# also links an address typed without `https://` or `www.`: on these common domains, an @ after a slash is skipped.
+# It doesn't link one with a single-letter name, such as `x.com`.
+_NOTIFIES_CHANNEL = r"@(?:channel|here|everyone|group)(?![A-Za-z0-9])"
+_URL_CHAR = rf"(?!{_NOTIFIES_CHANNEL})(?:[\w!#$%'+,./:;=?@-]|~(?=\w))"
+_COMMON_DOMAIN = (
+    r"(?<![^\s(])(?:[A-Za-z0-9][A-Za-z0-9-]*\.)*[A-Za-z0-9][A-Za-z0-9-]+\.(?:com|org|net|edu|gov|io|co|us|be|me|tv|app)"
+)
+_LINK_OR_MENTION_AT = re.compile(
+    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&amp;(?!@)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    rf"|{_COMMON_DOMAIN}/(?:[A-Za-z0-9_.-]+/)*(?!{_NOTIFIES_CHANNEL})@(?=\w)"
+    r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
+    r"|@(?=\w)"
+)
+
+
+def defuse_mentions(text: str) -> str:
+    """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block.
+
+    Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
+    and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `@here` or
+    another word that notifies a channel gets the joiner too, so that link no longer works, and so does an `@name` in an
+    address typed without `https://` or `www.`, unless it follows a slash on a common domain such as `.com`. Any other
+    `@name` in a URL or right after one is left alone, so in rare cases it can still mention that one person."""
+    return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
 
 
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.

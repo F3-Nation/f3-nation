@@ -368,9 +368,20 @@ def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
     assert downrange["event_region_id"] == 200
     assert downrange["region_name"] == "Brook"
     assert downrange["user_ids"] == [42, 43, 50, 51]
+    assert downrange["poster_name"] == "Visitor"
     assert downrange["custom_fields"] == {"Coupons": "yes"}
     assert downrange["moleskin"] == post["blocks"][1]
     assert _result(client)[0] == "Complete!"
+
+
+def test_the_downrange_sender_name_is_not_escaped(brook, monkeypatch):
+    monkeypatch.setitem(USERS, 42, "Salt & Pepper")
+
+    orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    downrange = brook.cross_post.call_args.kwargs
+    assert downrange["poster_name"] == "Salt & Pepper"
+    assert downrange["q_name"] == "Salt &amp; Pepper"
 
 
 def test_save_and_send_later_saves_without_posting(brook):

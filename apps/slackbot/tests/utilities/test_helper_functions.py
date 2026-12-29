@@ -943,11 +943,57 @@ def test_text_and_rich_text_names_use_workspace_context():
     assert helper_functions.replace_user_channel_ids("Hello <@USHARED>", region, client, None) == "Hello Second Name"
     block = {
         "type": "rich_text",
-        "elements": [{"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]}],
+        "elements": [
+            {"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]},
+            {
+                "type": "rich_text_list",
+                "style": "bullet",
+                "elements": [{"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]}],
+            },
+        ],
     }
     result = helper_functions.replace_rich_text_user_channel(block, region, None, None)
-    assert result["elements"][0]["elements"] == [{"type": "text", "text": "@Second Name"}]
+    named = [{"type": "text", "text": "@Second Name"}]
+    assert result["elements"][0]["elements"] == named
+    assert result["elements"][1]["elements"][0]["elements"] == named
     assert block["elements"][0]["elements"][0]["type"] == "user"
+
+
+def test_text_names_every_channel_mention_in_order_including_repeats():
+    client = MagicMock()
+    client.conversations_list.return_value = {"channels": [{"id": "CA", "name": "ao-a"}, {"id": "CB", "name": "ao-b"}]}
+
+    text = helper_functions.replace_user_channel_ids("<#CB> <#CA> <#CB>", SimpleNamespace(team_id="T"), client, None)
+
+    assert text == "ao-b ao-a ao-b"
+
+
+def test_rich_text_channels_are_named_with_one_list_request():
+    client = MagicMock()
+    client.conversations_list.return_value = {
+        "channels": [{"id": "C_A", "name": "ao-a"}, {"id": "C_B", "name": "ao-b"}]
+    }
+    client.conversations_info.return_value = {"channel": {}}
+
+    def section(*channel_ids):
+        return {"type": "rich_text_section", "elements": [{"type": "channel", "channel_id": i} for i in channel_ids]}
+
+    block = {
+        "type": "rich_text",
+        "elements": [
+            section("C_NAMELESS", "C_B", "C_NAMELESS"),
+            {"type": "rich_text_list", "style": "bullet", "elements": [section("C_A"), section("C_B")]},
+        ],
+    }
+
+    result = helper_functions.replace_rich_text_user_channel(block, SimpleNamespace(team_id="T"), client, None)
+
+    client.conversations_list.assert_called_once_with()
+    client.conversations_info.assert_called_once_with(channel="C_NAMELESS")
+    nameless, b, repeated = result["elements"][0]["elements"]
+    assert nameless == repeated == {"type": "channel", "channel_id": "C_NAMELESS"}
+    assert b == {"type": "text", "text": "#ao-b"}
+    assert [s["elements"][0]["text"] for s in result["elements"][1]["elements"]] == ["#ao-a", "#ao-b"]
 
 
 @pytest.mark.parametrize("production", [False, True])
