@@ -80,7 +80,7 @@ catalog:
   better-auth: ^1.7.31
   class-variance-authority: ^0.7.1
   cmdk: ^1.1.1
-  commitizen: ^4.3.2
+  commitizen: ^6.1.0
   dayjs: ^1.11.23
   dompurify: ^3.5.2
   dotenv: ^18.0.10
