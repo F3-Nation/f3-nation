@@ -2228,9 +2228,8 @@ describe("Event Instance Router", () => {
                   schema.eventInstances.id,
                 ),
               )
-              .where(
-                inArray(schema.eventInstances.orgId, [ao.id, input.orgId]),
-              );
+              .where(inArray(schema.eventInstances.orgId, [ao.id, input.orgId]))
+              .orderBy(schema.eventInstances.id);
           const before = await readHosted();
           const client = createTestClient();
           const thisAo = eq(schema.orgs.id, ao.id);
@@ -2277,6 +2276,11 @@ describe("Event Instance Router", () => {
             });
           } finally {
             await save;
+            // Cleanup deletes the destination first, which an AO in it would block.
+            await db
+              .update(schema.orgs)
+              .set({ parentId: input.orgId })
+              .where(thisAo);
           }
 
           expect(await save).toMatchObject({
@@ -2284,11 +2288,6 @@ describe("Event Instance Router", () => {
             message: `Event tag is retired or not available to this org: ${eventTag.id}`,
           });
           expect(await readHosted()).toEqual(before);
-          // Cleanup deletes the destination first, which an AO in it would block.
-          await db
-            .update(schema.orgs)
-            .set({ parentId: input.orgId })
-            .where(thisAo);
         },
       );
 

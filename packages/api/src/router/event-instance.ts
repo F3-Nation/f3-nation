@@ -1196,7 +1196,8 @@ export const eventInstanceRouter = {
       const result = await ctx.db.transaction(async (tx) => {
         // AO moves lock the AO before its series and workouts, so lock host AOs
         // first here too. Leave a region unlocked: a move updates its AO count
-        // last, so locking it here could deadlock.
+        // last, so locking it here could deadlock. If a region changes areas after
+        // the tag check, the result is the same as if it changed after the save.
         if (eventTagId != null) {
           await tx
             .select({ id: schema.orgs.id })
