@@ -47,3 +47,5 @@ calls made as them, so they couldn't turn it off.
   the run is reported as incomplete.
 - If the opt-out can't be saved, the member sees an error and the message keeps
   its buttons.
+- If the member who taps either button can't be identified, they see an error and
+  nothing is saved.

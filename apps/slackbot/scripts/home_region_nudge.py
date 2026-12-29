@@ -333,8 +333,7 @@ def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, con
     new_region_id = int(body["actions"][0]["value"])
     user_record, _ = _get_user_from_body(body)
     if not user_record:
-        logger.error("Could not find user for home region switch action")
-        return
+        raise UnlinkedSlackIdentityError()
 
     region = DbManager.get(Org, new_region_id)
     region_name = region.name if region else f"Region {new_region_id}"
