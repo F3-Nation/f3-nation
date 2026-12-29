@@ -906,8 +906,8 @@ describe("executeMerge", () => {
 
   it.each([
     ["an old account is the kept one", "first", undefined],
-    ["an old account is listed", "other", "first"],
-    ["the kept account is listed", "other", "kept"],
+    ["an old account is proven", "other", "first"],
+    ["the kept account is proven", "other", "kept"],
   ] as const)(
     "refuses while %s in someone's open request",
     async (_name, requester, listed) => {
@@ -920,6 +920,8 @@ describe("executeMerge", () => {
             requestId,
             oldUserId: users[listed].userId,
             oldEmail: users[listed].email,
+            status: "verified",
+            verifiedAt: "2026-01-01",
           });
 
         expect(await refusal(tx, params)).toMatchObject({
@@ -936,6 +938,44 @@ describe("executeMerge", () => {
     },
   );
 
+  it.each([
+    ["is only listed", { status: "awaiting_code" }, false],
+    ["has an override on hold", { overrideHoldUntil: "2999-01-01" }, false],
+    [
+      "has an override whose hold ended",
+      { overrideHoldUntil: "2020-01-01" },
+      true,
+    ],
+  ] as const)(
+    "decides by proof when an account in another request %s",
+    async (_name, values, refused) => {
+      await fixture(async (tx) => {
+        const { kept, first, params } = await addAccounts(tx);
+        const other = await addUser(tx, "Other");
+        const requestId = await addRequest(tx, other.userId);
+        await tx.insert(schema.accountMergeRequestEmails).values(
+          [kept, first].map((account) => ({
+            requestId,
+            oldUserId: account.userId,
+            oldEmail: account.email,
+            ...("overrideHoldUntil" in values && {
+              status: "override_hold" as const,
+              overrideByUserId: other.userId,
+              overrideAt: "2020-01-01",
+              overrideReason: "test",
+            }),
+            ...values,
+          })),
+        );
+
+        const result = await refusal(tx, params);
+        if (refused)
+          expect(result).toMatchObject({ data: { reason: "open_request" } });
+        else expect(result).toBeUndefined();
+      });
+    },
+  );
+
   it("isn't blocked by the request it completes", async () => {
     await fixture(async (tx) => {
       const { kept, first, params } = await addAccounts(tx);
@@ -944,6 +984,8 @@ describe("executeMerge", () => {
         requestId,
         oldUserId: first.userId,
         oldEmail: first.email,
+        status: "verified",
+        verifiedAt: "2026-01-01",
       });
       expect(await refusal(tx, params)).toMatchObject({ code: "CONFLICT" });
 

@@ -72,12 +72,13 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   the F3 user ID that holds it at that moment, the request expires 14 days
   later, and no account data changes.
 - **AC-2** — GIVEN a submission WHEN any email has no F3 user, is the
-  requester's own email (case-insensitive), is already in another open
+  requester's own email (case-insensitive), is already proven in another open
   request, or belongs to an account that is the kept account of another open
   request THEN the call fails with `BAD_REQUEST` and no request is created. The
   refusal shows which emails have an account, so a user gets 20 tries an hour,
-  counted by each API instance.
-- **AC-3** — GIVEN a requester whose account is listed as an old email in
+  counted by each API instance. An email that another request lists but hasn't
+  proven blocks nobody, because anyone can list anyone's email.
+- **AC-3** — GIVEN a requester whose account's email is proven in
   another open request, or who already has an open request, WHEN they submit
   THEN the call fails with `CONFLICT` and nothing is created.
 - **AC-4** — GIVEN an open request WHEN the requester reads it THEN they get
@@ -109,7 +110,11 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
 - **AC-9** — GIVEN a valid code WHEN the requester enters it from their own
   signed-in session THEN that old email is verified. The same code entered for
   a different request or from another user's session is rejected. After five
-  wrong entries the code is invalid and a new one must be sent.
+  wrong entries the code is invalid and a new one must be sent. When several
+  open requests list one email, the first to prove it keeps it: a right code in
+  another is refused with `CONFLICT` until that request closes. Once an old
+  account is deleted, for example by another merge, its email can't be sent or
+  proven with a code.
 - **AC-10** — GIVEN any code or decline token THEN only its hash is stored,
   history records the hash only as `[redacted]`, and no endpoint response or
   log line contains the code, the token or its hash.
@@ -169,8 +174,8 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   on each old email. The merge is one transaction: any failure, or a result
   that differs from the summary, leaves nothing changed. It is refused while an
   old account is linked to a Slack identity or a Slack identity has its email,
-  while an old account is part of another open request or the kept account is
-  listed as an old email in one, and when an old account is the admin's own. The
+  while an old account has an open request of its own, while another open request
+  has proven the old or the kept account's email, and when an old account is the admin's own. The
   summary is refused for the same reasons.
 
 ## 5. Roles & authorization (RBAC)

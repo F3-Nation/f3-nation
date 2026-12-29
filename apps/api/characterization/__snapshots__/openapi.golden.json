@@ -2061,7 +2061,7 @@
     },
     "/v1/account-merge/admin-direct-merge": {
       "post": {
-        "description": "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while an old account is linked to Slack or part of an open merge request. Requires a signed-in F3 Nation admin; API keys are refused.",
+        "description": "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while an old account is linked to Slack or has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused.",
         "operationId": "accountMerge.adminDirectMerge",
         "parameters": [
           {
@@ -7002,7 +7002,7 @@
     },
     "/v1/account-merge/request/{requestId}/verify-code": {
       "post": {
-        "description": "Marks one old email of the signed-in user's open request as proven. After 5 wrong entries the code stops working and a new one has to be sent.",
+        "description": "Marks one old email of the signed-in user's open request as proven. After 5 wrong entries the code stops working and a new one has to be sent. Refused if another open request has already proven the email.",
         "operationId": "accountMerge.verifyCode",
         "parameters": [
           {

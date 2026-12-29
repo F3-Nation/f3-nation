@@ -6,7 +6,11 @@ import { env } from "@acme/env";
 import { mail, Templates } from "@acme/mail";
 import type { TemplateType } from "@acme/mail";
 
-import { createMergeRequest } from "../lib/account-merge-requests";
+import {
+  createMergeRequest,
+  sendMergeCode,
+  verifyMergeCode,
+} from "../lib/account-merge-requests";
 import * as logger from "../logger";
 import { API_KEY_SESSION_USER_ID } from "../shared";
 import {
@@ -96,6 +100,9 @@ afterEach(async () => {
     .delete(schema.apiKeys)
     .where(inArray(schema.apiKeys.ownerId, Object.values(ids)));
   await db
+    .delete(requests)
+    .where(inArray(requests.keptUserId, Object.values(ids)));
+  await db
     .delete(schema.users)
     .where(sql`${schema.users.email} LIKE ${`${tag}%`}`);
 });
@@ -151,7 +158,9 @@ describe("asking for a merge", () => {
 
   it("refuses an email that is busy in someone else's request", async () => {
     await signIn("stranger");
-    await create([address("old")]);
+    const { id } = await create([address("old")]);
+    await send(id);
+    await verify(id, lastCode().code);
 
     await signIn("kept");
     await expect(create([address("old")])).rejects.toMatchObject({
@@ -165,8 +174,10 @@ describe("asking for a merge", () => {
     expect(await requestCount()).toBe(1);
   });
 
-  it("refuses a caller with an open request, or listed in one", async () => {
-    await create([address("old")]);
+  it("refuses a caller with an open request, or proven in one", async () => {
+    const { id } = await create([address("old")]);
+    await send(id);
+    await verify(id, lastCode().code);
     await expect(create([address("second")])).rejects.toMatchObject({
       code: "CONFLICT",
       data: { reason: "request_open" },
@@ -188,13 +199,49 @@ describe("asking for a merge", () => {
 
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     expect(results.find((r) => r.status === "rejected")).toMatchObject({
-      reason: { data: { reason: "listed_in_open_request" } },
+      reason: { data: { reason: "email_has_open_request" } },
     });
     expect(await requestCount()).toBe(1);
   });
 
-  it("refuses a listed email that someone else has registered since", async () => {
-    await create();
+  it("isn't blocked by a request that lists an email without proving it", async () => {
+    await signIn("stranger");
+    await create([address("kept"), address("old")]);
+
+    await signIn("kept");
+    await expect(create([address("old")])).resolves.toMatchObject({
+      status: "open",
+    });
+  });
+
+  it("is blocked by an override only once its hold ends", async () => {
+    await signIn("stranger");
+    const { id } = await create();
+    const hold = (until: string) =>
+      db
+        .update(emails)
+        .set({
+          status: "override_hold",
+          overrideByUserId: ids.second,
+          overrideAt: "2020-01-01",
+          overrideReason: "test",
+          overrideHoldUntil: until,
+        })
+        .where(eq(emails.requestId, id));
+
+    await signIn("kept");
+    await hold("2020-01-02");
+    await expect(create()).rejects.toMatchObject({
+      data: { reason: "email_in_open_request" },
+    });
+    await hold("2999-01-01");
+    await expect(create()).resolves.toMatchObject({ status: "open" });
+  });
+
+  it("refuses a proven email that someone else has registered since", async () => {
+    const { id } = await create();
+    await send(id);
+    await verify(id, lastCode().code);
     await db
       .update(schema.users)
       .set({ email: address("moved") })
@@ -448,6 +495,95 @@ describe("proving an email", () => {
     ]);
   });
 
+  it("sends and takes no code once the old account is gone", async () => {
+    const { id } = await create();
+    await send(id);
+    const { code } = lastCode();
+    sendMail.mockClear();
+    await db.delete(schema.users).where(eq(schema.users.id, ids.old));
+
+    const gone = { code: "CONFLICT", data: { reason: "account_gone" } };
+    await expect(verify(id, code)).rejects.toMatchObject(gone);
+    await expect(send(id)).rejects.toMatchObject(gone);
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  it("lets only the first request prove an email", async () => {
+    const first = await create();
+    await send(first.id);
+    const firstCode = lastCode().code;
+    await signIn("stranger");
+    const second = await create();
+    await send(second.id);
+    const secondCode = lastCode().code;
+
+    // Both calls have passed their code check and wait for the email's lock.
+    const input = { email: address("old") };
+    const calls = await db.transaction(async (tx) => {
+      const key = sql`hashtext(${`account-merge:${input.email}`})`;
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(${key})`);
+      const started = Promise.allSettled([
+        verifyMergeCode(db, ids.kept, {
+          ...input,
+          requestId: first.id,
+          code: firstCode,
+        }),
+        verifyMergeCode(db, ids.stranger, {
+          ...input,
+          requestId: second.id,
+          code: secondCode,
+        }),
+      ]);
+      await vi.waitFor(async () => {
+        const [waiting] = await db.execute<{ count: number }>(sql`
+          SELECT count(*)::int AS count FROM pg_locks
+          WHERE locktype = 'advisory' AND NOT granted
+            AND objid = (${key}::bigint & 4294967295)::oid`);
+        expect(waiting?.count).toBe(2);
+      });
+      // Wrapped, because a promise returned here would hold the lock forever.
+      return { started };
+    });
+    const results = await calls.started;
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({
+      reason: { code: "CONFLICT", data: { reason: "email_in_open_request" } },
+    });
+
+    // Its code still works once the other request closes.
+    const [won, lost] =
+      results[0].status === "fulfilled"
+        ? ([
+            ["kept", first.id],
+            ["stranger", second.id, secondCode],
+          ] as const)
+        : ([
+            ["stranger", second.id],
+            ["kept", first.id, firstCode],
+          ] as const);
+    await signIn(won[0]);
+    await accountMerge.cancel({ requestId: won[1] });
+    await signIn(lost[0]);
+    await expect(verify(lost[1], lost[2])).resolves.toBeDefined();
+  });
+
+  it("shares the daily limit between requests that send at the same time", async () => {
+    const first = await create();
+    await signIn("stranger");
+    const second = await create();
+    const input = { email: address("old") };
+
+    const sends = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, i) =>
+        i % 2
+          ? sendMergeCode(db, ids.kept, { ...input, requestId: first.id })
+          : sendMergeCode(db, ids.stranger, { ...input, requestId: second.id }),
+      ),
+    );
+    expect(sends.filter((r) => r.status === "fulfilled")).toHaveLength(5);
+  });
+
   it("holds its limits when calls run at the same time", async () => {
     const { id } = await create();
     const sends = await Promise.allSettled(
@@ -570,6 +706,8 @@ describe("cancelling and expiry", () => {
 
   it("frees an email whose earlier request expired unread", async () => {
     const { id } = await create();
+    await send(id);
+    await verify(id, lastCode().code);
     await expire(id);
     await signIn("stranger");
     await expect(create([address("old")])).resolves.toMatchObject({
