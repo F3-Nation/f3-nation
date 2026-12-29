@@ -207,7 +207,7 @@ vi.mock("@acme/ui/select", () => ({
     id?: string;
     "aria-describedby"?: string;
     "aria-invalid"?: boolean;
-  }) => <span data-testid="select-trigger" {...props} />,
+  }) => <button type="button" data-testid="select-trigger" {...props} />,
   SelectValue: () => null,
   SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
   SelectGroup: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -3420,7 +3420,7 @@ describe("AO default location", () => {
     const label = screen.getByText("Default Location").closest("label");
     expect(label).not.toBeNull();
     expect(label!.htmlFor).not.toBe("");
-    expect(document.getElementById(label!.htmlFor)).not.toBeNull();
+    expect(screen.getByLabelText("Default Location").tagName).toBe("BUTTON");
   });
 
   it("shows No default when unset and saves a chosen active location", async () => {
@@ -3616,6 +3616,46 @@ describe("AO default location", () => {
       parentId: 3,
       defaultLocationId: null,
     });
+  });
+
+  it("keeps an unavailable draft selection visible after the location list refresh", async () => {
+    mocks.locationAll.mockResolvedValue({
+      locations: regionLocations,
+      totalCount: regionLocations.length,
+    });
+    mount("ao", record.id);
+    await waitFor(() =>
+      expect(locationOptionTexts()).toEqual([
+        "No default",
+        "New Park · ID 9",
+        "Saved Park · ID 8",
+      ]),
+    );
+    expect(locationSelect().value).toBe("8");
+    fireEvent.change(locationSelect(), { target: { value: "9" } });
+    expect(locationSelect().value).toBe("9");
+    const remaining = regionLocations.filter((location) => location.id !== 9);
+    mocks.locationAll.mockResolvedValue({
+      locations: remaining,
+      totalCount: remaining.length,
+    });
+    await act(async () => {
+      await clients.at(-1)!.invalidateQueries({
+        queryKey: [
+          ["location", "all"],
+          { fetchAll: true, key: ["location.all.aoDefault", 2] },
+        ],
+      });
+    });
+    await waitFor(() =>
+      expect(locationOptionTexts()).toContain("Unavailable selection (#9)"),
+    );
+    expect(locationSelect().value).toBe("9");
+    expect(
+      locationOptionTexts().filter((text) =>
+        text.includes("Unavailable selection (#9)"),
+      ),
+    ).toHaveLength(1);
   });
 
   it("does not show the picker for a new AO", async () => {

@@ -349,6 +349,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
 
   const isEditing = !!org?.id;
   const selectedParentId = form.watch("parentId");
+  const draftDefaultLocationId = form.watch("defaultLocationId");
   const defaultLocationRegionId =
     config.defaultLocation &&
     org?.id != null &&
@@ -392,6 +393,14 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
     activeRegionLocations.some(
       (location) => location.id === storedDefaultLocationId,
     );
+  const unavailableDraftLocationId =
+    draftDefaultLocationId != null &&
+    draftDefaultLocationId !== storedDefaultLocationId &&
+    !activeRegionLocations.some(
+      (location) => location.id === draftDefaultLocationId,
+    )
+      ? draftDefaultLocationId
+      : null;
   const previousDefaultLocationRegionId = useRef(defaultLocationRegionId);
   useEffect(() => {
     if (previousDefaultLocationRegionId.current === defaultLocationRegionId) {
@@ -954,6 +963,13 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                                   {`Current default (#${storedDefaultLocationId})`}
                                 </SelectItem>
                               )}
+                            {unavailableDraftLocationId != null && (
+                              <SelectItem
+                                value={String(unavailableDraftLocationId)}
+                              >
+                                {`Unavailable selection (#${unavailableDraftLocationId})`}
+                              </SelectItem>
+                            )}
                             {activeRegionLocations.map((location) => (
                               <SelectItem
                                 key={location.id}
