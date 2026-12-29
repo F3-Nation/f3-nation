@@ -26,6 +26,12 @@ status. A rejected credential stops the job before the public destination lookup
 or any message delivery. A region having a display name does not make it an
 eligible destination.
 
+Right before each message, the bot reads the member's `home_region_nudge`
+[preference](reminders.md) from the API. "No, don't ask again" turns it off
+through the API as the member who tapped. A member whose preference can't be read
+may have opted out, so the job skips them, goes on, and fails at the end so that
+the run is recorded as incomplete.
+
 ## Acceptance checks
 
 - Region activity and AO activity under an eligible region can produce a nudge
@@ -34,3 +40,8 @@ eligible destination.
   destination, even if the organization's parent happens to be a region.
 - A destination omitted by the API cannot be offered.
 - The API request includes the active-ancestor filter and follows pagination.
+- A member who opted out isn't nudged, even if they did so after the job started.
+- A member whose preference can't be read isn't nudged, the others still are, and
+  the run is reported as incomplete.
+- If the opt-out can't be saved, the member sees an error and the message keeps
+  its buttons.

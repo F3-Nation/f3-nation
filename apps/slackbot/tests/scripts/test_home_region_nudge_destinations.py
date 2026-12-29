@@ -45,6 +45,8 @@ def run_nudge(monkeypatch):
     api = MagicMock()
 
     def api_response(path, params=None):
+        if path == "/v1/reminder/preferences/1":
+            return {"preferences": {"home_region_nudge": True}}
         if path == "/v1/me/regions" and params is None:
             return {
                 "orgs": [
@@ -77,6 +79,7 @@ def run_nudge(monkeypatch):
                 {"orgs": [{"id": 100, "name": "Former home"}, {"id": 200, "name": "Eligible region"}]},
                 {"orgs": [{"id": i, "name": "Other region"} for i in range(1000, 1100)], "total": 101},
                 {"orgs": [{"id": 200, "name": "Eligible region"}], "total": 101},
+                {"preferences": {"home_region_nudge": True}},
             ]
         if api_error:
 
@@ -120,7 +123,7 @@ def test_eligible_region_is_offered_using_api_filter(run_nudge):
     client, api = run_nudge()
     client.chat_postMessage.assert_called_once()
     assert "Eligible region" in client.chat_postMessage.call_args.kwargs["text"]
-    assert api.get.call_count == 2
+    assert [c.args[0] for c in api.get.call_args_list] == ["/v1/me/regions", "/v1/org", "/v1/reminder/preferences/1"]
     assert api.get.call_args_list[0].args == ("/v1/me/regions",)
     api.get.assert_any_call("/v1/me/regions")
     api.get.assert_any_call(
