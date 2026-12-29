@@ -318,6 +318,37 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   );
 
   const isEditing = !!org?.id;
+  const defaultLocationRegionId =
+    config.defaultLocation && org?.id != null ? org.parentId : null;
+  const { data: regionLocations } = useFetchAllPages<{
+    id: number;
+    locationName: string;
+    regionId?: number | null;
+    isActive?: boolean;
+  }>({
+    path: ["location", "all"],
+    queryKey: ["location.all.aoDefault", defaultLocationRegionId],
+    enabled: defaultLocationRegionId != null,
+    fetchPage: async ({ pageIndex, pageSize }) => {
+      const { locations: items, totalCount } = await client.location.all({
+        regionIds: [defaultLocationRegionId as number],
+        statuses: ["active"],
+        pageIndex,
+        pageSize,
+      });
+      return { items, total: totalCount };
+    },
+  });
+  const defaultLocationId = form.watch("defaultLocationId");
+  const activeRegionLocations = (regionLocations ?? []).filter(
+    (location) =>
+      location.isActive !== false &&
+      (location.regionId == null ||
+        location.regionId === defaultLocationRegionId),
+  );
+  const savedDefaultInList = activeRegionLocations.some(
+    (location) => location.id === defaultLocationId,
+  );
   const actionText = isEditing ? "update" : "add";
   const actionTextPast = isEditing ? "updated" : "added";
   const showDeactivateButton =
@@ -833,6 +864,57 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   )}
                 />
               </div>
+              {config.defaultLocation && isEditing && (
+                <div className={fieldClass}>
+                  <FormField
+                    control={form.control}
+                    name="defaultLocationId"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Default Location</FormLabel>
+                        <FormControl>
+                          <Select
+                            value={
+                              field.value == null ? "none" : String(field.value)
+                            }
+                            onValueChange={(value) =>
+                              field.onChange(
+                                value === "none" ? null : Number(value),
+                              )
+                            }
+                          >
+                            <SelectTrigger>
+                              <SelectValue placeholder="No default" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="none">No default</SelectItem>
+                              {field.value != null && !savedDefaultInList && (
+                                <SelectItem value={String(field.value)}>
+                                  {`Current default (#${field.value})`}
+                                </SelectItem>
+                              )}
+                              {activeRegionLocations.map((location) => (
+                                <SelectItem
+                                  key={location.id}
+                                  value={String(location.id)}
+                                >
+                                  {location.locationName}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                        </FormControl>
+                        <p className="text-xs text-muted-foreground">
+                          Slack suggests this location for new unscheduled
+                          events. Changing it won’t move existing events or
+                          event series.
+                        </p>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              )}
               {config.locationDescription && (
                 <div className={fieldClass}>
                   <FormField

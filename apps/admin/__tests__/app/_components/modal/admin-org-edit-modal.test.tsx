@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
   upload: vi.fn(),
+  locationAll: vi.fn<(input: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock("~/utils/image/upload-logo", () => ({ uploadLogo: mocks.upload }));
@@ -170,7 +171,10 @@ vi.mock("~/orpc/react", async () => ({
 // queryOptions -- route it to the same mocks.all so existing
 // mocks.all.mockResolvedValue/mockImplementation setups still apply.
 vi.mock("~/orpc/client", () => ({
-  client: { org: { all: (input: unknown) => mocks.all(input) } },
+  client: {
+    org: { all: (input: unknown) => mocks.all(input) },
+    location: { all: (input: unknown) => mocks.locationAll(input) },
+  },
 }));
 
 // Popover layout/focus are browser concerns. Native selects exercise the same
@@ -293,6 +297,7 @@ beforeEach(() => {
   mocks.canEditRegions.mockResolvedValue({ results: [{ success: true }] });
   mocks.all.mockResolvedValue({ orgs: parents });
   mocks.save.mockResolvedValue({ org: record });
+  mocks.locationAll.mockResolvedValue({ locations: [], totalCount: 0 });
   // The region editor's Radix checkbox measures itself; jsdom has no
   // ResizeObserver.
   vi.stubGlobal(
@@ -3342,6 +3347,98 @@ describe("Annual review confirmation", () => {
 
     expect(
       screen.queryByRole("checkbox", { name: "Is everything accurate?" }),
+    ).toBeNull();
+  });
+});
+
+
+describe("AO default location", () => {
+  const regionLocations = [
+    { id: 8, locationName: "Saved Park", regionId: 2, isActive: true },
+    { id: 9, locationName: "New Park", regionId: 2, isActive: true },
+    { id: 10, locationName: "Inactive Lot", regionId: 2, isActive: false },
+    { id: 11, locationName: "Other Region", regionId: 3, isActive: true },
+  ];
+  const locationSelect = () =>
+    screen.getAllByRole<HTMLSelectElement>("combobox")[1]!;
+
+  it("shows the saved default and offers only active locations in the AO region", async () => {
+    mocks.locationAll.mockResolvedValue({
+      locations: regionLocations,
+      totalCount: regionLocations.length,
+    });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    expect(
+      screen.getByText(/Slack suggests this location for new unscheduled/),
+    ).toBeTruthy();
+    await waitFor(() =>
+      expect(
+        Array.from(locationSelect().options).map((option) => option.text),
+      ).toEqual(["No default", "Saved Park", "New Park"]),
+    );
+    expect(locationSelect().value).toBe("8");
+    expect(mocks.locationAll).toHaveBeenCalledWith({
+      regionIds: [record.parentId],
+      statuses: ["active"],
+      pageIndex: 0,
+      pageSize: 100,
+    });
+  });
+
+  it("shows No default when unset and saves a chosen active location", async () => {
+    mocks.byId.mockResolvedValue({
+      org: { ...record, defaultLocationId: null },
+    });
+    mocks.locationAll.mockResolvedValue({
+      locations: regionLocations,
+      totalCount: regionLocations.length,
+    });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    await waitFor(() => expect(locationSelect().value).toBe("none"));
+    expect(locationSelect().options[0]!.text).toBe("No default");
+    fireEvent.change(locationSelect(), { target: { value: "9" } });
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      parentId: record.parentId,
+      defaultLocationId: 9,
+    });
+  });
+
+  it("keeps a saved default outside the active region choices and can clear it", async () => {
+    mocks.byId.mockResolvedValue({
+      org: { ...record, defaultLocationId: 99 },
+    });
+    mocks.locationAll.mockResolvedValue({
+      locations: regionLocations,
+      totalCount: regionLocations.length,
+    });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    await waitFor(() => expect(locationSelect().value).toBe("99"));
+    expect(locationSelect().options[1]!.text).toBe("Current default (#99)");
+    fireEvent.change(locationSelect(), { target: { value: "none" } });
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      parentId: record.parentId,
+      defaultLocationId: null,
+    });
+  });
+
+  it("does not show the picker for a new AO", async () => {
+    mount("ao");
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Save Changes" }),
+      ).toBeTruthy(),
+    );
+    expect(
+      screen.queryByText(/Slack suggests this location for new unscheduled/),
     ).toBeNull();
   });
 });
