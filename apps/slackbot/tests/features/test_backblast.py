@@ -1679,6 +1679,57 @@ def test_edit_form_keeps_custom_fields_of_the_same_type_separate(region_record):
     }
 
 
+def test_edit_form_skips_blank_dropdown_options(region_record):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Road", "Trail", ""]},
+        "Coffee": {"name": "Coffee", "type": "Dropdown", "enabled": True, "options": ["Yes", "No"]},
+    }
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"Surface": "Trail", "Coffee": "Yes"},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    surface = next(
+        block["element"] for block in view["blocks"] if block.get("block_id") == actions.CUSTOM_FIELD_PREFIX + "Surface"
+    )
+    assert [option["value"] for option in surface["options"]] == ["Road", "Trail"]
+    assert [option["text"]["text"] for option in surface["options"]] == ["Road", "Trail"]
+
+
 ATTENDEE_IDS = {"U_Q": 1, "U_COQ": 2, "U_PAX": 3}
 
 

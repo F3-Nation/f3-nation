@@ -108,11 +108,12 @@ def add_custom_field_blocks(
                 )
             )
             if safe_get(custom_field, "type") == "Dropdown":
+                dropdown_options = [option for option in custom_field["options"] if option.strip()]
                 output_form.set_options(
                     {
                         actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: slack_orm.as_selector_options(
-                            names=custom_field["options"],
-                            values=custom_field["options"],
+                            names=dropdown_options,
+                            values=dropdown_options,
                         )
                     }
                 )
