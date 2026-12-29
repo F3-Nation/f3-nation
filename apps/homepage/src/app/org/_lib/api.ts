@@ -17,15 +17,12 @@ function getApiBase(): string {
   return "https://api.f3nation.com";
 }
 
-// The org-chart endpoints are public reads, so requests normally carry no
-// credential. NEXT_PUBLIC_ORG_MAP_API_KEY, when set at build time, is sent as a
-// Bearer key for an API that still requires one on these reads; it is baked
-// into the static bundle and visible in devtools, so it must be a role-less key.
+// The org-chart endpoints are public reads, so requests carry no credential:
+// anything in the static bundle would be visible in devtools.
 const ORG_MAP_CLIENT = "https://apps.f3nation.com";
 
 async function orgMapFetch<T>(path: string, signal?: AbortSignal): Promise<T> {
   const url = `${getApiBase()}/v1${path}`;
-  const apiKey = process.env.NEXT_PUBLIC_ORG_MAP_API_KEY;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10_000);
   // Abort if the caller's signal fires (e.g. a superseded debounced search).
@@ -35,9 +32,10 @@ async function orgMapFetch<T>(path: string, signal?: AbortSignal): Promise<T> {
     else signal.addEventListener("abort", onAbort, { once: true });
   }
   try {
-    const headers: Record<string, string> = { client: ORG_MAP_CLIENT };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
-    const res = await fetch(url, { signal: controller.signal, headers });
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { client: ORG_MAP_CLIENT },
+    });
     if (!res.ok) throw new Error(`API ${res.status}: ${path}`);
     return (await res.json()) as T;
   } finally {

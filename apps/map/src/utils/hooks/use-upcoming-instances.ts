@@ -31,13 +31,14 @@ const STALE_LIST_MS = 24 * 60 * 60 * 1000;
  * report is released only when the query succeeds again.
  */
 export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
-  const { data, dataUpdatedAt, isError, isSuccess, error } = useQuery(
-    orpc.map.location.upcomingInstances.queryOptions({
-      input: undefined,
-      throwOnError: false,
-      enabled,
-    }),
-  );
+  const { data, dataUpdatedAt, isError, isSuccess, error, errorUpdateCount } =
+    useQuery(
+      orpc.map.location.upcomingInstances.queryOptions({
+        input: undefined,
+        throwOnError: false,
+        enabled,
+      }),
+    );
 
   // An empty list is data too: it was loaded, and is still on screen.
   const hasData = data !== undefined;
@@ -51,5 +52,12 @@ export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
     if (isSuccess) clearQueryErrorReport(UPCOMING_INSTANCES_FAILED);
   }, [isSuccess]);
 
-  return { instances: data, isUnavailable: isError };
+  // Refetching a list that never loaded clears `isError` until the answer
+  // arrives. A failure can mount <ScheduleChangesNotice />, which calls this
+  // hook, and mounting refetches a failed list. If that refetch hid the notice,
+  // the next failure would mount it again, in an endless loop. So a failed list
+  // stays unavailable until it loads.
+  const isUnavailable = isError || (!hasData && errorUpdateCount > 0);
+
+  return { instances: data, isUnavailable };
 }

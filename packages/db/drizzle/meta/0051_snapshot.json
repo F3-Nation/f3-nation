@@ -1,386 +1,9 @@
 {
-  "id": "8bc314da-0a53-4a82-8c26-63b74464e0a7",
+  "id": "cf2c22d1-e51b-4850-8db5-58d88a65409f",
   "prevId": "e2f96efd-98b4-49aa-a11f-3a8a29612737",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
-    "public.account_merge_request_emails": {
-      "name": "account_merge_request_emails",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "request_id": {
-          "name": "request_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "old_user_id": {
-          "name": "old_user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "old_email": {
-          "name": "old_email",
-          "type": "citext",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "account_merge_email_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'awaiting_code'"
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "code_expires_at": {
-          "name": "code_expires_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "wrong_code_count": {
-          "name": "wrong_code_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "code_sent_at": {
-          "name": "code_sent_at",
-          "type": "timestamp[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::timestamp[]"
-        },
-        "verified_at": {
-          "name": "verified_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decline_token_hash": {
-          "name": "decline_token_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "declined_at": {
-          "name": "declined_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decline_cleared_by_user_id": {
-          "name": "decline_cleared_by_user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decline_cleared_reason": {
-          "name": "decline_cleared_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decline_cleared_at": {
-          "name": "decline_cleared_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "override_by_user_id": {
-          "name": "override_by_user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "override_reason": {
-          "name": "override_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "override_at": {
-          "name": "override_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "override_hold_until": {
-          "name": "override_hold_until",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "slack_result": {
-          "name": "slack_result",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created": {
-          "name": "created",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "timezone('utc'::text, now())"
-        },
-        "updated": {
-          "name": "updated",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "timezone('utc'::text, now())"
-        }
-      },
-      "indexes": {
-        "idx_account_merge_request_emails_old_user_id": {
-          "name": "idx_account_merge_request_emails_old_user_id",
-          "columns": [
-            {
-              "expression": "old_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_account_merge_request_emails_old_email": {
-          "name": "idx_account_merge_request_emails_old_email",
-          "columns": [
-            {
-              "expression": "old_email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "account_merge_request_emails_request_id_account_merge_requests_id_fk": {
-          "name": "account_merge_request_emails_request_id_account_merge_requests_id_fk",
-          "tableFrom": "account_merge_request_emails",
-          "tableTo": "account_merge_requests",
-          "columnsFrom": [
-            "request_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "account_merge_request_emails_old_user_id_users_id_fk": {
-          "name": "account_merge_request_emails_old_user_id_users_id_fk",
-          "tableFrom": "account_merge_request_emails",
-          "tableTo": "users",
-          "columnsFrom": [
-            "old_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "account_merge_request_emails_decline_cleared_by_user_id_users_id_fk": {
-          "name": "account_merge_request_emails_decline_cleared_by_user_id_users_id_fk",
-          "tableFrom": "account_merge_request_emails",
-          "tableTo": "users",
-          "columnsFrom": [
-            "decline_cleared_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "account_merge_request_emails_override_by_user_id_users_id_fk": {
-          "name": "account_merge_request_emails_override_by_user_id_users_id_fk",
-          "tableFrom": "account_merge_request_emails",
-          "tableTo": "users",
-          "columnsFrom": [
-            "override_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "account_merge_request_emails_request_email_key": {
-          "name": "account_merge_request_emails_request_email_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "request_id",
-            "old_email"
-          ]
-        },
-        "account_merge_request_emails_decline_token_hash_key": {
-          "name": "account_merge_request_emails_decline_token_hash_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "decline_token_hash"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "account_merge_request_emails_wrong_code_count": {
-          "name": "account_merge_request_emails_wrong_code_count",
-          "value": "\"account_merge_request_emails\".\"wrong_code_count\" >= 0"
-        },
-        "account_merge_request_emails_code_complete": {
-          "name": "account_merge_request_emails_code_complete",
-          "value": "(\"account_merge_request_emails\".\"code_hash\" IS NULL) = (\"account_merge_request_emails\".\"code_expires_at\" IS NULL)"
-        },
-        "account_merge_request_emails_override_complete": {
-          "name": "account_merge_request_emails_override_complete",
-          "value": "(\"account_merge_request_emails\".\"override_at\" IS NULL) = (\"account_merge_request_emails\".\"override_reason\" IS NULL) AND (\"account_merge_request_emails\".\"override_at\" IS NULL) = (\"account_merge_request_emails\".\"override_hold_until\" IS NULL) AND (\"account_merge_request_emails\".\"override_reason\" IS NULL OR \"account_merge_request_emails\".\"override_reason\" ~ '[^[:space:]]')"
-        },
-        "account_merge_request_emails_override_hold": {
-          "name": "account_merge_request_emails_override_hold",
-          "value": "\"account_merge_request_emails\".\"status\" <> 'override_hold' OR \"account_merge_request_emails\".\"override_hold_until\" IS NOT NULL"
-        },
-        "account_merge_request_emails_decline_cleared_complete": {
-          "name": "account_merge_request_emails_decline_cleared_complete",
-          "value": "(\"account_merge_request_emails\".\"decline_cleared_at\" IS NULL) = (\"account_merge_request_emails\".\"decline_cleared_reason\" IS NULL) AND (\"account_merge_request_emails\".\"decline_cleared_reason\" IS NULL OR \"account_merge_request_emails\".\"decline_cleared_reason\" ~ '[^[:space:]]')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.account_merge_requests": {
-      "name": "account_merge_requests",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "serial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "kept_user_id": {
-          "name": "kept_user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "account_merge_request_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'open'"
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "slack_checked_at": {
-          "name": "slack_checked_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created": {
-          "name": "created",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "timezone('utc'::text, now())"
-        },
-        "updated": {
-          "name": "updated",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "timezone('utc'::text, now())"
-        }
-      },
-      "indexes": {
-        "idx_account_merge_requests_kept_user_id": {
-          "name": "idx_account_merge_requests_kept_user_id",
-          "columns": [
-            {
-              "expression": "kept_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "account_merge_requests_one_open_per_user": {
-          "name": "account_merge_requests_one_open_per_user",
-          "columns": [
-            {
-              "expression": "kept_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"account_merge_requests\".\"status\" = 'open'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "account_merge_requests_kept_user_id_users_id_fk": {
-          "name": "account_merge_requests_kept_user_id_users_id_fk",
-          "tableFrom": "account_merge_requests",
-          "tableTo": "users",
-          "columnsFrom": [
-            "kept_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.achievements": {
       "name": "achievements",
       "schema": "",
@@ -5380,60 +5003,115 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.retired_emails": {
-      "name": "retired_emails",
+    "public.reminder_deliveries": {
+      "name": "reminder_deliveries",
       "schema": "",
       "columns": {
-        "email": {
-          "name": "email",
-          "type": "citext",
+        "id": {
+          "name": "id",
+          "type": "bigserial",
           "primaryKey": true,
           "notNull": true
         },
-        "retired_into_user_id": {
-          "name": "retired_into_user_id",
+        "reminder_key": {
+          "name": "reminder_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject_id": {
+          "name": "subject_id",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "request_id": {
-          "name": "request_id",
+        "recipient_user_id": {
+          "name": "recipient_user_id",
           "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "retired_at": {
-          "name": "retired_at",
+        "step": {
+          "name": "step",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claimed_at": {
+          "name": "claimed_at",
           "type": "timestamp",
           "primaryKey": false,
           "notNull": true,
           "default": "timezone('utc'::text, now())"
         },
-        "lifted_by_user_id": {
-          "name": "lifted_by_user_id",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lifted_at": {
-          "name": "lifted_at",
+        "released_at": {
+          "name": "released_at",
           "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "lift_reason": {
-          "name": "lift_reason",
-          "type": "text",
           "primaryKey": false,
           "notNull": false
         }
       },
       "indexes": {
-        "idx_retired_emails_retired_into_user_id": {
-          "name": "idx_retired_emails_retired_into_user_id",
+        "reminder_deliveries_active_key": {
+          "name": "reminder_deliveries_active_key",
           "columns": [
             {
-              "expression": "retired_into_user_id",
+              "expression": "reminder_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "subject_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "recipient_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "step",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "released_at IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_reminder_deliveries_reminder_key_claimed_at": {
+          "name": "idx_reminder_deliveries_reminder_key_claimed_at",
+          "columns": [
+            {
+              "expression": "reminder_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "claimed_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_reminder_deliveries_recipient_user_id": {
+          "name": "idx_reminder_deliveries_recipient_user_id",
+          "columns": [
+            {
+              "expression": "recipient_user_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5446,55 +5124,24 @@
         }
       },
       "foreignKeys": {
-        "retired_emails_retired_into_user_id_users_id_fk": {
-          "name": "retired_emails_retired_into_user_id_users_id_fk",
-          "tableFrom": "retired_emails",
+        "reminder_deliveries_recipient_user_id_fkey": {
+          "name": "reminder_deliveries_recipient_user_id_fkey",
+          "tableFrom": "reminder_deliveries",
           "tableTo": "users",
           "columnsFrom": [
-            "retired_into_user_id"
+            "recipient_user_id"
           ],
           "columnsTo": [
             "id"
           ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "retired_emails_request_id_account_merge_requests_id_fk": {
-          "name": "retired_emails_request_id_account_merge_requests_id_fk",
-          "tableFrom": "retired_emails",
-          "tableTo": "account_merge_requests",
-          "columnsFrom": [
-            "request_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "retired_emails_lifted_by_user_id_users_id_fk": {
-          "name": "retired_emails_lifted_by_user_id_users_id_fk",
-          "tableFrom": "retired_emails",
-          "tableTo": "users",
-          "columnsFrom": [
-            "lifted_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "retired_emails_lift_complete": {
-          "name": "retired_emails_lift_complete",
-          "value": "(\"retired_emails\".\"lifted_at\" IS NULL) = (\"retired_emails\".\"lift_reason\" IS NULL) AND (\"retired_emails\".\"lift_reason\" IS NULL OR \"retired_emails\".\"lift_reason\" ~ '[^[:space:]]')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.roles": {
@@ -6410,6 +6057,66 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.user_preferences": {
+      "name": "user_preferences",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "value": {
+          "name": "value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated": {
+          "name": "updated",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "timezone('utc'::text, now())"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_preferences_user_id_fkey": {
+          "name": "user_preferences_user_id_fkey",
+          "tableFrom": "user_preferences",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "user_preferences_pkey": {
+          "name": "user_preferences_pkey",
+          "columns": [
+            "user_id",
+            "key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.user_strava_credentials": {
       "name": "user_strava_credentials",
       "schema": "",
@@ -6617,27 +6324,6 @@
     }
   },
   "enums": {
-    "public.account_merge_email_status": {
-      "name": "account_merge_email_status",
-      "schema": "public",
-      "values": [
-        "awaiting_code",
-        "verified",
-        "declined",
-        "override_hold"
-      ]
-    },
-    "public.account_merge_request_status": {
-      "name": "account_merge_request_status",
-      "schema": "public",
-      "values": [
-        "open",
-        "cancelled",
-        "declined",
-        "expired",
-        "completed"
-      ]
-    },
     "public.achievement_cadence": {
       "name": "achievement_cadence",
       "schema": "public",
