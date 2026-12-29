@@ -123,9 +123,9 @@ counts as not sent. When both fields are sent, `eventTypeIds` is used and an
 out-of-range one still refuses the request.
 
 An `eventTagId` that doesn't exist, or that no tag can have (0 included), is
-refused with a 400. So is a retired tag, or one that belongs to neither the
-instance's org nor its parent, unless the instance already has it. Null clears
-the tag, and leaving the field out keeps it.
+refused with a 400. A tag the instance doesn't already have must also be active
+and either nation-wide or specific to the org being saved or its parent, or it is
+refused with a 400. Null clears the tag, and leaving the field out keeps it.
 
 ### Recurring workout end dates
 

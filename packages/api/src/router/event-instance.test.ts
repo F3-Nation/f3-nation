@@ -2050,17 +2050,26 @@ describe("Event Instance Router", () => {
         expect(await readSaved()).toEqual(before);
       });
 
-      const makeUnavailable: [string, () => Promise<object>][] = [
-        ["a retired", () => Promise.resolve({ isActive: false })],
+      const makeUnavailable: [string, (regionId: number) => Promise<object>][] =
         [
-          "another region's",
-          async () => {
-            const other = await createTestRegion();
-            if (!other) throw new Error("Failed to create region");
-            return { specificOrgId: other.id };
-          },
-        ],
-      ];
+          ["a retired", () => Promise.resolve({ isActive: false })],
+          [
+            "another region's",
+            async () => {
+              const other = await createTestRegion();
+              if (!other) throw new Error("Failed to create region");
+              return { specificOrgId: other.id };
+            },
+          ],
+          [
+            "one of the region's AOs'",
+            async (regionId) => {
+              const ao = await createTestAO(regionId);
+              if (!ao) throw new Error("Failed to create AO");
+              return { specificOrgId: ao.id };
+            },
+          ],
+        ];
 
       it.each(makeUnavailable)(
         "should keep %s event tag the instance already has",
@@ -2069,7 +2078,7 @@ describe("Event Instance Router", () => {
           const before = await readSaved();
           await db
             .update(schema.eventTags)
-            .set(await change())
+            .set(await change(input.orgId))
             .where(eq(schema.eventTags.id, eventTag.id));
 
           await createTestClient().eventInstance.crupdate({
@@ -2094,7 +2103,7 @@ describe("Event Instance Router", () => {
             throw new Error("Failed to create event tag or event instance");
           await db
             .update(schema.eventTags)
-            .set(await change())
+            .set(await change(input.orgId))
             .where(eq(schema.eventTags.id, unavailable.id));
           await db.insert(schema.eventTagsXEventInstances).values({
             eventInstanceId: otherInstance.id,
@@ -2103,7 +2112,7 @@ describe("Event Instance Router", () => {
           const before = await readSaved();
           const rejection = {
             code: "BAD_REQUEST",
-            message: `Event tag is retired or belongs to another region: ${unavailable.id}`,
+            message: `Event tag is retired or not available to this org: ${unavailable.id}`,
           };
 
           const { eventInstance } = createTestClient();

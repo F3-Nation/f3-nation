@@ -207,9 +207,10 @@ async function assertEventTypesExist(
 
 /**
  * Refuses an event tag that doesn't exist, which would otherwise violate the
- * link table's foreign key and return a 500, and one that is retired or belongs
- * to neither `orgId` nor its parent. A tag the instance already has passes even
- * then: the Slackbot sends it back when it saves other changes.
+ * link table's foreign key and return a 500. A newly assigned tag must also be
+ * active and either nation-wide (no `specificOrgId`) or specific to `orgId` or
+ * its parent. A tag the instance already has skips that second check: the
+ * Slackbot sends it back when it saves other changes.
  */
 async function assertEventTagAssignable(
   db: Context["db"],
@@ -257,7 +258,7 @@ async function assertEventTagAssignable(
       tag.specificOrgId === org?.parentId);
   if (!isAvailable) {
     throw new ORPCError("BAD_REQUEST", {
-      message: `Event tag is retired or belongs to another region: ${eventTagId}`,
+      message: `Event tag is retired or not available to this org: ${eventTagId}`,
     });
   }
 }
