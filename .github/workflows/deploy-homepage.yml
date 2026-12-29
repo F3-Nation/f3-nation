@@ -27,8 +27,17 @@ jobs:
         env:
           REF: ${{ inputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The ref this run was dispatched from. When it is a tag it must
+          # be the tag being deployed, or the run is listed under one
+          # release while building another.
+          RUN_REF_TYPE: ${{ github.ref_type }}
+          RUN_REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${REF}" != "homepage@"* ]]; then
+          if [[ "${RUN_REF_TYPE}" == "tag" && "${RUN_REF_NAME}" != "${REF}" ]]; then
+              echo "::error::run was dispatched from tag '${RUN_REF_NAME}' but the tag input is '${REF}'; dispatch it from '${REF}' or from a branch"
+              exit 1
+            fi
+            if [[ "${REF}" != "homepage@"* ]]; then
             echo "::error::tag '${REF}' does not start with expected prefix 'homepage@'"
             exit 1
           fi
