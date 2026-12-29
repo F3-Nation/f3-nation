@@ -60,11 +60,14 @@ const pr = (number, body, title = "feat: something") => ({
 });
 
 /** A fake client that serves one node per page, so paging is exercised. */
-const fakeGithub = (issues, prs = []) => ({
+const fakeGithub = (issues, prs = [], unlabeled = []) => ({
   graphql: async (query, { cursor }) => {
     const [key, nodes] = query.includes("pullRequests(")
       ? ["pullRequests", prs]
-      : ["issues", issues];
+      : [
+          "issues",
+          query.includes("labels:") ? issues : [...issues, ...unlabeled],
+        ];
     const at = Number(cursor ?? 0);
     return {
       repository: {
@@ -106,7 +109,8 @@ test("leaves out work nobody can pick up, and says why", async () => {
     7: "has 1 open sub-issue(s)",
     8: "blocked by #91",
   });
-  assert.equal(found.total, 7);
+  // Epics and Discussions aren't work, so they aren't in the total.
+  assert.equal(found.total, 6);
 });
 
 test("closed blockers, closed PRs and finished sub-issues don't hold an issue back", async () => {
@@ -156,6 +160,43 @@ test("readPr separates claims from mentions", () => {
   assert.deepEqual([...mentions], [6]);
 });
 
+test("readPr claims every issue in a list with a comma before the and", () => {
+  const { claims } = readPr(pr(70, "Fixes #1, #2, and #3"));
+  assert.deepEqual([...claims], [1, 2, 3]);
+});
+
+test("readPr counts a claim shown in code or a quote as a mention", () => {
+  const { claims, mentions } = readPr(
+    pr(
+      70,
+      [
+        "Write `Closes #1` in the body.",
+        "```",
+        "Closes #2",
+        "```",
+        "> Closes #3",
+        "The `<!--` marker is only text here.",
+        "Closes #4",
+        "<!-- never closed: Closes #5",
+      ].join("\n"),
+    ),
+  );
+  assert.deepEqual([...claims], [4]);
+  assert.deepEqual([...mentions], [1, 2, 3]);
+});
+
+test("counts issues waiting behind one without the label", async () => {
+  const found = await collect(
+    fakeGithub(
+      [issue(1, { blocking: refs([50]) })],
+      [],
+      [issue(50, { blocking: refs([51]) }), issue(51)],
+    ),
+  );
+  assert.deepEqual(numbers(found.candidates), [1]);
+  assert.equal(found.candidates[0].waiting, 2);
+});
+
 test("refuses a nested list GitHub cut short", async () => {
   const cut = { totalCount: 60, nodes: refs([90], "CLOSED").nodes };
   await assert.rejects(
@@ -201,6 +242,7 @@ test("builds the message in ranked order with facts from GitHub", async () => {
       issue(2, { blocking: refs([3]) }),
       issue(3, { blockedBy: refs([2]) }),
       issue(4, { type: "Epic" }),
+      issue(5, { type: "Discussion" }),
     ]),
   );
   const message = buildMessage(

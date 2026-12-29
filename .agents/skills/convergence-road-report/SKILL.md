@@ -36,8 +36,11 @@ a public channel whose members include people who don't write code.
 
 ## 1. Check access
 
-Run `bash scripts/gh-check.sh` from the repository root. If it fails, relay its
-message and stop.
+Run this from the repository root. If it fails, relay its message and stop.
+
+```bash
+GH_REPO=F3-Nation/f3-nation bash scripts/gh-check.sh
+```
 
 You also need a Slack tool that posts **as the person running you**, such as
 `slack_send_message` from Slack's MCP server (your tool list may add a prefix).
@@ -64,10 +67,12 @@ If `candidates` is empty, tell the user why, from `excluded`, and stop.
 
 ## 3. Check that each pick is ready
 
-Read each suggested issue in full, with its comments:
+Read each suggested issue in full, with its comments. Always name the
+repository: in a fork, a bare number can open a different issue. If an issue or
+PR can't be read, stop and say so.
 
 ```bash
-gh issue view <n> --json number,title,body,comments
+gh issue view <n> --repo F3-Nation/f3-nation --json number,title,body,comments
 ```
 
 Hold an issue back when any of these is true:
@@ -79,7 +84,8 @@ Hold an issue back when any of these is true:
   other work comes first, or it removes something whose replacement isn't
   built.
 - **Someone is already on it.** A comment claims it, or a PR in its
-  `mentionedByPrs` turns out to do the work. Read that PR before deciding.
+  `mentionedByPrs` turns out to do the work. Read that PR
+  (`gh pr view <n> --repo F3-Nation/f3-nation`) before deciding.
 
 Hard, large or unglamorous is not a reason to hold an issue back. Replace each
 one you hold back with the next in `candidates` that keeps to the Epic limit,
@@ -96,8 +102,8 @@ prefix, file names or function names, and nothing the issue doesn't say.
 node .github/scripts/convergence-road-report.cjs message <scratch>/picks.json
 ```
 
-The script reads GitHub again, so it refuses a pick that someone has claimed
-since step 2. Replace that pick and rebuild.
+The script rechecks assignments, blockers and open PRs, and refuses a pick that
+is no longer available: replace it and rebuild. It doesn't read issue comments.
 
 ## 5. Show it and ask
 
@@ -110,8 +116,9 @@ message again and ask again.
 
 ## 6. Post
 
-If time has passed since you built the message, build it again. If it changed,
-show the new one and ask again.
+If time has passed since you built the message, read the picks' comments again
+for new claims, replace any pick that has one, and rebuild. If the message
+changed, show the new one and ask again.
 
 Send it unchanged as a new post (Slack's MCP server: `slack_send_message` with
 `channel_id: "C099H66NGS0"`, no `thread_ts`), and give the user the link. If

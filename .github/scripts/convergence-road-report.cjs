@@ -46,13 +46,23 @@ const ISSUES_QUERY = `query($owner:String!,$repo:String!,$label:String!,$cursor:
         parent{ number title blockedBy(first:50){ totalCount nodes{ number url state } } }
         subIssuesSummary{ total completed }
         blockedBy(first:50){ totalCount nodes{ number url state } }
-        blocking(first:50){ totalCount nodes{ number url state } }
         closedByPullRequestsReferences(first:50,includeClosedPrs:false){ totalCount nodes{ number url state } }
         issueFieldValues(first:20){ nodes{
           ... on IssueFieldSingleSelectValue{ name field{ ... on IssueFieldSingleSelect{ name } } }
           ... on IssueFieldMultiSelectValue{ options{ name } field{ ... on IssueFieldMultiSelect{ name } } }
         } }
       }
+    }
+  }
+}`;
+
+// Every open issue, labeled or not: a chain of waiting issues can run through
+// ones Convergence doesn't track.
+const BLOCKING_QUERY = `query($owner:String!,$repo:String!,$cursor:String){
+  repository(owner:$owner,name:$repo){
+    issues(first:100,after:$cursor,states:OPEN){
+      pageInfo{ hasNextPage endCursor }
+      nodes{ number url blocking(first:50){ totalCount nodes{ url state } } }
     }
   }
 }`;
@@ -93,7 +103,7 @@ const isOpen = (node) => node.state === "OPEN";
 
 const REF = `(?:${REPO.owner}/${REPO.repo}#|https://github\\.com/${REPO.owner}/${REPO.repo}/issues/|#)(\\d+)\\b`;
 const CLAIM = new RegExp(
-  `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\\b:?\\s+(${REF}(?:\\s*(?:,|and|&)\\s*${REF})*)`,
+  `\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|part of)\\b:?\\s+(${REF}(?:\\s*(?:,\\s*(?:and|&)?|and|&)\\s*${REF})*)`,
   "gi",
 );
 const refsIn = (text) =>
@@ -101,15 +111,26 @@ const refsIn = (text) =>
     Number(m[1]),
   );
 
+// HTML comments, fenced code and inline code as one alternation, so the one that
+// starts first wins: a "<!--" shown in code doesn't open a comment. An unclosed
+// comment or fence runs to the end, as it does on GitHub.
+const COMMENT_OR_CODE = /<!--[\s\S]*?(?:-->|$)|```[\s\S]*?(?:```|$)|`[^`\n]*`/g;
+const QUOTED_LINE = /^[ \t]*>.*$/gm;
+
 /**
  * The issues a PR's text says it works on, and those it only mentions. GitHub
  * links "Closes #n" only when the PR targets the default branch, so a PR
- * stacked on another branch is found by its text alone.
+ * stacked on another branch is found by its text alone. A claim shown in code
+ * or a quote is an example, so it counts as a mention.
  */
 function readPr(pr) {
-  const text = `${pr.title}\n${pr.body ?? ""}`.replace(/<!--[\s\S]*?-->/g, "");
+  const raw = `${pr.title}\n${pr.body ?? ""}`;
+  const text = raw.replace(COMMENT_OR_CODE, (token) =>
+    token.startsWith("`") ? token : " ",
+  );
+  const prose = raw.replace(COMMENT_OR_CODE, " ").replace(QUOTED_LINE, " ");
   const claims = new Set(
-    [...text.matchAll(CLAIM)].flatMap((m) => refsIn(m[1])),
+    [...prose.matchAll(CLAIM)].flatMap((m) => refsIn(m[1])),
   );
   const mentions = new Set(refsIn(text).filter((n) => !claims.has(n)));
   return { claims, mentions };
@@ -165,8 +186,9 @@ async function collect(github) {
   const prs = (await fetchAll(github, PRS_QUERY, "pullRequests", REPO)).map(
     (pr) => ({ ...pr, ...readPr(pr) }),
   );
+  const open = await fetchAll(github, BLOCKING_QUERY, "issues", REPO);
   const blockingByUrl = new Map(
-    issues.map((issue) => [
+    open.map((issue) => [
       issue.url,
       complete(issue.blocking, `Issues #${issue.number} blocks`)
         .filter(isOpen)
@@ -218,8 +240,8 @@ async function collect(github) {
     });
   }
   candidates.sort(compare);
-  const epics = excluded.filter((e) => e.type === "Epic").length;
-  return { total: issues.length - epics, candidates, excluded };
+  const notWork = excluded.filter((e) => NOT_WORK.includes(e.type)).length;
+  return { total: issues.length - notWork, candidates, excluded };
 }
 
 /** The highest-ranked candidates, at most MAX_PER_EPIC from one Epic. */
