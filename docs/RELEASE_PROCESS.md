@@ -22,6 +22,8 @@ feature branch → PR → main
               deploy-me.yml / deploy-admin.yml
               / deploy-auth.yml / deploy-slackbot.yml fires on that tag
                          ↓
+         a reviewer approves the Staging deployment
+                         ↓
                 app is deployed to staging
                          ↓
                 Admin manually approves Action
@@ -72,7 +74,7 @@ If multiple PRs are merged to `main` before the Release Please PR is merged, Rel
 
 The PR is purely mechanical (version + changelog). Review the changelog entries to make sure they're accurate. When ready, merge it into `main`.
 
-After the release PR merges, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. It drafts the Staging release plan and, when the release ships an app other than Homepage, the Staging test plan, and files them, linked to each other, once you approve the drafts. Run the same skill for the Production release plan only after the release lead verifies [Staging readiness](../.agents/skills/release/plan-template.md#step-6-decide-whether-to-proceed-to-production) and posts a Go comment. The skill works only from a merged release PR: an open one is only a running changelog.
+After the release PR merges, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. It drafts the Staging release plan and, when the release ships an app other than Homepage, the Staging test plan, and files them, linked to each other, once you approve the drafts. The Staging deploys wait for approval. For the apps the release plan covers, its deploy step gives that approval in the order the migration needs, then checks that Staging runs the release; Analytics is approved on the Actions page as [Deploy approvals](ANALYTICS_ETL_OPERATIONS.md#deploy-approvals) describes. Run the same skill for the Production release plan only after the release lead verifies [Staging readiness](../.agents/skills/release/plan-template.md#step-6-decide-whether-to-proceed-to-production) and posts a Go comment. The skill works only from a merged release PR: an open one is only a running changelog.
 
 Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. The release plan covers each PR in the release whose section lists steps, or whose body has no such section and asks for some, and rebuilds those steps as checked commands in the plan itself.
 
@@ -95,9 +97,15 @@ The tag triggers the corresponding deploy workflow:
 Each deploy workflow:
 
 1. Waits for CI checks to pass on the tagged commit
-2. Builds the Docker image and pushes to GCP Artifact Registry
-3. Deploys to the staging Cloud Run service
-4. Promotes the image and deploys to production
+2. Waits for a reviewer to approve the staging deployment
+3. Builds the Docker image, pushes it to GCP Artifact Registry and deploys it
+   to the staging Cloud Run service
+4. Waits for a reviewer to approve the production deployment, then promotes
+   the image and deploys to production
+
+Each app's staging and production environments require the same GitHub team,
+`deployment-reviewers-<app>`. A reviewer may approve a staging deployment
+they started, but not a production one.
 
 An app with OpenTofu stacks (`apps/<app>/infra/`) deploys each environment by
 applying its stack for the release, which sets the release's image and every
@@ -138,8 +146,9 @@ For `slackbot@*`, the workflow runs two deploy tracks from one tag:
 2. Scripts Cloud Run Job deploy (`f3-slackbot-scripts` in `f3-slackbot-staging` and `f3-slackbot`)
 
 For `analytics@*`, the workflow deploys Cloud Run jobs in project `f3data`, in
-this order, each production step waiting for its own `analytics-production`
-approval:
+this order, each step waiting for its own approval of `analytics-nonprod` or
+`analytics-production` (see
+[Deploy approvals](ANALYTICS_ETL_OPERATIONS.md#deploy-approvals)):
 
 1. Publisher job: `analytics-etl-nonprod`, then `analytics-etl`
 2. Release cleanup job, with the publisher's image digest:
@@ -157,10 +166,10 @@ map's client and server source maps to PostHog while it builds the image, so
 production stack traces resolve to source. It reads the `POSTHOG_PROJECT_ID`
 variable and the `POSTHOG_PERSONAL_API_KEY` secret (a personal key scoped to
 error-tracking writes). Set the project ID as a repository or organization
-variable: `deploy-map.yml` evaluates it as a workflow input before the build
-job enters `map-staging`, so a variable set only on that environment arrives
-empty. The key can be a repository secret or a `map-staging` environment
-secret: the build job runs in that environment, and an environment secret of
+variable: `deploy-map.yml` evaluates it as a workflow input before the
+`deploy-staging` job enters `map-staging`, so a variable set only on that
+environment arrives empty. The key can be a repository secret or a
+`map-staging` environment secret: the image is built in that environment, and an environment secret of
 the same name takes precedence over the repository one.
 The key reaches `docker build` only as a BuildKit secret: it is never a build
 arg, an image layer or a Cloud Run setting. With both unset the build skips
@@ -209,8 +218,8 @@ What this does not guarantee:
   deploy applies: a change list names actions and addresses, not values.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
-  run shows as cancelled. A production job waiting for approval may hold its
-  group until it is approved or rejected.
+  run shows as cancelled. A job waiting for approval, in Staging or
+  Production, may hold its group until it is approved or rejected.
 - **Matching jobs across groups.** Jobs that must run the same image sit in
   separate groups. The Analytics cleanup deploy checks the publisher job's
   digest just before updating, which leaves a short window in which another
@@ -261,6 +270,9 @@ deploy behind reviewed code and a second person:
   required reviewer can't approve a deploy they started, so give each one at
   least two people who can approve: two reviewers, or a reviewer team with at
   least two members.
+- **Staging environments.** Each app's staging environment has the same
+  rules, except that a reviewer may approve a deploy they started, so every
+  Staging deploy waits for an approval too.
 
 The rulesets, environments and reviewers are declared in
 [`infra/github`](../infra/github), so change them there and apply that stack.
@@ -269,12 +281,13 @@ these protections, and which environment holds the app key, and exits non-zero
 on drift. A repo admin can run it with `--apply` to restore them without
 OpenTofu, keeping each environment's reviewers. `--apply` can't move a secret, so
 an admin moves the app key into the `release-please` environment by hand. It
-also stops with an error, before touching the production environments, if the
+also stops with an error, before touching the production and staging environments, if the
 `release-please` environment has required reviewers or a wait timer; an admin
-removes them and re-runs it. When you add a production environment, add it to
-the script's `PROD_ENVIRONMENTS` list too; its test fails while the list
-disagrees with the deploy workflows' `prod_environment` inputs and the
-environment of Homepage's `deploy` job.
+removes them and re-runs it. When you add a production or staging environment,
+add it to the script's `PROD_ENVIRONMENTS` or `STAGING_ENVIRONMENTS` list too;
+its test fails while those lists disagree with the deploy workflows'
+`prod_environment` and `staging_environment` inputs and the environment of
+Homepage's `deploy` job.
 
 ---
 

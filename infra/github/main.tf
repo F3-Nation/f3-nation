@@ -28,19 +28,25 @@ locals {
     "deployment-reviewers-slackbot"     = 21312017
   }
 
+  # Each app's staging and production environments require the same reviewer
+  # team. Staging lets a reviewer approve a deployment they started, so the
+  # Release lead can approve a Staging re-deploy alone; production doesn't.
   environments = {
     "me-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["me@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-me"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["me@*"]
       variables = {
         WIF_SA        = "github-actions-deploy@f3-me-app-staging.iam.gserviceaccount.com"
         TOFU_APPLY_SA = "tofu-me-staging@f3-github.iam.gserviceaccount.com"
       }
     }
     "me-production" = {
-      reviewers         = ["BigGillyStyle", "evanpetzoldt", "michaeldpotter", "taterhead247"]
+      reviewers         = []
+      reviewer_teams    = ["deployment-reviewers-me"]
       can_admins_bypass = false
       branches          = ["main"]
       tags              = ["me@*"]
@@ -50,10 +56,12 @@ locals {
       }
     }
     "api-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["api@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-api"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["api@*"]
       variables = {
         WIF_SA        = "github-actions-deploy@f3-api-app-staging.iam.gserviceaccount.com"
         TOFU_APPLY_SA = "tofu-api-staging@f3-github.iam.gserviceaccount.com"
@@ -71,10 +79,12 @@ locals {
       }
     }
     "admin-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["admin@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-admin"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["admin@*"]
       variables = {
         WIF_SA = "github-actions-deploy@f3-admin-portal-staging.iam.gserviceaccount.com"
       }
@@ -90,10 +100,12 @@ locals {
       }
     }
     "analytics-nonprod" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["analytics@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-analytics"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["analytics@*"]
       variables = {
         WIF_SA = "ANALYTICS-NONPROD-DEPLOY@f3data.iam.gserviceaccount.com"
       }
@@ -109,10 +121,12 @@ locals {
       }
     }
     "auth-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["auth@*", "auth3@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-auth"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["auth@*"]
       variables = {
         WIF_SA = "github-actions-deploy@f3-authentication-staging.iam.gserviceaccount.com"
       }
@@ -128,10 +142,12 @@ locals {
       }
     }
     "map-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["map@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-map"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["map@*"]
       variables = {
         WIF_SA = "github-actions-deploy@f3-map-app-staging.iam.gserviceaccount.com"
       }
@@ -147,10 +163,12 @@ locals {
       }
     }
     "region-pages-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["region-pages@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-region-pages"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["region-pages@*"]
       variables = {
         WIF_SA = "github-actions-deploy@f3-region-pages-app-staging.iam.gserviceaccount.com"
       }
@@ -166,10 +184,12 @@ locals {
       }
     }
     "slackbot-staging" = {
-      reviewers         = []
-      can_admins_bypass = true
-      branches          = ["main"]
-      tags              = ["slackbot@*"]
+      reviewers           = []
+      reviewer_teams      = ["deployment-reviewers-slackbot"]
+      prevent_self_review = false
+      can_admins_bypass   = false
+      branches            = ["main"]
+      tags                = ["slackbot@*"]
       variables = {
         WIF_SA = "github-actions-deploy@f3-slackbot-staging.iam.gserviceaccount.com"
       }

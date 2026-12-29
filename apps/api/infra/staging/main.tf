@@ -86,11 +86,9 @@ module "app" {
     "roles/editor"              = [local.managers]
     "roles/secretmanager.admin" = [local.managers]
     # Production's deploy job pulls the image staging built.
-    "roles/artifactregistry.reader"        = ["serviceAccount:github-actions-deploy@f3-api-app.iam.gserviceaccount.com"]
-    "roles/artifactregistry.serviceAgent"  = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
-    "roles/containerregistry.ServiceAgent" = ["serviceAccount:service-${local.project_number}@containerregistry.iam.gserviceaccount.com"]
-    "roles/pubsub.serviceAgent"            = ["serviceAccount:service-${local.project_number}@gcp-sa-pubsub.iam.gserviceaccount.com"]
-    "roles/run.serviceAgent"               = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
+    "roles/artifactregistry.reader"       = ["serviceAccount:github-actions-deploy@f3-api-app.iam.gserviceaccount.com"]
+    "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
+    "roles/run.serviceAgent"              = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
   }
   extra_service_accounts = [local.compute_email]
 
@@ -110,6 +108,18 @@ module "app" {
     "SUPER_ADMIN_API_KEY"                 = []
     "TEST_DATABASE_URL"                   = [local.pre_stack_reader]
   }
+
+  # This stack's revisions mount none of these. Their deletion protection is
+  # off so the change that removes them from secrets can delete them. One that
+  # pre_stack_reader reads must stay until no pre-stack revision may be needed.
+  deletable_secrets = [
+    "GOOGLE_LOGO_BUCKET_CLIENT_EMAIL",
+    "GOOGLE_LOGO_BUCKET_PRIVATE_KEY",
+    "NEXT_PUBLIC_GOOGLE_API_KEY",
+    "NOTIFY_WEBHOOK_URLS_COMMA_SEPARATED",
+    "SUPER_ADMIN_API_KEY",
+    "TEST_DATABASE_URL",
+  ]
 
   env = {
     NODE_ENV                = "production"

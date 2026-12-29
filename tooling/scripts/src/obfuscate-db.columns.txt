@@ -610,6 +610,13 @@ public.positions.updated:timestamp without time zone
 public.positions_x_orgs_x_users.org_id:integer
 public.positions_x_orgs_x_users.position_id:integer
 public.positions_x_orgs_x_users.user_id:integer
+public.reminder_deliveries.claimed_at:timestamp without time zone
+public.reminder_deliveries.id:bigint
+public.reminder_deliveries.recipient_user_id:integer
+public.reminder_deliveries.released_at:timestamp without time zone
+public.reminder_deliveries.reminder_key:text
+public.reminder_deliveries.step:smallint
+public.reminder_deliveries.subject_id:integer
 public.roles.created:timestamp without time zone
 public.roles.description:character varying
 public.roles.id:integer
@@ -700,6 +707,10 @@ public.update_requests.submitted_by:character varying
 public.update_requests.submitter_validated:boolean
 public.update_requests.token:uuid
 public.update_requests.updated:timestamp without time zone
+public.user_preferences.key:text
+public.user_preferences.updated:timestamp without time zone
+public.user_preferences.user_id:integer
+public.user_preferences.value:jsonb
 public.user_strava_credentials.access_token:text
 public.user_strava_credentials.athlete_id:bigint
 public.user_strava_credentials.expires_at:bigint
