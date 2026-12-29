@@ -171,6 +171,10 @@ export function buildAuthOptions(input: AuthOptionsInput) {
         resources: input.apiAudience ? [input.apiAudience] : [],
         // No machine-to-machine tokens: every token is issued for a person.
         grantTypes: ["authorization_code", "refresh_token"],
+        // OpenID Connect only: refuse an authorize request that doesn't ask
+        // for `openid`. Without this, a request with no scope is granted every
+        // scope the client is registered for, offline_access included.
+        requireOpenId: true,
         // Refuses tokens for a user who is not active, on every grant. A
         // native app's offline_access refresh token isn't tied to the session
         // that endInactiveUsersSession ends, and the plugin's refresh grant

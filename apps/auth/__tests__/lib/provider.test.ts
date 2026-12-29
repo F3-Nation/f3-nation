@@ -44,25 +44,29 @@ afterAll(async () => {
   await provider.close();
 });
 
+/** A parameter given as undefined is left out of the request. */
 function authorize(
   cookie: string,
-  params: Record<string, string> = {},
+  params: Record<string, string | undefined> = {},
   challenge = pkce().challenge,
 ) {
-  return provider.request(
-    authorizeUrl({
-      response_type: "code",
-      client_id: clientId,
-      redirect_uri: REDIRECT_URI,
-      scope: "openid profile email",
-      state: "state-1",
-      code_challenge: challenge,
-      code_challenge_method: "S256",
-      resource: API_AUDIENCE,
-      ...params,
-    }),
-    { cookie },
+  const merged: Record<string, string | undefined> = {
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: REDIRECT_URI,
+    scope: "openid profile email",
+    state: "state-1",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    resource: API_AUDIENCE,
+    ...params,
+  };
+  const query = Object.fromEntries(
+    Object.entries(merged).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
   );
+  return provider.request(authorizeUrl(query), { cookie });
 }
 
 /** The signed authorization query the provider put on a page redirect. */
@@ -443,6 +447,29 @@ describe("authorization code flow", () => {
     expect(params.get("error")).toBe("invalid_scope");
     expect(params.get("code")).toBeNull();
   });
+
+  it.each([
+    ["no scope", undefined],
+    ["scopes without openid", "profile email offline_access"],
+  ])(
+    "refuses a request with %s, so a client registered for offline_access never gets it unasked",
+    async (_case, scope) => {
+      const native = await provider.registerClient({
+        applicationType: "native",
+        grantTypes: ["authorization_code", "refresh_token"],
+        scopes: ["openid", "profile", "email", "offline_access"],
+      });
+      const { cookie } = await onboardedUser();
+      const res = await authorize(cookie, {
+        client_id: native.clientId,
+        scope,
+      });
+      const params = await redirectedCode(res);
+      expect(params.get("error")).toBe("invalid_scope");
+      expect(params.get("state")).toBe("state-1");
+      expect(params.get("code")).toBeNull();
+    },
+  );
 
   it("issues a refresh token to a native client only with offline_access", async () => {
     const native = await provider.registerClient({
