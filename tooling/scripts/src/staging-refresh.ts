@@ -40,8 +40,8 @@
  *
  * Steps (docs/STAGING_REFRESH.md has the why of each):
  *   1. preflight: guards, pg tool versions, migration gate, staging lock
- *   2. dump prod (public, auth, drizzle, slackbot, audit, public_history if
- *      present; history structure only)
+ *   2. dump prod (public, auth, identity, drizzle, slackbot, audit,
+ *      public_history if present; history structure only)
  *   3. restore into the copy; the raw dump is deleted right after
  *   4. obfuscate-db, then obfuscate-db.verify-target (must pass 100%)
  *   5. plan the load: shared tables minus PRESERVED_TABLES, identical columns,
@@ -144,13 +144,14 @@ const JOURNAL_PATH = path.resolve(
 const DUMP_SCHEMAS = [
   "public",
   "auth",
+  "identity",
   "drizzle",
   "slackbot",
   "audit",
   "public_history",
 ];
 /** Source data is loaded into staging; its existing history remains there. */
-const LOAD_SCHEMAS = ["public", "auth", "slackbot"];
+const LOAD_SCHEMAS = ["public", "auth", "identity", "slackbot"];
 const STASH_SCHEMAS = { keys: "refresh_keep", slack: "refresh_keep_slack" };
 /** Staging's FK definitions while they are dropped (see stashFks). */
 const FK_STASH = "refresh_keep_fks";
