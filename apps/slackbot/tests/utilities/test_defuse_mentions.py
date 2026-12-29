@@ -60,12 +60,13 @@ def test_emails_links_and_a_bare_at_sign_are_unchanged(text):
     assert defuse_mentions(text) == text
 
 
-@pytest.mark.parametrize("typed", ["<!channel>", "<!here|here>", "<!subteam^S1>", "<@U123>", "<{}!channel>", "a <"])
+@pytest.mark.parametrize("typed", ["<!channel>", "<!here|here>", "<!subteam^S1>", "<{}!channel>", "a <"])
 def test_a_typed_bracket_gets_a_word_joiner(typed):
-    assert defuse_typed_text(f"Hills {typed}").startswith(f"Hills {typed}".split("<")[0] + "<\u2060")
+    assert defuse_typed_text(f"Hills {typed}") == f"Hills {typed}".replace("<", "<\u2060")
 
 
 def test_typed_text_loses_its_plain_mentions_too():
+    assert defuse_typed_text("Hills <@U123>") == "Hills <\u2060@\u2060U123>"
     assert defuse_typed_text("Hills @channel <!here>") == "Hills @\u2060channel <\u2060!here>"
 
 
