@@ -953,7 +953,7 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                               <SelectValue placeholder="No default" />
                             </SelectTrigger>
                           </FormControl>
-                          <SelectContent>
+                          <SelectContent className="max-w-[calc(100vw-2rem)]">
                             <SelectItem value="none">No default</SelectItem>
                             {storedDefaultLocationId != null &&
                               !savedDefaultInList && (
