@@ -530,6 +530,9 @@ describe("captureWeather from Open-Meteo", () => {
   it.each([
     // 01:30 happens twice in New York on 2026-11-01; standard time puts it at 06:30 UTC.
     ["repeated", "2026-11-01", "0130", "2026-11-01", "06:00"],
+    // Unpadded 3-digit early-morning times must not greedily match a two-digit hour (e.g. 130 -> 01:30, not 13:00).
+    ["unpadded 1:30 AM", "2026-07-01", "130", "2026-07-01", "05:00"],
+    ["unpadded 2:39 AM", "2026-07-01", "239", "2026-07-01", "07:00"],
     // 02:30 is skipped on 2026-03-08; read on standard time it is 07:30 UTC.
     ["skipped", "2026-03-08", "0230", "2026-03-08", "07:00"],
   ])(
@@ -744,7 +747,7 @@ describe("captureWeather fallback and retry rules", () => {
     expect(http.calls).toEqual([]);
   });
 
-  it.each(["5:30", "2400", "0560", "", "05300"])(
+  it.each(["5:30", "2400", "0560", "", "0", "05300"])(
     "stores nothing and makes no request for the invalid start time %j",
     async (startTime) => {
       const http = fakeHttp({});
