@@ -21,6 +21,7 @@ from slack_sdk.errors import SlackApiError
 
 from features import backblast
 from features.backblast import (
+    add_custom_field_blocks,
     backblast_middleware,
     build_backblast_form,
     build_missing_backblasts_form,
@@ -31,6 +32,7 @@ from features.backblast import (
 from infrastructure.api_client.exceptions import F3ApiError
 from utilities.helper_functions import UnlinkedSlackIdentityError
 from utilities.slack import actions, forms
+from utilities.slack.orm import BlockView
 
 
 @pytest.fixture(autouse=True)
@@ -1132,6 +1134,22 @@ def test_scheduled_save_marks_submitted_custom_fields_including_clears(
     assert set(fields["formMetaKeys"]) == {"Notes", "Route", "exclude_from_pax_vault"}
 
 
+@pytest.mark.parametrize("stored", ["3", "3.5"])
+def test_saving_an_untouched_number_field_keeps_its_stored_value(
+    submission_body, posting_context, region_record, stored
+):
+    region_record.custom_fields = {"Miles": {"name": "Miles", "type": "Number", "enabled": True}}
+    action = actions.CUSTOM_FIELD_PREFIX + "Miles"
+    form = add_custom_field_blocks(BlockView(blocks=[]), region_record, MagicMock(), initial_values={"Miles": stored})
+    prefilled = form.as_form_field()[0]["element"]["initial_value"]
+    submission_body["view"]["state"]["values"][action] = {action: {"type": "number_input", "value": prefilled}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert fields["meta"] == {"Miles": stored}
+    assert f"*Miles*: {stored}" in _posted_text(posting_context).splitlines()
+
+
 def test_field_disabled_while_the_modal_is_open_keeps_its_stored_value(submission_body, posting_context, region_record):
     region_record.custom_fields = {"Route": {"name": "Route", "type": "Text", "enabled": False}}
     action = actions.CUSTOM_FIELD_PREFIX + "Route"
@@ -1666,9 +1684,9 @@ def test_edit_form_keeps_custom_fields_of_the_same_type_separate(region_record):
         "Theme": "Hills",
         "Unanswered": "",
     }
-    assert {name: float(elements[name]["initial_value"]) for name in ("Miles", "Burpees")} == {
-        "Miles": 3,
-        "Burpees": 100,
+    assert {name: elements[name]["initial_value"] for name in ("Miles", "Burpees")} == {
+        "Miles": "3",
+        "Burpees": "100",
     }
     assert {name: [option["value"] for option in elements[name]["options"]] for name in ("Surface", "Coffee")} == {
         "Surface": ["Road", "Trail"],
