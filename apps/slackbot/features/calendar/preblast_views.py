@@ -26,6 +26,7 @@ from slack_sdk.models.blocks.block_elements import (
 from application.event_instance import EventInstanceData
 from application.preblast import PreblastEventTypeData
 from application.preblast.service import PreblastService
+from utilities.constants import SLACK_SELECT_OPTION_LIMIT
 from utilities.helper_functions import current_date_cst, escape_mrkdwn
 from utilities.slack import actions
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
@@ -35,9 +36,6 @@ from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 # ---------------------------------------------------------------------------
 PREBLAST_CHANNEL_SELECTOR = "preblast_channel_selector"
 PREBLAST_CHANNEL_SELECTOR_HINT = "preblast_channel_selector_hint"
-
-# Slack rejects a select with more options than this.
-SLACK_SELECT_OPTION_LIMIT = 100
 
 
 # ---------------------------------------------------------------------------

@@ -71,7 +71,7 @@ def _shown_tags(stored, org_id=AO, parent_id=EVENT_REGION, tags=TAGS):
 
 @pytest.mark.parametrize(
     ("org_id", "parent_id", "offered"),
-    [(AO, READER_REGION, ["1", "2", "5"]), (AO, EVENT_REGION, ["1", "3", "5"]), (AREA, None, ["1", "4"])],
+    [(AO, READER_REGION, ["1", "5", "2"]), (AO, EVENT_REGION, ["1", "5", "3"]), (AREA, None, ["1", "4"])],
     ids=["ao-in-reader-region", "ao-in-another-region", "area-event"],
 )
 def test_form_offers_the_tags_of_the_event_org_and_its_region(org_id, parent_id, offered):
@@ -81,11 +81,11 @@ def test_form_offers_the_tags_of_the_event_org_and_its_region(org_id, parent_id,
 @pytest.mark.parametrize("stored", [(2, "Reader"), (99, "Retired")])
 def test_form_keeps_a_stored_tag_that_is_not_offered(stored):
     """Without its option the form would open with no tag selected, and saving would clear it."""
-    assert _shown_tags([stored]) == (["1", "3", "5", str(stored[0])], [str(stored[0])])
+    assert _shown_tags([stored]) == (["1", "5", "3", str(stored[0])], [str(stored[0])])
 
 
 def test_form_lists_a_stored_tag_once():
-    assert _shown_tags([(3, "Host")]) == (["1", "3", "5"], ["3"])
+    assert _shown_tags([(3, "Host")]) == (["1", "5", "3"], ["3"])
 
 
 @pytest.mark.parametrize("stored_id", [999, 101], ids=["not-offered", "offered-past-the-limit"])
@@ -99,3 +99,8 @@ def test_form_stays_within_the_slack_option_limit_and_keeps_the_stored_tag(store
 def test_form_does_not_count_hidden_tags_towards_the_option_limit():
     tags = {EVENT_REGION: [_tag(1, "Open")] + [_tag(i, f"Tag {i}", EVENT_REGION) for i in range(2, 102)], AO: []}
     assert _shown_tags([], tags=tags) == ([str(i) for i in range(2, 102)], [])
+
+
+def test_form_over_the_option_limit_drops_region_tags_before_the_events_own():
+    tags = {EVENT_REGION: [_tag(i, f"Tag {i}", EVENT_REGION) for i in range(1, 101)], AO: [_tag(500, "Own", AO)]}
+    assert _shown_tags([], tags=tags) == (["500"] + [str(i) for i in range(1, 100)], [])

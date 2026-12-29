@@ -564,7 +564,7 @@ def _build_and_show_preblast_form(
     # The reader's region can be neither.
     tag_names = {
         tag.id: tag.name
-        for tag_org_id in (record.org_parent_id, record.org_id)
+        for tag_org_id in (record.org_id, record.org_parent_id)
         if tag_org_id is not None
         for tag in tag_svc.get_all_tags_for_org(tag_org_id)
     }
