@@ -199,7 +199,15 @@ vi.mock("@acme/ui/select", () => ({
       {children}
     </select>
   ),
-  SelectTrigger: () => null,
+  SelectTrigger: ({
+    children: _children,
+    ...props
+  }: {
+    children?: ReactNode;
+    id?: string;
+    "aria-describedby"?: string;
+    "aria-invalid"?: boolean;
+  }) => <span data-testid="select-trigger" {...props} />,
   SelectValue: () => null,
   SelectContent: ({ children }: { children: ReactNode }) => <>{children}</>,
   SelectGroup: ({ children }: { children: ReactNode }) => <>{children}</>,
@@ -3351,7 +3359,6 @@ describe("Annual review confirmation", () => {
   });
 });
 
-
 describe("AO default location", () => {
   const regionLocations = [
     { id: 8, locationName: "Saved Park", regionId: 2, isActive: true },
@@ -3359,8 +3366,23 @@ describe("AO default location", () => {
     { id: 10, locationName: "Inactive Lot", regionId: 2, isActive: false },
     { id: 11, locationName: "Other Region", regionId: 3, isActive: true },
   ];
+  const region3Locations = [
+    { id: 12, locationName: "Third Park", regionId: 3, isActive: true },
+  ];
   const locationSelect = () =>
     screen.getAllByRole<HTMLSelectElement>("combobox")[1]!;
+  const locationOptionTexts = () =>
+    Array.from(locationSelect().options).map((option) => option.text);
+
+  beforeEach(() => {
+    mocks.all.mockResolvedValue({
+      orgs: [
+        { id: 2, name: "Zulu", orgType: "region", isActive: true },
+        { id: 3, name: "Alpha", orgType: "region", isActive: true },
+      ],
+      total: 2,
+    });
+  });
 
   it("shows the saved default and offers only active locations in the AO region", async () => {
     mocks.locationAll.mockResolvedValue({
@@ -3373,9 +3395,11 @@ describe("AO default location", () => {
       screen.getByText(/Slack suggests this location for new unscheduled/),
     ).toBeTruthy();
     await waitFor(() =>
-      expect(
-        Array.from(locationSelect().options).map((option) => option.text),
-      ).toEqual(["No default", "Saved Park", "New Park"]),
+      expect(locationOptionTexts()).toEqual([
+        "No default",
+        "New Park · ID 9",
+        "Saved Park · ID 8",
+      ]),
     );
     expect(locationSelect().value).toBe("8");
     expect(mocks.locationAll).toHaveBeenCalledWith({
@@ -3384,6 +3408,19 @@ describe("AO default location", () => {
       pageIndex: 0,
       pageSize: 100,
     });
+  });
+
+  it("associates the Default Location label with the select trigger", async () => {
+    mocks.locationAll.mockResolvedValue({
+      locations: regionLocations,
+      totalCount: regionLocations.length,
+    });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    const label = screen.getByText("Default Location").closest("label");
+    expect(label).not.toBeNull();
+    expect(label!.htmlFor).not.toBe("");
+    expect(document.getElementById(label!.htmlFor)).not.toBeNull();
   });
 
   it("shows No default when unset and saves a chosen active location", async () => {
@@ -3421,6 +3458,11 @@ describe("AO default location", () => {
     await waitFor(() => expect(locationSelect().value).toBe("99"));
     expect(locationSelect().options[1]!.text).toBe("Current default (#99)");
     fireEvent.change(locationSelect(), { target: { value: "none" } });
+    expect(locationSelect().value).toBe("none");
+    expect(locationOptionTexts()).toContain("Current default (#99)");
+    fireEvent.change(locationSelect(), { target: { value: "99" } });
+    expect(locationSelect().value).toBe("99");
+    fireEvent.change(locationSelect(), { target: { value: "none" } });
     save();
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
     expect(mocks.save.mock.calls[0]![0]).toMatchObject({
@@ -3430,12 +3472,156 @@ describe("AO default location", () => {
     });
   });
 
+  it("distinguishes repeated and unnamed location labels and sorts by name", async () => {
+    mocks.byId.mockResolvedValue({
+      org: { ...record, defaultLocationId: 31 },
+    });
+    const labelledLocations = [
+      {
+        id: 30,
+        locationName: "Twin Park",
+        regionId: 2,
+        isActive: true,
+        addressStreet: "9 Second St",
+        addressCity: "B",
+      },
+      { id: 31, locationName: "", regionId: 2, isActive: true },
+      {
+        id: 32,
+        locationName: "Twin Park",
+        regionId: 2,
+        isActive: true,
+        addressStreet: "1 First St",
+        addressCity: "A",
+      },
+      { id: 33, locationName: "Alpha Park", regionId: 2, isActive: true },
+    ];
+    mocks.locationAll.mockResolvedValue({
+      locations: labelledLocations,
+      totalCount: labelledLocations.length,
+    });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    await waitFor(() =>
+      expect(locationOptionTexts()).toEqual([
+        "No default",
+        "Location · ID 31",
+        "Alpha Park · ID 33",
+        "Twin Park · 9 Second St, B",
+        "Twin Park · 1 First St, A",
+      ]),
+    );
+    expect(locationSelect().value).toBe("31");
+    expect(new Set(locationOptionTexts()).size).toBe(
+      locationOptionTexts().length,
+    );
+  });
+
+  it("shows an inline error with retry when locations fail to load", async () => {
+    mocks.locationAll
+      .mockRejectedValueOnce(new Error("locations unavailable"))
+      .mockResolvedValue({
+        locations: regionLocations,
+        totalCount: regionLocations.length,
+      });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    expect(await screen.findByText("Could not load locations.")).toBeTruthy();
+    expect(locationOptionTexts()).toEqual([
+      "No default",
+      "Current default (#8)",
+    ]);
+    fireEvent.change(field("Name"), { target: { value: "Edited Name" } });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(locationOptionTexts()).toEqual([
+        "No default",
+        "New Park · ID 9",
+        "Saved Park · ID 8",
+      ]),
+    );
+    expect(field("Name").value).toBe("Edited Name");
+    expect(locationSelect().value).toBe("8");
+    fireEvent.change(locationSelect(), { target: { value: "9" } });
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      name: "Edited Name",
+      parentId: record.parentId,
+      defaultLocationId: 9,
+    });
+  });
+
+  it("loads the new region's locations when Region changes before choosing a default", async () => {
+    mocks.locationAll.mockImplementation(async (input) => {
+      const { regionIds } = input as { regionIds?: number[] };
+      const locations =
+        regionIds?.[0] === 3 ? region3Locations : regionLocations;
+      return { locations, totalCount: locations.length };
+    });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    await waitFor(() => expect(parentSelect().options.length).toBe(2));
+    await waitFor(() => expect(locationSelect().value).toBe("8"));
+    fireEvent.change(parentSelect(), { target: { value: "3" } });
+    await waitFor(() =>
+      expect(mocks.locationAll).toHaveBeenCalledWith(
+        expect.objectContaining({ regionIds: [3], statuses: ["active"] }),
+      ),
+    );
+    await waitFor(() =>
+      expect(locationOptionTexts()).toEqual([
+        "No default",
+        "Current default (#8)",
+        "Third Park · ID 12",
+      ]),
+    );
+    expect(locationSelect().value).toBe("8");
+    fireEvent.change(locationSelect(), { target: { value: "12" } });
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      parentId: 3,
+      defaultLocationId: 12,
+    });
+  });
+
+  it("clears a newly chosen default when Region changes after choosing it", async () => {
+    mocks.locationAll.mockImplementation(async (input) => {
+      const { regionIds } = input as { regionIds?: number[] };
+      const locations =
+        regionIds?.[0] === 3 ? region3Locations : regionLocations;
+      return { locations, totalCount: locations.length };
+    });
+    mount("ao", record.id);
+    await waitFor(() => expect(field("Name").value).toBe(record.name));
+    await waitFor(() => expect(parentSelect().options.length).toBe(2));
+    await waitFor(() => expect(locationSelect().value).toBe("8"));
+    fireEvent.change(locationSelect(), { target: { value: "9" } });
+    expect(locationSelect().value).toBe("9");
+    fireEvent.change(parentSelect(), { target: { value: "3" } });
+    await waitFor(() =>
+      expect(mocks.locationAll).toHaveBeenCalledWith(
+        expect.objectContaining({ regionIds: [3], statuses: ["active"] }),
+      ),
+    );
+    await waitFor(() => expect(locationSelect().value).toBe("none"));
+    expect(locationOptionTexts()).toContain("Current default (#8)");
+    save();
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+    expect(mocks.save.mock.calls[0]![0]).toMatchObject({
+      id: 40,
+      parentId: 3,
+      defaultLocationId: null,
+    });
+  });
+
   it("does not show the picker for a new AO", async () => {
     mount("ao");
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "Save Changes" }),
-      ).toBeTruthy(),
+      expect(screen.getByRole("button", { name: "Save Changes" })).toBeTruthy(),
     );
     expect(
       screen.queryByText(/Slack suggests this location for new unscheduled/),
