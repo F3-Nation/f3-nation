@@ -1086,6 +1086,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         file_send_list = []
         file_ids = []
         low_rez_file_list = []
+    image_upload_failed = bool(files and not file_list)
 
     if (
         region_record.default_backblast_destination == constants.CONFIG_DESTINATION_SPECIFIED["value"]
@@ -1368,11 +1369,13 @@ COUNT: {count}
             return
 
         # Notify user that backblast was saved but not posted
-        client.chat_postMessage(
-            channel=user_id,
-            text=f"Your backblast for *{title}* has been saved but not posted yet. "
-            f"To post it later, use the /backblast command and select the event from your recent Qs.",
+        notice = (
+            f"Your backblast for *{title}* has been saved but not posted yet. "
+            f"To post it later, use the /backblast command and select the event from your recent Qs."
         )
+        if image_upload_failed:
+            notice += " The photo couldn't be uploaded. Please edit the backblast to try adding it again."
+        client.chat_postMessage(channel=user_id, text=notice)
         return
 
     def send_email() -> None:
@@ -1492,6 +1495,14 @@ COUNT: {count}
     )
     if saved is None:
         return
+
+    if image_upload_failed:
+        send_error_response(
+            body=body,
+            client=client,
+            error="Your backblast was saved, but the photo couldn't be uploaded. "
+            "Please edit the backblast to try adding it again.",
+        )
 
     if res is None:
         client.chat_postMessage(

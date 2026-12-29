@@ -1237,10 +1237,10 @@ def upload_files_to_storage(
             is_heic = _is_heic_upload(file)
             convert_to_png = is_heic or (enforce_png and file["filetype"] != "png")
             png_required = enforce_png or is_heic
-            if enforce_square or max_height or convert_to_png:
+            if enforce_square or max_height or png_required:
                 img = None
                 open_error = None
-                if convert_to_png or (file_mimetype or "").lower().startswith("image/"):
+                if png_required or (file_mimetype or "").lower().startswith("image/"):
                     try:
                         img = Image.open(io.BytesIO(content))
                     except Exception as e:
@@ -1261,6 +1261,9 @@ def upload_files_to_storage(
                     # Downscale to max_height if provided (after squaring)
                     if max_height is not None and img.height > max_height:
                         img = img.resize((max_height, max_height), Image.LANCZOS)
+                    # A full-resolution PNG of a phone photo is too large to email or show as an avatar.
+                    if is_heic and max_height is None:
+                        img.thumbnail((constants.MAX_HEIC_SIZE, constants.MAX_HEIC_SIZE), Image.LANCZOS)
                     # Re-encode the possibly modified image
                     img_format = "PNG" if convert_to_png else source_format
                     if img_format == "PNG":
@@ -1271,7 +1274,10 @@ def upload_files_to_storage(
                     img.save(buffer, format=img_format, quality=95, optimize=True)
                     content = buffer.getvalue()
                 elif png_required:
-                    raise ValueError(f"Could not convert image to PNG: {open_error or 'not an image'}")
+                    raise ValueError(
+                        f"Could not convert file {file['id']} to PNG "
+                        f"(filetype={file['filetype']}, mimetype={file_mimetype}): {open_error or 'not an image'}"
+                    ) from open_error
 
             # Nothing is added to the returned lists until every copy is stored, so a
             # failure never returns a thumbnail without its full-size file.

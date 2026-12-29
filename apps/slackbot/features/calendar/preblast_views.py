@@ -76,14 +76,11 @@ def _image_block() -> InputBlock:
         label="Preblast Image",
         element=FileInputElement(
             action_id=actions.EVENT_PREBLAST_IMAGE,
-            filetypes=["jpg", "jpeg", "png", "gif"],
+            filetypes=["jpg", "jpeg", "png", "gif", "heic", "heif"],
             max_files=1,
         ),
         optional=True,
-        hint=(
-            "Missing images from iOS? HEICs are a pain, write Tim Cook and tell him to stop using "
-            "proprietary formats that break everything"
-        ),
+        hint="iPhone HEIC and HEIF photos are converted to PNG automatically.",
         block_id=actions.EVENT_PREBLAST_IMAGE,
     )
 

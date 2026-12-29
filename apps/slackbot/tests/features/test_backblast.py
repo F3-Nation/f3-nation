@@ -1273,6 +1273,49 @@ def test_edit_writes_only_newly_uploaded_photos(submission_body, posting_context
     assert fields["meta"] == expected
 
 
+@pytest.mark.parametrize(
+    ("edit", "send"),
+    [(False, "Send now"), (False, "Save and send later"), (True, "Send now")],
+)
+def test_failed_photo_upload_is_reported_to_the_submitter(submission_body, posting_context, region_record, edit, send):
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+        actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+    }
+    posting_context.upload_files.return_value = ([], [], ["F_NEW"], [])
+    attachments = {actions.BACKBLAST_FILE: ["old"], "files": ["old"], "file_ids": ["F_OLD"]} if edit else None
+
+    _post_scheduled_backblast(
+        submission_body, posting_context, region_record, edit=edit, send=send, attachments=attachments
+    )
+
+    [warning] = [
+        call.kwargs
+        for call in posting_context.client.chat_postMessage.call_args_list
+        if call.kwargs["channel"] == "U_TEST"
+    ]
+    assert "photo couldn't be uploaded" in warning["text"]
+
+
+def test_successful_photo_upload_does_not_warn(submission_body, posting_context, region_record):
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_FILE] = {
+        actions.BACKBLAST_FILE: {"type": "file_input", "files": [{"id": "F_NEW"}]}
+    }
+    posting_context.upload_files.return_value = (
+        ["https://img/new.png"],
+        [],
+        ["F_NEW"],
+        ["https://img/new_low.png"],
+    )
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert not [
+        call
+        for call in posting_context.client.chat_postMessage.call_args_list
+        if call.kwargs.get("channel") == "U_TEST" and "photo" in (call.kwargs.get("text") or "").lower()
+    ]
+
+
 def test_custom_fields_cannot_edit_photos_or_cross_posts(submission_body, posting_context, region_record):
     for name, value in (("files", "text"), ("file_ids", None), ("downrange_posts", "text")):
         region_record.custom_fields[name] = {"name": name, "type": "Text", "enabled": True}
