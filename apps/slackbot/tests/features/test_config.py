@@ -1,6 +1,7 @@
 import os
 import sys
 from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -238,3 +239,130 @@ def test_missing_stored_settings_do_not_offer_cached_reminder_choice(monkeypatch
     config.build_config_general_form(body, client, MagicMock(), {}, SlackSettings(team_id="T1"))
     client.views_push.assert_not_called()
     assert client.chat_postMessage.call_args.kwargs["channel"] == "U1"
+
+
+ENABLED_ACHIEVEMENTS_ORG_ID = 101
+EXCLUDED_ACHIEVEMENTS_ORG_ID = 202
+
+
+def _setup_config_form(monkeypatch, *, all_users_are_admins=True, actor_user_id=7, admins=((7, "U_ADMIN"),)):
+    monkeypatch.setattr(config, "ALL_USERS_ARE_ADMINS", all_users_are_admins)
+    monkeypatch.setattr(config.constants, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [ENABLED_ACHIEVEMENTS_ORG_ID])
+    monkeypatch.setattr(config, "get_user", MagicMock(return_value=SimpleNamespace(user_id=actor_user_id)))
+    admin_rows = [
+        (SimpleNamespace(id=user_id), SimpleNamespace(slack_id=slack_id) if slack_id else None)
+        for user_id, slack_id in admins
+    ]
+    get_admin_users = MagicMock(return_value=admin_rows)
+    monkeypatch.setattr(config, "get_admin_users", get_admin_users)
+    make_user_admin = MagicMock()
+    monkeypatch.setattr(config, "make_user_admin", make_user_admin)
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=ENABLED_ACHIEVEMENTS_ORG_ID, team_id="T_TEAM")
+    return client, region_record, get_admin_users, make_user_admin
+
+
+def _open_config_form(client, region_record, view_id):
+    config.build_config_form(
+        {"text": "", "user_id": "U_ACTOR", actions.LOADING_ID: view_id}, client, MagicMock(), {}, region_record
+    )
+    call = client.views_update.call_args
+    assert call.kwargs["view_id"] == view_id
+    return call.kwargs["view"]
+
+
+def _achievement_blocks(view):
+    return [
+        block
+        for block in view["blocks"]
+        if block["type"] == "actions"
+        and any(element.get("action_id") == actions.CONFIG_ACHIEVEMENTS for element in block.get("elements", []))
+    ]
+
+
+def test_enabled_region_admin_settings_include_one_achievement_actions_block(monkeypatch):
+    client, region_record, _, _ = _setup_config_form(monkeypatch)
+
+    view = _open_config_form(client, region_record, "V_LOADING")
+
+    assert view["callback_id"] == actions.CONFIG_CALLBACK_ID
+    assert view["title"]["text"] == "F3 Nation Settings"
+    blocks = _achievement_blocks(view)
+    assert len(blocks) == 1
+    buttons = [element for element in blocks[0]["elements"] if element["action_id"] == actions.CONFIG_ACHIEVEMENTS]
+    assert len(buttons) == 1
+    assert buttons[0]["type"] == "button"
+    assert "Achievement Settings" in buttons[0]["text"]["text"]
+
+
+def test_enabled_region_admin_settings_do_not_duplicate_achievement_button_across_opens(monkeypatch):
+    client, region_record, _, _ = _setup_config_form(monkeypatch)
+
+    template_actions = [
+        element["action_id"]
+        for block in config.forms.CONFIG_FORM.as_form_field()
+        for element in block.get("elements", [])
+    ]
+    assert actions.CONFIG_ACHIEVEMENTS not in template_actions
+
+    first_view = _open_config_form(client, region_record, "V_FIRST")
+    second_view = _open_config_form(client, region_record, "V_SECOND")
+
+    for view in (first_view, second_view):
+        blocks = _achievement_blocks(view)
+        assert len(blocks) == 1
+        assert len(blocks[0]["elements"]) == 1
+    post_template_actions = [
+        element["action_id"]
+        for block in config.forms.CONFIG_FORM.as_form_field()
+        for element in block.get("elements", [])
+    ]
+    assert actions.CONFIG_ACHIEVEMENTS not in post_template_actions
+
+
+def test_excluded_region_admin_settings_omit_achievement_button(monkeypatch):
+    client, region_record, _, _ = _setup_config_form(monkeypatch)
+    region_record.org_id = EXCLUDED_ACHIEVEMENTS_ORG_ID
+
+    view = _open_config_form(client, region_record, "V_LOADING")
+
+    assert _achievement_blocks(view) == []
+    headers = [block["text"]["text"] for block in view["blocks"] if block["type"] == "header"]
+    assert "Calendar Management" in headers
+    assert "Region Management" in headers
+
+
+def test_ordinary_member_with_existing_region_admin_keeps_limited_settings(monkeypatch):
+    client, region_record, get_admin_users, make_user_admin = _setup_config_form(
+        monkeypatch,
+        all_users_are_admins=False,
+        actor_user_id=99,
+        admins=((7, "U_ADMIN"),),
+    )
+
+    view = _open_config_form(client, region_record, "V_LOADING")
+
+    get_admin_users.assert_called_once_with(ENABLED_ACHIEVEMENTS_ORG_ID, "T_TEAM")
+    make_user_admin.assert_not_called()
+    assert _achievement_blocks(view) == []
+    headers = [block["text"]["text"] for block in view["blocks"] if block["type"] == "header"]
+    assert "Calendar Management" not in headers
+    section = next(block for block in view["blocks"] if block["type"] == "section")
+    assert "must be assigned as an admin" in section["text"]["text"]
+    assert "<@U_ADMIN>" in section["text"]["text"]
+
+
+def test_region_admin_without_admin_override_still_gets_enabled_achievement_button(monkeypatch):
+    client, region_record, get_admin_users, _ = _setup_config_form(
+        monkeypatch,
+        all_users_are_admins=False,
+        actor_user_id=7,
+        admins=((7, "U_ADMIN"),),
+    )
+
+    view = _open_config_form(client, region_record, "V_LOADING")
+
+    get_admin_users.assert_called_once_with(ENABLED_ACHIEVEMENTS_ORG_ID, "T_TEAM")
+    blocks = _achievement_blocks(view)
+    assert len(blocks) == 1
+    assert len(blocks[0]["elements"]) == 1
