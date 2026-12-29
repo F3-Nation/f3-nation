@@ -1,5 +1,5 @@
 {
-  "id": "88f3735e-c8bc-4857-b439-83635c9973d0",
+  "id": "9f798cc2-f212-48dd-aa4f-a8327149ebae",
   "prevId": "e5f34838-824b-4bd3-8244-81e65a286630",
   "version": "7",
   "dialect": "postgresql",
@@ -253,6 +253,10 @@
       },
       "policies": {},
       "checkConstraints": {
+        "account_merge_request_emails_old_email_trimmed": {
+          "name": "account_merge_request_emails_old_email_trimmed",
+          "value": "\"account_merge_request_emails\".\"old_email\"::text = btrim(\"account_merge_request_emails\".\"old_email\"::text)"
+        },
         "account_merge_request_emails_wrong_code_count": {
           "name": "account_merge_request_emails_wrong_code_count",
           "value": "\"account_merge_request_emails\".\"wrong_code_count\" >= 0"

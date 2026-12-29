@@ -504,7 +504,7 @@ describe("account merge requests", () => {
     });
   });
 
-  it("allows an old email once per request, in any letter case", async () => {
+  it("allows an old email once per request, in any letter case or padding", async () => {
     await fixture(async (tx) => {
       const first = await openRequest(
         tx,
@@ -528,11 +528,22 @@ describe("account merge requests", () => {
         constraint_name: "account_merge_request_emails_request_email_key",
       });
 
+      const padded = await refusal(tx, (inner) =>
+        add(inner, first, " old-once@example.test "),
+      );
+      expect(padded).toMatchObject({
+        code: "23514",
+        constraint_name: "account_merge_request_emails_old_email_trimmed",
+      });
+
       await add(tx, second, "old-once@example.test");
       const rows = await tx.execute(sql`
-        SELECT request_id FROM account_merge_request_emails
-        WHERE old_email = 'old-once@example.test' ORDER BY request_id`);
-      expect(rows).toEqual([{ request_id: first }, { request_id: second }]);
+        SELECT request_id, old_email FROM account_merge_request_emails
+        WHERE request_id IN (${first}, ${second}) ORDER BY request_id`);
+      expect(rows).toEqual([
+        { request_id: first, old_email: "old-once@example.test" },
+        { request_id: second, old_email: "old-once@example.test" },
+      ]);
     });
   });
 
@@ -648,6 +659,11 @@ describe("account merge requests", () => {
     [
       "override_complete",
       sql`override_at = now(), override_hold_until = now(), override_reason = E' \\n'`,
+    ],
+    [
+      "override_complete",
+      sql`override_at = now(), override_reason = 'asked', override_by_user_id = (
+        SELECT kept_user_id FROM account_merge_requests WHERE id = request_id)`,
     ],
     ["override_hold", sql`status = 'override_hold'`],
     ["decline_cleared_complete", sql`decline_cleared_at = now()`],

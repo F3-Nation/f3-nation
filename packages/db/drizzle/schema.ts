@@ -725,6 +725,11 @@ export const accountMergeRequestEmails = pgTable(
     ),
     index("idx_account_merge_request_emails_old_user_id").on(table.oldUserId),
     index("idx_account_merge_request_emails_old_email").on(table.oldEmail),
+    // The unique key compares spaces, so it needs one spelling per address.
+    check(
+      "account_merge_request_emails_old_email_trimmed",
+      sql`${table.oldEmail}::text = btrim(${table.oldEmail}::text)`,
+    ),
     check(
       "account_merge_request_emails_wrong_code_count",
       sql`${table.wrongCodeCount} >= 0`,

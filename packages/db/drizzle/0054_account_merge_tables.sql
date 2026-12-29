@@ -28,6 +28,7 @@ CREATE TABLE "account_merge_request_emails" (
 	"updated" timestamp DEFAULT timezone('utc'::text, now()) NOT NULL,
 	CONSTRAINT "account_merge_request_emails_request_email_key" UNIQUE("request_id","old_email"),
 	CONSTRAINT "account_merge_request_emails_decline_token_hash_key" UNIQUE("decline_token_hash"),
+	CONSTRAINT "account_merge_request_emails_old_email_trimmed" CHECK ("account_merge_request_emails"."old_email"::text = btrim("account_merge_request_emails"."old_email"::text)),
 	CONSTRAINT "account_merge_request_emails_wrong_code_count" CHECK ("account_merge_request_emails"."wrong_code_count" >= 0),
 	CONSTRAINT "account_merge_request_emails_code_complete" CHECK (("account_merge_request_emails"."code_hash" IS NULL) = ("account_merge_request_emails"."code_expires_at" IS NULL)),
 	CONSTRAINT "account_merge_request_emails_override_complete" CHECK (("account_merge_request_emails"."override_at" IS NULL) = ("account_merge_request_emails"."override_reason" IS NULL) AND ("account_merge_request_emails"."override_at" IS NULL) = ("account_merge_request_emails"."override_hold_until" IS NULL) AND ("account_merge_request_emails"."override_reason" IS NULL OR "account_merge_request_emails"."override_reason" ~ '[^[:space:]]')),
