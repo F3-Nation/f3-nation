@@ -19,7 +19,7 @@ unless the retirement is lifted.
 - Key code: the merge and retired-email tables in
   [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts)
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
-  the trigger on `users` in
+  the triggers on `users` in
   [migration 0054](../../packages/db/drizzle/0054_refuse_retired_emails.sql).
 - How Slack identities link to F3 users:
   [Slack identities within a workspace](slackbot-workspace-identities.md).
@@ -63,8 +63,10 @@ unless the retirement is lifted.
 - **AC-21** — GIVEN a retired email WHEN anything inserts a user with it or
   changes a user's email to it, in any letter case or with spaces around it,
   THEN the database refuses the write with SQLSTATE `F3R01`, and the error
-  names no email. This includes a write that was waiting for the merge to
-  commit, at the `READ COMMITTED` isolation level the apps write users with. A
+  names no email. A trigger removes the spaces before it stores a user's
+  email, so every spelling of an address meets the same unique key. The refusal
+  includes a write that was waiting for the merge to commit, at the
+  `READ COMMITTED` isolation level the apps write users with. A
   `REPEATABLE READ` write reads an older snapshot and can miss a retirement
   that commits while it waits.
 - **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be

@@ -751,7 +751,7 @@ export const retiredEmails = pgTable(
       () => users.id,
       { onDelete: "set null" },
     ),
-    // NULL when the retirement came from no merge request.
+    // NULL if there was no merge request or the request was deleted.
     requestId: integer("request_id").references(() => accountMergeRequests.id, {
       onDelete: "set null",
     }),
@@ -768,7 +768,7 @@ export const retiredEmails = pgTable(
     index("idx_retired_emails_retired_into_user_id").on(
       table.retiredIntoUserId,
     ),
-    // The trigger on users compares this with an address it has trimmed.
+    // users.email is stored trimmed, so a padded key would never match one.
     check(
       "retired_emails_email_trimmed",
       sql`${table.email}::text = btrim(${table.email}::text)`,

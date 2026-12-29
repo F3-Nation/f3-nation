@@ -128,16 +128,7 @@ class Update_Request_Status(enum.Enum):
 
 
 class Account_Merge_Request_Status(enum.Enum):
-    """
-    Enum representing the status of a self-service account merge request.
-
-    Attributes:
-        open
-        cancelled
-        declined
-        expired
-        completed
-    """
+    """Status of the whole merge request, independent of each email's proof status."""
 
     open = 1
     cancelled = 2
@@ -147,15 +138,7 @@ class Account_Merge_Request_Status(enum.Enum):
 
 
 class Account_Merge_Email_Status(enum.Enum):
-    """
-    Enum representing where one old email of an account merge request stands.
-
-    Attributes:
-        awaiting_code
-        verified
-        declined
-        override_hold
-    """
+    """Proof status for one old email, independent of the request's status."""
 
     awaiting_code = 1
     verified = 2
