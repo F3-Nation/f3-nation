@@ -33,6 +33,7 @@ from utilities.builders import update_submission_wait_view
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_event_region_id, is_event_open_to_other_regions
 from utilities.helper_functions import (
+    defuse_mention_codes,
     defuse_mentions,
     escape_mrkdwn,
     extract_state_values,
@@ -74,7 +75,8 @@ def foreign_references_as_text(
     IDs don't resolve outside the workspace they came from, so user mentions in ``team_id``'s workspace become F3
     names ("a PAX" without one), and channel links and group mentions plain text naming ``place``, the workspace they
     came from as the reader sees it. ``@here``, ``@channel`` and ``@everyone`` become plain text, so they notify no one
-    in a channel of the other workspace.
+    in a channel of the other workspace. A typed code such as ``<!channel>`` is defused, since the text is also posted
+    outside its blocks, where Slack reads such codes.
     """
     user_ids: set[str] = set()
     channel_text = f"a channel in {place}"
@@ -106,6 +108,8 @@ def foreign_references_as_text(
         if not isinstance(node, dict):
             return node
         kind = node.get("type")
+        if kind == "text" and isinstance(node.get("text"), str):
+            return {**node, "text": defuse_mention_codes(node["text"])}
         if kind == "user":
             return {"type": "text", "text": names.get(node.get("user_id"), "a PAX")}
         if kind == "channel":

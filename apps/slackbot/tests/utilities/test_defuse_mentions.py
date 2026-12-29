@@ -2,7 +2,7 @@
 
 import pytest
 
-from utilities.helper_functions import defuse_mentions
+from utilities.helper_functions import defuse_mention_codes, defuse_mentions
 
 URL = "https://example.com/a"
 AROUND_TEXT = ["{}", "all {} now", "({})", "*{}*,", "_{}_", "_{}", "é{}", "&gt;{}", "http://{}", "me@here.com{}"]
@@ -58,3 +58,19 @@ def test_a_word_that_notifies_a_channel_gets_a_word_joiner_even_in_a_url(typed, 
 )
 def test_emails_links_and_a_bare_at_sign_are_unchanged(text):
     assert defuse_mentions(text) == text
+
+
+@pytest.mark.parametrize("code", ["!channel>", "!here|here>", "!everyone>", "!subteam^S1>", "@U123>"])
+def test_a_typed_mention_code_gets_a_word_joiner_after_its_bracket(code):
+    assert defuse_mentions(f"Hills <{code}").startswith("Hills <\u2060" + code[0])
+    assert defuse_mention_codes(f"Hills <{code}") == f"Hills <\u2060{code}"
+
+
+@pytest.mark.parametrize("text", ["<https://example.com|a link>", "a < b", "<3", "&lt;!channel&gt;"])
+def test_other_brackets_are_unchanged(text):
+    assert defuse_mentions(text) == text
+
+
+@pytest.mark.parametrize("text", ["<!channel> @here", "<@U123>"])
+def test_defusing_twice_changes_nothing_more(text):
+    assert defuse_mentions(defuse_mentions(text)) == defuse_mentions(text)

@@ -464,6 +464,22 @@ def test_a_typed_mention_in_the_title_is_saved_so_that_no_later_post_can_make_it
     assert _saved(saving)["name"] == f"Coupons @\u2060{typed} & more"
 
 
+def test_a_typed_mention_code_is_saved_so_that_no_later_post_can_make_it_live(saving):
+    written = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Hi <!here>"}]}],
+    }
+
+    orp.handle_other_region_preblast_edit(
+        _submit_body(title="Hills <!channel>", rich=written), MagicMock(), MagicMock(), {}, HOME_REGION
+    )
+
+    saved = _saved(saving)
+    assert saved["name"] == "Hills <\u2060!channel>"
+    assert saved["preblast_rich"]["elements"][0]["elements"] == [{"type": "text", "text": "Hi <\u2060!here>"}]
+    assert saved["preblast"].strip() == "Hi <\u2060!here>"
+
+
 def test_a_blank_title_leaves_the_events_title_alone(saving):
     orp.handle_other_region_preblast_edit(_submit_body(title=None), MagicMock(), MagicMock(), {}, HOME_REGION)
 

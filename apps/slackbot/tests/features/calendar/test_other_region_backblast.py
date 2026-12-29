@@ -691,7 +691,7 @@ def test_a_typed_channel_mention_stays_literal_in_the_messages_text(brook):
     orb.handle_other_region_backblast_post(_submit_body(moleskin=moleskin), MagicMock(), MagicMock(), {}, HOME_REGION)
 
     text = brook.target_client.chat_postMessage.call_args.kwargs["text"]
-    assert "<!channel>" not in text and "&lt;!channel&gt;" in text
+    assert "<!channel>" not in text and "&lt;\u2060!channel&gt;" in text
 
 
 def test_a_header_past_slacks_section_limit_is_cut_and_saved_whole(brook):
@@ -756,8 +756,8 @@ def test_the_text_fallback_keeps_a_typed_channel_mention_literal(brook):
     orb.handle_other_region_backblast_post(_submit_body(moleskin=moleskin), MagicMock(), MagicMock(), {}, HOME_REGION)
 
     text = brook.target_client.chat_postMessage.call_args.kwargs["text"]
-    assert "<!channel>" not in text and "&lt;!channel&gt; wake up" in text
-    assert "<!channel> wake up" in brook.save.call_args.args[0]["backblast"]
+    assert "<!channel>" not in text and "&lt;\u2060!channel&gt; wake up" in text
+    assert "<\u2060!channel> wake up" in brook.save.call_args.args[0]["backblast"]
 
 
 def test_long_free_text_names_still_post_with_a_small_edit_button(brook):
@@ -1095,3 +1095,27 @@ def test_the_text_fallback_keeps_mentions_typed_anywhere_in_the_form_plain(brook
     assert "Great work @\u2060channel" in retry["blocks"][0]["text"]["text"]
     assert not LIVE_MENTION.search(retry["blocks"][0]["text"]["text"])
     assert not LIVE_MENTION.search(retry["text"])
+
+
+def test_typed_mention_codes_are_saved_so_that_no_later_post_can_make_them_live(brook):
+    moleskin = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Great <!channel>"}]}],
+    }
+    body = _submit_body(
+        send="Save and send later",
+        moleskin=moleskin,
+        **{
+            actions.BACKBLAST_TITLE: {"type": "plain_text_input", "value": "Hills <!channel>"},
+            actions.BACKBLAST_NONSLACK_PAX: {"type": "plain_text_input", "value": "Bob <!here>"},
+            actions.BACKBLAST_FNGS: {"type": "plain_text_input", "value": "Newbie <!everyone>"},
+        },
+    )
+
+    orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    fields = brook.save.call_args.args[0]
+    assert fields["name"] == "Hills <\u2060!channel>"
+    assert fields["meta"]["backblast_untaggable_pax"] == "Bob <\u2060!here>"
+    assert fields["meta"]["backblast_fngs"] == "Newbie <\u2060!everyone>"
+    assert "<!" not in json.dumps(fields)
