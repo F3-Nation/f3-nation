@@ -375,8 +375,9 @@ Production use the Production column.
    its lines from [`smoke-checks.md`](smoke-checks.md) plus that app's app
    checks. Apps with only one or two checks may share a section.
 3. **Nothing above the first story** but the template's URL table,
-   test-accounts line, reporting line, "Start after Staging is ready" line
-   (only when an app with a Staging service is in the release, or it has a
+   test-accounts line, reporting line, Slackbot cold-start note (only when
+   Slackbot is in the release), "Start after Staging is ready" line (only
+   when an app with a Staging service is in the release, or it has a
    migration) and claiming line.
 4. **Each story:** a `###` heading naming the feature, `~N min`, at most one
    sentence of context, then checkboxes. **Each checkbox:** one action and
