@@ -42,15 +42,14 @@ const loadView = async (token: string): Promise<View> => {
 };
 
 const declineView = async (token: string): Promise<View> => {
-  try {
-    const response = await post("/api/account-merge/decline", token);
-    if (response.ok) return { step: "declined" };
-    // It closed since the page loaded, so show how.
-    if (response.status === 409) return await loadView(token);
-    return { step: response.status === 404 ? "invalid" : "failed" };
-  } catch {
-    return { step: "failed" };
-  }
+  const response = await post("/api/account-merge/decline", token).catch(
+    () => null,
+  );
+  if (response?.ok) return { step: "declined" };
+  // It closed since the page loaded, or this decline was saved and the answer
+  // got lost. The request itself says which.
+  const now = await loadView(token);
+  return now.step === "open" ? { step: "failed" } : now;
 };
 
 export function DeclineMerge() {

@@ -362,15 +362,22 @@
     {
       "idx": 51,
       "version": "7",
-      "when": 1798488297015,
-      "tag": "0051_account_merge_tables",
+      "when": 1798476687956,
+      "tag": "0051_user_preferences_and_reminder_deliveries",
       "breakpoints": true
     },
     {
       "idx": 52,
       "version": "7",
-      "when": 1798488301227,
-      "tag": "0052_refuse_retired_emails",
+      "when": 1798496371252,
+      "tag": "0052_account_merge_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798496385554,
+      "tag": "0053_refuse_retired_emails",
       "breakpoints": true
     }
   ]

@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import DeclineMergePage, { metadata } from "@/app/account-merge/decline/page";
 import { DeclineMerge } from "@/components/decline-merge";
 
 const fetchMock = vi.fn<typeof fetch>();
@@ -45,6 +46,13 @@ describe("DeclineMerge", () => {
 
     expect(await screen.findByText("The merge is declined")).toBeVisible();
     expect(calls()[1]).toEqual([DECLINE, { token: "a+b" }]);
+  });
+
+  it("is shown by a page that sends no referrer", async () => {
+    reply({ ...open, keptF3Name: null });
+    render(<DeclineMergePage />);
+    expect(await declineButton()).toBeVisible();
+    expect(metadata.referrer).toBe("no-referrer");
   });
 
   it("keeps the token when React runs the effect twice", async () => {
@@ -107,7 +115,18 @@ describe("DeclineMerge", () => {
 
     // A failed decline must never look like it worked.
     reply({ error: "unavailable" }, 503);
+    reply({ ...open, keptF3Name: null });
     await userEvent.click(button);
     expect(await screen.findByText("Something went wrong")).toBeVisible();
+  });
+
+  it("says it is declined when only the answer got lost", async () => {
+    reply({ ...open, keptF3Name: null });
+    render(<DeclineMerge />);
+    const button = await declineButton();
+    fetchMock.mockRejectedValueOnce(new Error("timed out"));
+    reply({ status: "declined", keptEmail: null, keptF3Name: null });
+    await userEvent.click(button);
+    expect(await screen.findByText("The merge is declined")).toBeVisible();
   });
 });

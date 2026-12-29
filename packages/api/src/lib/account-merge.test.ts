@@ -10,6 +10,7 @@ import {
   sql,
 } from "@acme/db";
 import { db } from "@acme/db/client";
+import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
 
 import type { MergeParams, MergeTx } from "./account-merge";
 import { executeMerge, planAttendance, planItems } from "./account-merge";
@@ -254,10 +255,12 @@ describe("executeMerge", () => {
       "auth_sessions.user_id",
       "expansions_x_users.user_id",
       "positions_x_orgs_x_users.user_id",
+      "reminder_deliveries.recipient_user_id",
       "retired_emails.lifted_by_user_id",
       "retired_emails.retired_into_user_id",
       "roles_x_users_x_org.user_id",
       "slack_users.user_id",
+      "user_preferences.user_id",
       "user_strava_credentials.user_id",
     ]);
   });
@@ -474,6 +477,88 @@ describe("executeMerge", () => {
     });
   });
 
+  it("keeps the kept account's preferences, then the newest old ones", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      const preference = (userId: number, key: string, value: string) => ({
+        userId,
+        key,
+        value,
+        updated: value === "newer" ? "2026-02-01" : "2026-01-01",
+      });
+      await tx
+        .insert(userPreferences)
+        .values([
+          preference(kept.userId, "both", "kept"),
+          preference(first.userId, "both", "newer"),
+          preference(first.userId, "olds", "newer"),
+          preference(second.userId, "olds", "older"),
+          preference(second.userId, "one", "only"),
+        ]);
+
+      await executeMerge(tx, params);
+
+      const rows = await tx
+        .select({
+          key: userPreferences.key,
+          value: userPreferences.value,
+        })
+        .from(userPreferences)
+        .where(eq(userPreferences.userId, kept.userId))
+        .orderBy(userPreferences.key);
+      expect(rows).toEqual([
+        { key: "both", value: "kept" },
+        { key: "olds", value: "newer" },
+        { key: "one", value: "only" },
+      ]);
+    });
+  });
+
+  it("moves sent reminders, with one active copy of each", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      const subjectId = (await addUser(tx, "Subject")).userId;
+      const reminder = (
+        recipientUserId: number,
+        step: number,
+        releasedAt: string | null = null,
+      ) => ({
+        reminderKey: "merge_test",
+        subjectId,
+        recipientUserId,
+        step,
+        releasedAt,
+      });
+      const ids = (
+        await tx
+          .insert(reminderDeliveries)
+          .values([
+            reminder(first.userId, 1),
+            reminder(kept.userId, 1),
+            reminder(first.userId, 1, "2026-01-01"),
+            reminder(first.userId, 2),
+            reminder(second.userId, 2),
+            reminder(second.userId, 3),
+          ])
+          .returning({ id: reminderDeliveries.id })
+      ).map((row) => row.id);
+
+      await executeMerge(tx, params);
+
+      const rows = await tx
+        .select({ id: reminderDeliveries.id })
+        .from(reminderDeliveries)
+        .where(eq(reminderDeliveries.recipientUserId, kept.userId))
+        .orderBy(reminderDeliveries.id);
+      expect(rows.map((row) => row.id)).toEqual([
+        ids[1],
+        ids[2],
+        ids[3],
+        ids[5],
+      ]);
+    });
+  });
+
   it("moves API keys and Slack accounts", async () => {
     await fixture(async (tx) => {
       const { kept, first, params } = await addAccounts(tx);
@@ -677,8 +762,18 @@ describe("executeMerge", () => {
         .update(schema.users)
         .set({ meta: { brought_by: first.userId, my_f3_why: "Health" } })
         .where(eq(schema.users.id, kept.userId));
+      await tx
+        .update(schema.users)
+        .set({ meta: { brought_by: other.userId } })
+        .where(eq(schema.users.id, second.userId));
 
-      await executeMerge(tx, params);
+      const summary = await executeMerge(tx, params);
+
+      // The kept account's own value goes, so the old account's is lost too.
+      expect(summary.oldAccounts.map((old) => old.lostProfileFields)).toEqual([
+        [],
+        ["brought_by"],
+      ]);
 
       const rows = await tx
         .select({ id: schema.users.id, meta: schema.users.meta })

@@ -2061,7 +2061,7 @@
     },
     "/v1/account-merge/admin-direct-merge": {
       "post": {
-        "description": "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while an old account is linked to Slack or part of an open merge request. Requires a signed-in F3 Nation admin; API keys are refused.",
+        "description": "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile of an old account still has the old email, and while an old account is part of an open merge request. Requires a signed-in F3 Nation admin; API keys are refused.",
         "operationId": "accountMerge.adminDirectMerge",
         "parameters": [
           {
@@ -2080,11 +2080,15 @@
                   },
                   "keptEmail": {
                     "description": "Email of the account to keep.",
+                    "maxLength": 320,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "oldEmails": {
                     "description": "Emails of the accounts to merge into the kept one and delete, 1 to 5.",
                     "items": {
+                      "maxLength": 320,
+                      "minLength": 1,
                       "type": "string"
                     },
                     "maxItems": 5,
@@ -2118,6 +2122,45 @@
                     "committed": {
                       "description": "Whether the merge was carried out.",
                       "type": "boolean"
+                    },
+                    "slack": {
+                      "description": "Slack profiles of the old accounts, as checked for this call.",
+                      "items": {
+                        "properties": {
+                          "status": {
+                            "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                            "enum": [
+                              "clear",
+                              "holds_email",
+                              "could_not_check",
+                              "check_failed"
+                            ],
+                            "type": "string"
+                          },
+                          "userName": {
+                            "description": "Name of the Slack profile.",
+                            "type": "string"
+                          },
+                          "workspace": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Slack workspace name, or null if unknown."
+                          }
+                        },
+                        "required": [
+                          "workspace",
+                          "userName",
+                          "status"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     },
                     "summary": {
                       "description": "What the merge does, or did when committed is true.",
@@ -2949,7 +2992,8 @@
                   },
                   "required": [
                     "committed",
-                    "summary"
+                    "summary",
+                    "slack"
                   ],
                   "type": "object"
                 }
@@ -3127,7 +3171,7 @@
             "schema": {
               "description": "Defaults to the caller's latest request.",
               "exclusiveMinimum": 0,
-              "maximum": 9007199254740991,
+              "maximum": 2147483647,
               "minimum": -9007199254740991,
               "type": "integer"
             }
@@ -3173,6 +3217,52 @@
                                     ],
                                     "description": "When an admin override takes effect, or null if none."
                                   },
+                                  "slack": {
+                                    "anyOf": [
+                                      {
+                                        "items": {
+                                          "properties": {
+                                            "status": {
+                                              "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                              "enum": [
+                                                "clear",
+                                                "holds_email",
+                                                "could_not_check",
+                                                "check_failed"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "userName": {
+                                              "description": "Name of the Slack profile.",
+                                              "type": "string"
+                                            },
+                                            "workspace": {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "type": "null"
+                                                }
+                                              ],
+                                              "description": "Slack workspace name, or null if unknown."
+                                            }
+                                          },
+                                          "required": [
+                                            "workspace",
+                                            "userName",
+                                            "status"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        "type": "array"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked."
+                                  },
                                   "status": {
                                     "description": "How far proving this email has got.",
                                     "enum": [
@@ -3188,7 +3278,8 @@
                                   "email",
                                   "status",
                                   "codeExpiresAt",
-                                  "holdUntil"
+                                  "holdUntil",
+                                  "slack"
                                 ],
                                 "type": "object"
                               },
@@ -3201,6 +3292,17 @@
                             "id": {
                               "description": "Merge request ID.",
                               "type": "number"
+                            },
+                            "slackCheckedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "When Slack was last checked (ISO 8601), or null if never."
                             },
                             "status": {
                               "description": "Only an open request can be acted on.",
@@ -3734,7 +3836,11 @@
                                                 "avatarUrl",
                                                 "emergencyContact",
                                                 "emergencyPhone",
-                                                "emergencyNotes"
+                                                "emergencyNotes",
+                                                "start_date_override",
+                                                "brought_by",
+                                                "f3_name_origin",
+                                                "my_f3_why"
                                               ],
                                               "type": "string"
                                             },
@@ -4048,6 +4154,7 @@
                             "id",
                             "status",
                             "expiresAt",
+                            "slackCheckedAt",
                             "emails",
                             "summary"
                           ],
@@ -4091,6 +4198,8 @@
                   "oldEmails": {
                     "description": "Emails of the caller's other accounts, 1 to 5.",
                     "items": {
+                      "maxLength": 320,
+                      "minLength": 1,
                       "type": "string"
                     },
                     "maxItems": 5,
@@ -4146,6 +4255,52 @@
                                 ],
                                 "description": "When an admin override takes effect, or null if none."
                               },
+                              "slack": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "properties": {
+                                        "status": {
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "enum": [
+                                            "clear",
+                                            "holds_email",
+                                            "could_not_check",
+                                            "check_failed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "userName": {
+                                          "description": "Name of the Slack profile.",
+                                          "type": "string"
+                                        },
+                                        "workspace": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "Slack workspace name, or null if unknown."
+                                        }
+                                      },
+                                      "required": [
+                                        "workspace",
+                                        "userName",
+                                        "status"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked."
+                              },
                               "status": {
                                 "description": "How far proving this email has got.",
                                 "enum": [
@@ -4161,7 +4316,8 @@
                               "email",
                               "status",
                               "codeExpiresAt",
-                              "holdUntil"
+                              "holdUntil",
+                              "slack"
                             ],
                             "type": "object"
                           },
@@ -4174,6 +4330,17 @@
                         "id": {
                           "description": "Merge request ID.",
                           "type": "number"
+                        },
+                        "slackCheckedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When Slack was last checked (ISO 8601), or null if never."
                         },
                         "status": {
                           "description": "Only an open request can be acted on.",
@@ -4707,7 +4874,11 @@
                                             "avatarUrl",
                                             "emergencyContact",
                                             "emergencyPhone",
-                                            "emergencyNotes"
+                                            "emergencyNotes",
+                                            "start_date_override",
+                                            "brought_by",
+                                            "f3_name_origin",
+                                            "my_f3_why"
                                           ],
                                           "type": "string"
                                         },
@@ -5021,6 +5192,7 @@
                         "id",
                         "status",
                         "expiresAt",
+                        "slackCheckedAt",
                         "emails",
                         "summary"
                       ],
@@ -5058,7 +5230,7 @@
             "schema": {
               "description": "Merge request ID. It must be the caller's own.",
               "exclusiveMinimum": 0,
-              "maximum": 9007199254740991,
+              "maximum": 2147483647,
               "minimum": -9007199254740991,
               "type": "integer"
             }
@@ -5103,6 +5275,52 @@
                                 ],
                                 "description": "When an admin override takes effect, or null if none."
                               },
+                              "slack": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "properties": {
+                                        "status": {
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "enum": [
+                                            "clear",
+                                            "holds_email",
+                                            "could_not_check",
+                                            "check_failed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "userName": {
+                                          "description": "Name of the Slack profile.",
+                                          "type": "string"
+                                        },
+                                        "workspace": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "Slack workspace name, or null if unknown."
+                                        }
+                                      },
+                                      "required": [
+                                        "workspace",
+                                        "userName",
+                                        "status"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked."
+                              },
                               "status": {
                                 "description": "How far proving this email has got.",
                                 "enum": [
@@ -5118,7 +5336,8 @@
                               "email",
                               "status",
                               "codeExpiresAt",
-                              "holdUntil"
+                              "holdUntil",
+                              "slack"
                             ],
                             "type": "object"
                           },
@@ -5131,6 +5350,17 @@
                         "id": {
                           "description": "Merge request ID.",
                           "type": "number"
+                        },
+                        "slackCheckedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When Slack was last checked (ISO 8601), or null if never."
                         },
                         "status": {
                           "description": "Only an open request can be acted on.",
@@ -5664,7 +5894,11 @@
                                             "avatarUrl",
                                             "emergencyContact",
                                             "emergencyPhone",
-                                            "emergencyNotes"
+                                            "emergencyNotes",
+                                            "start_date_override",
+                                            "brought_by",
+                                            "f3_name_origin",
+                                            "my_f3_why"
                                           ],
                                           "type": "string"
                                         },
@@ -5978,6 +6212,7 @@
                         "id",
                         "status",
                         "expiresAt",
+                        "slackCheckedAt",
                         "emails",
                         "summary"
                       ],
@@ -6000,9 +6235,1029 @@
         ]
       }
     },
+    "/v1/account-merge/request/{requestId}/refresh-slack": {
+      "post": {
+        "description": "Asks Slack again whether a profile in any workspace still has one of the old emails, which would block the merge. Runs at most once a minute per request.",
+        "operationId": "accountMerge.refreshSlack",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "description": "Merge request ID. It must be the caller's own.",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "request": {
+                      "description": "The merge request after the call.",
+                      "properties": {
+                        "emails": {
+                          "description": "The old emails in the request.",
+                          "items": {
+                            "properties": {
+                              "codeExpiresAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the code last sent stops working, or null if none."
+                              },
+                              "email": {
+                                "description": "The old email.",
+                                "type": "string"
+                              },
+                              "holdUntil": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When an admin override takes effect, or null if none."
+                              },
+                              "slack": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "properties": {
+                                        "status": {
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "enum": [
+                                            "clear",
+                                            "holds_email",
+                                            "could_not_check",
+                                            "check_failed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "userName": {
+                                          "description": "Name of the Slack profile.",
+                                          "type": "string"
+                                        },
+                                        "workspace": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "Slack workspace name, or null if unknown."
+                                        }
+                                      },
+                                      "required": [
+                                        "workspace",
+                                        "userName",
+                                        "status"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked."
+                              },
+                              "status": {
+                                "description": "How far proving this email has got.",
+                                "enum": [
+                                  "awaiting_code",
+                                  "verified",
+                                  "declined",
+                                  "override_hold"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "email",
+                              "status",
+                              "codeExpiresAt",
+                              "holdUntil",
+                              "slack"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "expiresAt": {
+                          "description": "When an open request expires (ISO 8601).",
+                          "type": "string"
+                        },
+                        "id": {
+                          "description": "Merge request ID.",
+                          "type": "number"
+                        },
+                        "slackCheckedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When Slack was last checked (ISO 8601), or null if never."
+                        },
+                        "status": {
+                          "description": "Only an open request can be acted on.",
+                          "enum": [
+                            "open",
+                            "cancelled",
+                            "declined",
+                            "expired",
+                            "completed"
+                          ],
+                          "type": "string"
+                        },
+                        "summary": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "achievements": {
+                                  "description": "Achievements awarded.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "apiKeys": {
+                                  "description": "API keys owned. They always move.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "attendance": {
+                                  "description": "Attendance records per outcome.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Duplicates for a workout that is already covered. Their credit is not lost.",
+                                      "properties": {
+                                        "attended": {
+                                          "description": "Attendance records for past workouts.",
+                                          "type": "number"
+                                        },
+                                        "coQ": {
+                                          "description": "How many of the records are as Co-Q.",
+                                          "type": "number"
+                                        },
+                                        "planned": {
+                                          "description": "Planned (pre-workout sign-up) records.",
+                                          "type": "number"
+                                        },
+                                        "q": {
+                                          "description": "How many of the records are as Q.",
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "attended",
+                                        "planned",
+                                        "q",
+                                        "coQ"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, before any credit is copied.",
+                                      "properties": {
+                                        "attended": {
+                                          "description": "Attendance records for past workouts.",
+                                          "type": "number"
+                                        },
+                                        "coQ": {
+                                          "description": "How many of the records are as Co-Q.",
+                                          "type": "number"
+                                        },
+                                        "planned": {
+                                          "description": "Planned (pre-workout sign-up) records.",
+                                          "type": "number"
+                                        },
+                                        "q": {
+                                          "description": "How many of the records are as Q.",
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "attended",
+                                        "planned",
+                                        "q",
+                                        "coQ"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "moving": {
+                                      "description": "Moves to the kept account.",
+                                      "properties": {
+                                        "attended": {
+                                          "description": "Attendance records for past workouts.",
+                                          "type": "number"
+                                        },
+                                        "coQ": {
+                                          "description": "How many of the records are as Co-Q.",
+                                          "type": "number"
+                                        },
+                                        "planned": {
+                                          "description": "Planned (pre-workout sign-up) records.",
+                                          "type": "number"
+                                        },
+                                        "q": {
+                                          "description": "How many of the records are as Q.",
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "attended",
+                                        "planned",
+                                        "q",
+                                        "coQ"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "upgraded": {
+                                      "description": "Records on the kept account that get higher Q or Co-Q credit from a duplicate.",
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted",
+                                    "upgraded"
+                                  ],
+                                  "type": "object"
+                                },
+                                "connections": {
+                                  "description": "Sign-in accounts, sessions, OAuth codes and tokens, and Strava connections. An old account's are always deleted.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "expansionRequests": {
+                                  "description": "Requests to start a new region.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "keptAccount": {
+                                  "description": "The account that stays.",
+                                  "properties": {
+                                    "email": {
+                                      "description": "The account's email.",
+                                      "type": "string"
+                                    },
+                                    "f3Name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ],
+                                      "description": "F3 name, or null if unset."
+                                    },
+                                    "userId": {
+                                      "description": "F3 user ID.",
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "userId",
+                                    "email",
+                                    "f3Name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "oldAccounts": {
+                                  "description": "The accounts that are merged in and then deleted.",
+                                  "items": {
+                                    "properties": {
+                                      "email": {
+                                        "description": "The account's email.",
+                                        "type": "string"
+                                      },
+                                      "f3Name": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ],
+                                        "description": "F3 name, or null if unset."
+                                      },
+                                      "lostProfileFields": {
+                                        "description": "Profile fields set on this account and empty on the kept one. They are not copied, so their values are lost.",
+                                        "items": {
+                                          "enum": [
+                                            "f3Name",
+                                            "firstName",
+                                            "lastName",
+                                            "phone",
+                                            "homeRegionId",
+                                            "avatarUrl",
+                                            "emergencyContact",
+                                            "emergencyPhone",
+                                            "emergencyNotes",
+                                            "start_date_override",
+                                            "brought_by",
+                                            "f3_name_origin",
+                                            "my_f3_why"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "userId": {
+                                        "description": "F3 user ID.",
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "userId",
+                                      "email",
+                                      "f3Name",
+                                      "lostProfileFields"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "positions": {
+                                  "description": "Positions held in orgs.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "roles": {
+                                  "description": "Roles on regions, AOs and other orgs.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "slackIdentities": {
+                                  "description": "Slack accounts linked to the user. They always move.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "keptAccount",
+                                "oldAccounts",
+                                "attendance",
+                                "roles",
+                                "positions",
+                                "achievements",
+                                "expansionRequests",
+                                "apiKeys",
+                                "slackIdentities",
+                                "connections"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "What merging the proven accounts would do. Null while no email is proven, and for a closed request."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "expiresAt",
+                        "slackCheckedAt",
+                        "emails",
+                        "summary"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "request"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Check Slack again for your merge request",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
     "/v1/account-merge/request/{requestId}/send-code": {
       "post": {
-        "description": "Emails a 6-digit code to one old email of the signed-in user's open request. It works for 10 minutes and replaces the previous code. At most 5 codes are sent to one email in 24 hours.",
+        "description": "Emails a 6-digit code to one old email of the signed-in user's open request. It works for 10 minutes and replaces the previous code. At most 5 codes are sent to one email in 24 hours, counting ones that could not be delivered.",
         "operationId": "accountMerge.sendCode",
         "parameters": [
           {
@@ -6015,7 +7270,7 @@
             "schema": {
               "description": "Merge request ID. It must be the caller's own.",
               "exclusiveMinimum": 0,
-              "maximum": 9007199254740991,
+              "maximum": 2147483647,
               "minimum": -9007199254740991,
               "type": "integer"
             }
@@ -6028,6 +7283,8 @@
                 "properties": {
                   "email": {
                     "description": "An old email in the request.",
+                    "maxLength": 320,
+                    "minLength": 1,
                     "type": "string"
                   }
                 },
@@ -6079,6 +7336,52 @@
                                 ],
                                 "description": "When an admin override takes effect, or null if none."
                               },
+                              "slack": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "properties": {
+                                        "status": {
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "enum": [
+                                            "clear",
+                                            "holds_email",
+                                            "could_not_check",
+                                            "check_failed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "userName": {
+                                          "description": "Name of the Slack profile.",
+                                          "type": "string"
+                                        },
+                                        "workspace": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "Slack workspace name, or null if unknown."
+                                        }
+                                      },
+                                      "required": [
+                                        "workspace",
+                                        "userName",
+                                        "status"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked."
+                              },
                               "status": {
                                 "description": "How far proving this email has got.",
                                 "enum": [
@@ -6094,7 +7397,8 @@
                               "email",
                               "status",
                               "codeExpiresAt",
-                              "holdUntil"
+                              "holdUntil",
+                              "slack"
                             ],
                             "type": "object"
                           },
@@ -6107,6 +7411,17 @@
                         "id": {
                           "description": "Merge request ID.",
                           "type": "number"
+                        },
+                        "slackCheckedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When Slack was last checked (ISO 8601), or null if never."
                         },
                         "status": {
                           "description": "Only an open request can be acted on.",
@@ -6640,7 +7955,11 @@
                                             "avatarUrl",
                                             "emergencyContact",
                                             "emergencyPhone",
-                                            "emergencyNotes"
+                                            "emergencyNotes",
+                                            "start_date_override",
+                                            "brought_by",
+                                            "f3_name_origin",
+                                            "my_f3_why"
                                           ],
                                           "type": "string"
                                         },
@@ -6954,6 +8273,7 @@
                         "id",
                         "status",
                         "expiresAt",
+                        "slackCheckedAt",
                         "emails",
                         "summary"
                       ],
@@ -6991,7 +8311,7 @@
             "schema": {
               "description": "Merge request ID. It must be the caller's own.",
               "exclusiveMinimum": 0,
-              "maximum": 9007199254740991,
+              "maximum": 2147483647,
               "minimum": -9007199254740991,
               "type": "integer"
             }
@@ -7009,6 +8329,8 @@
                   },
                   "email": {
                     "description": "An old email in the request.",
+                    "maxLength": 320,
+                    "minLength": 1,
                     "type": "string"
                   }
                 },
@@ -7061,6 +8383,52 @@
                                 ],
                                 "description": "When an admin override takes effect, or null if none."
                               },
+                              "slack": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "properties": {
+                                        "status": {
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "enum": [
+                                            "clear",
+                                            "holds_email",
+                                            "could_not_check",
+                                            "check_failed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "userName": {
+                                          "description": "Name of the Slack profile.",
+                                          "type": "string"
+                                        },
+                                        "workspace": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "Slack workspace name, or null if unknown."
+                                        }
+                                      },
+                                      "required": [
+                                        "workspace",
+                                        "userName",
+                                        "status"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked."
+                              },
                               "status": {
                                 "description": "How far proving this email has got.",
                                 "enum": [
@@ -7076,7 +8444,8 @@
                               "email",
                               "status",
                               "codeExpiresAt",
-                              "holdUntil"
+                              "holdUntil",
+                              "slack"
                             ],
                             "type": "object"
                           },
@@ -7089,6 +8458,17 @@
                         "id": {
                           "description": "Merge request ID.",
                           "type": "number"
+                        },
+                        "slackCheckedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When Slack was last checked (ISO 8601), or null if never."
                         },
                         "status": {
                           "description": "Only an open request can be acted on.",
@@ -7622,7 +9002,11 @@
                                             "avatarUrl",
                                             "emergencyContact",
                                             "emergencyPhone",
-                                            "emergencyNotes"
+                                            "emergencyNotes",
+                                            "start_date_override",
+                                            "brought_by",
+                                            "f3_name_origin",
+                                            "my_f3_why"
                                           ],
                                           "type": "string"
                                         },
@@ -7936,6 +9320,7 @@
                         "id",
                         "status",
                         "expiresAt",
+                        "slackCheckedAt",
                         "emails",
                         "summary"
                       ],
@@ -12290,13 +13675,18 @@
                   },
                   "eventTypeId": {
                     "description": "Deprecated: use `eventTypeIds`. A single event type id.",
-                    "type": "number"
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "eventTypeIds": {
-                    "description": "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+                    "description": "Event types to associate (at most 1000). An empty array clears the association; omit the field to leave it untouched.",
                     "items": {
-                      "type": "number"
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
                     },
+                    "maxItems": 1000,
                     "type": "array"
                   },
                   "fngCount": {
@@ -13652,6 +15042,82 @@
           }
         },
         "summary": "Get past events where user is Q/Co-Q",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/reassign": {
+      "post": {
+        "description": "Moves the listed event instances to an AO and replaces each one's event types with the one sent, in one transaction: if any of them is refused, none changes. Every event instance must exist, the AO must be active, and the event type must be active and either nation-wide or from the AO's region. The caller must be an editor of the AO and of every org the event instances are in now. Nothing else on an event instance changes. Repeating a call has no further effect.",
+        "operationId": "eventInstance.reassign",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "aoId": {
+                    "description": "Org ID of the AO to move them to",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "eventInstanceIds": {
+                    "description": "The event instances to move, active or not (at most 1000). A repeated id counts once.",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "eventTypeId": {
+                    "description": "The event type that replaces all of their current ones",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventInstanceIds",
+                  "aoId",
+                  "eventTypeId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reassignedCount": {
+                      "description": "How many event instances now have that AO and event type through this call",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "reassignedCount"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Reassign event instances to an AO",
         "tags": [
           "event-instance"
         ]
@@ -21492,6 +22958,125 @@
         ]
       }
     },
+    "/v1/me/preferences": {
+      "get": {
+        "description": "Return the authenticated user's preferences, with the default for anything they never set. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+        "operationId": "me.preferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get own preferences",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/v1/me/preferences/{key}": {
+      "put": {
+        "description": "Save one preference of the authenticated user and return them all. Repeating it changes nothing. A value of the wrong shape returns BAD_REQUEST. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+        "operationId": "me.setPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "The preference to set",
+              "enum": [
+                "home_region_nudge"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "value": {
+                    "description": "Whether the person may be nudged about changing their home region",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Set one of your own preferences",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/v1/me/profile": {
       "get": {
         "description": "Return the authenticated user's full profile including PII, roles, and position assignments in a single call.",
@@ -27524,6 +29109,295 @@
         "summary": "List regions for the region directory",
         "tags": [
           "region-pages"
+        ]
+      }
+    },
+    "/v1/reminder/preferences/{userId}": {
+      "get": {
+        "description": "Return what a member chose about being contacted, with the default for anything they never set. Read it right before each message, so a choice saved while a job runs is honored. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.preferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "description": "F3 user id of the member",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    },
+                    "userId": {
+                      "description": "F3 user id of the member",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get a member's preferences",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/{reminder}/claim": {
+      "post": {
+        "description": "Work out who is due a reminder about a person, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every `intervalDays` Central calendar days after the person was added. If several were missed, only the latest is claimed. Hand back claims that weren't delivered with `/v1/reminder/{reminder}/release`. `fng_followup` goes to the FNG's battle buddy and whoever brought him, at most 3 times, and can be claimed until 7 days after the last one falls due; an FNG without a battle buddy gets none. Returns CONFLICT, with nothing recorded, when another request holds the person's user record or reminders for too long, or when someone due the reminder is being deleted. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.claim",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "reminder",
+            "required": true,
+            "schema": {
+              "description": "Which reminder: `fng_followup` is about an FNG, to his contacts",
+              "enum": [
+                "fng_followup"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "intervalDays": {
+                    "description": "Days between reminders, as the person's region has it set",
+                    "maximum": 30,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "subjectId": {
+                    "description": "F3 user id of the person the reminder is about, such as the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "subjectId",
+                  "intervalDays"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reminder": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "claims": {
+                              "description": "Who to send this reminder to, one claim each",
+                              "items": {
+                                "properties": {
+                                  "id": {
+                                    "description": "The claim's id. Pass it back to release the claim",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  "userId": {
+                                    "description": "F3 user id of the person to remind",
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "userId"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "daysSinceAdded": {
+                              "description": "Central calendar days since the person was added",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "isLast": {
+                              "description": "True if no reminder follows it",
+                              "type": "boolean"
+                            },
+                            "step": {
+                              "description": "Which reminder this is, counting from 1",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "step",
+                            "isLast",
+                            "daysSinceAdded",
+                            "claims"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The reminder to send now, or null if there is none"
+                    }
+                  },
+                  "required": [
+                    "reminder"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Claim the reminder due now",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/{reminder}/release": {
+      "post": {
+        "description": "Undo claims whose message definitely wasn't delivered, so a later claim returns those people again. Don't release a claim whose message may have arrived. Repeating a release is safe: claiming again gives a new id, so an old release can't undo it. Returns CONFLICT, with nothing changed, when another request holds the person's user record for too long. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.release",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "reminder",
+            "required": true,
+            "schema": {
+              "description": "Which reminder: `fng_followup` is about an FNG, to his contacts",
+              "enum": [
+                "fng_followup"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "claimIds": {
+                    "description": "Ids of the claims whose message wasn't delivered",
+                    "items": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "subjectId": {
+                    "description": "F3 user id of the person the reminder is about, such as the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "subjectId",
+                  "claimIds"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "releasedClaimIds": {
+                      "description": "The claims this call released. One released earlier, or that isn't a claim of this reminder about this person, is left out",
+                      "items": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "releasedClaimIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Release claims that weren't delivered",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },

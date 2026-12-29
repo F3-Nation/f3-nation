@@ -12,6 +12,7 @@ import {
   exists,
   gt,
   inArray,
+  isNull,
   lte,
   ne,
   notInArray,
@@ -20,6 +21,7 @@ import {
   sql,
 } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
+import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
 
 export type MergeTx = Parameters<Parameters<AppDb["transaction"]>[0]>[0];
 
@@ -535,12 +537,17 @@ const hasValue = (value: unknown) =>
   typeof value === "string" ? value.trim() !== "" : value != null;
 
 type User = typeof schema.users.$inferSelect;
-const lostProfileFields = (old: User, kept: User) => [
+const lostProfileFields = (old: User, kept: User, oldIds: number[]) => [
   ...PROFILE_FIELDS.filter(
     (field) => hasValue(old[field]) && !hasValue(kept[field]),
   ),
   ...META_PROFILE_FIELDS.filter(
-    (field) => hasValue(old.meta?.[field]) && !hasValue(kept.meta?.[field]),
+    (field) =>
+      hasValue(old.meta?.[field]) &&
+      (!hasValue(kept.meta?.[field]) ||
+        // The merge clears a reference from the kept account to itself.
+        (field === "brought_by" &&
+          oldIds.includes(Number(kept.meta?.[field])))),
   ),
 ];
 
@@ -567,7 +574,11 @@ const readMerge = async (
       userId: user.id,
       email: user.email,
       f3Name: user.f3Name,
-      lostProfileFields: lostProfileFields(user, keptUser),
+      lostProfileFields: lostProfileFields(
+        user,
+        keptUser,
+        oldUsers.map((old) => old.id),
+      ),
     })),
     attendance: {
       kept: countAttendance(attendance.kept),
@@ -772,6 +783,63 @@ const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
     .update(expansions)
     .set({ userId: keptId })
     .where(inArray(expansions.userId, oldIds));
+
+  const preferences = userPreferences;
+  const otherPreference = aliasedTable(preferences, "other");
+  await tx.delete(preferences).where(
+    and(
+      inArray(preferences.userId, oldIds),
+      exists(
+        tx
+          .select(one)
+          .from(otherPreference)
+          .where(
+            and(
+              eq(otherPreference.key, preferences.key),
+              winner(
+                otherPreference.userId,
+                sql`(${otherPreference.updated}, ${otherPreference.userId}) > (${preferences.updated}, ${preferences.userId})`,
+              ),
+            ),
+          ),
+      ),
+    ),
+  );
+  await tx
+    .update(preferences)
+    .set({ userId: keptId })
+    .where(inArray(preferences.userId, oldIds));
+
+  // Moved so that a reminder already sent to an old account isn't sent again.
+  const reminders = reminderDeliveries;
+  const otherReminder = aliasedTable(reminders, "other");
+  await tx.delete(reminders).where(
+    and(
+      inArray(reminders.recipientUserId, oldIds),
+      isNull(reminders.releasedAt),
+      exists(
+        tx
+          .select(one)
+          .from(otherReminder)
+          .where(
+            and(
+              eq(otherReminder.reminderKey, reminders.reminderKey),
+              eq(otherReminder.subjectId, reminders.subjectId),
+              eq(otherReminder.step, reminders.step),
+              isNull(otherReminder.releasedAt),
+              winner(
+                otherReminder.recipientUserId,
+                sql`${otherReminder.id} < ${reminders.id}`,
+              ),
+            ),
+          ),
+      ),
+    ),
+  );
+  await tx
+    .update(reminders)
+    .set({ recipientUserId: keptId })
+    .where(inArray(reminders.recipientUserId, oldIds));
 };
 
 const applyAttendance = async (

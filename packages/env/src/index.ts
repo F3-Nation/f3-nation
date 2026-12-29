@@ -53,8 +53,8 @@ export const env = createEnv({
     NEXT_PUBLIC_API_URL: z.string().min(1),
     NEXT_PUBLIC_AUTH_URL: z.url().optional(),
     NEXT_PUBLIC_MAP_URL: z.string().min(1),
-    // Base URL of the Me app, for links in emails. Unset, the API uses the
-    // channel's known host, or localhost:3003.
+    // Base URL of the Me app, for links in emails. Unset, staging and
+    // prod use their own host, and other channels localhost:3003.
     NEXT_PUBLIC_ME_URL: z.url().optional(),
     NEXT_PUBLIC_CHANNEL: z.enum([
       "local",

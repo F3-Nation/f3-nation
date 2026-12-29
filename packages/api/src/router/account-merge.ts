@@ -43,7 +43,20 @@ import {
 const DEADLOCK_SQLSTATE = "40P01";
 const MAX_OLD_ACCOUNTS = 5;
 
-const emailSchema = z.string().trim().toLowerCase().pipe(z.email());
+/** Postgres text can't hold this character. */
+const NUL = "\u0000";
+const withoutNul = (value: string) => !value.includes(NUL);
+/**
+ * An email that has to match an existing account. Its format isn't checked:
+ * accounts exist whose stored email a format check would refuse.
+ */
+const emailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(320)
+  .refine(withoutNul, "Invalid character");
 
 /** Stores who ran a direct merge and why, as a completed, overridden request. */
 const recordDirectMerge = async (
@@ -79,6 +92,7 @@ const requestIdSchema = z.coerce
   .number()
   .int()
   .positive()
+  .max(2147483647)
   .describe("Merge request ID. It must be the caller's own.");
 const oldEmailSchema = emailSchema.describe("An old email in the request.");
 const requestOutput = z.object({
@@ -197,7 +211,7 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Email a code to an old address",
       description:
-        "Emails a 6-digit code to one old email of the signed-in user's open request. It works for 10 minutes and replaces the previous code. At most 5 codes are sent to one email in 24 hours.",
+        "Emails a 6-digit code to one old email of the signed-in user's open request. It works for 10 minutes and replaces the previous code. At most 5 codes are sent to one email in 24 hours, counting ones that could not be delivered.",
     })
     .output(requestOutput)
     .handler(async ({ context: ctx, input }) => ({
@@ -280,6 +294,7 @@ export const accountMergeRouter = {
           .trim()
           .min(1)
           .max(1000)
+          .refine(withoutNul, "Invalid character")
           .describe("Why this merge is done by an admin. Stored with it."),
         commit: z
           .boolean()

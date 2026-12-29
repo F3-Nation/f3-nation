@@ -20,7 +20,7 @@ nothing can create a new account with it.
   [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts)
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
   the trigger on `users` in
-  [migration 0052](../../packages/db/drizzle/0052_refuse_retired_emails.sql).
+  [migration 0053](../../packages/db/drizzle/0053_refuse_retired_emails.sql).
   The merge itself is
   [`packages/api/src/lib/account-merge.ts`](../../packages/api/src/lib/account-merge.ts),
   the Slack check is
@@ -66,7 +66,8 @@ nothing can create a new account with it.
 
 ### Requesting
 
-A refusal carries a machine-readable reason in the error's `data.reason`.
+A refusal below carries a machine-readable reason in the error's `data.reason`.
+A request, email or link that isn't the caller's fails with `NOT_FOUND`.
 
 - **AC-1** — GIVEN a signed-in user WHEN they submit one to five old emails
   THEN a merge request is created for their account. Each email is pinned to
@@ -75,7 +76,9 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
 - **AC-2** — GIVEN a submission WHEN any email has no F3 user, is the
   requester's own email (case-insensitive), is already in another open
   request, or belongs to an account that is the kept account of another open
-  request THEN the call fails with `BAD_REQUEST` and no request is created.
+  request THEN the call fails with `BAD_REQUEST` and no request is created. The
+  refusal shows which emails have an account, so a user gets 20 tries an hour,
+  counted by each API instance.
 - **AC-3** — GIVEN a requester whose account is listed as an old email in
   another open request, or who already has an open request, WHEN they submit
   THEN the call fails with `CONFLICT` and nothing is created.
@@ -103,8 +106,8 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
   about the same old email in a request has the same link.
 - **AC-8** — GIVEN five codes already sent to one old email in the last 24
   hours, over all requests, WHEN another is requested THEN the call fails with
-  `TOO_MANY_REQUESTS` and no email is sent. A code that could not be emailed
-  doesn't count.
+  `TOO_MANY_REQUESTS` and no email is sent. A code that could not be
+  delivered counts too, because each code allows more guesses.
 - **AC-9** — GIVEN a valid code WHEN the requester enters it from their own
   signed-in session THEN that old email is verified. The same code entered for
   a different request or from another user's session is rejected. After five
@@ -149,6 +152,8 @@ A refusal carries a machine-readable reason in the error's `data.reason`.
   the kept account. Where both accounts held the same item, one copy is kept,
   and the higher of Q, Co-Q or PAX credit for the same event is kept. Where
   several old accounts held it, the earliest award or expansion request moves.
+  Preferences and sent reminders move too: the kept account's preference wins,
+  then the one an old account changed last.
   Old Slack identities are linked to the kept account, not deleted. Old
   sign-in accounts, sessions, OAuth codes and tokens, and Strava connections
   are deleted, no profile field is copied, the old accounts are deleted, and no

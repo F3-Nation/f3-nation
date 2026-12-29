@@ -6,6 +6,7 @@ import { env } from "@acme/env";
 import { mail, Templates } from "@acme/mail";
 import type { TemplateType } from "@acme/mail";
 
+import { createMergeRequest } from "../lib/account-merge-requests";
 import * as logger from "../logger";
 import { API_KEY_SESSION_USER_ID } from "../shared";
 import {
@@ -182,18 +183,47 @@ describe("asking for a merge", () => {
   });
 
   it("opens only one of two requests that list each other", async () => {
-    await signIn("kept");
-    const first = create([address("old")]);
-    await signIn("old");
-    const second = create([address("kept")]);
-
-    const results = await Promise.allSettled([first, second]);
-
-    expect(results.map((result) => result.status).sort()).toEqual([
-      "fulfilled",
-      "rejected",
+    const results = await Promise.allSettled([
+      createMergeRequest(db, ids.kept, [address("old")]),
+      createMergeRequest(db, ids.old, [address("kept")]),
     ]);
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected")).toMatchObject({
+      reason: { data: { reason: "listed_in_open_request" } },
+    });
     expect(await requestCount()).toBe(1);
+  });
+
+  it("refuses a listed email that someone else has registered since", async () => {
+    await create();
+    await db
+      .update(schema.users)
+      .set({ email: address("moved") })
+      .where(eq(schema.users.id, ids.old));
+    await db
+      .update(schema.users)
+      .set({ email: address("old") })
+      .where(eq(schema.users.id, ids.second));
+
+    await signIn("stranger");
+    await expect(create()).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      data: { reason: "email_in_open_request" },
+    });
+  });
+
+  it("limits how often one user can try emails", async () => {
+    for (let i = 0; i < 20; i++)
+      await expect(create([address("nobody")])).rejects.toMatchObject({
+        data: { reason: "email_not_found" },
+      });
+    await expect(create()).rejects.toMatchObject({
+      code: "TOO_MANY_REQUESTS",
+      data: { reason: "too_many_requests" },
+    });
+    await signIn("stranger");
+    await expect(create()).resolves.toMatchObject({ status: "open" });
   });
 });
 
@@ -231,6 +261,19 @@ describe("reading a request", () => {
       { userId: ids.old, label: "old key", count: 1 },
     ]);
     expect(JSON.stringify(request)).not.toContain("second key");
+  });
+
+  it("hides an old account again once the request closes", async () => {
+    const { id } = await create();
+    await send(id);
+    const { request } = await verify(id, lastCode().code);
+    expect(request.summary).not.toBeNull();
+
+    const { request: closed } = await accountMerge.cancel({ requestId: id });
+    expect(closed).toMatchObject({
+      summary: null,
+      emails: [{ status: "verified" }],
+    });
   });
 
   it("hides an account whose email changed after it was proven", async () => {
@@ -432,7 +475,11 @@ describe("proving an email", () => {
       data: { reason: "code_expired" },
     });
 
+    // A new code allows five more.
     await send(id);
+    await expect(verify(id, wrongCode(lastCode().code))).rejects.toMatchObject({
+      data: { reason: "code_wrong" },
+    });
     expect((await verify(id, lastCode().code)).request.emails[0]?.status).toBe(
       "verified",
     );
@@ -478,20 +525,47 @@ describe("proving an email", () => {
     await expect(send(id)).resolves.toBeDefined();
   });
 
-  it("doesn't count a code that couldn't be emailed", async () => {
+  it("counts codes that couldn't be emailed", async () => {
     const logError = vi.spyOn(logger, "logError").mockReturnValue(undefined);
     const { id } = await create();
-    sendMail.mockRejectedValueOnce(new Error(`refused ${address("old")}`));
+    sendMail.mockRejectedValue(new Error(`refused ${address("old")}`));
 
-    await expect(send(id)).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+    for (let i = 0; i < 5; i++)
+      await expect(send(id)).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+    await expect(send(id)).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
 
     const row = await emailRow(id);
-    expect(row).toMatchObject({ codeHash: null, codeSentAt: [] });
-    expect(logError.mock.calls).toEqual([
-      [
-        "api.account_merge.code_send_failed",
-        { requestId: id, emailId: row.id },
-      ],
+    expect(logError.mock.calls[0]).toEqual([
+      "api.account_merge.code_send_failed",
+      { requestId: id, emailId: row.id },
+    ]);
+  });
+
+  it("holds its limits when calls run at the same time", async () => {
+    const { id } = await create();
+    const sends = await Promise.allSettled(
+      Array.from({ length: 8 }, () => send(id)),
+    );
+    expect(sends.filter((r) => r.status === "fulfilled")).toHaveLength(5);
+
+    const { codeHash } = await emailRow(id);
+    expect(codeHash).not.toBeNull();
+    const codes = sent(Templates.accountMergeCode).map(({ code }) => code);
+    const wrong = ["111111", "222222", "333333", "444444", "555555", "666666"]
+      .concat("777777", "888888", "999999", "121212", "131313")
+      .filter((code) => !codes.includes(code))
+      .slice(0, 6);
+    const guesses = await Promise.allSettled(
+      wrong.map((code) => verify(id, code)),
+    );
+    const reasons = guesses.map(
+      (r) =>
+        r.status === "rejected" &&
+        (r.reason as { data: { reason: string } }).data.reason,
+    );
+    expect(reasons.sort()).toEqual([
+      "code_expired",
+      ...Array.from({ length: 5 }, () => "code_wrong"),
     ]);
   });
 
@@ -570,11 +644,19 @@ describe("cancelling and expiry", () => {
       data: { reason: "request_closed", status: "expired" },
     };
 
-    await expect(send(id)).rejects.toMatchObject(closed);
-    await expect(verify(id, code)).rejects.toMatchObject(closed);
-    await expect(
-      accountMerge.decline({ token: tokenOf({ declineUrl }) }),
-    ).rejects.toMatchObject(closed);
+    // Each call has to notice the expiry by itself.
+    for (const call of [
+      () => send(id),
+      () => verify(id, code),
+      () => accountMerge.cancel({ requestId: id }),
+      () => accountMerge.decline({ token: tokenOf({ declineUrl }) }),
+    ]) {
+      await db
+        .update(requests)
+        .set({ status: "open" })
+        .where(eq(requests.id, id));
+      await expect(call()).rejects.toMatchObject(closed);
+    }
     expect((await accountMerge.get()).request?.status).toBe("expired");
     expect((await create()).status).toBe("open");
   });

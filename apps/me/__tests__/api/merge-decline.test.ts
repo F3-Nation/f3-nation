@@ -44,6 +44,7 @@ describe.each([
   it.each([
     ["NOT_FOUND", 404, 0],
     ["CONFLICT", 409, 0],
+    ["TOO_MANY_REQUESTS", 429, 0],
     ["INTERNAL_SERVER_ERROR", 503, 1],
   ])("turns %s into %i", async (code, status, logged) => {
     call.mockRejectedValue(new ORPCError(code));
