@@ -959,6 +959,15 @@ def test_text_and_rich_text_names_use_workspace_context():
     assert block["elements"][0]["elements"][0]["type"] == "user"
 
 
+def test_text_names_every_channel_mention_in_order_including_repeats():
+    client = MagicMock()
+    client.conversations_list.return_value = {"channels": [{"id": "CA", "name": "ao-a"}, {"id": "CB", "name": "ao-b"}]}
+
+    text = helper_functions.replace_user_channel_ids("<#CB> <#CA> <#CB>", SimpleNamespace(team_id="T"), client, None)
+
+    assert text == "ao-b ao-a ao-b"
+
+
 def test_rich_text_channels_are_named_with_one_list_request():
     client = MagicMock()
     client.conversations_list.return_value = {

@@ -374,6 +374,16 @@ def test_send_now_posts_in_that_regions_channel_and_saves_the_attendees(brook):
     assert _result(client)[0] == "Complete!"
 
 
+def test_the_downrange_sender_name_is_not_escaped(brook, monkeypatch):
+    monkeypatch.setitem(USERS, 42, "Salt & Pepper")
+
+    orb.handle_other_region_backblast_post(_submit_body(), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    downrange = brook.cross_post.call_args.kwargs
+    assert downrange["poster_name"] == "Salt & Pepper"
+    assert downrange["q_name"] == "Salt &amp; Pepper"
+
+
 def test_save_and_send_later_saves_without_posting(brook):
     client = MagicMock()
 

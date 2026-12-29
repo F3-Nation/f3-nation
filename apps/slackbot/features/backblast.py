@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import re
 import time
 from collections import defaultdict
 from datetime import datetime
@@ -1595,6 +1596,42 @@ def _send_with_text_fallback(send, blocks: list, fallback_text: str, logger: Log
         return send(**{**kwargs, "text": fallback_text})
 
 
+def _mention_free_sections(text: str) -> List[str]:
+    """Split escaped mrkdwn into pieces that each fit a section block, with their mentions defused.
+
+    A piece ends at a line break or space if possible, and that whitespace is dropped. Each piece is defused after the
+    cut, which can part an @ from the letter or URL that kept it from being a mention.
+    """
+    if len(text) <= SLACK_SECTION_TEXT_LIMIT:
+        return [defuse_mentions(text)]
+    # Defusing adds at most one character to every two.
+    room = SLACK_SECTION_TEXT_LIMIT * 2 // 3
+    pieces = []
+    while len(text) > room:
+        cut = text.rfind("\n", 1, room + 1)
+        if cut == -1:
+            cut = text.rfind(" ", room // 2, room + 1)
+        if cut == -1:
+            cut = room
+            # Keep an escaped character such as `&amp;` whole.
+            entity = text.rfind("&", cut - 4, cut)
+            if entity != -1 and ";" not in text[entity:cut]:
+                cut = entity
+        pieces.append(text[:cut])
+        text = text[cut:].lstrip()
+    if text:
+        pieces.append(text)
+    return [defuse_mentions(piece) for piece in pieces]
+
+
+def _shortened(text: str, limit: int) -> str:
+    """Cut escaped, defused text to `limit` characters, dropping an @name or escaped character that the cut splits.
+
+    A name cut short could notify a channel: `@hereford` in a URL would become `@here`.
+    """
+    return text if len(text) <= limit else re.sub(r"(?:@[\u2060\w]*|&[a-z]*)\Z", "", text[:limit])
+
+
 def cross_post_downrange(
     logger: Logger,
     *,
@@ -1623,12 +1660,12 @@ def cross_post_downrange(
     """Post a copy of a backblast in the downrange channel of each attendee's home region other than the event's, for
     the regions that accept them, and record the posts in the event's `meta.downrange_posts`.
 
-    The names, `title`, `fngs_formatted`, `count` and `custom_fields` values go into mrkdwn, so a caller escapes them.
-    `image_alt_text`, which describes each photo, and `poster_name`, the Q as the message's sender, are plain text, so
-    they stay unescaped. `moleskin` must already be free of mentions, since it is posted in other workspaces. With
-    `update_existing`, a region that already has a copy gets it updated instead of a new one. Each region's post or
-    update is best effort: a failed one is logged and the rest still get theirs; a region whose settings or bot client
-    can't be loaded is skipped.
+    The names, `title`, `fngs_formatted`, `count` and `custom_fields` values go into mrkdwn, so a caller escapes them,
+    except `fallback_region_name`, which is escaped here. `image_alt_text`, which describes each photo, and
+    `poster_name`, the Q as the message's sender, are plain text, so they stay unescaped. `moleskin` must already be
+    free of mentions, since it is posted in other workspaces. With `update_existing`, a region that already has a copy
+    gets it updated instead of a new one. Each region's post or update is best effort: a failed one is logged and the
+    rest still get theirs; a region whose settings or bot client can't be loaded is skipped.
     """
     if not user_ids:
         return
@@ -1698,7 +1735,10 @@ def cross_post_downrange(
             cross_post_msg = defuse_mentions(cross_post_msg)
 
             cross_blocks = [
-                slack_orm.SectionBlock(label=cross_post_msg).as_form_field(),
+                *(
+                    slack_orm.SectionBlock(label=text).as_form_field()
+                    for text in _mention_free_sections(cross_post_msg)
+                ),
                 moleskin,
             ]
 
@@ -1719,9 +1759,12 @@ def cross_post_downrange(
                 ).as_form_field()
             )
 
-            # Shown alone when Slack won't take the blocks, so it carries the moleskine too.
+            # Shown alone when Slack won't take the blocks, so it carries the moleskine too. A long header leaves the
+            # moleskine up to half the space.
             moleskin_text = defuse_mentions(parse_rich_block(moleskin, escape_text=True))
-            fallback_text = f"{cross_post_msg}\n\n{moleskin_text}"[:SLACK_TEXT_FALLBACK_MAX_CHARS]
+            moleskin_room = min(len(moleskin_text), SLACK_TEXT_FALLBACK_MAX_CHARS // 2)
+            header_text = _shortened(cross_post_msg, SLACK_TEXT_FALLBACK_MAX_CHARS - moleskin_room - len("\n\n"))
+            fallback_text = _shortened(f"{header_text}\n\n{moleskin_text}", SLACK_TEXT_FALLBACK_MAX_CHARS)
             dr_client = slack_client_for_team(dr_slack_space.team_id)
             if dr_client is None:
                 continue
@@ -1735,7 +1778,7 @@ def cross_post_downrange(
                     logger,
                     channel=existing_post["channel"],
                     ts=existing_post["ts"],
-                    text=cross_post_msg[:1500],
+                    text=_shortened(cross_post_msg, 1500),
                     username=f"{poster_name} (via F3 Nation)",
                     icon_url=icon_url,
                 )
@@ -1746,7 +1789,7 @@ def cross_post_downrange(
                     fallback_text,
                     logger,
                     channel=dr_settings.downrange_channel,
-                    text=cross_post_msg[:1500],
+                    text=_shortened(cross_post_msg, 1500),
                     username=f"{poster_name} (via F3 Nation)",
                     icon_url=icon_url,
                 )

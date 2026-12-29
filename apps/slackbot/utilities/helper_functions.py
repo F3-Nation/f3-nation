@@ -1084,11 +1084,17 @@ def escape_mrkdwn(text: str) -> str:
 
 # Matches a URL or an email address, so that an @ inside it is skipped, or the @ that starts a mention. Slack makes no
 # mention of an @ right after an unaccented letter or digit, with or without an underscore between them. The URL part
-# stops at a word that notifies a whole channel, because where Slack ends a link can't be told reliably.
+# stops at a word that notifies a whole channel, because where Slack ends a link can't be told reliably. Slack
+# also links an address typed without `https://` or `www.`: on these common domains, an @ after a slash is skipped.
+# It doesn't link one with a single-letter name, such as `x.com`.
 _NOTIFIES_CHANNEL = r"@(?:channel|here|everyone|group)(?![A-Za-z0-9])"
 _URL_CHAR = rf"(?!{_NOTIFIES_CHANNEL})(?:[\w!#$%'+,./:;=?@-]|~(?=\w))"
+_COMMON_DOMAIN = (
+    r"(?<![^\s(])(?:[A-Za-z0-9][A-Za-z0-9-]*\.)*[A-Za-z0-9][A-Za-z0-9-]+\.(?:com|org|net|edu|gov|io|co|us|be|me|tv|app)"
+)
 _LINK_OR_MENTION_AT = re.compile(
-    rf"(?:https?://|www\.)[A-Za-z0-9](?:&amp;(?!@)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&amp;(?!@)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    rf"|{_COMMON_DOMAIN}/(?:[A-Za-z0-9_.-]+/)*(?!{_NOTIFIES_CHANNEL})@(?=\w)"
     r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
     r"|@(?=\w)"
 )
@@ -1099,8 +1105,9 @@ def defuse_mentions(text: str) -> str:
 
     Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
     and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `@here` or
-    another word that notifies a channel gets the joiner too, so that link no longer works. Any other `@name` in a URL
-    or right after one is left alone, so in rare cases it can still mention that one person."""
+    another word that notifies a channel gets the joiner too, so that link no longer works, and so does an `@name` in an
+    address typed without `https://` or `www.`, unless it follows a slash on a common domain such as `.com`. Any other
+    `@name` in a URL or right after one is left alone, so in rare cases it can still mention that one person."""
     return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
 
 

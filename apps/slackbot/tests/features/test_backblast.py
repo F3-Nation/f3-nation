@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import sys
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -1930,6 +1931,7 @@ def _downrange(
     image_alt_text="Workout",
     image_urls=(),
     moleskin_text="Great workout",
+    custom_fields=None,
 ):
     """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100.
 
@@ -1978,7 +1980,7 @@ def _downrange(
             pax_names="User 1, User 2",
             fngs_formatted="",
             count=2,
-            custom_fields={},
+            custom_fields=custom_fields or {},
             moleskin={
                 "type": "rich_text",
                 "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": moleskin_text}]}],
@@ -2134,6 +2136,131 @@ def test_a_downrange_copy_sent_as_text_has_no_mentions():
 
     text = client.chat_postMessage.call_args.kwargs["text"]
     assert "T @\u2060here" in text and text.endswith("\n\nM @\u2060channel")
+
+
+def test_a_long_downrange_header_is_split_into_sections_slack_accepts():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    fields = {"Notes": "&amp;" * 800, "Song": "Eye of the Tiger"}
+
+    _downrange(
+        [2], record=MagicMock(), clients={"T_DR": client}, custom_fields=fields, image_urls=["https://x.test/a.png"]
+    )
+
+    blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+    sections = [block["text"]["text"] for block in blocks if block["type"] == "section"]
+    assert [block["type"] for block in blocks] == ["section"] * len(sections) + ["rich_text", "image", "context"]
+    assert all(0 < len(section) <= 3000 for section in sections)
+    assert sections[0].endswith("*COUNT*: 2") and sections[1].startswith("*Notes*: &amp;")
+    assert all(section.count("&") == section.count("&amp;") for section in sections)
+    assert "".join(sections).count("&amp;") == 800 and sections[-1].endswith("\n*Song*: Eye of the Tiger")
+
+
+@pytest.mark.parametrize(("start", "before"), [("", ""), ("", "_"), ("https://example.com/", "/")])
+@pytest.mark.parametrize("typed", ["@here", "@dredd", "@channelX"])
+def test_splitting_a_long_downrange_header_makes_no_mention(start, before, typed):
+    """An @ after a letter or in a URL is no mention, until a cut parts it from them or shortens the word after it."""
+    for length in range(1950, 2001):
+        client = MagicMock()
+        client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+        text = (start + "x" * length)[:length] + before + typed + " " + "y" * 1500
+
+        _downrange([2], record=MagicMock(), clients={"T_DR": client}, custom_fields={"Notes": text})
+
+        blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+        sections = [block["text"]["text"] for block in blocks if block["type"] == "section"]
+        assert len(sections) > 2 and all(len(section) <= 3000 for section in sections)
+        assert not any(re.search(r"^[_/]?@\w|/@channel$", section) for section in sections)
+        assert "".join(sections).replace("\u2060", "").replace(" ", "").endswith(text.replace(" ", ""))
+
+
+def test_a_downrange_header_is_split_only_past_slacks_limit():
+    def sections(title):
+        client = MagicMock()
+        client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+        _downrange([2], record=MagicMock(), clients={"T_DR": client}, title=title)
+        blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+        return [block["text"]["text"] for block in blocks if block["type"] == "section"]
+
+    fits = "x" * (3000 - len(sections("")[0]))
+
+    assert [len(section) for section in sections(fits)] == [3000]
+    assert len(sections(fits + "x")) > 1
+
+
+def test_an_edited_downrange_copy_gets_a_split_header_and_a_shortened_preview():
+    client = MagicMock()
+    post = {"team_id": "T_DR", "channel": "C_DR", "ts": "1.000"}
+    title = f"https://example.com/{'x' * 1454}/@hereford {'y' * 3000}"
+
+    _downrange(
+        [2], record=MagicMock(), clients={"T_DR": client}, existing_posts=[post], update_existing=True, title=title
+    )
+
+    client.chat_postMessage.assert_not_called()
+    sent = client.chat_update.call_args.kwargs
+    assert [block["type"] for block in sent["blocks"]].count("section") > 1
+    assert sent["text"].endswith("x/") and "\n\n" not in sent["text"]
+
+
+def test_defusing_many_mentions_after_a_split_keeps_each_section_within_slacks_limit():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    notes = "https://example.com/" + "x" * 2951 + "/@d" * 2000
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, custom_fields={"Notes": notes})
+
+    blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+    assert max(len(block["text"]["text"]) for block in blocks if block["type"] == "section") <= 3000
+
+
+@pytest.mark.parametrize(
+    ("in_title", "moleskin_text", "paddings"),
+    [(True, "m" * 5000, range(1400, 2000)), (False, "https://example.com/{}/@hereford m", range(3750, 3900))],
+)
+def test_shortening_the_text_of_a_downrange_copy_makes_no_mention(in_title, moleskin_text, paddings):
+    """`@hereford` in a URL is no mention, but cut to `@here` it would be."""
+    for padding in paddings:
+        client = MagicMock()
+        client.chat_postMessage.side_effect = [
+            SlackApiError("refused", {"error": "invalid_blocks"}),
+            {"channel": "C_DR", "ts": "999.000"},
+        ]
+        title = f"https://example.com/{'x' * padding}/@hereford &amp;" if in_title else "Workout"
+
+        _downrange(
+            [2],
+            record=MagicMock(),
+            clients={"T_DR": client},
+            title=title,
+            moleskin_text=moleskin_text.format("x" * padding),
+        )
+
+        texts = [call.kwargs["text"] for call in client.chat_postMessage.call_args_list]
+        assert len(texts[1]) <= 4000
+        assert not any(re.search(r"@here(?!ford)|&(?!amp;)", text) for text in texts)
+
+
+@pytest.mark.parametrize("moleskin_text", ["Great workout", "Long workout " * 400])
+def test_a_long_downrange_header_leaves_room_for_the_moleskin_in_the_text_copy(moleskin_text):
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_DR", "ts": "999.000"},
+    ]
+
+    _downrange(
+        [2],
+        record=MagicMock(),
+        clients={"T_DR": client},
+        custom_fields={"Notes": "&amp;" * 800},
+        moleskin_text=moleskin_text,
+    )
+
+    text = client.chat_postMessage.call_args.kwargs["text"]
+    assert 3990 < len(text) <= 4000 and text.startswith(":airplane: *Downrange! Workout*")
+    shown = text.split("\n\n")[1]
+    assert moleskin_text.startswith(shown) and len(shown) >= min(len(moleskin_text), 2000)
 
 
 @pytest.mark.parametrize(
