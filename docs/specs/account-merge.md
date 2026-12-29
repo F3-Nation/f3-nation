@@ -20,7 +20,7 @@ nothing can create a new account with it.
   [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts)
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
   the trigger on `users` in
-  [migration 0052](../../packages/db/drizzle/0052_refuse_retired_emails.sql).
+  [migration 0053](../../packages/db/drizzle/0053_refuse_retired_emails.sql).
   The merge itself is
   [`packages/api/src/lib/account-merge.ts`](../../packages/api/src/lib/account-merge.ts),
   requests, codes and declines are in
@@ -135,6 +135,8 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   the kept account. Where both accounts held the same item, one copy is kept,
   and the higher of Q, Co-Q or PAX credit for the same event is kept. Where
   several old accounts held it, the earliest award or expansion request moves.
+  Preferences and sent reminders move too: the kept account's preference wins,
+  then the one an old account changed last.
   Old Slack identities are linked to the kept account, not deleted. Old
   sign-in accounts, sessions, OAuth codes and tokens, and Strava connections
   are deleted, no profile field is copied, the old accounts are deleted, and no

@@ -314,6 +314,16 @@
       "scope": ["apps/region-pages/**", "packages/api/**", "apps/api/**"]
     },
     {
+      "path": "docs/specs/reminders.md",
+      "description": "Feature spec: Reminder preferences and deliveries. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "packages/api/**",
+        "apps/api/**",
+        "packages/db/**",
+        "packages/db-python/**"
+      ]
+    },
+    {
       "path": "docs/specs/series-status-cascade.md",
       "description": "Feature spec: Series status cascade. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["packages/api/**"]
@@ -396,6 +406,11 @@
       "path": "docs/specs/slack-home-region-nudges.md",
       "description": "Feature spec: Home-region nudge activity attribution and API-owned destination eligibility.",
       "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-paxminer-mapping.md",
+      "description": "Feature spec: Reassigning imported PAXminer events to an AO, all-or-nothing calls, partial results and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**", "packages/api/**"]
     },
     {
       "path": "docs/specs/slackbot-workspace-identities.md",

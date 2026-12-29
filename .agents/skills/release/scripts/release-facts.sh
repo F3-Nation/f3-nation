@@ -184,7 +184,6 @@ untagged="$(jq -r --argjson tags "$tags_json" \
 [ -z "$untagged" ] || die "no release tag on $release_sha at origin for: $(tr '\n' ' ' <<<"$untagged")"
 
 pending_json='[]'
-homepage_deploy="not_in_release"
 if [ "$(jq 'length' <<<"$tags_json")" -gt 0 ]; then
   # A run with parallel deploy jobs (Slackbot's service and scripts) stays
   # in_progress while one job waits for approval, so both states are read and
@@ -206,23 +205,16 @@ if [ "$(jq 'length' <<<"$tags_json")" -gt 0 ]; then
     || die "can't read the deploy run lists"
   while IFS=$'\t' read -r run_id workflow tag; do
     [ -n "$run_id" ] || continue
-    environments="$(gh api "repos/$repo/actions/runs/$run_id/pending_deployments" | jq '[.[].environment.name]')" \
+    # A staging environment waiting is the run's Staging approval, which the
+    # Staging plan handles; only a Production approval makes it pending here.
+    environments="$(gh api "repos/$repo/actions/runs/$run_id/pending_deployments" \
+      | jq '[.[].environment.name | select(test("-(staging|nonprod)$") | not)]')" \
       || die "can't read the pending deployments of run $run_id"
     [ "$(jq 'length' <<<"$environments")" -gt 0 ] || continue
     pending_json="$(jq --argjson id "$run_id" --arg workflow "$workflow" --arg tag "$tag" \
       --argjson envs "$environments" \
       '. + [{run_id: $id, workflow: $workflow, tag: $tag, environments: $envs}]' <<<"$pending_json")"
   done <<<"$runs_tsv"
-
-  homepage_tag="$(jq -r '.[] | select(startswith("homepage@"))' <<<"$tags_json" | head -n 1)"
-  if [ -n "$homepage_tag" ]; then
-    homepage_deploy="$(gh run list --repo "$repo" --workflow deploy-homepage.yml --branch "$homepage_tag" \
-      --limit 1 --json status,conclusion \
-      | jq -r 'if length == 0 then "missing"
-               elif .[0].status != "completed" then "pending"
-               else .[0].conclusion end')" \
-      || die "can't read the Homepage deploy run for $homepage_tag"
-  fi
 fi
 
 # Components with a deploy-<component>.yml workflow at the release commit. A
@@ -235,13 +227,11 @@ deployable_json="$(git ls-tree --full-name --name-only "$release_sha" .github/wo
 apps_shipping_json="$(jq -c --argjson deployable "$deployable_json" \
   '[.[] | sub("@[^@]*$"; "") | select(. != "analytics" and IN($deployable[]))] | unique' <<<"$tags_json")"
 
-# Release tags whose deploy has no deployment waiting for approval: already
-# approved, failed, cancelled, still deploying to Staging, or started again
-# from main. The Homepage deploys without approval and Analytics is left out
-# of the plans.
+# Release tags whose deploy has no Production deployment waiting for approval:
+# already approved, failed, cancelled, still waiting for or deploying to
+# Staging, or started again from main. Analytics is left out of the plans.
 missing_runs_json="$(jq -c --argjson pending "$pending_json" --argjson apps "$apps_shipping_json" \
   '[.[] | select(sub("@[^@]*$"; "") | IN($apps[]))
-    | select(startswith("homepage@") | not)
     | select(. as $t | $pending | map(.tag) | index($t) | not)]' <<<"$tags_json")"
 
 jq -n \
@@ -258,11 +248,10 @@ jq -n \
   --argjson unlisted "$unlisted_json" \
   --argjson release_steps "$release_steps_json" \
   --argjson pending "$pending_json" \
-  --arg homepage "$homepage_deploy" \
   --argjson missing_runs "$missing_runs_json" \
   '{repo: $repo, pr: $pr, merged_at: $merged_at, release_sha: $release_sha,
     previous_release_sha: $previous_sha, components: $components, tags: $tags,
     apps_shipping: $apps_shipping, migrations: $migrations, env_files_changed: $env_files,
     commits_without_pr: $unlisted, release_steps: $release_steps,
     pending_deploys: $pending,
-    tags_without_waiting_run: $missing_runs, homepage_deploy: $homepage}'
+    tags_without_waiting_run: $missing_runs}'
