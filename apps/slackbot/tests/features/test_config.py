@@ -1,6 +1,7 @@
 import os
 import sys
 from contextlib import nullcontext
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -11,6 +12,50 @@ from features import config
 from utilities import constants
 from utilities.database.orm import SlackSettings
 from utilities.slack import actions
+
+
+@pytest.mark.parametrize(
+    ("org_id", "user_id", "override", "expect_admin", "expect_achievements"),
+    [
+        pytest.param(42, 1, False, True, True, id="enabled-admin"),
+        pytest.param(43, 1, False, True, False, id="excluded-admin"),
+        pytest.param(42, 2, False, False, False, id="member"),
+        pytest.param(42, 2, True, True, True, id="admin-override"),
+    ],
+)
+def test_settings_menu(monkeypatch, org_id, user_id, override, expect_admin, expect_achievements):
+    monkeypatch.delenv("SECRET_ADMIN_PASSWORD", raising=False)
+    monkeypatch.setattr(config, "ALL_USERS_ARE_ADMINS", override)
+    monkeypatch.setattr(constants, "ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS", [42])
+    monkeypatch.setattr(config, "get_user", MagicMock(return_value=SimpleNamespace(user_id=user_id)))
+    admins = [(SimpleNamespace(id=1), SimpleNamespace(slack_id="U1"))]
+    monkeypatch.setattr(config, "get_admin_users", MagicMock(return_value=admins))
+    promote = MagicMock()
+    monkeypatch.setattr(config, "make_user_admin", promote)
+    region = SlackSettings(team_id="T1", org_id=org_id)
+
+    for view_id in ("V1", "V2"):
+        client = MagicMock()
+        body = {"user_id": f"U{user_id}", "text": "", actions.LOADING_ID: view_id}
+        config.build_config_form(body, client, MagicMock(), {}, region)
+
+        client.views_update.assert_called_once()
+        update = client.views_update.call_args.kwargs
+        assert update["view_id"] == view_id
+        view = update["view"]
+        assert view["type"] == "modal"
+        assert view["callback_id"] == actions.CONFIG_CALLBACK_ID
+        buttons = [
+            element["action_id"]
+            for block in view["blocks"]
+            if block["type"] == "actions"
+            for element in block["elements"]
+            if element["type"] == "button"
+        ]
+        assert actions.CONFIG_USER_SETTINGS in buttons
+        assert (actions.CONFIG_CALENDAR in buttons) == expect_admin
+        assert buttons.count(actions.CONFIG_ACHIEVEMENTS) == int(expect_achievements)
+        promote.assert_not_called()
 
 
 def selected_values(**overrides):
