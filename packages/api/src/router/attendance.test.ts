@@ -4185,6 +4185,90 @@ describe("Attendance Router", () => {
       }
     });
 
+    it("should give the member Q when their HC is saved at the same moment", async () => {
+      for (let round = 0; round < 5; round++) {
+        const eventInstanceId = await setUpEvent();
+        const userId = await newUserId();
+        const client = createTestClient();
+
+        const results = await Promise.allSettled([
+          client.attendance.takeQ({ eventInstanceId, userId }),
+          client.attendance.createPlanned({
+            eventInstanceId,
+            userId,
+            attendanceType: "pax",
+            keepExisting: true,
+          }),
+        ]);
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
+      }
+    });
+
+    it("should let the same member's two simultaneous takeQ calls both succeed", async () => {
+      for (let round = 0; round < 5; round++) {
+        const eventInstanceId = await setUpEvent();
+        const userId = await newUserId();
+        const takeQ = () =>
+          createTestClient().attendance.takeQ({ eventInstanceId, userId });
+
+        const results = await Promise.allSettled([takeQ(), takeQ()]);
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
+      }
+    });
+
+    it("should assign Q to a member whose HC is saved at the same moment", async () => {
+      for (let round = 0; round < 5; round++) {
+        const eventInstanceId = await setUpEvent();
+        const userId = await newUserId();
+        const client = createTestClient();
+
+        const results = await Promise.allSettled([
+          client.attendance.assignQAndCoQs({
+            eventInstanceId,
+            qUserId: userId,
+          }),
+          client.attendance.createPlanned({
+            eventInstanceId,
+            userId,
+            attendanceType: "pax",
+            keepExisting: true,
+          }),
+        ]);
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
+      }
+    });
+
+    it("should keep one actual record when createActual runs twice at once", async () => {
+      for (let round = 0; round < 5; round++) {
+        const eventInstanceId = await setUpEvent();
+        const userId = await newUserId();
+        const createActual = () =>
+          createTestClient().attendance.createActual({
+            eventInstanceId,
+            userId,
+          });
+
+        const results = await Promise.allSettled([
+          createActual(),
+          createActual(),
+        ]);
+
+        expect(rejectionMessages(results)).toEqual([]);
+        expect(
+          await db
+            .select({ isPlanned: schema.attendance.isPlanned })
+            .from(schema.attendance)
+            .where(eq(schema.attendance.eventInstanceId, eventInstanceId)),
+        ).toEqual([{ isPlanned: false }]);
+      }
+    });
+
     it("should refuse takeQ with CONFLICT when another Q commits first", async () => {
       const eventInstanceId = await setUpEvent();
       const holder = await newUserId();

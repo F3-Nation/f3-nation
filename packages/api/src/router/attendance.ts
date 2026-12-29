@@ -116,7 +116,11 @@ async function writeAttendanceType(
 /**
  * Gives `userId` a planned or actual record of `attendanceType` on the event
  * instance, changing the type of their existing record or creating one.
- * Returns the record's id.
+ * Returns the record's id. Call it inside a transaction.
+ *
+ * Another request can create the same record between the lookup and the
+ * insert. The insert then waits for that request to commit and is skipped, and
+ * the second lookup finds the record.
  */
 async function upsertAttendance(
   db: AttendanceWriter,
@@ -132,37 +136,51 @@ async function upsertAttendance(
     attendanceType: AttendanceType;
   },
 ): Promise<number> {
-  const [existing] = await db
-    .select({ id: schema.attendance.id })
-    .from(schema.attendance)
-    .where(
-      and(
-        eq(schema.attendance.eventInstanceId, eventInstanceId),
-        eq(schema.attendance.userId, userId),
-        eq(schema.attendance.isPlanned, isPlanned),
-      ),
-    );
+  const updateExisting = async (): Promise<number | undefined> => {
+    const [existing] = await db
+      .select({ id: schema.attendance.id })
+      .from(schema.attendance)
+      .where(
+        and(
+          eq(schema.attendance.eventInstanceId, eventInstanceId),
+          eq(schema.attendance.userId, userId),
+          eq(schema.attendance.isPlanned, isPlanned),
+        ),
+      );
+    // A record deleted since the lookup counts as missing.
+    return existing &&
+      (await writeAttendanceType(db, existing.id, attendanceType))
+      ? existing.id
+      : undefined;
+  };
+  const insert = () =>
+    db
+      .insert(schema.attendance)
+      .values({ eventInstanceId, userId, isPlanned, attendanceType });
 
-  // A record deleted since the lookup gets a new one below.
-  if (
-    existing &&
-    (await writeAttendanceType(db, existing.id, attendanceType))
-  ) {
-    return existing.id;
-  }
+  const existingId = await updateExisting();
+  if (existingId !== undefined) return existingId;
 
-  const [created] = await db
-    .insert(schema.attendance)
-    .values({ eventInstanceId, userId, isPlanned, attendanceType })
+  // No conflict target: with one on only the per-user key, a second first-time
+  // Q for the same person can hit the one-planned-Q index and look like
+  // someone else took the spot.
+  const [created] = await insert()
+    .onConflictDoNothing()
     .returning({ id: schema.attendance.id });
+  if (created) return created.id;
 
-  if (!created) {
+  const concurrentId = await updateExisting();
+  if (concurrentId !== undefined) return concurrentId;
+
+  // Someone else's planned Q skipped the insert. This one fails on that index,
+  // which callers report as a conflict.
+  const [retried] = await insert().returning({ id: schema.attendance.id });
+  if (!retried) {
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
       message: "Failed to create attendance record",
     });
   }
-
-  return created.id;
+  return retried.id;
 }
 
 /**
