@@ -2137,6 +2137,8 @@ describe("Event Instance Router", () => {
           const { eventTag, instance, input, readSaved } = await setup();
           const link = schema.eventTagsXEventInstances;
           const thisTag = eq(schema.eventTags.id, eventTag.id);
+          // Start from the other half: a new link to an active tag, or an
+          // existing link to a retired one. Either would be allowed.
           if (change === "retired") {
             await db.delete(link).where(eq(link.eventInstanceId, instance.id));
           } else {
@@ -2194,6 +2196,89 @@ describe("Event Instance Router", () => {
             message: `Event tag is retired or not available to this org: ${eventTag.id}`,
           });
           expect(await readSaved()).toEqual({ rows: before.rows, tags: [] });
+        },
+      );
+
+      it.each(["a create", "an update"])(
+        "should refuse the old region's tag when the AO moves during %s",
+        async (operation) => {
+          const { eventTag, input } = await setup();
+          const ao = await createTestAO(input.orgId);
+          const destination = await createTestRegion();
+          if (!ao || !destination) throw new Error("Failed to create orgs");
+          const instance = await createTestEventInstance(ao.id);
+          if (!instance) throw new Error("Failed to create event instance");
+          await db
+            .update(schema.eventTags)
+            .set({ specificOrgId: input.orgId })
+            .where(eq(schema.eventTags.id, eventTag.id));
+          const readAo = () =>
+            db
+              .select({
+                name: schema.eventInstances.name,
+                eventTagId: schema.eventTagsXEventInstances.eventTagId,
+              })
+              .from(schema.eventInstances)
+              .leftJoin(
+                schema.eventTagsXEventInstances,
+                eq(
+                  schema.eventTagsXEventInstances.eventInstanceId,
+                  schema.eventInstances.id,
+                ),
+              )
+              .where(eq(schema.eventInstances.orgId, ao.id));
+          const before = await readAo();
+          const client = createTestClient();
+          let save: Promise<unknown> | undefined;
+          try {
+            await db.transaction(async (tx) => {
+              const thisAo = eq(schema.orgs.id, ao.id);
+              await tx
+                .select({ id: schema.orgs.id })
+                .from(schema.orgs)
+                .where(thisAo)
+                .for("update");
+              await tx
+                .update(schema.orgs)
+                .set({ parentId: destination.id })
+                .where(thisAo);
+              const [blocker] = await tx.execute<{ pid: number }>(
+                sql`select pg_backend_pid() as pid`,
+              );
+              save = client.eventInstance
+                .crupdate({
+                  ...input,
+                  ...(operation === "an update" && { id: instance.id }),
+                  orgId: ao.id,
+                  eventTagId: eventTag.id,
+                })
+                .catch((error: unknown) => error);
+              await vi.waitFor(
+                async () => {
+                  const waiting = await db.execute(
+                    sql`select 1 from pg_stat_activity where ${blocker!.pid}::int = any(pg_blocking_pids(pid))`,
+                  );
+                  expect(waiting.length).toBeGreaterThan(0);
+                },
+                { timeout: 3000 },
+              );
+              // An AO move must still be able to lock the workout while the
+              // save waits.
+              await tx
+                .select({ id: schema.eventInstances.id })
+                .from(schema.eventInstances)
+                .where(eq(schema.eventInstances.id, instance.id))
+                .for("no key update", { noWait: true });
+            });
+          } finally {
+            await save;
+          }
+
+          expect(await save).toMatchObject({
+            code: "BAD_REQUEST",
+            message: `Event tag is retired or not available to this org: ${eventTag.id}`,
+          });
+          expect(await readAo()).toEqual(before);
         },
       );
 

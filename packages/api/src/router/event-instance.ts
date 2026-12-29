@@ -208,20 +208,25 @@ async function assertEventTypesExist(
 /**
  * Refuses an event tag that doesn't exist, which would otherwise violate the
  * link table's foreign key and return a 500. A newly assigned tag must also be
- * active and either nation-wide (no `specificOrgId`) or specific to `orgId` or
+ * active and either nation-wide (no `specificOrgId`) or specific to `org` or
  * its parent. A tag the instance already has skips that second check: the
  * Slackbot sends it back when it saves other changes.
  *
- * Call it in the saving transaction, after locking the instance, so neither the
- * instance's tag nor the tag itself can change before the save commits.
+ * Call it in the saving transaction, after locking `org` and then the instance,
+ * so the org's parent, the instance's tag and the tag itself can't change before
+ * the save commits.
  */
 async function assertEventTagAssignable(
   tx: Pick<Context["db"], "select">,
   {
     eventTagId,
     instanceId,
-    orgId,
-  }: { eventTagId: number; instanceId: number | undefined; orgId: number },
+    org,
+  }: {
+    eventTagId: number;
+    instanceId: number | undefined;
+    org: { id: number; parentId: number | null } | undefined;
+  },
 ): Promise<void> {
   const [tag] = await tx
     .select({
@@ -251,14 +256,10 @@ async function assertEventTagAssignable(
     if (linked) return;
   }
 
-  const [org] = await tx
-    .select({ parentId: schema.orgs.parentId })
-    .from(schema.orgs)
-    .where(eq(schema.orgs.id, orgId));
   const isAvailable =
     tag.isActive &&
     (tag.specificOrgId == null ||
-      tag.specificOrgId === orgId ||
+      tag.specificOrgId === org?.id ||
       tag.specificOrgId === org?.parentId);
   if (!isAvailable) {
     throw new ORPCError("BAD_REQUEST", {
@@ -1193,6 +1194,25 @@ export const eventInstanceRouter = {
       } = input;
 
       const result = await ctx.db.transaction(async (tx) => {
+        // AO moves lock the AO before its series and workouts, so lock the hosts
+        // first here too. The tag check needs the new host's parent to hold still.
+        const hosts =
+          eventTagId == null
+            ? []
+            : await tx
+                .select({
+                  id: schema.orgs.id,
+                  parentId: schema.orgs.parentId,
+                })
+                .from(schema.orgs)
+                .where(
+                  inArray(schema.orgs.id, [
+                    input.orgId,
+                    placement?.orgId ?? input.orgId,
+                  ]),
+                )
+                .orderBy(asc(schema.orgs.id))
+                .for("share");
         const target =
           input.seriesId === undefined ? existingSeriesId : input.seriesId;
         const instance = schema.eventInstances;
@@ -1255,7 +1275,7 @@ export const eventInstanceRouter = {
           await assertEventTagAssignable(tx, {
             eventTagId,
             instanceId: input.id,
-            orgId: input.orgId,
+            org: hosts.find(({ id }) => id === input.orgId),
           });
         }
         if (moved && target != null) {
