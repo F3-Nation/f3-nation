@@ -12,7 +12,7 @@ import {
   updateRequests,
   users,
 } from "@acme/db/schema/schema";
-import { DayOfWeek, UserRole } from "@acme/shared/app/enums";
+import { DayOfWeek, EventCategory, UserRole } from "@acme/shared/app/enums";
 
 // USER SCHEMA
 // `created` and `updated` stay strings: the API returns them as Postgres
@@ -96,6 +96,11 @@ export const EventTypeInsertSchema = createInsertSchema(eventTypes, {
   specificOrgId: z.coerce.number().nullish(),
   isActive: z.coerce.boolean().optional(),
   name: (s: z.ZodString) => s.min(1, { error: "Required" }),
+  eventCategory: z.enum(EventCategory, {
+    // Returning undefined keeps Zod's default message, which lists the
+    // accepted values for API callers that send an unknown one.
+    error: (issue) => (issue.input == null ? "Required" : undefined),
+  }),
 });
 export const EventTypeSelectSchema = createSelectSchema(eventTypes);
 
