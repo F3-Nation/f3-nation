@@ -108,8 +108,8 @@ def foreign_references_as_text(
         if not isinstance(node, dict):
             return node
         kind = node.get("type")
-        if kind == "text" and isinstance(node.get("text"), str):
-            return {**node, "text": defuse_mention_codes(node["text"])}
+        if kind in ("text", "link"):
+            return {k: defuse_mention_codes(v) if k in ("text", "url") and v else v for k, v in node.items()}
         if kind == "user":
             return {"type": "text", "text": names.get(node.get("user_id"), "a PAX")}
         if kind == "channel":

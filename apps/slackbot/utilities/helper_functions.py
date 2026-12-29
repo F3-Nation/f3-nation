@@ -1115,8 +1115,9 @@ _LINK_OR_MENTION_AT = re.compile(
 
 def defuse_mention_codes(text: str) -> str:
     """Keep typed mention codes such as `<!channel>`, `<!subteam^S…>` and `<@U…>` from going live where the text is
-    posted without `escape_mrkdwn`. Slack shows the code as text once an invisible word joiner follows its `<`."""
-    return re.sub(r"<(?=[!@])", "<\u2060", text)
+    posted without `escape_mrkdwn`. Slack shows the code as text once an invisible word joiner follows its `<`. A `<`
+    that ends the text gets one too, because styling part of a code splits it into rich text elements joined later."""
+    return re.sub(r"<(?=[!@]|\Z)", "<\u2060", text)
 
 
 def defuse_mentions(text: str) -> str:

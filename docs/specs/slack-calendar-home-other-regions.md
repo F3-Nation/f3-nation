@@ -186,8 +186,8 @@ region decides whether PAX from other regions may take its Qs this way.
   were, except the PAX Vault option, which follows the form, and the Gloom
   Misery Index, which the API works out again from the new count. Mentions in
   the moleskine are converted as AC-13b describes. The title, untaggable PAX
-  and FNGs can't mention anyone either, also when that region edits the
-  backblast: they show as typed.
+  and FNGs typed here can't mention anyone either, also after that region posts
+  or edits the backblast: they show as typed.
   An attendee whose F3 account is inactive is named, and nothing is saved or
   posted; when it is the event's Q or a Co-Q, the member is asked to have that
   region change its Q. When sent now, it is posted in the channel that region saved for

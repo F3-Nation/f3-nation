@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 from datetime import date
 
@@ -13,6 +14,7 @@ import pytest
 from application.event_instance import EventInstanceData
 from features.calendar import other_region_preblast as orp
 from features.calendar.preblast_views import PreblastViews
+from utilities.helper_functions import parse_rich_block
 from utilities.slack import actions
 
 HOME_REGION = SimpleNamespace(org_id=1, team_id="T_HOME")
@@ -1033,3 +1035,20 @@ def test_a_region_can_still_mention_its_own_channel_in_its_own_title(monkeypatch
     info = event_preblast.build_preblast_info(None, MagicMock(), MagicMock(), {}, _brook_settings(), 7)
 
     assert info.preblast_blocks[0]["text"]["text"].startswith("*Preblast: Coupons @channel*")
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        [{"type": "text", "text": "<", "style": {"bold": True}}, {"type": "text", "text": "!channel>"}],
+        [{"type": "text", "text": "Hi <"}, {"type": "text", "text": "@U_SOMEONE>", "style": {"italic": True}}],
+        [{"type": "link", "url": "https://example.com/<!channel>"}],
+    ],
+)
+def test_a_mention_code_split_by_styling_or_put_in_a_link_stays_plain_once_the_text_is_joined(nodes):
+    block = {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": nodes}]}
+    assert re.search("<[!@]", parse_rich_block(block))
+
+    converted = orp.foreign_references_as_text([block], None, None)[0]
+
+    assert not re.search("<[!@]", parse_rich_block(converted))
