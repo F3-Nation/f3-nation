@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.8.1](https://github.com/F3-Nation/f3-nation/compare/me@2.8.0...me@2.8.1) (2026-12-29)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.5.0
+
 ## [2.8.0](https://github.com/F3-Nation/f3-nation/compare/me@2.7.0...me@2.8.0) (2026-12-28)
 
 
