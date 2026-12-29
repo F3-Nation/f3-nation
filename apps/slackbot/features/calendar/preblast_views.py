@@ -26,6 +26,7 @@ from slack_sdk.models.blocks.block_elements import (
 from application.event_instance import EventInstanceData
 from application.preblast import PreblastEventTypeData
 from application.preblast.service import PreblastService
+from utilities.constants import SLACK_SELECT_OPTION_LIMIT
 from utilities.helper_functions import current_date_cst, escape_mrkdwn
 from utilities.slack import actions
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
@@ -235,9 +236,15 @@ class PreblastViews:
             blocks.append(_remove_q_block(actions.EVENT_PREBLAST_REMOVE_Q, event))
 
         # ── Event Tag ────────────────────────────────────────────────────
+        visible_tags = [tag for tag in event_tags if tag.get("name") != "Open" and "id" in tag]
+        if len(visible_tags) > SLACK_SELECT_OPTION_LIMIT:
+            # Always keep the stored tag: with no option for it, saving would clear it.
+            stored = [tag for tag in visible_tags if tag["id"] in event.event_tag_ids[:1]]
+            others = [tag for tag in visible_tags if tag not in stored]
+            visible_tags = others[: SLACK_SELECT_OPTION_LIMIT - len(stored)] + stored
         tag_options = as_selector_options(
-            names=[str(tag.get("name", tag.get("id", ""))) for tag in event_tags if tag.get("name") != "Open"],
-            values=[str(tag["id"]) for tag in event_tags if tag.get("name") != "Open" and "id" in tag],
+            names=[str(tag.get("name", tag["id"])) for tag in visible_tags],
+            values=[str(tag["id"]) for tag in visible_tags],
         )
         blocks.append(
             InputBlock(

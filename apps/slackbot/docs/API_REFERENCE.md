@@ -115,7 +115,7 @@ The FNG reminder and home-region nudge jobs call `/v1/reminder/…` with no acti
 user. The bot's key needs `entities.manage` on F3 Nation. See
 [Reminder preferences and deliveries](../../../docs/specs/reminders.md).
 
-### Event instance dates and event types
+### Event instance dates, event types and event tag
 
 `POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
 `YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
@@ -125,6 +125,11 @@ legacy `eventTypeId`. A retired event type is accepted. An `eventTypeId` of 0
 counts as not sent. When both fields are sent, `eventTypeIds` is used and an
 `eventTypeId` that doesn't exist is ignored, but a negative, fractional or
 out-of-range one still refuses the request.
+
+An `eventTagId` that doesn't exist, or that no tag can have (0 included), is
+refused with a 400. A tag the instance doesn't already have must also be active
+and either nation-wide or specific to the org being saved or its parent, or it is
+refused with a 400. Null clears the tag, and leaving the field out keeps it.
 
 ### Recurring workout end dates
 
