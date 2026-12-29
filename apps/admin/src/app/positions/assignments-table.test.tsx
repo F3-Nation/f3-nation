@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("~/utils/hooks/use-fetch-all-pages", () => ({
   useFetchAllPages: () => ({
     data: mocks.orgs,
-    isLoading: mocks.isLoadingOrgs,
+    isPending: mocks.isLoadingOrgs,
     isError: mocks.isOrgsError,
   }),
 }));

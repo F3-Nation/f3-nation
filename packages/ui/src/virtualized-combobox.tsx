@@ -207,7 +207,7 @@ const VirtualizedCommand = <T,>({
                 </span>
                 <span>{loadingMessage}</span>
               </div>
-            ) : isError ? (
+            ) : isError && options.length === 0 ? (
               <div
                 role="alert"
                 className="py-6 text-center text-sm text-destructive"

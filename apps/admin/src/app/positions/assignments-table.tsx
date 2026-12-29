@@ -50,7 +50,7 @@ export const AssignmentsTable = () => {
 
   const {
     data: orgs,
-    isLoading: isLoadingOrgs,
+    isPending: isLoadingOrgs,
     isError: isOrgsError,
   } = useFetchAllPages({
     path: ["org", "accessible"],
