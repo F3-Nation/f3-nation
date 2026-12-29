@@ -21,7 +21,7 @@ const PROFILES: Record<number, string | null> = {
   9: '{"home_region_nudge_opt_out": "true", "fng_reminders_sent": [1]}',
   10: '{"home_region_nudge_opt_out": true, "fng_reminders_sent": null}',
   11: `{"fng_reminders_sent": {"7": 2, "8": "2", "9": 0, "1": 4, "2": 1.5, "3": -1, "4": {"a": 1}, "5": null,
-        "999": 1, "99999999999": 1, "07": 1, "pax@example.test": 1}}`,
+        "10": 1.0, "999": 1, "99999999999": 1, "07": 1, "pax@example.test": 1}}`,
 };
 
 let db: PGlite;
@@ -85,6 +85,7 @@ it("copies opt-outs and reminder counts out of the profile, and leaves the profi
     [2, 9, 1],
     [3, 7, 2],
     [11, 7, 2],
+    [11, 10, 1],
   ]);
   expect(await profiles()).toEqual(before);
 });
@@ -117,6 +118,7 @@ it("adds only what the old bot saved since the last copy when it runs again", as
     [3, 7, 2],
     [3, 7, 3],
     [11, 7, 2],
+    [11, 10, 1],
   ]);
 
   const settled = [await preferences(), await deliveries()];

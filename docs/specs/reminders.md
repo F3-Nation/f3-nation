@@ -104,7 +104,7 @@ endpoint.
   so its default was used, with the user id and the preference.
 - `fng.reminder_failed` (Slack bot): a claim or a send failed for one FNG, with
   his user id.
-- `fng.reminder_hand_back_failed` (Slack bot): claims weren't released, so those
-  contacts won't be retried, with the claim ids and the FNG's user id.
+- `fng.reminder_hand_back_failed` (Slack bot): a release couldn't be confirmed,
+  so those contacts may not be retried, with the claim ids and the FNG's user id.
 - `slack.home_region_nudge.preference_failed` (Slack bot): a member's preferences
   couldn't be read, so they weren't nudged, with their user id.

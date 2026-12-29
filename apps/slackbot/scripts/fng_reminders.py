@@ -161,7 +161,11 @@ def _remind_fng(client: WebClient, space: SlackSpace, settings: SlackSettings, i
     delivered: list[int] = []
     attempted: set[int] = set()
     try:
-        message = _reminder_text(settings, fng, reminder["daysSinceAdded"], reminder["isLast"])
+        # His name and contact details as they are now, not as they were when the job read the region's FNGs.
+        current = DbManager.get(User, fng.id)
+        if current is None:
+            return 0  # deleted since the claim
+        message = _reminder_text(settings, current, reminder["daysSinceAdded"], reminder["isLast"])
         # One contact at a time, so an error that escapes dm_fng_contacts leaves the earlier ones counted as sent.
         for claim in claims:
             attempted.add(claim["id"])
@@ -188,8 +192,8 @@ def _remind_fng(client: WebClient, space: SlackSpace, settings: SlackSettings, i
 
 def _safe_release(space: SlackSpace, fng_id: int, claims: list[dict]) -> bool:
     """Releases without letting a failure replace the send's own error. Contacts whose claims aren't released stay
-    counted as reminded and aren't retried, so a failure gets its own event with the claims to release by hand, and
-    returns False."""
+    counted as reminded and aren't retried, so a release that can't be confirmed gets its own event with the claims to
+    release by hand, and returns False."""
     try:
         release_claims(fng_id, claims)
         return True

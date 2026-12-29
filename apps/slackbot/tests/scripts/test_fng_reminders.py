@@ -61,10 +61,12 @@ def run(
     spaces=None,
     dm_side_effect=None,
     fails=None,
+    current=None,
     **settings,
 ):
     """Runs the job. ``claimed`` is the API's answer to each claim in turn, or one answer for all of them. ``fails`` is
-    the failure the job must report at the end; without it, the job must report none."""
+    the failure the job must report at the end; without it, the job must report none. ``current`` is
+    the FNGs by id as saved now, when that differs from what the job read at the start."""
 
     class FakeDatetime(datetime):
         @classmethod
@@ -85,6 +87,9 @@ def run(
     monkeypatch.setattr(
         fng_reminders.DbManager, "update_record", MagicMock(side_effect=AssertionError("wrote to users"))
     )
+
+    saved = {fng.id: fng for fng in fngs} if current is None else current
+    monkeypatch.setattr(fng_reminders.DbManager, "get", lambda model, user_id: saved.get(user_id))
 
     def next_outcome(outcomes):
         outcome = outcomes.pop(0) if isinstance(outcomes, list) else outcomes
@@ -156,6 +161,18 @@ def test_reminder_without_contact_details_leaves_them_out(monkeypatch):
 def test_last_reminder_says_so(monkeypatch):
     text = run(monkeypatch, [fng_created_days_ago(9)], reminder(7, step=3)).call_args.args[3]
     assert "This is the last reminder." in text
+
+
+def test_reminder_uses_a_profile_edit_made_after_the_job_started(monkeypatch):
+    edited = fng_created_days_ago(3, f3_name="Edited", phone="828-555-0199")
+
+    text = run(monkeypatch, [fng_created_days_ago(3)], reminder(7), current={42: edited}).call_args.args[3]
+
+    assert text.startswith("*Edited (John S.)*") and "828-555-0199" in text
+
+
+def test_fng_deleted_after_the_claim_is_skipped(monkeypatch):
+    run(monkeypatch, [fng_created_days_ago(3)], reminder(7), current={}).assert_not_called()
 
 
 def test_nothing_is_sent_when_nothing_is_due(monkeypatch):

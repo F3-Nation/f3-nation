@@ -12,7 +12,7 @@ WHERE "meta" -> 'home_region_nudge_opt_out' = 'true'::jsonb
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
 -- fng_reminders_sent, on the FNG, holds how many reminders each contact got: {"<contact's user id>": 1 to 3}. Members
--- can write any JSON to their own meta, so keys and counts are matched as text: a cast could fail on a bad value.
+-- can write any JSON to their own meta, so keys are compared as text and counts as JSON: a cast could fail on a bad value.
 INSERT INTO "public"."reminder_deliveries" ("reminder_key", "subject_id", "recipient_user_id", "step")
 SELECT 'fng_followup', fng."id", contact."id", sent."step"
 FROM "public"."users" AS fng
@@ -21,5 +21,5 @@ CROSS JOIN LATERAL jsonb_each(
 		THEN fng."meta" -> 'fng_reminders_sent' ELSE '{}'::jsonb END
 ) AS saved("contact_id", "count")
 JOIN "public"."users" AS contact ON contact."id"::text = saved."contact_id"
-JOIN (VALUES (1::smallint), (2::smallint), (3::smallint)) AS sent("step") ON sent."step"::text = saved."count"::text
+JOIN (VALUES (1::smallint), (2::smallint), (3::smallint)) AS sent("step") ON to_jsonb(sent."step") = saved."count"
 ON CONFLICT DO NOTHING;
