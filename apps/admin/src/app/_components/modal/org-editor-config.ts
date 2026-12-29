@@ -13,6 +13,7 @@ interface OrgEditorConfig {
   retainLogo: boolean;
   logoPosition?: "afterParent" | "afterStatus";
   locationDescription?: boolean;
+  defaultLocation?: boolean;
   passwordVault?: boolean;
   compactLayout?: boolean;
   validationToast?: boolean;
@@ -75,6 +76,7 @@ export const orgEditorConfig: Record<OrgType, OrgEditorConfig> = {
     parentTypes: ["region"],
     parentPlaceholder: "Select a region",
     parentControl: "combobox",
+    defaultLocation: true,
     defaultName: "",
     retainLogo: true,
     logoPosition: "afterStatus",
