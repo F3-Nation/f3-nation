@@ -6509,12 +6509,15 @@
                   "eventTagId": {
                     "anyOf": [
                       {
-                        "type": "number"
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
                       },
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Event tag to associate. Null clears the association; omit the field to leave it untouched."
                   },
                   "eventTypeId": {
                     "description": "Deprecated: use `eventTypeIds`. A single event type id.",
