@@ -444,6 +444,10 @@ describe("WorkoutDetailsContent event resolution", () => {
     expect(
       screen.getByText("Some workouts and schedule changes may be missing"),
     ).toBeTruthy();
+    const notice = screen.getByRole("status");
+    expect(notice.className).toContain("w-full");
+    expect(notice.className).toContain("m-0");
+    expect(notice.className).not.toContain("w-max");
   });
 });
 
