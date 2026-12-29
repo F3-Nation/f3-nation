@@ -1945,7 +1945,7 @@ describe("Event Instance Router", () => {
       });
     });
 
-    describe("with an event tag that does not exist", () => {
+    describe("event tag checks", () => {
       const UNKNOWN_ID = 999_999_999;
 
       const setup = async () => {
@@ -2050,34 +2050,117 @@ describe("Event Instance Router", () => {
         expect(await readSaved()).toEqual(before);
       });
 
-      it.each([
-        ["a retired event tag", () => ({ isActive: false })],
+      const makeUnavailable: [string, () => Promise<object>][] = [
+        ["a retired", () => Promise.resolve({ isActive: false })],
         [
-          "another org's event tag",
+          "another region's",
           async () => {
             const other = await createTestRegion();
             if (!other) throw new Error("Failed to create region");
             return { specificOrgId: other.id };
           },
         ],
-      ])("should still save %s", async (_label, change) => {
-        const { eventTag, instance, input, readSaved } = await setup();
-        const before = await readSaved();
-        await db
-          .update(schema.eventTags)
-          .set(await change())
-          .where(eq(schema.eventTags.id, eventTag.id));
+      ];
 
-        await createTestClient().eventInstance.crupdate({
-          ...input,
-          id: instance.id,
-          eventTagId: eventTag.id,
-        });
+      it.each(makeUnavailable)(
+        "should keep %s event tag the instance already has",
+        async (_label, change) => {
+          const { eventTag, instance, input, readSaved } = await setup();
+          const before = await readSaved();
+          await db
+            .update(schema.eventTags)
+            .set(await change())
+            .where(eq(schema.eventTags.id, eventTag.id));
 
-        const saved = await readSaved();
-        expect(saved.rows).toMatchObject([{ name: "Changed" }]);
-        expect(saved.tags).toEqual(before.tags);
-      });
+          await createTestClient().eventInstance.crupdate({
+            ...input,
+            id: instance.id,
+            eventTagId: eventTag.id,
+          });
+
+          const saved = await readSaved();
+          expect(saved.rows).toMatchObject([{ name: "Changed" }]);
+          expect(saved.tags).toEqual(before.tags);
+        },
+      );
+
+      it.each(makeUnavailable)(
+        "should reject %s event tag the instance doesn't have, and change nothing",
+        async (_label, change) => {
+          const { instance, input, readSaved } = await setup();
+          const unavailable = await createTestEventTag();
+          const otherInstance = await createTestEventInstance(input.orgId);
+          if (!unavailable || !otherInstance)
+            throw new Error("Failed to create event tag or event instance");
+          await db
+            .update(schema.eventTags)
+            .set(await change())
+            .where(eq(schema.eventTags.id, unavailable.id));
+          await db.insert(schema.eventTagsXEventInstances).values({
+            eventInstanceId: otherInstance.id,
+            eventTagId: unavailable.id,
+          });
+          const before = await readSaved();
+          const rejection = {
+            code: "BAD_REQUEST",
+            message: `Event tag is retired or belongs to another region: ${unavailable.id}`,
+          };
+
+          const { eventInstance } = createTestClient();
+          await expect(
+            eventInstance.crupdate({
+              ...input,
+              id: instance.id,
+              eventTagId: unavailable.id,
+            }),
+          ).rejects.toMatchObject(rejection);
+          await expect(
+            eventInstance.crupdate({ ...input, eventTagId: unavailable.id }),
+          ).rejects.toMatchObject(rejection);
+
+          expect(await readSaved()).toEqual(before);
+        },
+      );
+
+      it.each(["the AO", "the AO's region", "no org"])(
+        "should save a new event tag that belongs to %s",
+        async (owner) => {
+          const { input } = await setup();
+          const ao = await createTestAO(input.orgId);
+          if (!ao) throw new Error("Failed to create AO");
+          const instance = await createTestEventInstance(ao.id);
+          const eventTag = await createTestEventTag();
+          if (!instance || !eventTag)
+            throw new Error("Failed to create event instance or event tag");
+          const specificOrgId =
+            { "the AO": ao.id, "the AO's region": input.orgId }[owner] ?? null;
+          await db
+            .update(schema.eventTags)
+            .set({ specificOrgId })
+            .where(eq(schema.eventTags.id, eventTag.id));
+
+          await createTestClient().eventInstance.crupdate({
+            ...input,
+            id: instance.id,
+            orgId: ao.id,
+            eventTagId: eventTag.id,
+          });
+
+          expect(
+            await db
+              .select()
+              .from(schema.eventTagsXEventInstances)
+              .where(
+                eq(
+                  schema.eventTagsXEventInstances.eventInstanceId,
+                  instance.id,
+                ),
+              ),
+          ).toEqual([
+            { eventInstanceId: instance.id, eventTagId: eventTag.id },
+          ]);
+        },
+      );
     });
 
     describe("with an event type that does not exist", () => {

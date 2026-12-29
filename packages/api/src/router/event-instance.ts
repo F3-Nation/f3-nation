@@ -206,22 +206,58 @@ async function assertEventTypesExist(
 }
 
 /**
- * Without this, an unknown id violates the link table's foreign key and the
- * caller gets a 500. Checks existence only, so a retired tag or another org's
- * passes: the Slackbot sends an instance's stored tag back when it saves other
- * changes, and refusing it would block them.
+ * Refuses an event tag that doesn't exist, which would otherwise violate the
+ * link table's foreign key and return a 500, and one that is retired or belongs
+ * to neither `orgId` nor its parent. A tag the instance already has passes even
+ * then: the Slackbot sends it back when it saves other changes.
  */
-async function assertEventTagExists(
+async function assertEventTagAssignable(
   db: Context["db"],
-  id: number,
+  {
+    eventTagId,
+    instanceId,
+    orgId,
+  }: { eventTagId: number; instanceId: number | undefined; orgId: number },
 ): Promise<void> {
-  const [existing] = await db
-    .select({ id: schema.eventTags.id })
+  const [tag] = await db
+    .select({
+      isActive: schema.eventTags.isActive,
+      specificOrgId: schema.eventTags.specificOrgId,
+    })
     .from(schema.eventTags)
-    .where(eq(schema.eventTags.id, id));
-  if (!existing) {
+    .where(eq(schema.eventTags.id, eventTagId));
+  if (!tag) {
     throw new ORPCError("BAD_REQUEST", {
-      message: `Event tag not found: ${id}`,
+      message: `Event tag not found: ${eventTagId}`,
+    });
+  }
+
+  if (instanceId != null) {
+    const link = schema.eventTagsXEventInstances;
+    const [linked] = await db
+      .select({ eventTagId: link.eventTagId })
+      .from(link)
+      .where(
+        and(
+          eq(link.eventInstanceId, instanceId),
+          eq(link.eventTagId, eventTagId),
+        ),
+      );
+    if (linked) return;
+  }
+
+  const [org] = await db
+    .select({ parentId: schema.orgs.parentId })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.id, orgId));
+  const isAvailable =
+    tag.isActive &&
+    (tag.specificOrgId == null ||
+      tag.specificOrgId === orgId ||
+      tag.specificOrgId === org?.parentId);
+  if (!isAvailable) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag is retired or belongs to another region: ${eventTagId}`,
     });
   }
 }
@@ -1076,7 +1112,11 @@ export const eventInstanceRouter = {
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
       await assertEventTypesExist(ctx.db, resolvedEventTypeIds);
       if (input.eventTagId != null) {
-        await assertEventTagExists(ctx.db, input.eventTagId);
+        await assertEventTagAssignable(ctx.db, {
+          eventTagId: input.eventTagId,
+          instanceId: input.id,
+          orgId: input.orgId,
+        });
       }
 
       // An omitted name keeps the stored one; an empty or blank name asks for
