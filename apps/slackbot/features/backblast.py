@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import re
 import time
 from collections import defaultdict
 from datetime import datetime
@@ -22,7 +23,6 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
-    User_Status,
 )
 from f3_data_models.utils import DbManager
 from slack_sdk.errors import SlackApiError
@@ -50,11 +50,13 @@ from utilities.database.special_queries import (
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
+    defuse_mentions,
     escape_mrkdwn,
     fix_from_llm_tags,
     get_location_display_name,
     get_pax,
     get_user,
+    inactive_user_names,
     log_error_event,
     parse_rich_block,
     parse_stored_settings,
@@ -944,18 +946,6 @@ def _save_failed_message(error: F3ApiError, outcome: str) -> str:
     return message + " Please try again."
 
 
-def _inactive_attendee_names(attendees: List[SlackUser]) -> List[str]:
-    """The names of the attendees whose F3 accounts are inactive, which the API refuses."""
-    names = {user.user_id: user.user_name for user in attendees if user.user_id}
-    if not names:
-        return []
-    inactive = DbManager.find_records(
-        User,
-        [User.id.in_(list(names)), User.status != User_Status.active],
-    )
-    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
-
-
 def _refusal_reason(error: F3ApiError) -> str:
     """The message the API gave for refusing a save, or an empty string."""
     try:
@@ -1183,7 +1173,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     count = count or auto_count
 
     # Checked before anything is posted, so the Q learns by name who to remove.
-    inactive_names = _inactive_attendee_names([q_user, *the_coqs_users, *db_users])
+    inactive_names = inactive_user_names([q_user, *the_coqs_users, *db_users])
     if inactive_names:
         send_error_response(
             body=body,
@@ -1547,6 +1537,16 @@ COUNT: {count}
         logger=logger,
     )
 
+    # Imported here because that module's imports lead back to this one.
+    from features.calendar.other_region_preblast import foreign_references_as_text
+
+    def escaped(value) -> str:
+        return escape_mrkdwn(str(value))
+
+    # The copies go to other regions' channels, so a typed or mentioned @channel must not notify anyone there.
+    copy_moleskin = foreign_references_as_text(
+        [moleskin_w_names], region_record.team_id, None, "another region's Slack"
+    )[0]
     cross_post_downrange(
         logger,
         event_instance_id=event_instance_id,
@@ -1555,17 +1555,18 @@ COUNT: {count}
         user_ids=[u.user_id for u in db_users if u.user_id],
         existing_posts=safe_get(event.meta if event else {}, "downrange_posts") or [],
         update_existing=create_or_edit == "edit",
-        title=title,
+        title=escaped(title),
         image_alt_text=title,
         the_date=the_date,
-        ao_name=event_org.name,
-        q_name=q_name,
-        coqs_names=the_coqs_names,
-        pax_names=pax_names,
-        fngs_formatted=fngs_formatted,
-        count=count,
-        custom_fields=custom_fields,
-        moleskin=moleskin_w_names,
+        ao_name=escaped(event_org.name),
+        q_name=escaped(q_name),
+        poster_name=q_name,
+        coqs_names=escaped(the_coqs_names),
+        pax_names=escaped(pax_names),
+        fngs_formatted=escaped(fngs_formatted),
+        count=escaped(count),
+        custom_fields={k: escaped(v) for k, v in custom_fields.items() if v},
+        moleskin=copy_moleskin,
         image_urls=low_rez_file_list or [],
         icon_url=q_url,
         fallback_region_name=region_record.workspace_name,
@@ -1583,6 +1584,42 @@ def _send_with_text_fallback(send, blocks: list, fallback_text: str, logger: Log
         return send(**{**kwargs, "text": fallback_text})
 
 
+def _mention_free_sections(text: str) -> List[str]:
+    """Split escaped mrkdwn into pieces that each fit a section block, with their mentions defused.
+
+    A piece ends at a line break or space if possible, and that whitespace is dropped. Each piece is defused after the
+    cut, which can part an @ from the letter or URL that kept it from being a mention.
+    """
+    if len(text) <= SLACK_SECTION_TEXT_LIMIT:
+        return [defuse_mentions(text)]
+    # Defusing adds at most one character to every two.
+    room = SLACK_SECTION_TEXT_LIMIT * 2 // 3
+    pieces = []
+    while len(text) > room:
+        cut = text.rfind("\n", 1, room + 1)
+        if cut == -1:
+            cut = text.rfind(" ", room // 2, room + 1)
+        if cut == -1:
+            cut = room
+            # Keep an escaped character such as `&amp;` whole.
+            entity = text.rfind("&", cut - 4, cut)
+            if entity != -1 and ";" not in text[entity:cut]:
+                cut = entity
+        pieces.append(text[:cut])
+        text = text[cut:].lstrip()
+    if text:
+        pieces.append(text)
+    return [defuse_mentions(piece) for piece in pieces]
+
+
+def _shortened(text: str, limit: int) -> str:
+    """Cut escaped, defused text to `limit` characters, dropping an @name or escaped character that the cut splits.
+
+    A name cut short could notify a channel: `@hereford` in a URL would become `@here`.
+    """
+    return text if len(text) <= limit else re.sub(r"(?:@[\u2060\w]*|&[a-z]*)\Z", "", text[:limit])
+
+
 def cross_post_downrange(
     logger: Logger,
     *,
@@ -1597,6 +1634,7 @@ def cross_post_downrange(
     the_date,
     ao_name: str,
     q_name: str,
+    poster_name: str,
     coqs_names: str,
     pax_names: str,
     fngs_formatted: str,
@@ -1610,12 +1648,12 @@ def cross_post_downrange(
     """Post a copy of a backblast in the downrange channel of each attendee's home region other than the event's, for
     the regions that accept them, and record the posts in the event's `meta.downrange_posts`.
 
-    `title` goes into mrkdwn, so a caller escapes what a user typed; `image_alt_text` describes each photo and Slack
-    shows it as plain text, so it stays unescaped. `moleskin` must already name people and channels in plain text,
-    since it is posted in other workspaces. With
-    `update_existing`, a region that already has a copy gets it updated instead of a new one. Each region's post or
-    update is best effort: a failed one is logged and the rest still get theirs; a region whose settings or bot client
-    can't be loaded is skipped.
+    The names, `title`, `fngs_formatted`, `count` and `custom_fields` values go into mrkdwn, so a caller escapes them,
+    except `fallback_region_name`, which is escaped here. `image_alt_text`, which describes each photo, and
+    `poster_name`, the Q as the message's sender, are plain text, so they stay unescaped. `moleskin` must already be
+    free of mentions, since it is posted in other workspaces. With `update_existing`, a region that already has a copy
+    gets it updated instead of a new one. Each region's post or update is best effort: a failed one is logged and the
+    rest still get theirs; a region whose settings or bot client can't be loaded is skipped.
     """
     if not user_ids:
         return
@@ -1636,7 +1674,7 @@ def cross_post_downrange(
 
     if region_name is None:
         region_org = DbManager.get(Org, event_region_id)
-        region_name = region_org.name if region_org else fallback_region_name
+        region_name = escape_mrkdwn(str(region_org.name if region_org else fallback_region_name))
 
     for home_region_id in foreign_region_ids:
         try:
@@ -1682,8 +1720,13 @@ def cross_post_downrange(
                 ):
                     cross_post_msg += f"\n*{escape_mrkdwn(field)}*: {str(value)}"
 
+            cross_post_msg = defuse_mentions(cross_post_msg)
+
             cross_blocks = [
-                slack_orm.SectionBlock(label=cross_post_msg).as_form_field(),
+                *(
+                    slack_orm.SectionBlock(label=text).as_form_field()
+                    for text in _mention_free_sections(cross_post_msg)
+                ),
                 moleskin,
             ]
 
@@ -1695,18 +1738,21 @@ def cross_post_downrange(
                     ).as_form_field()
                 )
 
+            for_pax = ", ".join(foreign_user_names.get(home_region_id) or [])
             cross_blocks.append(
                 slack_orm.ContextBlock(
                     element=slack_orm.ContextElement(
-                        initial_value=f"Cross-posted from *{region_name}* for PAX: {', '.join(foreign_user_names.get(home_region_id) or [])}"  # noqa: E501
+                        initial_value=defuse_mentions(f"Cross-posted from *{region_name}* for PAX: {for_pax}")
                     )
                 ).as_form_field()
             )
 
-            # Shown alone when Slack won't take the blocks, so it carries the moleskine too.
-            fallback_text = f"{cross_post_msg}\n\n{parse_rich_block(moleskin, escape_text=True)}"[
-                :SLACK_TEXT_FALLBACK_MAX_CHARS
-            ]
+            # Shown alone when Slack won't take the blocks, so it carries the moleskine too. A long header leaves the
+            # moleskine up to half the space.
+            moleskin_text = defuse_mentions(parse_rich_block(moleskin, escape_text=True))
+            moleskin_room = min(len(moleskin_text), SLACK_TEXT_FALLBACK_MAX_CHARS // 2)
+            header_text = _shortened(cross_post_msg, SLACK_TEXT_FALLBACK_MAX_CHARS - moleskin_room - len("\n\n"))
+            fallback_text = _shortened(f"{header_text}\n\n{moleskin_text}", SLACK_TEXT_FALLBACK_MAX_CHARS)
             dr_client = slack_client_for_team(dr_slack_space.team_id)
             if dr_client is None:
                 continue
@@ -1720,8 +1766,8 @@ def cross_post_downrange(
                     logger,
                     channel=existing_post["channel"],
                     ts=existing_post["ts"],
-                    text=cross_post_msg[:1500],
-                    username=f"{q_name} (via F3 Nation)",
+                    text=_shortened(cross_post_msg, 1500),
+                    username=f"{poster_name} (via F3 Nation)",
                     icon_url=icon_url,
                 )
             else:
@@ -1731,8 +1777,8 @@ def cross_post_downrange(
                     fallback_text,
                     logger,
                     channel=dr_settings.downrange_channel,
-                    text=cross_post_msg[:1500],
-                    username=f"{q_name} (via F3 Nation)",
+                    text=_shortened(cross_post_msg, 1500),
+                    username=f"{poster_name} (via F3 Nation)",
                     icon_url=icon_url,
                 )
                 new_post_entry = {

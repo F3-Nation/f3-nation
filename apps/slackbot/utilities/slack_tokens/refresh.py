@@ -146,6 +146,10 @@ def _to_datetime(epoch: Optional[int]) -> Optional[datetime]:
     return None if epoch is None else datetime.fromtimestamp(epoch, tz=timezone.utc)
 
 
+def _lock_key(team_id: str) -> str:
+    return "slack_token:" + team_id
+
+
 def _bot_from_row(row: SlackSpace) -> Bot:
     created = row.created or datetime.now(timezone.utc)
     if created.tzinfo is None:
@@ -164,6 +168,19 @@ def _bot_from_row(row: SlackSpace) -> Bot:
     )
 
 
+def share_token_lock(session: Session, team_id: str) -> None:
+    """Keep the workspace's token from being refreshed until this transaction ends.
+
+    Take it before locking a `slack_spaces` row across a slow call. Otherwise a
+    refresh gets new tokens from Slack, which revokes the stored ones, and then
+    can't save them while the row is locked.
+    """
+    session.execute(
+        text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:k, 0))"),
+        {"k": _lock_key(team_id)},
+    )
+
+
 @contextmanager
 def _locked(team_id: str) -> Iterator[Tuple[Session, Optional[SlackSpace]]]:
     with session_scope() as session:
@@ -171,7 +188,7 @@ def _locked(team_id: str) -> Iterator[Tuple[Session, Optional[SlackSpace]]]:
         try:
             session.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                {"k": "slack_token:" + team_id},
+                {"k": _lock_key(team_id)},
             )
         except OperationalError as e:
             if getattr(e.orig, "pgcode", None) == _LOCK_TIMEOUT_PGCODE:

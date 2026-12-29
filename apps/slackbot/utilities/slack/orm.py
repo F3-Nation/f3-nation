@@ -530,6 +530,12 @@ class RichTextInputElement(BaseElement):
         return j
 
 
+def _format_decimal(value: float) -> str:
+    """Round to 4 decimal places, leaving a whole number without a decimal part (`3`, not `3.0`)."""
+    rounded = round(value, 4)
+    return str(int(rounded)) if float(rounded).is_integer() else str(rounded)
+
+
 @dataclass
 class NumberInputElement(BaseElement):
     initial_value: float | str = None
@@ -552,7 +558,7 @@ class NumberInputElement(BaseElement):
                     self.initial_value = float(self.initial_value)
                 except ValueError:
                     self.initial_value = 0.0
-                j["initial_value"] = str(round(self.initial_value, 4))
+                j["initial_value"] = _format_decimal(self.initial_value)
             elif isinstance(self.initial_value, str) and not self.is_decimal_allowed:
                 try:
                     self.initial_value = int(self.initial_value)
@@ -560,7 +566,7 @@ class NumberInputElement(BaseElement):
                     self.initial_value = 0
                 j["initial_value"] = str(self.initial_value)
             elif self.is_decimal_allowed:
-                j["initial_value"] = str(round(self.initial_value, 4))
+                j["initial_value"] = _format_decimal(self.initial_value)
             else:
                 j["initial_value"] = str(int(self.initial_value))
         if self.min_value:
