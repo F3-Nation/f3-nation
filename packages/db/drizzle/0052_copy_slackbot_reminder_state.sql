@@ -1,5 +1,5 @@
--- The Slack bot kept these values in users.meta. It reads them through the API, which reads only the tables below, so
--- without this copy it would nudge people who opted out and repeat reminders already sent. The keys stay in users.meta.
+-- Copy opt-outs and reminder counts from users.meta into the tables the API reads. Without them the Slack bot would
+-- nudge people who opted out and repeat reminders already sent. The keys stay in users.meta.
 -- Safe to run again: it keeps every choice and reminder already saved, and adds only what is missing.
 --
 -- Each inserted row locks the user it refers to. Give up rather than wait behind a long transaction.

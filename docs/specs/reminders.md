@@ -10,8 +10,10 @@ follow-ups about an FNG who hasn't joined Slack were already sent to his
 contacts. Any app that sends these messages then follows the same rules.
 
 The Slack bot sends both. `users.meta` can still hold
-`home_region_nudge_opt_out` and `fng_reminders_sent`; nothing reads them, and
-they don't change what is sent.
+`home_region_nudge_opt_out` and `fng_reminders_sent`. The bot and the API don't
+read them. Only running
+[the migration that copies them](../../packages/db/drizzle/0052_copy_slackbot_reminder_state.sql)
+into the tables below does.
 
 ## 2. Context & links
 
@@ -68,7 +70,8 @@ endpoint.
   claim whose message may have arrived is kept, so a reminder can be lost but
   isn't repeated.
 - **AC-10** — GIVEN a claim the Slack bot can't make THEN it sends nothing about
-  that FNG and goes on to the next one.
+  that FNG, goes on to the next one, and reports the run as incomplete at the
+  end.
 
 ## 5. Roles & authorization (RBAC)
 

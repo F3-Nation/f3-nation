@@ -32,6 +32,8 @@ def space(team_id="T1", **settings):
     )
 
 
+ONE_FNG = "0 region(s) and 1 FNG(s)"
+ONE_REGION = "1 region(s) and 0 FNG(s)"
 CLAIM = "/v1/reminder/fng_followup/claim"
 RELEASE = "/v1/reminder/fng_followup/release"
 NOT_FOUND = F3ApiNotFoundError(404, json.dumps({"code": "NOT_FOUND", "message": "User not found"}))
@@ -58,9 +60,11 @@ def run(
     delivered=(7,),
     spaces=None,
     dm_side_effect=None,
+    fails=None,
     **settings,
 ):
-    """Runs the job. ``claimed`` is the API's answer to each claim in turn, or one answer for all of them."""
+    """Runs the job. ``claimed`` is the API's answer to each claim in turn, or one answer for all of them. ``fails`` is
+    the failure the job must report at the end; without it, the job must report none."""
 
     class FakeDatetime(datetime):
         @classmethod
@@ -108,7 +112,12 @@ def run(
     monkeypatch.setattr(fng_reminders, "dm_fng_contacts", dm)
     monkeypatch.setattr(fng_reminders, "slack_client_for_team", MagicMock())
     monkeypatch.setattr(fng_reminders, "logger", MagicMock())
-    fng_reminders.send_fng_reminders(force=force)
+    if fails is None:
+        fng_reminders.send_fng_reminders(force=force)
+    else:
+        with pytest.raises(RuntimeError) as raised:
+            fng_reminders.send_fng_reminders(force=force)
+        assert str(raised.value) == f"FNG reminders failed for {fails}"
     return dm
 
 
@@ -183,7 +192,7 @@ def test_only_the_contact_whose_dm_failed_is_handed_back(monkeypatch):
     ids=["first DM", "second DM"],
 )
 def test_send_error_hands_back_only_the_contacts_not_yet_tried(monkeypatch, dms, sent_to, handed_back):
-    dm = run(monkeypatch, [fng_created_days_ago(3)], reminder(7, 9), dm_side_effect=dms)
+    dm = run(monkeypatch, [fng_created_days_ago(3)], reminder(7, 9), dm_side_effect=dms, fails=ONE_FNG)
 
     assert contacted(dm) == sent_to
     assert released(dm) == handed_back
@@ -194,7 +203,7 @@ def test_send_error_hands_back_only_the_contacts_not_yet_tried(monkeypatch, dms,
 def test_error_before_sending_hands_back_everyone(monkeypatch):
     monkeypatch.setattr(fng_reminders, "fng_display_name", MagicMock(side_effect=ValueError))
 
-    dm = run(monkeypatch, [fng_created_days_ago(3)], reminder(7, 9))
+    dm = run(monkeypatch, [fng_created_days_ago(3)], reminder(7, 9), fails=ONE_FNG)
 
     dm.assert_not_called()
     assert released(dm) == [[1007, 1009]]
@@ -213,6 +222,7 @@ def test_failed_hand_back_is_logged_without_hiding_the_send_error(monkeypatch, d
         delivered=(),
         dm_side_effect=dm_error,
         release_error=F3ApiError(409, "{}"),
+        fails=ONE_FNG if dm_error else None,
     )
 
     errors = logged("error")
@@ -255,7 +265,7 @@ def test_fng_deleted_while_his_reminder_is_sent_is_not_an_error(monkeypatch):
 def test_failed_claim_sends_nothing_and_does_not_stop_the_next_fng(monkeypatch, error):
     fngs = [fng_created_days_ago(3), fng_created_days_ago(3, id=43)]
 
-    dm = run(monkeypatch, fngs, claimed=[error, reminder(7)])
+    dm = run(monkeypatch, fngs, claimed=[error, reminder(7)], fails=ONE_FNG)
 
     assert [c.args[2].id for c in dm.call_args_list] == [43]
     (logged_error,) = logged("error")
@@ -265,7 +275,7 @@ def test_failed_claim_sends_nothing_and_does_not_stop_the_next_fng(monkeypatch, 
 def test_a_failing_send_does_not_stop_the_next_fng(monkeypatch):
     fngs = [fng_created_days_ago(3), fng_created_days_ago(3, id=43)]
 
-    dm = run(monkeypatch, fngs, reminder(7), dm_side_effect=[RuntimeError("slack timeout"), [7]])
+    dm = run(monkeypatch, fngs, reminder(7), dm_side_effect=[RuntimeError("slack timeout"), [7]], fails=ONE_FNG)
 
     assert [c.args[2].id for c in dm.call_args_list] == [42, 43]
 
@@ -323,7 +333,7 @@ def test_joined_means_a_slack_user_in_this_workspace(monkeypatch):
 def test_a_failing_region_does_not_stop_the_next_one(monkeypatch):
     broken = SimpleNamespace(team_id="T0", settings={"not_a_team_id": "T0"})
 
-    dm = run(monkeypatch, [fng_created_days_ago(3)], reminder(7), spaces=[broken, space()])
+    dm = run(monkeypatch, [fng_created_days_ago(3)], reminder(7), spaces=[broken, space()], fails=ONE_REGION)
 
     dm.assert_called_once()
     assert dm.call_args.args[1] == "T1"
@@ -366,9 +376,9 @@ def test_failure_logs_carry_no_traceback(monkeypatch, failing):
     error = RuntimeError("Key (email)=(john@example.com) already exists")
     if failing == "region":
         monkeypatch.setattr(fng_reminders, "_remind_space", MagicMock(side_effect=error))
-        run(monkeypatch, [])
+        run(monkeypatch, [], fails=ONE_REGION)
     else:
-        run(monkeypatch, [fng_created_days_ago(3)], reminder(7), dm_side_effect=error)
+        run(monkeypatch, [fng_created_days_ago(3)], reminder(7), dm_side_effect=error, fails=ONE_FNG)
 
     logged_call = fng_reminders.logger.error.call_args
     assert "exc_info" not in logged_call.kwargs and "john@example.com" not in repr(logged_call)

@@ -37,6 +37,11 @@ logger = logging.getLogger(__name__)
 
 
 def send_fng_reminders(force: bool = False):
+    """DM the contacts of each FNG who is due a reminder and hasn't joined Slack.
+
+    A region or an FNG that fails is logged and the rest still go out. A ``RuntimeError`` afterward reports how many
+    failed so the hourly runner records the incomplete run.
+    """
     now = datetime.now(pytz.timezone("US/Central"))
     if not force and now.hour != REMINDER_HOUR:
         return
@@ -44,12 +49,15 @@ def send_fng_reminders(force: bool = False):
     spaces: list[tuple[SlackSpace, Org_x_SlackSpace]] = DbManager.find_join_records2(
         SlackSpace, Org_x_SlackSpace, filters=[True]
     )
-    sent = 0
+    sent = failed_regions = failed_fngs = 0
     for space, org_x_space in spaces:
         # One region's bad settings or outage must not cost every region after it its reminders.
         try:
-            sent += _remind_space(space, org_x_space, now)
+            space_sent, space_failed = _remind_space(space, org_x_space, now)
+            sent += space_sent
+            failed_fngs += space_failed
         except Exception as exc:
+            failed_regions += 1
             logger.error(
                 "fng.reminders_region_failed error_type=%s",
                 type(exc).__name__,
@@ -63,13 +71,16 @@ def send_fng_reminders(force: bool = False):
                 },
             )
     print(f"FNG reminders complete. Sent {sent} DMs.")
+    if failed_regions or failed_fngs:
+        raise RuntimeError(f"FNG reminders failed for {failed_regions} region(s) and {failed_fngs} FNG(s)")
 
 
-def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetime) -> int:
+def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetime) -> tuple[int, int]:
+    """Returns how many DMs were sent and how many FNGs failed."""
     settings = SlackSettings.from_stored(space.settings)
     interval = fng_reminder_days(settings)
     if not interval:
-        return 0
+        return 0, 0
     # Whole days, from the last catch-up day to the day the first reminder falls due.
     oldest = _central_day_start(now.date() - timedelta(days=interval * MAX_REMINDERS + CATCH_UP_DAYS))
     newest = _central_day_start(now.date() - timedelta(days=interval - 1))
@@ -79,12 +90,13 @@ def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetim
     )
     client = slack_client_for_team(space.team_id)
     if client is None:
-        return 0
-    sent = 0
+        return 0, 0
+    sent = failed = 0
     for fng in fngs:
         try:
             sent += _remind_fng(client, space, settings, interval, fng)
         except Exception as exc:
+            failed += 1
             logger.error(
                 "fng.reminder_failed error_type=%s",
                 type(exc).__name__,
@@ -98,7 +110,7 @@ def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetim
                     }
                 },
             )
-    return sent
+    return sent, failed
 
 
 def _central_day_start(day: date) -> datetime:
