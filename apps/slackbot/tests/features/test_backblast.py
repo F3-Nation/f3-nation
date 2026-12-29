@@ -1730,6 +1730,62 @@ def test_edit_form_skips_blank_dropdown_options(region_record):
     assert [option["text"]["text"] for option in surface["options"]] == ["Road", "Trail"]
 
 
+@pytest.mark.parametrize("options", [[], ["", " "]])
+def test_edit_form_omits_a_dropdown_without_usable_options(region_record, options):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": options},
+        "Coffee": {"name": "Coffee", "type": "Dropdown", "enabled": True, "options": ["Yes", "No"]},
+    }
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"Surface": "Trail", "Coffee": "Yes"},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+    logger = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=logger,
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    custom_field_ids = [
+        block["block_id"]
+        for block in view["blocks"]
+        if block.get("block_id", "").startswith(actions.CUSTOM_FIELD_PREFIX)
+    ]
+    assert custom_field_ids == [actions.CUSTOM_FIELD_PREFIX + "Coffee"]
+    logger.warning.assert_called_once()
+    assert "Surface" in logger.warning.call_args.args[0]
+
+
 ATTENDEE_IDS = {"U_Q": 1, "U_COQ": 2, "U_PAX": 3}
 
 
