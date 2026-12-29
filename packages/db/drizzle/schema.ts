@@ -768,6 +768,11 @@ export const retiredEmails = pgTable(
     index("idx_retired_emails_retired_into_user_id").on(
       table.retiredIntoUserId,
     ),
+    // The trigger on users compares this with an address it has trimmed.
+    check(
+      "retired_emails_email_trimmed",
+      sql`${table.email}::text = btrim(${table.email}::text)`,
+    ),
     check(
       "retired_emails_lift_complete",
       sql`(${table.liftedAt} IS NULL) = (${table.liftReason} IS NULL) AND (${table.liftReason} IS NULL OR ${table.liftReason} ~ '[^[:space:]]')`,

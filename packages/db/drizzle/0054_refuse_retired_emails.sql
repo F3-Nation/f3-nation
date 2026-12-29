@@ -12,6 +12,9 @@ SET LOCAL lock_timeout = '3s';
 -- merge is deleting waits on the unique key until that merge commits. A lookup
 -- made before the wait would miss the retirement the merge commits.
 -- This needs READ COMMITTED: a REPEATABLE READ snapshot misses it either way.
+--
+-- The new email is trimmed because auth.sync_better_auth_user_email() trims it
+-- for the sign-in record. retired_emails_email_trimmed keeps the key trimmed.
 CREATE FUNCTION public.refuse_retired_email() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
@@ -20,7 +23,8 @@ BEGIN
   END IF;
   IF EXISTS (
     SELECT FROM public.retired_emails r
-    WHERE r.email OPERATOR(public.=) NEW.email AND r.lifted_at IS NULL
+    WHERE r.email OPERATOR(public.=) btrim(NEW.email::text)::public.citext
+      AND r.lifted_at IS NULL
   ) THEN
     RAISE EXCEPTION 'users: this email was merged into another account'
       USING ERRCODE = 'F3R01', TABLE = 'users', COLUMN = 'email';

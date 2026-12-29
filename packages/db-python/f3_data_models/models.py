@@ -1216,6 +1216,7 @@ class RetiredEmail(Base):
 
     __tablename__ = "retired_emails"
     __table_args__ = (
+        CheckConstraint("email::text = btrim(email::text)", name="retired_emails_email_trimmed"),
         CheckConstraint(
             "(lifted_at IS NULL) = (lift_reason IS NULL) AND (lift_reason IS NULL OR lift_reason ~ '[^[:space:]]')",
             name="retired_emails_lift_complete",

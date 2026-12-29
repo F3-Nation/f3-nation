@@ -53,6 +53,7 @@ CREATE TABLE "retired_emails" (
 	"lifted_by_user_id" integer,
 	"lifted_at" timestamp,
 	"lift_reason" text,
+	CONSTRAINT "retired_emails_email_trimmed" CHECK ("retired_emails"."email"::text = btrim("retired_emails"."email"::text)),
 	CONSTRAINT "retired_emails_lift_complete" CHECK (("retired_emails"."lifted_at" IS NULL) = ("retired_emails"."lift_reason" IS NULL) AND ("retired_emails"."lift_reason" IS NULL OR "retired_emails"."lift_reason" ~ '[^[:space:]]'))
 );
 --> statement-breakpoint

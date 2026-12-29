@@ -9,9 +9,9 @@ accounts (a new job, a new address, a second Slack workspace) has attendance,
 roles and achievements split between logins. A PAX signed in with the email
 they want to keep lists their other emails. They prove they control each one
 with a one-time code sent to it, make sure no Slack workspace still holds that
-email, and then merge: everything on the old accounts moves to the account they
-keep, and the old accounts are deleted. Once merged, an email is retired, so
-nothing can create a new account with it.
+email, and then merge: attendance, roles and achievements move to the account
+they keep. The old accounts are deleted, and their emails cannot be reused
+unless the retirement is lifted.
 
 ## 2. Context & links
 
@@ -39,8 +39,8 @@ nothing can create a new account with it.
   why and when. Deleting the old user sets the pin to NULL and keeps the
   email.
 - `retired_emails`: one per email merged away, keyed by the email
-  (case-insensitive), with the user it was merged into, the request, and who
-  lifted it, why and when.
+  (case-insensitive, no spaces around it), with the user it was merged into,
+  the request, and who lifted it, why and when.
 
 ## 3. User stories
 
@@ -55,25 +55,28 @@ nothing can create a new account with it.
 ### Proving ownership
 
 - **AC-10** — GIVEN any code or decline token THEN only its hash is stored,
-  and history records the hash only as `[redacted]`.
+  and history masks the hash as `[redacted]`, or `[redacted: changed]` in the
+  new snapshot when that hash changes.
 
 ### Retired emails
 
 - **AC-21** — GIVEN a retired email WHEN anything inserts a user with it or
-  changes a user's email to it, in any letter case THEN the database refuses
-  the write with SQLSTATE `F3R01`, and the error names no email. This includes a
-  write that was waiting for the merge to commit, at the `READ COMMITTED`
-  isolation level the apps write users with. A `REPEATABLE READ` write reads
-  an older snapshot and can miss a retirement that commits while it waits.
+  changes a user's email to it, in any letter case or with spaces around it,
+  THEN the database refuses the write with SQLSTATE `F3R01`, and the error
+  names no email. This includes a write that was waiting for the merge to
+  commit, at the `READ COMMITTED` isolation level the apps write users with. A
+  `REPEATABLE READ` write reads an older snapshot and can miss a retirement
+  that commits while it waits.
 - **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be
   created with it again.
 
 ### Nation admin
 
-- **AC-27** — GIVEN any override, cleared decline or lifted email THEN the
-  acting admin's user ID, the reason and the time are stored with it, and the
-  database refuses one stored without an admin or a non-blank reason. Deleting
-  the admin's account later clears only the ID.
+- **AC-27** — The caller must verify nation-admin access before recording an
+  override, clearing a decline or lifting a retirement. The database requires
+  an existing user ID, a non-blank reason and a timestamp when recording the
+  action. Deleting the actor's account clears the ID but preserves the reason
+  and timestamp.
 
 ## 5. Roles & authorization (RBAC)
 

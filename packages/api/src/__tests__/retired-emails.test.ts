@@ -1,4 +1,11 @@
-import { eq, like, RETIRED_EMAIL_SQLSTATE, schema, sql } from "@acme/db";
+import {
+  authSchema,
+  eq,
+  like,
+  RETIRED_EMAIL_SQLSTATE,
+  schema,
+  sql,
+} from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -91,6 +98,55 @@ describe("retired emails", () => {
         .from(schema.users)
         .where(eq(schema.users.id, other));
       expect(row?.email).toBe("other-update@example.test");
+    });
+  });
+
+  // The email sync to auth.better_auth_user trims spaces and lowercases, so a
+  // padded address would otherwise reach the sign-in record.
+  it("refuses a retired email with spaces around it", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-padded@example.test");
+      const other = await insertUser(tx, "other-padded@example.test");
+      await tx.insert(authSchema.betterAuthUser).values({
+        id: String(other),
+        name: "Other",
+        email: "other-padded@example.test",
+      });
+      await retire(tx, "old-padded@example.test", kept);
+      const padded = "  Old-Padded@Example.test ";
+
+      const updated = await refusal(tx, (inner) =>
+        inner
+          .update(schema.users)
+          .set({ email: padded })
+          .where(eq(schema.users.id, other)),
+      );
+      const inserted = await refusal(tx, (inner) => insertUser(inner, padded));
+
+      expect(updated?.code).toBe(RETIRED_EMAIL_SQLSTATE);
+      expect(inserted?.code).toBe(RETIRED_EMAIL_SQLSTATE);
+      expect(await usersWithEmail(tx, padded)).toBe(0);
+      expect(await usersWithEmail(tx, "other-padded@example.test")).toBe(1);
+      const [signIn] = await tx
+        .select({ email: authSchema.betterAuthUser.email })
+        .from(authSchema.betterAuthUser)
+        .where(eq(authSchema.betterAuthUser.f3UserId, other));
+      expect(signIn?.email).toBe("other-padded@example.test");
+    });
+  });
+
+  it("refuses to retire an email with spaces around it", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-key@example.test");
+
+      const error = await refusal(tx, (inner) =>
+        retire(inner, " old-key@example.test ", kept),
+      );
+
+      expect(error).toMatchObject({
+        code: "23514",
+        constraint_name: "retired_emails_email_trimmed",
+      });
     });
   });
 
@@ -409,6 +465,60 @@ describe("account merge requests", () => {
         UPDATE account_merge_requests SET status = 'cancelled'
         WHERE id = ${first}`);
       expect(await openRequest(tx, kept)).not.toBe(first);
+    });
+  });
+
+  it("keeps the merged email when either account is deleted", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-deleted@example.test");
+      const old = await insertUser(tx, "old-deleted@example.test");
+      const request = await openRequest(tx, kept);
+      const [email] = await tx.execute<{ id: number }>(sql`
+        INSERT INTO account_merge_request_emails
+          (request_id, old_user_id, old_email)
+        VALUES (${request}, ${old}, 'old-deleted@example.test')
+        RETURNING id`);
+      if (!email) throw new Error("insert returned no row");
+      await tx.execute(sql`
+        INSERT INTO retired_emails (email, retired_into_user_id, request_id)
+        VALUES ('old-deleted@example.test', ${kept}, ${request})`);
+      const requestEmails = () =>
+        tx.execute(sql`
+          SELECT id, request_id, old_user_id, old_email
+          FROM account_merge_request_emails WHERE id = ${email.id}`);
+      const retirement = () =>
+        tx.execute(sql`
+          SELECT retired_into_user_id, request_id
+          FROM retired_emails WHERE email = 'old-deleted@example.test'`);
+      const row = {
+        id: email.id,
+        request_id: request,
+        old_email: "old-deleted@example.test",
+      };
+      expect(await requestEmails()).toEqual([{ ...row, old_user_id: old }]);
+
+      // Deleting the old account keeps the proof that its email was merged.
+      await tx.delete(schema.users).where(eq(schema.users.id, old));
+      expect(await requestEmails()).toEqual([{ ...row, old_user_id: null }]);
+      expect(await retirement()).toEqual([
+        { retired_into_user_id: kept, request_id: request },
+      ]);
+
+      // Deleting the kept account takes its requests, never the retirement.
+      await tx.delete(schema.users).where(eq(schema.users.id, kept));
+      expect(await requestEmails()).toEqual([]);
+      expect(
+        await tx.execute(
+          sql`SELECT id FROM account_merge_requests WHERE id = ${request}`,
+        ),
+      ).toEqual([]);
+      expect(await retirement()).toEqual([
+        { retired_into_user_id: null, request_id: null },
+      ]);
+      const error = await refusal(tx, (inner) =>
+        insertUser(inner, "old-deleted@example.test"),
+      );
+      expect(error?.code).toBe(RETIRED_EMAIL_SQLSTATE);
     });
   });
 
