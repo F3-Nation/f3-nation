@@ -15,8 +15,8 @@ These rules apply to files under `infra/` and to each app's stacks under
 - When a stack starts managing a GCP project, add the project to the
   [Projects in scope](README.md#projects-in-scope) table in the same change.
 - Set whole IAM policies (`*_iam_policy` with a `google_iam_policy` data
-  source) on resources the stack owns, and list Google's service agents in
-  them. Use `*_iam_member` only on a resource another stack or project owns.
+  source) on resources the stack owns, and list in them each project role the
+  service agent of an API the stack enables holds. Use `*_iam_member` only on a resource another stack or project owns.
 - Grant people access only through Google security groups, never `user:`
   members: an app's stacks grant `group:gcp.managers.<app>@f3nation.com`.
   Owners reach app projects through organization-level roles granted to

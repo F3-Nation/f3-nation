@@ -135,6 +135,15 @@ const EMPTY_TABLES = [
   "auth.better_auth_account",
   "auth.better_auth_verification",
   "auth.better_auth_jwks",
+  "identity.oauth_access_token",
+  "identity.oauth_refresh_token",
+  "identity.oauth_consent",
+  "identity.oauth_client_assertion",
+  "identity.session",
+  "identity.account",
+  "identity.verification",
+  "identity.jwks",
+  "identity.rate_limit",
 ];
 
 const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
@@ -734,15 +743,15 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
     VALUES (${String(user.id)}, 'Jane Doe', 'jane@example.com', true,
       'https://example.com/jane-shadow.jpg', now(), now())`;
 
-  // A Better Auth OAuth client. Without this the contacts/metadata/secret
+  // An OpenID Connect provider OAuth client. Without this the contacts/metadata/secret
   // jobs run against 0 rows every time -- and `contacts` is a text[], the
   // only array column this script scrubs, so it is the least-like-anything-
   // else code path in the file.
   await sql`
-    INSERT INTO auth.better_auth_oauth_client (id, client_id, client_secret,
+    INSERT INTO identity.oauth_client (client_id, client_secret,
       name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri,
       contacts, metadata)
-    VALUES ('synthetic-client', 'synthetic-client-id', 'super-secret-value',
+    VALUES ('synthetic-client', 'super-secret-value',
       'Synthetic Client',
       ARRAY['https://example.com/cb', 'https://map.f3nation.com/api/auth/callback',
         'https://pax-vault.f3nation.com/cb', 'http://localhost:3000/cb'],
@@ -750,6 +759,85 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
       'https://admin.f3nation.com/api/auth/backchannel',
       ARRAY['admin@example.com', 'ops@example.com'],
       '{"owner_email": "carl@aol.com"}')`;
+
+  // The earlier auth3 attempt's client table gets the same treatment, so it
+  // gets a client too.
+  await sql`
+    INSERT INTO auth.better_auth_oauth_client (id, client_id, client_secret,
+      name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri,
+      contacts, metadata)
+    VALUES ('synthetic-ba-client', 'synthetic-ba-client-id', 'ba-secret-value',
+      'Synthetic Better Auth Client',
+      ARRAY['https://example.com/ba-cb', 'https://map.f3nation.com/api/auth/callback'],
+      ARRAY['https://auth.f3nation.com/logged-out'],
+      'https://admin.f3nation.com/api/auth/backchannel',
+      ARRAY['ba.admin@example.com'],
+      '{"owner_email": "ba.owner@example.com"}')`;
+
+  // The resource tables are kept, so their free-form json has to be scrubbed.
+  // The email sweep fails if any of these addresses survives.
+  await sql`
+    INSERT INTO identity.oauth_resource (identifier, name, custom_claims, metadata)
+    VALUES ('https://synthetic-api.example.com', 'Synthetic API',
+      '{"contact": "claims.owner@example.com"}',
+      '{"owner_email": "resource.owner@example.com"}')`;
+  await sql`
+    INSERT INTO identity.oauth_client_resource (client_id, resource_id, metadata)
+    VALUES ('synthetic-client', 'https://synthetic-api.example.com',
+      '{"added_by": "link.owner@example.com"}')`;
+
+  // One row in each identity table the obfuscator empties, so the
+  // "<table> empty" checks fail if its truncation is dropped. Each row carries
+  // the kind of secret or PII the truncation exists for.
+  const [providerSession] = await sql<{ id: number }[]>`
+    INSERT INTO identity.session (expires_at, token, updated_at, ip_address,
+      user_agent, user_id)
+    VALUES (now() + interval '1 day', 'synthetic-session-token', now(),
+      '203.0.113.7', 'Synthetic Agent/1.0', ${user.id})
+    RETURNING id`;
+  if (!providerSession) throw new Error("Failed to plant identity.session");
+  const [providerRefresh] = await sql<{ id: number }[]>`
+    INSERT INTO identity.oauth_refresh_token (token, client_id, session_id,
+      user_id, expires_at, created_at, scopes)
+    VALUES ('synthetic-refresh-token', 'synthetic-client', ${providerSession.id},
+      ${user.id}, now() + interval '30 days', now(),
+      ARRAY['openid', 'offline_access'])
+    RETURNING id`;
+  if (!providerRefresh) {
+    throw new Error("Failed to plant identity.oauth_refresh_token");
+  }
+  await sql`
+    INSERT INTO identity.oauth_access_token (token, client_id, session_id,
+      user_id, refresh_id, expires_at, created_at, scopes)
+    VALUES ('synthetic-access-token', 'synthetic-client', ${providerSession.id},
+      ${user.id}, ${providerRefresh.id}, now() + interval '1 hour', now(),
+      ARRAY['openid'])`;
+  await sql`
+    INSERT INTO identity.oauth_consent (client_id, user_id, scopes, created_at,
+      updated_at)
+    VALUES ('synthetic-client', ${user.id}, ARRAY['openid', 'email'], now(),
+      now())`;
+  await sql`
+    INSERT INTO identity.oauth_client_assertion (expires_at)
+    VALUES (now() + interval '5 minutes')`;
+  await sql`
+    INSERT INTO identity.account (account_id, provider_id, user_id,
+      access_token, refresh_token, id_token, password, updated_at)
+    VALUES (${String(user.id)}, 'credential', ${user.id},
+      'synthetic-account-access', 'synthetic-account-refresh',
+      'synthetic-id-token', 'synthetic-password-hash', now())`;
+  await sql`
+    INSERT INTO identity.verification (identifier, value, expires_at)
+    VALUES ('sign-in-otp-jane@example.com', '123456',
+      now() + interval '10 minutes')`;
+  await sql`
+    INSERT INTO identity.jwks (public_key, private_key, created_at, alg)
+    VALUES ('{"kty":"RSA","n":"synthetic"}', 'synthetic-private-key', now(),
+      'RS256')`;
+  await sql`
+    INSERT INTO identity.rate_limit (key, count, last_request)
+    VALUES ('203.0.113.7/email-otp/send-verification-otp', 3,
+      ${Date.now()})`;
 
   // A legacy (NextAuth-era) client with prod URIs: redirect_uris is a JSON
   // array in a text column and allowed_origin is a bare origin, so both
@@ -830,7 +918,7 @@ async function sweepForEmails(
     FROM information_schema.columns c
     JOIN information_schema.tables t
       ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-    WHERE c.table_schema IN ('public', 'auth', 'slackbot')
+    WHERE c.table_schema IN ('public', 'auth', 'identity', 'slackbot')
       AND t.table_type = 'BASE TABLE'
       AND (c.data_type IN ('text', 'character varying', 'json', 'jsonb')
         OR c.udt_name = 'citext')`;
@@ -1200,7 +1288,7 @@ async function verifySnapshotMode(
         SELECT n.nspname || '.' || c.relname AS t FROM pg_class c
         JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition
-          AND n.nspname IN ('public', 'auth', 'slackbot', 'public_history')`
+          AND n.nspname IN ('public', 'auth', 'identity', 'slackbot', 'public_history')`
     )
       .map((r) => r.t)
       .filter((t) => !SNAPSHOT_TABLES.includes(t));
@@ -1979,6 +2067,16 @@ async function main(): Promise<void> {
     const expectedDroppedLocations =
       (privateOnlyBefore?.n ?? 0) + planted.inheritedLocationIds.length;
 
+    for (const table of EMPTY_TABLES.filter((t) => t.startsWith("identity."))) {
+      const [row] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM ${sql(table)}`;
+      check(
+        `${table} planted before obfuscation`,
+        (row?.n ?? 0) > 0,
+        `${row?.n ?? "?"} rows`,
+      );
+    }
+
     const preCounts = new Map<string, number>();
     for (const table of KEPT_TABLES) {
       const [row] = await sql<{ n: number }[]>`
@@ -2091,7 +2189,7 @@ async function main(): Promise<void> {
       "email sweep",
       violations.length === 0,
       violations.length === 0
-        ? `0 non-obfuscated emails across ${columnsScanned} text/json columns (public + auth + slackbot)`
+        ? `0 non-obfuscated emails across ${columnsScanned} text/json columns (public + auth + identity + slackbot)`
         : `${violations.length} leaked: ${violations.slice(0, 5).join("; ")}`,
     );
 
@@ -2611,7 +2709,7 @@ async function main(): Promise<void> {
       }[]
     >`
       SELECT contacts, metadata::text AS metadata, client_secret
-      FROM auth.better_auth_oauth_client WHERE id = 'synthetic-client' LIMIT 1`;
+      FROM identity.oauth_client WHERE client_id = 'synthetic-client' LIMIT 1`;
     const clientOk =
       !!client &&
       (client.contacts ?? []).length === 2 &&
@@ -2621,10 +2719,42 @@ async function main(): Promise<void> {
       client.metadata.includes(SINK_PREFIX) &&
       secretRevoked(client.client_secret);
     check(
-      "better_auth_oauth_client contacts[]/metadata scrubbed, secret invalidated",
+      "identity.oauth_client contacts[]/metadata scrubbed, secret invalidated",
       clientOk,
       client
         ? `${(client.contacts ?? []).join(",")} | ${client.metadata} | secret ${secretRevoked(client.client_secret) ? "invalidated" : "INTACT"}`
+        : "missing",
+    );
+
+    const [baClient] = await sql<
+      {
+        contacts: string[] | null;
+        metadata: string | null;
+        client_secret: string | null;
+        redirect_uris: string[];
+        backchannel_logout_uri: string | null;
+      }[]
+    >`
+      SELECT contacts, metadata::text AS metadata, client_secret,
+        redirect_uris, backchannel_logout_uri
+      FROM auth.better_auth_oauth_client WHERE id = 'synthetic-ba-client'`;
+    check(
+      "better_auth_oauth_client contacts[]/metadata scrubbed, secret invalidated, URIs repointed",
+      !!baClient &&
+        (baClient.contacts ?? []).length === 1 &&
+        (baClient.contacts ?? []).every((c) => isSinkAddress(c)) &&
+        !!baClient.metadata &&
+        !baClient.metadata.includes("ba.owner@example.com") &&
+        secretRevoked(baClient.client_secret) &&
+        JSON.stringify(baClient.redirect_uris) ===
+          JSON.stringify([
+            "https://example.com/ba-cb",
+            "https://staging.map.f3nation.com/api/auth/callback",
+          ]) &&
+        baClient.backchannel_logout_uri ===
+          "https://staging.admin.f3nation.com/api/auth/backchannel",
+      baClient
+        ? `${(baClient.contacts ?? []).join(",")} | ${baClient.metadata} | secret ${secretRevoked(baClient.client_secret) ? "invalidated" : "INTACT"} | ${baClient.redirect_uris.join(",")}`
         : "missing",
     );
 
@@ -2638,7 +2768,7 @@ async function main(): Promise<void> {
       }[]
     >`
       SELECT redirect_uris, post_logout_redirect_uris, backchannel_logout_uri
-      FROM auth.better_auth_oauth_client WHERE id = 'synthetic-client'`;
+      FROM identity.oauth_client WHERE client_id = 'synthetic-client'`;
     const [legacy] = await sql<
       { redirect_uris: string; allowed_origin: string }[]
     >`
@@ -2746,12 +2876,12 @@ async function main(): Promise<void> {
     );
 
     // The sweep must also read array columns: put one real-looking address
-    // back into the Better Auth client's contacts[] and expect a FAIL that
+    // back into the provider client's contacts[] and expect a FAIL that
     // names that column (location only), then undo it.
     const [contactsBefore] = await sql<{ contacts: string[] | null }[]>`
-      SELECT contacts FROM auth.better_auth_oauth_client LIMIT 1`;
+      SELECT contacts FROM identity.oauth_client LIMIT 1`;
     await sql`
-      UPDATE auth.better_auth_oauth_client
+      UPDATE identity.oauth_client
       SET contacts = array_append(contacts, 'array.leak@example.com')`;
     const arraySuite = spawnSync(
       "pnpm",
@@ -2766,15 +2896,15 @@ async function main(): Promise<void> {
     );
     const arrayOut = arraySuite.stdout.toString();
     await sql`
-      UPDATE auth.better_auth_oauth_client
+      UPDATE identity.oauth_client
       SET contacts = ${contactsBefore?.contacts ?? null}`;
     check(
       "verify-target catches an email left in an array column",
       arraySuite.status !== 0 &&
-        arrayOut.includes("auth.better_auth_oauth_client.contacts") &&
+        arrayOut.includes("identity.oauth_client.contacts") &&
         !arrayOut.includes("array.leak@example.com"),
       arraySuite.status !== 0
-        ? "FAIL names auth.better_auth_oauth_client.contacts, value withheld"
+        ? "FAIL names identity.oauth_client.contacts, value withheld"
         : "verify-target passed with a real address in contacts[]",
     );
 
@@ -2890,7 +3020,7 @@ async function main(): Promise<void> {
     // every loaded table pointing into a preserved one must be empty here (it
     // would name prod's rows), so a migration that breaks either fails on its
     // own PR instead of at the next refresh's FK validation.
-    const loadSchemas = ["public", "auth", "slackbot"];
+    const loadSchemas = ["public", "auth", "identity", "slackbot"];
     const allTables = (
       await sql<{ t: string }[]>`
         SELECT n.nspname || '.' || c.relname AS t FROM pg_class c
@@ -2964,7 +3094,7 @@ async function main(): Promise<void> {
     }
 
     // --- 5a. Unclassified-table gate ------------------------------------------
-    // The gate has fired for real (Better Auth schema drift), but only its
+    // The gate has fired for real (auth schema drift), but only its
     // pass path ran here. Add an unclassified table, plant a real-looking
     // email the obfuscator would rewrite, re-run, and require a non-zero exit
     // with the users table byte-for-byte unchanged (nothing written).
@@ -3463,10 +3593,10 @@ async function main(): Promise<void> {
         ('plural-prod', 'Plural (prod)', 'plural-prod-hash', '[]', '',
           'openid', true)`;
     await sql`
-      INSERT INTO auth.better_auth_oauth_client (id, client_id, client_secret,
+      INSERT INTO identity.oauth_client (client_id, client_secret,
         redirect_uris)
-      VALUES ('ba-row-1', 'ba-local', 'ba-local-secret', ARRAY['http://localhost:3002/cb']),
-             ('ba-row-2', 'ba-prod', 'ba-prod-secret', ARRAY['https://example.com/cb'])`;
+      VALUES ('provider-local', 'provider-local-secret', ARRAY['http://localhost:3002/cb']),
+             ('provider-prod', 'provider-prod-secret', ARRAY['https://example.com/cb'])`;
     const preserveRun = spawnSync(
       "pnpm",
       [
@@ -3620,8 +3750,8 @@ async function main(): Promise<void> {
         await sql<{ k: string; s: string | null }[]>`
           SELECT 'legacy:' || id AS k, client_secret AS s FROM auth.oauth_client
           UNION ALL SELECT 'plural:' || id, client_secret_hash FROM auth.oauth_clients
-          UNION ALL SELECT 'ba:' || client_id, client_secret FROM auth.better_auth_oauth_client
-            WHERE client_id IN ('ba-local', 'ba-prod')`
+          UNION ALL SELECT 'provider:' || client_id, client_secret FROM identity.oauth_client
+            WHERE client_id IN ('provider-local', 'provider-prod')`
       ).map((r) => [r.k, r.s]),
     );
     check(
@@ -3629,11 +3759,11 @@ async function main(): Promise<void> {
       preserveRun.status === 0 &&
         secrets.get("legacy:legacy-local") === "legacy-local-secret" &&
         secretRevoked(secrets.get("legacy:legacy-prod") ?? null) &&
-        secrets.get("ba:ba-local") === "ba-local-secret" &&
-        secretRevoked(secrets.get("ba:ba-prod") ?? null) &&
+        secrets.get("provider:provider-local") === "provider-local-secret" &&
+        secretRevoked(secrets.get("provider:provider-prod") ?? null) &&
         secrets.get("plural:plural-local") === "plural-local-hash" &&
         secretRevoked(secrets.get("plural:plural-prod") ?? null),
-      `exit ${preserveRun.status}; local kept: legacy ${secrets.get("legacy:legacy-local") === "legacy-local-secret"}, plural ${secrets.get("plural:plural-local") === "plural-local-hash"}, better-auth ${secrets.get("ba:ba-local") === "ba-local-secret"}; others revoked: legacy ${secretRevoked(secrets.get("legacy:legacy-prod") ?? null)}, plural ${secretRevoked(secrets.get("plural:plural-prod") ?? null)}, better-auth ${secretRevoked(secrets.get("ba:ba-prod") ?? null)}`,
+      `exit ${preserveRun.status}; local kept: legacy ${secrets.get("legacy:legacy-local") === "legacy-local-secret"}, plural ${secrets.get("plural:plural-local") === "plural-local-hash"}, provider ${secrets.get("provider:provider-local") === "provider-local-secret"}; others revoked: legacy ${secretRevoked(secrets.get("legacy:legacy-prod") ?? null)}, plural ${secretRevoked(secrets.get("plural:plural-prod") ?? null)}, provider ${secretRevoked(secrets.get("provider:provider-prod") ?? null)}`,
     );
 
     // --- 6. Verdict -----------------------------------------------------------

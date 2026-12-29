@@ -20,7 +20,7 @@ nothing can create a new account with it.
   [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts)
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
   the trigger on `users` in
-  [migration 0053](../../packages/db/drizzle/0053_refuse_retired_emails.sql).
+  [migration 0054](../../packages/db/drizzle/0054_refuse_retired_emails.sql).
 - How Slack identities link to F3 users:
   [Slack identities within a workspace](slackbot-workspace-identities.md).
 - The merge tables are in [database audit history](database-audit-history.md).

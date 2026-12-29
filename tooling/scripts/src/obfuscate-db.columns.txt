@@ -262,6 +262,144 @@ auth.verificationToken.token:text
 auth.verification_tokens.expires:timestamp with time zone
 auth.verification_tokens.identifier:text
 auth.verification_tokens.token:text
+identity.account.access_token:text
+identity.account.access_token_expires_at:timestamp without time zone
+identity.account.account_id:text
+identity.account.created_at:timestamp without time zone
+identity.account.id:integer
+identity.account.id_token:text
+identity.account.password:text
+identity.account.provider_id:text
+identity.account.refresh_token:text
+identity.account.refresh_token_expires_at:timestamp without time zone
+identity.account.scope:text
+identity.account.updated_at:timestamp without time zone
+identity.account.user_id:integer
+identity.jwks.alg:text
+identity.jwks.created_at:timestamp without time zone
+identity.jwks.crv:text
+identity.jwks.expires_at:timestamp without time zone
+identity.jwks.id:integer
+identity.jwks.private_key:text
+identity.jwks.public_key:text
+identity.oauth_access_token.authorization_code_id:text
+identity.oauth_access_token.client_id:text
+identity.oauth_access_token.confirmation:jsonb
+identity.oauth_access_token.created_at:timestamp without time zone
+identity.oauth_access_token.expires_at:timestamp without time zone
+identity.oauth_access_token.id:integer
+identity.oauth_access_token.reference_id:text
+identity.oauth_access_token.refresh_id:integer
+identity.oauth_access_token.requested_user_info_claims:ARRAY
+identity.oauth_access_token.resources:ARRAY
+identity.oauth_access_token.revoked:timestamp without time zone
+identity.oauth_access_token.scopes:ARRAY
+identity.oauth_access_token.session_id:integer
+identity.oauth_access_token.token:text
+identity.oauth_access_token.user_id:integer
+identity.oauth_client.application_type:text
+identity.oauth_client.backchannel_logout_session_required:boolean
+identity.oauth_client.backchannel_logout_uri:text
+identity.oauth_client.client_credentials_scopes:ARRAY
+identity.oauth_client.client_discovery_id:text
+identity.oauth_client.client_id:text
+identity.oauth_client.client_secret:text
+identity.oauth_client.contacts:ARRAY
+identity.oauth_client.created_at:timestamp without time zone
+identity.oauth_client.disabled:boolean
+identity.oauth_client.dpop_bound_access_tokens:boolean
+identity.oauth_client.enable_end_session:boolean
+identity.oauth_client.grant_types:ARRAY
+identity.oauth_client.icon:text
+identity.oauth_client.id:integer
+identity.oauth_client.jwks:text
+identity.oauth_client.jwks_uri:text
+identity.oauth_client.metadata:jsonb
+identity.oauth_client.name:text
+identity.oauth_client.policy:text
+identity.oauth_client.post_logout_redirect_uris:ARRAY
+identity.oauth_client.redirect_uris:ARRAY
+identity.oauth_client.reference_id:text
+identity.oauth_client.require_pkce:boolean
+identity.oauth_client.response_types:ARRAY
+identity.oauth_client.scopes:ARRAY
+identity.oauth_client.skip_consent:boolean
+identity.oauth_client.software_id:text
+identity.oauth_client.software_statement:text
+identity.oauth_client.software_version:text
+identity.oauth_client.subject_type:text
+identity.oauth_client.token_endpoint_auth_method:text
+identity.oauth_client.tos:text
+identity.oauth_client.updated_at:timestamp without time zone
+identity.oauth_client.uri:text
+identity.oauth_client.user_id:integer
+identity.oauth_client_assertion.expires_at:timestamp without time zone
+identity.oauth_client_assertion.id:integer
+identity.oauth_client_resource.client_id:text
+identity.oauth_client_resource.created_at:timestamp without time zone
+identity.oauth_client_resource.id:integer
+identity.oauth_client_resource.metadata:jsonb
+identity.oauth_client_resource.resource_id:text
+identity.oauth_consent.client_id:text
+identity.oauth_consent.created_at:timestamp without time zone
+identity.oauth_consent.id:integer
+identity.oauth_consent.reference_id:text
+identity.oauth_consent.requested_user_info_claims:ARRAY
+identity.oauth_consent.resources:ARRAY
+identity.oauth_consent.scopes:ARRAY
+identity.oauth_consent.updated_at:timestamp without time zone
+identity.oauth_consent.user_id:integer
+identity.oauth_refresh_token.auth_time:timestamp without time zone
+identity.oauth_refresh_token.authorization_code_id:text
+identity.oauth_refresh_token.client_id:text
+identity.oauth_refresh_token.confirmation:jsonb
+identity.oauth_refresh_token.created_at:timestamp without time zone
+identity.oauth_refresh_token.expires_at:timestamp without time zone
+identity.oauth_refresh_token.id:integer
+identity.oauth_refresh_token.reference_id:text
+identity.oauth_refresh_token.requested_user_info_claims:ARRAY
+identity.oauth_refresh_token.resources:ARRAY
+identity.oauth_refresh_token.revoked:timestamp without time zone
+identity.oauth_refresh_token.rotated_at:timestamp without time zone
+identity.oauth_refresh_token.rotation_replay_expires_at:timestamp without time zone
+identity.oauth_refresh_token.rotation_replay_response:text
+identity.oauth_refresh_token.scopes:ARRAY
+identity.oauth_refresh_token.session_id:integer
+identity.oauth_refresh_token.token:text
+identity.oauth_refresh_token.user_id:integer
+identity.oauth_resource.access_token_ttl:integer
+identity.oauth_resource.allowed_scopes:ARRAY
+identity.oauth_resource.created_at:timestamp without time zone
+identity.oauth_resource.custom_claims:jsonb
+identity.oauth_resource.disabled:boolean
+identity.oauth_resource.dpop_bound_access_tokens_required:boolean
+identity.oauth_resource.id:integer
+identity.oauth_resource.identifier:text
+identity.oauth_resource.metadata:jsonb
+identity.oauth_resource.name:text
+identity.oauth_resource.policy_version:integer
+identity.oauth_resource.refresh_token_ttl:integer
+identity.oauth_resource.signing_algorithm:text
+identity.oauth_resource.signing_key_id:text
+identity.oauth_resource.updated_at:timestamp without time zone
+identity.rate_limit.count:integer
+identity.rate_limit.id:integer
+identity.rate_limit.key:text
+identity.rate_limit.last_request:bigint
+identity.session.created_at:timestamp without time zone
+identity.session.expires_at:timestamp without time zone
+identity.session.id:integer
+identity.session.ip_address:text
+identity.session.token:text
+identity.session.updated_at:timestamp without time zone
+identity.session.user_agent:text
+identity.session.user_id:integer
+identity.verification.created_at:timestamp without time zone
+identity.verification.expires_at:timestamp without time zone
+identity.verification.id:integer
+identity.verification.identifier:text
+identity.verification.updated_at:timestamp without time zone
+identity.verification.value:text
 public.account_merge_request_emails.code_expires_at:timestamp without time zone
 public.account_merge_request_emails.code_hash:text
 public.account_merge_request_emails.code_sent_at:ARRAY
@@ -625,6 +763,7 @@ public.users.f3_name:character varying
 public.users.first_name:character varying
 public.users.home_region_id:integer
 public.users.id:integer
+public.users.is_email_verified:boolean
 public.users.last_name:character varying
 public.users.meta:jsonb
 public.users.phone:character varying

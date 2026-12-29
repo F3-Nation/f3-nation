@@ -17,7 +17,7 @@ from tests import postgres_fixture
 pytestmark = postgres_fixture.requires_postgres
 isolated_postgres = postgres_fixture.isolated_postgres
 
-TRIGGER_MIGRATION = Path(__file__).resolve().parents[3] / "packages/db/drizzle/0053_refuse_retired_emails.sql"
+TRIGGER_MIGRATION = Path(__file__).resolve().parents[3] / "packages/db/drizzle/0054_refuse_retired_emails.sql"
 RETIRED_EMAIL_SQLSTATE = "F3R01"
 
 
