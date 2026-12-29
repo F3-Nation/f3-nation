@@ -132,7 +132,7 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Preview or run an account merge",
       description:
-        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while an old account is linked to Slack or part of an open merge request. Requires a signed-in F3 Nation admin; API keys are refused.",
+        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while an old account is linked to Slack or has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused.",
     })
     .output(
       z.object({

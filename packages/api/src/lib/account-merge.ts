@@ -618,9 +618,25 @@ const readMerge = async (
 // ---------------------------------------------------------------------------
 
 /**
+ * An email is proven once verified, or once its override hold ends. Until then
+ * it blocks nobody, because anyone can list anyone's email.
+ */
+export const emailIsProven = () => {
+  const emails = schema.accountMergeRequestEmails;
+  return or(
+    eq(emails.status, "verified"),
+    and(
+      eq(emails.status, "override_hold"),
+      lte(emails.overrideHoldUntil, sql`timezone('utc'::text, now())`),
+    ),
+  );
+};
+
+/**
  * Refuses a merge that would pull an account out from under someone's open
- * request: an old account that is the kept or an old account of one, or a kept
- * account that another request is about to delete.
+ * request: an old account that is the kept account or a proven old account of
+ * one, or a kept account that another request has proven and is about to
+ * delete.
  */
 const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
   const requests = schema.accountMergeRequests;
@@ -639,7 +655,10 @@ const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
           : ne(requests.id, params.requestId),
         or(
           inArray(requests.keptUserId, oldIds),
-          inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+          and(
+            inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+            emailIsProven(),
+          ),
         ),
       ),
     )

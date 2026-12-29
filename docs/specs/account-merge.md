@@ -102,8 +102,8 @@ nothing can create a new account with it.
   on each old email. The merge is one transaction: any failure, or a result
   that differs from the summary, leaves nothing changed. It is refused while an
   old account is linked to a Slack identity or a Slack identity has its email,
-  while an old account is part of another open request or the kept account is
-  listed as an old email in one, and when an old account is the admin's own. The
+  while an old account has an open request of its own, while another open request
+  has proven the old or the kept account's email, and when an old account is the admin's own. The
   summary is refused for the same reasons.
 
 ## 5. Roles & authorization (RBAC)
