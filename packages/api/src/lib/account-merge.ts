@@ -621,7 +621,7 @@ const readMerge = async (
  * An email is proven once verified, or once its override hold ends. Until then
  * it blocks nobody, because anyone can list anyone's email.
  */
-export const emailIsProven = () => {
+const emailIsProven = () => {
   const emails = schema.accountMergeRequestEmails;
   return or(
     eq(emails.status, "verified"),
