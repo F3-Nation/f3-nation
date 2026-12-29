@@ -92,16 +92,26 @@ SLACK_TEXT_FALLBACK_MAX_CHARS = 4000
 
 
 def add_custom_field_blocks(
-    form: slack_orm.BlockView, region_record: SlackSettings, initial_values: dict = None
+    form: slack_orm.BlockView, region_record: SlackSettings, logger: Logger, initial_values: dict = None
 ) -> slack_orm.BlockView:
     if initial_values is None:
         initial_values = {}
     output_form = copy.deepcopy(form)
     for custom_field in (region_record.custom_fields or {}).values():
         if safe_get(custom_field, "enabled"):
+            dropdown_options = []
+            if safe_get(custom_field, "type") == "Dropdown":
+                dropdown_options = [option for option in custom_field["options"] if option.strip()]
+                if not dropdown_options:
+                    # StaticSelectElement replaces an empty list with a selectable "Default" option.
+                    logger.warning(
+                        f"Skipping backblast custom field {custom_field['name']!r} for org {region_record.org_id}: "
+                        "dropdown has no usable options"
+                    )
+                    continue
             output_form.add_block(
                 slack_orm.InputBlock(
-                    element=forms.CUSTOM_FIELD_TYPE_MAP[custom_field["type"]],
+                    element=copy.deepcopy(forms.CUSTOM_FIELD_TYPE_MAP[custom_field["type"]]),
                     action=actions.CUSTOM_FIELD_PREFIX + custom_field["name"],
                     label=custom_field["name"],
                     optional=True,
@@ -111,8 +121,8 @@ def add_custom_field_blocks(
                 output_form.set_options(
                     {
                         actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: slack_orm.as_selector_options(
-                            names=custom_field["options"],
-                            values=custom_field["options"],
+                            names=dropdown_options,
+                            values=dropdown_options,
                         )
                     }
                 )
@@ -780,7 +790,7 @@ def build_backblast_form(
     # The weather keys share meta with custom fields; a field of the same name must not
     # show the stored record.
     custom_field_values = {key: value for key, value in event_metadata.items() if key not in RESERVED_META_KEYS}
-    backblast_form = add_custom_field_blocks(backblast_form, region_record, initial_values=custom_field_values)
+    backblast_form = add_custom_field_blocks(backblast_form, region_record, logger, initial_values=custom_field_values)
 
     if safe_get(backblast_metadata, actions.BACKBLAST_FILE, 0):
         backblast_form.blocks.insert(
@@ -991,7 +1001,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
     event_instance_id = safe_get(metadata, "event_instance_id")
     backblast_form = copy.deepcopy(forms.BACKBLAST_FORM)
-    backblast_form = add_custom_field_blocks(backblast_form, region_record)
+    backblast_form = add_custom_field_blocks(backblast_form, region_record, logger)
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
     if event_instance_id:

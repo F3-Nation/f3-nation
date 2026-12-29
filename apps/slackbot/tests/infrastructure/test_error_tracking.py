@@ -638,6 +638,7 @@ def test_install_configures_client_without_person_or_variable_capture(enabled, m
     assert client.init_kwargs["host"] == "https://eu.i.posthog.com"
     assert client.init_kwargs["capture_exception_code_variables"] is False
     assert client.init_kwargs["enable_exception_autocapture"] is False
+    assert client.init_kwargs["enable_local_evaluation"] is False
     assert client.init_kwargs["disable_geoip"] is True
     assert client.init_kwargs["before_send"] is error_tracking._scrub_event
     # Each report is sent as soon as it's queued, during the request that logged it.
@@ -645,6 +646,16 @@ def test_install_configures_client_without_person_or_variable_capture(enabled, m
     assert client.init_kwargs["flush_interval"] == 1.0
     assert client.init_kwargs["timeout"] == 3.0
     assert handler.app == "slackbot-scripts"
+
+
+def test_build_client_disables_local_evaluation_so_fork_starts_no_flag_poller():
+    client = error_tracking.build_client("phc_synthetic", send=False, sync_mode=True)
+    assert client.enable_local_evaluation is False
+    # Gunicorn imports main.py in the master and forks workers; the SDK's
+    # after-fork hook starts the feature-flag poller only when local evaluation
+    # is on.
+    client._reinit_after_fork()
+    assert client.poller is None
 
 
 def test_install_flushes_at_exit(enabled, monkeypatch):
