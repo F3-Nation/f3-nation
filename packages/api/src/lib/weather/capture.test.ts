@@ -530,9 +530,6 @@ describe("captureWeather from Open-Meteo", () => {
   it.each([
     // 01:30 happens twice in New York on 2026-11-01; standard time puts it at 06:30 UTC.
     ["repeated", "2026-11-01", "0130", "2026-11-01", "06:00"],
-    // Unpadded 3-digit early-morning times must not greedily match a two-digit hour (e.g. 130 -> 01:30, not 13:00).
-    ["unpadded 1:30 AM", "2026-07-01", "130", "2026-07-01", "05:00"],
-    ["unpadded 2:39 AM", "2026-07-01", "239", "2026-07-01", "07:00"],
     // 02:30 is skipped on 2026-03-08; read on standard time it is 07:30 UTC.
     ["skipped", "2026-03-08", "0230", "2026-03-08", "07:00"],
   ])(
@@ -549,6 +546,34 @@ describe("captureWeather from Open-Meteo", () => {
       await expect(
         capture(http, {
           startDate,
+          startTime,
+          now: new Date(`${day}T12:00:00Z`),
+        }),
+      ).resolves.toMatchObject({
+        observed_at: `${day}T${expectedHour}:00Z`,
+      });
+    },
+  );
+
+  it.each([
+    // 130 on 2026-07-01 (EDT, UTC-4) is 01:30 AM -> 05:30 UTC (nearest hour 05:00), not 13:00 EDT.
+    ["130", "2026-07-01", "05:00"],
+    // 239 on 2026-07-01 (EDT, UTC-4) is 02:39 AM -> 06:39 UTC (nearest hour 07:00), not 23:09 EDT.
+    ["239", "2026-07-01", "07:00"],
+  ])(
+    "parses unpadded 3-digit start time %j without matching a two-digit hour",
+    async (startTime, day, expectedHour) => {
+      const http = fakeHttp({
+        [POINTS_URL]: reply(404),
+        [OPEN_METEO_URL]: openMeteo(
+          ["05:00", "06:00", "07:00", "08:00"].map((h) => `${day}T${h}`),
+          { temperature_2m: [40, 41, 42, 43] },
+        ),
+      });
+
+      await expect(
+        capture(http, {
+          startDate: day,
           startTime,
           now: new Date(`${day}T12:00:00Z`),
         }),
@@ -747,7 +772,7 @@ describe("captureWeather fallback and retry rules", () => {
     expect(http.calls).toEqual([]);
   });
 
-  it.each(["5:30", "2400", "0560", "", "0", "05300"])(
+  it.each(["5:30", "53", "175", "2400", "0560", "", "0", "05300"])(
     "stores nothing and makes no request for the invalid start time %j",
     async (startTime) => {
       const http = fakeHttp({});
