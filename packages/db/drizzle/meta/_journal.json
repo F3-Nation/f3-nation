@@ -372,6 +372,13 @@
       "when": 1798548244825,
       "tag": "0052_identity_provider_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798564249175,
+      "tag": "0053_public_series_date",
+      "breakpoints": true
     }
   ]
 }
