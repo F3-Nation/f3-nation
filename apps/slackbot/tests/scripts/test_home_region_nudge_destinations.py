@@ -18,11 +18,11 @@ def run_nudge(monkeypatch):
     engine = create_engine("sqlite://")
     with engine.begin() as connection:
         for statement in (
-            "CREATE TABLE users (id INTEGER, home_region_id INTEGER)",
+            "CREATE TABLE users (id INTEGER, home_region_id INTEGER, status TEXT)",
             "CREATE TABLE orgs (id INTEGER, parent_id INTEGER, org_type TEXT)",
             "CREATE TABLE event_instances (id INTEGER, org_id INTEGER, start_date DATE)",
             "CREATE TABLE attendance (id INTEGER, user_id INTEGER, event_instance_id INTEGER, is_planned BOOLEAN)",
-            "INSERT INTO users VALUES (1, 100)",
+            "INSERT INTO users VALUES (1, 100, 'active')",
         ):
             connection.execute(text(statement))
 

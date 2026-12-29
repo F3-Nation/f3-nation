@@ -8,7 +8,16 @@ from logging import Logger
 from typing import Optional
 
 import pytz
-from f3_data_models.models import Attendance, EventInstance, Org, Org_x_SlackSpace, SlackSpace, SlackUser, User
+from f3_data_models.models import (
+    Attendance,
+    EventInstance,
+    Org,
+    Org_x_SlackSpace,
+    SlackSpace,
+    SlackUser,
+    User,
+    User_Status,
+)
 from f3_data_models.utils import DbManager, get_session
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
@@ -22,7 +31,7 @@ from infrastructure.api_client.exceptions import F3ApiError
 from infrastructure.api_client.pagination import fetch_all_pages
 from infrastructure.api_client.refusal import describe_refusal, is_api_not_found
 from utilities.builders import send_error_response
-from utilities.helper_functions import log_error_event, safe_get
+from utilities.helper_functions import UnlinkedSlackIdentityError, log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
 
@@ -148,6 +157,8 @@ def send_home_region_nudges(force: bool = False):
                 Attendance.is_planned == False,  # noqa: E712
                 EventInstance.start_date >= cutoff_90,
                 User.home_region_id.isnot(None),
+                # The API refuses calls made as an inactive member, so they couldn't opt out.
+                User.status == User_Status.active,
             )
             .group_by(User.id, User.home_region_id, region_id_case)
             .all()
@@ -242,6 +253,7 @@ def send_home_region_nudges(force: bool = False):
                 e,
                 team_id=team_id,
                 user_id=user_id,
+                status=e.status_code,
             )
             unread_preferences += 1
             continue
@@ -381,8 +393,7 @@ def handle_home_region_opt_out(body: dict, client: WebClient, logger: Logger, co
     reaches the shared handler and the buttons stay, so the member can tap again."""
     user_record, _ = _get_user_from_body(body)
     if not user_record:
-        logger.error("Could not find user for home region opt-out action")
-        return
+        raise UnlinkedSlackIdentityError()
 
     stop_nudges(user_record.id)
 

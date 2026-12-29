@@ -102,8 +102,11 @@ endpoint.
 - `api.preference.invalid_saved_value`: a saved preference didn't fit its schema,
   so its default was used, with the user id and the preference.
 - `fng.reminder_failed` (Slack bot): a claim or a send failed for one FNG, with
-  his user id.
+  his user id and, for an API error, the HTTP status.
 - `fng.reminder_hand_back_failed` (Slack bot): a release couldn't be confirmed,
-  so those contacts may not be retried, with the claim ids and the FNG's user id.
+  so those contacts may not be retried, with the claim ids, the FNG's user
+  id and the HTTP status. After a 4xx the release wasn't saved; after a server
+  error or no response (0) it may have been.
 - `slack.home_region_nudge.preference_failed` (Slack bot): a member's preferences
-  couldn't be read, so they weren't nudged, with their user id.
+  couldn't be read, so they weren't nudged, with their user id
+  and the HTTP status.

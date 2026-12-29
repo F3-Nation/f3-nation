@@ -16,6 +16,7 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
+    User_Status,
 )
 from sqlalchemy.orm import Session
 
@@ -24,6 +25,7 @@ from scripts import home_region_nudge as nudge
 from tests import postgres_fixture
 from tests.attendance_type_db import create_schema
 from tests.log_privacy import error_events
+from utilities.helper_functions import UnlinkedSlackIdentityError
 
 pytestmark = postgres_fixture.requires_postgres
 isolated_postgres = postgres_fixture.isolated_postgres
@@ -180,6 +182,17 @@ def test_member_whose_preferences_cannot_be_read_is_skipped_and_the_run_reported
     assert _nudged(slack) == ["U_TRAVELS"]
     (record,) = error_events(caplog, "slack.home_region_nudge.preference_failed")
     assert (record.json_fields["team_id"], record.json_fields["user_id"]) == ("T1", STAYS)
+    assert record.json_fields["status"] == getattr(answer, "status_code", 0)
+
+
+def test_inactive_member_is_not_nudged(api, slack, isolated_postgres):
+    with Session(isolated_postgres) as session:
+        session.get(User, STAYS).status = User_Status.inactive
+        session.commit()
+
+    nudge.send_home_region_nudges(force=True)
+
+    assert _nudged(slack) == ["U_TRAVELS"]
 
 
 def test_deleted_member_is_skipped_without_an_error(api, slack):
@@ -201,4 +214,16 @@ def test_opt_out_that_is_not_confirmed_keeps_the_buttons(api, slack, answer):
     with pytest.raises(F3ApiError):
         _tap_opt_out(STAYS, slack)
 
+    slack.chat_update.assert_not_called()
+
+
+def test_opt_out_from_an_unknown_slack_account_is_not_silent(api, slack, isolated_postgres):
+    with Session(isolated_postgres) as session:
+        session.query(SlackUser).filter(SlackUser.user_id == STAYS).delete()
+        session.commit()
+
+    with pytest.raises(UnlinkedSlackIdentityError):
+        _tap_opt_out(STAYS, slack)
+
+    assert api.wants_nudge == {}
     slack.chat_update.assert_not_called()

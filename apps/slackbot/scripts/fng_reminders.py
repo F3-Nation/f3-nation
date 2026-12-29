@@ -108,6 +108,7 @@ def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetim
                         "team_id": space.team_id,
                         "user_id": fng.id,
                         "error_type": type(exc).__name__,
+                        "status": getattr(exc, "status_code", None),
                         "error_stack": error_stack(exc),
                     }
                 },
@@ -213,6 +214,7 @@ def _safe_release(space: SlackSpace, fng_id: int, claims: list[dict]) -> bool:
                     "user_id": fng_id,
                     "claim_ids": [claim["id"] for claim in claims],
                     "error_type": type(exc).__name__,
+                    "status": getattr(exc, "status_code", None),
                     "error_stack": error_stack(exc),
                 }
             },

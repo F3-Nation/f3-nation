@@ -30,7 +30,8 @@ Right before each message, the bot reads the member's `home_region_nudge`
 [preference](reminders.md) from the API. "No, don't ask again" turns it off
 through the API as the member who tapped. A member whose preference can't be read
 may have opted out, so the job skips them, goes on, and fails at the end so that
-the run is recorded as incomplete.
+the run is recorded as incomplete. Inactive members aren't nudged: the API refuses
+calls made as them, so they couldn't turn it off.
 
 ## Acceptance checks
 
@@ -41,6 +42,7 @@ the run is recorded as incomplete.
 - A destination omitted by the API cannot be offered.
 - The API request includes the active-ancestor filter and follows pagination.
 - A member who opted out isn't nudged, even if they did so after the job started.
+- An inactive member isn't nudged.
 - A member whose preference can't be read isn't nudged, the others still are, and
   the run is reported as incomplete.
 - If the opt-out can't be saved, the member sees an error and the message keeps

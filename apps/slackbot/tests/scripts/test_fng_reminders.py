@@ -258,6 +258,7 @@ def test_failed_hand_back_is_logged_without_hiding_the_send_error(monkeypatch, d
         "user_id": 42,
         "claim_ids": claim_ids,
         "error_type": "F3ApiError",
+        "status": 409,
         "error_stack": ANY,
     }
     assert [e["error_type"] for e in errors[1:]] == (["RuntimeError"] if dm_error else [])
@@ -296,6 +297,7 @@ def test_failed_claim_sends_nothing_and_does_not_stop_the_next_fng(monkeypatch, 
     assert [c.args[2].id for c in dm.call_args_list] == [43]
     (logged_error,) = logged("error")
     assert (logged_error["event"], logged_error["user_id"]) == ("fng.reminder_failed", 42)
+    assert logged_error["status"] == error.status_code
 
 
 def test_a_failing_send_does_not_stop_the_next_fng(monkeypatch):
@@ -340,6 +342,17 @@ def test_looks_for_fngs_from_the_first_due_day_through_the_last_catch_up_day(mon
     assert (oldest.operator(created_utc, oldest.right.value) and newest.operator(created_utc, newest.right.value)) is (
         included
     )
+
+
+def test_first_due_day_is_a_central_day_across_a_dst_change(monkeypatch):
+    # Created 23:30 CST the night before DST starts; the run's CDT offset would put him a day later.
+    central = pytz.timezone("US/Central")
+    created = central.localize(datetime(2026, 3, 7, 23, 30)).astimezone(pytz.utc).replace(tzinfo=None)
+
+    run(monkeypatch, [], now=central.localize(datetime(2026, 3, 10, 17, 0)))
+
+    _, _, newest = fng_reminders.DbManager.find_records.call_args.kwargs["filters"]
+    assert created < newest.right.value
 
 
 def test_no_reminder_is_claimed_once_he_joined(monkeypatch):
