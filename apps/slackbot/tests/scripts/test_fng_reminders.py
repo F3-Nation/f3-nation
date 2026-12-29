@@ -7,6 +7,7 @@ from unittest.mock import ANY, MagicMock, call
 
 import pytest
 import pytz
+from sqlalchemy.exc import NoResultFound
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -82,14 +83,20 @@ def run(
     )
     monkeypatch.setattr(fng_reminders.DbManager, "find_records", MagicMock(return_value=fngs))
     monkeypatch.setattr(
-        fng_reminders.DbManager, "find_first_record", MagicMock(return_value=SimpleNamespace() if joined else None)
-    )
-    monkeypatch.setattr(
         fng_reminders.DbManager, "update_record", MagicMock(side_effect=AssertionError("wrote to users"))
     )
 
     saved = {fng.id: fng for fng in fngs} if current is None else current
-    monkeypatch.setattr(fng_reminders.DbManager, "get", lambda model, user_id: saved.get(user_id))
+
+    def find_first(model, filters):
+        if model is fng_reminders.SlackUser:
+            return SimpleNamespace() if joined else None
+        (by_id,) = filters
+        return saved.get(by_id.right.value)
+
+    monkeypatch.setattr(fng_reminders.DbManager, "find_first_record", MagicMock(side_effect=find_first))
+    # Like the real one, which raises for a missing row.
+    monkeypatch.setattr(fng_reminders.DbManager, "get", MagicMock(side_effect=NoResultFound))
 
     def next_outcome(outcomes):
         outcome = outcomes.pop(0) if isinstance(outcomes, list) else outcomes
@@ -205,10 +212,12 @@ def test_only_the_contact_whose_dm_failed_is_handed_back(monkeypatch):
         ([TimeoutError("read timed out")], [[7]], [[1009]]),
         # 7 got it and 9 was in flight: losing 9's reminder beats repeating 7's.
         ([[7], TimeoutError("read timed out")], [[7], [9]], []),
+        # Slack refused 7's, so he can be retried.
+        ([[], TimeoutError("read timed out")], [[7], [9]], [[1007]]),
     ],
-    ids=["first DM", "second DM"],
+    ids=["first DM", "second DM", "second DM after a refused one"],
 )
-def test_send_error_hands_back_only_the_contacts_not_yet_tried(monkeypatch, dms, sent_to, handed_back):
+def test_send_error_keeps_only_the_claims_that_may_have_been_delivered(monkeypatch, dms, sent_to, handed_back):
     dm = run(monkeypatch, [fng_created_days_ago(3)], reminder(7, 9), dm_side_effect=dms, fails=ONE_FNG)
 
     assert contacted(dm) == sent_to
@@ -239,7 +248,7 @@ def test_failed_hand_back_is_logged_without_hiding_the_send_error(monkeypatch, d
         delivered=(),
         dm_side_effect=dm_error,
         release_error=F3ApiError(409, "{}"),
-        fails=ONE_FNG if dm_error else None,
+        fails=ONE_FNG,
     )
 
     errors = logged("error")
@@ -343,7 +352,8 @@ def test_no_reminder_is_claimed_once_he_joined(monkeypatch):
 def test_joined_means_a_slack_user_in_this_workspace(monkeypatch):
     run(monkeypatch, [fng_created_days_ago(3)], reminder(7))
 
-    filters = fng_reminders.DbManager.find_first_record.call_args.kwargs["filters"]
+    model, filters = (c := fng_reminders.DbManager.find_first_record.call_args_list[0]).args[0], c.kwargs["filters"]
+    assert model is fng_reminders.SlackUser
     assert [f.right.value for f in filters] == [42, "T1"]
 
 

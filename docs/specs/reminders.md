@@ -71,7 +71,8 @@ endpoint.
   isn't repeated.
 - **AC-10** — GIVEN a claim the Slack bot can't make THEN it sends nothing about
   that FNG, goes on to the next one, and reports the run as incomplete at the
-  end.
+  end. It reports the same when it can't release a claim. A message Slack
+  refuses doesn't make the run incomplete, because the next run retries it.
 
 ## 5. Roles & authorization (RBAC)
 

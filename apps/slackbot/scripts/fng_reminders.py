@@ -94,7 +94,9 @@ def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetim
     sent = failed = 0
     for fng in fngs:
         try:
-            sent += _remind_fng(client, space, settings, interval, fng)
+            fng_sent, released = _remind_fng(client, space, settings, interval, fng)
+            sent += fng_sent
+            failed += not released
         except Exception as exc:
             failed += 1
             logger.error(
@@ -147,32 +149,35 @@ def release_claims(fng_id: int, claims: list[dict]) -> None:
             raise
 
 
-def _remind_fng(client: WebClient, space: SlackSpace, settings: SlackSettings, interval: int, fng: User) -> int:
+def _remind_fng(
+    client: WebClient, space: SlackSpace, settings: SlackSettings, interval: int, fng: User
+) -> tuple[int, bool]:
+    """Returns how many DMs were sent, and False if undelivered claims couldn't be released."""
     if not safe_get(fng.meta, FNG_META_BATTLE_BUDDY):
-        return 0
+        return 0, True
     if DbManager.find_first_record(
         SlackUser, filters=[SlackUser.user_id == fng.id, SlackUser.slack_team_id == space.team_id]
     ):
-        return 0  # he joined
+        return 0, True  # he joined
     reminder = claim_reminder(fng.id, interval)
     if reminder is None:
-        return 0
+        return 0, True
     claims: list[dict] = reminder["claims"]
     delivered: list[int] = []
-    attempted: set[int] = set()
+    in_flight: int | None = None
     try:
         # His name and contact details as they are now, not as they were when the job read the region's FNGs.
-        current = DbManager.get(User, fng.id)
+        current = DbManager.find_first_record(User, filters=[User.id == fng.id])
         if current is None:
-            return 0  # deleted since the claim
+            return 0, True  # deleted since the claim
         message = _reminder_text(settings, current, reminder["daysSinceAdded"], reminder["isLast"])
         # One contact at a time, so an error that escapes dm_fng_contacts leaves the earlier ones counted as sent.
         for claim in claims:
-            attempted.add(claim["id"])
-            delivered += dm_fng_contacts(client, space.team_id, fng, message, logger, contact_ids=[claim["userId"]])
+            in_flight = claim["userId"]
+            delivered += dm_fng_contacts(client, space.team_id, fng, message, logger, contact_ids=[in_flight])
     except Exception:
-        # The contact in flight may have received it, so only those never attempted are handed back.
-        _safe_release(space, fng.id, [claim for claim in claims if claim["id"] not in attempted])
+        # The contact in flight may have received it, so his claim is kept.
+        _safe_release(space, fng.id, [claim for claim in claims if claim["userId"] not in [*delivered, in_flight]])
         raise
     released = _safe_release(space, fng.id, [claim for claim in claims if claim["userId"] not in delivered])
     if not delivered and released:
@@ -187,7 +192,7 @@ def _remind_fng(client: WebClient, space: SlackSpace, settings: SlackSettings, i
                 }
             },
         )
-    return len(delivered)
+    return len(delivered), released
 
 
 def _safe_release(space: SlackSpace, fng_id: int, claims: list[dict]) -> bool:
