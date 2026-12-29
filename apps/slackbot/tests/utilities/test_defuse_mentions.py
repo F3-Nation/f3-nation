@@ -2,7 +2,7 @@
 
 import pytest
 
-from utilities.helper_functions import defuse_mention_codes, defuse_mentions
+from utilities.helper_functions import defuse_mentions, defuse_typed_text
 
 URL = "https://example.com/a"
 AROUND_TEXT = ["{}", "all {} now", "({})", "*{}*,", "_{}_", "_{}", "é{}", "&gt;{}", "http://{}", "me@here.com{}"]
@@ -60,17 +60,21 @@ def test_emails_links_and_a_bare_at_sign_are_unchanged(text):
     assert defuse_mentions(text) == text
 
 
-@pytest.mark.parametrize("code", ["!channel>", "!here|here>", "!everyone>", "!subteam^S1>", "@U123>"])
-def test_a_typed_mention_code_gets_a_word_joiner_after_its_bracket(code):
-    assert defuse_mentions(f"Hills <{code}").startswith("Hills <\u2060" + code[0])
-    assert defuse_mention_codes(f"Hills <{code}") == f"Hills <\u2060{code}"
+@pytest.mark.parametrize("typed", ["<!channel>", "<!here|here>", "<!subteam^S1>", "<@U123>", "<{}!channel>", "a <"])
+def test_a_typed_bracket_gets_a_word_joiner(typed):
+    assert defuse_typed_text(f"Hills {typed}").startswith(f"Hills {typed}".split("<")[0] + "<\u2060")
 
 
-@pytest.mark.parametrize("text", ["<https://example.com|a link>", "a < b", "<3", "&lt;!channel&gt;"])
-def test_other_brackets_are_unchanged(text):
-    assert defuse_mentions(text) == text
+def test_typed_text_loses_its_plain_mentions_too():
+    assert defuse_typed_text("Hills @channel <!here>") == "Hills @\u2060channel <\u2060!here>"
 
 
-@pytest.mark.parametrize("text", ["<!channel> @here", "<@U123>"])
+def test_links_the_bot_wrote_are_unchanged():
+    assert defuse_mentions("<https://example.com|a link> <slack://channel?id=C1|b>") == (
+        "<https://example.com|a link> <slack://channel?id=C1|b>"
+    )
+
+
+@pytest.mark.parametrize("text", ["<!channel> @here", "<@U123>", "a <", "<<!here>"])
 def test_defusing_twice_changes_nothing_more(text):
-    assert defuse_mentions(defuse_mentions(text)) == defuse_mentions(text)
+    assert defuse_typed_text(defuse_typed_text(text)) == defuse_typed_text(text)

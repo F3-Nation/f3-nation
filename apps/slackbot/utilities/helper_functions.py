@@ -1113,23 +1113,30 @@ _LINK_OR_MENTION_AT = re.compile(
 )
 
 
-def defuse_mention_codes(text: str) -> str:
-    """Keep typed mention codes such as `<!channel>`, `<!subteam^S…>` and `<@U…>` from going live where the text is
-    posted without `escape_mrkdwn`. Slack shows the code as text once an invisible word joiner follows its `<`. A `<`
-    that ends the text gets one too, because styling part of a code splits it into rich text elements joined later."""
-    return re.sub(r"<(?=[!@]|\Z)", "<\u2060", text)
-
-
 def defuse_mentions(text: str) -> str:
-    """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block, or of
-    a typed mention code (see `defuse_mention_codes`).
+    """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block.
 
     Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
     and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `@here` or
     another word that notifies a channel gets the joiner too, so that link no longer works, and so does an `@name` in an
     address typed without `https://` or `www.`, unless it follows a slash on a common domain such as `.com`. Any other
     `@name` in a URL or right after one is left alone, so in rare cases it can still mention that one person."""
-    return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), defuse_mention_codes(text))
+    return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
+
+
+def defuse_mention_codes(text: str) -> str:
+    """Keep codes such as `<!channel>`, `<!subteam^S…>` and `<@U…>` in typed text from going live where the text is
+    posted without `escape_mrkdwn`. Slack shows the code as text once an invisible word joiner follows its `<`.
+
+    Every `<` gets one, whatever follows it, because text removed or joined later can put a code together."""
+    return re.sub("<(?!\u2060)", "<\u2060", text)
+
+
+def defuse_typed_text(text: str) -> str:
+    """Keep anything a person typed in a plain text field from mentioning anyone, as typed or as a code.
+
+    For typed text only: it also stops links written as `<https://…|label>`, which the bot's own messages use."""
+    return defuse_mentions(defuse_mention_codes(text))
 
 
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.

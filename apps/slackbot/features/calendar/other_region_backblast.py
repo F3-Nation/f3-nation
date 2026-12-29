@@ -50,6 +50,7 @@ from utilities.database.special_queries import get_event_region_id, is_event_ope
 from utilities.helper_functions import (
     current_date_cst,
     defuse_mentions,
+    defuse_typed_text,
     escape_mrkdwn,
     fix_from_llm_tags,
     get_user,
@@ -342,13 +343,13 @@ def handle_other_region_backblast_post(
 
     form_data: dict[str, Any] = _form().get_selected_values(body)
     # Defused as saved, not only as posted, since that region's Edit button posts these again from its own form.
-    title = defuse_mentions(form_data.get(actions.BACKBLAST_TITLE) or "")
+    title = defuse_typed_text(form_data.get(actions.BACKBLAST_TITLE) or "")
     leader_ids = [q_id, *co_q_ids]
     picked = [i for i in (safe_convert(v, int) for v in form_data.get(actions.USER_OPTION_LOAD) or []) if i]
     pax_ids = [i for i in dict.fromkeys(picked) if i not in leader_ids]
     attendee_ids = [*leader_ids, *pax_ids]
-    untaggable = defuse_mentions(form_data.get(actions.BACKBLAST_NONSLACK_PAX) or "")
-    fngs = defuse_mentions(form_data.get(actions.BACKBLAST_FNGS) or "")
+    untaggable = defuse_typed_text(form_data.get(actions.BACKBLAST_NONSLACK_PAX) or "")
+    fngs = defuse_typed_text(form_data.get(actions.BACKBLAST_FNGS) or "")
     fng_count = fngs.count(",") + 1 if fngs else 0
     auto_count = len(attendee_ids) + (untaggable.count(",") + 1 if untaggable else 0) + fng_count
     typed_count = safe_convert(form_data.get(actions.BACKBLAST_COUNT), int)

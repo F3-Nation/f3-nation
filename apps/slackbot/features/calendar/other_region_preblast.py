@@ -34,7 +34,7 @@ from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_event_region_id, is_event_open_to_other_regions
 from utilities.helper_functions import (
     defuse_mention_codes,
-    defuse_mentions,
+    defuse_typed_text,
     escape_mrkdwn,
     extract_state_values,
     fix_from_llm_tags,
@@ -100,7 +100,7 @@ def foreign_references_as_text(
             [SlackUser.user_id == User.id, SlackUser.slack_id.in_(user_ids), SlackUser.slack_team_id == team_id],
         ):
             if user.f3_name:
-                names[slack_user.slack_id] = user.f3_name
+                names[slack_user.slack_id] = defuse_mention_codes(user.f3_name)
 
     def convert(node):
         if isinstance(node, list):
@@ -296,7 +296,7 @@ def handle_other_region_preblast_edit(
     svc = _build_preblast_service()
     command = svc.build_update_command(
         event,
-        name=defuse_mentions(title) if title else None,
+        name=defuse_typed_text(title) if title else None,
         preblast_rich=preblast_rich,
         preblast=preblast_plain,
         meta_updates=meta_updates,

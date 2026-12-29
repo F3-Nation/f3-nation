@@ -14,7 +14,7 @@ import pytest
 from application.event_instance import EventInstanceData
 from features.calendar import other_region_preblast as orp
 from features.calendar.preblast_views import PreblastViews
-from utilities.helper_functions import parse_rich_block
+from utilities import helper_functions
 from utilities.slack import actions
 
 HOME_REGION = SimpleNamespace(org_id=1, team_id="T_HOME")
@@ -1040,15 +1040,26 @@ def test_a_region_can_still_mention_its_own_channel_in_its_own_title(monkeypatch
 @pytest.mark.parametrize(
     "nodes",
     [
+        [{"type": "text", "text": "<!channel>"}],
         [{"type": "text", "text": "<", "style": {"bold": True}}, {"type": "text", "text": "!channel>"}],
         [{"type": "text", "text": "Hi <"}, {"type": "text", "text": "@U_SOMEONE>", "style": {"italic": True}}],
+        [{"type": "text", "text": "<{}!channel>"}],
+        [{"type": "text", "text": "<{"}, {"type": "text", "text": "}!channel>", "style": {"bold": True}}],
         [{"type": "link", "url": "https://example.com/<!channel>"}],
+        [{"type": "user", "user_id": "U_TAGGED"}],
     ],
 )
-def test_a_mention_code_split_by_styling_or_put_in_a_link_stays_plain_once_the_text_is_joined(nodes):
+def test_no_mention_code_survives_in_the_text_that_region_later_posts(monkeypatch, nodes):
+    tagged = SimpleNamespace(slack_id="U_TAGGED"), SimpleNamespace(f3_name="<!channel>")
+    monkeypatch.setattr(orp.DbManager, "find_join_records2", lambda *a, **k: [tagged])
+    monkeypatch.setattr(helper_functions, "get_user_names", lambda ids, *a, **k: ["Pickle" for _ in ids])
+    monkeypatch.setattr(helper_functions, "get_channel_names", lambda ids, *a, **k: ["social" for _ in ids])
     block = {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": nodes}]}
-    assert re.search("<[!@]", parse_rich_block(block))
 
-    converted = orp.foreign_references_as_text([block], None, None)[0]
+    converted = orp.foreign_references_as_text([block], "T_HERE", None)[0]
+    posted = helper_functions.replace_user_channel_ids(
+        helper_functions.parse_rich_block(converted), SimpleNamespace(team_id="T_THERE"), MagicMock(), MagicMock()
+    )
 
-    assert not re.search("<[!@]", parse_rich_block(converted))
+    assert posted.replace("\u2060", "") != posted
+    assert not re.search("<[!@]", posted)
