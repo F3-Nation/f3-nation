@@ -23,7 +23,7 @@ vi.mock("../logger", async (importOriginal) => ({
   logWarn: vi.fn(),
 }));
 
-import { eq, schema, sql } from "@acme/db";
+import { eq, inArray, schema, sql } from "@acme/db";
 import type { AttendanceType, SeriesException } from "@acme/shared/app/enums";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { logWarn } from "../logger";
@@ -2199,20 +2199,22 @@ describe("Event Instance Router", () => {
         },
       );
 
-      it.each(["a create", "an update"])(
+      it.each(["a create", "an update", "a transfer from its region"])(
         "should refuse the old region's tag when the AO moves during %s",
         async (operation) => {
           const { eventTag, input } = await setup();
           const ao = await createTestAO(input.orgId);
           const destination = await createTestRegion();
           if (!ao || !destination) throw new Error("Failed to create orgs");
-          const instance = await createTestEventInstance(ao.id);
+          const host =
+            operation === "a transfer from its region" ? input.orgId : ao.id;
+          const instance = await createTestEventInstance(host);
           if (!instance) throw new Error("Failed to create event instance");
           await db
             .update(schema.eventTags)
             .set({ specificOrgId: input.orgId })
             .where(eq(schema.eventTags.id, eventTag.id));
-          const readAo = () =>
+          const readHosted = () =>
             db
               .select({
                 name: schema.eventInstances.name,
@@ -2226,29 +2228,27 @@ describe("Event Instance Router", () => {
                   schema.eventInstances.id,
                 ),
               )
-              .where(eq(schema.eventInstances.orgId, ao.id));
-          const before = await readAo();
+              .where(
+                inArray(schema.eventInstances.orgId, [ao.id, input.orgId]),
+              );
+          const before = await readHosted();
           const client = createTestClient();
+          const thisAo = eq(schema.orgs.id, ao.id);
           let save: Promise<unknown> | undefined;
           try {
             await db.transaction(async (tx) => {
-              const thisAo = eq(schema.orgs.id, ao.id);
               await tx
                 .select({ id: schema.orgs.id })
                 .from(schema.orgs)
                 .where(thisAo)
                 .for("update");
-              await tx
-                .update(schema.orgs)
-                .set({ parentId: destination.id })
-                .where(thisAo);
               const [blocker] = await tx.execute<{ pid: number }>(
                 sql`select pg_backend_pid() as pid`,
               );
               save = client.eventInstance
                 .crupdate({
                   ...input,
-                  ...(operation === "an update" && { id: instance.id }),
+                  ...(operation !== "a create" && { id: instance.id }),
                   orgId: ao.id,
                   eventTagId: eventTag.id,
                 })
@@ -2269,6 +2269,11 @@ describe("Event Instance Router", () => {
                 .from(schema.eventInstances)
                 .where(eq(schema.eventInstances.id, instance.id))
                 .for("no key update", { noWait: true });
+              // Also updates the AO counts of both regions.
+              await tx
+                .update(schema.orgs)
+                .set({ parentId: destination.id })
+                .where(thisAo);
             });
           } finally {
             await save;
@@ -2278,7 +2283,12 @@ describe("Event Instance Router", () => {
             code: "BAD_REQUEST",
             message: `Event tag is retired or not available to this org: ${eventTag.id}`,
           });
-          expect(await readAo()).toEqual(before);
+          expect(await readHosted()).toEqual(before);
+          // Cleanup deletes the destination first, which an AO in it would block.
+          await db
+            .update(schema.orgs)
+            .set({ parentId: input.orgId })
+            .where(thisAo);
         },
       );
 

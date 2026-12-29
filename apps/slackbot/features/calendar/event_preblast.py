@@ -563,7 +563,7 @@ def _build_and_show_preblast_form(
     # The API refuses a new tag from a region other than the event's, which may not be the reader's.
     tag_data = tag_svc.get_all_tags_for_org(record.org_parent_id or record.org_id)
     event_tags_list = [{"id": tag.id, "name": tag.name} for tag in tag_data]
-    # Keep the stored tag selectable even if it is retired or from another region, or saving would clear it.
+    # Pass a stored tag that is retired or from another region too: with no option for it, saving would clear it.
     offered_tag_ids = {tag.id for tag in tag_data}
     event_tags_list += [
         {"id": tag_id, "name": name}
