@@ -712,7 +712,9 @@ def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_menti
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
 
     monkeypatch.setitem(
-        helper_functions.SLACK_USERS, (region_record.team_id, "U_LISTED"), SimpleNamespace(user_name="Listed")
+        helper_functions.SLACK_USERS,
+        (region_record.team_id, "U_LISTED"),
+        SimpleNamespace(user_name="Listed", avatar_url=None),
     )
     _post_downrange_backblast(
         submission_body,
