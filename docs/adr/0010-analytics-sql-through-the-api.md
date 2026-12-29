@@ -105,9 +105,16 @@ the engineering team is given a key.
   Rejected: it holds member emails, sign-in secrets and a BigQuery key, uses
   DuckDB for its own sign-in checks, and has to be public. The code that finds
   and loads a release can be shared without sharing the server.
-- **Hand out download links to the files.** The cheapest to run. Rejected as
-  the main route: every user would have to run DuckDB and download hundreds of
-  megabytes again for each release, which doesn't suit a website integration.
+- **Let users query the files themselves**, through download links or with
+  DuckDB-Wasm, which runs DuckDB in a web page. The cheapest to run, and DuckDB
+  can often fetch only the parts of a file a query needs. Rejected for these
+  files: whoever can read a file can copy all of it, including the columns the
+  API leaves out, and no key limit, row limit or rate limit applies. A link
+  that expires limits when a file can be copied, not how much. In a web page,
+  that access passes to every visitor. Publishing separate summary files that
+  are safe for anyone to read would suit public website widgets, which can't
+  hold an API key. That is a separate decision, and this one neither includes
+  it nor rules it out.
 - **Fixed endpoints for common questions.** The safest, and still a good
   choice for widely used numbers. Rejected as the answer here because every
   new question would wait for an engineer.
