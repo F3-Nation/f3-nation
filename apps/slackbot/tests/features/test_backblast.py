@@ -1387,6 +1387,29 @@ def test_an_inactive_attendee_is_named_and_nothing_is_posted(submission_body, po
     )
 
 
+@pytest.mark.parametrize("edit", [False, True])
+def test_the_f3_name_of_a_downrange_pax_notifies_no_one(submission_body, posting_context, region_record, edit):
+    names = ["<!channel>", "x @here", "Salt & Pepper, Jr"]
+    pax = [SimpleNamespace(id=i, f3_name=name, home_region_org=None) for i, name in enumerate(names, start=2)]
+    posting_context.db_manager.find_records.side_effect = lambda model, filters=None, **kwargs: (
+        pax if "joinedloads" in kwargs else []
+    )
+    submission_body["view"]["state"]["values"][actions.USER_OPTION_LOAD] = {
+        actions.USER_OPTION_LOAD: {
+            "type": "multi_external_select",
+            "selected_options": [{"value": str(user.id)} for user in pax],
+        }
+    }
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit)
+
+    client = posting_context.client
+    sent = (client.chat_update if edit else client.chat_postMessage).call_args_list[0].kwargs
+    header = sent["blocks"][0]["text"]["text"]
+    [pax_line] = [line for line in header.splitlines() if line.startswith("*PAX*")]
+    assert pax_line == "*PAX*: <@U_TEST> , &lt;!channel&gt;, x @\u2060here, Salt &amp; Pepper, Jr"
+
+
 def test_a_refused_edit_says_the_message_shows_unsaved_changes(submission_body, posting_context, region_record):
     posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Location is not active"}))
 
