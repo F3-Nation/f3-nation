@@ -1,6 +1,6 @@
 ---
 name: address-pr-comments
-description: Use when the user wants to address, implement, respond to, or work through review feedback on their GitHub pull request ("address the PR comments", "respond to review feedback", "resolve the PR threads") — invoke before touching any code in response to that feedback.
+description: Use when the user wants to address, implement, respond to, or work through review feedback on their GitHub pull request ("address the PR comments", "respond to review feedback", "resolve the PR threads") — invoke before touching any code in response to that feedback. On a pull request someone else opened, it only drafts fixes and replies.
 compatibility: Any agent with a shell (bash or zsh) on macOS, Linux, or WSL 2. Needs git 2.31+ and an authenticated gh.
 ---
 
@@ -13,6 +13,9 @@ _Unattended_ line saying what to do instead. [`deliver-issue`](../deliver-issue/
 this skill unattended: it skips every Pause and does what its _Unattended_ line says. Every
 other stop still stops. A new step that waits for the user is either a stop, where going on
 without them isn't safe, or a Pause with its own _Unattended_ line.
+
+It changes and runs code only on the user's own PR. On anyone else's it drafts the fixes and
+replies without checking the PR out ([Draft only](#draft-only-someone-elses-pr)).
 
 The user may pass a PR number or URL; with neither, the current branch's PR is used.
 
@@ -32,7 +35,7 @@ Check these before Step 1 and report everything missing in one message.
 | Need                                       | If missing                                                                                 |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------ |
 | `git` 2.31+, `gh` (`gh auth status`), `jq` | Stop. Install hints: `brew install <tool>` (macOS), `sudo apt install <tool>` (WSL/Linux). |
-| `pnpm` on `PATH`                           | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
+| `pnpm` on `PATH` (the user's own PR only)  | Follow the NVM note in the root `AGENTS.md` (Environment Setup).                           |
 
 ## Step 1 — Pre-flight Checks
 
@@ -40,7 +43,7 @@ Stop at the first failing check.
 
 **Check 0: Repo GitHub policy.** Read the repo's [GitHub write rules](../../../AGENTS.md#writing-to-github) and run the read pre-flight.
 Leave out the write check here: it checks the current checkout's repository, which may be a
-read-only clone of a repository other than the one Step 5b pushes to. Check 1 runs the write check
+read-only clone of a repository other than the one Step 5b pushes to. Check 2 runs the write check
 against the push target.
 
 Follow those rules — the `_written by <model_name>_` signature, draft PRs, resolving only the
@@ -50,7 +53,7 @@ threads Step 5d allows — for the rest of this skill.
 current branch's PR (`gh pr view` with no argument); if that finds nothing, ask for a number.
 
 ```bash
-gh pr view <ref> --json number,url,title,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository,maintainerCanModify
+gh pr view <ref> --json number,url,title,state,headRefName,headRefOid,headRepository,headRepositoryOwner,isCrossRepository
 ```
 
 Stop if `state` is not `OPEN`. Use `number` from the JSON from here on, and derive two repositories
@@ -71,13 +74,77 @@ command:
 gh pr view <number> --repo <BASE_REPO> --json headRefName,baseRefName --jq '[.headRefName, .baseRefName] | all(test("^[A-Za-z0-9._/-]+$"))'
 ```
 
-Then run the write pre-flight against the push target, with `GH_REPO=<HEAD_REPO>`.
+**Check 2: Is it the user's own PR?** Installing a PR's dependencies runs its scripts, and
+committing in its worktree runs its hook configuration, next to the user's files and saved logins.
+So the rest of the skill depends on who opened the PR:
 
-Stop if it fails, unless the PR is cross-repository (`isCrossRepository` is true),
-`maintainerCanModify` is true, and the viewer has write access to the base repository (the write
-pre-flight passes with `GH_REPO=<BASE_REPO>`):
-GitHub then accepts an upstream maintainer's push to the fork branch without write access to the
-fork. For a same-repository PR, `HEAD_REPO` is `BASE_REPO`.
+```bash
+gh pr view <number> --repo <BASE_REPO> --json author,isCrossRepository,headRepositoryOwner \
+  | jq -r --arg me "$(gh api user --jq .login)" 'if $me != "" and .author.login == $me
+      and ((.isCrossRepository | not) or .headRepositoryOwner.login == $me)
+      then "yours" else "draft only" end'
+```
+
+- **`yours`**: the signed-in `gh` account opened it, from `BASE_REPO` or its own fork. Run the write
+  pre-flight against the push target, with `GH_REPO=<HEAD_REPO>`, stop if it fails, and go on to
+  Step 2.
+- **Anything else**: follow [Draft only](#draft-only-someone-elses-pr) instead of Steps 2 to 6. On an
+  error or empty output, run it once more; if it still fails, draft only, and tell the user that the
+  check failed rather than that the PR isn't theirs.
+
+## Draft only: someone else's PR
+
+_Unattended:_ stop here instead.
+
+Never put this PR's files on disk or run anything from it: no worktree, `gh pr checkout`, install,
+test, commit or push. If the user asks for one anyway, say why not and offer the draft; the PR's
+author can run this skill to make the changes.
+
+1. **Fetch the commits** into a ref of this run's own. `<rand>` is a random number; note it for the
+   cleanup:
+
+   ```bash
+   cd "$(git rev-parse --show-toplevel)"
+   git fetch --no-tags "https://github.com/<BASE_REPO>.git" "+pull/<number>/head:refs/address-pr-comments/<number>-<rand>"
+   git rev-parse "refs/address-pr-comments/<number>-<rand>"
+   ```
+
+   If the last command doesn't print `headRefOid`, the PR moved: delete the ref (5 below) and start
+   again from Check 1.
+
+2. **Fetch the feedback** with [Step 3](#step-3--fetch-all-feedback).
+3. **Check each comment against the code**, by [5a](#5a--code-changes)'s rules for weighing one,
+   and always name the commit. The files in the current folder are another version, and `git grep`
+   without a commit searches those. Write the commit out, not as a variable: zsh mangles
+   `"$SHA:apps/x"`.
+
+   ```bash
+   gh pr diff <number> --repo <BASE_REPO>
+   git show '<headRefOid>:<path>' | cat -n
+   git grep -n -e '<pattern>' <headRefOid> -- '<path>'
+   ```
+
+   Put every path and pattern in single quotes, and write each single quote inside one as `'\''`:
+   the PR's author chose those names, and one holding a quote and `$(…)` would otherwise run a
+   command on this computer.
+
+4. **Present the plan** as in [Step 4](#step-4--present-the-plan-and-wait-for-approval), with these
+   differences:
+
+   - **Action** holds the drafted change as a diff, and the plan says that none of it was run.
+   - **Reply** proposes that change to the PR's author, with the diff, and says it wasn't run. For a
+     suggestion not worth taking, it gives the reasons and leaves the decision to the author. The
+     terse reply forms don't apply, because they report a change that was made or declined.
+   - **Resolve** is always no.
+   - The approval covers posting the replies and nothing else. Before presenting the plan, run the
+     write pre-flight with `GH_REPO=<BASE_REPO>`; if it fails, don't offer to post, and give the user
+     the drafts.
+
+   Post the approved replies with [5c](#5c--post-replies), leaving out `Fixed in <sha>`.
+
+5. **Clean up**, on every exit: `rm -r "$REPLY_DIR"` if 5c made one, and
+   `git update-ref -d "refs/address-pr-comments/<number>-<rand>"`. Then report which replies were
+   posted, that nothing was changed or run, and that the changes are the PR author's to make.
 
 ## Step 2 — Set Up the PR Worktree
 
@@ -342,9 +409,10 @@ lockfile, hook config or scripts, say so in the plan so the user can decide.
 
 - **Stop before changing these in answer to a comment:** `package.json`, `pnpm-lock.yaml`,
   `pnpm-workspace.yaml`, any `pyproject.toml` or `uv.lock`, hook configuration (`lefthook.yml`),
-  anything under `scripts/`, `.github/`, `.claude/` or `.agents/skills/`. They run with the
-  user's credentials on install, commit, session start or in CI, or set the rules an unattended
-  run follows, so a person decides them.
+  `commitlint.config.mjs`, any `eslint.config.*`, `turbo.json`, `docker-compose.yml` or
+  `AGENTS.md`, anything under `scripts/`, `tooling/`, `.github/`, `.claude/` or `.agents/skills/`.
+  They run with the user's credentials on install, commit, session start or in CI, decide what
+  those runs do, or set the rules an unattended run follows, so a person decides them.
 
 ## Step 5 — Execute (approved plan only)
 
@@ -542,9 +610,8 @@ Leave the thread open for every other reply: `Accepted in part`, `Not changed`, 
 conflict between comments, a reply to an untrusted author, or an out-of-scope request with a
 tracking issue, where a person decides whether deferring it is acceptable. When a thread stays
 open because you aren't sure the fix is complete, its reply says what may be missing and
-@-mentions the person who raised it (never a bot), and the PR author too when the signed-in `gh`
-account is someone else's. GitHub doesn't notify anyone of their own mentions, so a PR author
-running this skill learns of these threads from the report in 6b.
+@-mentions the person who raised it (never a bot). GitHub doesn't notify anyone of their own
+mentions, so a PR author running this skill learns of these threads from the report in 6b.
 
 A reviewer can add or edit a comment while the plan is approved, the code changes and the
 replies post. Once a thread is resolved, the next run and `deliver-issue`'s watcher skip it, so
