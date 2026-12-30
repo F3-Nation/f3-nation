@@ -108,6 +108,48 @@ def test_handlers_patch_only_their_owned_settings(monkeypatch, handler):
     assert patch.right.clause.value == expected
 
 
+def _add_dropdown(monkeypatch, options):
+    record = SlackSettings(
+        team_id="T1", custom_fields={"Distance": {"name": "Distance", "type": "Text", "options": [], "enabled": True}}
+    )
+    writes = MagicMock()
+    monkeypatch.setattr(custom_fields.DbManager, "update_records", writes)
+    monkeypatch.setattr(custom_fields, "update_local_region_records", MagicMock())
+    client = MagicMock()
+    body = _body(
+        {
+            actions.CUSTOM_FIELD_ADD_NAME: {"type": "plain_text_input", "value": "Surface"},
+            actions.CUSTOM_FIELD_ADD_TYPE: {"type": "static_select", "selected_option": {"value": "Dropdown"}},
+            actions.CUSTOM_FIELD_ADD_OPTIONS: {"type": "plain_text_input", "value": options},
+        }
+    )
+    body["user"] = {"id": "U1"}
+    custom_fields.handle_custom_field_add(body, client, MagicMock(), {}, record)
+    return record, writes, client
+
+
+@pytest.mark.parametrize("options", ["Road,Trail,", " Road , ,Trail"])
+def test_custom_dropdown_saves_only_trimmed_nonblank_options(monkeypatch, options):
+    record, writes, client = _add_dropdown(monkeypatch, options)
+
+    assert record.custom_fields["Surface"]["options"] == ["Road", "Trail"]
+    writes.assert_called_once()
+    patch = writes.call_args.kwargs["fields"][SlackSpace.settings]
+    assert patch.right.clause.value["custom_fields"]["Surface"]["options"] == ["Road", "Trail"]
+    client.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.parametrize("options", [",", " , ", " ", None])
+def test_custom_dropdown_without_options_is_refused_and_changes_nothing(monkeypatch, options):
+    record, writes, client = _add_dropdown(monkeypatch, options)
+
+    client.chat_postMessage.assert_called_once_with(
+        channel="U1", text="Please provide a name and options for the custom field."
+    )
+    writes.assert_not_called()
+    assert record.custom_fields == {"Distance": {"name": "Distance", "type": "Text", "options": [], "enabled": True}}
+
+
 def test_bot_log_channel_setup_patches_only_bot_log_channel(monkeypatch):
     from utilities import bot_logger, helper_functions
 

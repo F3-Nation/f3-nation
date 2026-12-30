@@ -204,17 +204,8 @@ def handle_custom_field_add(body: dict, client: WebClient, logger: Logger, conte
 
     custom_field_name = safe_get(config_data, actions.CUSTOM_FIELD_ADD_NAME)
     custom_field_type = safe_get(config_data, actions.CUSTOM_FIELD_ADD_TYPE)
-    custom_field_options: str = safe_get(config_data, actions.CUSTOM_FIELD_ADD_OPTIONS)
-    # trim whitespace from options
-    custom_field_options = custom_field_options.strip() if custom_field_options else ""
-
-    custom_fields = region_record.custom_fields or {}
-    custom_fields[custom_field_name] = {
-        "name": custom_field_name,
-        "type": custom_field_type,
-        "options": custom_field_options.split(",") if custom_field_options else [],
-        "enabled": True,
-    }
+    options_text: str = safe_get(config_data, actions.CUSTOM_FIELD_ADD_OPTIONS) or ""
+    custom_field_options = [option.strip() for option in options_text.split(",") if option.strip()]
 
     if custom_field_type == "Dropdown" and not custom_field_options:
         client.chat_postMessage(
@@ -222,14 +213,21 @@ def handle_custom_field_add(body: dict, client: WebClient, logger: Logger, conte
             text="Please provide a name and options for the custom field.",
         )
         return
-    else:
-        region_record.custom_fields = custom_fields
-        DbManager.update_records(
-            cls=SlackSpace,
-            filters=[SlackSpace.team_id == region_record.team_id],
-            fields={SlackSpace.settings: settings_patch(region_record, ["custom_fields"])},
-        )
-        update_local_region_records()
+
+    custom_fields = region_record.custom_fields or {}
+    custom_fields[custom_field_name] = {
+        "name": custom_field_name,
+        "type": custom_field_type,
+        "options": custom_field_options,
+        "enabled": True,
+    }
+    region_record.custom_fields = custom_fields
+    DbManager.update_records(
+        cls=SlackSpace,
+        filters=[SlackSpace.team_id == region_record.team_id],
+        fields={SlackSpace.settings: settings_patch(region_record, ["custom_fields"])},
+    )
+    update_local_region_records()
 
     previous_view_id = safe_get(body, "view", "previous_view_id")
     build_custom_field_menu(body, client, logger, context, region_record, update_view_id=previous_view_id)
