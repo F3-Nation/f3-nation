@@ -138,7 +138,7 @@ bash <watch> --repo <REPO> --pr <PR> --checkpoints
 
 It prints `inline_reviewed: <sha> <time> <result>` (or `none`) for `ME`'s newest complete
 `pr-review-inline` run, whose result is `findings` when it posted comments, found review threads
-still unresolved, or has an inline comment on the PR newer than it, and `clean` otherwise, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
+still unresolved, or the PR has an inline comment no older than it, and `clean` otherwise, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. `latest_test` is the same for the
 newest test by `ME` or any codeowner but the author, and ends with who posted it: it decides what

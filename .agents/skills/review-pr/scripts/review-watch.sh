@@ -254,8 +254,9 @@ if [ "$mode" = checkpoints ]; then
   newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 3' | sort | tail -1)"
   if [ -n "$newest_inline" ]; then
     read -r at sha result <<<"$newest_inline"
-    # Not at the same second: GitHub's times stop there, and the run read the comments just before.
-    [[ "$last_comment" > "$at" ]] && result=findings
+    # The same second counts too: GitHub's times are no finer, so the run may not have seen that
+    # comment. At worst this costs one recheck, whose own later time clears the tie.
+    [[ -n "$last_comment" && ! "$last_comment" < "$at" ]] && result=findings
     printf 'inline_reviewed: %s %s %s\n' "$sha" "$at" "$result"
   else
     echo "inline_reviewed: none"
