@@ -804,13 +804,11 @@ describe("Region Area or Territory parent selection", () => {
       const checkbox = screen.getByRole("checkbox", { name: "Password vault" });
       expect(checkbox.getAttribute("aria-checked")).toBe(String(!enabled));
 
-      if (enabled) {
-        expect(
-          screen
-            .getByRole("link", { name: "the Password Vault help guide" })
-            .getAttribute("href"),
-        ).toBe("https://help.f3nation.com/admin/password-vault/");
-      }
+      expect(
+        screen
+          .getByRole("link", { name: "the Password Vault help guide" })
+          .getAttribute("href"),
+      ).toBe("https://help.f3nation.com/admin/password-vault/");
 
       fireEvent.click(checkbox);
       expect(await screen.findByText(title)).toBeTruthy();
