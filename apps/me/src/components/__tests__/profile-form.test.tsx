@@ -56,3 +56,18 @@ describe("ProfileForm apps directory card", () => {
     ).toBeNull();
   });
 });
+
+it("directs email changes and profile merges to the PAX guide", () => {
+  render(<ProfileForm user={user} regions={[]} appsDirectoryUrl={null} />);
+
+  expect(screen.getByDisplayValue(user.email)).toBeDisabled();
+  const guide = screen.getByRole("link", {
+    name: "Change your email or merge F3 profiles",
+  });
+  expect(guide).toHaveAttribute(
+    "href",
+    "https://help.f3nation.com/pax/duplicate-profile/",
+  );
+  expect(guide).toHaveAttribute("target", "_blank");
+  expect(guide).toHaveAttribute("rel", "noopener noreferrer");
+});

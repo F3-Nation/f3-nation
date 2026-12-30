@@ -72,12 +72,13 @@ export const SubmitBugReportCard = () => {
       // the draft they're now typing. Compared field by field rather than
       // via JSON.stringify, since the defaultValues object and the
       // schema-validated `values` object don't declare their keys in the
-      // same order and would never compare equal.
+      // same order and would never compare equal. The schema trims the subject
+      // and description, so the boxes' text is trimmed here too.
       const current = form.getValues();
       const unchangedSinceSubmit =
         current.type === values.type &&
-        current.subject === values.subject &&
-        current.description === values.description &&
+        current.subject.trim() === values.subject &&
+        current.description.trim() === values.description &&
         current.email === values.email;
       if (unchangedSinceSubmit) {
         form.reset();

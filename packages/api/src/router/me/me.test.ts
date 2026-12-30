@@ -28,6 +28,7 @@ vi.mock("../../logger", async (importOriginal) => ({
 import type { Session } from "@acme/auth";
 import { and, eq, schema, sql } from "@acme/db";
 import { db } from "@acme/db/client";
+import { ORG_TREE_MAX_DEPTH } from "@acme/shared/app/org-hierarchy";
 import { Client, Header } from "@acme/shared/common/enums";
 import { createRouterClient } from "@orpc/server";
 import {
@@ -274,7 +275,7 @@ describe("Me Router", () => {
   // -----------------------------------------------------------------------
   // updateProfile (PATCH)
   // -----------------------------------------------------------------------
-  describe("updateProfile home region", () => {
+  describe("home region eligibility", () => {
     const orgIds: number[] = [];
     let activeRegionId: number;
     let inactiveRegionId: number;
@@ -332,6 +333,69 @@ describe("Me Router", () => {
       for (const id of orgIds) {
         await db.delete(schema.orgs).where(eq(schema.orgs.id, id));
       }
+    });
+
+    it("distinguishes a region's own activity from home region eligibility", async () => {
+      const nested = await createOrg(
+        "region",
+        true,
+        await createOrg("area", true),
+      );
+      const inactiveChild = await createOrg("region", false, activeRegionId);
+      const hidden = await createOrg(
+        "region",
+        true,
+        await createOrg(
+          "area",
+          true,
+          await createOrg("area", false, activeRegionId),
+        ),
+      );
+      const { orgs } = await createDirectClient().me.regions();
+      const region = (id: number) => orgs.find((org) => org.id === id);
+      expect(region(activeRegionId)).toMatchObject({
+        isHomeRegionEligible: true,
+      });
+      expect(region(nested)).toMatchObject({ isHomeRegionEligible: true });
+      expect(region(inactiveRegionId)).toMatchObject({
+        isActive: false,
+        isHomeRegionEligible: false,
+      });
+      expect(region(regionUnderInactiveId)).toMatchObject({
+        isActive: true,
+        isHomeRegionEligible: false,
+      });
+      expect(region(inactiveChild)).toMatchObject({
+        isActive: false,
+        isHomeRegionEligible: false,
+      });
+      expect(region(hidden)).toMatchObject({
+        isActive: true,
+        isHomeRegionEligible: false,
+      });
+      expect(region(aoId)).toBeUndefined();
+    });
+
+    it("offers a complete chain at the depth limit but not beyond it", async () => {
+      let parent = await createOrg("area", true);
+      for (let depth = 1; depth < ORG_TREE_MAX_DEPTH; depth++) {
+        parent = await createOrg("area", true, parent);
+      }
+      const boundary = await createOrg("region", true, parent);
+      const beyond = await createOrg("region", true, boundary);
+      const { orgs } = await createDirectClient().me.regions();
+      expect(
+        orgs.find((org) => org.id === boundary)?.isHomeRegionEligible,
+      ).toBe(true);
+      expect(orgs.find((org) => org.id === beyond)?.isHomeRegionEligible).toBe(
+        false,
+      );
+      await createDirectClient().me.updateProfile({ homeRegionId: boundary });
+      expect((await storedProfile())?.homeRegionId).toBe(boundary);
+      await expect(
+        createDirectClient().me.updateProfile({ homeRegionId: beyond }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await storedProfile())?.homeRegionId).toBe(boundary);
     });
 
     it("moves the member to an active region", async () => {

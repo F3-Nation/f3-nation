@@ -590,6 +590,12 @@ def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> Slack
     return None
 
 
+def get_stored_workspace_settings(team_id: str) -> SlackSettings | None:
+    """Read workspace settings without falling back to cached or starter settings."""
+    space = DbManager.find_first_record(SlackSpace, filters=[SlackSpace.team_id == team_id])
+    return parse_stored_settings(space, team_id)
+
+
 def get_region_record(team_id: str, body, context, client, logger) -> SlackSettings:
     ensure_region_records_loaded()
 
@@ -823,13 +829,13 @@ def parse_rich_block(
 
     for element in safe_get(block, "elements") or []:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                msg += process_text_element(text, element)
+            for text_element in element["elements"]:
+                msg += process_text_element(text_element, element)
         elif element["type"] == "rich_text_list":
             for list_num, item in enumerate(element["elements"]):
                 line_msg = ""
-                for text in item["elements"]:
-                    line_msg += process_text_element(text, item)
+                for text_element in item["elements"]:
+                    line_msg += process_text_element(text_element, item)
                 line_start = f"{list_num + 1}. " if element["style"] == "ordered" else "- "  # TODO: handle nested lists
                 msg += f"{line_start}{line_msg}\n"
     return msg
@@ -896,19 +902,19 @@ def replace_rich_text_user_channel(
 
     for element in safe_get(new_block, "elements") or []:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                if text["type"] == "user":
+            for text_element in element["elements"]:
+                if text_element["type"] == "user":
                     user_name = get_user_names(
-                        [text["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
+                        [text_element["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
                     )[0]
-                    text["text"] = f"@{user_name}"
-                    text["type"] = "text"
-                    del text["user_id"]
-                elif text["type"] == "channel":
-                    channel_name = get_channel_names([text["channel_id"]], logger, client)[0]
-                    text["text"] = f"#{channel_name}"
-                    text["type"] = "text"
-                    del text["channel_id"]
+                    text_element["text"] = f"@{user_name}"
+                    text_element["type"] = "text"
+                    del text_element["user_id"]
+                elif text_element["type"] == "channel":
+                    channel_name = get_channel_names([text_element["channel_id"]], logger, client)[0]
+                    text_element["text"] = f"#{channel_name}"
+                    text_element["type"] = "text"
+                    del text_element["channel_id"]
 
     return new_block
 
@@ -928,9 +934,9 @@ def fix_from_llm_tags(block: Dict[str, Any]) -> Dict[str, Any]:
 
     for element in safe_get(block, "elements") or []:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                if text.get("from_llm") is not None:
-                    del text["from_llm"]
+            for text_element in element["elements"]:
+                if text_element.get("from_llm") is not None:
+                    del text_element["from_llm"]
 
     return block
 

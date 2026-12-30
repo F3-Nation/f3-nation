@@ -183,11 +183,6 @@ class ApiAoRepositoryTest(unittest.TestCase):
                 "description": "New desc",
                 "defaultLocationId": 3,
                 "logoUrl": "http://example.com/new_logo.png",
-                "website": "",
-                "twitter": "",
-                "facebook": "",
-                "instagram": "",
-                "phone": "",
             },
         )
 

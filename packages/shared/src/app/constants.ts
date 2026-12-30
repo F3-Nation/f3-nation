@@ -104,14 +104,18 @@ export const Z_INDEX = {
   LOADING_MODAL: 9001,
 } as const;
 
-// Length caps mirror packages/api/src/router/map/index.ts's feedbackSchema so
-// the form flags an over-length field inline instead of round-tripping to an
-// API validation error.
+// Length limits mirror packages/api/src/router/map/index.ts's feedbackSchema so
+// the form flags a blank or over-length field inline instead of round-tripping
+// to an API validation error.
 export const feedbackSchema = z.object({
   type: z.enum(["bug", "feature request", "feedback", "other"]),
-  subject: z.string().max(200),
+  subject: z.string().trim().min(1, { error: "Subject is required" }).max(200),
   email: z.string().max(320),
-  description: z.string().max(5000),
+  description: z
+    .string()
+    .trim()
+    .min(1, { error: "Description is required" })
+    .max(5000),
 });
 
 // Descriptive access level per route; nothing reads it to enforce access.
@@ -179,6 +183,10 @@ export const routes = {
     },
     apiKeys: {
       __path: "/api-keys",
+      __auth: "admin",
+    },
+    oauthClients: {
+      __path: "/oauth-clients",
       __auth: "admin",
     },
     locations: {
