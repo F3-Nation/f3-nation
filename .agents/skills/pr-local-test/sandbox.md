@@ -244,14 +244,15 @@ check("the settings open, and so does the calendar page", () => {
   bot answers to a form is in `answer`. As in Slack, a form closes unless that answer keeps it open,
   which leaves the window below it in `window`, or `null` if there is none.
 - The result also has `windows` (every open window, with the one on top last), `refused` (what the
-  stand-in turned down and why), `errors` (what the bot logged as an error), `calls` (every Slack
-  method it called, with what it sent) and `status`.
+  stand-in turned down and why), `errors` (what the bot logged as an error, and what its background
+  jobs raised, even if the bot then handled it), `calls` (every Slack method it called, with what it
+  sent) and `status`.
 - The stand-in refuses windows and messages over the lengths and counts in Slack's documentation,
   with Slack's error. It doesn't check anything else about them, so a window it accepts can still be
   one Slack refuses.
 - It answers the methods the bot uses most, with one channel and no members. `answers` adds or
-  replaces fields: `{ "users.list": { members: [ … ] } }`. A method it has no answer for fails and is listed in
-  `refused`.
+  replaces fields: `{ "users.list": { members: [ … ] } }`. One with `ok: false` makes the call fail,
+  and then no window changes. A method it has no answer for fails and is listed in `refused`.
 - If the API doesn't answer the bot, or the bot is still working after 150 seconds, the run stops
   after that check, because what is left running could change the results of later ones.
 - `slackUser` returns `slackId` and `userId`, its row in `users`.

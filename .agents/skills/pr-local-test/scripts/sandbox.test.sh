@@ -730,7 +730,7 @@ workflow_problems() {
     || echo "the first job must check the limit of runs"
   [ -n "$pr_step" ] && ! grep -q token <<<"$pr_step" || echo "PR code must not be given a token"
   # An action can hold a token that the workflow doesn't show, as setup-uv does by default.
-  [ "$(grep 'uses:' <<<"$pr_step" | grep -vc 'actions/upload-artifact@')" = 0 ] \
+  [ "$(grep 'uses' <<<"$pr_step" | grep -vcE '^ *(- )?uses: actions/upload-artifact@[0-9a-f]{40}( #.*)?$')" = 0 ] \
     || echo "only the step that saves the results may use an action after PR code runs"
   [ "$(grep -c '^          persist-credentials: false$' <<<"$text")" = "$(grep -c 'uses: actions/checkout@' <<<"$text")" ] \
     || echo "a checkout must not keep a token"
@@ -772,6 +772,9 @@ a second secret|          CHECKS:|          X: ${{ secrets['TURBO_TOKEN'] }}\n  
 every secret|          CHECKS:|          X: ${{ toJSON(secrets) }}\n          CHECKS:
 a token for PR code|          CHECKS:|          GH_TOKEN: ${{ github.token }}\n          CHECKS:
 an action after PR code|      - name: Save results|      - uses: astral-sh/setup-uv@x\n      - name: Save results
+an action named like the permitted one|uses: actions/upload-artifact@|uses: third-party-actions/upload-artifact@
+an action whose comment names the permitted one|      - name: Save results|      - uses: astral-sh/setup-uv@x # actions/upload-artifact@\n      - name: Save results
+an action that isn't pinned to a commit|uses: actions/upload-artifact@|uses: actions/upload-artifact@v7 #
 results lost on cancel|always()|!cancelled()
 a token kept in the checkout|persist-credentials: false|persist-credentials: true
 CHANGES

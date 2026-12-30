@@ -3,6 +3,7 @@
 `runner.sh slackbot` runs it from apps/slackbot on the throwaway machine. The bot's own code runs
 unchanged, except that its Slack client talks to the stand-in below. Standard input holds the
 request that slackbot() in sandbox-checks.mjs built: {team, fields, windows, answers}.
+The tests also set `seconds`, how long the bot gets.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-WAIT_SECONDS = float(os.environ.get("SANDBOX_BOT_SECONDS", 150))
+WAIT_SECONDS = 150
 
 # The most characters or items Slack's documentation allows in each field:
 # https://docs.slack.dev/reference/views and https://docs.slack.dev/reference/block-kit
@@ -100,11 +101,15 @@ class Slack:
     def answer(self, method: str, sent: dict) -> dict:
         with self.lock:
             self.calls.append({"method": method, "sent": sent})
+            chosen = self.answers.get(method, {})
+            # A call that fails changes no window.
+            if chosen.get("ok") is False:
+                return chosen
             if method.startswith("views."):
                 reply = self.show(method, sent)
             else:
                 reply = self.known(method, sent)
-            return {**reply, **self.answers.get(method, {})}
+            return {**reply, **chosen}
 
     def refuse(self, error: str, messages: list[str]) -> dict:
         self.refused.extend(messages)
@@ -279,15 +284,21 @@ def track_unanswered() -> list[str]:
     return unanswered
 
 
-def wait_for(jobs: list[concurrent.futures.Future]) -> bool:
+def wait_for(jobs: list[concurrent.futures.Future], seconds: float) -> bool:
     """Whether every job ended in time."""
-    end = time.monotonic() + WAIT_SECONDS
+    end = time.monotonic() + seconds
     # A job can start another one.
     while running := [job for job in jobs if not job.done()]:
         if time.monotonic() > end:
             return False
-        concurrent.futures.wait(running, timeout=min(1, WAIT_SECONDS))
+        concurrent.futures.wait(running, timeout=min(1, seconds))
     return True
+
+
+def raised_in(jobs: list[concurrent.futures.Future]) -> list[str]:
+    """What ended jobs raised. A pool keeps it to itself unless the bot asks for the job's result."""
+    raised = [job.exception() for job in jobs if job.done() and not job.cancelled()]
+    return [f"a background job raised {type(error).__name__}: {error}"[:600] for error in raised if error]
 
 
 def main() -> None:
@@ -325,7 +336,7 @@ def main() -> None:
     slack.calls.clear()
     body, headers = signed(asked["fields"])
     response = app.dispatch(BoltRequest(body=body, headers=headers))
-    finished = wait_for(jobs)
+    finished = wait_for(jobs, asked.get("seconds", WAIT_SECONDS))
     try:
         answer = json.loads(response.body)
     except ValueError:
@@ -342,7 +353,7 @@ def main() -> None:
                 "window": slack.windows[-1] if slack.windows else None,
                 "windows": slack.windows,
                 "refused": slack.refused,
-                "errors": errors.seen,
+                "errors": errors.seen + raised_in(jobs),
                 "calls": slack.calls,
                 "unanswered": unanswered,
                 "finished": finished,

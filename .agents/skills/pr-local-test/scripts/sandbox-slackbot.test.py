@@ -70,6 +70,8 @@ from slack_sdk.web.base_client import BaseClient
 SECRET = os.environ["SLACK_SIGNING_SECRET"]  # read on import, as the bot reads its settings
 def work(command):
     time.sleep(60 if command == "/hangs" else 0.2)
+    if command == "/breaks":
+        raise ValueError("nobody asked")
     for url in command.split()[1:]:
         try:
             requests.Session().request("post", url)
@@ -204,6 +206,15 @@ class StandInTest(unittest.TestCase):
         for shown in (third, changed):
             self.assertEqual((shown["previous_view_id"], shown["root_view_id"]), (second["id"], first["id"]))
 
+    def test_a_call_that_is_set_to_fail(self):
+        failure = {"ok": False, "error": "internal_error"}
+        for method in ("views.open", "views.push", "views.update"):
+            with self.subTest(method=method):
+                slack = slackbot.Slack("T1", [{**view(), "id": "V1"}], {method: failure})
+                self.assertEqual(slack.answer(method, {"view_id": "V1", "view": view(title=text("New"))}), failure)
+                self.assertEqual([w["title"]["text"] for w in slack.windows], ["Title"])
+                self.assertEqual([call["method"] for call in slack.calls], [method])
+
     def test_submitted_forms(self):
         def after(answer: object, change_it: bool = False) -> list[str]:
             slack = slackbot.Slack("T1")
@@ -240,9 +251,8 @@ class WholeRunTest(unittest.TestCase):
                 path = Path(folder, name)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(source)
-            asked = {"team": "T1", "fields": {"command": command, "team_id": "T1"}, **asked}
+            asked = {"team": "T1", "fields": {"command": command, "team_id": "T1"}, "seconds": seconds, **asked}
             env = {name: value for name, value in os.environ.items() if not name.lower().endswith("_proxy")}
-            env["SANDBOX_BOT_SECONDS"] = str(seconds)
             done = subprocess.run(
                 [sys.executable, SCRIPT],
                 input=json.dumps(asked),
@@ -283,6 +293,17 @@ class WholeRunTest(unittest.TestCase):
         seen = self.run_bot("/hangs", seconds=1)
         self.assertLess(time.monotonic() - started, 30)
         self.assertEqual((seen["finished"], seen["window"]), (False, None))
+
+    def test_a_job_that_raises(self):
+        seen = self.run_bot("/breaks")
+        self.assertEqual(
+            (seen["finished"], seen["errors"]), (True, ["a background job raised ValueError: nobody asked"])
+        )
+
+    def test_a_cancelled_job(self):
+        job = slackbot.concurrent.futures.Future()
+        job.cancel()
+        self.assertEqual(slackbot.raised_in([job]), [])
 
     def test_requests_without_an_answer(self):
         here, there = "http://localhost:3001", "https://example.test"
