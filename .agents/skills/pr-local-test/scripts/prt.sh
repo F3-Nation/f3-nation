@@ -514,7 +514,7 @@ start_command() {
   local cmd
   cmd=$(printf '%s' "$1" | sed -E \
     -e "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/" \
-    -e "s#(^|[[:space:]])(-l|--listen)([[:space:]]+|=)[^[:space:]]+#\\1\\2 tcp://127.0.0.1:$2#")
+    -e "s#(^|[[:space:]])(-l|--listen)([[:space:]]+|=)[^[:space:]]+#\\1\\2 tcp://127.0.0.1:$2#") || return 1
   if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
   if [[ "$cmd" =~ (^|[[:space:]])serve([[:space:]]|$) && ! "$cmd" =~ [[:space:]](-l|--listen)[[:space:]] ]]; then
     cmd="$cmd -l tcp://127.0.0.1:$2"
@@ -546,7 +546,7 @@ cmd_serve() {
   else
     (cd "$WT" && pnpm --filter "$pkg" build) >"$RUN_DIR/logs/$app-build.log" 2>&1 \
       || { tail -30 "$RUN_DIR/logs/$app-build.log"; die "$app build failed"; }
-    cmd=$(start_command "$script" "$p")
+    cmd=$(start_command "$script" "$p") || die "couldn't set the port in $app's start script: $script"
   fi
   export PRT_CMD="$cmd"
   pgid=$(cd "$dir" && PORT=$p bash -c 'set -m; nohup pnpm exec sh -c "$PRT_CMD" >"$0" 2>&1 </dev/null & echo $!' "$log")

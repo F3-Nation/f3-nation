@@ -18,6 +18,7 @@
 #     tested commit still repairs it
 #   - init claims its run directory atomically, retrying a run-id collision
 #   - check_migrations (applied vs journal), kill_group (identity-checked), and serve's port-in-use refusal
+#   - start_command's port rewrite, and that serve runs its result
 # Missing prerequisites (jq, git, python3, lsof or ss) fail the test.
 # Run directly: bash .agents/skills/pr-local-test/scripts/prt.test.sh
 set -uo pipefail
@@ -105,6 +106,7 @@ cat >"$bin/pnpm" <<EOF
 #!/usr/bin/env bash
 [ ! -e "$tmp_dir/pnpm_probe" ] || echo "\${PROBE_KEY-unset}" >>"$tmp_dir/pnpm_probe"
 [ "\$1" != install ] || echo "CI=\${CI-unset} LEFTHOOK=\${LEFTHOOK-unset}" >>"$tmp_dir/pnpm_install_env"
+[ "\$1" != exec ] || printf '%s\n' "\${@: -1}" >>"$tmp_dir/pnpm_exec"
 [ ! -e "$tmp_dir/pnpm_fail" ] || { echo "pnpm failed" >&2; exit 1; }
 EOF
 cat >"$bin/gh" <<EOF
@@ -321,6 +323,19 @@ assert_start "serve out --listen=3005" "serve out --listen tcp://127.0.0.1:41005
 assert_start "serve out -l tcp://127.0.0.1:41005" "serve out -l tcp://127.0.0.1:41005"
 assert_start "npx serve out" "npx serve out -l tcp://127.0.0.1:41005"
 assert_start "serve" "serve -l tcp://127.0.0.1:41005"
+bash -c '. "$1"; sed() { return 1; }; cmd=$(start_command "serve out -l 3005" 41005)' _ "$prt" >/dev/null 2>&1
+assert_eq "a failed port rewrite is reported" "1" "$?"
+
+# --- serve: start mode runs the rewritten command. The stubbed app exits at once, so serve fails.
+cp "$run/state.json" "$tmp_dir/state.before-serve"
+mkdir -p "$run/wt/apps/homepage"
+echo '{"name":"f3-homepage","scripts":{"start":"serve out -l tcp://127.0.0.1:3005"}}' >"$run/wt/apps/homepage/package.json"
+rm -f "$tmp_dir/pnpm_exec"
+bash "$prt" serve "$run" homepage start >/dev/null 2>&1
+assert_eq "serve starts the app on the run's port, on loopback" \
+  "serve out -l tcp://127.0.0.1:$(jq -r .ports.homepage "$run/state.json")" "$(cat "$tmp_dir/pnpm_exec" 2>/dev/null)"
+rm -r "$run/wt/apps/homepage"
+mv "$tmp_dir/state.before-serve" "$run/state.json"
 
 # --- serve: refuses a port that is already taken
 busy_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
