@@ -10,6 +10,8 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 
 import { randomUUID } from "node:crypto";
 import { and, eq, schema, sql } from "@acme/db";
+import { userPreferences } from "@acme/db/schema/schema";
+import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import type { UserRole } from "@acme/shared/app/enums";
 import { Permission } from "@acme/shared/app/permissions";
 import { createRouterClient } from "@orpc/server";
@@ -18,6 +20,7 @@ import { z } from "zod";
 
 import type { Session } from "@acme/auth";
 
+import { delegationCoversRoot, isOrgInDelegationScope } from "./acting-user";
 import {
   checkHasPermissionsOnOrg,
   checkHasRoleOnAnyOrg,
@@ -221,6 +224,77 @@ describe("a delegated call to attendance.createPlanned", () => {
   });
 });
 
+describe("the bot's own key signing members up in any region", () => {
+  const botCall = async (keyOrgId: number) => {
+    const { key } = await createKey([{ role: "editor", orgId: keyOrgId }]);
+    return clientWith({
+      authorization: `Bearer ${key}`,
+      client: "f3-nation-slack-bot",
+    }).attendance;
+  };
+  const plannedTypes = (eventInstanceId: number) =>
+    db
+      .select({
+        userId: schema.attendance.userId,
+        attendanceType: schema.attendance.attendanceType,
+      })
+      .from(schema.attendance)
+      .where(eq(schema.attendance.eventInstanceId, eventInstanceId));
+
+  it("lets a nation-wide key take Q and Un-HC for a member", async () => {
+    const attendance = await botCall(nationId);
+    const leader = await createUser();
+    const pax = await createUser();
+    const eventInstanceId = await createEventInstance(otherRegionAoId);
+    await db.insert(schema.attendance).values({
+      eventInstanceId,
+      userId: pax,
+      isPlanned: true,
+      attendanceType: "pax",
+    });
+
+    await attendance.takeQ({ eventInstanceId, userId: leader });
+    const removed = await attendance.removePlanned({
+      eventInstanceId,
+      userId: pax,
+      expectedType: "pax",
+    });
+
+    expect(removed.deletedCount).toBe(1);
+    expect(await plannedTypes(eventInstanceId)).toEqual([
+      { userId: leader, attendanceType: "q" },
+    ]);
+  });
+
+  it("refuses a key that edits only another region", async () => {
+    const attendance = await botCall(regionId);
+    const leader = await createUser();
+    const pax = await createUser();
+    const eventInstanceId = await createEventInstance(otherRegionAoId);
+    await db.insert(schema.attendance).values({
+      eventInstanceId,
+      userId: pax,
+      isPlanned: true,
+      attendanceType: "pax",
+    });
+
+    await expect(
+      attendance.takeQ({ eventInstanceId, userId: leader }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      attendance.removePlanned({
+        eventInstanceId,
+        userId: pax,
+        expectedType: "pax",
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+
+    expect(await plannedTypes(eventInstanceId)).toEqual([
+      { userId: pax, attendanceType: "pax" },
+    ]);
+  });
+});
+
 describe("a delegated call to me.updateProfile", () => {
   it("saves the member's own profile, merges meta and records them as the actor", async () => {
     const { key } = await createKey([
@@ -296,6 +370,46 @@ describe("a delegated call to me.updateProfile", () => {
       { id: member, f3Name: "Only Me" },
       { id: other, f3Name: null },
     ]);
+  });
+});
+
+describe("a delegated call to the member's preferences", () => {
+  const saved = (userId: number) =>
+    db
+      .select({ key: userPreferences.key, value: userPreferences.value })
+      .from(userPreferences)
+      .where(eq(userPreferences.userId, userId));
+  const choice = { key: "home_region_nudge", value: false } as const;
+
+  it("saves and reads the choice of the member named, under a grant on the nation", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const member = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
+
+    await client.me.setPreference(choice);
+
+    expect(await saved(member)).toEqual([choice]);
+    expect(await client.me.preferences()).toEqual({
+      preferences: { home_region_nudge: false },
+    });
+  });
+
+  it("is refused under a grant on a region", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: regionId },
+    ]);
+    const member = await createUser();
+    const client = clientWith(delegatedHeaders(key, member));
+
+    await expect(client.me.setPreference(choice)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    await expect(client.me.preferences()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(await saved(member)).toEqual([]);
   });
 });
 
@@ -384,6 +498,27 @@ describe("which credentials may send the acting-user header", () => {
     expect(await plannedAttendance(eventInstanceId, member)).toEqual([]);
   });
 
+  it("refuses a delegated home-region backfill, even for a nation editor", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const editor = await createUser();
+    await grantUser(editor, "editor", nationId);
+    const member = await createUser();
+
+    await expect(
+      clientWith(delegatedHeaders(key, editor)).user.backfillHomeRegions({
+        users: [{ userId: member, fallbackRegionIds: [regionId] }],
+      }),
+    ).rejects.toMatchObject({ code: "ACTING_USER_NOT_ALLOWED" });
+
+    const [saved] = await db
+      .select({ homeRegionId: schema.users.homeRegionId })
+      .from(schema.users)
+      .where(eq(schema.users.id, member));
+    expect(saved).toEqual({ homeRegionId: null });
+  });
+
   it("refuses an unknown key", async () => {
     const member = await createUser();
     const eventInstanceId = await createEventInstance(aoId);
@@ -432,6 +567,60 @@ describe("which credentials may send the acting-user header", () => {
 });
 
 describe("the delegation's scope", () => {
+  it("covers no org for a caller who isn't acting for anyone, even a nation admin", async () => {
+    for (const undelegated of [await createAdminSession(), null]) {
+      expect(
+        await isOrgInDelegationScope(
+          { session: undelegated, db },
+          F3_NATION_ORG_ID,
+        ),
+      ).toBe(false);
+      expect(delegationCoversRoot(undelegated)).toBe(false);
+    }
+  });
+
+  it("only recognizes a delegated Q inside the key's scope", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: regionId },
+    ]);
+    const leader = await createUser();
+    const member = await createUser();
+    const inside = await createEventInstance(aoId);
+    const outside = await createEventInstance(otherRegionAoId);
+    await db.insert(schema.attendance).values(
+      [inside, outside].map((eventInstanceId) => ({
+        eventInstanceId,
+        userId: leader,
+        isPlanned: true,
+        attendanceType: "q" as const,
+      })),
+    );
+    const client = clientWith(delegatedHeaders(key, leader));
+    const assign = (eventInstanceId: number) =>
+      client.attendance.createPlanned({
+        eventInstanceId,
+        userId: member,
+        attendanceType: "co_q",
+      });
+    await expect(assign(outside)).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+    expect(await plannedAttendance(outside, member)).toEqual([]);
+    const { attendanceId } = await assign(inside);
+    expect(
+      await db
+        .select({
+          userId: schema.attendance.userId,
+          attendanceType: schema.attendance.attendanceType,
+          eventInstanceId: schema.attendance.eventInstanceId,
+        })
+        .from(schema.attendance)
+        .where(eq(schema.attendance.id, attendanceId)),
+    ).toEqual([
+      { userId: member, attendanceType: "co_q", eventInstanceId: inside },
+    ]);
+  });
+
   it("lets a member HC an event inside the scope and refuses one outside it", async () => {
     const { key } = await createKey([
       { role: "act_for_users", orgId: regionId },

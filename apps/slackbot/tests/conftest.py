@@ -14,4 +14,5 @@ os.environ["SLACKBOT_ENV"] = "test"
 
 # Registered here, not in each test module, so the session-scoped container
 # starts once per run rather than once per module that imports the fixtures.
-from tests.postgres_fixture import postgres_server  # noqa: E402, F401
+# The collection hook applies the `postgres` marker's rules to the whole suite.
+from tests.postgres_fixture import postgres_server, pytest_collection_modifyitems  # noqa: E402, F401

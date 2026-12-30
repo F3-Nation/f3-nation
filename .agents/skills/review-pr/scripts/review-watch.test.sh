@@ -40,32 +40,45 @@ export POLL_COUNT="$tmp_dir/polls"
 
 # Fake gh. The PR query answers poll N with $FX/pr.N, or the highest-numbered
 # one once the sequence runs out; a file holding FAIL fails the call. The thread
-# query answers with $FX/threads, a REST read of repos/<o>/<r>/pulls/<n>/reviews
-# with $FX/pulls-reviews (and likewise for the other lists), and
-# `api user` with $FX/user. --jq is applied the way gh applies it.
+# query answers with $FX/threads, or $FX/threads.N from poll N on, a REST read of repos/<o>/<r>/pulls/<n>/reviews
+# with $FX/pulls-reviews (and likewise for the other lists), one of
+# repos/<o>/<r>/pulls/<n> with $FX/pull, and `api user` with $FX/user. A REST
+# fixture named with a poll's number after it, like pulls-reviews.2, answers from
+# that poll on, and one ending in .page2 follows it as a second page, only with
+# --paginate. --jq is applied the way gh applies it.
 cat >"$tmp_dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" | tr '\n' ' ' >>"$CALL_LOG"
 echo >>"$CALL_LOG"
 [ "$1" = api ] || exit 1
-filter="" query="" path="$2"
+filter="" query="" path="$2" paginate=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter="$2"; shift 2 ;;
     -f | -F) case "$2" in query=*) query="${2#query=}" ;; esac; shift 2 ;;
     -X | --method | --input) exit 1 ;;
+    --paginate) paginate=true; shift ;;
     *) shift ;;
   esac
 done
+pick() {
+  local n
+  for ((n = $(cat "$POLL_COUNT" 2>/dev/null || echo 0); n > 0; n--)); do
+    if [ -e "$FX/$1.$n" ]; then echo "$1.$n"; return; fi
+  done
+  echo "$1"
+}
 answer() { if [ -n "$filter" ]; then jq -r "$filter" "$1"; else cat "$1"; fi; }
 case "$path" in
   user) answer "$FX/user" ;;
   graphql)
     case "$query" in
-      *reviewThreads*) answer "$FX/threads" ;;
+      *reviewThreads*) answer "$FX/$(pick threads)" ;;
       *)
         n=$(($(cat "$POLL_COUNT" 2>/dev/null || echo 0) + 1))
         echo "$n" >"$POLL_COUNT"
+        # A wait that should have ended fails its test instead of hanging it.
+        [ "$n" -le 20 ] || exit 1
         last="$(ls "$FX" | sed -n 's/^pr\.//p' | sort -n | tail -1)"
         [ "$n" -le "$last" ] || n="$last"
         [ "$(cat "$FX/pr.$n")" != FAIL ] || exit 1
@@ -74,11 +87,13 @@ case "$path" in
     esac
     ;;
   repos/*/*/*/*/*)
-    f="$(awk -F/ '{print $(NF-2) "-" $NF}' <<<"$path")"
+    f="$(pick "$(awk -F/ '{print $(NF-2) "-" $NF}' <<<"$path")")"
     [ "$(cat "$FX/$f")" != FAIL ] || exit 1
     if [ "$(cat "$FX/$f")" = 404 ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
-    answer "$FX/$f"
+    answer "$FX/$f" || exit 1
+    if [ "$paginate" = true ] && [ -e "$FX/$f.page2" ]; then answer "$FX/$f.page2"; fi
     ;;
+  repos/*/*/pulls/*) answer "$FX/$(pick pull)" ;;
   *) exit 1 ;;
 esac
 GH
@@ -156,6 +171,20 @@ set_prs() {
   done
 }
 threads '[]' >"$FX/threads"
+echo '{"login": "me"}' >"$FX/user"
+printf '# @carol only in a comment\n* @Me @alice\n/x/ @alice @author # @dave\n' >"$tmp_dir/CODEOWNERS"
+export REVIEW_WATCH_CODEOWNERS="$tmp_dir/CODEOWNERS"
+# pull [label]: the REST read of the PR, by `author`.
+pull() { jq -n --arg l "${1:-}" '{user: {login: "author"}, labels: [$l | select(. != "") | {name: .}]}' >"$FX/pull"; }
+# tests '[["<login>", "<time>", "<body>", "<sha>"], ...]': pr-local-test reviews.
+tests() { jq -n --argjson r "$1" '[$r[] | {user: {login: .[0]}, submitted_at: .[1], commit_id: .[3], body: "\(.[2])\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"; }
+# label_adds '[["<login>", "<time>"], ...]': adds of the waiver label.
+label_adds() { jq -n --argjson r "$1" '[{event: "labeled", label: {name: "other"}, actor: {login: "alice"}, created_at: "2030-01-01T00:00:00Z"},
+  ($r[] | {event: "labeled", label: {name: "local test: not needed"}, actor: {login: .[0]}, created_at: .[1]})]' >"$FX/issues-events"; }
+WAIVER="local test: not needed"
+pull
+tests '[]'
+label_adds '[]'
 
 # run [args]: output without the as_of and updated_at lines (live clock times),
 # newlines shown as |, then the exit status.
@@ -299,6 +328,9 @@ run >/dev/null
 # thread filter must run in jq, the engine these tests use.
 assert_eq "the thread pages are read raw and filtered by jq, not gh's --jq" "" \
   "$(grep reviewThreads "$CALL_LOG" | grep -e '--jq' || true)"
+# The fake answers with every field, asked for or not.
+assert_eq "the PR query asks for the login of a description edit's editor" "yes" \
+  "$(grep -Eq 'editor[[:space:]]*\{([^}]*[[:space:]])?login[[:space:]}]' "$CALL_LOG" && echo yes)"
 echo '{"errors": [{"message": "Something went wrong"}]}' >"$FX/threads"
 assert_eq "an unreadable thread page is a failed read, not an empty thread list" "|exit=1" "$(run)"
 threads '[]' >"$FX/threads"
@@ -314,18 +346,94 @@ threads '[]' >"$FX/threads"
 set_prs "$(pr isDraft=true)" "$(pr changes='["alice"]')" "$(pr)"
 assert_eq "--wait ready waits through draft and waiting" "ready" "$(state --wait ready)"
 assert_eq "--wait ready polled until ready" "3" "$(cat "$POLL_COUNT")"
+threads '[[false, "me"]]' >"$FX/threads.2"
+for bots in "" --no-bots; do
+  set_prs "$(pr reviews='[]' changes='["alice"]')"
+  # shellcheck disable=SC2086 # An empty $bots must add no argument.
+  assert_eq "--stop-on-open-threads returns at the poll that finds an open thread ${bots:-(bots pending)}" \
+    "threads_open 2" "$(state --wait ready --stop-on-open-threads $bots) $(cat "$POLL_COUNT")"
+done
+set_prs "$(pr changes='["alice"]')"
+assert_eq "without it, --wait ready waits on open threads" "timeout" "$(rm "$FX/threads.2"; threads '[[false, "me"]]' >"$FX/threads"; state --wait ready --timeout 0)"
+threads '[]' >"$FX/threads"
+set_prs "$(pr changes='["alice"]')" "$(pr)"
+assert_eq "--stop-on-open-threads still waits for ready when no thread is open" "ready" "$(state --wait ready --stop-on-open-threads)"
 set_prs "$(pr)" "$(pr head="$OTHER")"
 assert_eq "--head-not holds a ready PR until the head moves" "ready" "$(state --wait ready --head-not "$HEAD")"
 assert_eq "--head-not polled until the head moved" "2" "$(cat "$POLL_COUNT")"
-USER_EDIT="$(jq -n --arg t "$LATER" '[{editedAt: $t, editor: {__typename: "User"}}]')"
-BOT_EDIT="$(jq -n --arg t "$LATER" '[{editedAt: $t, editor: {__typename: "Bot"}}]')"
+# edit <time> [editor as JSON]: a description edit, by a named person unless told otherwise.
+AUTHOR='{"__typename": "User", "login": "author"}'
+edit() { jq -n --arg t "$1" --argjson e "${2:-$AUTHOR}" '[{editedAt: $t, editor: $e}]'; }
+USER_EDIT="$(edit "$LATER")"
+BOT_EDIT="$(edit "$LATER" '{"__typename": "Bot", "login": "coderabbitai"}')"
+CODE="❌" DESCRIPTION="❌\\n<!-- pr-local-test:description-only -->"
+released() { run --wait ready --head-not "$HEAD" "$@" | tr '|' '\n' | sed -n '1p;s/^  released_by: //p' | tr '\n' ' '; }
+tests "[[\"me\", \"$BEFORE\", \"$DESCRIPTION\", \"$HEAD\"]]"
 set_prs "$(pr edits="$BOT_EDIT")" "$(pr edits="$USER_EDIT")"
-assert_eq "--edited-after: a person's description edit releases the held head; a bot's doesn't" \
-  "ready" "$(state --wait ready --head-not "$HEAD" --edited-after "$BEFORE")"
-assert_eq "--edited-after polled until the person's edit" "2" "$(cat "$POLL_COUNT")"
+assert_eq "a description-only failure is released by a person's edit, not a bot's" "ready edit $BEFORE " "$(released)"
+assert_eq "it was polled until the person's edit" "2" "$(cat "$POLL_COUNT")"
+set_prs "$(pr edits="$(edit "$LATER" null)")"
+assert_eq "an edit with no editor doesn't release it" "timeout none " "$(released --timeout 0)"
+set_prs "$(pr edits="$(edit "$LATER" '{"__typename": "User", "login": ""}')")"
+assert_eq "nor does one by a user GitHub doesn't name" "timeout none " "$(released --timeout 0)"
+tests "[[\"me\", \"$(ago 60)\", \"$DESCRIPTION\", \"$HEAD\"]]"
 set_prs "$(pr edits="$USER_EDIT")"
-assert_eq "--edited-after ignores an edit from before its time" \
-  "timeout" "$(state --head-not "$HEAD" --edited-after "$(ago 60)" --wait ready --timeout 0)"
+assert_eq "an edit from before the failure doesn't release it" "timeout none " "$(released --timeout 0)"
+tests "[[\"me\", \"$BEFORE\", \"$CODE\", \"$HEAD\"]]"
+assert_eq "a failure that needs code isn't released by an edit" "timeout none " "$(released --timeout 0)"
+
+# What a codeowner posts during one wait counts from the next poll.
+NEWER="$(ago 400)"
+newer() { tests "[[\"me\", \"$BEFORE\", \"$CODE\", \"$HEAD\"], [\"alice\", \"$NEWER\", \"$1\", \"$HEAD\"]]"; mv "$FX/pulls-reviews" "$FX/pulls-reviews.2"; }
+newer "$DESCRIPTION"
+tests "[[\"me\", \"$BEFORE\", \"$CODE\", \"$HEAD\"]]"
+set_prs "$(pr edits="$USER_EDIT")"
+assert_eq "an edit releases the wait once a newer failure asks only for one" "ready edit $NEWER " "$(released)"
+assert_eq "it did so at the poll that read the newer failure" "2" "$(cat "$POLL_COUNT")"
+EARLY_EDIT="$(edit "$(ago 500)")"
+set_prs "$(pr edits="$EARLY_EDIT")" "$(pr edits="$EARLY_EDIT")" "$(pr edits="$USER_EDIT")"
+assert_eq "an edit from between the two failures doesn't" "ready edit $NEWER 3" "$(released)$(cat "$POLL_COUNT")"
+newer "✅"
+tests "[[\"me\", \"$BEFORE\", \"$CODE\", \"$HEAD\"]]"
+set_prs "$(pr)"
+assert_eq "a pass posted during the wait releases it" "ready pass 2" "$(released)$(cat "$POLL_COUNT")"
+rm "$FX/pulls-reviews.2"
+pull "$WAIVER"
+mv "$FX/pull" "$FX/pull.2"
+pull
+label_adds "[[\"alice\", \"$NEWER\"]]"
+set_prs "$(pr)"
+assert_eq "a waiver added during the wait releases it" "ready waiver 2" "$(released)$(cat "$POLL_COUNT")"
+rm "$FX/pull.2"
+label_adds '[]'
+T1="2026-11-01T00:00:00Z" T2="2026-11-02T00:00:00Z" T3="2026-11-03T00:00:00Z"
+held() { state --wait ready --head-not "$HEAD" --timeout 0; }
+set_prs "$(pr)"
+tests "[[\"me\", \"$T1\", \"❌\", \"$HEAD\"]]"
+assert_eq "--head-not holds while the failed test stands" "timeout" "$(held)"
+pull "$WAIVER"
+label_adds "[[\"alice\", \"$T2\"]]"
+assert_eq "--head-not is released by a codeowner's waiver" "ready" "$(held)"
+label_adds "[[\"alice\", \"$T2\"], [\"bob\", \"$T3\"]]"
+assert_eq "--head-not isn't released when someone else added the label last" "timeout" "$(held)"
+echo FAIL >"$FX/issues-events"
+assert_eq "a waiver that can't be read is a failed read" "|exit=1" "$(run --wait ready --head-not "$HEAD")"
+label_adds '[]'
+pull
+tests "[[\"me\", \"$T1\", \"❌\", \"$HEAD\"], [\"alice\", \"$T2\", \"✅\", \"$HEAD\"]]"
+assert_eq "--head-not is released by another codeowner's later pass" "ready" "$(held)"
+tests "[[\"me\", \"$T1\", \"❌\", \"$HEAD\"], [\"alice\", \"$T2\", \"✅\", \"$OTHER\"]]"
+assert_eq "--head-not isn't released by a pass at another commit" "timeout" "$(held)"
+tests "[[\"alice\", \"$T1\", \"✅\", \"$HEAD\"], [\"me\", \"$T1\", \"❌\", \"$HEAD\"]]"
+assert_eq "of two tests in the same second, the one GitHub lists last counts: a failure" "timeout" "$(held)"
+tests "[[\"alice\", \"$T1\", \"❌\", \"$HEAD\"], [\"me\", \"$T1\", \"✅\", \"$HEAD\"]]"
+assert_eq "of two tests in the same second, the one GitHub lists last counts: a pass" "ready" "$(held)"
+tests "[[\"me\", \"$T2\", \"❌\", \"$HEAD\"]]"
+mv "$FX/pulls-reviews" "$FX/pulls-reviews.page2"
+tests "[[\"alice\", \"$T1\", \"✅\", \"$HEAD\"]]"
+assert_eq "a failure on the second page of reviews outdates a pass on the first" "timeout" "$(held)"
+rm "$FX/pulls-reviews.page2"
+tests '[]'
 set_prs "$(pr changes='["alice"]')" "$(pr state='"MERGED"')"
 assert_eq "--wait ready returns on merged" "merged" "$(state --wait ready)"
 set_prs "$(pr changes='["alice"]' updated="$(ago 7200)")"
@@ -346,7 +454,6 @@ set_prs "FAIL"
 assert_eq "a failed single read exits 1" "|exit=1" "$(run)"
 
 # Checkpoints.
-echo '{"login": "me"}' >"$FX/user"
 jq -n --arg h "$HEAD" --arg o "$OTHER" '[
   {user: {login: "me"}, created_at: "2026-11-01T00:00:00Z", original_commit_id: $o, body: "x\n<!-- pr-review-inline -->\n_w_"},
   {user: {login: "me"}, created_at: "2026-11-03T00:00:00Z", original_commit_id: $h, body: "x\n<!-- pr-review-inline-incomplete -->\n_w_"},
@@ -358,22 +465,22 @@ jq -n --arg h "$HEAD" '[
   {id: 5, user: {login: "me"}, submitted_at: "2026-11-05T00:00:00Z", commit_id: $h, body: ""},
   {id: 6, user: {login: "bob"}, submitted_at: "2026-11-06T00:00:00Z", commit_id: $h, body: "✅\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 assert_eq "checkpoints: newest complete inline run and newest local test of mine" \
-  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|exit=0" \
+  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|latest_test: $HEAD fail 2026-11-02T00:00:00Z code me|test_waived: none|exit=0" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
 jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
   body: "❌ **Needs changes before approval:** description\n\n**Description mismatch:** x\n<!-- pr-local-test:description-only -->\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 echo FAIL >"$FX/reviews-comments"
 assert_eq "checkpoints: a fail marked description-only needs a description edit, whatever its line comments" \
   "local_tested: $HEAD fail 2026-11-03T00:00:00Z description" \
-  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n 2p)"
 jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
   body: "❌ **Needs changes before approval:** a failed check\n\n**Description mismatch:** x\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 assert_eq "checkpoints: a fail with a description mismatch but no description-only marker needs code" \
   "local_tested: $HEAD fail 2026-11-03T00:00:00Z code" \
-  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n 2p)"
 echo '[]' >"$FX/pulls-reviews"
 echo '[]' >"$FX/pulls-comments"
-assert_eq "checkpoints: none when there are no runs" "inline_reviewed: none|local_tested: none|exit=0" \
+assert_eq "checkpoints: none when there are no runs" "inline_reviewed: none|local_tested: none|latest_test: none|test_waived: none|exit=0" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
 jq -n --arg h "$HEAD" '[{user: {login: "me"}, created_at: "2026-11-09T00:00:00Z",
   body: ("**pr-review-inline found no issues** at commit `" + $h + "`.\n\n<!-- pr-review-inline -->")}]' >"$FX/issues-comments"
@@ -388,6 +495,52 @@ echo FAIL >"$FX/issues-comments"
 assert_eq "checkpoints: any other failed conversation-comment read exits 1" "1" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
 echo '[]' >"$FX/issues-comments"
+checkpoint() { bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n "s/^$1: //p"; }
+tests "[[\"me\", \"$T1\", \"✅\", \"$HEAD\"], [\"Alice\", \"$T2\", \"❌\", \"$HEAD\"], [\"bob\", \"$T3\", \"✅\", \"$HEAD\"], [\"author\", \"$T3\", \"✅\", \"$HEAD\"]]"
+assert_eq "checkpoints: my own newest test" "$HEAD pass $T1 code" "$(checkpoint local_tested)"
+assert_eq "checkpoints: the latest test is another codeowner's, not the author's or anyone else's" \
+  "$HEAD fail $T2 code Alice" "$(checkpoint latest_test)"
+label_adds "[[\"alice\", \"$T3\"]]"
+assert_eq "checkpoints: no waiver once the label is off" "none" "$(checkpoint test_waived)"
+pull "$WAIVER"
+assert_eq "checkpoints: a codeowner's waiver after the latest test" "alice $T3" "$(checkpoint test_waived)"
+label_adds "[[\"alice\", \"$T2\"]]"
+assert_eq "checkpoints: a waiver no later than the latest test doesn't count" "none" "$(checkpoint test_waived)"
+label_adds "[[\"bob\", \"2026-11-04T00:00:00Z\"]]"
+mv "$FX/issues-events" "$FX/issues-events.page2"
+label_adds "[[\"alice\", \"$T3\"]]"
+assert_eq "checkpoints: someone else's later add, on the second page of events, undoes a waiver" "none" "$(checkpoint test_waived)"
+rm "$FX/issues-events.page2"
+label_adds "[[\"author\", \"$T3\"]]"
+assert_eq "checkpoints: the author can't waive the test, even as a codeowner" "none" "$(checkpoint test_waived)"
+label_adds "[[\"carol\", \"$T3\"]]"
+assert_eq "checkpoints: a name in a CODEOWNERS comment is no codeowner" "none" "$(checkpoint test_waived)"
+echo '* @Org/team' >"$tmp_dir/team"
+# In a checkout whose own CODEOWNERS adds @mallory, and which has a tag named origin/main
+# holding that list, only the list fetched from main counts.
+repo_dir="$tmp_dir/repo"
+git init -q "$repo_dir" && mkdir "$repo_dir/.github" && echo '* @alice' >"$repo_dir/.github/CODEOWNERS"
+(
+  cd "$repo_dir" && git add . && git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qm base &&
+    git update-ref refs/remotes/origin/main HEAD && echo '* @alice @mallory' >.github/CODEOWNERS &&
+    git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -qam pr && git tag origin/main
+) || exit 1
+from_repo() { (cd "$repo_dir" && unset REVIEW_WATCH_CODEOWNERS && "$@"); }
+tests "[[\"alice\", \"$T1\", \"❌\", \"$HEAD\"], [\"mallory\", \"$T2\", \"✅\", \"$HEAD\"]]"
+label_adds "[[\"mallory\", \"$T3\"]]"
+set_prs "$(pr)"
+assert_eq "a codeowner only the checkout names can't pass or waive the test" "timeout" "$(from_repo held)"
+assert_eq "checkpoints: nor does their test count" "$HEAD fail $T1 code alice" "$(from_repo checkpoint latest_test)"
+tests "[[\"alice\", \"$T1\", \"❌\", \"$HEAD\"], [\"alice\", \"$T2\", \"✅\", \"$HEAD\"]]"
+assert_eq "a codeowner origin/main names can" "ready" "$(from_repo held)"
+tests "[[\"alice\", \"$T1\", \"✅\", \"$HEAD\"], [\"me\", \"$T2\", \"❌\", \"$HEAD\"]]"
+assert_eq "my own later failure holds my run even when I'm no codeowner" "timeout" "$(from_repo held)"
+assert_eq "checkpoints: and is the latest test" "$HEAD fail $T2 code me" "$(from_repo checkpoint latest_test)"
+git -C "$repo_dir" update-ref -d refs/remotes/origin/main
+assert_eq "without origin/main the codeowners can't be read" "|exit=1" "$(from_repo run --checkpoints)"
+assert_eq "checkpoints: a team in CODEOWNERS exits 1" "1" \
+  "$(REVIEW_WATCH_CODEOWNERS="$tmp_dir/team" bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
+pull
 echo FAIL >"$FX/pulls-reviews"
 assert_eq "checkpoints: a failed read exits 1" "1" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
@@ -395,8 +548,8 @@ assert_eq "checkpoints: a failed read exits 1" "1" \
 # Usage errors.
 assert_eq "--wait takes bots or ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ci >/dev/null 2>&1; echo $?)"
 assert_eq "--head-not needs --wait ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --head-not "$HEAD" >/dev/null 2>&1; echo $?)"
+assert_eq "--stop-on-open-threads needs --wait ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait bots --stop-on-open-threads >/dev/null 2>&1; echo $?)"
 assert_eq "--no-bots doesn't go with --checkpoints" "2" "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints --no-bots >/dev/null 2>&1; echo $?)"
-assert_eq "--edited-after needs --head-not" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --edited-after "$BEFORE" >/dev/null 2>&1; echo $?)"
 assert_eq "--idle-since takes a UTC time" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --idle-since yesterday >/dev/null 2>&1; echo $?)"
 assert_eq "--head-not takes a full SHA" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ready --head-not abc >/dev/null 2>&1; echo $?)"
 assert_eq "--repo must be owner/name" "2" "$(bash "$watch" --repo 'a;b' --pr 7 >/dev/null 2>&1; echo $?)"

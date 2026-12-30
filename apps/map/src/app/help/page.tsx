@@ -1,7 +1,6 @@
+import { RERENDER_LOGS } from "~/map-constants";
 import { Suspense } from "react";
 import Link from "next/link";
-
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 
 import { Header } from "./header";
 import { SubmitBugReportCard } from "./submit-bug-report-card";

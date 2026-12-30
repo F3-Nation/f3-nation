@@ -91,6 +91,7 @@ class SlackSettings:
     automated_preblast_option: Optional[str] = None
     automated_preblast_hour_cst: Optional[int] = None
     scheduled_preblast_hour_cst: Optional[int] = None
+    preblast_reminders_enabled: Optional[bool] = None
     preblast_reminder_hour_cst: Optional[int] = None
     hc_announce_option: Optional[str] = None
     hc_announce_targets: Optional[str] = None

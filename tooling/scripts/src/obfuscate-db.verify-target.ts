@@ -7,8 +7,8 @@
  * real-data path. It is read-only.
  *
  * Checks:
- *   1. Email sweep — no email-shaped string anywhere in public, auth or
- *      slackbot outside the shared email sink (sink+<tag>@) (json columns are
+ *   1. Email sweep — no email-shaped string anywhere in public, auth,
+ *      identity or slackbot outside the shared email sink (sink+<tag>@) (json columns are
  *      walked structurally; the serialized form false-positives on
  *      escape-adjacent Slack handles).
  *   2. Secret/session/token tables and prod's Slack tables are empty — both
@@ -110,6 +110,15 @@ const EMPTY_TABLES = [
   "auth.better_auth_account",
   "auth.better_auth_verification",
   "auth.better_auth_jwks",
+  "identity.oauth_access_token",
+  "identity.oauth_refresh_token",
+  "identity.oauth_consent",
+  "identity.oauth_client_assertion",
+  "identity.session",
+  "identity.account",
+  "identity.verification",
+  "identity.jwks",
+  "identity.rate_limit",
 ];
 
 type Sql = postgres.Sql;
@@ -190,11 +199,11 @@ async function sweepForEmails(sql: Sql): Promise<void> {
     FROM information_schema.columns c
     JOIN information_schema.tables t
       ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-    WHERE c.table_schema IN ('public', 'auth', 'slackbot')
+    WHERE c.table_schema IN ('public', 'auth', 'identity', 'slackbot')
       AND t.table_type = 'BASE TABLE'
       AND (c.data_type IN ('text', 'character varying', 'json', 'jsonb')
         OR c.udt_name = 'citext'
-        -- Arrays of strings/JSON too (e.g. better_auth_oauth_client.contacts
+        -- Arrays of strings/JSON too (e.g. identity.oauth_client.contacts
         -- is a text[] of real addresses): their ::text form is an array
         -- literal the email regex still scans.
         OR (c.data_type = 'ARRAY'
@@ -496,12 +505,16 @@ async function main(): Promise<void> {
       singularSecretsLive = singularSecrets?.n ?? 0;
     }
     let betterAuthSecretsLive = 0;
-    if (await tableExists(sql, "auth.better_auth_oauth_client")) {
+    for (const table of [
+      "auth.better_auth_oauth_client",
+      "identity.oauth_client",
+    ]) {
+      if (!(await tableExists(sql, table))) continue;
       checkedAny = true;
       const [betterAuthSecrets] = await sql<{ n: number }[]>`
-        SELECT count(*)::int AS n FROM auth.better_auth_oauth_client
+        SELECT count(*)::int AS n FROM ${sql(table)}
         WHERE client_secret IS NOT NULL AND client_secret NOT LIKE 'revoked:%'`;
-      betterAuthSecretsLive = betterAuthSecrets?.n ?? 0;
+      betterAuthSecretsLive += betterAuthSecrets?.n ?? 0;
     }
     check(
       "oauth client secrets invalidated",
@@ -516,11 +529,15 @@ async function main(): Promise<void> {
     // No kept OAuth client may still send a code, logout, or CORS grant to a
     // production F3 host (anything under f3nation.com not prefixed staging.).
     const clientTargets: string[] = [];
-    if (await tableExists(sql, "auth.better_auth_oauth_client")) {
+    for (const table of [
+      "auth.better_auth_oauth_client",
+      "identity.oauth_client",
+    ]) {
+      if (!(await tableExists(sql, table))) continue;
       const rows = await sql<{ u: string | null }[]>`
         SELECT unnest(redirect_uris || coalesce(post_logout_redirect_uris, '{}')
           || ARRAY[backchannel_logout_uri]) AS u
-        FROM auth.better_auth_oauth_client`;
+        FROM ${sql(table)}`;
       for (const r of rows) if (r.u) clientTargets.push(r.u);
     }
     for (const table of ["auth.oauth_clients", "auth.oauth_client"]) {

@@ -1,11 +1,11 @@
 "use client";
 
+import { RERENDER_LOGS } from "~/map-constants";
 import type { ReactNode } from "react";
 import { createContext, useContext, useMemo } from "react";
 import dayjs from "dayjs";
 
 import { DEFAULT_CENTER } from "@acme/shared/app/constants";
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 
 import type { SeriesException } from "@acme/shared/app/enums";
 
@@ -35,6 +35,8 @@ export type AoGroupedLocationMarker = LocationMarkerWithDistance & {
 interface UpcomingMapInstance {
   id: number;
   seriesId: number | null;
+  cadence?: string | null;
+  regionName?: string | null;
   locationId: number | null;
   startDate: string;
   startTime: string | null;
@@ -57,6 +59,8 @@ const createSyntheticEventFromInstance = (
 
   return {
     id: -instance.id,
+    cadence: instance.cadence,
+    regionName: instance.regionName,
     name: instance.name,
     dayOfWeek: dateToDayOfWeek(instance.startDate),
     startTime: instance.startTime,

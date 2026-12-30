@@ -1,6 +1,5 @@
+import { RERENDER_LOGS } from "~/map-constants";
 import { Suspense } from "react";
-
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 
 import { MapPageWrapper } from "~/app/_components/map-page-wrapper";
 import { FilteredMapResultsProvider } from "~/app/_components/map/filtered-map-results-provider";

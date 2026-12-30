@@ -652,16 +652,35 @@ def test_reminder_promises_an_automated_preblast_only_when_one_would_be_sent(
 
 
 @pytest.mark.parametrize(
-    "preblast,expected_hours",
+    "preblast,scheduled_hour,expected_hours",
     [
-        ({}, [12]),
-        ({"preblast": "The Q's own preblast"}, [18]),
-        ({"preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
-        ({"preblast": "The Q's own preblast", "preblast_rich": {"type": "rich_text", "elements": []}}, [18]),
+        ({}, {"scheduled_preblast_hour_cst": 18}, [12]),
+        ({"preblast": "The Q's own preblast"}, {"scheduled_preblast_hour_cst": 18}, [18]),
+        ({"preblast_rich": {"type": "rich_text", "elements": []}}, {"scheduled_preblast_hour_cst": 18}, [18]),
+        (
+            {"preblast": "The Q's own preblast", "preblast_rich": {"type": "rich_text", "elements": []}},
+            {"scheduled_preblast_hour_cst": 18},
+            [18],
+        ),
+        ({"preblast": "The Q's own preblast"}, {"scheduled_preblast_hour_cst": 0}, [0]),
+        ({}, {"scheduled_preblast_hour_cst": 0}, [12]),
+        ({"preblast": "The Q's own preblast"}, {}, [12]),
+        ({"preblast": "The Q's own preblast"}, {"scheduled_preblast_hour_cst": None}, [12]),
     ],
-    ids=["unwritten", "plain-text", "rich-text-only", "both"],
+    ids=[
+        "unwritten",
+        "plain-text",
+        "rich-text-only",
+        "both",
+        "plain-text-midnight",
+        "unwritten-midnight-schedule",
+        "plain-text-schedule-absent",
+        "plain-text-schedule-null",
+    ],
 )
-def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data, monkeypatch, preblast, expected_hours):
+def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(
+    query_data, monkeypatch, preblast, scheduled_hour, expected_hours
+):
     add_identities(query_data, {}, {"id": 11})
     if preblast:
         query_data.session.query(query_data.models.EventInstance).update(preblast)
@@ -671,7 +690,7 @@ def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data,
                 **query_data.settings,
                 "automated_preblast_option": "all",
                 "automated_preblast_hour_cst": 12,
-                "scheduled_preblast_hour_cst": 18,
+                **scheduled_hour,
             }
         }
     )
@@ -681,7 +700,7 @@ def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data,
     monkeypatch.setattr(auto_preblast_send, "slack_client_for_team", Mock())
 
     sent_at = []
-    for hour in (12, 18):
+    for hour in (0, 12, 18):
         monkeypatch.setattr(
             auto_preblast_send,
             "datetime",
@@ -702,12 +721,14 @@ def test_automatic_preblast_posts_at_the_hour_for_its_preblast_state(query_data,
 @pytest.mark.parametrize(
     "option,q_f3_name,expected_promised",
     [
+        (None, "Synthetic F3 Q", False),
         ("q_only", "Synthetic F3 Q", True),
         ("q_only", None, False),
         ("q_only", "", False),
         (constants.AUTOMATED_PREBLAST_ALWAYS, None, True),
     ],
     ids=[
+        "unset-posting-option",
         "q-only-with-f3-name",
         "q-only-missing-f3-name",
         "q-only-empty-f3-name",
@@ -741,3 +762,44 @@ def test_reminder_q_only_promise_matches_auto_preblast_send(
     sent = auto_send.call_count > 0
     assert sent is expected_promised
     assert promised is sent
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_reminder_opt_out_is_scoped_to_workspace(query_data, monkeypatch, force):
+    models = query_data.models
+    session = query_data.session
+    settings = {**query_data.settings, "preblast_reminder_hour_cst": 16 if force else 17}
+    session.get(models.SlackSpace, 1).settings = settings
+    disabled = {**settings, "team_id": "T_OFF", "preblast_reminders_enabled": False}
+    session.add(models.SlackSpace(id=2, team_id="T_OFF", settings=disabled))
+    session.add(models.Org_x_SlackSpace(org_id=100, slack_space_id=2))
+    add_identities(query_data, {}, {"id": 11, "slack_team_id": "T_OFF", "slack_id": "U_OFF"})
+    lookup = Mock()
+    monkeypatch.setattr(preblast_reminders, "slack_client_for_team", lookup)
+
+    preblast_reminders.send_preblast_reminders(force=force)
+
+    lookup.assert_called_once_with("T_DESTINATION")
+    delivery = lookup.return_value.chat_postMessage
+    delivery.assert_called_once()
+    assert delivery.call_args.kwargs["channel"] == "U_SELECTED"
+
+
+def test_reenabled_preblast_reminders_use_saved_hour_and_recipient(query_data, monkeypatch):
+    add_identities(query_data, {})
+    client = Mock()
+    monkeypatch.setattr(preblast_reminders, "slack_client_for_team", lambda team_id: client)
+    space = query_data.session.get(query_data.models.SlackSpace, 1)
+    for enabled, hour in [(False, 17), (True, 16), (True, 17)]:
+        space.settings = {
+            **query_data.settings,
+            "preblast_reminders_enabled": enabled,
+            "preblast_reminder_hour_cst": hour,
+        }
+        query_data.session.commit()
+        preblast_reminders.send_preblast_reminders()
+        if not enabled or hour == 16:
+            client.chat_postMessage.assert_not_called()
+
+    client.chat_postMessage.assert_called_once()
+    assert client.chat_postMessage.call_args.kwargs["channel"] == "U_SELECTED"

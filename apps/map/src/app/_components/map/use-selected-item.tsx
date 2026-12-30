@@ -1,14 +1,13 @@
+import { CLOSE_ZOOM, RERENDER_LOGS } from "~/map-constants";
 import { useEffect, useMemo, useState } from "react";
 import { useMap } from "@vis.gl/react-google-maps";
 import debounce from "lodash/debounce";
-
-import { CLOSE_ZOOM } from "@acme/shared/app/constants";
-import { RERENDER_LOGS } from "@acme/shared/common/constants";
 
 import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
 import { dateToDayOfWeek } from "~/utils/date";
 import { findNextExceptionNotice } from "~/utils/event-status-map";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
+import { formatTagDate } from "~/utils/status-tag";
 import { instanceNotes } from "~/utils/instance-notes";
 import { mapStore } from "~/utils/store/map";
 import { selectedItemStore } from "~/utils/store/selected-item";
@@ -31,7 +30,10 @@ export const useSelectedItem = () => {
     enabled: typeof debouncedLocationId === "number",
   });
 
-  const { instances: upcomingInstancesData } = useUpcomingInstances();
+  const {
+    instances: upcomingInstancesData,
+    isUnavailable: instancesUnavailable,
+  } = useUpcomingInstances();
 
   const selectedLocation = useMemo(() => {
     if (debouncedLocationId !== locationId) return undefined;
@@ -77,7 +79,7 @@ export const useSelectedItem = () => {
 
   const selectedEvent = useMemo(() => {
     if (!selectedLocation) return undefined;
-    if (eventId === null) {
+    if (eventId === null && selectedLocation.events.length) {
       return selectedLocation.events[0];
     }
 
@@ -86,29 +88,37 @@ export const useSelectedItem = () => {
     );
     if (realEvent) return realEvent;
 
-    if (eventId < 0) {
-      const instanceId = -eventId;
-      const instance = upcomingInstancesData?.find((i) => i.id === instanceId);
-      if (instance) {
-        return {
-          id: eventId,
-          name: instance.name,
-          dayOfWeek: dateToDayOfWeek(instance.startDate),
-          startTime: instance.startTime,
-          endTime: instance.endTime,
-          description: instanceNotes(instance),
-          eventTypes: instance.eventTypes,
-          startDate: null,
-          endDate: null,
-          aoId: null,
-          aoName: instance.aoName,
-          aoLogo: instance.aoLogo,
-          aoWebsite: null,
-          recurrencePattern: null,
-          recurrenceInterval: null,
-          indexWithinInterval: null,
-        };
-      }
+    const instance = upcomingInstancesData?.find(
+      (i) =>
+        i.locationId === selectedLocation.id &&
+        (eventId != null && eventId < 0
+          ? i.id === -eventId
+          : i.cadence && (eventId === null || i.seriesId === eventId)),
+    );
+    if (instance) {
+      return {
+        id: -instance.id,
+        datedLabel: instance.cadence
+          ? `${instance.seriesException === "closed" ? "Closed " : ""}${formatTagDate(instance.startDate)}`
+          : null,
+        name: instance.name,
+        dayOfWeek: dateToDayOfWeek(instance.startDate),
+        startTime:
+          instance.seriesException === "closed" ? null : instance.startTime,
+        endTime:
+          instance.seriesException === "closed" ? null : instance.endTime,
+        description: instance.seriesDescription ?? instanceNotes(instance),
+        eventTypes: instance.eventTypes,
+        startDate: null,
+        endDate: null,
+        aoId: null,
+        aoName: instance.aoName,
+        aoLogo: instance.aoLogo,
+        aoWebsite: null,
+        recurrencePattern: null,
+        recurrenceInterval: null,
+        indexWithinInterval: null,
+      };
     }
 
     return undefined;
@@ -150,8 +160,19 @@ export const useSelectedItem = () => {
     eventId,
     // Only a lookup with nothing to show is unavailable: a failed background
     // refresh keeps the location it already loaded on screen.
+    scheduleFailed:
+      debouncedLocationId === locationId &&
+      !!selectedLocation &&
+      !selectedEvent &&
+      !!instancesUnavailable,
     isUnavailable:
-      isError && data === undefined && debouncedLocationId === locationId,
+      debouncedLocationId === locationId &&
+      ((isError && data === undefined) ||
+        data?.location === null ||
+        (eventId != null &&
+          !!selectedLocation &&
+          !selectedEvent &&
+          upcomingInstancesData != null)),
     selectedLocation,
     selectedEvent,
     nextException,

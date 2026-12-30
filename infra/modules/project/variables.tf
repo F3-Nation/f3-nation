@@ -9,7 +9,7 @@ variable "services" {
 }
 
 variable "iam_bindings" {
-  description = "The project's whole IAM policy, role => members. Authoritative: an apply removes every grant not listed, Google service agents included, so list them."
+  description = "The project's whole IAM policy, role => members. Authoritative: an apply removes every grant not listed, Google service agents' included, so list the roles that agents of the enabled APIs hold."
   type        = map(set(string))
 }
 
@@ -26,7 +26,7 @@ variable "secrets" {
 }
 
 variable "buckets" {
-  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other. Checked while storage.googleapis.com is enabled."
+  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other. Checked while storage.googleapis.com or storage-api.googleapis.com is enabled."
   type        = set(string)
   default     = []
 }

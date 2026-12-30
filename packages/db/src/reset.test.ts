@@ -163,6 +163,7 @@ describe("reset", () => {
         "public",
         "drizzle",
         "auth",
+        "identity",
         "slackbot",
         "public_history",
         "audit",

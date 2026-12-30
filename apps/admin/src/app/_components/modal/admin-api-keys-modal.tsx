@@ -6,7 +6,6 @@ import { useMemo, useState } from "react";
 import { z } from "zod";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
-import type { RoleEntry } from "@acme/shared/app/types";
 import { safeParseInt } from "@acme/shared/common/functions";
 import { Button } from "@acme/ui/button";
 import {
@@ -43,6 +42,11 @@ import { invalidateQueries, orpc, ORPCError, useMutation } from "~/orpc/react";
 import { useAuth } from "~/utils/hooks/use-auth";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import { closeModal } from "~/utils/store/modal";
+
+interface RoleEntry {
+  orgId: number;
+  roleName: "editor" | "admin";
+}
 
 const ApiKeyFormSchema = z.object({
   name: z.string().trim().min(1, { error: "Name is required" }),

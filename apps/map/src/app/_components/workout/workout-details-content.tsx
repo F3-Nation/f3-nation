@@ -41,7 +41,10 @@ import {
 import { getEndDateLabel } from "~/utils/get-end-date-label";
 import { useUpcomingInstances } from "~/utils/hooks/use-upcoming-instances";
 import { calloutNote, instanceNotes } from "~/utils/instance-notes";
-import { reportQueryError } from "~/utils/report-query-error";
+import {
+  clearQueryErrorReport,
+  reportQueryError,
+} from "~/utils/report-query-error";
 import { useUpdateEventSearchParams } from "~/utils/hooks/use-update-event-search-params";
 import { ModalType, openModal } from "~/utils/store/modal";
 import { setSelectedItem } from "~/utils/store/selected-item";
@@ -94,7 +97,7 @@ export function createWorkoutEventFromInstance(
   return {
     id: -instance.id,
     name: instance.name,
-    description: instanceNotes(instance),
+    description: instance.seriesDescription ?? instanceNotes(instance),
     dayOfWeek: dateToDayOfWeek(instance.startDate),
     startTime: instance.startTime,
     endTime: instance.endTime,
@@ -199,7 +202,7 @@ export const WorkoutDetailsContent = ({
   );
 
   const displayedEvents = useMemo(() => {
-    const combined = [...(results?.location?.events ?? [])];
+    const combined = [...baseEvents];
 
     for (const instanceEvent of instanceEvents) {
       if (
@@ -210,15 +213,20 @@ export const WorkoutDetailsContent = ({
     }
 
     return combined;
-  }, [results, instanceEvents]);
+  }, [baseEvents, instanceEvents]);
 
   // A location whose only workouts are upcoming instances has no series
   // events, so fall back to the first displayed event rather than the first
   // series event — otherwise a pin click with no eventId selects nothing.
   const selectedEventId = useMemo(() => {
-    if (providedEventId) return providedEventId;
+    if (providedEventId) {
+      const date = locationInstances.find(
+        (i) => i.cadence && i.seriesId === providedEventId,
+      );
+      return date ? -date.id : providedEventId;
+    }
     return displayedEvents[0]?.id ?? null;
-  }, [providedEventId, displayedEvents]);
+  }, [providedEventId, displayedEvents, locationInstances]);
 
   const selectedInstance = useMemo(() => {
     if (selectedEventId == null || selectedEventId >= 0) return undefined;
@@ -241,6 +249,7 @@ export const WorkoutDetailsContent = ({
   const {
     data: parentEventResponse,
     isError: isParentEventError,
+    isSuccess: isParentEventSuccess,
     error: parentEventError,
   } = useQuery(
     orpc.event.byId.queryOptions({
@@ -255,9 +264,20 @@ export const WorkoutDetailsContent = ({
     }),
   );
 
+  // One event name covers a different query for every series id.
+  const parentEventReportKey = `map.event_by_id.fetch_failed:${selectedSeriesId}`;
+
   useEffect(() => {
-    reportQueryError(parentEventError, "map.event_by_id.fetch_failed");
-  }, [parentEventError]);
+    reportQueryError(
+      parentEventError,
+      "map.event_by_id.fetch_failed",
+      parentEventReportKey,
+    );
+  }, [parentEventError, parentEventReportKey]);
+
+  useEffect(() => {
+    if (isParentEventSuccess) clearQueryErrorReport(parentEventReportKey);
+  }, [isParentEventSuccess, parentEventReportKey]);
 
   const event = useMemo<WorkoutDetailsEvent | undefined>(() => {
     const displayedEvent = displayedEvents.find(
@@ -266,7 +286,13 @@ export const WorkoutDetailsContent = ({
     if (displayedEvent) return displayedEvent;
 
     const parentEvent = parentEventResponse?.event;
-    if (!parentEvent) return undefined;
+    // A dated parent is not a substitute for a missing or moved date.
+    if (
+      !parentEvent ||
+      parentEvent.recurrencePattern === "monthly" ||
+      (parentEvent.recurrenceInterval ?? 1) > 1
+    )
+      return undefined;
 
     return {
       id: parentEvent.id,
@@ -285,7 +311,6 @@ export const WorkoutDetailsContent = ({
       aoName: parentEvent.aos[0]?.aoName ?? null,
       aoLogo: null,
       aoWebsite: null,
-      // byId does not carry cadence; a missing series is filed as weekly.
       recurrencePattern: null,
       recurrenceInterval: null,
       indexWithinInterval: null,
@@ -297,13 +322,13 @@ export const WorkoutDetailsContent = ({
   // parent-series fallback. A missing event only means a broken link once every
   // source that could still supply one has settled — otherwise the panel would
   // flash the deleted-workout warning mid-fetch. A failed query counts as
-  // settled: the answer is never arriving.
+  // settled, or an outage would leave the panel loading forever.
   const isResolvingEvent = useMemo(() => {
     // With no series events, the default selection can only come from the
     // instance list too.
     const needsInstanceList =
       providedEventId != null
-        ? providedEventId < 0
+        ? providedEventId < 0 || !baseEventIds.has(providedEventId)
         : results?.location != null && baseEvents.length === 0;
     if (
       needsInstanceList &&
@@ -319,6 +344,7 @@ export const WorkoutDetailsContent = ({
     providedEventId,
     results?.location,
     baseEvents.length,
+    baseEventIds,
     upcomingInstancesData,
     isUpcomingInstancesError,
     needsParentEventFallback,
@@ -349,20 +375,37 @@ export const WorkoutDetailsContent = ({
     return { ...baseLocation, ...orgs };
   }, [results, selectedInstance, baseEventIds]);
 
-  // Update the search params when the panel is open
-  useUpdateEventSearchParams(location?.id ?? null, selectedEventId);
+  // A regular home date can be shared by series even after that date passes.
+  // A moved or exceptional date needs its own venue and instance id.
+  const homeSeries =
+    selectedInstance?.cadence && !selectedInstance.seriesException
+      ? location?.datedSeries?.find(
+          (series) => series.id === selectedInstance.seriesId,
+        )
+      : undefined;
+  const datedChanges = useMemo(
+    () =>
+      selectedInstance?.cadence
+        ? (location?.datedChanges?.filter(
+            (i) =>
+              i.seriesId === selectedInstance.seriesId &&
+              i.id !== selectedInstance.id &&
+              i.startDate >= selectedInstance.startDate,
+          ) ?? [])
+        : [],
+    [location?.datedChanges, selectedInstance],
+  );
+  const linkEventId = homeSeries?.id ?? selectedEventId;
+  useUpdateEventSearchParams(location?.id ?? null, linkEventId);
 
   const onCopyLink = useCallback(async () => {
     if (location?.id == null || event?.id == null) {
       toast.error("No location or event found");
     }
-    // A selected date of a series here resolves `event` to the series, so
-    // link the date itself or the copied link would open the series.
-    const eventId = selectedInstance ? -selectedInstance.id : event?.id;
-    const url = `${window.location.origin}/?locationId=${location?.id}&eventId=${eventId}`;
+    const url = `${window.location.origin}/?locationId=${location?.id}&eventId=${linkEventId}`;
     await navigator.clipboard.writeText(url);
     toast.success("Link copied to clipboard");
-  }, [event?.id, location?.id, selectedInstance]);
+  }, [event?.id, location?.id, linkEventId]);
 
   // The location's own AO fields come from the first workout the API joined,
   // so at a location shared by several AOs they can be another AO's. A
@@ -445,16 +488,21 @@ export const WorkoutDetailsContent = ({
       seriesIds.add(selectedInstance.seriesId);
     }
 
-    const matches = upcomingInstancesData.filter((i) =>
-      i.seriesId != null
+    const matches = upcomingInstancesData.filter((i) => {
+      if (i.cadence && !i.seriesException && !i.description) return false;
+      return i.seriesId != null
         ? seriesIds.has(i.seriesId)
-        : i.id === selectedInstance?.id,
-    );
+        : i.id === selectedInstance?.id;
+    });
 
-    // The API returns these unordered, so sort for display — the list reads as
-    // a timeline, and the soonest change is the one that matters most.
-    return sortUpcomingInstancesByDate(matches);
-  }, [selectedEventId, upcomingInstancesData, selectedInstance, bannerEvents]);
+    return sortUpcomingInstancesByDate([...matches, ...datedChanges]);
+  }, [
+    selectedEventId,
+    upcomingInstancesData,
+    selectedInstance,
+    bannerEvents,
+    datedChanges,
+  ]);
 
   // The soonest notice across the banner's series, each read against its own
   // start time.
@@ -472,81 +520,99 @@ export const WorkoutDetailsContent = ({
     const shared = {
       location: location.fullAddress,
       description: FIRST_TIME_COPY,
-      // A selected date of a series here resolves `event` to the series, so
-      // link the date itself or the file would open the series.
-      url: `${window.location.origin}/?locationId=${location.id}&eventId=${selectedInstance ? -selectedInstance.id : event.id}`,
+      url: `${window.location.origin}/?locationId=${location.id}&eventId=${linkEventId}`,
     };
     const startTime = selectedInstance?.startTime ?? event.startTime;
-    // A selected date is that one date at its own time and place. Otherwise
-    // every schedule the banner shows repeats on its own cadence, minus the
-    // known closures and with every other known change on its own date.
-    const workouts: IcsWorkout[] = selectedInstance
-      ? startTime
-        ? [
-            {
-              id: -selectedInstance.id,
-              name: selectedInstance.name,
-              days: [],
-              startTime,
-              endTime: selectedInstance.endTime,
-              startDate: selectedInstance.startDate,
-              endDate: null,
-              oneOff: true,
-              ...shared,
-              location: selectedInstance.fullAddress ?? location.fullAddress,
-            },
-          ]
-        : []
-      : bannerGroups.flatMap((group) => {
-          const first = group.events[0];
-          if (!first || !group.startTime) return [];
-          const ids = new Set(group.events.map((e) => e.id));
-          const changes = (upcomingInstancesData ?? []).filter(
-            (i) => i.seriesId != null && ids.has(i.seriesId),
-          );
-          return [
-            {
-              id: first.id,
-              name: first.name,
-              days: group.days,
-              startTime: group.startTime,
-              endTime: group.endTime,
-              startDate: first.startDate,
-              endDate: first.endDate,
-              oneOff: first.id < 0,
-              recurrencePattern: first.recurrencePattern,
-              recurrenceInterval: first.recurrenceInterval,
-              indexWithinInterval: first.indexWithinInterval,
-              dayStarts: group.events.flatMap((item) =>
-                item.dayOfWeek && item.startDate
-                  ? [
-                      {
-                        day: item.dayOfWeek,
-                        startDate: item.startDate,
-                        endDate: item.endDate,
-                      },
-                    ]
-                  : [],
-              ),
-              // Every change the map knows of: the next 30 days, the span
-              // the upcoming-instance list covers.
-              exceptions: changes.map((i) => ({
-                date: i.startDate,
-                closed: i.seriesException === "closed",
-                startTime: i.startTime,
-                endTime: i.endTime,
-                location:
-                  i.locationId != null && i.locationId !== location.id
-                    ? (i.fullAddress ?? "Another location")
-                    : null,
-                note: calloutNote(i),
-              })),
-              ...shared,
-            },
-          ];
-        });
+    // A moved or exceptional date only describes that meeting. At home,
+    // use the series rule rather than the weekday of the displayed date.
+    const schedules = homeSeries
+      ? [
+          {
+            days: homeSeries.dayOfWeek ? [homeSeries.dayOfWeek] : [],
+            events: [homeSeries],
+            startTime: homeSeries.startTime,
+            endTime: homeSeries.endTime,
+          },
+        ]
+      : bannerGroups;
+    const workouts: IcsWorkout[] =
+      selectedInstance && !homeSeries
+        ? startTime
+          ? [
+              {
+                id: -selectedInstance.id,
+                name: selectedInstance.name,
+                days: [],
+                startTime,
+                endTime: selectedInstance.endTime,
+                startDate: selectedInstance.startDate,
+                endDate: null,
+                oneOff: true,
+                ...shared,
+                location: selectedInstance.fullAddress ?? location.fullAddress,
+              },
+            ]
+          : []
+        : schedules.flatMap((group) => {
+            const first = group.events[0];
+            if (!first || !group.startTime) return [];
+            const ids = new Set(group.events.map((e) => e.id));
+            const changes = homeSeries
+              ? datedChanges.map((i) => ({ ...i, fullAddress: i.movedTo }))
+              : (upcomingInstancesData ?? []).filter(
+                  (i) =>
+                    !i.cadence && i.seriesId != null && ids.has(i.seriesId),
+                );
+            return [
+              {
+                id: first.id,
+                name: first.name,
+                days: group.days,
+                startTime: group.startTime,
+                endTime: group.endTime,
+                startDate: first.startDate,
+                endDate: first.endDate,
+                oneOff: first.id < 0,
+                recurrencePattern: first.recurrencePattern,
+                recurrenceInterval: first.recurrenceInterval,
+                indexWithinInterval: first.indexWithinInterval,
+                dayStarts: group.events.flatMap((item) =>
+                  item.dayOfWeek && item.startDate
+                    ? [
+                        {
+                          day: item.dayOfWeek,
+                          startDate: item.startDate,
+                          endDate: item.endDate,
+                        },
+                      ]
+                    : [],
+                ),
+                // Every change the map knows of: the next 30 days, the span
+                // the upcoming-instance list covers.
+                exceptions: changes.map((i) => ({
+                  date: i.startDate,
+                  closed: i.seriesException === "closed",
+                  startTime: i.startTime,
+                  endTime: i.endTime,
+                  location:
+                    i.locationId != null && i.locationId !== location.id
+                      ? (i.fullAddress ?? "Another location")
+                      : null,
+                  note: calloutNote(i),
+                })),
+                ...shared,
+              },
+            ];
+          });
     if (!workouts.length) return;
-    const ics = buildWorkoutIcs(workouts, dayjs().format("YYYY-MM-DD"));
+    // Keep the original recurrence anchor but never regenerate an earlier
+    // meeting that the public schedule excluded.
+    const ics = buildWorkoutIcs(
+      workouts,
+      homeSeries && selectedInstance
+        ? selectedInstance.startDate
+        : dayjs().format("YYYY-MM-DD"),
+    );
     const href = URL.createObjectURL(
       new Blob([ics], { type: "text/calendar;charset=utf-8" }),
     );
@@ -559,7 +625,16 @@ export const WorkoutDetailsContent = ({
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(href), ICS_REVOKE_DELAY_MS);
-  }, [event, location, bannerGroups, selectedInstance, upcomingInstancesData]);
+  }, [
+    event,
+    location,
+    linkEventId,
+    homeSeries,
+    datedChanges,
+    bannerGroups,
+    selectedInstance,
+    upcomingInstancesData,
+  ]);
 
   if (isLoading) {
     return <WorkoutDetailsSkeleton />;
@@ -573,6 +648,7 @@ export const WorkoutDetailsContent = ({
   }
   // Dont provide a fallback. This is indicative of worse problems
   if (!event && !isResolvingEvent) {
+    if (isUpcomingInstancesError) return <ScheduleChangesNotice />;
     return <DeletedWorkoutWarning text="Event is unavailable." />;
   }
 
@@ -598,18 +674,20 @@ export const WorkoutDetailsContent = ({
   const aoPageUrl = safeExternalUrl(
     event?.aoWebsite ?? (borrowsLocationAo ? location.parentWebsite : null),
   );
-  const statusTag = whenException
-    ? {
-        status: whenException.status,
-        text: statusTagText({
+  const statusTag =
+    whenException &&
+    !(selectedInstance?.cadence && !selectedInstance.seriesException)
+      ? {
           status: whenException.status,
-          kind: "instance",
-          date: whenException.startDate,
-          startTime: whenException.overrideStartTime,
-          closedThrough: null,
-        }),
-      }
-    : null;
+          text: statusTagText({
+            status: whenException.status,
+            kind: "instance",
+            date: whenException.startDate,
+            startTime: whenException.overrideStartTime,
+            closedThrough: null,
+          }),
+        }
+      : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -658,7 +736,16 @@ export const WorkoutDetailsContent = ({
       {bannerGroups.length ? (
         <div className="flex flex-col items-start gap-1">
           {bannerGroups.map((group, index) => {
-            const text = formatScheduleBanner(group);
+            const text = selectedInstance?.cadence
+              ? [
+                  formatTagDate(selectedInstance.startDate),
+                  selectedInstance.seriesException === "closed"
+                    ? null
+                    : formatTimeRange(group.startTime, group.endTime),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")
+              : formatScheduleBanner(group);
             const endDateLabel = getEndDateLabel(group.events[0]?.endDate);
             if (!text && !endDateLabel) return null;
             return (
@@ -676,6 +763,11 @@ export const WorkoutDetailsContent = ({
               </Fragment>
             );
           })}
+          {selectedInstance?.cadence ? (
+            <span className="text-sm font-semibold">
+              {selectedInstance.cadence}
+            </span>
+          ) : null}
           {statusTag ? (
             <StatusTagBadge tag={statusTag} className="mt-1" />
           ) : null}
@@ -718,19 +810,23 @@ export const WorkoutDetailsContent = ({
           upcomingInstancesData != null &&
           !isUpcomingInstancesError &&
           selectedInstance?.seriesException !== "closed" &&
-          (selectedInstance != null ||
-            canScheduleCalendar(
-              bannerEvents.map((item) => ({
-                ...item,
-                exceptions: upcomingInstancesData
-                  .filter((instance) => instance.seriesId === item.id)
-                  .map((instance) => ({
-                    date: instance.startDate,
-                    closed: instance.seriesException === "closed",
-                  })),
-              })),
-              dayjs().format("YYYY-MM-DD"),
-            )) ? (
+          (homeSeries
+            ? homeSeries.startTime &&
+              selectedInstance &&
+              canScheduleCalendar([homeSeries], selectedInstance.startDate)
+            : selectedInstance != null ||
+              canScheduleCalendar(
+                bannerEvents.map((item) => ({
+                  ...item,
+                  exceptions: upcomingInstancesData
+                    .filter((instance) => instance.seriesId === item.id)
+                    .map((instance) => ({
+                      date: instance.startDate,
+                      closed: instance.seriesException === "closed",
+                    })),
+                })),
+                dayjs().format("YYYY-MM-DD"),
+              )) ? (
             <IconButton label="Add to calendar" onClick={onAddToCalendar}>
               <CalendarPlus aria-hidden className="size-4" />
             </IconButton>
@@ -780,12 +876,14 @@ export const WorkoutDetailsContent = ({
                   startTime: notice.overrideStartTime,
                   closedThrough: null,
                 })
-              : statusLabel(status);
+              : statusLabel(status, instance?.cadence);
             const when = [
               instance
                 ? formatTagDate(instance.startDate)
                 : formatDays(group.days),
-              formatTimeRange(group.startTime, group.endTime),
+              instance?.seriesException === "closed"
+                ? null
+                : formatTimeRange(group.startTime, group.endTime),
             ]
               .filter(Boolean)
               .join(" · ");

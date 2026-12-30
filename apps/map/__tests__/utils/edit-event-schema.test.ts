@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { EditEventSchema, EventFields } from "@acme/validators/request-schemas";
+import {
+  AOFields,
+  EditEventSchema,
+  EventFields,
+  LocationFields,
+} from "@acme/validators/request-schemas";
 
 import { base, expectInvalidAt, expectValid } from "./request-schema-fixtures";
 
@@ -54,5 +59,54 @@ describe("EditEventSchema", () => {
       EditEventSchema,
       { ...valid, currentValues: { eventName: 42 } },
       "currentValues",
+    ));
+
+  it("keeps AO and location values that break today's rules", () => {
+    const stored = {
+      aoName: "A",
+      aoLogo: "logo.png",
+      aoWebsite: "f3nation.com",
+      locationAddress: "123",
+      locationCity: "C",
+      locationState: "N",
+      locationZip: "1",
+      locationCountry: "U",
+    };
+    expect(EditEventSchema.parse({ ...valid, ...stored })).toMatchObject(
+      stored,
+    );
+  });
+
+  it("accepts null for every AO and location value", () => {
+    const stored = Object.fromEntries(
+      Object.keys({ ...AOFields.shape, ...LocationFields.shape }).map((key) => [
+        key,
+        null,
+      ]),
+    );
+    expect(EditEventSchema.parse({ ...valid, ...stored })).toMatchObject(
+      stored,
+    );
+  });
+
+  it.each([
+    "aoName",
+    "aoLogo",
+    "aoWebsite",
+    "locationAddress",
+    "locationCity",
+    "locationState",
+    "locationZip",
+    "locationCountry",
+  ])("treats a blank %s as missing", (field) => {
+    const result = EditEventSchema.parse({ ...valid, [field]: "" });
+    expect(result[field as keyof typeof result]).toBeUndefined();
+  });
+
+  it("rejects an AO or location value of the wrong type", () =>
+    expectInvalidAt(
+      EditEventSchema,
+      { ...valid, locationZip: 28202 },
+      "locationZip",
     ));
 });

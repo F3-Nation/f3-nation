@@ -20,6 +20,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features import strava
+from features.calendar.event_instance import EventCreatorNotQError
 from features.calendar.series import PartialSeriesCreateError, SeriesAccessError, SeriesEditError, series_date_errors
 from infrastructure.api_client.exceptions import (
     F3ApiAuthError,
@@ -52,7 +53,7 @@ def setup_debugger():
 
         import debugpy
 
-        debugpy.listen(("0.0.0.0", 5678))
+        debugpy.listen(("127.0.0.1", 5678))
         logging.getLogger().info("Waiting for debugger attach on port 5678...")
         debugpy.wait_for_client()
     except Exception as exc:  # pragma: no cover - best-effort debug helper
@@ -65,7 +66,7 @@ setup_debugger()
 
 
 def get_user_facing_error_message(exc: Exception, request_id: str | None = None) -> str:
-    if isinstance(exc, (SeriesAccessError, SeriesEditError, PartialSeriesCreateError)):
+    if isinstance(exc, (SeriesAccessError, SeriesEditError, PartialSeriesCreateError, EventCreatorNotQError)):
         return str(exc)
     if request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409:
         return "The series changed. Reopen Manage Series and try again."
@@ -235,7 +236,7 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 client=client,
                 error=get_user_facing_error_message(exc, request_id),
             )
-            if isinstance(exc, PartialSeriesCreateError):
+            if isinstance(exc, (PartialSeriesCreateError, EventCreatorNotQError)):
                 exc = exc.failure
             if request_id == ADD_SERIES_CALLBACK_ID and isinstance(exc, F3ApiError) and exc.status_code == 409:
                 logger.warning("slack.series.save_conflict status=%s", exc.status_code)
@@ -315,7 +316,7 @@ def start_local_health_server(port: int):
         def log_message(self, fmt, *args):
             return
 
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    server = HTTPServer(("127.0.0.1", port), HealthHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server

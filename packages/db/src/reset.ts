@@ -102,6 +102,7 @@ export const reset = async (db?: AppDb) => {
     await tx.execute(sql`DROP SCHEMA IF EXISTS public CASCADE`);
     await tx.execute(sql`DROP SCHEMA IF EXISTS drizzle CASCADE`);
     await tx.execute(sql`DROP SCHEMA IF EXISTS auth CASCADE`);
+    await tx.execute(sql`DROP SCHEMA IF EXISTS identity CASCADE`);
     await tx.execute(sql`DROP SCHEMA IF EXISTS slackbot CASCADE`);
     // Reset intentionally destroys the local/test dataset, including its history.
     // Operational disablement uses audit.disable_tracking and preserves history.
