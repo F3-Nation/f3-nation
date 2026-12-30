@@ -174,9 +174,11 @@ class ButtonElement(BaseAction):
     url: str = None
 
     def as_form_field(self, action: str = None):
+        # Slack refuses the whole modal or message when one button's text is over 75 characters.
+        text = self.label if len(self.label) <= 75 else self.label[:74] + "…"
         j = {
             "type": "button",
-            "text": self.make_label_field(),
+            "text": self.make_label_field(text),
             "value": self.value or self.label,
         }
         if action or self.action:
