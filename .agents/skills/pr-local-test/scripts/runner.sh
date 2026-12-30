@@ -6,6 +6,7 @@
 #   runner.sh init    create the sandbox at commit $SHA of PR $PR
 #   runner.sh run     install, start and check; writes $RUNNER_TEMP/sandbox-results
 #   runner.sh setup|serve|stop|psql <run-dir> ...   prt.sh's commands, for this script and the check library
+#   runner.sh slackbot <run-dir>   send the bot the request on standard input, for the check library
 #
 # prt.sh refuses other people's PRs to protect the computer it runs on. This machine holds nobody's
 # files or logins, so the functions below replace those checks after confirming where they are
@@ -135,12 +136,25 @@ cmd_run() {
     | tee "$RUN_DIR/logs/checks.log"
 }
 
+cmd_slackbot() {
+  load "$1"
+  command -v uv >/dev/null 2>&1 || die "the bot needs Python: start the run with --python"
+  local log="$RUN_DIR/logs/slackbot.log"
+  cd "$WT/apps/slackbot"
+  # Requests to anywhere but this machine go to a proxy that isn't there. The API can take longer
+  # than the bot's own limit, because in dev mode it compiles a route on its first request.
+  HTTP_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://127.0.0.1:9 NO_PROXY=localhost,127.0.0.1 F3_API_TIMEOUT_SECONDS=60 \
+    uv run --no-sync python "$here/sandbox-slackbot.py" 2>>"$log" \
+    || { tail -40 "$log" >&2; die "the bot didn't finish; see log-slackbot.txt"; }
+}
+
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   require_throwaway_machine
   cmd="${1:-}"; shift || true
   case "$cmd" in
     node) cmd_node ;; init) cmd_sandbox_init ;; run) cmd_run ;;
     setup) cmd_setup "$@" ;; serve) cmd_serve "$@" ;; stop) cmd_stop "$@" ;; psql) cmd_psql "$@" ;;
+    slackbot) cmd_slackbot "$@" ;;
     *) die "usage: runner.sh node|init|run" ;;
   esac
 fi
