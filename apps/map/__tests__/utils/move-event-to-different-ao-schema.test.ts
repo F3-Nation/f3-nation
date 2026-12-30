@@ -1,4 +1,4 @@
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import { MoveEventToDifferentAOSchema } from "@acme/validators/request-schemas";
 
@@ -35,5 +35,42 @@ describe("MoveEventToDifferentAOSchema", () => {
       MoveEventToDifferentAOSchema,
       { ...valid, newLocationId: 0 },
       "newLocationId",
+    ));
+
+  it("keeps the workout's stored location values that break today's rules", () => {
+    const stored = {
+      locationAddress: "123",
+      locationCity: "C",
+      locationState: "N",
+      locationZip: "1",
+      locationCountry: "U",
+    };
+    expect(
+      MoveEventToDifferentAOSchema.parse({ ...valid, ...stored }),
+    ).toMatchObject(stored);
+  });
+
+  it("accepts null for every stored location value", () => {
+    const stored = {
+      locationLat: null,
+      locationLng: null,
+      locationAddress: null,
+      locationAddress2: null,
+      locationCity: null,
+      locationState: null,
+      locationZip: null,
+      locationCountry: null,
+      locationDescription: null,
+    };
+    expect(
+      MoveEventToDifferentAOSchema.parse({ ...valid, ...stored }),
+    ).toMatchObject(stored);
+  });
+
+  it("rejects a stored location value of the wrong type", () =>
+    expectInvalidAt(
+      MoveEventToDifferentAOSchema,
+      { ...valid, locationZip: 28202 },
+      "locationZip",
     ));
 });
