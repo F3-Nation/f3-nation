@@ -217,7 +217,7 @@ and the watchdog's `kill -TERM 0` reaches only the block:
 (
   PAIRS="f3-api:f3-api-app f3-slackbot:f3-slackbot"
   RESTORE=""
-  for P in $PAIRS; do
+  for P in $(echo "$PAIRS"); do
     ING=$(gcloud run services describe "${P%%:*}" --project "${P##*:}" --region us-central1 \
       --format='value(metadata.annotations."run.googleapis.com/ingress")') && [ -n "$ING" ] || exit 1
     echo "${P%%:*} ingress was: $ING"
@@ -227,7 +227,7 @@ and the watchdog's `kill -TERM 0` reaches only the block:
   WATCHDOG=$!
   reopen() {
     kill "$WATCHDOG" 2>/dev/null
-    for R in $RESTORE; do
+    for R in $(echo "$RESTORE"); do
       S=${R%%:*}; REST=${R#*:}
       gcloud run services update "$S" --project "${REST%%:*}" --region us-central1 --ingress "${REST##*:}" --quiet >/dev/null &
       G=$!
@@ -239,7 +239,7 @@ and the watchdog's `kill -TERM 0` reaches only the block:
   }
   trap reopen EXIT
   trap 'exit 1' INT TERM
-  for P in $PAIRS; do
+  for P in $(echo "$PAIRS"); do
     gcloud run services update "${P%%:*}" --project "${P##*:}" --region us-central1 --ingress internal --quiet >/dev/null || exit 1
   done
   sleep 20

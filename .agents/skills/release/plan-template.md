@@ -191,7 +191,11 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
         STAGING_PENDING=$(gh run view "$RUN" -R F3-Nation/f3-nation --json jobs \
           --jq '[.jobs[] | select(.name | endswith("deploy-staging"))] | length == 0 or any(.status != "completed")') \
           || STAGING_PENDING="lookup failed"
-        [ "$STAGING_PENDING" = false ] || IN_FLIGHT="$STAGING_PENDING"
+        if [ "$STAGING_PENDING" = "lookup failed" ]; then
+          IN_FLIGHT="lookup failed"
+        elif [ "$STAGING_PENDING" = true ] && [ "$IN_FLIGHT" != "lookup failed" ]; then
+          IN_FLIGHT=true
+        fi
       done
     done
     echo "$APP serves $VERSION: $SERVES"
