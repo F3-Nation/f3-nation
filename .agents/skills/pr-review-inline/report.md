@@ -40,12 +40,13 @@ Write these sections in this order:
    - what was blocked: permission refusals, missing tools, comments dropped for
      line-not-in-diff, and the clean-review comment if it couldn't be posted
    - token usage or cost, only if the harness measured it
-9. **Worktree cleanup** — confirmation, from `git worktree list`, that the worktree was removed;
-   if it was not, the leftover path and the exact command for the user to run.
+9. **Cleanup** — confirmation that this run's refs and `/tmp` folder were removed; if one was
+   not, or was kept on purpose, what is left and the exact command that removes it.
 
 Sections 1 and 2 are required and lead the report; they stand whether or not any comments were
 posted.
 
 **Next step.** The usual order is this review, the author's fixes, `address-pr-comments` for
-anything still open, and then `pr-local-test` as the final check once review feedback is
+anything still open, and then `pr-local-test` as the
+[hands-on test](../../../docs/PR_REVIEW_PROCESS.md#hands-on-tests) once review feedback is
 resolved.
