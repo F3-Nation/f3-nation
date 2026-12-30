@@ -7,6 +7,7 @@ legacy ``utilities.slack.orm`` module for all new preblast modals.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Iterable
 
 from slack_sdk.models.blocks import ActionsBlock, ButtonElement, InputBlock, SectionBlock
@@ -314,7 +315,7 @@ class PreblastViews:
 
         # ── Populate initial values ─────────────────────────────────────
         initial_values = _title_and_preblast_values(event, preblast_moleskin_template)
-        if event.start_time:
+        if event.start_time and re.fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9]", event.start_time):
             initial_values[actions.EVENT_PREBLAST_START_TIME] = f"{event.start_time[:2]}:{event.start_time[2:]}"
         if event.location_id:
             initial_values[actions.EVENT_PREBLAST_LOCATION] = str(event.location_id)
