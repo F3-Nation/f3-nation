@@ -2591,13 +2591,14 @@ def test_write_debug_csv_for_slashed_region_stays_in_cwd(tmp_path, monkeypatch):
     assert not (tmp_path / "debug_North").exists()
 
 
-def test_write_debug_csv_logs_and_continues_on_oserror(monkeypatch):
-    df = MagicMock()
-    df.to_csv.side_effect = OSError("no space left on device")
+def test_generate_calendar_images_continues_when_debug_write_fails(calendar_generation, monkeypatch):
+    run, row, settings, _ = calendar_generation
+    now = datetime(2026, 9, 30, 10)
     logged = MagicMock()
     monkeypatch.setattr(calendar_images, "log_error_event", logged)
+    monkeypatch.setattr(pd.DataFrame, "to_csv", MagicMock(side_effect=OSError("no space left on device")))
 
-    calendar_images._write_debug_csv(df, 7, "North/South", 1)
+    exports = run([row("Synthetic AO", now)], now, force=True)
 
-    df.to_csv.assert_called_once()
-    assert logged.call_args.args[1] == "slack.calendar_images.debug_csv_write_failed"
+    assert len(exports) == 1
+    assert any(call.args[1] == "slack.calendar_images.debug_csv_write_failed" for call in logged.call_args_list)
