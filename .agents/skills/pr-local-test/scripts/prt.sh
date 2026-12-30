@@ -117,11 +117,14 @@ check_root() {
   chmod 700 "$ROOT"
 }
 
+# Does anything answer at address $1, port $2?
+answers() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
+# `lsof` leaves out other users' programs. `ss` lists them, but without a pid.
 listening() {
-  if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltn 2>/dev/null | grep -E "[:.]$1[[:space:]]" >/dev/null
   else
-    ss -ltn 2>/dev/null | grep -qE "[:.]$1[[:space:]]"
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 || answers 127.0.0.1 "$1" || answers ::1 "$1"
   fi
 }
 
@@ -217,13 +220,17 @@ started_by() {
 # on IPv4 and one on IPv6, and `localhost` can reach either.
 group_listens() {
   local pid pids found
-  if command -v lsof >/dev/null 2>&1; then
-    pids=$(lsof -nP -t -iTCP:"$2" -sTCP:LISTEN 2>/dev/null)
-  else
+  if command -v ss >/dev/null 2>&1; then
     found=$(ss -ltnp 2>/dev/null | grep -E "[:.]$2[[:space:]]")
-    # It leaves out the pid of a program it isn't allowed to see.
     ! grep -qv 'pid=' <<<"$found" || return 1
     pids=$(grep -oE 'pid=[0-9]+' <<<"$found" | cut -d= -f2)
+  else
+    # One line per socket, such as `tIPv4 n127.0.0.1:3000`, after a line with its program's pid.
+    found=$(lsof -nP -iTCP:"$2" -sTCP:LISTEN -Fptn 2>/dev/null | awk '/^p/; /^t/ { t = $0 } /^n/ { print t, $0 }')
+    # An address that answers but isn't listed belongs to another user's program.
+    ! answers 127.0.0.1 "$2" || grep -qE ' n(127\.0\.0\.1|\*):' <<<"$found" || return 1
+    ! answers ::1 "$2" || grep -qE '^tIPv6 n(\[::1\]|\*):' <<<"$found" || return 1
+    pids=$(sed -n 's/^p//p' <<<"$found")
   fi
   [ -n "$pids" ] || return 1
   for pid in $pids; do started_by "$1" "$pid" || return 1; done

@@ -1,7 +1,7 @@
 ---
 name: pr-local-test
 description: 'Use when the user wants their own GitHub pull request pulled down and tested hands-on in their local dev environment ("test PR #N locally", "verify PR N on my machine", "QA this PR", "run through PR N before I approve it"), possibly several PRs in parallel, or wants leftover pr-local-test sandboxes listed or cleaned up. It refuses a PR anyone else opened, whose code never runs on this computer. Not for code-only reviews without running anything — use pr-review-inline.'
-compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated), jq, curl, openssl, Docker, and lsof or ss. Browser checks use a Playwright tool or the Playwright CLI if available; otherwise those checks go to the user.
+compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated), jq, curl, openssl, Docker, and lsof (macOS) or ss (Linux). Browser checks use a Playwright tool or the Playwright CLI if available; otherwise those checks go to the user.
 ---
 
 # Local PR Test
@@ -104,8 +104,8 @@ The user can interrupt at any point; treat "stop" or "abort" as an exit, which m
 2. **Checks.** Run all of them, then report **every** failure in one stop message:
    - Platform: macOS, Linux, or WSL 2 (`reference.md` → **Platform**). Windows outside WSL is a
      hard stop.
-   - Tools: `git`, `gh` (`gh auth status`), `jq`, `curl`, `openssl`, `docker`, and `lsof`
-     (or `ss` on Linux). Install hints are in `reference.md`.
+   - Tools: `git`, `gh` (`gh auth status`), `jq`, `curl`, `openssl`, `docker`, and `lsof` on
+     macOS or `ss` on Linux. Install hints are in `reference.md`.
    - Docker running: `docker info` (fixes in `reference.md`).
    - GitHub access, through the repo's
      [read pre-flight](../../../AGENTS.md#writing-to-github), run from `<repo root>`. A failure

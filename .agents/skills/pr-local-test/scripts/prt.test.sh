@@ -425,16 +425,19 @@ kill "$(cat "$tmp_dir/other.pid")"
 cat >"$bin/lsof" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" -t "*)
+  *" -Fptn "*)
     echo lookup >>"$tmp_dir/lookups"
     who=\$(cat "$tmp_dir/listeners")
     # Names nobody the first two times.
     [ "\$who" != recovers ] || { who=own; [ "\$(grep -c . "$tmp_dir/lookups")" -ge 3 ] || who=; }
-    for who in \$who; do cat "$tmp_dir/\$who.pid"; done ;;
+    for who in \$who; do printf 'p%s\nf18\ntIPv4\nn127.0.0.1:%s\n' "\$(cat "$tmp_dir/\$who.pid")" $free_port; done ;;
   *) [ -e "$tmp_dir/pnpm_exec" ] ;;
 esac
 EOF
 chmod +x "$bin/lsof"
+# These cases are for a computer without ss.
+command() { [ "$*" != "-v ss" ] && builtin command "$@"; }
+export -f command
 echo "echo \$\$ >'$tmp_dir/own.pid'; exec sleep 60" >"$tmp_dir/on_exec"
 sleep 60 &
 other_pid=$!
@@ -459,16 +462,39 @@ done
 assert_eq "the other program is left alone" "yes" "$(kill -0 "$other_pid" 2>/dev/null && echo yes || echo no)"
 kill "$other_pid"
 rm "$bin/lsof"
+unset -f command
 # If the other program ends first, nothing is left on the port, but the app is still up elsewhere.
 out="$(PRT_START_SECONDS=2 bash "$prt" serve "$run" homepage start 2>&1)"
 assert_eq "serve fails for an app that never reaches its port" "1" "$?"
 assert_contains "it says so" "homepage not listening on $free_port after 2s, so it was stopped" "$out"
 assert_eq "it stops that app" "no" "$(kill -0 "$(cat "$tmp_dir/own.pid")" 2>/dev/null && echo yes || echo no)"
 assert_eq "it no longer lists that app" "0" "$(jq '[.servers[] | select(.app == "homepage")] | length' "$run/state.json")"
-# Without lsof, ss names the listeners. It leaves out a program it isn't allowed to see.
+# lsof leaves out other users' programs, so what answers on the port is compared with what it names.
+# Arguments: the addresses that answer, then lsof's type and name for each of the app's sockets.
+lsof_check() {
+  bash -c '. "$1"; answering=" $2 "; shift 2; sockets=("$@")
+    command() { [ "$*" != "-v ss" ] && builtin command "$@"; }
+    answers() { case "$answering" in *" $1 "*) ;; *) return 1 ;; esac; }
+    lsof() { [ "${#sockets[@]}" -gt 0 ] && printf "p4321\nf18\nt%s\nn%s\n" "${sockets[@]}"; }
+    ps() { echo "77 1"; }
+    printf "%s %s\n" "$(listening 41005 && echo used || echo free)" "$(group_listens 77 41005 && echo own || echo unsure)"' _ "$prt" "$@"
+}
+assert_eq "lsof: the app on IPv4" "used own" "$(lsof_check "127.0.0.1" IPv4 127.0.0.1:41005)"
+assert_eq "lsof: the app on IPv6" "used own" "$(lsof_check "::1" IPv6 '[::1]:41005')"
+assert_eq "lsof: the app on every IPv4 address" "used own" "$(lsof_check "127.0.0.1" IPv4 '*:41005')"
+assert_eq "lsof: the app on every address" "used own" "$(lsof_check "127.0.0.1 ::1" IPv6 '*:41005')"
+assert_eq "lsof: the app on two sockets" "used own" \
+  "$(lsof_check "127.0.0.1 ::1" IPv4 127.0.0.1:41005 IPv6 '[::1]:41005')"
+assert_eq "lsof: a hidden program on IPv6" "used unsure" "$(lsof_check "127.0.0.1 ::1" IPv4 127.0.0.1:41005)"
+assert_eq "lsof: a hidden program on IPv6, the app on every IPv4 address" "used unsure" \
+  "$(lsof_check "127.0.0.1 ::1" IPv4 '*:41005')"
+assert_eq "lsof: a hidden program on IPv4" "used unsure" "$(lsof_check "127.0.0.1 ::1" IPv6 '[::1]:41005')"
+assert_eq "lsof: only a hidden program, on IPv4" "used unsure" "$(lsof_check "127.0.0.1")"
+assert_eq "lsof: only a hidden program, on IPv6" "used unsure" "$(lsof_check "::1")"
+assert_eq "lsof: nothing on the port" "free unsure" "$(lsof_check "")"
+# Where there is ss, it names the listeners. It leaves out a program it isn't allowed to see.
 ss_check() {
   bash -c '. "$1"
-    command() { [ "$2" != lsof ] && builtin command "$@"; }
     ss() { printf "LISTEN 0 128 %s 0.0.0.0:* %s\n" $LINES_; }
     ps() { case "$*" in *4321*) echo "77 1" ;; *) echo "88 1" ;; esac; }
     LINES_="$2"; group_listens 77 41005 && echo yes || echo no' _ "$prt" "$1"
