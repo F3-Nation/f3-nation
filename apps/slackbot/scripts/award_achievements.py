@@ -19,8 +19,8 @@ Core logic:
 Idempotent: already-awarded combinations are skipped.
 
 Periods:
-  - award_year == calendar year for all non-lifetime cadences
-  - weekly periods use ISO week numbers (1..53); monthly 1..12; quarterly 1..4; yearly single period 1
+  - weekly uses the ISO year and ISO week (1..53), so a week that crosses New Year is one period
+  - the others use the calendar year: monthly 1..12; quarterly 1..4; yearly single period 1
   - lifetime uses award_year = -1, award_period = -1
 
 auto_filters: {"include": [clause, ...], "exclude": [clause, ...]}. An event counts when it matches every
@@ -68,7 +68,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import log_error_event
+from utilities.helper_functions import escape_mrkdwn, log_error_event
 from utilities.slack_tokens.client import slack_client_for_team
 
 logger = logging.getLogger(__name__)
@@ -179,13 +179,17 @@ def _compute_all_period_metrics(
     if achievement.specific_org_id:
         filters.append(User.home_region_id == achievement.specific_org_id)
 
-    year = today.year
+    # A week that crosses New Year belongs whole to one ISO year, so weekly awards use that year.
+    year, year_start = today.year, date(today.year, 1, 1)
+    if cadence == "weekly":
+        year = today.isocalendar().year
+        year_start = date.fromisocalendar(year, 1, 1)
     if cadence == "lifetime":
         award_year = literal(-1)
         period_expr = literal(-1)
     else:
         award_year = literal(year)
-        filters.append(EventInstance.start_date >= date(year, 1, 1))
+        filters.append(EventInstance.start_date >= year_start)
         month = func.extract("month", EventInstance.start_date)
         if cadence == "weekly":
             period_expr = func.extract("week", EventInstance.start_date)
@@ -211,14 +215,7 @@ def _compute_all_period_metrics(
         .where(*filters)
         .group_by("user_id", "award_year", "award_period")
     )
-    rows = [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
-    if cadence == "weekly":
-        # Weeks are ISO week numbers keyed by calendar year; weeks past the current ISO week are dropped.
-        # Early-January days in the previous ISO year's last week are dropped until the run date reaches that
-        # week number, then counted with late December's week of the same number. When late December falls in
-        # the next ISO year's week 1, this keeps only week 1 and counts those days with early January's.
-        rows = [r for r in rows if 1 <= r[2] <= today.isocalendar().week]
-    return rows
+    return [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
 
 
 # ---------------------------------------------------------------------------
@@ -359,9 +356,9 @@ class RegionAchievementGroup:
 
 def _build_achievement_message(achievement: Achievement, user_tag: str) -> str:
     """Build a message for a single achievement award."""
-    msg = f"🏆 *{achievement.name}*"
+    msg = f"🏆 *{escape_mrkdwn(achievement.name)}*"
     if achievement.description:
-        msg += f"\n_{achievement.description}_"
+        msg += f"\n_{escape_mrkdwn(achievement.description)}_"
     msg += f"\n\nEarned by {user_tag}!"
     if achievement.image_url:
         msg += f"\n{achievement.image_url}"
@@ -373,11 +370,13 @@ def _build_achievement_blocks(achievement: Achievement, user_tag: str) -> List[D
     blocks = [
         {
             "type": "section",
-            "text": {"type": "mrkdwn", "text": f"🏆 *{achievement.name}*\nEarned by {user_tag}!"},
+            "text": {"type": "mrkdwn", "text": f"🏆 *{escape_mrkdwn(achievement.name)}*\nEarned by {user_tag}!"},
         }
     ]
     if achievement.description:
-        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{achievement.description}_"}]})
+        blocks.append(
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{escape_mrkdwn(achievement.description)}_"}]}
+        )
     if achievement.image_url:
         blocks.append({"type": "image", "image_url": achievement.image_url, "alt_text": achievement.name})
     return blocks
@@ -398,15 +397,15 @@ def _build_summary_message(achievement: Achievement, user_awards: List[Tuple[Awa
         user_mentions.append(mention)
 
     earners = ", ".join(user_mentions)
-    desc = f": {achievement.description}" if achievement.description else ""
-    return f"🏆 *{achievement.name}*{desc}\nEarned by {earners}"
+    desc = f": {escape_mrkdwn(achievement.description)}" if achievement.description else ""
+    return f"🏆 *{escape_mrkdwn(achievement.name)}*{desc}\nEarned by {earners}"
 
 
 def _build_dm_message(achievement: Achievement) -> str:
     """Build a DM message for an individual achievement notification."""
-    msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement.name}*"
+    msg = f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{escape_mrkdwn(achievement.name)}*"
     if achievement.description:
-        msg += f"\n_{achievement.description}_"
+        msg += f"\n_{escape_mrkdwn(achievement.description)}_"
     if achievement.image_url:
         msg += f"\n{achievement.image_url}"
     return msg
@@ -419,12 +418,14 @@ def _build_dm_blocks(achievement: Achievement) -> List[Dict]:
             "type": "section",
             "text": {
                 "type": "mrkdwn",
-                "text": f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{achievement.name}*",
+                "text": f"🎉 Congratulations! You've earned an achievement!\n\n🏆 *{escape_mrkdwn(achievement.name)}*",
             },
         }
     ]
     if achievement.description:
-        blocks.append({"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{achievement.description}_"}]})
+        blocks.append(
+            {"type": "context", "elements": [{"type": "mrkdwn", "text": f"_{escape_mrkdwn(achievement.description)}_"}]}
+        )
     if achievement.image_url:
         blocks.append({"type": "image", "image_url": achievement.image_url, "alt_text": achievement.name})
     return blocks

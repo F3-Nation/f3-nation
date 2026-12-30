@@ -29,6 +29,7 @@ import {
 
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
+import { reassignEventInstances } from "../lib/event-instance-reassign";
 import { paginationFields, resolvePagination } from "../lib/pagination";
 import {
   canRestoreWorkout,
@@ -39,6 +40,7 @@ import {
 import { logWarn } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
+import type { Context } from "../shared";
 import {
   editorProcedure,
   protectedProcedure,
@@ -158,12 +160,14 @@ const backblastTsField = z
   .nullable()
   .describe("Slack timestamp of the posted backblast, or null if none");
 
-// The list is public, so its filters reject what Postgres would otherwise
-// turn into a 500: ids outside the int4 range and unbounded id lists.
+// Rejects what Postgres would otherwise turn into a 500: ids outside the int4
+// range and, with MAX_FILTER_IDS, unbounded id lists.
 const dbIdSchema = z.coerce.number().int().min(1).max(2_147_483_647);
-// Above any region or AO selection the admin filters can make, while keeping
-// an anonymous request's IN list small.
+// Above any list a real request sends, while keeping an anonymous request's IN
+// list small.
 const MAX_FILTER_IDS = 1000;
+// Bounds how many rows one reassign call locks and rewrites.
+const MAX_REASSIGN_IDS = 1000;
 
 // A YYYY-MM-DD date Postgres can store: it rejects year 0000, which the ISO
 // format allows, and would fail the query with a 500.
@@ -176,6 +180,93 @@ const idListSchema = z.preprocess(
   (val) => (val === undefined || Array.isArray(val) ? val : [val]),
   z.array(dbIdSchema).max(MAX_FILTER_IDS),
 );
+
+/**
+ * Without this, an unknown id violates the link table's foreign key and the
+ * caller gets a 500. Checks existence only, so a retired type passes, newly
+ * added or not. A check for active types must skip those the instance already
+ * has, or it would block unrelated edits to that instance.
+ */
+async function assertEventTypesExist(
+  db: Context["db"],
+  ids: number[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const existing = await db
+    .select({ id: schema.eventTypes.id })
+    .from(schema.eventTypes)
+    .where(inArray(schema.eventTypes.id, ids));
+  const existingIds = new Set(existing.map(({ id }) => id));
+  const missing = new Set(ids.filter((id) => !existingIds.has(id)));
+  if (missing.size > 0) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event type not found: ${[...missing].join(", ")}`,
+    });
+  }
+}
+
+/**
+ * Refuses an event tag that doesn't exist, which would otherwise violate the
+ * link table's foreign key and return a 500. A newly assigned tag must also be
+ * active and either nation-wide (no `specificOrgId`) or specific to `orgId` or
+ * its parent. A tag the instance already has skips that second check: the
+ * Slackbot sends it back when it saves other changes.
+ *
+ * Call it in the saving transaction, after locking the host AO and then the
+ * instance, so the AO's region, the instance's tag and the tag itself can't
+ * change before the save commits.
+ */
+async function assertEventTagAssignable(
+  tx: Pick<Context["db"], "select">,
+  {
+    eventTagId,
+    instanceId,
+    orgId,
+  }: { eventTagId: number; instanceId: number | undefined; orgId: number },
+): Promise<void> {
+  const [tag] = await tx
+    .select({
+      isActive: schema.eventTags.isActive,
+      specificOrgId: schema.eventTags.specificOrgId,
+    })
+    .from(schema.eventTags)
+    .where(eq(schema.eventTags.id, eventTagId))
+    .for("share");
+  if (!tag) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag not found: ${eventTagId}`,
+    });
+  }
+
+  if (instanceId != null) {
+    const link = schema.eventTagsXEventInstances;
+    const [linked] = await tx
+      .select({ eventTagId: link.eventTagId })
+      .from(link)
+      .where(
+        and(
+          eq(link.eventInstanceId, instanceId),
+          eq(link.eventTagId, eventTagId),
+        ),
+      );
+    if (linked) return;
+  }
+
+  const [org] = await tx
+    .select({ parentId: schema.orgs.parentId })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.id, orgId));
+  const isAvailable =
+    tag.isActive &&
+    (tag.specificOrgId == null ||
+      tag.specificOrgId === orgId ||
+      tag.specificOrgId === org?.parentId);
+  if (!isAvailable) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag is retired or not available to this org: ${eventTagId}`,
+    });
+  }
+}
 
 // The series an instance belongs to. Queries that use `publicInstanceFilter`
 // left-join it on the instance's seriesId.
@@ -227,6 +318,39 @@ const publicInstanceFilter = () =>
 
 // Bounds the number of events one public request can return.
 const MAX_CALENDAR_HOME_LIMIT = 200;
+
+/** The saved row, without the columns that only track series cutoffs. */
+const savedInstanceSchema = z.object({
+  id: z.number().describe("Event instance ID"),
+  orgId: z.number().describe("Host organization ID"),
+  locationId: z.number().nullable().describe("Location ID"),
+  seriesId: z.number().nullable().describe("Series the instance belongs to"),
+  seriesException: z
+    .enum(SeriesException)
+    .nullable()
+    .describe("How the instance departs from its series"),
+  name: z.string().describe("Event instance name"),
+  description: z.string().nullable().describe("Event instance description"),
+  email: z.string().nullable().describe("Contact email"),
+  isActive: z.boolean().describe("Whether the instance is active"),
+  isPrivate: z.boolean().describe("Whether the instance is private"),
+  highlight: z.boolean().describe("Whether the instance is highlighted"),
+  startDate: z.string().describe("Start date"),
+  endDate: z.string().nullable().describe("End date"),
+  startTime: z.string().nullable().describe("Start time"),
+  endTime: z.string().nullable().describe("End time"),
+  preblast: z.string().nullable().describe("Preblast text"),
+  preblastRich: z.unknown().describe("Preblast as Slack rich text"),
+  preblastTs: z.number().nullable().describe("Preblast post timestamp"),
+  backblast: z.string().nullable().describe("Backblast text"),
+  backblastRich: z.unknown().describe("Backblast as Slack rich text"),
+  backblastTs: z.number().nullable().describe("Backblast post timestamp"),
+  paxCount: z.number().nullable().describe("Number of PAX who attended"),
+  fngCount: z.number().nullable().describe("Number of FNGs who attended"),
+  meta: z.unknown().describe("Additional metadata"),
+  created: z.string().describe("When the instance was created"),
+  updated: z.string().describe("When the instance was last updated"),
+});
 
 /**
  * Event Instance Router
@@ -808,7 +932,12 @@ export const eventInstanceRouter = {
     .input(
       z.object({
         id: z.coerce.number().optional(),
-        name: z.string().optional(),
+        name: z
+          .string()
+          .optional()
+          .describe(
+            "Event instance name. On update, omit the field to keep the stored name. A blank name, or no name on create, sets the default, '<AO name> - <event type name>', from the first active event type sent, or from the stored active event type with the lowest id when an update leaves event types untouched. Without one, the event type name is 'Event'.",
+          ),
         description: z.string().nullish(),
         isActive: z.boolean().optional(),
         keepCanceled: z
@@ -821,18 +950,19 @@ export const eventInstanceRouter = {
         orgId: z.coerce.number(),
         seriesId: z.coerce.number().nullish(), // Link to series if this is a series instance
         seriesException: z.enum(SeriesException).nullish(), // Exception type for series instances
-        startDate: z.string(),
-        endDate: z.string().nullish(),
+        startDate: dbDateSchema,
+        endDate: dbDateSchema.nullish(),
         startTime: z.string().nullish(),
         endTime: z.string().nullish(),
         highlight: z.boolean().optional(),
         meta: z.record(z.string(), z.unknown()).nullish(),
         isPrivate: z.boolean().optional(),
         eventTypeIds: z
-          .array(z.coerce.number())
+          .array(dbIdSchema)
+          .max(MAX_FILTER_IDS)
           .optional()
           .describe(
-            "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+            `Event types to associate (at most ${MAX_FILTER_IDS}). An empty array clears the association; omit the field to leave it untouched.`,
           ),
         // Legacy single-event-type field. The Slackbot (and any other existing
         // API client) still posts `eventTypeId`, so keep accepting it — dropping
@@ -840,9 +970,16 @@ export const eventInstanceRouter = {
         // means "not provided", matching the pre-`eventTypeIds` behaviour.
         eventTypeId: z.coerce
           .number()
+          .int()
+          .min(0)
+          .max(2_147_483_647)
           .optional()
           .describe("Deprecated: use `eventTypeIds`. A single event type id."),
-        eventTagId: z.coerce.number().nullish(),
+        eventTagId: dbIdSchema
+          .nullish()
+          .describe(
+            "Event tag to associate. Null clears the association; omit the field to leave it untouched.",
+          ),
         preblast: z.string().nullish(),
         preblastRich: z.record(z.string(), z.unknown()).nullish(),
         preblastTs: z.number().nullish(),
@@ -861,6 +998,7 @@ export const eventInstanceRouter = {
       summary: "Create or update event instance",
       description: "Create a new event instance or update an existing one",
     })
+    .output(savedInstanceSchema)
     .handler(async ({ context: ctx, input }) => {
       // When updating, load the persisted instance and authorize against
       // its actual org — never trust the submitted orgId alone.
@@ -978,15 +1116,17 @@ export const eventInstanceRouter = {
       const resolvedEventTypeIds =
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
+      await assertEventTypesExist(ctx.db, resolvedEventTypeIds);
 
-      // Generate a default name if not provided or empty
+      // An omitted name keeps the stored one; an empty or blank name asks for
+      // the default, so callers can reset a custom name.
       let name = input.name;
       if (!name || name.trim() === "") {
-        if (existingName) {
+        if (input.name === undefined && existingName) {
           name = existingName;
         }
 
-        // If still no name (new record or existing had no name), generate default
+        // Still no name (new record, blank name, none stored): generate default
         if (!name || name.trim() === "") {
           // Get AO name
           const [ao] = await ctx.db
@@ -995,15 +1135,39 @@ export const eventInstanceRouter = {
             .where(eq(schema.orgs.id, input.orgId));
           const aoName = ao?.name ?? "Workout";
 
-          let eventTypeName = "Event";
-          const firstEventTypeId = resolvedEventTypeIds[0];
-          if (firstEventTypeId != null) {
-            const [eventType] = await ctx.db
-              .select({ name: schema.eventTypes.name })
-              .from(schema.eventTypes)
-              .where(eq(schema.eventTypes.id, firstEventTypeId));
-            eventTypeName = eventType?.name ?? "Event";
-          }
+          // An update that leaves the event types untouched uses the stored ones.
+          // Names are public, so skip types an anonymous caller may not see.
+          const types = await ctx.db
+            .select({ id: schema.eventTypes.id, name: schema.eventTypes.name })
+            .from(schema.eventTypes)
+            .where(
+              and(
+                inArray(
+                  schema.eventTypes.id,
+                  shouldUpdateEventType || !input.id
+                    ? resolvedEventTypeIds
+                    : ctx.db
+                        .select({
+                          id: schema.eventInstancesXEventTypes.eventTypeId,
+                        })
+                        .from(schema.eventInstancesXEventTypes)
+                        .where(
+                          eq(
+                            schema.eventInstancesXEventTypes.eventInstanceId,
+                            input.id,
+                          ),
+                        ),
+                ),
+                publicEventTypeFilter(),
+              ),
+            )
+            .orderBy(asc(schema.eventTypes.id));
+          const firstSentId = resolvedEventTypeIds.find((id) =>
+            types.some((type) => type.id === id),
+          );
+          const eventTypeName =
+            (types.find((type) => type.id === firstSentId) ?? types[0])?.name ??
+            "Event";
 
           name = `${aoName} - ${eventTypeName}`;
         }
@@ -1030,6 +1194,26 @@ export const eventInstanceRouter = {
       } = input;
 
       const result = await ctx.db.transaction(async (tx) => {
+        // AO moves lock the AO before its series and workouts, so lock host AOs
+        // first here too. Leave a region unlocked: a move updates its AO count
+        // last, so locking it here could deadlock. If a region changes areas after
+        // the tag check, the result is the same as if it changed after the save.
+        if (eventTagId != null) {
+          await tx
+            .select({ id: schema.orgs.id })
+            .from(schema.orgs)
+            .where(
+              and(
+                inArray(schema.orgs.id, [
+                  input.orgId,
+                  placement?.orgId ?? input.orgId,
+                ]),
+                eq(schema.orgs.orgType, "ao"),
+              ),
+            )
+            .orderBy(asc(schema.orgs.id))
+            .for("share");
+        }
         const target =
           input.seriesId === undefined ? existingSeriesId : input.seriesId;
         const instance = schema.eventInstances;
@@ -1087,6 +1271,13 @@ export const eventInstanceRouter = {
             target != null && target === existingSeriesId
               ? originalSlot(current, input.startDate)
               : null;
+        }
+        if (eventTagId != null) {
+          await assertEventTagAssignable(tx, {
+            eventTagId,
+            instanceId: input.id,
+            orgId: input.orgId,
+          });
         }
         if (moved && target != null) {
           void logIfOrgTreeExceedsMaxDepth(ctx.db);
@@ -1286,9 +1477,18 @@ export const eventInstanceRouter = {
         eventInstanceId: dbIdSchema
           .optional()
           .describe(
-            "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+            "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `orgId` and `eventTypeId` are then required.",
           ),
-        orgId: dbIdSchema.describe("The event's AO (or other org)"),
+        orgId: dbIdSchema
+          .optional()
+          .describe(
+            "The event's AO (or other org). Required on creation. Omit to keep the current org.",
+          ),
+        expectedOrgId: dbIdSchema
+          .optional()
+          .describe(
+            "For an existing event, refuse the save with a conflict if its current org differs. This does not request a move. Ignored on creation.",
+          ),
         startDate: dbDateSchema.describe("The event's date, YYYY-MM-DD"),
         name: z.string().trim().min(1).describe("The backblast title"),
         locationId: dbIdSchema
@@ -1402,6 +1602,41 @@ export const eventInstanceRouter = {
     .handler(async ({ context: ctx, input }) => ({
       weather: await captureEventWeather(ctx, input),
     })),
+
+  reassign: editorProcedure
+    .input(
+      z.object({
+        eventInstanceIds: z
+          .array(dbIdSchema)
+          .min(1)
+          .max(MAX_REASSIGN_IDS)
+          .describe(
+            `The event instances to move, active or not (at most ${MAX_REASSIGN_IDS}). A repeated id counts once.`,
+          ),
+        aoId: dbIdSchema.describe("Org ID of the AO to move them to"),
+        eventTypeId: dbIdSchema.describe(
+          "The event type that replaces all of their current ones",
+        ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/reassign",
+      tags: ["event-instance"],
+      summary: "Reassign event instances to an AO",
+      description:
+        "Moves the listed event instances to an AO and replaces each one's event types with the one sent, in one transaction: if any of them is refused, none changes. Every event instance must exist, the AO must be active, and the event type must be active and either nation-wide or from the AO's region. The caller must be an editor of the AO and of every org the event instances are in now. Nothing else on an event instance changes. Repeating a call has no further effect.",
+    })
+    .output(
+      z.object({
+        reassignedCount: z
+          .number()
+          .describe(
+            "How many event instances now have that AO and event type through this call",
+          ),
+      }),
+    )
+    .handler(({ context: ctx, input }) => reassignEventInstances(ctx, input)),
 
   delete: editorProcedure
     .input(z.object({ id: z.coerce.number() }))

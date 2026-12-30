@@ -2,13 +2,18 @@
 
 import { useEffect } from "react";
 import { orpc, useQuery } from "~/orpc/react";
-import { reportQueryError } from "~/utils/report-query-error";
+import {
+  clearQueryErrorReport,
+  reportQueryError,
+} from "~/utils/report-query-error";
+
+const UPCOMING_INSTANCES_FAILED = "map.upcoming_instances.fetch_failed";
 
 const STALE_LIST_MS = 24 * 60 * 60 * 1000;
 
 /**
- * The next 30 days of schedule exceptions — closures, time changes, one-off
- * relocations — shared by every surface that flags them.
+ * The next date of each non-weekly series, plus the next 30 days of
+ * one-offs and weekly schedule changes.
  *
  * Opts out of the app-wide `throwOnError` (see `~/orpc/query-client`) so a
  * failure decorating the map can't replace it with the global error page. Two
@@ -21,23 +26,38 @@ const STALE_LIST_MS = 24 * 60 * 60 * 1000;
  * reported only if it fails after that list is more than a day old
  * (`STALE_LIST_MS`): a list that old can no longer pass for a recently loaded
  * schedule.
+ *
+ * Either way the failure is reported once per outage, not once per retry: the
+ * report is released only when the query succeeds again.
  */
 export function useUpcomingInstances({ enabled }: { enabled?: boolean } = {}) {
-  const { data, dataUpdatedAt, isError, error } = useQuery(
-    orpc.map.location.upcomingInstances.queryOptions({
-      input: undefined,
-      throwOnError: false,
-      enabled,
-    }),
-  );
+  const { data, dataUpdatedAt, isError, isSuccess, error, errorUpdateCount } =
+    useQuery(
+      orpc.map.location.upcomingInstances.queryOptions({
+        input: undefined,
+        throwOnError: false,
+        enabled,
+      }),
+    );
 
   // An empty list is data too: it was loaded, and is still on screen.
   const hasData = data !== undefined;
   useEffect(() => {
     // Checked when the error arrives: each failed fetch is a new `error`.
     if (hasData && Date.now() - dataUpdatedAt <= STALE_LIST_MS) return;
-    reportQueryError(error, "map.upcoming_instances.fetch_failed");
+    reportQueryError(error, UPCOMING_INSTANCES_FAILED);
   }, [error, hasData, dataUpdatedAt]);
 
-  return { instances: data, isUnavailable: isError };
+  useEffect(() => {
+    if (isSuccess) clearQueryErrorReport(UPCOMING_INSTANCES_FAILED);
+  }, [isSuccess]);
+
+  // Refetching a list that never loaded clears `isError` until the answer
+  // arrives. A failure can mount <ScheduleChangesNotice />, which calls this
+  // hook, and mounting refetches a failed list. If that refetch hid the notice,
+  // the next failure would mount it again, in an endless loop. So a failed list
+  // stays unavailable until it loads.
+  const isUnavailable = isError || (!hasData && errorUpdateCount > 0);
+
+  return { instances: data, isUnavailable };
 }

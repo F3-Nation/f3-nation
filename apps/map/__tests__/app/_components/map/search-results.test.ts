@@ -227,3 +227,45 @@ describe("buildF3LocationSearchResults", () => {
     },
   );
 });
+
+it("opens the matching dated AO on a mixed pin and preserves its region", () => {
+  const dated = {
+    ...locationMarker.events[0]!,
+    id: -42,
+    aoName: "Ruck",
+    name: "Ruck Club",
+    cadence: "Monthly",
+    regionName: "Metro",
+  };
+  const results = buildF3LocationSearchResults({
+    locationMarkers: [
+      { ...locationMarker, events: [...locationMarker.events, dated] },
+    ],
+    text: "Ruck",
+    eventIdToRegionNameLookup: { "99": "Former region" },
+    locationIdToRegionNameLookup: { "2": "Other AO" },
+  });
+  expect(results.map((r) => r.destination)).toMatchObject([
+    { item: { eventId: -42 }, regionName: "Metro" },
+    { item: { eventId: -42 }, regionName: "Metro" },
+  ]);
+});
+
+it("shows the hosting region for a moved weekly workout without a cadence", () => {
+  const moved = {
+    ...locationMarker.events[0]!,
+    id: -42,
+    aoName: "Away AO",
+    name: "Away workout",
+    regionName: "Metro",
+  };
+  const results = buildF3LocationSearchResults({
+    locationMarkers: [{ ...locationMarker, events: [moved] }],
+    text: "Away",
+    locationIdToRegionNameLookup: { [locationMarker.id]: "Other AO" },
+  });
+  expect(results.map((r) => r.destination.regionName)).toEqual([
+    "Metro",
+    "Metro",
+  ]);
+});

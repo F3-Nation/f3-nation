@@ -2,6 +2,7 @@ import { CancelledError, QueryClient } from "@tanstack/react-query";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { applyMarkerPosition } from "~/utils/marker-positions";
 import { openRequestModal } from "~/utils/open-request-modal";
 import { modalStore, ModalType } from "~/utils/store/modal";
 import type { DataType } from "~/utils/store/modal";
@@ -321,6 +322,32 @@ describe("update modal submission", () => {
       expect(closeModal).toHaveBeenCalled();
     },
   );
+
+  it("submits a workout edit whose location has a short stored address", async () => {
+    const stored = { locationAddress: "123", locationZip: "1" };
+    const data = {
+      ...base,
+      ...eventFields,
+      ...aoFields,
+      ...locationFields,
+      ...stored,
+      requestType: "edit_event" as const,
+      originalEventId: 20,
+      currentValues: {},
+    };
+    renderWithProviders(<EditEventModal data={data} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit Workout Details" }),
+    );
+
+    await waitFor(() =>
+      expect(clientCalls.submitEditEventRequest).toHaveBeenCalledWith(
+        expect.objectContaining(stored),
+      ),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
 });
 
 describe("marker draft notice", () => {
@@ -409,18 +436,13 @@ describe("marker draft notice", () => {
       });
 
     submit.mockResolvedValue({ status: "approved" });
-    const first = renderWithProviders(
-      <EditAoAndLocationModal data={await openEditor()} />,
-    );
-    save();
-    await waitFor(() => expect(closeModal).toHaveBeenCalled());
-    first.unmount();
+    applyMarkerPosition(10, { lat: draft.lat, lng: draft.lng }, draft);
     finishRead();
     await fetching;
 
     renderWithProviders(<EditAoAndLocationModal data={await openEditor()} />);
     save();
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(closeModal).toHaveBeenCalled());
     expect(submit).toHaveBeenLastCalledWith(
       expect.objectContaining({
         locationLat: draft.lat,

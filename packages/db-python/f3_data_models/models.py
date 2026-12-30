@@ -21,6 +21,8 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    SmallInteger,
+    Text,
     UniqueConstraint,
     Uuid,
     func,
@@ -468,6 +470,65 @@ class F3versaryDeliveryPage(Base):
         CheckConstraint("status IN ('pending', 'claimed', 'sent')", name="f3versary_delivery_pages_status_check"),
         {"schema": "slackbot"},
     )
+
+
+class UserPreference(Base):
+    """A choice a user made. A key without a row has its default, which the F3 API defines.
+
+    Attributes:
+        user_id (int): The user who made the choice.
+        key (str): The preference's name.
+        value (Any): The chosen value. Its shape depends on the key.
+        updated (datetime): When the choice was last saved.
+    """
+
+    __tablename__ = "user_preferences"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    value: Mapped[Any] = mapped_column(JSONB)
+    updated: Mapped[datetime] = mapped_column(
+        DateTime, server_default=func.timezone("utc", func.now()), onupdate=func.timezone("utc", func.now())
+    )
+
+
+class ReminderDelivery(Base):
+    """A reminder claimed for one recipient, saved before it is sent.
+
+    Attributes:
+        id (int): The claim's id.
+        reminder_key (str): Which reminder it is.
+        subject_id (int): Who or what the reminder is about. The kind depends on the reminder.
+        recipient_user_id (int): The user the reminder is for.
+        step (int): Which reminder in the series this is, counting from 1.
+        claimed_at (datetime): When the reminder was claimed.
+        released_at (Optional[datetime]): Set when the message wasn't delivered, so the step can be claimed again.
+    """
+
+    __tablename__ = "reminder_deliveries"
+    __table_args__ = (
+        Index(
+            "reminder_deliveries_active_key",
+            "reminder_key",
+            "subject_id",
+            "recipient_user_id",
+            "step",
+            unique=True,
+            postgresql_where=sql_text("released_at IS NULL"),
+        ),
+        Index("idx_reminder_deliveries_reminder_key_claimed_at", "reminder_key", "claimed_at"),
+        Index("idx_reminder_deliveries_recipient_user_id", "recipient_user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    reminder_key: Mapped[str] = mapped_column(Text)
+    subject_id: Mapped[int] = mapped_column(Integer)
+    recipient_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    step: Mapped[int] = mapped_column(SmallInteger)
+    claimed_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.timezone("utc", func.now()))
+    released_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
 
 
 class Role(Base):
@@ -1055,6 +1116,7 @@ class User(Base):
         avatar_url (Optional[str]): The URL of the user's avatar.
         meta (Optional[Dict[str, Any]]): Additional metadata for the user.
         email_verified (Optional[datetime]): The timestamp when the user's email was verified.
+        is_email_verified (bool): Whether the OpenID Connect provider has verified the user's current email. Sign-ins through auth2 set only email_verified. An admin changing the email clears it.
         status (UserStatus): The status of the user. Default is 'active'.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
@@ -1075,6 +1137,7 @@ class User(Base):
     avatar_url: Mapped[Optional[str]]
     meta: Mapped[Optional[Dict[str, Any]]]
     email_verified: Mapped[Optional[datetime]]
+    is_email_verified: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
     status: Mapped[User_Status] = mapped_column(Enum(User_Status), default=User_Status.active)
     created: Mapped[dt_create]
     updated: Mapped[dt_update]

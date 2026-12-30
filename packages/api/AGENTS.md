@@ -27,7 +27,7 @@ Full rationale, the code-selection table, and the `catch`-block pattern:
 - 4xx for client errors, `INTERNAL_SERVER_ERROR`/`BAD_GATEWAY` only for genuinely
   unexpected server or upstream failures.
 - **`UNAUTHORIZED` covers both unauthenticated and insufficient-role** in this
-  codebase; `FORBIDDEN` is used at only three sites. Use `UNAUTHORIZED` for
+  codebase; `FORBIDDEN` is the rare exception. Use `UNAUTHORIZED` for
   permission checks, and do not file existing ones as miscoded — it is not a
   finding.
 - **Never bare-rethrow in a `catch`.** No lint rule can catch `throw error`.

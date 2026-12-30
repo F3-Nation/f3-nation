@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 from typing import Any, Dict, List
 
 from slack_sdk.models.blocks import Block, ImageBlock, InputBlock, SectionBlock
@@ -30,6 +31,21 @@ def image_or_link_block(image_url: str, alt_text: str) -> Block:
     if storage.is_publicly_reachable(image_url):
         return ImageBlock(image_url=image_url, alt_text=alt_text)
     return SectionBlock(text=MarkdownTextObject(text=f"<{image_url}|{escape_mrkdwn(alt_text)}>"))
+
+
+def _format_coordinate(value: float) -> str:
+    """
+    Format a latitude or longitude as a prefill that Slack accepts, moving it by about a centimetre
+    at most unless it is within 0.0001 of zero.
+
+    Slack refuses the whole view when a number_input's initial_value has more than 14 significant
+    digits, or is nearer to zero than 0.0001 without being zero. A value that near to zero becomes
+    0.0001 or -0.0001 (a move of up to about 11 metres) and not 0, which marks a location as unmapped.
+    """
+    if value and abs(value) < 0.0001:
+        value = math.copysign(0.0001, value)
+    rounded = round(value, 7)
+    return str(int(rounded)) if float(rounded).is_integer() else str(rounded)
 
 
 class SdkBlockView:
@@ -76,7 +92,8 @@ class SdkBlockView:
                             except ValueError:
                                 values[block.block_id] = 0.0
                         if block.element.is_decimal_allowed:
-                            values[block.block_id] = round(values[block.block_id], 4)
+                            # Decimal fields must be coordinates: values are rounded to 7 places and kept off zero.
+                            values[block.block_id] = _format_coordinate(values[block.block_id])
                         else:
                             values[block.block_id] = int(values[block.block_id])
                         block.element.initial_value = str(values[block.block_id])

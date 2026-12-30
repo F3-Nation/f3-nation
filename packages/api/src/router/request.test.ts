@@ -2520,6 +2520,115 @@ describe("Request Router", () => {
         .where(eq(schema.events.id, event.id));
       expect(applied?.name).toBe(eventName);
     });
+
+    // Admin sends a missing AO name as "".
+    it("approves an edit with a short stored address and no AO name", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const location = await createTestLocation(ao.id);
+      const event = await createTestEvent(ao.id, location.id);
+
+      const requestId = crypto.randomUUID();
+      await insertPendingRequest({
+        id: requestId,
+        regionId: region.id,
+        requestType: "edit_event",
+      });
+
+      const eventName = `Edited ${uniqueId()}`;
+      const client = createTestClient();
+      const result = await client.request.validateSubmissionByAdmin({
+        id: requestId,
+        requestType: "edit_event",
+        submittedBy: "submitter@example.com",
+        originalEventId: event.id,
+        originalRegionId: region.id,
+        eventName,
+        aoName: "",
+        locationAddress: "123",
+      });
+
+      expect(result.status).toBe("approved");
+
+      const [applied] = await db
+        .select({ name: schema.events.name })
+        .from(schema.events)
+        .where(eq(schema.events.id, event.id));
+      expect(applied?.name).toBe(eventName);
+
+      const [row] = await db
+        .select()
+        .from(schema.updateRequests)
+        .where(eq(schema.updateRequests.id, requestId));
+      expect(row).toMatchObject({
+        status: "approved",
+        aoName: null,
+        locationAddress: "123",
+      });
+    });
+
+    // The edit doesn't touch the AO or location, but Admin's review screen
+    // shows these values from the recorded request.
+    it("applies an edit whose stored address breaks today's rules and records it", async () => {
+      const session = await createAdminSession();
+      await mockAuthWithSession(session);
+
+      const region = await createTestRegion();
+      const ao = await createTestAO(region.id);
+      const location = await createTestLocation(ao.id);
+      const event = await createTestEvent(ao.id, location.id);
+
+      const requestId = crypto.randomUUID();
+      createdRequestIds.push(requestId);
+      const eventName = `Edited ${uniqueId()}`;
+      const recorded = {
+        aoName: "A",
+        locationAddress: "123",
+        locationZip: "1",
+      };
+      const client = createTestClient();
+      const result = await client.request.submitEditEventRequest({
+        id: requestId,
+        requestType: "edit_event",
+        submittedBy: "submitter@example.com",
+        originalEventId: event.id,
+        originalRegionId: region.id,
+        originalLocationId: location.id,
+        eventName,
+        ...recorded,
+      });
+
+      expect(result.status).toBe("approved");
+
+      const [applied] = await db
+        .select({ name: schema.events.name })
+        .from(schema.events)
+        .where(eq(schema.events.id, event.id));
+      expect(applied?.name).toBe(eventName);
+
+      const [row] = await db
+        .select()
+        .from(schema.updateRequests)
+        .where(eq(schema.updateRequests.id, requestId));
+      expect(row).toMatchObject(recorded);
+
+      const [unchangedAo] = await db
+        .select({ name: schema.orgs.name })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, ao.id));
+      expect(unchangedAo?.name).toBe(ao.name);
+      const [unchangedLocation] = await db
+        .select()
+        .from(schema.locations)
+        .where(eq(schema.locations.id, location.id));
+      expect(unchangedLocation).toMatchObject({
+        addressStreet: location.addressStreet,
+        addressZip: location.addressZip,
+      });
+    });
   });
 
   describe("submit*Request review path — permission gate parity with validateSubmissionByAdmin", () => {

@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 from utilities.slack.orm import (
     BlockView,
     DividerBlock,
+    NumberInputElement,
 )
 
 
@@ -71,3 +72,24 @@ def test_update_modal_can_propagate_after_logging(caplog):
 
     assert "slack.modal.update_failed error=invalid_arguments" in caplog.text
     assert "V_SECRET" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("stored", "shown"),
+    [
+        ("3", "3"),
+        ("3.0", "3"),
+        ("100", "100"),
+        ("0", "0"),
+        ("-2", "-2"),
+        ("3.5", "3.5"),
+        ("3.00001", "3"),
+        ("0.1234", "0.1234"),
+        (3, "3"),
+        (3.0, "3"),
+        (3.5, "3.5"),
+    ],
+)
+def test_decimal_number_input_shows_whole_numbers_without_a_decimal_part(stored, shown):
+    field = NumberInputElement(initial_value=stored).as_form_field(action="miles")
+    assert field["initial_value"] == shown

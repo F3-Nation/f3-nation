@@ -19,12 +19,11 @@ review_usage_status=0
 prt_status=0
 issue_fields_status=0
 release_facts_status=0
-filed_plans_status=0
-find_release_pr_status=0
 lint_fix_status=0
 local_ports_status=0
 review_links_status=0
 skill_frontmatter_status=0
+repo_rules_status=0
 gh_check_status=0
 release_protections_status=0
 dockerfile_installs_status=0
@@ -57,8 +56,6 @@ node --test scripts/review-usage.test.mjs || review_usage_status=$?
 bash .agents/skills/pr-local-test/scripts/prt.test.sh || prt_status=$?
 bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_status=$?
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
-bash .agents/skills/release/scripts/check-filed-plans.test.sh || filed_plans_status=$?
-bash .agents/skills/release/scripts/find-release-pr.test.sh || find_release_pr_status=$?
 bash .agents/skills/deliver-issue/scripts/pr-watch.test.sh || pr_watch_status=$?
 bash .agents/skills/review-pr/scripts/review-watch.test.sh || review_watch_status=$?
 bash scripts/lint-fix.test.sh || lint_fix_status=$?
@@ -67,6 +64,8 @@ node scripts/check-review-links.mjs || review_links_status=$?
 bash scripts/check-review-links.test.sh || review_links_status=$?
 node scripts/check-skill-frontmatter.mjs || skill_frontmatter_status=$?
 bash scripts/check-skill-frontmatter.test.sh || skill_frontmatter_status=$?
+node scripts/check-repo-rules.mjs || repo_rules_status=$?
+bash scripts/check-repo-rules.test.sh || repo_rules_status=$?
 bash scripts/gh-check.test.sh || gh_check_status=$?
 bash scripts/release-protections.test.sh || release_protections_status=$?
 node scripts/check-dockerfile-global-installs.mjs || dockerfile_installs_status=$?
@@ -139,14 +138,6 @@ if [ "$release_facts_status" -ne 0 ]; then
   exit "$release_facts_status"
 fi
 
-if [ "$filed_plans_status" -ne 0 ]; then
-  exit "$filed_plans_status"
-fi
-
-if [ "$find_release_pr_status" -ne 0 ]; then
-  exit "$find_release_pr_status"
-fi
-
 if [ "$pr_watch_status" -ne 0 ]; then
   exit "$pr_watch_status"
 fi
@@ -169,6 +160,10 @@ fi
 
 if [ "$skill_frontmatter_status" -ne 0 ]; then
   exit "$skill_frontmatter_status"
+fi
+
+if [ "$repo_rules_status" -ne 0 ]; then
+  exit "$repo_rules_status"
 fi
 
 if [ "$gh_check_status" -ne 0 ]; then

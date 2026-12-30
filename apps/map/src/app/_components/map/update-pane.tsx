@@ -6,7 +6,10 @@ import { TestId } from "@acme/shared/common/enums";
 import { Button } from "@acme/ui/button";
 import { toast } from "@acme/ui/toast";
 
-import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
+import {
+  editableSeries,
+  useLocationWorkout,
+} from "~/utils/hooks/use-location-workout";
 import { openRequestModal } from "~/utils/open-request-modal";
 import { appStore } from "~/utils/store/app";
 import { mapStore } from "~/utils/store/map";
@@ -56,7 +59,8 @@ export const UpdatePane = () => {
       type: "move_ao_to_new_location",
       meta: {
         originalRegionId: workoutInfo?.location?.regionId ?? undefined,
-        originalAoId: workoutInfo?.location?.events[0]?.aoId ?? undefined,
+        originalAoId:
+          editableSeries(workoutInfo?.location)?.[0]?.aoId ?? undefined,
         originalLocationId: workoutInfo?.location?.id ?? undefined,
       },
     });
@@ -74,7 +78,8 @@ export const UpdatePane = () => {
       type: "move_event_to_new_location",
       meta: {
         originalRegionId: workoutInfo?.location?.regionId ?? undefined,
-        originalAoId: workoutInfo?.location?.events[0]?.aoId ?? undefined,
+        originalAoId:
+          editableSeries(workoutInfo?.location)?.[0]?.aoId ?? undefined,
         originalLocationId: workoutInfo?.location?.id ?? undefined,
       },
     });

@@ -4,9 +4,10 @@ import { useRegionFilter } from "../useRegionFilter";
 import type { Region } from "@/lib/types";
 
 const regions: Region[] = [
-  { id: 1, name: "Muletown", isActive: true },
-  { id: 2, name: "Gotham", isActive: true },
-  { id: 3, name: "Old Town", isActive: false },
+  { id: 1, name: "Muletown", isActive: true, isHomeRegionEligible: true },
+  { id: 2, name: "Gotham", isActive: true, isHomeRegionEligible: true },
+  { id: 3, name: "Old Town", isActive: false, isHomeRegionEligible: false },
+  { id: 4, name: "Hidden", isActive: true, isHomeRegionEligible: false },
 ];
 
 describe("useRegionFilter", () => {
@@ -14,7 +15,7 @@ describe("useRegionFilter", () => {
     cleanup();
   });
 
-  it("lists only active regions when nothing is selected", () => {
+  it("lists only eligible regions when nothing is selected", () => {
     const { result } = renderHook(() =>
       useRegionFilter({ regions, selectedId: null, search: "" }),
     );
@@ -30,6 +31,18 @@ describe("useRegionFilter", () => {
 
     expect(result.current.selectedRegion).toEqual(regions[2]);
     expect(result.current.filteredRegions.map((r) => r.id)).toEqual([1, 2, 3]);
+  });
+
+  it("keeps an active region under an inactive ancestor only while selected", () => {
+    const { result, rerender } = renderHook(
+      (selectedId: number) =>
+        useRegionFilter({ regions, selectedId, search: "hid" }),
+      { initialProps: 4 },
+    );
+    expect(result.current.selectedRegion).toEqual(regions[3]);
+    expect(result.current.filteredRegions).toEqual([regions[3]]);
+    rerender(1);
+    expect(result.current.filteredRegions).toEqual([]);
   });
 
   it("matches the search case-insensitively against region names", () => {

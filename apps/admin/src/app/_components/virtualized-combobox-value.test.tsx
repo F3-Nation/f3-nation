@@ -5,9 +5,11 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { Dialog, DialogContent, DialogTitle } from "@acme/ui/dialog";
 import { VirtualizedCombobox } from "@acme/ui/virtualized-combobox";
 
 beforeEach(() => {
@@ -449,6 +451,79 @@ describe("VirtualizedCombobox value sync", () => {
     expect(
       screen.getByRole("combobox", { name: "Pick" }).textContent,
     ).toContain("Pick");
+  });
+
+  it("cuts a long selected label short and shows it in full on hover", () => {
+    render(
+      <VirtualizedCombobox
+        options={options}
+        value="a"
+        searchPlaceholder="Pick"
+      />,
+    );
+    const trigger = screen.getByRole("combobox");
+    expect(trigger.title).toBe("Alpha");
+    const value = within(trigger).getByText("Alpha");
+    expect([...value.classList]).toEqual(
+      expect.arrayContaining(["min-w-0", "overflow-hidden", "text-ellipsis"]),
+    );
+    // A line shorter than the text would crop the tails of letters like "g".
+    expect([...value.classList]).toContain("leading-5");
+    // A caller's `whitespace-normal` on the trigger must still wrap the label.
+    expect([...value.classList]).not.toContain("truncate");
+    expect([...value.classList]).not.toContain("whitespace-nowrap");
+  });
+
+  it("cuts only the first of several labels short, never the count", () => {
+    render(
+      <VirtualizedCombobox
+        options={options}
+        value={["a", "c"]}
+        isMulti
+        searchPlaceholder="Pick"
+      />,
+    );
+    const trigger = screen.getByRole("combobox");
+    expect(trigger.title).toBe("Alpha, Charlie");
+    expect([...within(trigger).getByText("Alpha").classList]).toEqual(
+      expect.arrayContaining(["min-w-0", "overflow-hidden", "text-ellipsis"]),
+    );
+    const count = within(trigger).getByText("+1");
+    expect([...count.classList]).toContain("shrink-0");
+    // `shrink-0` has no effect unless the parent is a flex row.
+    expect([...(count.parentElement?.classList ?? [])]).toContain("flex");
+  });
+
+  it("lets the trigger shrink beside other controls in a row", () => {
+    render(<VirtualizedCombobox options={options} value="a" />);
+    expect([...screen.getByRole("combobox").classList]).toContain("min-w-0");
+  });
+
+  it("leaves selected values that have no option out of the spoken and hover text", () => {
+    const { rerender } = render(
+      <VirtualizedCombobox options={options} value={["a", "gone"]} isMulti />,
+    );
+    const trigger = screen.getByRole("combobox", { description: "Alpha" });
+    expect(trigger.title).toBe("Alpha");
+    rerender(<VirtualizedCombobox options={[]} value={["a", "b"]} isMulti />);
+    expect(screen.getByRole("combobox").hasAttribute("title")).toBe(false);
+  });
+
+  it("sits in a dialog column that cannot grow past the dialog", () => {
+    render(
+      <Dialog open>
+        <DialogContent>
+          <DialogTitle>Pick</DialogTitle>
+          <VirtualizedCombobox options={options} value="a" />
+        </DialogContent>
+      </Dialog>,
+    );
+    expect([...screen.getByRole("dialog").classList]).toContain("grid-cols-1");
+  });
+
+  it("adds no hover text when nothing is selected", () => {
+    render(<VirtualizedCombobox options={options} searchPlaceholder="Pick" />);
+    expect(screen.getByRole("combobox").hasAttribute("title")).toBe(false);
   });
 
   it("follows the `value` prop when it changes (string and array)", () => {

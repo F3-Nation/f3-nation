@@ -316,6 +316,10 @@ def build_client(key: str, **overrides: Any) -> Posthog:
         "disable_geoip": True,
         "enable_exception_autocapture": False,
         "capture_exception_code_variables": False,
+        # Feature flags are not used. In a forked gunicorn worker, local
+        # evaluation starts a flag poller that logs a missing-secret_key
+        # warning every 30 seconds.
+        "enable_local_evaluation": False,
         "before_send": _scrub_event,
         # Send each report as soon as it's queued, during the request that
         # logged it, rather than batching: Cloud Run may throttle CPU between

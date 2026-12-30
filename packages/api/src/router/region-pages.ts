@@ -3,13 +3,15 @@ import { z } from "zod";
 
 import { aliasedTable, and, asc, eq, isNotNull, schema, sql } from "@acme/db";
 
-import type { RegionPageWorkout } from "../lib/region-pages";
+import type {
+  RegionPageWorkout,
+  RegionPageWorkoutRow,
+} from "../lib/region-pages";
 import type { Context } from "../shared";
 import {
   dedupeWorkouts,
   regionSlug,
   toRegionPageRegion,
-  toRegionPageWorkout,
   uniqueBySlug,
 } from "../lib/region-pages";
 import { cachedMapData } from "../lib/map-data-cache";
@@ -26,6 +28,12 @@ const workoutSchema = z.object({
   type: z.string().describe("Primary event type"),
   types: z.array(z.string()).describe("All event types"),
   group: z.string().describe("Day of week (lowercase)"),
+  cadence: z
+    .string()
+    .nullable()
+    .describe(
+      'How often it runs, e.g. "Monthly · 3rd Wednesday"; null when it runs every week',
+    ),
   notes: z.string().nullable().describe("Event description"),
   latitude: z.number().nullable(),
   longitude: z.number().nullable(),
@@ -98,19 +106,24 @@ const selectActiveRegions = (db: Context["db"]) =>
  * an active AO whose parent is an active region with active ancestors. Scoped
  * to one region when `regionId` is set.
  */
-async function selectWorkouts(
+function selectWorkouts(
   db: Context["db"],
   regionId?: number,
-): Promise<RegionPageWorkout[]> {
+): Promise<RegionPageWorkoutRow[]> {
   const aoOrg = aliasedTable(schema.orgs, "ao_org");
   const regionOrg = aliasedTable(schema.orgs, "region_org");
 
-  const rows = await db
+  return db
     .select({
       id: schema.events.id,
       regionId: regionOrg.id,
       name: schema.events.name,
+      startDate: schema.events.startDate,
+      endDate: schema.events.endDate,
       dayOfWeek: schema.events.dayOfWeek,
+      recurrencePattern: schema.events.recurrencePattern,
+      recurrenceInterval: schema.events.recurrenceInterval,
+      indexWithinInterval: schema.events.indexWithinInterval,
       startTime: schema.events.startTime,
       endTime: schema.events.endTime,
       description: schema.events.description,
@@ -169,8 +182,6 @@ async function selectWorkouts(
       ),
     )
     .groupBy(schema.events.id, regionOrg.id, schema.locations.id);
-
-  return rows.map(toRegionPageWorkout).filter((w) => w !== null);
 }
 
 export const regionPagesRouter = os.router({

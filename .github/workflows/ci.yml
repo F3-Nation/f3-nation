@@ -468,37 +468,16 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.13"
+          version: "0.14.0"
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Verify Slack identity, token refresh and attendance types against Postgres
+      - name: Run every Slackbot test marked postgres
         working-directory: apps/slackbot
-        run: >-
-          uv run --frozen pytest
-          tests/test_postgres_fixture.py
-          tests/utilities/test_create_user_postgres.py
-          tests/utilities/slack_tokens/test_refresh_postgres.py
-          tests/utilities/slack_tokens/test_store_postgres.py
-          tests/scripts/test_convert_slack_tokens.py
-          tests/scripts/test_rekey_slack_tokens.py
-          tests/scripts/test_refresh_slack_tokens.py
-          tests/scripts/test_f3versary_activity_postgres.py
-          tests/utilities/test_get_region_record_postgres.py
-          tests/utilities/test_attendance_type_queries_postgres.py
-          tests/features/test_attendance_type_handlers_postgres.py
-          tests/scripts/test_attendance_type_scripts_postgres.py
-          tests/scripts/test_calendar_query_postgres.py
-          tests/scripts/test_award_achievements_postgres.py
-          tests/utilities/test_home_schedule_query_postgres.py
-          tests/features/calendar/test_nearby_regions_postgres.py
-          tests/features/calendar/test_calendar_home_view_postgres.py
-          tests/features/calendar/test_event_type_filter_postgres.py
-          tests/features/calendar/test_config_q_lineups.py
-          tests/scripts/test_q_lineups_postgres.py
+        run: uv run --frozen pytest -m postgres
         env:
           SLACKBOT_POSTGRES_TESTS: "1"
           SLACKBOT_POSTGRES_IMAGE: ghcr.io/f3-nation/f3-nation-ci-postgres@sha256:55d810d8c285ca9aa56d4b8594f31e2b09b300ed64c9b072980216d33fb6f449
