@@ -319,10 +319,31 @@ assert_start "next start -H 127.0.0.1" "next start -H 127.0.0.1 -p 41005"
 assert_start "next start -H 127.0.0.1 --port 3003" "next start -H 127.0.0.1 --port 41005"
 assert_start "serve out -l 3005" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "serve out -l tcp://127.0.0.1:3005" "serve -l tcp://127.0.0.1:41005 out"
-assert_start "serve out --listen=3005 && echo done" "serve -l tcp://127.0.0.1:41005 out && echo done"
+assert_start "serve out --listen=3005" "serve -l tcp://127.0.0.1:41005 out"
+assert_start "./node_modules/.bin/serve out --port 3005" "./node_modules/.bin/serve -l tcp://127.0.0.1:41005 out"
 assert_start "serve out -p 3005" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "npx serve out" "npx serve -l tcp://127.0.0.1:41005 out"
+assert_start "npx serve@14 out -l 3005" "npx serve@14 -l tcp://127.0.0.1:41005 out"
+assert_start "next start -p 3005 --dir serve-out" "next start -p 41005 --dir serve-out"
 assert_start "serve -l 3005 --listen tcp://0.0.0.0:3006 out -l 3007" "serve -l tcp://127.0.0.1:41005 out"
+# The address goes to one server, so a script that could start another is refused.
+while IFS= read -r script; do
+  out="$(bash -c '. "$1"; start_command "$2" 41005' _ "$prt" "$script" 2>/dev/null)"
+  assert_eq "refuses to start: $script" "1 " "$? $out"
+done <<'SCRIPTS'
+serve out -l 3005 || serve fallback -l tcp://127.0.0.1:3006
+serve out -l 3005 && ls -l out
+serve out & serve other
+serve out; serve other
+(serve out)
+echo `serve out`
+sh -c "serve out -l 3005"
+sh -c 'serve out -l 3005'
+sh -c serve\ out
+runner --use=serve out
+SCRIPTS
+out="$(bash -c '. "$1"; start_command "$2" 41005' _ "$prt" $'serve out\nserve other' 2>/dev/null)"
+assert_eq "refuses to start a script of two lines" "1 " "$? $out"
 assert_start "serve" "serve -l tcp://127.0.0.1:41005"
 bash -c '. "$1"; sed() { return 1; }; cmd=$(start_command "serve out -l 3005" 41005)' _ "$prt" >/dev/null 2>&1
 assert_eq "a failed port rewrite is reported" "1" "$?"

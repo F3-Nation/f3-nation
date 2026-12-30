@@ -512,11 +512,15 @@ cmd_setup() {
 # gets the loopback one.
 start_command() {
   local cmd
-  if [[ "$1" =~ (^|[[:space:]/])serve([[:space:]]|$) ]]; then
+  if [[ "$1" =~ (^|[^[:alnum:]_.-])serve([^[:alnum:]_.-]|$) ]]; then
+    # Only one plain command can be changed safely: a second server in the script would keep its own
+    # address, or have none.
+    case "$1" in *[\;\&\|\(\)\`\"\'\\]* | *$'\n'*) return 1 ;; esac
     # It opens every address it is given, so all of them go before the run's one is added.
     cmd=$(printf '%s' "$1" | sed -E \
       -e "s/(^|[[:space:]])(-l|--listen|-p|--port)([[:space:]]+|=)[^[:space:]]+//g" \
-      -e "s#(^|[[:space:]/])serve([[:space:]]|\$)#\\1serve -l tcp://127.0.0.1:$2\\2#") || return 1
+      -e "s#(^|[[:space:]/])serve(@[^[:space:]]+)?([[:space:]]|\$)#\\1serve\\2 -l tcp://127.0.0.1:$2\\3#") || return 1
+    [[ "$cmd" == *" -l tcp://127.0.0.1:$2"* ]] || return 1
   else
     cmd=$(printf '%s' "$1" | sed -E "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/") || return 1
     if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
