@@ -350,6 +350,7 @@ stop_fake() {
       [ -e "$RUN_DIR/stubborn/$3" ] || touch "$RUN_DIR/gone/$3"
     }
     sleep() { :; }
+    mv() { [ ! -e "$RUN_DIR/mv_fails" ] || return 1; command mv "$@"; }
     stop_or_die homepage' _ "$prt" "$fake" 2>&1
 }
 signals() { LC_ALL=C sort "$fake/signals" | tr '\n' ',' | sed 's/ -/ group /g'; }
@@ -382,6 +383,14 @@ assert_eq "stop succeeds when every program is the app's" "0" "$?"
 assert_eq "it stops the app's group and each program started outside it" \
   "-TERM group 100,-TERM 110,-TERM 111,-TERM 120," "$(signals)"
 assert_eq "it takes the app off the list" "0" "$(servers)"
+again
+touch "$fake/mv_fails"
+out="$(stop_fake)"
+assert_eq "stop fails when its result can't be saved" "1" "$?"
+rm "$fake/mv_fails"
+assert_contains "it names the app whose result wasn't saved" "NOT SAVED homepage:" "$out"
+assert_eq "the record stays as it was" "$(cat "$fake/state.before")" "$(cat "$fake/state.json")"
+assert_eq "that failed save leaves no temporary file" "" "$(find "$fake" -name '.state.*')"
 # A program that ignores the first signal gets the second. One that survives both is named.
 again
 touch "$fake/stubborn/110"
