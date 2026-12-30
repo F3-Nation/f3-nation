@@ -548,8 +548,9 @@ assert_eq "it no longer lists that app" "0" "$(jq '[.servers[] | select(.app == 
 # lsof leaves out other users' programs, so what answers on the port is compared with what it names.
 # Arguments: the addresses that answer, then lsof's type and name for each of the app's sockets.
 lsof_check() {
-  bash -c '. "$1"; answering=" $2 "; shift 2; sockets=("$@")
-    command() { [ "$*" != "-v ss" ] && builtin command "$@"; }
+  ss_fails="${ss_fails:-}" bash -c '. "$1"; answering=" $2 "; shift 2; sockets=("$@")
+    command() { case "$*" in "-v ss") [ -n "$ss_fails" ] ;; *) builtin command "$@" ;; esac; }
+    ss() { return 1; }
     answers() { case "$answering" in *" $1 "*) ;; *) return 1 ;; esac; }
     lsof() { [ "${#sockets[@]}" -gt 0 ] && printf "p4321\nf18\nt%s\nn%s\n" "${sockets[@]}"; }
     ps() { echo "77 1"; }
@@ -568,6 +569,9 @@ assert_eq "lsof: a hidden program on IPv4" "used unsure" "$(lsof_check "127.0.0.
 assert_eq "lsof: only a hidden program, on IPv4" "used unsure" "$(lsof_check "127.0.0.1")"
 assert_eq "lsof: only a hidden program, on IPv6" "used unsure" "$(lsof_check "::1")"
 assert_eq "lsof: nothing on the port" "free unsure" "$(lsof_check "")"
+assert_eq "ss fails: the app on IPv4" "used own" "$(ss_fails=1 lsof_check "127.0.0.1" IPv4 127.0.0.1:41005)"
+assert_eq "ss fails: a hidden program on IPv6" "used unsure" \
+  "$(ss_fails=1 lsof_check "127.0.0.1 ::1" IPv4 127.0.0.1:41005)"
 # The same with a real listener that lsof leaves out.
 hidden_check() {
   bash -c '. "$1"
@@ -606,6 +610,17 @@ chmod +x "$bin/ss" "$bin/lsof"
 out="$(PRT_START_SECONDS=2 bash "$prt" serve "$run" homepage start 2>&1)"
 assert_contains "a port in use is noticed when ss fails" "port $free_port is already in use" "$out"
 assert_eq "nothing is started when ss fails" "no" "$([ -e "$tmp_dir/pnpm_exec" ] && echo yes || echo no)"
+# Once the app is started, each check takes as long as the app is given to start.
+cat >"$bin/lsof" <<EOF
+#!/usr/bin/env bash
+grep -q '"pgid"' "$run/state.json" || exit 1
+echo lookup >>"$tmp_dir/slow_lookups"
+sleep 2
+exit 1
+EOF
+out="$(PRT_START_SECONDS=2 bash "$prt" serve "$run" homepage start 2>&1)"
+assert_contains "slow port checks don't stop serve giving up" "homepage not listening on $free_port after 2s" "$out"
+assert_eq "slow port checks count towards the time limit" "1" "$(grep -c . "$tmp_dir/slow_lookups")"
 rm "$bin/ss" "$bin/lsof"
 rm -f "$tmp_dir/pnpm_exec"
 echo "python3 '$tmp_dir/listen.py' $free_port '$tmp_dir/other.pid' >/dev/null 2>&1" >"$tmp_dir/on_build"

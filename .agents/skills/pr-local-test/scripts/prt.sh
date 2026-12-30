@@ -615,12 +615,13 @@ cmd_serve() {
   started=$(proc_start "$pgid")
   st_set --arg a "$app" --argjson port "$p" --arg m "$mode" --argjson g "$pgid" --arg s "$started" --arg l "$log" --arg c "$cmd" \
     '.servers += [{app:$a, port:$port, mode:$m, pgid:$g, started:$s, log:$l, command:$c}] | .phase = "testing"'
-  local i=0 limit="${PRT_START_SECONDS:-240}" # PRT_START_SECONDS is a test hook
+  local i limit="${PRT_START_SECONDS:-240}" # PRT_START_SECONDS is a test hook
+  local end=$((SECONDS + limit)) # the port checks take time too
   until listening "$p"; do
     group_alive "$pgid" || { tail -30 "$log"; die "$app exited before listening — see $log"; }
     # It may be up on another port.
-    [ $i -lt "$limit" ] || { stop_app "$app"; tail -30 "$log" || true; die "$app not listening on $p after ${limit}s, so it was stopped"; }
-    sleep 2; i=$((i + 2))
+    [ "$SECONDS" -lt "$end" ] || { stop_app "$app"; tail -30 "$log" || true; die "$app not listening on $p after ${limit}s, so it was stopped"; }
+    sleep 2
   done
   # Retry, because a listener can end between being listed and having its parents checked.
   i=0
