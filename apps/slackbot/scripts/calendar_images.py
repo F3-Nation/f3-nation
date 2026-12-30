@@ -131,9 +131,16 @@ def _calendar_time_sort_key(value: str) -> str:
     return "9999" if value == "" else value
 
 
-def _debug_csv_path(region_name, week) -> str:
+def _debug_csv_path(region_id, region_name, week) -> str:
     safe_region = re.sub(r"[\\/]", "_", str(region_name))
-    return f"debug_{safe_region}_{week}.csv"
+    return f"debug_{region_id}_{safe_region}_{week}.csv"
+
+
+def _write_debug_csv(df, region_id, region_name, week) -> None:
+    try:
+        df.to_csv(_debug_csv_path(region_id, region_name, week), index=False)
+    except OSError as error:
+        log_error_event(logger, "slack.calendar_images.debug_csv_write_failed", error, region_id=region_id)
 
 
 def _prepare_calendar_labels(df):
@@ -1063,15 +1070,7 @@ def generate_calendar_images(force: bool = False):
                                 sort_key_col = "Location"
 
                             df.loc[:, "event_day_of_week"] = df["event_date"].dt.day_name()
-                            try:
-                                df.to_csv(_debug_csv_path(region_name, week), index=False)
-                            except OSError as error:
-                                log_error_event(
-                                    logger,
-                                    "slack.calendar_images.debug_csv_write_failed",
-                                    error,
-                                    region_id=region_id,
-                                )
+                            _write_debug_csv(df, region_id, region_name, week)
 
                             # Combine cells for days within the chosen grouping (AO vs location).
                             df.sort_values(

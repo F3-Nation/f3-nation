@@ -2566,20 +2566,38 @@ def test_special_events_text_handles_event_org_with_null_meta(monkeypatch):
     assert "slack://channel?team=T1&id=C12345&ts=1700000001.000000" in text
 
 
-def test_debug_csv_path_replaces_path_separators():
-    assert calendar_images._debug_csv_path("North/South", 1) == "debug_North_South_1.csv"
-    assert calendar_images._debug_csv_path("North\\South", 1) == "debug_North_South_1.csv"
+def test_debug_csv_path_includes_region_id_and_replaces_separators():
+    assert calendar_images._debug_csv_path(7, "North/South", 1) == "debug_7_North_South_1.csv"
+    assert calendar_images._debug_csv_path(7, "North\\South", 1) == "debug_7_North_South_1.csv"
 
 
 def test_debug_csv_path_keeps_names_without_separators():
-    assert calendar_images._debug_csv_path("North South", 1) == "debug_North South_1.csv"
+    assert calendar_images._debug_csv_path(7, "North South", 1) == "debug_7_North South_1.csv"
 
 
-def test_debug_csv_write_for_slashed_region_stays_in_cwd(tmp_path, monkeypatch):
+def test_debug_csv_path_distinguishes_regions_with_similar_names():
+    slashed = calendar_images._debug_csv_path(1, "North/South", 1)
+    underscored = calendar_images._debug_csv_path(2, "North_South", 1)
+    assert slashed != underscored
+
+
+def test_write_debug_csv_for_slashed_region_stays_in_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     df = pd.DataFrame({"ao_name": ["AO1", "AO2"]})
 
-    df.to_csv(calendar_images._debug_csv_path("North/South", 1), index=False)
+    calendar_images._write_debug_csv(df, 7, "North/South", 1)
 
-    assert (tmp_path / "debug_North_South_1.csv").is_file()
+    assert (tmp_path / "debug_7_North_South_1.csv").is_file()
     assert not (tmp_path / "debug_North").exists()
+
+
+def test_write_debug_csv_logs_and_continues_on_oserror(monkeypatch):
+    df = MagicMock()
+    df.to_csv.side_effect = OSError("no space left on device")
+    logged = MagicMock()
+    monkeypatch.setattr(calendar_images, "log_error_event", logged)
+
+    calendar_images._write_debug_csv(df, 7, "North/South", 1)
+
+    df.to_csv.assert_called_once()
+    assert logged.call_args.args[1] == "slack.calendar_images.debug_csv_write_failed"
