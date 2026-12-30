@@ -38,21 +38,29 @@ export const createMockDb = () => {
         created: new Date().toISOString(),
       };
 
-      // Check if record exists (for upsert)
+      // Leave existing rows untouched until the caller chooses a conflict action.
       const existingRecord = mockDatabase.get(id);
-      if (existingRecord) {
-        // Update existing record
-        Object.assign(existingRecord, record);
-        mockDatabase.set(id, existingRecord);
-      } else {
-        // Insert new record
-        mockDatabase.set(id, record);
-      }
+      if (!existingRecord) mockDatabase.set(id, record);
 
       return {
-        onConflictDoUpdate: mockOnConflictDoUpdate.mockImplementation(() => ({
-          returning: vi.fn().mockResolvedValue([mockDatabase.get(id)]),
+        onConflictDoNothing: vi.fn(() => ({
+          returning: vi.fn().mockResolvedValue(existingRecord ? [] : [record]),
         })),
+        onConflictDoUpdate: mockOnConflictDoUpdate.mockImplementation(
+          ({
+            setWhere,
+          }: {
+            setWhere?: (row: Record<string, unknown>) => boolean;
+          }) => {
+            if (existingRecord && setWhere && !setWhere(existingRecord)) {
+              return { returning: vi.fn().mockResolvedValue([]) };
+            }
+            if (existingRecord) Object.assign(existingRecord, record);
+            return {
+              returning: vi.fn().mockResolvedValue([mockDatabase.get(id)]),
+            };
+          },
+        ),
         returning: mockReturning.mockResolvedValue([mockDatabase.get(id)]),
       };
     });

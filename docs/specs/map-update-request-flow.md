@@ -160,21 +160,55 @@ accurate while regions retain control over their own data.
   dates, with its event types, from today or its start date, whichever is
   later.
 
+### Location marker drafts
+
+- **AC-21** — GIVEN edit mode WHEN a user drags a location marker THEN the
+  map warns that the position is unsaved and explains how to submit it. The
+  warning stays visible until dismissed or the edit is applied. Dismissing
+  it keeps the draft. Dragging the same marker again reuses the warning or
+  reopens it if dismissed.
+- **AC-22** — GIVEN a marker draft WHEN the user submits "Edit AO details"
+  and the request is pending or rejected THEN the draft and any visible
+  warning remain.
+- **AC-23** — GIVEN the marker has not moved since the form opened WHEN the
+  edit is approved THEN the map clears that location's draft and warning.
+  Both the pin and a reopened form show the saved coordinates, including any
+  corrections made in the form, even while cached data is stale.
+- **AC-24** — GIVEN a user drags the marker again while the request is in
+  flight WHEN the earlier edit is approved THEN the newer position and its
+  warning remain. Other locations' drafts and warnings are unaffected.
+- **AC-25** — GIVEN a submitted move is pending WHEN an admin approves it
+  with or without corrections THEN the submitter's open map clears the
+  matching draft and warning and uses the current location. Only the
+  submitter can check that edit's status through the map. Another person's
+  move alone does not count as approval.
+- **AC-26** — GIVEN a saved position WHEN the next map refresh skips it
+  and shows a later edit THEN the map and editor use the newer position
+  once confirmed by the location record. A stale dataset or failed lookup
+  must not undo the save.
+
 ## 5. Roles & authorization (RBAC)
 
 Tiers from `packages/api/src/shared.ts`; per-org scoping via
 `checkHasRoleOnOrg` (role on the org itself or any ancestor org — AO → Region
 → Area → Territory (optional) → Sector → Nation; `admin` satisfies `editor`).
 
-| Action                                                   | Allowed                                                                                                                                                                                                                                                                 | Explicitly denied                                                                                                                                                                                       |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Enter map edit mode                                      | Any authenticated user                                                                                                                                                                                                                                                  | Anonymous (sign-in modal)                                                                                                                                                                               |
-| Submit any request type (`protectedProcedure`)           | Any authenticated user                                                                                                                                                                                                                                                  | Anonymous (UNAUTHORIZED); API-key sessions — UNAUTHORIZED (a request must name a person)                                                                                                                |
-| Auto-apply on submit                                     | Submitter with `editor`/`admin` on **all** affected orgs (event org, locations' orgs, original + new region)                                                                                                                                                            | Any submitter lacking editor on ≥1 affected org → request is recorded `pending` instead                                                                                                                 |
-| Load admin portal / Requests page                        | Any user with an `editor` or `admin` role                                                                                                                                                                                                                               | Role `user` only → no-access redirect; anonymous → sign-in                                                                                                                                              |
-| List requests / view request detail (`editorProcedure`)  | Editor/admin, limited to requests whose `regionId`, `aoId`, `meta.originalRegionId` or `meta.originalAoId` is in the caller's editable orgs; Nation-level editor/admin sees all; out-of-scope `byId` returns `null`; API-key sessions are scoped by the key's own roles | Non-editor authenticated users; anonymous                                                                                                                                                               |
-| Approve (`validateSubmissionByAdmin`, `editorProcedure`) | Editor/admin of **all** orgs the change touches (same per-org check as auto-apply)                                                                                                                                                                                      | Editor lacking scope on ≥1 affected org — UNAUTHORIZED; nothing applied, request stays `pending`, approver told to ask an admin (AC-17); API-key sessions — UNAUTHORIZED (a request must name a person) |
-| Reject (`rejectSubmission`, `editorProcedure`)           | Editor/admin of the request's region (or ancestor)                                                                                                                                                                                                                      | Editor of an unrelated region (UNAUTHORIZED); request stays `pending`; API-key sessions — UNAUTHORIZED (a request must name a person)                                                                   |
+| Action                                                                                    | Allowed                                                                                                                                                                                                                                                                 | Explicitly denied                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Enter map edit mode                                                                       | Any authenticated user                                                                                                                                                                                                                                                  | Anonymous (sign-in modal)                                                                                                                                                                               |
+| Submit any request type (`protectedProcedure`)                                            | Any authenticated user                                                                                                                                                                                                                                                  | Anonymous (UNAUTHORIZED); API-key sessions — UNAUTHORIZED (a request must name a person)                                                                                                                |
+| Auto-apply on submit                                                                      | Submitter with `editor`/`admin` on **all** affected orgs (event org, locations' orgs, original + new region)                                                                                                                                                            | Any submitter lacking editor on ≥1 affected org → request is recorded `pending` instead                                                                                                                 |
+| Load admin portal / Requests page                                                         | Any user with an `editor` or `admin` role                                                                                                                                                                                                                               | Role `user` only → no-access redirect; anonymous → sign-in                                                                                                                                              |
+| List requests / view request detail (`editorProcedure`)                                   | Editor/admin, limited to requests whose `regionId`, `aoId`, `meta.originalRegionId` or `meta.originalAoId` is in the caller's editable orgs; Nation-level editor/admin sees all; out-of-scope `byId` returns `null`; API-key sessions are scoped by the key's own roles | Non-editor authenticated users; anonymous                                                                                                                                                               |
+| Check the status of your own location edit (`myLocationEditStatus`, `protectedProcedure`) | The signed-in submitter of the matching `edit_ao_and_location` request and location                                                                                                                                                                                     | Other users, including admins, get `null`. Anonymous callers and API keys receive `UNAUTHORIZED`.                                                                                                       |
+| Approve (`validateSubmissionByAdmin`, `editorProcedure`)                                  | Editor/admin of **all** orgs the change touches, including the region where the location edit was filed if the reviewer changes the target region                                                                                                                       | Editor lacking scope on ≥1 affected org — UNAUTHORIZED; nothing applied, request stays `pending`, approver told to ask an admin (AC-17); API-key sessions — UNAUTHORIZED (a request must name a person) |
+| Reject (`rejectSubmission`, `editorProcedure`)                                            | Editor/admin of the request's region (or ancestor)                                                                                                                                                                                                                      | Editor of an unrelated region (UNAUTHORIZED); request stays `pending`; API-key sessions — UNAUTHORIZED (a request must name a person)                                                                   |
+
+An ordinary submission cannot reuse a location edit's request ID. A conflicting
+write returns `CONFLICT` (409) without applying the change. When approving a
+pending location edit, the reviewer keeps the original submitter on the record
+only if both the AO and location still match. Otherwise the reviewer is recorded
+as the submitter.
 
 ## 6. Data & migrations
 

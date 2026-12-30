@@ -39,7 +39,8 @@ export const openRequestModal = async (params: {
       }
     : null;
 
-  const { currentValues, formValues, eventFound } = await getFormValues(params);
+  const { currentValues, formValues, eventFound, markerDraft } =
+    await getFormValues(params);
 
   // requestTypeToTitle
   switch (requestType) {
@@ -134,6 +135,7 @@ export const openRequestModal = async (params: {
       }
       openModal(ModalType.EDIT_AO_AND_LOCATION, {
         ...formValues,
+        markerDraft,
         requestType,
         currentValues,
       });
@@ -510,5 +512,6 @@ const getFormValues = async (params: {
     defaults: de,
     currentValues: cur,
     formValues: frm,
+    markerDraft: req ? undefined : (modifiedLocationMarker ?? undefined),
   };
 };

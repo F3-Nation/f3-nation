@@ -17,6 +17,8 @@ import type {
 } from "@acme/validators/request-schemas";
 import { ZustandStore } from "@acme/shared/common/classes";
 
+import type { MarkerDraft } from "./map";
+
 export enum ModalType {
   LOADING = "LOADING",
   HOW_TO_JOIN = "HOW_TO_JOIN",
@@ -55,7 +57,7 @@ export interface DataType {
     | "originalAoId"
     | "originalLocationId"
     | "submittedBy"
-  >;
+  > & { markerDraft?: MarkerDraft };
   [ModalType.EDIT_EVENT]: PartialBy<EditEventType, "submittedBy">;
   [ModalType.CREATE_EVENT]: PartialBy<
     CreateEventType,

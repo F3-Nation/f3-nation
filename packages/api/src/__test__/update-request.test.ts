@@ -42,8 +42,12 @@ vi.mock("@acme/db", () => ({
   // Capture the (column, value) predicate so tests can assert the actual
   // where clause, not just that where() was called.
   eq: vi.fn((column: unknown, value: unknown) => ({ column, value })),
+  ne: vi.fn(
+    (column: string, value: unknown) => (row: Record<string, unknown>) =>
+      row[column] !== value,
+  ),
   schema: {
-    updateRequests: { id: "id" },
+    updateRequests: { id: "id", requestType: "requestType" },
     locations: { id: "id" },
     orgs: { id: "id" },
     events: { id: "id", orgId: "orgId" },
@@ -427,7 +431,9 @@ describe("handleEditAOAndLocation - modifies an existing AO and location", () =>
     });
 
     // Then edit the AO and location
-    const editRequest = createEditAOAndLocationRequest();
+    const editRequest = createEditAOAndLocationRequest({
+      id: "edit-request-id",
+    });
     await handleEditAOAndLocation(ctx, editRequest);
 
     // Verify updateAO was called with correct params
@@ -467,6 +473,7 @@ describe("handleEditAOAndLocation - modifies an existing AO and location", () =>
     expect(editResult).toEqual(
       expect.objectContaining({
         status: "approved",
+        id: editRequest.id,
         requestType: "edit_ao_and_location",
         aoName: "Updated AO Name",
         locationLat: 35.2271,
