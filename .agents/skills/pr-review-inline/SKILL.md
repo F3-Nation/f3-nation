@@ -296,7 +296,7 @@ review is full:
   code that puts outside input into HTML, a URL, a shell command or a file path; no browser
   storage; and no environment variable or `env.ts`;
 - the PR isn't in a private security-advisory repository (the cross-repo case in Step 1);
-- a search of the PR's commit (`git grep -n '<name>' <HEAD_SHA>`) for each function, component,
+- a search of the PR's commit (`git grep -n -F -e '<name>' <HEAD_SHA>`) for each function, component,
   type, export, CSS custom property or class the diff changes (for a theme token, also the
   utility class it generates) finds no caller or consumer outside the changed files; a symbol you
   can't search for counts as doubt.
