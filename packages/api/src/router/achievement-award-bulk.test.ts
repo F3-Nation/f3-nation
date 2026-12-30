@@ -331,6 +331,20 @@ describe("automatic achievement awards", () => {
       expect(await readAwards(row.id)).toEqual([]);
     });
 
+    it("takes 500 users in one call", async () => {
+      const row = await insertAchievement();
+      const [userId] = await createUsers(1);
+      const missing = Array.from({ length: 499 }, (_, i) => MISSING_ID + i);
+
+      const result = await awardBulk({
+        id: row.id,
+        userIds: [userId!, ...missing],
+      });
+
+      expect(result.awardedUserIds).toEqual([userId]);
+      expect(result.skippedUserIds).toEqual(missing);
+    });
+
     it("accepts today in Central time and refuses the next day", async () => {
       const row = await insertAchievement();
       const userIds = await createUsers(1);

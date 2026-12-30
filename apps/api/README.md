@@ -95,7 +95,7 @@ curl -X POST "https://api.f3nation.com/v1/api-key/KEY_ID/achievement-awards" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
   -d '{"orgId": 1}'
 
-# Remove it. The key's next award call is refused
+# Remove it. The key's next call to list the rules or save awards is refused
 curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/achievement-awards/1" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
 ```

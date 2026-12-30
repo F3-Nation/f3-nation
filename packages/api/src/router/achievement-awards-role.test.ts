@@ -218,6 +218,12 @@ describe("granting the achievement awards role", () => {
 
   it("refuses an API key, even one with admin on F3 Nation", async () => {
     const id = await createKey();
+    const granted = await createKey();
+    await mockAuthWithSession(await createNationAdminSession());
+    await createTestClient().apiKey.grantAchievementAwards({
+      id: granted,
+      orgId: F3_NATION_ORG_ID,
+    });
     await mockAuthWithSession({
       ...(await createNationAdminSession()),
       apiKey: { id: 1 },
@@ -229,7 +235,14 @@ describe("granting the achievement awards role", () => {
         orgId: F3_NATION_ORG_ID,
       }),
     ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(
+      createTestClient().apiKey.revokeAchievementAwards({
+        id: granted,
+        orgId: F3_NATION_ORG_ID,
+      }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(await grants(id)).toEqual([]);
+    expect(await grants(granted)).toEqual([awardsGrant]);
   });
 
   it("can't be given to a person, even by a nation admin", async () => {

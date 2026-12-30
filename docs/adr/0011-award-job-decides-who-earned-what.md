@@ -41,7 +41,7 @@ the threshold.**
   needs. No other role includes that permission, so an existing admin key
   can't use them ([ADR 0002](0002-permission-based-authorization.md)).
 - The endpoints award only active, nation-wide, automatic achievements. The key
-  can't give an award a region gives by hand.
+  can't give a region's own achievement, or one that isn't automatic.
 
 What the endpoints accept and refuse is in the
 [achievement awards spec](../specs/achievement-awards.md).
@@ -71,6 +71,9 @@ What the endpoints accept and refuse is in the
   remove an award. Revoking the role stops its next call.
 - Every award the job saves records its source, so automatic and backfilled
   awards can be found and corrected, and told apart from those given by hand.
+- The API uses the cadence stored when the awards are saved. If an admin changes
+  it after the job read the rule, that run's awards are saved for the new kind
+  of period. The window is short, and the response names the period used.
 - Awards appear after the datasets are next published and the job next runs,
   not as soon as someone qualifies.
 - A new metric or filter needs a change in the job and in the rule the API

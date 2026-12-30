@@ -61,7 +61,7 @@ const actForUsersOutputSchema = z.object({
   orgId: z.number().describe("Organization the grant is on"),
 });
 
-/** Only a nation admin may change a key's act-for-users or Strava credentials grant. */
+/** Only a nation admin may change a key's act-for-users or service role grants. */
 const assertNationAdmin = (ctx: Context) => {
   if (!isNationAdminFromSession(ctx.session)) {
     throw new ORPCError("UNAUTHORIZED", {
@@ -789,7 +789,7 @@ export const apiKeyRouter = {
       tags: ["api-key"],
       summary: "Stop an API key awarding achievements in bulk",
       description:
-        "Remove an API key's achievement awards role on F3 Nation. The key's next bulk award call is refused. Limited to F3 Nation admins signed in with their own account.",
+        "Remove an API key's achievement awards role on F3 Nation. The key's next call to list the automatic rules or save awards is refused. Limited to F3 Nation admins signed in with their own account.",
     })
     .output(
       actForUsersOutputSchema.extend({

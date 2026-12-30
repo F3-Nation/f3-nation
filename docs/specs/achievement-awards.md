@@ -46,11 +46,13 @@ achievements are covered; a region's own are left out.
 - Who may open and submit the form:
   [Manual achievement access in Slack](slack-manual-achievement-access.md)
 - Storage: one `achievements_x_users` row per award, keyed by achievement, user,
-  `award_year` and `award_period`. `date_awarded` is the day the API saved it, in
-  US Central time, not the day it was earned.
+  `award_year` and `award_period`. For an award saved through the API,
+  `date_awarded` is the day it was saved, in US Central time, not the day it was
+  earned.
 - `meta.source` on an award from `achievement.awardBulk` is `auto`, or `backfill`
   for past periods filled in later. A backfilled award is never announced. An
-  award given by hand has no `meta`.
+  award given by hand has no `meta`, and neither does one from
+  `award_achievements.py`, which writes to the database directly.
 
 ### Award periods
 

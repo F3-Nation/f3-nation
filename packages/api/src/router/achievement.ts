@@ -428,7 +428,11 @@ const awardOutputSchema = z.object({
 
 type Tx = Parameters<Parameters<Context["db"]["transaction"]>[0]>[0];
 
-/** The active users among `userIds`, ascending, locked until `tx` ends. */
+/**
+ * The active users among `userIds`, locked until `tx` ends. Ascending, so two
+ * calls awarding the same users insert in the same order and can't deadlock on
+ * the award key.
+ */
 const lockActiveUserIds = async (
   tx: Tx,
   userIds: number[],
@@ -889,8 +893,7 @@ export const achievementRouter = {
         throw badRequest("The date earned can't be in the future");
       }
 
-      // Sorted, so two calls awarding the same users insert in the same order
-      // and can't deadlock on the award key.
+      // Ascending, the order skippedUserIds is returned in.
       const requestedIds = [...new Set(input.userIds)].sort((a, b) => a - b);
 
       // The achievement and users stay locked until the awards are written, so
