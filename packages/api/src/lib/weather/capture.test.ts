@@ -556,8 +556,12 @@ describe("captureWeather from Open-Meteo", () => {
   );
 
   it.each([
+    // 030 on 2026-07-01 (EDT, UTC-4) is 00:30 AM -> 04:30 UTC (nearest hour 04:00).
+    ["030", "2026-07-01", "04:00"],
     // 130 on 2026-07-01 (EDT, UTC-4) is 01:30 AM -> 05:30 UTC (nearest hour 05:00), not 13:00 EDT.
     ["130", "2026-07-01", "05:00"],
+    // 215 on 2026-07-01 (EDT, UTC-4) is 02:15 AM -> 06:15 UTC (nearest hour 06:00), not 21:05 EDT.
+    ["215", "2026-07-01", "06:00"],
     // 239 on 2026-07-01 (EDT, UTC-4) is 02:39 AM -> 06:39 UTC (nearest hour 07:00), not 23:09 EDT.
     ["239", "2026-07-01", "07:00"],
   ])(
@@ -566,8 +570,10 @@ describe("captureWeather from Open-Meteo", () => {
       const http = fakeHttp({
         [POINTS_URL]: reply(404),
         [OPEN_METEO_URL]: openMeteo(
-          ["05:00", "06:00", "07:00", "08:00"].map((h) => `${day}T${h}`),
-          { temperature_2m: [40, 41, 42, 43] },
+          ["04:00", "05:00", "06:00", "07:00", "08:00"].map(
+            (h) => `${day}T${h}`,
+          ),
+          { temperature_2m: [39, 40, 41, 42, 43] },
         ),
       });
 
