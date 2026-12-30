@@ -95,6 +95,9 @@ one you hold back with the next in `candidates` that keeps to the Epic limit,
 and check that one too. Stop at five, or sooner when no ready issue is left: a
 short list is better than one with work nobody can start.
 
+If no issue is ready, say so, list each one you held back with its reason, and
+stop. There is no message to build.
+
 ## 4. Build the message
 
 Write `<scratch>/picks.json`, a list of `{ "number": …, "title": … }`. Each
@@ -120,13 +123,13 @@ the picks or titles, rebuild the message and ask again.
 
 ## 6. Post
 
-Work can be claimed while the user decides, in ways the script doesn't treat as
-a claim. So after the yes, right before posting, every time:
+An issue can change while the user decides, in ways the script doesn't see. So
+after the yes, right before posting, every time:
 
-1. Run `list` again. For each pick, read its comments and any PR in its
-   `mentionedByPrs` that you haven't read.
-2. Replace a pick that is no longer ready, checking the replacement as in
-   step 3.
+1. Run `list` again, then repeat step 3 for every pick: its body, its comments
+   and every PR in its `mentionedByPrs`, even ones you have read before.
+2. Replace a pick that is no longer ready, checking the replacement the same
+   way.
 3. Build the message again. If anything in it changed, show the new one and ask
    again.
 

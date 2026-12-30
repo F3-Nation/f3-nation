@@ -116,12 +116,13 @@ const refsIn = (text) =>
 // HTML comments, fenced code and inline code as one alternation, so the one that
 // starts first wins: a "<!--" shown in code doesn't open a comment. An unclosed
 // comment or fence runs to the end, as it does on GitHub; "(?![\s\S])" is the end
-// of the text, since "$" also matches at line ends here.
+// of the text, since "$" also matches at line ends here. Inline code can span
+// lines but not a blank one.
 const COMMENT_OR_CODE = new RegExp(
   [
     /<!--[\s\S]*?(?:-->|(?![\s\S]))/,
-    /^[ \t]*(?<fence>`{3,}|~{3,})[^`\n]*\n[\s\S]*?(?:^[ \t]*\k<fence>[`~]*[ \t]*$|(?![\s\S]))/,
-    /(?<!`)(?<ticks>`+)(?!`)[^\n]*?(?<!`)\k<ticks>(?!`)/,
+    /^ {0,3}(?<fence>(?<mark>[`~])\k<mark>{2,})[^`\n]*\n[\s\S]*?(?:^ {0,3}\k<fence>\k<mark>*[ \t]*$|(?![\s\S]))/,
+    /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\k<ticks>(?!`)/,
   ]
     .map((part) => part.source)
     .join("|"),
@@ -136,7 +137,7 @@ const QUOTED_LINE = /^[ \t]*>.*$/gm;
  * or a quote is an example, so it counts as a mention.
  */
 function readPr(pr) {
-  const raw = `${pr.title}\n${pr.body ?? ""}`;
+  const raw = `${pr.title}\n\n${pr.body ?? ""}`.replace(/\r\n?/g, "\n");
   const text = raw.replace(COMMENT_OR_CODE, (token) =>
     token.startsWith("<!--") ? " " : token,
   );

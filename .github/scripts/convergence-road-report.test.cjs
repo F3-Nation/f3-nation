@@ -216,6 +216,24 @@ test("readPr recognizes every form of Markdown code", () => {
   assert.deepEqual([...mentions], [1, 2, 3, 5]);
 });
 
+test("readPr ends code where GitHub does", () => {
+  const read = (...lines) => {
+    const { claims, mentions } = readPr(pr(70, lines.join("\r\n")));
+    return { claims: [...claims], mentions: [...mentions] };
+  };
+  // Four spaces make indented code, not a fence; three still open one.
+  assert.deepEqual(read("    ~~~", "", "Closes #1").claims, [1]);
+  assert.deepEqual(read("   ~~~", "", "Closes #1").mentions, [1]);
+  // Only a run of the opening character, at least as long, closes a fence.
+  assert.deepEqual(
+    read("```", "```~~~", "Closes #1", "````", "", "Closes #2"),
+    { claims: [2], mentions: [1] },
+  );
+  // Inline code runs across a line end but not across a blank line.
+  assert.deepEqual(read("`a", "Closes #1`"), { claims: [], mentions: [1] });
+  assert.deepEqual(read("`a", "", "Closes #1`").claims, [1]);
+});
+
 test("readPr stays fast on a long run of spaces", () => {
   const started = Date.now();
   const { claims } = readPr(pr(70, `Closes #1,${" ".repeat(200_000)}x`));
