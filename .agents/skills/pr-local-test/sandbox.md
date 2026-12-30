@@ -11,14 +11,22 @@ Run these from your own checkout, never from the pull request's files:
 
 ```bash
 S=.agents/skills/pr-local-test/scripts/sandbox.sh
-bash $S start <pr> <full sha> <check-script.mjs> --browsers chromium --maps
+bash $S start <pr> <full sha> <check-script.mjs> --browsers chromium
 bash $S wait <run-id>
 bash $S results <run-id> <pr> <full sha> <new folder>
 ```
 
 - `start` accepts only the pull request's newest commit, so read the diff at that same commit first.
-- `--maps` gives the apps the Maps test key. Pass it only when a check needs the Map: its daily
-  caps are shared by every run (300 map loads, 100 search suggestions, 50 place lookups).
+- Leave `--maps` out unless a check can't be done without it, even when the pull request changes the
+  Map. It gives the apps the Maps test key, whose daily caps are shared by every run (300 map loads,
+  100 search suggestions, 50 place lookups).
+  - Needs it: what Google draws or answers (the map itself, its pins, moving and zooming, place
+    search), and the Map page at desktop size, which crashes without a key.
+  - Doesn't: the API, the database, every other app, and the Map's own panels and forms. Check those
+    at phone size with Google blocked before the page opens:
+    `await page.route("https://maps.googleapis.com/**", (route) => route.abort())`.
+  - When you do pass it, open the Map only as often as the checks need, and say in the report which
+    check needed the key.
 - `--browsers "chromium webkit"` adds Safari's engine.
 - `--at-base` seeds the database before the pull request's changes, then applies its migrations.
 - One commit gets three runs, counting reruns and other pull requests at that commit, and GitHub

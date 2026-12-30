@@ -61,7 +61,7 @@ export function checkAtEachSize(name, options, fn) {
       const suffix = engine === "chromium" ? label : `${label}, ${engine}`;
       check(`${name} (${suffix})`, async () => {
         const page = await openPage({ ...options, size, engine });
-        await fn(page, label);
+        await fn(page, size);
         await screenshot(page, `${name} ${suffix}`);
       });
     }
@@ -105,14 +105,17 @@ function command(args, timeout, input) {
     killSignal: "SIGKILL",
     detached: true,
   });
-  if (done.error?.code === "ETIMEDOUT") {
+  // It ran out of time, printed more than maxBuffer or was killed.
+  if (done.pid && (done.error || done.signal)) {
     try {
       process.kill(-done.pid, "SIGKILL");
     } catch {
       // Nothing it started is left.
     }
-    const late = new Error(`${args[0]} didn't finish in time`);
-    throw Object.assign(late, { timedOut: true });
+    const code = done.error?.code ?? done.signal;
+    const why =
+      code === "ETIMEDOUT" ? "didn't finish in time" : `was cut off (${code})`;
+    throw Object.assign(new Error(`${args[0]} ${why}`), { cutOff: true });
   }
   if (done.status !== 0) {
     const output = `${done.stdout}\n${done.stderr}`.trim().slice(-1500);
@@ -134,7 +137,7 @@ export function serve(app, mode) {
   try {
     run(running ? [...args, "--restart"] : args);
   } catch (error) {
-    forget(app, error.timedOut);
+    forget(app, error.cutOff);
     throw error;
   }
 }
@@ -143,10 +146,10 @@ export function serve(app, mode) {
 let stuck;
 
 // prt.sh lists an app before it answers, so one that never does would look started to the next check.
-function forget(app, timedOut) {
+function forget(app, cutOff) {
   // For a moment after an app starts, it isn't listed yet and `stop` can't find it.
   const listed = state().servers.some((server) => server.app === app);
-  if (timedOut && !listed) stuck ??= `${app} may still be running`;
+  if (cutOff && !listed) stuck ??= `${app} may still be running`;
   try {
     command(["stop", runDir, app], STOP_SECONDS * 1000);
   } catch (error) {
@@ -165,7 +168,7 @@ export function sql(query, vars = {}) {
     return run(["psql", runDir, "-qAt", ...flags], query);
   } catch (error) {
     // Only the client was stopped. The database can still be working on what it was sent.
-    if (error.timedOut) stuck ??= "a query may still be running";
+    if (error.cutOff) stuck ??= "a query may still be running";
     throw error;
   }
 }

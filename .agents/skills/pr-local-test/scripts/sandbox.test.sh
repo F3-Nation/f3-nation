@@ -65,12 +65,13 @@ mkdir -p "$tmp_dir/bin" "$tmp_dir/gh"
 cat >"$tmp_dir/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$GH_DIR/calls"
-filter=. path="" version="" filtered=false
+filter=. path="" version="" filtered=false paginate=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter="$2"; shift ;;
     -H) version="$2"; shift ;;
     --input) cat >"$GH_DIR/sent.json"; shift ;;
+    --paginate) paginate=true ;;
     event=* | status=* | created=* | branch=* | head_sha=*) filtered=true ;;
     repos/*) path="$1" ;;
   esac
@@ -90,6 +91,12 @@ case "$path" in
   */compare/*) file=compare ;; */zip) cat "$GH_DIR/results.zip"; exit ;;
   */artifacts) file=artifacts ;; */actions/runs/*) file=run ;; *) exit 1 ;;
 esac
+# The runs come one to a page, and only the first page without --paginate.
+if [ "$file" = runs ]; then
+  jq -c --argjson all "$paginate" 'if (.workflow_runs | length) < 2 then . else
+    (.workflow_runs | if $all then .[] else .[0] end) as $run | {workflow_runs: [$run]} end' "$GH_DIR/runs.json"
+  exit
+fi
 jq -r "$filter" "$GH_DIR/$file.json"
 STUB
 chmod +x "$tmp_dir/bin/gh"
@@ -232,7 +239,7 @@ expect "a script without checks" 1 "" checks
 export PRT_RUNNER="$tmp_dir/runner.sh" CALLS="$tmp_dir/runner.calls" CHILD="$tmp_dir/child.pid"
 cat >"$PRT_RUNNER" <<'STUB'
 echo "$1 ${*:3}" >>"$CALLS"
-[ "$1" != psql ] || { sleep 60 & echo $! >"$CHILD"; wait; }
+[ "$1" != psql ] || { [ -z "$FLOOD" ] || exec yes; sleep 60 & echo $! >"$CHILD"; wait; }
 STUB
 report_is() { jq -e "$1" "$run_dir/results/report.json" >/dev/null || fail "$2: $(cat "$run_dir/results/report.json")"; }
 
@@ -255,6 +262,9 @@ SANDBOX_CHECK_SECONDS=1 expect "a stuck query" 1 "FAIL stuck: psql didn't finish
 report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a stuck query"
 report_is '.checks[0].ms < 5000' "a stuck command held up its check"
 ! kill -0 "$(cat "$CHILD")" 2>/dev/null || fail "a stuck command's child is still running"
+# So may one whose client was stopped for printing too much.
+FLOOD=1 expect "a query with too much output" 1 "FAIL stuck: psql was cut off (ENOBUFS)" checks
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a query with too much output"
 
 # The time limit: one check keeps going after its time, and one blocks the timer but ends well.
 cat >"$run_dir/checks/plan.mjs" <<'JS'
@@ -423,6 +433,22 @@ HOW=fails expect "an API that fails to start" 0 "FAIL asks: serve failed: never 
 report_is '[.checks[].status] == ["fail", "pass"]' "an API that fails to start"
 stop_servers
 
+# Each callback gets the size it was registered with. A stand-in for Playwright opens the pages.
+mkdir -p "$tmp_dir/wt/apps/map/node_modules/@playwright/test"
+cat >"$tmp_dir/wt/apps/map/node_modules/@playwright/test/index.js" <<'JS'
+const context = { on() {}, close: async () => {}, newPage: async () => page };
+const page = { on() {}, isClosed: () => false, context: () => context, screenshot: async () => {} };
+exports.chromium = { launch: async () => ({ newContext: async () => context, close: async () => {} }) };
+JS
+jq --arg wt "$tmp_dir/wt" '.wt = $wt' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { checkAtEachSize, note } from "./sandbox-checks.mjs";
+const sizes = ["phone", { width: 390, height: 844 }];
+checkAtEachSize("size", { sizes }, (page, size) => note(size.width ?? size));
+JS
+expect "a check at each size" 0 "PASS size (390px)" checks
+report_is '[.checks[].notes] == [["phone"], ["390"]]' "a check at each size"
+
 cat >"$run_dir/checks/plan.mjs" <<'JS'
 import { addUser, check } from "./sandbox-checks.mjs";
 check("a role", () => addUser("a@f3nation.test", { role: "editor", org: 7 }));
@@ -460,6 +486,7 @@ cache-mode: none
 concurrency:
   group: pr-sandbox-test-${{ inputs.sha }}
   cancel-in-progress: false
+  queue: max
 jobs:
   allow:
     if: >-
