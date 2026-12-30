@@ -102,19 +102,22 @@ gh repo view <HEAD_REPO or BASE_REPO> --json viewerPermission --jq .viewerPermis
 
 _Unattended:_ stop here instead.
 
-Never put this PR's files on disk or run anything from it: no worktree, `gh pr checkout`, install,
-test, commit or push. If the user asks for one anyway, say why not and offer the draft; the PR's
-author can run this skill to make the changes.
+Fetch this PR's commits only to read them. Never check it out or run anything from it: no worktree,
+`gh pr checkout`, install, test, commit or push. If the user asks for one anyway, say why not and
+offer the draft. The PR's author can run this skill to make the changes, unless the user is that
+author and landed here because someone else, such as an organization, owns the fork: then explain
+that, and offer the drafted change as a patch they can apply by hand.
 
 1. **Fetch the commits**, by SHA, so that everything below reads one version of the PR:
 
    ```bash
    cd "$(git rev-parse --show-toplevel)"
    gh pr view <number> --repo <BASE_REPO> --json headRefOid,baseRefOid
-   git fetch --no-tags "https://github.com/<BASE_REPO>.git" <headRefOid> <baseRefOid>
+   git fetch --no-write-fetch-head --no-tags "https://github.com/<BASE_REPO>.git" <headRefOid> <baseRefOid>
    ```
 
-   Use this `headRefOid` from here on. If either command fails, show the user its error and stop.
+   `--no-write-fetch-head` matters: another run in the same checkout may be about to check out the
+   commit its own fetch recorded in `FETCH_HEAD`. Use this `headRefOid` from here on. If either command fails, show the user its error and stop.
 
 2. **Fetch the feedback** with [Step 3](#step-3--fetch-all-feedback).
 3. **Check each comment against the code**, by [5a](#5a--code-changes)'s rules for weighing one,
