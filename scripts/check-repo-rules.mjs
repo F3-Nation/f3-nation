@@ -332,23 +332,17 @@ function nextOnEveryInterface(script) {
 
 // apps/api listens on every interface unless F3_API_HOST is set, which a
 // deployment needs. A script that no longer names the server also fails, so
-// moving that file can't switch this check off. The host must be set once, among
-// the settings before the command and after no quoted one: this doesn't read
-// shell quoting, so it can't tell what a setting past a quote does.
+// moving that file can't switch this check off. Only one form passes, the host
+// set right before `pnpm with-env tsx`: this doesn't read shell quoting, or know
+// what another command in between does to the setting.
+const API_ON_LOOPBACK =
+  /^\s*(?:[A-Za-z_]\w*=[^\s"'\\]*\s+)*F3_API_HOST=127\.0\.0\.1 pnpm with-env tsx\s/;
+
 function apiOnEveryInterface(script) {
   const servers = commandsIn(script).filter((c) =>
     /\bsrc\/server\.ts\b/.test(c),
   );
-  return (
-    servers.length === 0 ||
-    servers.some(
-      (command) =>
-        command.split("F3_API_HOST=").length !== 2 ||
-        !/^\s*(?:[A-Za-z_]\w*=[^\s"'\\]*\s+)*F3_API_HOST=127\.0\.0\.1\s/.test(
-          command,
-        ),
-    )
-  );
+  return servers.length === 0 || servers.some((c) => !API_ON_LOOPBACK.test(c));
 }
 
 for (const f of files.filter((f) => basename(f) === "package.json")) {
@@ -358,7 +352,7 @@ for (const f of files.filter((f) => basename(f) === "package.json")) {
   if (f === "apps/api/package.json" && apiOnEveryInterface(scripts.dev ?? "")) {
     fail(
       f,
-      "scripts.dev must start src/server.ts with F3_API_HOST=127.0.0.1 so the API binds only to loopback",
+      "scripts.dev must start src/server.ts with `F3_API_HOST=127.0.0.1 pnpm with-env tsx` so the API binds only to loopback",
       "AGENTS.md",
     );
   }
