@@ -30,6 +30,7 @@ import {
   mockAuthWithSession,
   uniqueId,
 } from "../__tests__/test-utils";
+import * as logger from "../logger";
 
 describe("granting the achievement awards role", () => {
   const createdKeyIds: number[] = [];
@@ -69,6 +70,22 @@ describe("granting the achievement awards role", () => {
         eq(schema.roles.id, schema.rolesXApiKeysXOrg.roleId),
       )
       .where(eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId));
+
+  const awardsRoleRows = () =>
+    db
+      .select({ id: schema.roles.id })
+      .from(schema.roles)
+      .where(eq(schema.roles.name, "achievement_awards"));
+
+  /** Removes the role's row and its grants, as before its first use. */
+  const removeAwardsRole = async () => {
+    for (const { id } of await awardsRoleRows()) {
+      await db
+        .delete(schema.rolesXApiKeysXOrg)
+        .where(eq(schema.rolesXApiKeysXOrg.roleId, id));
+      await db.delete(schema.roles).where(eq(schema.roles.id, id));
+    }
+  };
 
   const awardsGrant = {
     roleName: "achievement_awards" as const,
@@ -133,6 +150,9 @@ describe("granting the achievement awards role", () => {
 
   it("lets a nation admin create a key that holds only this role", async () => {
     await mockAuthWithSession(await createNationAdminSession());
+    await removeAwardsRole();
+    const info = vi.spyOn(logger, "logInfo");
+    onTestFinished(() => info.mockRestore());
 
     const key = await createTestClient().apiKey.create({
       name: "award job",
@@ -141,6 +161,10 @@ describe("granting the achievement awards role", () => {
     createdKeyIds.push(key.id);
 
     expect(await grants(key.id)).toEqual([awardsGrant]);
+    expect(info).toHaveBeenCalledWith(
+      "api.api_key.achievement_awards_granted",
+      { apiKeyId: key.id, orgId: F3_NATION_ORG_ID },
+    );
   });
 
   it("refuses to create a key with it on a region, or for a region admin", async () => {
@@ -181,17 +205,7 @@ describe("granting the achievement awards role", () => {
   it("creates the role's one row when two first grants arrive together", async () => {
     await mockAuthWithSession(await createNationAdminSession());
     const ids = [await createKey(), await createKey()];
-    const roleRows = () =>
-      db
-        .select({ id: schema.roles.id })
-        .from(schema.roles)
-        .where(eq(schema.roles.name, "achievement_awards"));
-    for (const { id } of await roleRows()) {
-      await db
-        .delete(schema.rolesXApiKeysXOrg)
-        .where(eq(schema.rolesXApiKeysXOrg.roleId, id));
-      await db.delete(schema.roles).where(eq(schema.roles.id, id));
-    }
+    await removeAwardsRole();
 
     await Promise.all(
       ids.map((id) =>
@@ -202,7 +216,7 @@ describe("granting the achievement awards role", () => {
       ),
     );
 
-    expect(await roleRows()).toHaveLength(1);
+    expect(await awardsRoleRows()).toHaveLength(1);
     for (const id of ids) expect(await grants(id)).toEqual([awardsGrant]);
   });
 

@@ -305,7 +305,13 @@ describe("automatic achievement awards", () => {
       expect(
         await awardBulk({
           id: row.id,
-          userIds: [MISSING_ID, inactiveHolder!, inactive!, active!],
+          userIds: [
+            MISSING_ID,
+            inactiveHolder!,
+            inactive!,
+            active!,
+            MISSING_ID,
+          ],
         }),
       ).toMatchObject({
         awardedUserIds: [active],

@@ -443,7 +443,7 @@ export const apiKeyRouter = {
 
       const generatedKey = buildApiKey();
       try {
-        return await ctx.db.transaction(async (tx) => {
+        const created = await ctx.db.transaction(async (tx) => {
           const [apiKey] = await tx
             .insert(schema.apiKeys)
             .values({
@@ -495,6 +495,16 @@ export const apiKeyRouter = {
 
           return { ...apiKey, secret: generatedKey };
         });
+
+        for (const role of roles) {
+          if (role.roleName === ACHIEVEMENT_AWARDS_ROLE) {
+            logInfo("api.api_key.achievement_awards_granted", {
+              apiKeyId: created.id,
+              orgId: role.orgId,
+            });
+          }
+        }
+        return created;
       } catch (error) {
         if (isUniqueError(error)) {
           throw new ORPCError("INTERNAL_SERVER_ERROR", {

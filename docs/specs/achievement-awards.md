@@ -31,6 +31,11 @@ the users the job sends. The job decides who earned what, and the API trusts it
 ([ADR 0011](../adr/0011-award-job-decides-who-earned-what.md)). Only nation-wide
 achievements are covered; a region's own are left out.
 
+In this spec, "the award job" means the caller of these two endpoints.
+[`award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py) is a
+separate script, run only by hand: it writes awards straight to the database,
+includes regions' own achievements, and stores no source.
+
 ## 2. Context & links
 
 - Apps affected: `apps/api`, `apps/slackbot`
