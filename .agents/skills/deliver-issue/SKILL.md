@@ -106,9 +106,9 @@ only after they pass the branch-name check in `address-pr-comments`'
 [pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks), which covers both
 branches.
 
-**Resuming with `--pr`:** stop unless the PR is open and its `author` is the signed-in `gh`
-account (`gh api user --jq .login`); someone else's PR goes through `address-pr-comments` on
-its own. Set up a worktree for its branch as `address-pr-comments` does in
+**Resuming with `--pr`:** stop unless the PR is open and Check 2 of `address-pr-comments`'
+[pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks) prints `yours`; any other
+PR goes through `address-pr-comments` on its own. Set up a worktree for its branch as `address-pr-comments` does in
 [Set Up the PR Worktree](../address-pr-comments/SKILL.md#step-2--set-up-the-pr-worktree).
 That worktree is `WT` from here on, whether it is new or reused. Note the local branch it has
 checked out as `LOCAL_BRANCH`, and whether this run created it.
