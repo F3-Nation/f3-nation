@@ -14,6 +14,7 @@ import { isValidEmail, queryBooleanSchema } from "@acme/shared/app/functions";
 import {
   Permission,
   ROLE_ORG_TYPES,
+  isServiceRole,
   roleAllowedOnOrgType,
 } from "@acme/shared/app/permissions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
@@ -28,7 +29,6 @@ import {
   checkHasRoleOnOrg,
 } from "../check-has-role-on-org";
 import { ACT_FOR_USERS_ROLE } from "../acting-user";
-import { STRAVA_CREDENTIALS_ROLE } from "../lib/strava-credentials";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
@@ -566,13 +566,12 @@ export const userRouter = {
           message: `The ${ACT_FOR_USERS_ROLE} role can only be given to an API key`,
         });
       }
-      if (
-        newRolesToInsert.some(
-          (role) => role.roleName === STRAVA_CREDENTIALS_ROLE,
-        )
-      ) {
+      const serviceRole = newRolesToInsert.find((role) =>
+        isServiceRole(role.roleName),
+      );
+      if (serviceRole) {
         throw new ORPCError("BAD_REQUEST", {
-          message: `The ${STRAVA_CREDENTIALS_ROLE} role can only be given to an API key`,
+          message: `The ${serviceRole.roleName} role can only be given to an API key`,
         });
       }
 

@@ -4,13 +4,16 @@ import { z } from "zod";
 
 import { and, desc, eq, gt, inArray, isNull, or, schema, sql } from "@acme/db";
 
-import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { UserRole } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 
 import { ACT_FOR_USERS_ROLE } from "../acting-user";
-import { STRAVA_CREDENTIALS_ROLE } from "../lib/strava-credentials";
+import {
+  assertServiceRoleOrg,
+  grantServiceRole,
+  revokeServiceRole,
+} from "../lib/service-role-grant";
 import { checkHasRolesOnOrgs } from "../check-has-role-on-org";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { logError, logInfo, logWarn } from "../logger";
@@ -46,7 +49,7 @@ const actForUsersSchema = z.object({
   ),
 });
 
-const stravaGrantSchema = z.object({
+const serviceRoleGrantSchema = z.object({
   id: idSchema.describe("The unique identifier of the API key"),
   orgId: idSchema.describe(
     "F3 Nation organization ID; no other organization is accepted",
@@ -707,7 +710,7 @@ export const apiKeyRouter = {
       };
     }),
   grantStravaCredentials: userSessionAdminProcedure
-    .input(stravaGrantSchema)
+    .input(serviceRoleGrantSchema)
     .route({
       method: "POST",
       path: "/{id}/strava-credentials",
@@ -719,80 +722,16 @@ export const apiKeyRouter = {
     .output(actForUsersOutputSchema)
     .handler(async ({ context: ctx, input }) => {
       assertNationAdmin(ctx);
-      if (input.orgId !== F3_NATION_ORG_ID) {
-        throw new ORPCError("BAD_REQUEST", {
-          message:
-            "The Strava credentials role can only be granted on F3 Nation",
-        });
-      }
+      assertServiceRoleOrg("strava_credentials", input.orgId);
       await assertKeyAndOrgExist(ctx, input);
-      const [org] = await ctx.db
-        .select({ orgType: schema.orgs.orgType })
-        .from(schema.orgs)
-        .where(eq(schema.orgs.id, input.orgId))
-        .limit(1);
-      if (org?.orgType !== "nation") {
-        throw new ORPCError("BAD_REQUEST", {
-          message:
-            "The Strava credentials role can only be granted on F3 Nation",
-        });
-      }
+      await grantServiceRole(ctx, "strava_credentials", input.id);
 
-      await ctx.db.transaction(async (tx) => {
-        await tx.execute(
-          sql`SELECT pg_advisory_xact_lock(hashtext(${`roles:${STRAVA_CREDENTIALS_ROLE}`}))`,
-        );
-        const [existingRole] = await tx
-          .select({ id: schema.roles.id })
-          .from(schema.roles)
-          .where(eq(schema.roles.name, STRAVA_CREDENTIALS_ROLE))
-          .limit(1);
-        const inserted = existingRole
-          ? undefined
-          : (
-              await tx
-                .insert(schema.roles)
-                .values({
-                  name: STRAVA_CREDENTIALS_ROLE,
-                  description:
-                    "Lets an API key store and refresh Strava connections",
-                })
-                .returning({ id: schema.roles.id })
-            )[0];
-        const roleId = existingRole?.id ?? inserted?.id;
-        if (roleId === undefined) {
-          throw new ORPCError("INTERNAL_SERVER_ERROR", {
-            message: "Could not create the Strava credentials role",
-          });
-        }
-        const [existingGrant] = await tx
-          .select({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId })
-          .from(schema.rolesXApiKeysXOrg)
-          .where(
-            and(
-              eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
-              eq(schema.rolesXApiKeysXOrg.roleId, roleId),
-              eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
-            ),
-          )
-          .limit(1);
-        if (!existingGrant) {
-          await tx.insert(schema.rolesXApiKeysXOrg).values({
-            apiKeyId: input.id,
-            roleId,
-            orgId: input.orgId,
-          });
-        }
-      });
-
-      logInfo("api.api_key.strava_credentials_granted", {
-        apiKeyId: input.id,
-        orgId: input.orgId,
-      });
-      return { apiKeyId: input.id, orgId: input.orgId };
+      const grant = { apiKeyId: input.id, orgId: input.orgId };
+      logInfo("api.api_key.strava_credentials_granted", grant);
+      return grant;
     }),
   revokeStravaCredentials: userSessionAdminProcedure
-    .input(stravaGrantSchema)
+    .input(serviceRoleGrantSchema)
     .route({
       method: "DELETE",
       path: "/{id}/strava-credentials/{orgId}",
@@ -810,37 +749,66 @@ export const apiKeyRouter = {
     )
     .handler(async ({ context: ctx, input }) => {
       assertNationAdmin(ctx);
-      if (input.orgId !== F3_NATION_ORG_ID) {
-        throw new ORPCError("BAD_REQUEST", {
-          message:
-            "The Strava credentials role can only be granted on F3 Nation",
-        });
-      }
+      assertServiceRoleOrg("strava_credentials", input.orgId);
+      const removed = await revokeServiceRole(
+        ctx,
+        "strava_credentials",
+        input.id,
+      );
 
-      const roleIds = ctx.db
-        .select({ id: schema.roles.id })
-        .from(schema.roles)
-        .where(eq(schema.roles.name, STRAVA_CREDENTIALS_ROLE));
-      const removed = await ctx.db
-        .delete(schema.rolesXApiKeysXOrg)
-        .where(
-          and(
-            eq(schema.rolesXApiKeysXOrg.apiKeyId, input.id),
-            eq(schema.rolesXApiKeysXOrg.orgId, input.orgId),
-            inArray(schema.rolesXApiKeysXOrg.roleId, roleIds),
-          ),
-        )
-        .returning({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId });
+      const result = { apiKeyId: input.id, orgId: input.orgId, removed };
+      logInfo("api.api_key.strava_credentials_revoked", result);
+      return result;
+    }),
+  grantAchievementAwards: userSessionAdminProcedure
+    .input(serviceRoleGrantSchema)
+    .route({
+      method: "POST",
+      path: "/{id}/achievement-awards",
+      tags: ["api-key"],
+      summary: "Let an API key award achievements in bulk",
+      description:
+        "Grant an API key the achievement awards role on F3 Nation. The key may then list the automatic achievement rules and save awards in bulk; the role allows nothing else. It cannot be granted on any other org, or to a person. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(actForUsersOutputSchema)
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+      assertServiceRoleOrg("achievement_awards", input.orgId);
+      await assertKeyAndOrgExist(ctx, input);
+      await grantServiceRole(ctx, "achievement_awards", input.id);
 
-      logInfo("api.api_key.strava_credentials_revoked", {
-        apiKeyId: input.id,
-        orgId: input.orgId,
-        removed: removed.length > 0,
-      });
-      return {
-        apiKeyId: input.id,
-        orgId: input.orgId,
-        removed: removed.length > 0,
-      };
+      const grant = { apiKeyId: input.id, orgId: input.orgId };
+      logInfo("api.api_key.achievement_awards_granted", grant);
+      return grant;
+    }),
+  revokeAchievementAwards: userSessionAdminProcedure
+    .input(serviceRoleGrantSchema)
+    .route({
+      method: "DELETE",
+      path: "/{id}/achievement-awards/{orgId}",
+      tags: ["api-key"],
+      summary: "Stop an API key awarding achievements in bulk",
+      description:
+        "Remove an API key's achievement awards role on F3 Nation. The key's next bulk award call is refused. Limited to F3 Nation admins signed in with their own account.",
+    })
+    .output(
+      actForUsersOutputSchema.extend({
+        removed: z
+          .boolean()
+          .describe("False when the key held no such grant on the org"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      assertNationAdmin(ctx);
+      assertServiceRoleOrg("achievement_awards", input.orgId);
+      const removed = await revokeServiceRole(
+        ctx,
+        "achievement_awards",
+        input.id,
+      );
+
+      const result = { apiKeyId: input.id, orgId: input.orgId, removed };
+      logInfo("api.api_key.achievement_awards_revoked", result);
+      return result;
     }),
 };
