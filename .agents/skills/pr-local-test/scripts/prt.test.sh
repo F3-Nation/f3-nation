@@ -474,8 +474,12 @@ kill "$other_pid"
 rm "$bin/lsof"
 unset -f command
 # If the other program ends first, nothing is left on the port, but the app is still up elsewhere.
+# It is stopped even if its log can't be shown.
+printf '#!/usr/bin/env bash\nexit 1\n' >"$bin/tail"
+chmod +x "$bin/tail"
 out="$(PRT_START_SECONDS=2 bash "$prt" serve "$run" homepage start 2>&1)"
 assert_eq "serve fails for an app that never reaches its port" "1" "$?"
+rm "$bin/tail"
 assert_contains "it says so" "homepage not listening on $free_port after 2s, so it was stopped" "$out"
 assert_eq "it stops that app" "no" "$(kill -0 "$(cat "$tmp_dir/own.pid")" 2>/dev/null && echo yes || echo no)"
 assert_eq "it no longer lists that app" "0" "$(jq '[.servers[] | select(.app == "homepage")] | length' "$run/state.json")"
@@ -502,6 +506,20 @@ assert_eq "lsof: a hidden program on IPv4" "used unsure" "$(lsof_check "127.0.0.
 assert_eq "lsof: only a hidden program, on IPv4" "used unsure" "$(lsof_check "127.0.0.1")"
 assert_eq "lsof: only a hidden program, on IPv6" "used unsure" "$(lsof_check "::1")"
 assert_eq "lsof: nothing on the port" "free unsure" "$(lsof_check "")"
+# The same with a real listener that lsof leaves out.
+hidden_check() {
+  bash -c '. "$1"
+    command() { [ "$*" != "-v ss" ] && builtin command "$@"; }
+    lsof() { return 1; }
+    listening "$2" && echo used || echo free' _ "$prt" "$free_port"
+}
+rm -f "$tmp_dir/other.pid"
+python3 "$tmp_dir/listen.py" "$free_port" "$tmp_dir/other.pid" >/dev/null 2>&1
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$tmp_dir/other.pid" ] && break; sleep 0.2; done
+assert_eq "a real listener that lsof leaves out" "used" "$(hidden_check)"
+kill "$(cat "$tmp_dir/other.pid")"
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(hidden_check)" = used ] || break; sleep 0.2; done
+assert_eq "the port once that listener has ended" "free" "$(hidden_check)"
 # Where there is ss, it names the listeners. It leaves out a program it isn't allowed to see.
 ss_check() {
   bash -c '. "$1"
@@ -516,6 +534,17 @@ assert_eq "ss: the app and another program" "no" \
   "$(ss_check '127.0.0.1:41005 users:(("node",pid=4321,fd=18)) [::1]:41005 users:(("node",pid=99,fd=18))')"
 assert_eq "ss: the app and a program it can't name" "no" \
   "$(ss_check '127.0.0.1:41005 users:(("node",pid=4321,fd=18)) [::1]:41005 -')"
+assert_eq "ss: a list without the port" "free" \
+  "$(bash -c '. "$1"; ss() { echo "LISTEN 0 128 127.0.0.1:41006 0.0.0.0:*"; }; listening 41005 && echo used || echo free' _ "$prt")"
+# If ss fails, that isn't a sign that the port is free.
+rm -f "$tmp_dir/pnpm_exec"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$bin/ss"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/lsof"
+chmod +x "$bin/ss" "$bin/lsof"
+out="$(PRT_START_SECONDS=2 bash "$prt" serve "$run" homepage start 2>&1)"
+assert_contains "a port in use is noticed when ss fails" "port $free_port is already in use" "$out"
+assert_eq "nothing is started when ss fails" "no" "$([ -e "$tmp_dir/pnpm_exec" ] && echo yes || echo no)"
+rm "$bin/ss" "$bin/lsof"
 rm -f "$tmp_dir/pnpm_exec"
 echo "python3 '$tmp_dir/listen.py' $free_port '$tmp_dir/other.pid' >/dev/null 2>&1" >"$tmp_dir/on_build"
 sleep 1

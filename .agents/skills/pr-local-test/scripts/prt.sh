@@ -119,10 +119,13 @@ check_root() {
 
 # Does anything answer at address $1, port $2?
 answers() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
-# `lsof` leaves out other users' programs. `ss` lists them, but without a pid.
+# Every listener, from `ss`, which leaves out the pid of another user's program. Fails without `ss`,
+# or when it fails, and then `lsof` is asked, which leaves out such a program altogether.
+all_listeners() { command -v ss >/dev/null 2>&1 && ss -ltnp 2>/dev/null; }
 listening() {
-  if command -v ss >/dev/null 2>&1; then
-    ss -ltn 2>/dev/null | grep -E "[:.]$1[[:space:]]" >/dev/null
+  local all
+  if all=$(all_listeners); then
+    grep -qE "[:.]$1[[:space:]]" <<<"$all"
   else
     lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 || answers 127.0.0.1 "$1" || answers ::1 "$1"
   fi
@@ -219,15 +222,15 @@ started_by() {
 # Did process group $1 start everything that listens on port $2? Two programs can share a port, one
 # on IPv4 and one on IPv6, and `localhost` can reach either.
 group_listens() {
-  local pid pids found
-  if command -v ss >/dev/null 2>&1; then
-    found=$(ss -ltnp 2>/dev/null | grep -E "[:.]$2[[:space:]]")
+  local pid pids all found
+  if all=$(all_listeners); then
+    found=$(grep -E "[:.]$2[[:space:]]" <<<"$all")
     ! grep -qv 'pid=' <<<"$found" || return 1
     pids=$(grep -oE 'pid=[0-9]+' <<<"$found" | cut -d= -f2)
   else
     # One line per socket, such as `tIPv4 n127.0.0.1:3000`, after a line with its program's pid.
     found=$(lsof -nP -iTCP:"$2" -sTCP:LISTEN -Fptn 2>/dev/null | awk '/^p/; /^t/ { t = $0 } /^n/ { print t, $0 }')
-    # An address that answers but isn't listed belongs to another user's program.
+    # A listener missing from the snapshot may be hidden or newly started; ownership is unconfirmed.
     ! answers 127.0.0.1 "$2" || grep -qE ' n(127\.0\.0\.1|\*):' <<<"$found" || return 1
     ! answers ::1 "$2" || grep -qE '^tIPv6 n(\[::1\]|\*):' <<<"$found" || return 1
     pids=$(sed -n 's/^p//p' <<<"$found")
@@ -616,7 +619,7 @@ cmd_serve() {
   until listening "$p"; do
     group_alive "$pgid" || { tail -30 "$log"; die "$app exited before listening — see $log"; }
     # It may be up on another port.
-    [ $i -lt "$limit" ] || { tail -30 "$log"; stop_app "$app"; die "$app not listening on $p after ${limit}s, so it was stopped"; }
+    [ $i -lt "$limit" ] || { stop_app "$app"; tail -30 "$log" || true; die "$app not listening on $p after ${limit}s, so it was stopped"; }
     sleep 2; i=$((i + 2))
   done
   # Retry, because a listener can end between being listed and having its parents checked.
