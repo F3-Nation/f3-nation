@@ -19,6 +19,7 @@ const results = process.env.RESULTS ?? path.join(runDir, "evidence");
 const runner = process.env.PRT_RUNNER ?? "";
 
 const CHECK_SECONDS = Number(process.env.SANDBOX_CHECK_SECONDS ?? 240);
+const REQUEST_SECONDS = Number(process.env.SANDBOX_REQUEST_SECONDS ?? 90);
 // prt.sh gives an app 15 seconds to stop.
 const STOP_SECONDS = 30;
 const MAX_SHOTS = 40;
@@ -135,7 +136,7 @@ export function serve(app, mode) {
   }
 }
 
-// Set when an app that didn't start couldn't be stopped either. No later check can trust the apps.
+// Set when something an ended check left behind could still change the results of later ones.
 let stuck;
 
 // prt.sh lists an app before it answers, so one that never does would look started to the next check.
@@ -189,10 +190,16 @@ export function apiKey(role, org = 1) {
 
 /** Calls apps/api. Returns { status, body }, with body parsed when it is JSON. */
 export async function api(pathname, options = {}) {
-  const { method = "GET", key, body, headers = {} } = options;
-  caller();
+  const own = caller();
   serve("api");
-  const response = await fetch(url("api", pathname), {
+  const sent = request(url("api", pathname), options);
+  own?.requests.push(sent);
+  return sent;
+}
+
+async function request(target, options) {
+  const { method = "GET", key, body, headers = {} } = options;
+  const response = await fetch(target, {
     method,
     headers: {
       client: "pr-local-test",
@@ -201,7 +208,7 @@ export async function api(pathname, options = {}) {
       ...headers,
     },
     body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(90_000),
+    signal: AbortSignal.timeout(REQUEST_SECONDS * 1000),
   });
   const text = await response.text();
   try {
@@ -389,7 +396,15 @@ function writeReport(started, complete, error) {
 async function runCheck({ name, fn }, index) {
   const started = Date.now();
   const deadline = started + CHECK_SECONDS * 1000;
-  const own = { name, notes: [], files: [], pages: [], deadline, over: false };
+  const own = {
+    name,
+    notes: [],
+    files: [],
+    pages: [],
+    requests: [],
+    deadline,
+    over: false,
+  };
   let status = "pass";
   let error;
   let timer;
@@ -410,6 +425,11 @@ async function runCheck({ name, fn }, index) {
   }
   own.over = true;
   clearTimeout(timer);
+  // A request outlives a check that ran out of time, and could change data during the next one.
+  const sent = await Promise.allSettled(own.requests);
+  if (sent.some(({ reason }) => reason?.name === "TimeoutError")) {
+    stuck ??= `"${name}" sent the API a request that may still be running`;
+  }
   for (const page of own.pages) {
     await page
       .context()

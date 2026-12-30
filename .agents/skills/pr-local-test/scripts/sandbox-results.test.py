@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -169,6 +170,25 @@ class ResultsTest(unittest.TestCase):
         size = struct.pack("<I", len(data))
         self.zip.write_bytes(self.zip.read_bytes().replace(size, struct.pack("<I", 100)))
         self.assert_refused(self.run_script())
+
+    def test_refuses_a_damaged_zip(self) -> None:
+        self.run_with([("report.json", report()), ("log-map.txt", b"x" * 100)])
+        whole = self.zip.read_bytes()
+        data = whole.index(b"log-map.txt") + len(b"log-map.txt")
+        self.run_with([("report.json", report()), ("log-\u00e9.txt", b"x")])
+        accented = self.zip.read_bytes()
+        for label, damaged in (
+            ("not a zip", b"nonsense"),
+            ("cut short", whole[:-30]),
+            ("compressed data", whole[:data] + b"\xff" + whole[data + 1 :]),
+            ("a name that isn't text", accented.replace("\u00e9".encode(), b"\xff\xff")),
+        ):
+            with self.subTest(label):
+                shutil.rmtree(self.out, ignore_errors=True)
+                self.zip.write_bytes(damaged)
+                result = self.run_script()
+                self.assert_refused(result)
+                self.assertIn("can't be read", result.stderr)
 
     def test_refuses_a_png_that_is_not_one(self) -> None:
         for name, data in (

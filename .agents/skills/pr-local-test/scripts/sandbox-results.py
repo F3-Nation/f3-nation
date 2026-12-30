@@ -231,7 +231,7 @@ def main() -> int:
     except Refused as reason:
         print(f"REFUSED: {reason}. Nothing was saved.", file=sys.stderr)
         return 4
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as error:
+    except Exception as error:  # a damaged zip can raise almost anything, and nothing is saved yet
         print(f"REFUSED: the zip can't be read ({type(error).__name__}).", file=sys.stderr)
         return 4
     # Fails when the folder exists, so results never mix with, or write through, what was there.

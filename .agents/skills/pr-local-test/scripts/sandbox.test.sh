@@ -255,6 +255,29 @@ report_is '.checks[2].notes == []' "a late note reached the next check"
 ! kill -0 "$(cat "$CHILD")" 2>/dev/null || fail "a stuck command's child is still running"
 report_is '.checks[1].notes == ["late", "\"slow\" has already ended"]' "a check whose time was up could still use a helper"
 
+# A request that outlives its check. The server answers after $ANSWER_MS.
+jq '.servers = [{app: "api", mode: "start"}]' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import fs from "node:fs";
+import http from "node:http";
+import { api, assert, check } from "./sandbox-checks.mjs";
+let wrote = false;
+const server = http.createServer((_, reply) => {
+  setTimeout(() => { wrote = true; reply.end("{}"); }, Number(process.env.ANSWER_MS)).unref();
+});
+await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+server.unref();
+const file = new URL("../state.json", import.meta.url);
+const state = JSON.parse(fs.readFileSync(file, "utf8"));
+fs.writeFileSync(file, JSON.stringify({ ...state, ports: { api: server.address().port } }));
+check("sends", () => api("/", { method: "POST" }));
+check("next", () => { assert(wrote, "a late write reached this check"); server.closeAllConnections(); });
+JS
+SANDBOX_CHECK_SECONDS=1 ANSWER_MS=1600 expect "a request that outlives its check" 0 "PASS next" checks
+report_is '[.checks[].status] == ["fail", "pass"]' "a request that outlives its check"
+SANDBOX_CHECK_SECONDS=1 SANDBOX_REQUEST_SECONDS=2 ANSWER_MS=30000 expect "a request that never ends" 1 "FAIL sends" checks
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a request that never ends"
+
 # An app that is up keeps its mode unless the script asks for another.
 jq '.servers = [{app: "api", mode: "start"}] | .ports.api = 9' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
 cat >"$run_dir/checks/plan.mjs" <<'JS'
