@@ -445,7 +445,7 @@ Run this phase's `gh` commands from `<repo root>`: `down --keep-drafts` has alre
 Results (`templates.md` → **Results**), when:
 
 - the run is draft-only;
-- `CAN_POST` is false, or Phase 0's write pre-flight (run from `<repo root>`) fails;
+- `CAN_POST` is false, or the GitHub write-access pre-flight (run from `<repo root>`) fails;
 - the PR's head moved since the test: compare `gh pr view <N> --json headRefOid` with
   `jq -r .tested_sha $RUN/state.json`. Triage counts a passing review whatever commit it was
   made on, so say the results are for the older commit and ask whether to re-test the new one

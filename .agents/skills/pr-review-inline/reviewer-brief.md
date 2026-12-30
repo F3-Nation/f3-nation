@@ -31,7 +31,7 @@ git diff [BASE_SHA]..[HEAD_SHA]
 git show '[HEAD_SHA]:<path>' | cat -n              a whole file, with line numbers
 git show '[HEAD_SHA]:<folder>/'                    what a folder holds
 git grep -n -e '<pattern>' [HEAD_SHA] -- '<path>'  search; without -- '<path>', the whole repo
-git diff --name-only 4b825dc642cb6eb9a060e54bf8d69288fbee4904 [HEAD_SHA] | grep -F -e '<name>'
+git diff -z --name-only 4b825dc642cb6eb9a060e54bf8d69288fbee4904 [HEAD_SHA] | tr '\0' '\n' | grep -F -e '<name>'
                                                    find files by name (that id is git's empty tree)
 git log [HEAD_SHA] -- '<path>'                     history
 

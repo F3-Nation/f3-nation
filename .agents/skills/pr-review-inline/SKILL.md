@@ -431,7 +431,7 @@ wrong; only the code is.
 
 **`--dry-run`:** don't post. Show each drafted comment, in full, with its `path:line` in the
 report, and post only the ones the user then approves. Before posting them later, re-run the
-Step 1 pre-flight with `--require-write`, and compare
+GitHub write-access pre-flight (`--require-write`), and compare
 `gh pr view <n> --repo {owner}/{name} --json headRefOid` with `HEAD_SHA`. If the author has pushed since, say so: the comments still attach to `HEAD_SHA`, and a line may have moved or
 been fixed, so offer a `--rereview` instead.
 

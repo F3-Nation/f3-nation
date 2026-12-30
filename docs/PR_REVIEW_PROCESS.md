@@ -139,7 +139,7 @@ It doesn't matter what branch you're on or what uncommitted changes you have. Yo
 
 ### Run several at once
 
-Because runs don't share any files, you can review several PRs, or test several of your own, at the same time, each in its own session, while you keep using your assistant for other work in other sessions. Start one new session per PR. `pr-local-test` runs the apps for each PR it tests, so how many of those your machine handles at once depends on its memory and CPU.
+Runs share the repository's history but give their own refs, worktrees and folders unique names, so you can review several PRs, or test several of your own, at the same time, each in its own session, while you keep using your assistant for other work in other sessions. Start one new session per PR. `pr-local-test` runs the apps for each PR it tests, so how many of those your machine handles at once depends on its memory and CPU.
 
 ### Who runs which
 
