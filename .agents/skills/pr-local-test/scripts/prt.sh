@@ -656,15 +656,21 @@ same_target() {
 
 # What group $1's programs started outside that group, as `pnpm exec` does. One line each, with a
 # start time: `-<group>` if this run started the whole group, else each `<pid>` of its own in it. A
-# program whose parent has ended counts as its group leader's.
+# program whose parent has ended counts as its group leader's, unless the group also holds another
+# program's: then either could have started it, so it is named on stderr and left out.
 started_outside() {
   local table
   table=$(ps -Ao pid=,ppid=,pgid=,lstart=) && [ -n "$table" ] || return 1
   awk -v g="$1" '
+    # Sets `unsure` to the shared group that kept it from telling, if one did.
     function ours(p,  i) {
+      unsure = ""
       for (i = 0; i < NR && p > 1 && (p in group); i++) {
         if (group[p] == g) return 1
-        p = parent[p] > 1 ? parent[p] : group[p]
+        if (parent[p] > 1) { p = parent[p]; continue }
+        if (group[p] == p) return 0
+        if (group[p] in shared) { unsure = group[p]; return 0 }
+        p = group[p]
       }
       return 0
     }
@@ -673,13 +679,20 @@ started_outside() {
       sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); sub(/ +$/, ""); started[pid] = $0
     }
     END {
+      # Repeated, because a group found to be shared can make another one unsure.
+      do {
+        found = 0
+        for (p in group) if (group[p] != g && !(group[p] in shared) && !ours(p)) { shared[group[p]] = 1; found = 1 }
+      } while (found)
       for (p in group) {
         if (group[p] == g) continue
-        if (ours(p)) own[group[p]] = 1
-        else shared[group[p]] = 1
+        if (ours(p)) {
+          own[group[p]] = 1
+          if (group[p] in shared) print p "\t" started[p]
+        } else if (unsure != "") maybe[p] = unsure
       }
-      for (p in group) if (group[p] != g && (group[p] in shared) && ours(p)) print p "\t" started[p]
       for (c in own) if (!(c in shared)) print "-" c "\t" started[c]
+      for (p in maybe) if (maybe[p] in own) print "LEFT ALONE process " p ": can\047t tell whether this run started it" >"/dev/stderr"
     }' <<<"$table"
 }
 # Stops each `-<group>` or `<pid>` on stdin, and prints the lines of those that are still running.

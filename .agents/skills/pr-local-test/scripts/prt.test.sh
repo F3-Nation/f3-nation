@@ -424,6 +424,39 @@ out="$(stop_fake)"
 assert_eq "stop succeeds when a number was reused" "0" "$?"
 assert_eq "the program that reused it gets no second signal" "-TERM 131," "$(signals)"
 rm "$fake/reused" "$fake/stubborn/131"
+# 140 is another program's, in a group that this run's 110 leads. 112 and 113, whose parents have
+# ended, could be either's, and so could 111, which 112 started in a group of its own, and 81 and 91,
+# which 112 started in the groups of this run's 80 and 90.
+rm -f "$fake"/gone/*
+cp "$fake/state.before" "$fake/state.json"
+cp "$fake/table" "$fake/table.before"
+cat >"$fake/table" <<'EOF'
+100 1 100 T100
+110 100 110 T110
+111 112 111 T111
+112 1 110 T112
+113 1 110 T113
+80 110 80 T80
+81 112 80 T81
+90 110 90 T90
+91 112 90 T91
+140 50 110 T140
+50 1 50 T50
+EOF
+out="$(stop_fake)"
+assert_eq "stop succeeds when a shared group holds programs it can't place" "0" "$?"
+assert_eq "it stops only the programs it is sure of in those groups" "-TERM group 100,-TERM 110,-TERM 80,-TERM 90," "$(signals)"
+assert_eq "it names each program it can't place" "111 112 113 81 91 " \
+  "$(sed -n 's/^LEFT ALONE process \([0-9]*\):.*/\1/p' <<<"$out" | LC_ALL=C sort | tr '\n' ' ')"
+# A program that leads its own group and has no parent ends the search. Following it back to itself
+# would take a step for each program on the computer, which takes minutes here.
+rm -f "$fake"/gone/*
+cp "$fake/state.before" "$fake/state.json"
+{ cat "$fake/table.before"; awk 'BEGIN { for (i = 1000; i < 21000; i++) print i, 1, i, "T" i }'; } >"$fake/table"
+began=$SECONDS
+out="$(stop_fake)"
+assert_eq "other programs without a parent don't slow the search" "quick" "$([ $((SECONDS - began)) -lt 10 ] && echo quick || echo slow)"
+assert_eq "they don't change what is stopped" "-TERM group 100,-TERM group 110,-TERM group 120,-TERM 131," "$(signals)"
 
 # --- start_command: the run's port replaces the script's, and `serve` stays on loopback
 assert_start() {
@@ -895,6 +928,28 @@ bash "$prt" down "$run_own" >/dev/null 2>&1
 assert_eq "the next down succeeds" "0" "$?"
 assert_eq "the next down stops that app" "no" "$(kill -0 -- "-$pgid" 2>/dev/null && echo yes || echo no)"
 assert_eq "down removes its fetched refs" "" "$(git -C "$main" for-each-ref "refs/pr-local-test/$(basename "$run_own")*")"
+
+# --- down: an app it couldn't stop stays recorded when Docker is off too
+git -C "$origin" update-ref refs/pull/1/head "$c1"
+out="$(cd "$tmp_dir/main" && bash "$prt" init 1 2>&1)"
+run_off="$(sed -n 's/^RUN_DIR=//p' <<<"$out")"
+pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
+started="$(bash -c '. "$1"; proc_start "$2"' _ "$prt" "$pgid")"
+jq --argjson g "$pgid" --arg s "$started" '.servers = [{app: "map", port: 9, pgid: $g, started: $s}]' \
+  "$run_off/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_off/state.json"
+printf '#!/usr/bin/env bash\nexit 1\n' >"$bin/docker"
+printf '#!/usr/bin/env bash\n[ "$1" != -Ao ] || exit 1\nexec %q "$@"\n' "$real_ps" >"$bin/ps"
+chmod +x "$bin/ps"
+out="$(bash "$prt" down "$run_off" 2>&1)"
+assert_eq "down fails when Docker is off and an app didn't stop" "1" "$?"
+assert_contains "it names that app" "SERVERS_LEFT map" "$out"
+assert_eq "it keeps the run and that app for the next down" "docker_pending $pgid $started" \
+  "$(jq -r '"\(.phase) \(.servers[0].pgid) \(.servers[0].started)"' "$run_off/state.json")"
+rm "$bin/ps"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/docker"
+bash "$prt" down "$run_off" >/dev/null 2>&1
+assert_eq "the next down succeeds once both work" "0" "$?"
+assert_eq "it stops the app" "no" "$(kill -0 -- "-$pgid" 2>/dev/null && echo yes || echo no)"
 
 # --- down: a port still in use after every app has stopped is named
 git -C "$origin" update-ref refs/pull/1/head "$c1"
