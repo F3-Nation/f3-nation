@@ -2564,3 +2564,22 @@ def test_special_events_text_handles_event_org_with_null_meta(monkeypatch):
     assert "2. *With Channel* - Wednesday, September 30 - 0700 @ Channel AO\n" in text
     assert text.count("Click here to go to the preblast thread!") == 1
     assert "slack://channel?team=T1&id=C12345&ts=1700000001.000000" in text
+
+
+def test_debug_csv_path_replaces_path_separators():
+    assert calendar_images._debug_csv_path("North/South", 1) == "debug_North_South_1.csv"
+    assert calendar_images._debug_csv_path("North\\South", 1) == "debug_North_South_1.csv"
+
+
+def test_debug_csv_path_keeps_names_without_separators():
+    assert calendar_images._debug_csv_path("North South", 1) == "debug_North South_1.csv"
+
+
+def test_debug_csv_write_for_slashed_region_stays_in_cwd(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    df = pd.DataFrame({"ao_name": ["AO1", "AO2"]})
+
+    df.to_csv(calendar_images._debug_csv_path("North/South", 1), index=False)
+
+    assert (tmp_path / "debug_North_South_1.csv").is_file()
+    assert not (tmp_path / "debug_North").exists()
