@@ -1058,7 +1058,6 @@ def generate_calendar_images(force: bool = False):
                                 sort_key_col = "Location"
 
                             df.loc[:, "event_day_of_week"] = df["event_date"].dt.day_name()
-                            df.to_csv(f"debug_{region_name}_{week}.csv", index=False)
 
                             # Combine cells for days within the chosen grouping (AO vs location).
                             df.sort_values(
