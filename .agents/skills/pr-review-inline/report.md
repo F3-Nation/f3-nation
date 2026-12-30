@@ -29,7 +29,7 @@ Write these sections in this order:
    - the agent tool and model that ran the review; the depth (full or light) and the "Pick the depth"
      condition that decided it; which seats ran (by lens); whether each was a sub-agent or a
      pass in this session; the sub-agents' model, or that the tool didn't show it; any lane
-     that was not reviewed; and, for `--rereview`, the checkpoint commit the diff started from,
+     that was not reviewed and any feedback fetch that failed; and, for `--rereview`, the checkpoint commit the diff started from,
      and whether the base branch had been merged in since
    - whether the PR was assigned to you, skipped as a self-review, left with its existing
      assignee (name them, and that the user said to continue), skipped for `--dry-run`, or the

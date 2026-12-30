@@ -87,7 +87,10 @@
 #   inline_reviewed: <sha> <time> <result> | none
 #                                            newest complete pr-review-inline run;
 #                                            result is `findings` when it left
-#                                            comments and `clean` when it didn't
+#                                            comments or its clean-review comment
+#                                            is marked open-threads (threads it
+#                                            found unresolved, which still need
+#                                            checking), else `clean`
 #   local_tested: <sha> <verdict> <time> <needs> | none
 #                                            newest pr-local-test review; verdict
 #                                            is pass, fail or hold (✅ ❌ ⏸️), and
@@ -166,7 +169,8 @@ if [ "$mode" = checkpoints ]; then
   if raw="$(gh api "repos/${repo}/issues/${pr}/comments" --paginate 2>"$err_file")"; then
     clean="$(jq -r --arg me "$me" '
       .[] | select(.user.login == $me and (.body | contains("<!-- pr-review-inline -->")))
-      | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "") clean"' <<<"$raw")" ||
+      | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "") \(
+          if .body | contains("<!-- pr-review-inline:open-threads -->") then "findings" else "clean" end)"' <<<"$raw")" ||
       { echo "review-watch: can't read ${repo}#${pr} conversation comments" >&2; exit 1; }
   elif grep -q 'HTTP 404' "$err_file"; then
     clean=""

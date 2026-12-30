@@ -380,6 +380,14 @@ jq -n --arg h "$HEAD" '[{user: {login: "me"}, created_at: "2026-11-09T00:00:00Z"
 assert_eq "checkpoints: a clean-review comment counts, with the commit it names" \
   "inline_reviewed: $HEAD 2026-11-09T00:00:00Z clean" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | head -1)"
+jq '.[0].body |= sub("<!-- pr-review-inline -->"; "<!-- pr-review-inline:open-threads -->\n<!-- pr-review-inline -->")' \
+  "$FX/issues-comments" >"$FX/issues-comments.open"
+cp "$FX/issues-comments" "$FX/issues-comments.clean"
+mv "$FX/issues-comments.open" "$FX/issues-comments"
+assert_eq "checkpoints: a clean review that left threads unresolved still has something to check" \
+  "inline_reviewed: $HEAD 2026-11-09T00:00:00Z findings" \
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | head -1)"
+mv "$FX/issues-comments.clean" "$FX/issues-comments"
 # Both kinds at the same commit: the newer one says whether anything is left to check.
 for order in "08 clean" "10 findings"; do
   jq -n --arg h "$HEAD" --arg at "2026-11-${order% *}T00:00:00Z" '[{user: {login: "me"}, created_at: $at,

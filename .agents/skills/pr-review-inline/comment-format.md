@@ -88,9 +88,9 @@ Never omit a section, so every comment has the same shape.
 ## Marker and signature
 
 - Just above the signature, on its own line, add the hidden marker `<!-- pr-review-inline -->`
-  (`<!-- pr-review-inline-incomplete -->` on an incomplete run: one that left a lane unreviewed
-  or dropped a finding it couldn't place on a diff line). GitHub doesn't
+  (`<!-- pr-review-inline-incomplete -->` on an incomplete run: one that left a lane unreviewed,
+  couldn't fetch the existing feedback, or dropped a finding it couldn't place on a diff line). GitHub doesn't
   render it; `--rereview` and triage tooling use it to find this skill's comments.
 - On an incomplete run, end the plain-language section with one line naming the unreviewed
-  lanes or saying how many findings couldn't be posted.
+  lanes or the feedback that couldn't be fetched, or saying how many findings couldn't be posted.
 - End with the repo's signature, exactly once, as the last line.

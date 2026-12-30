@@ -117,8 +117,8 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 ```
 
 It prints `inline_reviewed: <sha> <time> <result>` (or `none`) for `ME`'s newest complete
-`pr-review-inline` run, whose result is `findings` when it posted comments and `clean` when it
-had none, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
+`pr-review-inline` run, whose result is `findings` when it posted comments or found review threads
+still unresolved and `clean` when it did neither, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. On a local-test-only Renovate
 PR, or with an inline review already on the PR, go to
@@ -183,10 +183,11 @@ one, with this brief and nothing from this session's reasoning:
 > without removing it; another reviewer is assigned → carry on if every such assignee is in
 > `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
 > report, the commit you reviewed, how many comments you posted, how many of those are for a
-> resolved thread that wasn't fixed, whether every lane was reviewed, and any post that failed.
+> resolved thread that wasn't fixed, whether every lane was reviewed and all existing feedback was
+> fetched, whether any review thread was unresolved, and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
-sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed (a
+sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed or a feedback fetch failed (a
 partial review isn't a checkpoint, and running it again blindly costs a whole review), when the
 sub-agent stopped for an assignee outside `CLEARED`, or when it reports any post that failed or
 was skipped, with those findings and why each failed. A finding that never reached the PR is
@@ -194,6 +195,11 @@ one the author never sees, and GitHub keeps no record of it, so a later run can'
 missing. Otherwise run `--checkpoints` again: when `inline_reviewed` isn't the commit the
 sub-agent reviewed, or its time is no newer than before, the review didn't land and the next round would review the same commit
 again, so stop for the reviewer.
+
+One failed post isn't a reason to stop: the clean-review comment, refused with a 404 because the
+repository has Issues disabled. `--checkpoints` can't see that review, so for the rest of this run
+take `inline_reviewed` to be the commit the sub-agent reviewed, with the result `findings` when any
+thread was unresolved and `clean` otherwise.
 
 ## Step 4: Wait for the author's turn to end
 

@@ -181,11 +181,16 @@ and Step 5, in place of `MERGE_BASE`; say so in the report:
   commits, how they resolved conflicts, and anything else a merge commit carries.
 
   ```bash
-  # Exit 1 means conflicts, which is fine: the diff then shows how the author resolved them.
-  # Any other failure: review the whole PR.
-  MERGED="$(git merge-tree --write-tree --no-messages <sha> <MERGE_BASE>)" || [ $? -eq 1 ]
-  DIFF_BASE="$(git commit-tree "$(head -1 <<<"$MERGED")" -p <sha> -m 'pr-review-inline base')"
+  # merge-tree's exit 1 means conflicts, which is fine: the diff then shows how the author
+  # resolved them. Any other failure (Git before 2.38 has no --write-tree) keeps MERGE_BASE.
+  DIFF_BASE=<MERGE_BASE>
+  MERGED="$(git merge-tree --write-tree --no-messages <sha> <MERGE_BASE>)" || [ $? -eq 1 ] || MERGED=""
+  BASE="$(git -c user.name=pr-review-inline -c user.email=pr-review-inline@localhost \
+    commit-tree "$(head -1 <<<"$MERGED")" -p <sha> -m 'pr-review-inline base')" && DIFF_BASE="$BASE"
+  echo "DIFF_BASE=$DIFF_BASE"
   ```
+
+  If it prints `MERGE_BASE`'s own commit, review the whole PR and say why in the report.
 
   Conflict markers appear in that diff only as removed lines. They were never in the PR.
 
@@ -274,16 +279,17 @@ gh api repos/{owner}/{name}/pulls/{n}/comments --paginate \
 gh api repos/{owner}/{name}/issues/{n}/comments --paginate \
   --jq '.[] | {body, user: .user.login}'
 
-# Review threads someone has marked resolved, with who did it and what they replied
+# Every resolved review thread in full, and where each unresolved one is
 gh api graphql --paginate -f owner={owner} -f name={name} -F pr={n} -f query='
   query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
     repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { isResolved path line originalLine resolvedBy { login }
-          comments(first: 50) { nodes { author { login } authorAssociation url body } } }
+        nodes { isResolved path line originalLine diffSide startLine startDiffSide resolvedBy { login }
+          comments(first: 100) { totalCount nodes { author { login } authorAssociation url body } } }
       } } } }' \
-  --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved)'
+  --jq '.data.repository.pullRequest.reviewThreads.nodes[]
+    | if .isResolved then . else {isResolved, path, line, url: .comments.nodes[0].url, body: .comments.nodes[0].body[0:200]} end'
 ```
 
 The first two are the **dedup baseline** — comments from anyone (humans, bots, prior runs). If it is long,
@@ -291,6 +297,11 @@ keep only `path`, `line`, and the first ~200 characters of each body in context.
 
 A cross-repo target such as a private GHSA advisory repo often has Issues disabled, so the
 `issues/{n}/comments` call 404s. That's expected; proceed with the inline-only baseline.
+
+Run any other fetch that fails, or stops partway through its pages, once more. If it fails again,
+the run is incomplete, as when a lane goes unreviewed (Step 9): without that feedback, nothing
+shows that the PR's earlier problems were dealt with. A thread whose `totalCount` is above 100 has
+replies this query leaves out; read them in the first fetch, which has every reply.
 
 Also build `OPEN_EXISTING`, independent of what the review finds: every concern in this
 baseline that still applies at `HEAD_SHA`. Read each cited line at `HEAD_SHA`; a concern is
@@ -306,27 +317,36 @@ the code at `HEAD_SHA`. The code is the evidence. A reply that says "Fixed in `<
 to check, not an answer, and a later commit can undo a fix that was real when the reply was
 written. Look beyond the commented line: the fix may be in another file.
 
-Skip a thread that the account you post as resolved, or where a reviewer (`authorAssociation` of
-`OWNER`, `MEMBER` or `COLLABORATOR`, and not the PR's author) agreed in a reply that it is
-settled. For each of the others:
+Skip a thread only when someone other than the PR's author decided that the code can stay as it is:
+the account you post as resolved it, or a reviewer (`authorAssociation` of `OWNER`, `MEMBER` or
+`COLLABORATOR`) said so in a reply. A reviewer's reply that the problem is fixed is a claim to check
+like any other. On your own PR, your account is the author's, so resolving a thread skips nothing.
+For each of the others:
 
-| At `HEAD_SHA`                                                                                    | What to do                                     |
-| ------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| The problem is gone, or was never real                                                           | Nothing                                        |
-| It remains, and a reply gives a reason that the code bears out, or links an issue that tracks it | Nothing; list it in the report                 |
-| It remains, is a 🟡 (or as minor), and a reply declines it                                       | Nothing; list it in the report                 |
-| It remains, is a 🟡 (or as minor), and nobody replied                                            | Nothing; list it in the report                 |
-| It remains wholly or in part, and none of the rows above fits                                    | A finding, at the severity the problem has now |
+| At `HEAD_SHA`                                                                                | What to do                                     |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| The problem is gone, or was never real                                                       | Nothing                                        |
+| It remains, and a reply gives a reason that the code bears out                               | Nothing; list it in the report                 |
+| It remains, this PR neither causes nor worsens it, and a reply links an issue that tracks it | Nothing; list it in the report                 |
+| It remains, is a 🟡 (or as minor), and a reply declines it                                   | Nothing; list it in the report                 |
+| It remains, is a 🟡 (or as minor), and nobody replied                                        | Nothing; list it in the report                 |
+| It remains wholly or in part, and none of the rows above fits                                | A finding, at the severity the problem has now |
 
 The last row covers a reply that claims a fix the code doesn't have, whatever the severity, and a
-🔴 or 🟠 closed with no reply or a reason that doesn't hold. An issue link doesn't excuse a 🔴
-that this PR causes. A 🟡 is the author's to decline, so its reason doesn't have to hold. Judge
-each thread by what it raised: when another thread covers what is left, that one decides.
+🔴 or 🟠 closed with no reply or a reason that doesn't hold. An issue link alone doesn't excuse a
+🔴 or 🟠 that this PR causes: deferring it is a reviewer's call, made in a reply. A 🟡 is the
+author's to decline, so its reason doesn't have to hold. Judge each thread by what it raised: when
+another thread covers what is left, that one decides.
 
 Each such finding joins the review's own in Step 8, with `resolved-thread` as its source and the
 thread's `url`. Never reopen the thread or reply in it: a new comment starts a new thread, which
-holds the merge until the author answers it. Put it on the thread's `line`, or on the changed
-line nearest the problem when that is null.
+holds the merge until the author answers it. When the thread's `line` is still in the PR's own diff
+(`MERGE_BASE` to `HEAD_SHA`, even with `--rereview`), put it there, with `diffSide` as its side,
+and, only when `startDiffSide` is set, `startLine` as the start of its span. Otherwise put it on
+the changed line nearest the problem, in another file if this one no longer changes, and name the
+problem's own `path:line` in the comment.
+
+A problem that this check settles without a finding is closed for `OPEN_EXISTING` too.
 
 ## Step 5 — Run the review
 
@@ -493,14 +513,15 @@ every comment body in the format in [`comment-format.md`](comment-format.md). Th
 is the count line below and nothing else: no summary of the findings, which would be feedback
 that can't be answered per finding.
 
-**Unreviewed lane:** if a seat failed twice (Step 5), the review is incomplete. Post the
+**Unreviewed lane or failed fetch:** if a seat failed twice (Step 5) or a feedback fetch did
+(Step 4), the review is incomplete. Post the
 surviving findings, but no clean-review comment, and use the incomplete-run marker that
 [`comment-format.md`](comment-format.md#marker-and-signature) describes. Neither Step 3's
 checkpoint search nor `scripts/pr-triage.sh` counts that marker, so the run is not a checkpoint
-and triage sees the PR as it did before this run. Say in the report that the unreviewed lanes
-still need reviewing.
+and triage sees the PR as it did before this run. Say in the report which lanes still need
+reviewing and which fetch failed.
 
-**Clean review:** if no finding survives and every lane was reviewed, post exactly one
+**Clean review:** if no finding survives and the review is complete, post exactly one
 conversation comment instead, so
 the author and `scripts/pr-triage.sh` can see the review happened. Use this body, with the
 repo's signature as the last line (`--dry-run`: show it as a draft instead):
@@ -523,6 +544,10 @@ and signature stay:
 ```
 
 `<N>` is the size of `OPEN_EXISTING`, not the number of findings Step 8 dropped.
+
+When Step 4 fetched any unresolved thread, whatever the first line says, add
+`<!-- pr-review-inline:open-threads -->` on the line above the marker. The author can resolve those
+threads later without pushing, and this tells `review-pr` that they still have to be checked.
 
 ```bash
 gh api repos/{owner}/{name}/issues/{n}/comments -F body=@bodies/clean.md
@@ -577,8 +602,8 @@ to `bodies/review.md`: one line, the marker, and the signature.
 _written by <model name>_
 ```
 
-On an incomplete run, add a second line naming the unreviewed lanes or, on a run that dropped
-findings, saying how many couldn't be posted, and use the incomplete-run marker instead. Submit
+On an incomplete run, add a second line naming the unreviewed lanes or the failed fetch or, on a
+run that dropped findings, saying how many couldn't be posted, and use the incomplete-run marker instead. Submit
 the review:
 
 ```bash
