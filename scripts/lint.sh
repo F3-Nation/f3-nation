@@ -17,6 +17,7 @@ github_scripts_status=0
 posthog_alerts_status=0
 review_usage_status=0
 prt_status=0
+sandbox_status=0
 issue_fields_status=0
 release_facts_status=0
 lint_fix_status=0
@@ -54,6 +55,7 @@ node --test .github/scripts/ || github_scripts_status=$?
 node --test scripts/posthog/alerts.test.mjs || posthog_alerts_status=$?
 node --test scripts/review-usage.test.mjs || review_usage_status=$?
 bash .agents/skills/pr-local-test/scripts/prt.test.sh || prt_status=$?
+bash .agents/skills/pr-local-test/scripts/sandbox.test.sh || sandbox_status=$?
 bash .agents/skills/issue-triage/scripts/issue-fields.test.sh || issue_fields_status=$?
 bash .agents/skills/release/scripts/release-facts.test.sh || release_facts_status=$?
 bash .agents/skills/deliver-issue/scripts/pr-watch.test.sh || pr_watch_status=$?
@@ -128,6 +130,10 @@ fi
 
 if [ "$prt_status" -ne 0 ]; then
   exit "$prt_status"
+fi
+
+if [ "$sandbox_status" -ne 0 ]; then
+  exit "$sandbox_status"
 fi
 
 if [ "$issue_fields_status" -ne 0 ]; then
