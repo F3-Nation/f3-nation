@@ -10,8 +10,9 @@ Required environment variable:
 
 Optional:
     F3_API_BASE_URL  –  Override the base URL (defaults to
-                        https://api.f3nation.com).  Useful for local
-                        testing against a dev API instance.
+                        https://api.f3nation.com only when unset and
+                        SLACKBOT_ENV is unset, ``local``, or ``test``;
+                        required otherwise).
     F3_API_ACT_FOR_USERS  –  ``true`` sends the acting user a caller names
                         (the ``acting-user-id`` header), so the API checks
                         that member's permissions and records them as the
@@ -32,9 +33,15 @@ from typing import Any
 
 import requests
 
-from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3ApiNotFoundError
+from infrastructure.api_client.exceptions import (
+    F3ApiAuthError,
+    F3ApiBaseUrlMissingError,
+    F3ApiError,
+    F3ApiNotFoundError,
+)
 
 _DEFAULT_BASE_URL = "https://api.f3nation.com"
+_LOCAL_ENVIRONMENTS = frozenset({"local", "test"})
 _CLIENT_IDENTIFIER = "f3-nation-slack-bot"
 _DEFAULT_TIMEOUT_SECONDS = 8.0
 _SUGGESTION_REQUEST = Path(__file__).with_name("suggestion_request.py")
@@ -53,7 +60,14 @@ class F3ApiClient:
         if "\r" in api_key or "\n" in api_key:
             raise ValueError("Invalid F3_API_KEY")
 
-        base_url = os.environ.get("F3_API_BASE_URL", _DEFAULT_BASE_URL).rstrip("/")
+        deployment_env = os.environ.get("SLACKBOT_ENV", "local")
+        raw_base_url = os.environ.get("F3_API_BASE_URL")
+        if raw_base_url is not None and raw_base_url.strip():
+            base_url = raw_base_url.strip().rstrip("/")
+        elif raw_base_url is None and deployment_env in _LOCAL_ENVIRONMENTS:
+            base_url = _DEFAULT_BASE_URL
+        else:
+            raise F3ApiBaseUrlMissingError(f"F3_API_BASE_URL is required when SLACKBOT_ENV={deployment_env!r}")
         timeout_raw = os.environ.get("F3_API_TIMEOUT_SECONDS", str(_DEFAULT_TIMEOUT_SECONDS))
 
         self._base_url = base_url
