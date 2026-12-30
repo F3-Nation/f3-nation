@@ -116,8 +116,8 @@ attendance while respecting Slack's presentation limits.
   HC, Un-HC and taking an open Q remain self-service.
 - **AC-17** — GIVEN a Q or attendee with no account in the workspace the
   preblast posts in WHEN it posts or is redrawn THEN they show as `@` and their
-  F3 name in plain text, which notifies no one even when the name reads as a
-  mention, such as `channel` or a member's Slack handle.
+  F3 name, which mentions no one even when it reads as a mention, such as
+  `channel` or a member's Slack handle.
 
 ## 5. Roles & authorization (RBAC)
 
