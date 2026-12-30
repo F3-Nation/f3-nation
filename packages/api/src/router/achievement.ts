@@ -865,7 +865,7 @@ export const achievementRouter = {
         source: z
           .enum(AWARD_SOURCES)
           .describe(
-            "Stored on each new award: auto for the scheduled job, backfill for past periods, whose awards are never announced",
+            "Stored on each new award: auto for the scheduled job, backfill for past periods filled in later, so that whatever announces awards can leave them out",
           ),
       }),
     )

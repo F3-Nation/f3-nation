@@ -50,7 +50,8 @@ achievements are covered; a region's own are left out.
   `date_awarded` is the day it was saved, in US Central time, not the day it was
   earned.
 - `meta.source` on an award from `achievement.awardBulk` is `auto`, or `backfill`
-  for past periods filled in later. A backfilled award is never announced. An
+  for past periods filled in later, so that whatever announces awards can leave
+  them out. The API only stores it. An
   award given by hand has no `meta`, and neither does one from
   `award_achievements.py`, which writes to the database directly.
 

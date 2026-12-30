@@ -3045,7 +3045,7 @@
                     "type": "string"
                   },
                   "source": {
-                    "description": "Stored on each new award: auto for the scheduled job, backfill for past periods, whose awards are never announced",
+                    "description": "Stored on each new award: auto for the scheduled job, backfill for past periods filled in later, so that whatever announces awards can leave them out",
                     "enum": [
                       "auto",
                       "backfill"
