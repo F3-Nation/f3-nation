@@ -1443,6 +1443,21 @@ def send_preblast(
 # ---------------------------------------------------------------------------
 
 
+def _attendance_list(mentions: list[str], limit: int) -> str:
+    full = " ".join(mentions)
+    if len(full) <= limit:
+        return full
+
+    shown = ""
+    for index, mention in enumerate(mentions):
+        remaining = len(mentions) - index
+        candidate = f"{shown} {mention}" if shown else mention
+        if len(candidate) + len(f" and {remaining - 1} more") > limit:
+            return f"{shown} and {remaining} more" if shown else f"{remaining} more"
+        shown = candidate
+    return shown
+
+
 def build_preblast_info(
     body: dict = None,
     client: WebClient = None,
@@ -1502,7 +1517,6 @@ def build_preblast_info(
     # Build Q list with Slack mentions
     q_attendance = [att for att in attendance_data if att.attendance_type in LEADER_ATTENDANCE_TYPES]
     q_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in q_attendance]
-    q_list = " ".join(q_mentions) if q_mentions else "Open!"
     if not q_attendance:
         action_blocks.append(
             {
@@ -1545,7 +1559,6 @@ def build_preblast_info(
 
     # Build HC list with Slack mentions
     hc_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in attendance_data]
-    hc_list = " ".join(hc_mentions) if hc_mentions else "None"
     hc_count = len({att.user_id for att in attendance_data})
 
     # Build location display with channel link and maps link
@@ -1578,10 +1591,13 @@ def build_preblast_info(
         f"\n*Where:* {location_display or 'TBD'}"
         f"\n*Event Type:* {event_type_display}"
         + (f"\n*Event Tag:* {event_tag_display}" if event_tag_display else "")
-        + f"\n*Q:* {q_list}"
-        + f"\n*HC Count:* {hc_count}"
-        + f"\n*HCs:* {hc_list}"
+        + "\n*Q:* "
     )
+    hc_header = f"\n*HC Count:* {hc_count}\n*HCs:* "
+    available = 3000 - len(event_details) - len(hc_header)
+    q_list = _attendance_list(q_mentions, available - len(f"{len(hc_mentions)} more")) if q_mentions else "Open!"
+    hc_list = _attendance_list(hc_mentions, available - len(q_list)) if hc_mentions else "None"
+    event_details += q_list + hc_header + hc_list
 
     # Fallback sequence for preblast: rich text, plaintext, region default, global default
     if event.preblast_rich and isinstance(event.preblast_rich, dict):

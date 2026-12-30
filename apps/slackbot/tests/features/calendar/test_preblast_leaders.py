@@ -208,6 +208,63 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
     assert [block["action_id"] for block in info.action_blocks] == expected_actions
 
 
+def _preblast_with_attendance(attendance, slack_users):
+    with (
+        patch.object(event_preblast, "_build_event_instance_service") as evt_svc,
+        patch.object(event_preblast, "_build_attendance_service") as att_svc,
+        patch("f3_data_models.utils.DbManager.find_records", return_value=slack_users),
+    ):
+        evt_svc.return_value.get_by_id.return_value = _info([]).event_record
+        att_svc.return_value.get_planned_for_event_instance.return_value = attendance
+        return event_preblast.build_preblast_info(
+            region_record=MagicMock(team_id="T1", preblast_moleskin_template=None),
+            event_instance_id=EVENT_ID,
+        )
+
+
+def test_large_preblast_keeps_whole_mentions_count_and_buttons():
+    users = [SimpleNamespace(user_id=n, slack_id=f"U{n:010d}") for n in range(1, 206)]
+    attendance = [
+        AttendanceData(id=u.user_id, event_instance_id=EVENT_ID, user_id=u.user_id, attendance_type=Attendance_Type.pax)
+        for u in users
+    ]
+    info = _preblast_with_attendance(attendance, users)
+
+    text = info.preblast_blocks[0]["text"]["text"]
+    assert len(text) <= 3000
+    assert "*Q:* Open!\n*HC Count:* 205" in text
+    shown, omitted = text.split("*HCs:* ")[1].split(" and ")
+    mentions = shown.split()
+    assert mentions == [f"<@{u.slack_id}>" for u in users[: len(mentions)]]
+    assert omitted == f"{205 - len(mentions)} more"
+    assert [block["action_id"] for block in info.action_blocks] == [
+        actions.EVENT_PREBLAST_TAKE_Q,
+        actions.EVENT_PREBLAST_HC,
+    ]
+
+
+@pytest.mark.parametrize("count", [2, 4])
+def test_preblast_limits_long_escaped_names_on_both_q_and_hc_lines(count):
+    attendance = [
+        AttendanceData(
+            id=n,
+            event_instance_id=EVENT_ID,
+            user_id=n,
+            attendance_type=Attendance_Type.q if n == 1 else Attendance_Type.co_q,
+            f3_name="&" * 200,
+        )
+        for n in range(1, count + 1)
+    ]
+    info = _preblast_with_attendance(attendance, [])
+
+    text = info.preblast_blocks[0]["text"]["text"]
+    assert len(text) <= 3000
+    name = "@" + "&amp;" * 200
+    q_list = f"{name} {name}" + (" and 2 more" if count == 4 else "")
+    assert text.endswith(f"*Q:* {q_list}\n*HC Count:* {count}\n*HCs:* {count} more")
+    assert len(info.attendance_records) == count
+
+
 @pytest.mark.parametrize("member", [True, False])
 def test_reposts_replace_only_the_previous_message_and_keep_the_roster(member):
     info = _info(WITH_LEADERS, 1761800000.0001)
