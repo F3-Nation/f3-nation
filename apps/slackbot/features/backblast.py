@@ -1102,8 +1102,10 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     if create_or_edit == "edit":
         message_channel = safe_get(metadata, "channel_id")
         message_ts = safe_get(metadata, "message_ts")
-        file_list = safe_get(metadata, "files") if not file_list else file_list
-        file_ids = safe_get(metadata, "file_ids") if not file_ids else file_ids
+        if not uploaded_photo:
+            file_list = safe_get(metadata, "files") or file_list
+            file_ids = safe_get(metadata, "file_ids") or file_ids
+            low_rez_file_list = safe_get(metadata, actions.BACKBLAST_FILE + "_low_rez") or low_rez_file_list
     else:
         message_channel = None
         message_ts = None
@@ -1497,12 +1499,19 @@ COUNT: {count}
         return
 
     if image_upload_failed:
-        send_error_response(
-            body=body,
-            client=client,
-            error="Your backblast was saved, but the photo couldn't be uploaded. "
-            "Please edit the backblast to try adding it again.",
-        )
+        try:
+            send_error_response(
+                body=body,
+                client=client,
+                error="Your backblast was saved, but the photo couldn't be uploaded. "
+                "Please edit the backblast to try adding it again.",
+            )
+        except Exception:
+            logger.warning(
+                "slack.backblast.photo_warning_failed",
+                extra={"json_fields": {"event_instance_id": event_instance_id or safe_get(saved, "eventInstanceId")}},
+                exc_info=True,
+            )
 
     if res is None:
         client.chat_postMessage(
