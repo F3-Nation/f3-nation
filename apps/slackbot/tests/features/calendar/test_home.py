@@ -1622,8 +1622,9 @@ def test_filters_shorten_every_long_name_and_keep_the_selection():
     long_region = _region(200, "R" * 76, calendar_group_by_option="location")
     body = _region_body(
         {
+            actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"],
             actions.CALENDAR_HOME_REGION_SEARCH: ["200"],
-            actions.CALENDAR_HOME_AO_FILTER: ["ao:10"],
+            actions.CALENDAR_HOME_AO_FILTER: ["ao:10", "loc:50"],
             actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["1"],
         },
         action_id=actions.CALENDAR_HOME_AO_FILTER,
@@ -1644,9 +1645,9 @@ def test_filters_shorten_every_long_name_and_keep_the_selection():
 
     places = elements[actions.CALENDAR_HOME_AO_FILTER]
     assert [shown(g["options"]) for g in places["option_groups"]] == [["A" * 74 + "…"], ["L" * 74 + "…"]]
-    assert shown(places["initial_options"]) == ["A" * 74 + "…"]
+    assert shown(places["initial_options"]) == ["A" * 74 + "…", "L" * 74 + "…"]
     assert shown(elements[actions.CALENDAR_HOME_EVENT_TYPE_FILTER]["initial_options"]) == ["T" * 74 + "…"]
-    assert shown(elements[actions.CALENDAR_HOME_NEARBY_REGIONS]["options"]) == ["N" * 67 + "… (7 mi)"]
+    assert shown(elements[actions.CALENDAR_HOME_NEARBY_REGIONS]["initial_options"]) == ["N" * 67 + "… (7 mi)"]
     assert shown(elements[actions.CALENDAR_HOME_REGION_SEARCH]["initial_options"]) == ["R" * 74 + "…"]
 
 

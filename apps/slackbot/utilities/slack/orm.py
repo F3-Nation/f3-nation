@@ -205,7 +205,8 @@ def shorten_option_text(text: str, suffix: str = "") -> str:
     """The displayed text of an option, cut to 75 characters. `suffix` is added after the cut, so it always shows.
 
     One longer dropdown, search or overflow option makes Slack refuse the whole modal or message, or show no
-    search suggestions. This module's radio buttons and checkboxes aren't cut: Slack allows them 150.
+    search suggestions. This module's radio buttons and checkboxes aren't cut: Slack documents 75 for every
+    option but accepts 150 in those two.
     """
     limit = 75 - len(suffix)
     if text and len(text) > limit:
