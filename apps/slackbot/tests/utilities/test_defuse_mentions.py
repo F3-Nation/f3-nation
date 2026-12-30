@@ -88,6 +88,10 @@ def test_a_typed_link_with_an_ampersand_keeps_the_name_in_it():
     assert defuse_mentions(link.replace("&", "&amp;")) == link.replace("&", "&amp;")
 
 
-@pytest.mark.parametrize("before", ["https://a.com/?x=1&u=", "https://a.com/?x=1&", "https://a.com/?x=1&amp;", "&lt;"])
-def test_an_ampersand_does_not_shield_a_channel_mention(before):
-    assert defuse_mentions(f"{before}@here") == f"{before}@\u2060here"
+@pytest.mark.parametrize("before", ["&", "&amp;", "&lt;", "&gt;"])
+def test_a_name_right_after_an_ampersand_or_escape_in_a_url_is_defused(before):
+    assert defuse_mentions(f"https://a.com/x{before}@bob") == f"https://a.com/x{before}@\u2060bob"
+
+
+def test_a_channel_mention_after_an_ampersand_in_a_url_is_defused():
+    assert defuse_mentions("https://a.com/?x=1&u=@here") == "https://a.com/?x=1&u=@\u2060here"

@@ -475,11 +475,12 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
   // The Slack bot puts a word joiner (U+2060) after the "<" and "@" of a
   // mention typed from another region, in an event's name as well as its meta.
   // It can land in an address too, after a local part that ends in a symbol.
+  // Pasted text can already hold more than one.
   await sql`
     INSERT INTO event_instances (org_id, is_active, highlight, start_date,
       name, meta)
     VALUES (${ao.id}, true, false, current_date,
-      ${"Joiner-Mention Beatdown <\u2060@\u2060U0JOINNAME> <\u2060@\u2060W0JOINPIPE|Joe Joiner>"},
+      ${"Joiner-Mention Beatdown <\u2060@\u2060U0JOINNAME> <\u2060\u2060@\u2060\u2060W0JOINPIPE|Joe Joiner>"},
       ${sql.json({ backblast_fngs: "<\u2060@\u2060U0JOINMETA|Jim Joiner>, joiner-@\u2060gmail.com" })})`;
 
   // Phone numbers in a JSON meta field (not a prose column): SCRUB must fake
@@ -2958,7 +2959,7 @@ async function main(): Promise<void> {
     // The same id and an email with the Slack bot's word joiner inside them.
     await sql`
       UPDATE event_instances
-      SET meta = ${sql.json({ note: "Thanks <\u2060@\u2060UABC12345> and joiner-@\u2060gmail.com" })}
+      SET meta = ${sql.json({ note: "Thanks <\u2060@\u2060\u2060UABC12345> and joiner-@\u2060\u2060gmail.com" })}
       WHERE name = 'Hex-Mention Beatdown'`;
     const joinerSuite = spawnSync(
       "pnpm",
@@ -2980,6 +2981,7 @@ async function main(): Promise<void> {
       joinerSuite.status !== 0 &&
         /FAIL\s+Slack id sweep/.test(joinerOut) &&
         /FAIL\s+email sweep/.test(joinerOut) &&
+        joinerOut.includes("public.event_instances.meta") &&
         !joinerOut.includes("UABC12345") &&
         !joinerOut.includes("joiner-"),
       joinerSuite.status !== 0

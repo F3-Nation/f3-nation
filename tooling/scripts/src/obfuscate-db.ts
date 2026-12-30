@@ -244,7 +244,7 @@ function fakeSlackId(original: string): string {
 // dedicated email columns, so relational consistency holds there too. The
 // Slack bot can put a word joiner (U+2060) after the @ of a typed address.
 const EMAIL_REGEX =
-  /[A-Za-z0-9._%+-]+@\u2060?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+  /[A-Za-z0-9._%+-]+@\u2060*[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 // A North American phone number written with separators: 704-555-1234,
 // (704) 555-1234, 704.555.1234, +1 704 555 1234. Separators are required so
 // bare digit runs (Slack timestamps like 1791314072.092799, ids) don't match.
@@ -268,7 +268,7 @@ const PHONE_REGEX =
 // Uppercase only, as real ids are: it never matches a `<@Uf3…>` fake.
 // The Slack bot saves a mention typed from another region with a word joiner
 // (U+2060) after its "<" and "@", so that it notifies no one.
-const SLACK_MENTION_REGEX = /<\u2060?@\u2060?([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
+const SLACK_MENTION_REGEX = /<\u2060*@\u2060*([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
 
 function isAllowlistedEmail(email: string): boolean {
   // Already a sink address: final. (Old @obfuscated.f3nation.dev fakes are
@@ -287,7 +287,7 @@ function scrubText(value: string): string {
     (_match, id: string) => `<@${fakeSlackId(id)}>`,
   );
   const withoutEmails = withoutMentions.replace(EMAIL_REGEX, (match) => {
-    const email = match.replace("\u2060", "");
+    const email = match.replaceAll("\u2060", "");
     return isAllowlistedEmail(email) ? match : fakeEmail(email);
   });
   // fakePhone's own output (555-NXX-XXXX) is left as is, so a re-run is a no-op.

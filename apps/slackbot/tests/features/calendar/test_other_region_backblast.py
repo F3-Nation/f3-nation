@@ -1138,3 +1138,16 @@ def test_a_cut_never_leaves_part_of_a_name_that_mentions_the_channel(brook, refu
         section = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
         assert len(section) <= 3000
         assert not re.search(r"@here(?!ford)", section)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_cut_text_only_backblast_never_ends_in_part_of_an_escaped_character(refused):
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [
+        *([SlackApiError("refused", {"error": "invalid_blocks"})] if refused else []),
+        {"ts": "1"},
+    ]
+
+    orb._post_as_text(client, {"channel": "C"}, "x" * 3998 + "&amp;", 7)
+
+    assert client.chat_postMessage.call_args.kwargs["text"] == "x" * 3998
