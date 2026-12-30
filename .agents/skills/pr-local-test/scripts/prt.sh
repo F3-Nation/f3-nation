@@ -589,6 +589,8 @@ cmd_exec() {
 
 cmd_psql() {
   load_run "$1"; shift
+  # The container comes from the run's own Compose file, so its psql may be someone else's program.
+  require_own_run
   local cid; cid=$(pg_container); [ -n "$cid" ] || die "Postgres isn't up; run setup"
   exec docker exec -i "$cid" psql -U f3local -d f3nation -v ON_ERROR_STOP=1 "$@"
 }

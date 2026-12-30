@@ -11,7 +11,7 @@
 #   - init and update list commits this repository has no record of making here, and run them only when
 #     --approved names the exact head
 #   - init stops when the PR's head changes between the ownership check and the fetch
-#   - setup, serve, exec and update refuse a run with no recorded ownership; info and down still
+#   - setup, serve, exec, psql and update refuse a run with no recorded ownership; info and down still
 #     work, and no command sources that run's .env
 #   - a failed update is retried
 #   - setup after a failed update rebuilds the pending revision, and the head returning to the
@@ -497,7 +497,7 @@ assert_eq "tested_sha is unchanged" "$second" "$(jq -r .tested_sha "$run_own/sta
 jq 'del(.own)' "$run_own/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_own/state.json"
 # Its .env may hold someone else's code too, so no command may source it, refused or not.
 echo "touch '$tmp_dir/sourced'" >>"$run_own/wt/.env"
-for args in "setup $run_own" "serve $run_own map" "exec $run_own -- touch $tmp_dir/ran" "update $run_own --approved $pushed"; do
+for args in "setup $run_own" "serve $run_own map" "exec $run_own -- touch $tmp_dir/ran" "psql $run_own" "update $run_own --approved $pushed"; do
   # shellcheck disable=SC2086 # split into the subcommand and its arguments
   out="$(bash "$prt" $args 2>&1)"
   assert_eq "${args%% *} refuses a run with no recorded ownership" "1" "$?"
@@ -506,7 +506,7 @@ done
 assert_eq "exec ran nothing" "no" "$([ -e "$tmp_dir/ran" ] && echo yes || echo no)"
 bash "$prt" info "$run_own" >/dev/null 2>&1
 assert_eq "info still works on it" "0" "$?"
-for args in "stop $run_own map" "psql $run_own" "down-db $run_own"; do
+for args in "stop $run_own map" "down-db $run_own"; do
   # shellcheck disable=SC2086 # split into the subcommand and its arguments
   bash "$prt" $args >/dev/null 2>&1 </dev/null
 done
