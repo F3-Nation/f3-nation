@@ -1364,6 +1364,26 @@ def test_a_moleskin_linking_channels_without_a_name_still_posts_and_saves(
         assert "channel_id=CPRIVATE" in record.message and "slack_error=channel_not_found" in record.message
 
 
+def test_a_failed_channel_lookup_for_another_reason_does_not_post_or_save(
+    submission_body, posting_context, region_record
+):
+    moleskin = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "channel", "channel_id": "CPRIVATE"}]}],
+    }
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_MOLESKIN][actions.BACKBLAST_MOLESKIN]["rich_text_value"] = moleskin
+    client = posting_context.client
+    client.conversations_list.return_value = {"channels": []}
+    client.conversations_info.side_effect = SlackApiError("ratelimited", {"ok": False, "error": "ratelimited"})
+
+    with pytest.raises(SlackApiError):
+        _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    client.chat_postMessage.assert_not_called()
+    posting_context.save.assert_not_called()
+
+
 def test_a_failed_save_takes_down_the_new_post_and_reports_the_reason(submission_body, posting_context, region_record):
     posting_context.save.side_effect = F3ApiError(400, json.dumps({"message": "Every attendee must be an active user"}))
     logger = MagicMock()

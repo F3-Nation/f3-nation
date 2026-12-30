@@ -262,6 +262,8 @@ def _channel_names_by_id(channel_ids: List[str], client: WebClient) -> Dict[str,
             try:
                 channel_info_dict = client.conversations_info(channel=channel_id)
             except SlackApiError as error:
+                if error.response.get("error") != "channel_not_found":
+                    raise
                 # A channel the bot can't see (e.g. private) has no name to show; the caller still goes on.
                 log_error_event(
                     logging.getLogger(__name__),
