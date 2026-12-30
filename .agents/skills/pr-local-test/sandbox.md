@@ -49,10 +49,11 @@ calls it.
    give the user the run's link with the reason its page or the helper's error gives. If neither
    gives one, say the reason isn't known.
 6. **Post (Phases 5 and 6).** The tested commit is `<sha>`: use it wherever Phase 6 and its
-   **Finish** read `tested_sha` from `state.json`, which this run doesn't have. The review's
-   **How this was checked** line says the test ran on a throwaway GitHub machine, links the run, says
-   its screenshots and logs can be downloaded there for three days, and that the pull request's code
-   could have influenced what it reports.
+   **Finish** read `tested_sha` from `state.json`, which this run doesn't have. In the review's
+   **How this was checked** line, name the checks actually done. If no GitHub run started, say why.
+   Link each run that did, and say it ran on a throwaway GitHub machine and that the pull request's
+   code could have influenced what it reports. Say that screenshots and logs can be downloaded there
+   for three days only if the run saved some.
 7. **Clean up on every exit.** If a GitHub run hasn't ended, cancel it
    (`gh run cancel <run-id> --repo F3-Nation/f3-nation`), and if that fails, ask the user to cancel it
    from its link. Then delete both refs (`git update-ref -d "$REF"` and the same for
@@ -60,7 +61,7 @@ calls it.
 
 ## Run a test
 
-Use the copy of the helper that [step 2](#run-the-whole-test) took from `main`:
+Use the helper copied from `main` when [fetching the pull request to read](#run-the-whole-test):
 
 ```bash
 S="$RUN/helper/sandbox.sh"

@@ -12,7 +12,8 @@ Build a throwaway sandbox for a PR, test what the code actually changed, post th
 delete the sandbox. The user keeps working in their own checkout, with their own Docker services
 and dev servers, the whole time, and several runs can go at once.
 
-**Whose PR it is decides where it runs.** Compare
+**Whose PR it is decides where it runs.** First run the GitHub read check from
+[Phase 0](#phase-0--pre-flight-read-only), and stop if it fails. Then compare
 `gh pr view <N> --json author --jq .author.login` with `gh api user --jq .login`:
 
 | The PR's author       | Where it runs                                                                                                                                         |
