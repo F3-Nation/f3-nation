@@ -401,7 +401,8 @@ commands in [Check commits from others](#check-commits-from-others), stopping if
 
 ```bash
 (
-  commits="$(git rev-list <headRefOid> ^<BASE_SHA>)" && [ -n "$commits" ] || exit 1
+  commits="$(git rev-list <headRefOid> ^<BASE_SHA>)" || exit 1
+  [ -n "$commits" ] || { echo "complete: 0 commits checked"; exit 0; }
   log="$(git log -g --branches --format='%H %gs')" || exit 1
   made="$(printf '%s\n' "$log" | sed -nE 's/^([0-9a-f]+) commit( \((initial|merge)\))?: .*/\1/p')" || exit 1
   printf '%s\n' "$commits" | while read -r sha; do
@@ -500,16 +501,17 @@ whoever creates the commit sets. So the run keeps its own list: right after each
 merge it makes, it notes `git rev-parse HEAD`. Under `deliver-issue`, that list covers the
 whole delivery run, Phase 1 included.
 
-Each `git fetch` overwrites `FETCH_HEAD`, so note the SHA after each one:
+Take the base branch's SHA from GitHub, not from `FETCH_HEAD`: another fetch in the same worktree
+can replace that, and a wrong base hides commits from the list.
 
 ```bash
 gh pr view <number> --repo <BASE_REPO> --json baseRefName --jq .baseRefName
-git fetch "https://github.com/<BASE_REPO>.git" "<baseRefName>"
-git rev-parse FETCH_HEAD
+gh api "repos/<BASE_REPO>/git/ref/heads/<baseRefName>" --jq .object.sha
+git fetch --no-write-fetch-head "https://github.com/<BASE_REPO>.git" <BASE_SHA>
 git rev-list --parents <FROM>..<PR_SHA> ^<BASE_SHA>
 ```
 
-The third command prints the base branch's SHA (`BASE_SHA`). `PR_SHA` is the PR commit being
+The second command prints the base branch's SHA (`BASE_SHA`). `PR_SHA` is the PR commit being
 checked. `FROM` is the last commit already checked (`HEAD`, for a branch that moved since this
 run pushed); to check the whole PR, leave out `<FROM>..`. Each line of the last command is a
 commit followed by its parents. Every one must pass one of these, or stop:
