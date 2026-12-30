@@ -3546,7 +3546,7 @@
         ]
       },
       "post": {
-        "description": "Generate a new API key for programmatic access. The key needs at least one role (editor or admin) on a specific organization, and the caller must be admin on every organization assigned. Public reads need no key.",
+        "description": "Generate a new API key for programmatic access. The key needs at least one role on a specific organization: editor, admin, or achievement_awards, which is accepted only on F3 Nation. The caller must be admin on every organization assigned. Public reads need no key.",
         "operationId": "apiKey.create",
         "parameters": [
           {
@@ -3592,7 +3592,8 @@
                         "roleName": {
                           "enum": [
                             "editor",
-                            "admin"
+                            "admin",
+                            "achievement_awards"
                           ],
                           "type": "string"
                         }

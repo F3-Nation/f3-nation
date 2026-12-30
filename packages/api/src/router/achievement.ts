@@ -888,8 +888,7 @@ export const achievementRouter = {
     )
     .handler(async ({ context: ctx, input }) => {
       await ctx.assertPermissionsOnOrg(F3_NATION_ORG_ID);
-      const today = todayCentral();
-      if (input.earnedOn > today) {
+      if (input.earnedOn > todayCentral()) {
         throw badRequest("The date earned can't be in the future");
       }
 
@@ -933,7 +932,8 @@ export const achievementRouter = {
         const awarded = await insertAwards(tx, activeIds, {
           achievementId: input.id,
           ...period,
-          dateAwarded: today,
+          // Read again: the locks may have been waited for past midnight.
+          dateAwarded: todayCentral(),
           meta: { source: input.source },
         });
 

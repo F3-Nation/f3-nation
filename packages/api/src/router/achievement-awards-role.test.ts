@@ -71,7 +71,7 @@ describe("granting the achievement awards role", () => {
       .where(eq(schema.rolesXApiKeysXOrg.apiKeyId, apiKeyId));
 
   const awardsGrant = {
-    roleName: "achievement_awards",
+    roleName: "achievement_awards" as const,
     orgId: F3_NATION_ORG_ID,
   };
 
@@ -129,6 +129,53 @@ describe("granting the achievement awards role", () => {
       { apiKeyId: id, orgId: F3_NATION_ORG_ID, removed: true },
     );
     expect(await grants(id)).toEqual([stravaGrant]);
+  });
+
+  it("lets a nation admin create a key that holds only this role", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+
+    const key = await createTestClient().apiKey.create({
+      name: "award job",
+      roles: [awardsGrant],
+    });
+    createdKeyIds.push(key.id);
+
+    expect(await grants(key.id)).toEqual([awardsGrant]);
+  });
+
+  it("refuses to create a key with it on a region, or for a region admin", async () => {
+    const name = `refused ${uniqueId()}`;
+    const create = (orgId: number) =>
+      createTestClient().apiKey.create({
+        name,
+        roles: [{ orgId, roleName: "achievement_awards" }],
+      });
+    const session = await createNationAdminSession();
+    await mockAuthWithSession(session);
+    await expect(create(regionId)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+
+    const roles = [
+      { orgId: regionId, orgName: "Region", roleName: "admin" as const },
+    ];
+    await mockAuthWithSession({
+      ...session,
+      roles,
+      user: { ...session.user, roles },
+    });
+    await expect(create(F3_NATION_ORG_ID)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(create(regionId)).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+    });
+    expect(
+      await db
+        .select()
+        .from(schema.apiKeys)
+        .where(eq(schema.apiKeys.name, name)),
+    ).toEqual([]);
   });
 
   it("creates the role's one row when two first grants arrive together", async () => {

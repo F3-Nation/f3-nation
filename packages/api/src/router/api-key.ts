@@ -6,11 +6,13 @@ import { and, desc, eq, gt, inArray, isNull, or, schema, sql } from "@acme/db";
 
 import { UserRole } from "@acme/shared/app/enums";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
+import { isServiceRole } from "@acme/shared/app/permissions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 
 import { ACT_FOR_USERS_ROLE } from "../acting-user";
 import {
   assertServiceRoleOrg,
+  getOrCreateServiceRoleId,
   grantServiceRole,
   revokeServiceRole,
 } from "../lib/service-role-grant";
@@ -20,6 +22,9 @@ import { logError, logInfo, logWarn } from "../logger";
 import type { Context } from "../shared";
 import { userSessionAdminProcedure } from "../shared";
 
+/** The one service role a key can be created with, so the award job's key can hold it alone. */
+const ACHIEVEMENT_AWARDS_ROLE = "achievement_awards";
+
 const createApiKeySchema = z.object({
   name: z.string().min(1, { error: "Name is required" }),
   description: z.string().optional(),
@@ -28,7 +33,7 @@ const createApiKeySchema = z.object({
   roles: z
     .object({
       orgId: z.number(),
-      roleName: z.enum(["editor", "admin"]),
+      roleName: z.enum(["editor", "admin", ACHIEVEMENT_AWARDS_ROLE]),
     })
     .array()
     .min(1, { error: "An API key needs at least one role" }),
@@ -364,7 +369,7 @@ export const apiKeyRouter = {
       tags: ["api-key"],
       summary: "Create API key",
       description:
-        "Generate a new API key for programmatic access. The key needs at least one role (editor or admin) on a specific organization, and the caller must be admin on every organization assigned. Public reads need no key.",
+        "Generate a new API key for programmatic access. The key needs at least one role on a specific organization: editor, admin, or achievement_awards, which is accepted only on F3 Nation. The caller must be admin on every organization assigned. Public reads need no key.",
     })
     .output(
       z.object({
@@ -392,6 +397,11 @@ export const apiKeyRouter = {
     .handler(async ({ context: ctx, input }) => {
       const { roles } = input;
       const expiresAt = input.expiresAt ?? null;
+      for (const role of roles) {
+        if (role.roleName === ACHIEVEMENT_AWARDS_ROLE) {
+          assertServiceRoleOrg(role.roleName, role.orgId);
+        }
+      }
 
       // Check permissions for each org-role combination (one hierarchy query
       // per chunk of up to 10,000 orgs; the first denied role in request
@@ -401,7 +411,8 @@ export const apiKeyRouter = {
         db: ctx.db,
         checks: roles.map((role) => ({
           orgId: role.orgId,
-          roleName: role.roleName,
+          // Giving a service role takes admin; a caller never holds one.
+          roleName: isServiceRole(role.roleName) ? "admin" : role.roleName,
         })),
       });
       const deniedIndex = permissionChecks.findIndex(
@@ -420,7 +431,7 @@ export const apiKeyRouter = {
         !canManage({
           ownerId: ctx.session?.id ?? null,
           roleOrgIds: roles.map((r) => r.orgId),
-          // `create` grants only editor and admin.
+          // `create` can't grant act-for-users.
           actsForUsers: false,
         })
       ) {
@@ -458,6 +469,12 @@ export const apiKeyRouter = {
             .where(inArray(schema.roles.name, roleNames));
 
           const roleMap = new Map(roleRecords.map((r) => [r.name, r.id]));
+          if (roleNames.includes(ACHIEVEMENT_AWARDS_ROLE)) {
+            roleMap.set(
+              ACHIEVEMENT_AWARDS_ROLE,
+              await getOrCreateServiceRoleId(tx, ACHIEVEMENT_AWARDS_ROLE),
+            );
+          }
 
           // Insert org associations with roles
           await tx.insert(schema.rolesXApiKeysXOrg).values(

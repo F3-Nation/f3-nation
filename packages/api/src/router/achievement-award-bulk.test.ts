@@ -429,18 +429,25 @@ describe("automatic achievement awards", () => {
       expect((await readAwards(row.id)).map((r) => r.userId)).toEqual(userIds);
     });
 
-    it("refuses when turning automatic awards off commits while the call waits", async () => {
-      const row = await insertAchievement();
-      const userIds = await createUsers(1);
+    /**
+     * Holds the achievement's row lock with `autoAward` set in an open
+     * transaction, runs `whileWaiting` once a bulk award is blocked on it, then
+     * commits. Returns the call's result, or the error it was refused with.
+     */
+    const awardAcrossLock = async (
+      input: { id: number; userIds: number[] },
+      autoAward: boolean,
+      whileWaiting: () => void = () => undefined,
+    ) => {
       let release!: () => void;
       const gate = new Promise<void>((resolve) => (release = resolve));
       let locked!: (pid: number) => void;
       const held = new Promise<number>((resolve) => (locked = resolve));
-      const turningOff = db.transaction(async (tx) => {
+      const holding = db.transaction(async (tx) => {
         await tx
           .update(schema.achievements)
-          .set({ autoAward: false })
-          .where(eq(schema.achievements.id, row.id));
+          .set({ autoAward })
+          .where(eq(schema.achievements.id, input.id));
         const [backend] = await tx.execute<{ pid: number }>(
           sql`SELECT pg_backend_pid() AS pid`,
         );
@@ -449,25 +456,52 @@ describe("automatic achievement awards", () => {
       });
       try {
         const pid = await held;
-        const outcome = awardBulk({ id: row.id, userIds }).then(
-          () => "awarded",
-          (error: unknown) => error,
-        );
+        const outcome = awardBulk(input).catch((error: unknown) => error);
         await vi.waitFor(async () => {
           const waiting = await db.execute(
             sql`SELECT 1 FROM pg_stat_activity WHERE ${pid}::int = ANY(pg_blocking_pids(pid))`,
           );
           expect(waiting).toHaveLength(1);
         }, 5_000);
+        whileWaiting();
         release();
-        await turningOff;
-
-        expect(await outcome).toMatchObject({ code: "BAD_REQUEST" });
-        expect(await readAwards(row.id)).toEqual([]);
+        await holding;
+        return await outcome;
       } finally {
         release();
-        await turningOff.catch(() => undefined);
+        await holding.catch(() => undefined);
       }
+    };
+
+    it("refuses when turning automatic awards off commits while the call waits", async () => {
+      const row = await insertAchievement();
+      const userIds = await createUsers(1);
+
+      expect(
+        await awardAcrossLock({ id: row.id, userIds }, false),
+      ).toMatchObject({ code: "BAD_REQUEST" });
+      expect(await readAwards(row.id)).toEqual([]);
+    });
+
+    it("stores the day it was saved when midnight passes while the call waits", async () => {
+      const row = await insertAchievement();
+      const userIds = await createUsers(1);
+      // 04:59 UTC on June 2 is 23:59 on June 1 in Central time.
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-06-02T04:59:00Z"),
+      });
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+
+      await awardAcrossLock({ id: row.id, userIds }, true, () =>
+        vi.setSystemTime(new Date("2026-06-02T05:01:00Z")),
+      );
+
+      expect(await readAwards(row.id)).toMatchObject([
+        { dateAwarded: "2026-06-02 00:00:00" },
+      ]);
     });
   });
 
@@ -517,41 +551,28 @@ describe("automatic achievement awards", () => {
     });
 
     /**
-     * A client sending a real API key as its bearer token. The key holds the
-     * achievement awards role, granted through the endpoint, and `editorOrgId`
-     * adds editor on that org.
+     * A client sending a real API key as its bearer token. A nation admin
+     * creates the key with the achievement awards role, plus editor on
+     * `editorOrgId` when given.
      */
     const bearerClient = async (editorOrgId?: number) => {
-      const [ownerId] = await createUsers(1);
-      const rawKey = `bulk-bearer-${uniqueId()}`;
-      const [key] = await db
-        .insert(schema.apiKeys)
-        .values({ name: "bulk bearer", ownerId: ownerId!, key: rawKey })
-        .returning({ id: schema.apiKeys.id });
-      if (!key) throw new Error("key insert failed");
-      createdKeyIds.push(key.id);
-      if (editorOrgId !== undefined) {
-        const [role] = await db
-          .select({ id: schema.roles.id })
-          .from(schema.roles)
-          .where(eq(schema.roles.name, "editor"));
-        await db.insert(schema.rolesXApiKeysXOrg).values({
-          apiKeyId: key.id,
-          roleId: role!.id,
-          orgId: editorOrgId,
-        });
-      }
       await mockAuthWithSession(await createNationAdminSession());
-      await createTestClient().apiKey.grantAchievementAwards({
-        id: key.id,
-        orgId: F3_NATION_ORG_ID,
+      const key = await createTestClient().apiKey.create({
+        name: "bulk bearer",
+        roles: [
+          { orgId: F3_NATION_ORG_ID, roleName: "achievement_awards" },
+          ...(editorOrgId === undefined
+            ? []
+            : [{ orgId: editorOrgId, roleName: "editor" as const }]),
+        ],
       });
+      createdKeyIds.push(key.id);
       await mockAuthWithSession(null);
       return createRouterClient(router, {
         context: () => ({
           reqHeaders: new Headers({
             [Header.Client]: Client.ORPC,
-            [Header.Authorization]: `Bearer ${rawKey}`,
+            [Header.Authorization]: `Bearer ${key.secret}`,
           }),
         }),
       });

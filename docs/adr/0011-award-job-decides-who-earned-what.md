@@ -36,7 +36,7 @@ the threshold.**
   users. The job sends a date inside the period, never a year and period
   number.
 - The job owns the counting: metrics, thresholds and filters.
-- The job calls the API with its own key. The key holds one role,
+- The job calls the API with its own key, created with one role and no other:
   `achievement_awards`, whose only permission covers the two endpoints the job
   needs. No other role includes that permission, so an existing admin key
   can't use them ([ADR 0002](0002-permission-based-authorization.md)).

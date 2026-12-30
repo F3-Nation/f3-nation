@@ -124,6 +124,9 @@ award saved one way blocks the other for the same period.
 - **AC-13** — GIVEN an API key whose only role is `achievement_awards` WHEN it
   calls anything that needs a permission or a signed-in caller, other than the
   two automatic award endpoints, THEN it is refused.
+- **AC-14** — GIVEN an F3 Nation admin WHEN they create an API key with
+  `achievement_awards` as its only role THEN the key holds that role on F3 Nation
+  and no editor or admin role.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -137,10 +140,10 @@ award saved one way blocks the other for the same period.
 A PAX awarded by hand must be active but can be from any region, so a region
 can award a visitor.
 
-| Action                                             | Allowed                                              | Explicitly denied                                                                                |
-| -------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Call `achievement.auto` or `achievement.awardBulk` | An API key holding `achievement_awards` on F3 Nation | Everyone else: signed-in people, admin keys without the role, and calls made on behalf of a user |
-| Grant or revoke `achievement_awards`               | An F3 Nation admin signed in with their own account  | API keys and other admins; giving it to a person, or on any org but F3 Nation                    |
+| Action                                                        | Allowed                                              | Explicitly denied                                                                                |
+| ------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Call `achievement.auto` or `achievement.awardBulk`            | An API key holding `achievement_awards` on F3 Nation | Everyone else: signed-in people, admin keys without the role, and calls made on behalf of a user |
+| Create a key with `achievement_awards`, or grant or revoke it | An F3 Nation admin signed in with their own account  | API keys and other admins; giving it to a person, or on any org but F3 Nation                    |
 
 ## 6. Out of scope / non-goals
 

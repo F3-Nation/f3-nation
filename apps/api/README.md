@@ -85,12 +85,17 @@ curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/strava-credentials/1"
 
 #### Automatic achievement awards
 
-Listing the automatic achievement rules and saving awards in bulk is a separate role, `achievement_awards`. It includes only the permission `achievements.award_bulk`, so `admin` does not imply it. It is granted, revoked and restricted to API keys the same way as `strava_credentials`.
+Listing the automatic achievement rules and saving awards in bulk is a separate role, `achievement_awards`. It includes only the permission `achievements.award_bulk`, so `admin` does not imply it. It is granted, revoked and restricted to API keys the same way as `strava_credentials`. A key can also be created with it as its only role.
 
-The API trusts the key: it checks that each user is active, not that they earned the award. Give the role only to the award job's own key.
+The API trusts the key: it checks that each user is active, not that they earned the award. Give the role only to the award job's own key, and create that key with no other role: granting it to an existing key leaves the key's editor or admin access in place.
 
 ```bash
-# Grant: the key may read the automatic rules and save awards
+# Create a key that can do nothing else. The response's `secret` is shown only once
+curl -X POST "https://api.f3nation.com/v1/api-key" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Award job", "roles": [{"orgId": 1, "roleName": "achievement_awards"}]}'
+
+# Or grant it to an existing key
 curl -X POST "https://api.f3nation.com/v1/api-key/KEY_ID/achievement-awards" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
   -d '{"orgId": 1}'

@@ -27,6 +27,37 @@ export const assertServiceRoleOrg = (roleName: ServiceRole, orgId: number) => {
   if (orgId !== F3_NATION_ORG_ID) throw nationOnly(roleName);
 };
 
+type Tx = Parameters<Parameters<Context["db"]["transaction"]>[0]>[0];
+
+/** The id of a service role's row, which the role's first grant creates. */
+export const getOrCreateServiceRoleId = async (
+  tx: Tx,
+  roleName: ServiceRole,
+): Promise<number> => {
+  // `roles.name` has no unique constraint, so the lock keeps two concurrent
+  // first grants from each creating the role's row.
+  await tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext(${`roles:${roleName}`}))`,
+  );
+  const [existing] = await tx
+    .select({ id: schema.roles.id })
+    .from(schema.roles)
+    .where(eq(schema.roles.name, roleName))
+    .limit(1);
+  if (existing) return existing.id;
+
+  const [inserted] = await tx
+    .insert(schema.roles)
+    .values({ name: roleName, description: ROLE_ROWS[roleName].description })
+    .returning({ id: schema.roles.id });
+  if (!inserted) {
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: `Could not create the ${ROLE_ROWS[roleName].label} role`,
+    });
+  }
+  return inserted.id;
+};
+
 /**
  * Gives an API key a service role on F3 Nation, creating the role's row on its
  * first grant. Changes nothing when the key already holds it. The caller
@@ -45,33 +76,7 @@ export const grantServiceRole = async (
   if (org?.orgType !== "nation") throw nationOnly(roleName);
 
   await ctx.db.transaction(async (tx) => {
-    // `roles.name` has no unique constraint, so the lock keeps two concurrent
-    // first grants from each creating the role's row.
-    await tx.execute(
-      sql`SELECT pg_advisory_xact_lock(hashtext(${`roles:${roleName}`}))`,
-    );
-    const [existingRole] = await tx
-      .select({ id: schema.roles.id })
-      .from(schema.roles)
-      .where(eq(schema.roles.name, roleName))
-      .limit(1);
-    const inserted = existingRole
-      ? undefined
-      : (
-          await tx
-            .insert(schema.roles)
-            .values({
-              name: roleName,
-              description: ROLE_ROWS[roleName].description,
-            })
-            .returning({ id: schema.roles.id })
-        )[0];
-    const roleId = existingRole?.id ?? inserted?.id;
-    if (roleId === undefined) {
-      throw new ORPCError("INTERNAL_SERVER_ERROR", {
-        message: `Could not create the ${ROLE_ROWS[roleName].label} role`,
-      });
-    }
+    const roleId = await getOrCreateServiceRoleId(tx, roleName);
     const [existingGrant] = await tx
       .select({ apiKeyId: schema.rolesXApiKeysXOrg.apiKeyId })
       .from(schema.rolesXApiKeysXOrg)
