@@ -261,6 +261,7 @@ jobs:
       !github.event.repository.private
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    environment: pr-sandbox-test
     permissions:
       contents: read
       pull-requests: read
@@ -307,7 +308,8 @@ a permission for every job|permissions: {}|permissions: write-all
 a self-hosted machine|runs-on: ubuntu-latest|runs-on: [self-hosted]
 the shared cache|cache-mode: none|cache-mode: read-write
 a cache setting on the job|    timeout-minutes: 45|    timeout-minutes: 45\n    cache-mode: read-write
-an environment|    timeout-minutes: 45|    timeout-minutes: 45\n    environment: production
+another environment|environment: pr-sandbox-test|environment: production
+no environment|    environment: pr-sandbox-test|
 another job|jobs:|jobs:\n  other:\n    runs-on: ubuntu-latest
 another secret|secrets.MAPS_TEST_KEY|secrets.TURBO_TOKEN
 a second secret|          CHECKS:|          X: ${{ secrets['TURBO_TOKEN'] }}\n          CHECKS:

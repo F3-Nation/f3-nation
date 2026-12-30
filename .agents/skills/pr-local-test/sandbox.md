@@ -94,8 +94,8 @@ fails when the workflow loses one of these:
 
 - **No secret except the Maps test key.** PR code can read that key, so treat it as public: it
   belongs to its own Google Cloud project, and Google refuses requests past its daily caps. Set
-  those caps before saving the key as the secret. Never put a developer's, preview or production key
-  there.
+  those caps before saving the key as `MAPS_TEST_KEY` in the `pr-sandbox-test` environment, which
+  only workflows on `main` can use. Never put a developer's, preview or production key there.
 - **A read-only token**, given only to the step before PR code runs.
 - **`cache-mode: none`**, because trusted builds restore from `main`'s cache.
 - **The workflow on `main`**, so a pull request can't change its own test.

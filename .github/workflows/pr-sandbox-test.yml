@@ -58,6 +58,8 @@ jobs:
     # public repositories.
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    # Holds the Maps test key, and lets only main's workflows read it.
+    environment: pr-sandbox-test
     permissions:
       contents: read # check out main and the PR
       pull-requests: read # read the PR's branch and newest commit
