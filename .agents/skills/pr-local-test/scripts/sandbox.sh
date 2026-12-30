@@ -26,9 +26,10 @@ require_pr_and_sha() {
 }
 require_run_id() { [[ "$1" =~ ^[0-9]+$ ]] || die "'$1' isn't a run id"; }
 
-# The runs that tested this commit, for any pull request, as a JSON array. The list isn't filtered
-# by GitHub, which would then give only the newest 1,000. Only runs started by hand on main count:
-# a pull request can change its own copy of the workflow to run by itself, under any title.
+# The runs that count toward this commit's limit, for any pull request, as a JSON array. The list
+# isn't filtered by GitHub, which would then give only the newest 1,000. Only runs started by hand
+# on main count: a pull request can change its own copy of the workflow to run by itself, under any
+# title.
 runs_for() {
   gh api --method GET --paginate "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f per_page=100 \
     | jq -s --arg title "^PR [1-9][0-9]* at $1\$" '[.[].workflow_runs[]

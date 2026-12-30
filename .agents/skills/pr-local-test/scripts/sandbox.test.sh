@@ -312,10 +312,15 @@ check("fails before it is awaited", async () => {
   await new Promise((resolve) => setTimeout(resolve, 200));
   await sent;
 });
+check("doesn't wait", () => { api("/", { method: "POST" }); });
 check("next", () => {});
 JS
 expect "a request to an API that is down" 0 "PASS next" checks
-report_is '[.checks[].status] == ["fail", "fail", "pass"]' "a request to an API that is down"
+report_is '[.checks[].status] == ["fail", "fail", "pass", "pass"]' "a request to an API that is down"
+report_is '[.checks[].notes] == [[], [], ["a request to the API failed: ECONNREFUSED"], []]' "a refused request that a check didn't wait for"
+echo 'import { api, check } from "./sandbox-checks.mjs"; api("/"); check("next", () => {});' >"$run_dir/checks/plan.mjs"
+expect "a refused request outside a check" 1 "" checks
+report_is '(.complete | not) and .checks == [] and (.error | contains("outside a check failed: ECONNREFUSED"))' "a refused request outside a check"
 
 # An app that is up keeps its mode unless the script asks for another.
 jq --argjson p "$closed_port" '.servers = [{app: "api", mode: "start"}] | .ports.api = $p' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
@@ -397,6 +402,25 @@ echo 'import { check, serve } from "./sandbox-checks.mjs"; check("starts", () =>
 : >"$CALLS"
 HOW=stays expect "an app that the last check can't stop" 1 "FAIL starts" checks
 report_is '(.complete | not) and (.error | contains("be stopped"))' "an app that the last check can't stop"
+stop_servers
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check, serve } from "./sandbox-checks.mjs";
+try { serve("map"); } catch {}
+check("next", () => {});
+JS
+: >"$CALLS"
+HOW=stays expect "an app that setup can't stop" 1 "" checks
+report_is '(.complete | not) and .checks == [] and (.error | contains("be stopped"))' "an app that setup can't stop"
+stop_servers
+# An API that didn't start was sent nothing, so the plan goes on.
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { api, check } from "./sandbox-checks.mjs";
+check("asks", () => api("/"));
+check("next", () => {});
+JS
+: >"$CALLS"
+HOW=fails expect "an API that fails to start" 0 "FAIL asks: serve failed: never answered" checks
+report_is '[.checks[].status] == ["fail", "pass"]' "an API that fails to start"
 stop_servers
 
 cat >"$run_dir/checks/plan.mjs" <<'JS'

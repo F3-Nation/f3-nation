@@ -32,6 +32,8 @@ export const SIZES = {
 
 const planned = [];
 const report = [];
+// What the check script asked the API outside its checks.
+const setupRequests = [];
 const usage = { mapLoads: 0, searchSuggestions: 0, placeLookups: 0 };
 const browsers = new Map();
 let shots = 0;
@@ -202,7 +204,7 @@ export function apiKey(role, org = 1) {
 export function api(pathname, options = {}) {
   const own = caller();
   const sent = request(pathname, options);
-  own?.requests.push(sent);
+  (own?.requests ?? setupRequests).push(sent);
   // Node ends the whole run when a promise fails before anything waits for it. Whoever awaits this
   // one still gets the error.
   sent.catch(() => undefined);
@@ -212,7 +214,8 @@ export function api(pathname, options = {}) {
 async function request(pathname, options) {
   const { method = "GET", key, body, headers = {} } = options;
   serve("api");
-  const response = await fetch(url("api", pathname), {
+  const target = url("api", pathname);
+  const init = {
     method,
     headers: {
       client: "pr-local-test",
@@ -222,13 +225,33 @@ async function request(pathname, options) {
     },
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_SECONDS * 1000),
-  });
-  const text = await response.text();
+  };
+  let response;
+  let text;
+  try {
+    response = await fetch(target, init);
+    text = await response.text();
+  } catch (error) {
+    // Only a refused connection proves that nothing was sent. After any other failure, such as a
+    // timeout or a dropped connection, the API may still be working on it.
+    if (error?.cause?.code !== "ECONNREFUSED") {
+      stuck ??= "a request to the API may still be running";
+    }
+    throw error;
+  }
   try {
     return { status: response.status, body: JSON.parse(text) };
   } catch {
     return { status: response.status, body: text };
   }
+}
+
+/** Waits for every request to end. Returns why each failed one did. */
+async function failures(requests) {
+  const ended = await Promise.allSettled(requests);
+  return ended
+    .filter(({ status }) => status === "rejected")
+    .map(({ reason }) => reason?.cause?.code ?? reason?.message ?? reason);
 }
 
 /** Creates a user who has finished onboarding, with an optional role on an org. */
@@ -439,13 +462,11 @@ async function runCheck({ name, fn }, index) {
   own.over = true;
   clearTimeout(timer);
   // A request outlives a check that ran out of time, and could change data during the next one.
-  const sent = await Promise.allSettled(own.requests);
-  // Only a refused connection proves that nothing was sent. After any other failure, such as a
-  // timeout or a dropped connection, the API may still be working on it.
-  const unsure = ({ status, reason }) =>
-    status === "rejected" && reason?.cause?.code !== "ECONNREFUSED";
-  if (sent.some(unsure)) {
-    stuck ??= `"${name}" sent the API a request that may still be running`;
+  const failed = await failures(own.requests);
+  // A check that didn't wait for its request passes without knowing that it failed.
+  if (status === "pass") {
+    for (const why of failed)
+      addNote(own, `a request to the API failed: ${why}`);
   }
   for (const page of own.pages) {
     await page
@@ -462,6 +483,9 @@ async function runPlan() {
   const started = Date.now();
   try {
     await import("./plan.mjs");
+    const [why] = await failures(setupRequests);
+    assert(!stuck, stuck);
+    assert(!why, `a request sent outside a check failed: ${why}`);
     assert(planned.length > 0, "the check script registered no checks");
     for (const [index, item] of planned.entries()) {
       await runCheck(item, index + 1);
