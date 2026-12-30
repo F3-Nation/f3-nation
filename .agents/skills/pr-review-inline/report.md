@@ -12,21 +12,25 @@ Write these sections in this order:
 3. **Comments posted** — count by severity, with the link to the review (its `html_url`)
    (or, for `--dry-run`, the drafts in full with their `path:line`). For a clean review, the
    link to the "no issues" comment.
-4. **Skipped** — duplicates (and which existing comment each matched), findings dropped or
+4. **Resolved threads** — how many were checked and how many turned out not to be fixed, with a
+   link to each new comment; then each problem left in the code on purpose, with its thread and
+   the reason given. "None to check" when there were none.
+5. **Skipped** — duplicates (and which existing comment each matched), findings dropped or
    downgraded in verification, and any dropped for line-not-in-diff or for having no changed
    line to attach to.
-5. **Merge conflicts** — any files that conflict with the base branch, or that the conflict
+6. **Merge conflicts** — any files that conflict with the base branch, or that the conflict
    state is unknown. Never call the PR ready to merge while it conflicts: it can't merge until
    the author resolves them.
-6. **Safety checklist** (gated PRs only) — one line per safety-checklist item the diff touches,
+7. **Safety checklist** (gated PRs only) — one line per safety-checklist item the diff touches,
    or "none touched". If the gated lookup failed, say the PR was treated as gated for that
    reason.
-7. **Provenance** — what actually ran and what didn't, so the user can judge how much the
+8. **Provenance** — what actually ran and what didn't, so the user can judge how much the
    review covers:
    - the agent tool and model that ran the review; the depth (full or light) and the "Pick the depth"
      condition that decided it; which seats ran (by lens); whether each was a sub-agent or a
      pass in this session; the sub-agents' model, or that the tool didn't show it; any lane
-     that was not reviewed; and, for `--rereview`, the checkpoint commit the diff started from
+     that was not reviewed; and, for `--rereview`, the checkpoint commit the diff started from,
+     and whether the base branch had been merged in since
    - whether the PR was assigned to you, skipped as a self-review, left with its existing
      assignee (name them, and that the user said to continue), skipped for `--dry-run`, or the
      assignment failed
@@ -35,7 +39,7 @@ Write these sections in this order:
    - what was blocked: permission refusals, missing tools, comments dropped for
      line-not-in-diff, and the clean-review comment if it couldn't be posted
    - token usage or cost, only if the harness measured it
-8. **Worktree cleanup** — confirmation, from `git worktree list`, that the worktree was removed;
+9. **Worktree cleanup** — confirmation, from `git worktree list`, that the worktree was removed;
    if it was not, the leftover path and the exact command for the user to run.
 
 Sections 1 and 2 are required and lead the report; they stand whether or not any comments were

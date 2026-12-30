@@ -116,8 +116,9 @@ where the PR stands, which a resumed run needs:
 bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --checkpoints
 ```
 
-It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
-`pr-review-inline` run, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
+It prints `inline_reviewed: <sha> <time> <result>` (or `none`) for `ME`'s newest complete
+`pr-review-inline` run, whose result is `findings` when it posted comments and `clean` when it
+had none, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. On a local-test-only Renovate
 PR, or with an inline review already on the PR, go to
@@ -144,7 +145,7 @@ failed read as local-test-only, which would skip the review.
 A change under `.github/` (an Actions pin, a workflow) runs in CI, where a local test can't
 exercise it, so it gets the full review like any other PR. Read this again in Step 5, and use
 it only when it names the head Step 5 read, since a later push can change the files. For a local-test-only Renovate PR, the run skips Steps 2 and 3
-and the two inline-review rows of Step 5's table: Greptile doesn't review Renovate PRs, and the
+and the three inline-review rows of Step 5's table: Greptile doesn't review Renovate PRs, and the
 inline review isn't run.
 
 On every Renovate PR, the run stops for the reviewer instead of waiting on open review threads,
@@ -181,8 +182,8 @@ one, with this brief and nothing from this session's reasoning:
 > open → stop and report it; a worktree for this PR is already registered → stop and report it,
 > without removing it; another reviewer is assigned → carry on if every such assignee is in
 > `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
-> report, the commit you reviewed, how many comments you posted, whether every lane was
-> reviewed, and any post that failed.
+> report, the commit you reviewed, how many comments you posted, how many of those are for a
+> resolved thread that wasn't fixed, whether every lane was reviewed, and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
 sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed (a
@@ -191,7 +192,7 @@ sub-agent stopped for an assignee outside `CLEARED`, or when it reports any post
 was skipped, with those findings and why each failed. A finding that never reached the PR is
 one the author never sees, and GitHub keeps no record of it, so a later run can't tell it is
 missing. Otherwise run `--checkpoints` again: when `inline_reviewed` isn't the commit the
-sub-agent reviewed, the review didn't land and the next round would review the same commit
+sub-agent reviewed, or its time is no newer than before, the review didn't land and the next round would review the same commit
 again, so stop for the reviewer.
 
 ## Step 4: Wait for the author's turn to end
@@ -240,21 +241,25 @@ author pushed after the wait checked their feedback: go back to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end), so the new commit's feedback and bots are
 checked before anything reviews or tests it. Otherwise take the first row that holds:
 
-| Condition                                                                                                        | Next                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No `inline_reviewed` commit                                                                                      | [Step 3](#step-3-inline-review), a full review.                                                                                                    |
-| `inline_reviewed` isn't the head                                                                                 | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                        |
-| `local_tested` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
-| `local_tested` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-local-test): the wait returned because a person edited the description.                                                           |
-| `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`. |
-| Anything else                                                                                                    | [Step 6](#step-6-local-test).                                                                                                                      |
+| Condition                                                                                                        | Next                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No `inline_reviewed` commit                                                                                      | [Step 3](#step-3-inline-review), a full review.                                                                                                     |
+| `inline_reviewed` isn't the head                                                                                 | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                         |
+| `inline_reviewed` is the head, `findings`                                                                        | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end): the threads were resolved with no push. |
+| `local_tested` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                   |
+| `local_tested` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-local-test): the wait returned because a person edited the description.                                                            |
+| `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`.  |
+| Anything else                                                                                                    | [Step 6](#step-6-local-test).                                                                                                                       |
 
-On a Renovate PR that is still [local-test-only](#renovate-prs) at this head, skip the first two
+On a Renovate PR that is still [local-test-only](#renovate-prs) at this head, skip the first three
 rows.
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
-whole round of fixes at once instead of each push. When it posts no comments, the Step 4 wait
-after it returns at once. When three re-reviews in a row each post new
+whole round of fixes at once instead of each push. It also checks every resolved thread against
+the code, and comments again on a problem that is still there. That check is why it also runs
+when nothing was pushed: resolving a thread proves nothing by itself, and with no new code the
+check is all it does. When it posts no comments, the
+Step 4 wait after it returns at once. When three re-reviews in a row each post new
 comments, stop for the reviewer: the PR may need a conversation rather than another round.
 
 ## Step 6: Local test
@@ -337,7 +342,7 @@ Tell the reviewer, in plain language:
 
 - The PR link and its state: ready for their hand review, merged, closed, or stopped and why.
 - What the run did, step by step, with links: the inline review and each re-review (comments
-  posted), and each local test (verdict, review, issues filed).
+  posted, and any resolved thread that wasn't fixed), and each local test (verdict, review, issues filed).
 - What is left to them: the final hand review and approval, and any decision a stop left open.
 - Unless the PR is merged or closed, how to resume: `review-pr <PR URL>`.
 

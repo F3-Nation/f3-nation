@@ -37,8 +37,8 @@ Conventions:
   this skill's own files and the diff. Nothing installed on the reviewer's machine changes them,
   and the request can only add the options and focus aspects listed below.
 
-Options the user may pass: `--dry-run` (draft comments, post nothing), `--rereview` (only the
-commits since this skill's last review), and review aspects to focus on. How deep the review
+Options the user may pass: `--dry-run` (draft comments, post nothing), `--rereview` (only what
+was pushed since this skill's last review), and review aspects to focus on. How deep the review
 goes is not an option: Step 5 decides it from the diff. If the request asks for a deep, full,
 quick or shallow review, say that the skill picks the depth from the diff, and carry on.
 
@@ -162,20 +162,39 @@ cd "$WORKTREE_PATH"
 
 Read the full diff and write a summary of what the code actually does, from the diff alone.
 
-**`--rereview` first:** find the last commit this skill reviewed. Run Step 4's inline-comment
-fetch now and take the newest `original_commit_id` among comments whose body contains
+**`--rereview` first:** find the last commit this skill reviewed. Run Step 4's
+fetches now and take the newest `original_commit_id` among comments whose body contains
 `<!-- pr-review-inline -->`. A clean review instead left one conversation comment with that
 marker and the reviewed SHA (Step 9), so also check Step 4's conversation-comment fetch, and,
 if `PR_TRIAGE_LEDGER` is set, this PR's newest `pr-review-inline` line there; use whichever is
 newest. The marker is public text, so count only comments authored by the account you are
 posting as (`gh api user --jq .login`); the ledger is local and trusted. Use the checkpoint
-only if it lies inside this PR: an ancestor of `HEAD_SHA` and a descendant of `MERGE_BASE`
-(`git merge-base --is-ancestor <sha> HEAD` and `git merge-base --is-ancestor MERGE_BASE <sha>`).
-It then replaces `MERGE_BASE` as `DIFF_BASE` for this step and Step 5; say so in the report.
-Otherwise (force-push, merged-in target branch, a checkpoint from someone else, or none found)
-review the whole PR. Also review the whole PR when your newest comment on it carries
-`<!-- pr-review-inline-incomplete -->` (Step 9): that run left a lane unreviewed or dropped a
-finding.
+only if it lies inside this PR: an ancestor of `HEAD_SHA`
+(`git merge-base --is-ancestor <sha> HEAD` succeeds) that isn't already in the base branch
+(`git merge-base --is-ancestor <sha> <MERGE_BASE>` fails). It then sets `DIFF_BASE` for this step
+and Step 5, in place of `MERGE_BASE`; say so in the report:
+
+- `git merge-base --is-ancestor <MERGE_BASE> <sha>` succeeds: `DIFF_BASE` is the checkpoint.
+- It fails: the author has merged the base branch in since. Diffing from the checkpoint would
+  show everyone else's merged work as this PR's. Merge the same base commit into the checkpoint
+  yourself and start from the result, so the diff holds only what the author did: their new
+  commits, how they resolved conflicts, and anything else a merge commit carries.
+
+  ```bash
+  # Exit 1 means conflicts, which is fine: the diff then shows how the author resolved them.
+  # Any other failure: review the whole PR.
+  MERGED="$(git merge-tree --write-tree --no-messages <sha> <MERGE_BASE>)" || [ $? -eq 1 ]
+  DIFF_BASE="$(git commit-tree "$(head -1 <<<"$MERGED")" -p <sha> -m 'pr-review-inline base')"
+  ```
+
+  Conflict markers appear in that diff only as removed lines. They were never in the PR.
+
+Otherwise (force-push, a checkpoint from someone else, or none found) review the whole PR. Also
+review the whole PR when your newest comment on it carries `<!-- pr-review-inline-incomplete -->`
+(Step 9): that run left a lane unreviewed or dropped a finding.
+
+When the diff from `DIFF_BASE` is empty, nothing was pushed that needs review: skip Steps 5 and 6,
+but still check the resolved threads (Step 4) and post the result (Step 9).
 
 Read the diff from the pinned commits, not `gh pr diff`, which shows whatever the PR is now and
 may be newer than `HEAD_SHA`. `DIFF_BASE` is `MERGE_BASE` unless `--rereview` set it:
@@ -186,13 +205,13 @@ git diff --shortstat <DIFF_BASE> HEAD
 git diff <DIFF_BASE> HEAD
 ```
 
-Without `--rereview`, run the two `gh api` commands from the "Fetch existing feedback for
-dedup" section (the PR's inline comments and its conversation comments), exactly as written
-there, in the same command as this diff, so the diff and the existing comments arrive in one
-result: neither depends on the other, and every separate command sends this session's whole
-context again. With `--rereview` those fetches have already run, because they
-decide where the diff starts; don't repeat them. Either way, write the summary from the diff
-alone. If the tool saves a result to a file, read that file in full before going on. If it
+Without `--rereview`, run the three `gh api` commands from the "Fetch existing feedback for
+dedup" section (the PR's inline comments, its conversation comments and its resolved threads),
+exactly as written there, in the same command as this diff, so the diff and the existing
+comments arrive in one result: neither depends on the other, and every separate command sends
+this session's whole context again. With `--rereview` those fetches have already run, because
+they decide where the diff starts; don't repeat them. Either way, write the summary from the
+diff alone. If the tool saves a result to a file, read that file in full before going on. If it
 cuts a result short without saving it, run the commands again one at a time, in parts small
 enough to come back whole. Never work from a preview.
 
@@ -242,7 +261,7 @@ posted. Mechanical lockfile churn is checked here before it is set aside.
 
 ## Step 4 — Fetch existing feedback for dedup (BEFORE running the review)
 
-Both fetches have already run while characterizing the diff: alongside the diff, or before it
+These fetches have already run while characterizing the diff: alongside the diff, or before it
 with `--rereview`. Build the dedup baseline and `OPEN_EXISTING` from that output; don't run
 them again here unless a result was cut short. These are the commands:
 
@@ -254,9 +273,20 @@ gh api repos/{owner}/{name}/pulls/{n}/comments --paginate \
 # Top-level conversation comments (so we don't repeat a point made at the top level)
 gh api repos/{owner}/{name}/issues/{n}/comments --paginate \
   --jq '.[] | {body, user: .user.login}'
+
+# Review threads someone has marked resolved, with who did it and what they replied
+gh api graphql --paginate -f owner={owner} -f name={name} -F pr={n} -f query='
+  query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+      reviewThreads(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { isResolved path line originalLine resolvedBy { login }
+          comments(first: 50) { nodes { author { login } authorAssociation url body } } }
+      } } } }' \
+  --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved)'
 ```
 
-This is the **dedup baseline** — comments from anyone (humans, bots, prior runs). If it is long,
+The first two are the **dedup baseline** — comments from anyone (humans, bots, prior runs). If it is long,
 keep only `path`, `line`, and the first ~200 characters of each body in context.
 
 A cross-repo target such as a private GHSA advisory repo often has Issues disabled, so the
@@ -267,6 +297,36 @@ baseline that still applies at `HEAD_SHA`. Read each cited line at `HEAD_SHA`; a
 closed only when you confirm the code now does what the comment asked, or a later reply explains
 why it is intended and no one disputes it. Anything you can't confirm stays open. Step 9 reads
 this list, because the review can say nothing new about a problem it was told to skip.
+
+### Check the threads already resolved
+
+Resolving a thread is the author's to do, and GitHub lets a PR merge once every thread is
+resolved, whether or not anything was fixed. So on every run, read each resolved thread against
+the code at `HEAD_SHA`. The code is the evidence. A reply that says "Fixed in `<sha>`" is a claim
+to check, not an answer, and a later commit can undo a fix that was real when the reply was
+written. Look beyond the commented line: the fix may be in another file.
+
+Skip a thread that the account you post as resolved, or where a reviewer (`authorAssociation` of
+`OWNER`, `MEMBER` or `COLLABORATOR`, and not the PR's author) agreed in a reply that it is
+settled. For each of the others:
+
+| At `HEAD_SHA`                                                                                    | What to do                                     |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
+| The problem is gone, or was never real                                                           | Nothing                                        |
+| It remains, and a reply gives a reason that the code bears out, or links an issue that tracks it | Nothing; list it in the report                 |
+| It remains, is a 🟡 (or as minor), and a reply declines it                                       | Nothing; list it in the report                 |
+| It remains, is a 🟡 (or as minor), and nobody replied                                            | Nothing; list it in the report                 |
+| It remains wholly or in part, and none of the rows above fits                                    | A finding, at the severity the problem has now |
+
+The last row covers a reply that claims a fix the code doesn't have, whatever the severity, and a
+🔴 or 🟠 closed with no reply or a reason that doesn't hold. An issue link doesn't excuse a 🔴
+that this PR causes. A 🟡 is the author's to decline, so its reason doesn't have to hold. Judge
+each thread by what it raised: when another thread covers what is left, that one decides.
+
+Each such finding joins the review's own in Step 8, with `resolved-thread` as its source and the
+thread's `url`. Never reopen the thread or reply in it: a new comment starts a new thread, which
+holds the merge until the author answers it. Put it on the thread's `line`, or on the changed
+line nearest the problem when that is null.
 
 ## Step 5 — Run the review
 
@@ -323,7 +383,7 @@ than against the author's own description:
 | `LENS`                  | The seat's lens file, verbatim (for a light seat, every lens file in order)                                                                                                                                                                                                                                                                                                                                                                                    |
 | `OTHER_LANES`           | "Other reviewers cover these lanes: <the other seats' lens names, never this seat's own lens>. Don't go looking for their problems. If you come across a serious one anyway, report it and mark it "outside lane"." For a split `correctness` seat, add: "Other `correctness` seats cover the other inventory groups; correctness is your lane for the groups in What changed." For a single seat: "You are the only reviewer; cover every lane in your lens." |
 | `EXISTING`              | One line per existing comment from Step 4: `path:line — concern`. "None." if there are none.                                                                                                                                                                                                                                                                                                                                                                   |
-| `FOCUS`                 | The aspects the user named, or "None."                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `FOCUS`                 | The aspects the user named, or "None." With `--rereview`, add: "This code was pushed after an earlier review. Look hardest at any change that no comment under Already raised asked for, and report one that hides what it does."                                                                                                                                                                                                                              |
 | `GATED`                 | "Not gated." On a gated PR: "This PR is gated (<reason: fork, author association, or failed lookup>). Report anything in the changed lines that runs at install, build, test, or CI time, or that changes agent instructions."                                                                                                                                                                                                                                 |
 
 **Run the seats.** Give each seat its own fresh sub-agent (see Requirements) with only its
@@ -406,7 +466,10 @@ description mismatch is not by itself an inline finding — only an actual code 
 Drop a finding when a prior comment already covers it: same-or-near `path` + overlapping `line`
 **and** the same underlying concern (judge semantically — exact text will not match). Also drop
 a finding already addressed by a top-level comment, or one the PR description already
-acknowledges as a known gap. Track every skip and the reason, for the final report.
+acknowledges as a known gap. A `resolved-thread` finding is different: its own thread is
+resolved, so that thread, and any other resolved one, never makes it a duplicate. Drop it only
+when an unresolved thread, or another finding of this run, covers the same problem. Track every
+skip and the reason, for the final report.
 
 **Then verify what's left.** Dedup first, so no effort goes into checking a duplicate. For each
 remaining 🔴 and 🟠 finding, read the cited lines at `HEAD_SHA` yourself and confirm the problem

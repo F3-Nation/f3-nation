@@ -63,6 +63,22 @@ _written by <model name>_
   steps.
 - When there are several viable fixes, list the preferred one first and say why.
 
+## A problem whose thread was resolved
+
+A `resolved-thread` finding (a problem an earlier thread raised that is still in the code) keeps
+the same shape. Its plain-language section opens with a link to that thread and what is still
+wrong, taken from the code:
+
+```markdown
+**🟠 Important** · resolved-thread
+
+[This earlier thread](<thread url>) was resolved, but the problem is still there: a failed sync is now logged, but the caller still gets a success.
+```
+
+State only what the code does. Most of these are a missed case or a fix that a later commit undid,
+so never suggest that the author did it on purpose. The agent section stands on its own, as always:
+it repeats what the earlier comment asked for that is still missing.
+
 ## Small findings
 
 A one-line nit still gets both sections, kept proportionate: the plain-language part is one

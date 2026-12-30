@@ -84,7 +84,10 @@
 # --checkpoints reads, instead, the signed-in account's newest review-skill runs
 # on the PR, from their hidden markers, and prints
 #
-#   inline_reviewed: <sha> <time> | none     newest complete pr-review-inline run
+#   inline_reviewed: <sha> <time> <result> | none
+#                                            newest complete pr-review-inline run;
+#                                            result is `findings` when it left
+#                                            comments and `clean` when it didn't
 #   local_tested: <sha> <verdict> <time> <needs> | none
 #                                            newest pr-local-test review; verdict
 #                                            is pass, fail or hold (✅ ❌ ⏸️), and
@@ -153,7 +156,7 @@ if [ "$mode" = checkpoints ]; then
   me="$(gh api user --jq .login)" || { echo "review-watch: can't read the signed-in account" >&2; exit 1; }
   inline="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate | jq -r --arg me "$me" '
     .[] | select(.user.login == $me and .original_commit_id != null and (.body | contains("<!-- pr-review-inline -->")))
-    | "\(.created_at) \(.original_commit_id)"')" ||
+    | "\(.created_at) \(.original_commit_id) findings"')" ||
     { echo "review-watch: can't read ${repo}#${pr} review comments" >&2; exit 1; }
   # A clean run leaves one conversation comment naming the commit it reviewed.
   # A repository with Issues disabled (a private advisory fork) answers 404,
@@ -163,7 +166,7 @@ if [ "$mode" = checkpoints ]; then
   if raw="$(gh api "repos/${repo}/issues/${pr}/comments" --paginate 2>"$err_file")"; then
     clean="$(jq -r --arg me "$me" '
       .[] | select(.user.login == $me and (.body | contains("<!-- pr-review-inline -->")))
-      | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "")"' <<<"$raw")" ||
+      | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "") clean"' <<<"$raw")" ||
       { echo "review-watch: can't read ${repo}#${pr} conversation comments" >&2; exit 1; }
   elif grep -q 'HTTP 404' "$err_file"; then
     clean=""
@@ -177,11 +180,11 @@ if [ "$mode" = checkpoints ]; then
     | (.body | if contains("<!-- pr-local-test:description-only -->") then "description" else "code" end) as $needs
     | "\(.submitted_at) \(.commit_id) \($verdict) \($needs)"')" ||
     { echo "review-watch: can't read ${repo}#${pr} reviews" >&2; exit 1; }
-  newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 2' | sort | tail -1)"
+  newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 3' | sort | tail -1)"
   newest_local="$(printf '%s\n' "$local_runs" | awk 'NF == 4' | sort | tail -1)"
   if [ -n "$newest_inline" ]; then
-    read -r at sha <<<"$newest_inline"
-    printf 'inline_reviewed: %s %s\n' "$sha" "$at"
+    read -r at sha result <<<"$newest_inline"
+    printf 'inline_reviewed: %s %s %s\n' "$sha" "$at" "$result"
   else
     echo "inline_reviewed: none"
   fi

@@ -358,7 +358,7 @@ jq -n --arg h "$HEAD" '[
   {id: 5, user: {login: "me"}, submitted_at: "2026-11-05T00:00:00Z", commit_id: $h, body: ""},
   {id: 6, user: {login: "bob"}, submitted_at: "2026-11-06T00:00:00Z", commit_id: $h, body: "✅\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 assert_eq "checkpoints: newest complete inline run and newest local test of mine" \
-  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|exit=0" \
+  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z findings|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|exit=0" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
 jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
   body: "❌ **Needs changes before approval:** description\n\n**Description mismatch:** x\n<!-- pr-local-test:description-only -->\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
@@ -378,8 +378,16 @@ assert_eq "checkpoints: none when there are no runs" "inline_reviewed: none|loca
 jq -n --arg h "$HEAD" '[{user: {login: "me"}, created_at: "2026-11-09T00:00:00Z",
   body: ("**pr-review-inline found no issues** at commit `" + $h + "`.\n\n<!-- pr-review-inline -->")}]' >"$FX/issues-comments"
 assert_eq "checkpoints: a clean-review comment counts, with the commit it names" \
-  "inline_reviewed: $HEAD 2026-11-09T00:00:00Z" \
+  "inline_reviewed: $HEAD 2026-11-09T00:00:00Z clean" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | head -1)"
+# Both kinds at the same commit: the newer one says whether anything is left to check.
+for order in "08 clean" "10 findings"; do
+  jq -n --arg h "$HEAD" --arg at "2026-11-${order% *}T00:00:00Z" '[{user: {login: "me"}, created_at: $at,
+    original_commit_id: $h, body: "x\n<!-- pr-review-inline -->"}]' >"$FX/pulls-comments"
+  assert_eq "checkpoints: a newer run at the same commit decides the result (${order#* })" "${order#* }" \
+    "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n '1s/.* //p')"
+done
+echo '[]' >"$FX/pulls-comments"
 echo 404 >"$FX/issues-comments"
 assert_eq "checkpoints: a repository without Issues reads as no clean-review comments" \
   "inline_reviewed: none|exit=0" \
