@@ -16,7 +16,8 @@ calls it.
    request must be open and belong to this repository: the private fork of a security advisory
    can't be tested here, because everything a run does is public. Then claim it as `pr-review-inline`'s
    [Step 1](../pr-review-inline/SKILL.md#step-1--resolve-the-target-pr-and-capture-the-head-sha)
-   describes, unless the user opened it.
+   describes, unless the user opened it or the run is draft-only. A draft-only run still starts a
+   public workflow run, so if the user wants nothing on GitHub at all, stop and say so.
 2. **Fetch it to read (Phase 1).** `<rand>` is a random number, and `<sha>` is `headRefOid`:
 
    ```bash
@@ -28,6 +29,10 @@ calls it.
    git rev-parse "$REF"               # must print <sha>
    git merge-base "$REF" "$REF-base"  # MERGE_BASE
    RUN="$(mktemp -d /tmp/pr-sandbox.XXXXXX)"
+   # The helper as it is on `main`: the current folder may hold a pull request's copy of it.
+   mkdir "$RUN/helper"
+   git fetch --no-tags origin main
+   git archive origin/main:.agents/skills/pr-local-test/scripts | tar -x -C "$RUN/helper"
    ```
 
 3. **Understand the change (Phase 2).** Run its commands in the user's checkout, with `$REF` in
@@ -40,24 +45,28 @@ calls it.
    (`checkAtEachSize`), whose screenshots you look at yourself. What still needs a person, such as a
    real phone, is ⏭️ with the reason.
 5. **Test (Phase 4).** [Write the check script](#write-a-check-script), [run it](#run-a-test) and
-   [read the results](#read-the-results). When a run ends with no results, the machine's own setup
-   failed: give the user the run's link, and mark every check ⏸️.
-6. **Post (Phases 5 and 6).** The tested commit is `<sha>`. The review's **How this was checked**
-   line says the test ran on a throwaway GitHub machine, links the run, says its screenshots and
-   logs can be downloaded there for three days, and that the pull request's code could have
-   influenced what it reports.
-7. **Clean up on every exit.** Delete both refs (`git update-ref -d "$REF"` and the same for
+   [read the results](#read-the-results). When a run ends with no results, mark every check ⏸️ and
+   give the user the run's link with the reason its page or the helper's error gives. If neither
+   gives one, say the reason isn't known.
+6. **Post (Phases 5 and 6).** The tested commit is `<sha>`: use it wherever Phase 6 and its
+   **Finish** read `tested_sha` from `state.json`, which this run doesn't have. The review's
+   **How this was checked** line says the test ran on a throwaway GitHub machine, links the run, says
+   its screenshots and logs can be downloaded there for three days, and that the pull request's code
+   could have influenced what it reports.
+7. **Clean up on every exit.** If a GitHub run hasn't ended, cancel it
+   (`gh run cancel <run-id> --repo F3-Nation/f3-nation`), and if that fails, ask the user to cancel it
+   from its link. Then delete both refs (`git update-ref -d "$REF"` and the same for
    `$REF-base`) and the `$RUN` folder, after giving the user any screenshot they asked to keep.
 
 ## Run a test
 
-Run these from your own checkout, never from the pull request's files:
+Use the copy of the helper that [step 2](#run-the-whole-test) took from `main`:
 
 ```bash
-S=.agents/skills/pr-local-test/scripts/sandbox.sh
-bash $S start <pr> <full sha> <check-script.mjs> --browsers chromium
-bash $S wait <run-id>
-bash $S results <run-id> <pr> <full sha> <new folder>
+S="$RUN/helper/sandbox.sh"
+bash "$S" start <pr> <full sha> <check-script.mjs> --browsers chromium
+bash "$S" wait <run-id>
+bash "$S" results <run-id> <pr> <full sha> <new folder>
 ```
 
 - `start` accepts only the pull request's newest commit, so read the diff at that same commit first.

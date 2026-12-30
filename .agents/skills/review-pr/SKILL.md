@@ -61,8 +61,8 @@ outranks all of them. In addition:
 - **Never run the PR's code on this computer**, or check it out to install, build or start it, even
   when the machine has everything it needs or the GitHub machine isn't working.
 - **Never approve the PR, request changes, merge it, or add it to the merge queue.** A codeowner
-  reviews it by hand after this run and decides. `pr-local-test` posts its review as a plain
-  comment.
+  reviews it by hand after this run and decides. `pr-local-test` submits one review with the
+  `COMMENT` event, which does neither.
 - **Never resolve a review thread**, and never reply in one on the reviewer's behalf. Threads are
   the author's to resolve, and the reviewer's own answers are theirs to write.
 - **Never push to the PR, update its branch, or edit its title, description or labels.**
@@ -206,7 +206,8 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 ```
 
 Pass `--head-not <sha>` only when `checkpoints` says the last test failed (`fail`) at the
-PR's current head: a ❌ asks the author for fixes, so the PR isn't ready again until they push.
+PR's current head, and nobody has [waived the test](#step-5-decide-the-next-check) since: a ❌
+asks the author for fixes, so the PR isn't ready again until they push.
 When its `needs` is `description`, also pass `--edited-after <that test's time>`: a person's edit
 to the description is then the fix, with no push. The script returns `ready` once the bots are
 done, GitHub reports no merge conflicts, no review thread is unresolved, nobody has requested
@@ -249,6 +250,7 @@ checked before anything reviews or tests it. Otherwise take the first row that h
 | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | No `inline_reviewed` commit                                                                                      | [Step 3](#step-3-inline-review), a full review.                                                                                                    |
 | `inline_reviewed` isn't the head                                                                                 | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                        |
+| A codeowner waived the test (below)                                                                              | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
 | `local_tested` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
 | `local_tested` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-hands-on-test): the wait returned because a person edited the description.                                                        |
 | `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`. |
@@ -256,6 +258,17 @@ checked before anything reviews or tests it. Otherwise take the first row that h
 
 On a Renovate PR that is still [test-only](#renovate-prs) at this head, skip the first two
 rows.
+
+A codeowner waives the test with the `local test: not needed` label. It counts while it is on the PR
+(`gh pr view <PR> --repo <REPO> --json labels`), and only when its newest add below is by someone in
+[`.github/CODEOWNERS`](../../../.github/CODEOWNERS) other than the PR's author, and later than the
+`local_tested` time if there is one:
+
+```bash
+gh api "repos/<REPO>/issues/<PR>/events" --paginate --jq '.[]
+  | select(.event == "labeled" and .label.name == "local test: not needed")
+  | "\(.created_at) \(.actor.login)"'
+```
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
 whole round of fixes at once instead of each push. When it posts no comments, the Step 4 wait
@@ -275,18 +288,26 @@ a stronger one, with this brief:
 > drafts: the reviewer who started this run has approved both. Where the skill would ask the user,
 > do this instead: another reviewer is assigned → carry on if every such assignee is in
 > `<CLEARED>`, otherwise stop before posting anything and report who; the PR changed after the
-> test → post the results for the tested commit and say so. If the code looks built to do harm,
-> start nothing and report what you saw. Return the verdict, the links to the posted review, any
-> issues and each GitHub run, and the skill's final report.
+> test → post the review only if its verdict is ❌, naming the tested commit in it, and otherwise
+> hold it back. If the code looks built to do harm, start nothing and report what you saw. Return the
+> tested commit, the verdict, whether the review was posted (if not, why, and its full text), the
+> links to it, any issues and each GitHub run, and the skill's final report.
 
-Then act on the verdict:
+A passing review is held back then because triage counts it whatever commit it was made on, which
+would send untested commits to final review.
+
+If a test ran and its review wasn't held back for that reason, run `--checkpoints` again.
+`local_tested` must be the tested commit with that verdict (`pass` for ✅, `fail` for ❌, `hold` for
+⏸️). If it isn't, the review didn't land and a later run would test the same commit again:
+[stop for the reviewer](#stop-for-the-reviewer) with the review's text and why it wasn't posted.
+Otherwise act on the verdict:
 
 | Verdict                                                                   | Next                                                                                                                                                                             |
 | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | "head moved" before testing                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits need a re-review before they are tested.                                                                     |
 | Stopped for an assignee outside `CLEARED`, or for code that looks harmful | [Stop for the reviewer](#stop-for-the-reviewer).                                                                                                                                 |
 | ✅ at the PR's current head                                               | [Finish](#finish).                                                                                                                                                               |
-| ✅ at an older commit (the author pushed)                                 | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits get a re-review and a test.                                                                                  |
+| ✅ or ⏸️ at an older commit (the author pushed)                           | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits get a re-review and a test.                                                                                  |
 | ❌                                                                        | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <tested sha>`, as Step 5's table sets it.                                                                    |
 | ⏸️ only for open review threads                                           | [Step 4](#step-4-wait-for-the-authors-turn-to-end): someone commented while the test ran. On a Renovate PR, stop for the reviewer.                                               |
 | ⏸️ for anything else                                                      | [Stop for the reviewer](#stop-for-the-reviewer): a check didn't run or conflict status was unknown, and running the same test again at the same commit would hit the same block. |
