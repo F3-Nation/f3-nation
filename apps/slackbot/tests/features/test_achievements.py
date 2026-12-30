@@ -593,6 +593,28 @@ def test_inactive_admin_cannot_open_manual_awards(manual_award, actor):
     bot.client.chat_postMessage.assert_not_called()
 
 
+def test_tag_form_offers_an_achievement_without_a_description(manual_award):
+    bot = manual_award
+    bot.options.return_value = [
+        SimpleNamespace(name="Badge", id=5, description="Monthly award"),
+        SimpleNamespace(name="Ironman", id=8, description=None),
+    ]
+    body = {"user_id": "U_ADMIN", actions.LOADING_ID: "V_LOADING"}
+    achievements.build_tag_achievement_form(body, bot.client, MagicMock(), {}, bot.region)
+
+    update = bot.client.views_update.call_args.kwargs
+    assert update["view_id"] == "V_LOADING"
+    select = next(b for b in update["view"]["blocks"] if b.get("block_id") == actions.ACHIEVEMENT_SELECT)
+    assert select["element"]["options"] == [
+        {
+            "text": {"type": "plain_text", "text": "Badge", "emoji": True},
+            "value": "5",
+            "description": {"type": "plain_text", "text": "Monthly award", "emoji": True},
+        },
+        {"text": {"type": "plain_text", "text": "Ironman", "emoji": True}, "value": "8"},
+    ]
+
+
 def _award_submission(selected=("U_VISITOR",), date="2026-01-12"):
     values = {
         **_state(actions.ACHIEVEMENT_SELECT, _choice("5")),
