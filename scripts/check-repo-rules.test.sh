@@ -252,6 +252,7 @@ expect "an API host removed inside with-env fails" 1 "apps/api/package.json" '{"
 expect "every API server in a script is checked" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 pnpm with-env tsx src/server.ts & pnpm with-env tsx src/server.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "an API host passed as an argument fails" 1 "apps/api/package.json" '{"scripts":{"dev":"pnpm with-env tsx src/server.ts F3_API_HOST=127.0.0.1"}}' "F3_API_HOST=127.0.0.1"
 expect "API dev script that names no server fails" 1 "apps/api/package.json" '{"scripts":{"dev":"pnpm with-env tsx watch src/main.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "API on loopback with a different entrypoint fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 pnpm with-env tsx watch src/main.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "API on loopback passes, and its deployed start isn't checked" 0 "apps/api/package.json" '{"scripts":{"dev":"TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} F3_API_HOST=127.0.0.1 pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts","start":"node dist/server.js"}}'
 expect "comment marker in a tagged dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT $a$/* $$ $a$;\nCREATE INDEX CONCURRENTLY i ON t (c);' "0002_y.sql:2"
 expect "comment in a dollar-quoted body passes" 0 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\n-- no INDEX CONCURRENTLY here\nEND $$;'
