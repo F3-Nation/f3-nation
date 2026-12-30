@@ -4023,14 +4023,12 @@ describe("Attendance Router", () => {
       return row;
     };
 
-    // Gives `holderUserId` planned Q in a transaction on another connection
-    // and starts `call` while that Q is still uncommitted, so `call` passes
-    // the pre-check. The transaction commits once `call` is waiting on it,
-    // that is, once `call`'s own Q write has reached the index. Returns how
-    // `call` settled.
-    const qCommittedDuring = async (
-      eventInstanceId: number,
-      holderUserId: number,
+    // Inserts `record` in a transaction on another connection and starts
+    // `call` while that record is still uncommitted, so `call` cannot see it.
+    // The transaction commits once `call` is waiting on it, that is, once
+    // `call`'s own write has reached the index. Returns how `call` settled.
+    const recordCommittedDuring = async (
+      record: typeof schema.attendance.$inferInsert,
       call: () => Promise<unknown>,
     ) => {
       let holderPid!: number;
@@ -4045,12 +4043,7 @@ describe("Attendance Router", () => {
           sql`SELECT pg_backend_pid() AS pid`,
         );
         holderPid = pidRow!.pid;
-        await tx.insert(schema.attendance).values({
-          eventInstanceId,
-          userId: holderUserId,
-          isPlanned: true,
-          attendanceType: "q",
-        });
+        await tx.insert(schema.attendance).values(record);
         written();
         await released;
       });
@@ -4074,7 +4067,7 @@ describe("Attendance Router", () => {
         for (;;) {
           if (state.settled) {
             throw new Error(
-              `Expected the call to wait on the uncommitted Q; it settled with ${JSON.stringify(await settled)}`,
+              `Expected the call to wait on the uncommitted record; it settled with ${JSON.stringify(await settled)}`,
             );
           }
           const [blocked] = await db.execute<{ count: number }>(sql`
@@ -4094,6 +4087,23 @@ describe("Attendance Router", () => {
         await holder.catch(() => undefined);
       }
     };
+
+    // As above, with planned Q for `holderUserId`, so `call` passes the
+    // pre-check.
+    const qCommittedDuring = (
+      eventInstanceId: number,
+      holderUserId: number,
+      call: () => Promise<unknown>,
+    ) =>
+      recordCommittedDuring(
+        {
+          eventInstanceId,
+          userId: holderUserId,
+          isPlanned: true,
+          attendanceType: "q",
+        },
+        call,
+      );
 
     it("should reject a second planned Q on the event in the database", async () => {
       const eventInstanceId = await setUpEvent();
@@ -4185,88 +4195,69 @@ describe("Attendance Router", () => {
       }
     });
 
-    it("should give the member Q when their HC is saved at the same moment", async () => {
-      for (let round = 0; round < 5; round++) {
-        const eventInstanceId = await setUpEvent();
-        const userId = await newUserId();
-        const client = createTestClient();
+    it("should give the member Q when their HC commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const userId = await newUserId();
 
-        const results = await Promise.allSettled([
-          client.attendance.takeQ({ eventInstanceId, userId }),
-          client.attendance.createPlanned({
-            eventInstanceId,
-            userId,
-            attendanceType: "pax",
-            keepExisting: true,
-          }),
-        ]);
+      const outcome = await recordCommittedDuring(
+        { eventInstanceId, userId, isPlanned: true, attendanceType: "pax" },
+        () => createTestClient().attendance.takeQ({ eventInstanceId, userId }),
+      );
 
-        expect(rejectionMessages(results)).toEqual([]);
-        expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
-      }
+      expect(outcome).not.toHaveProperty("error");
+      expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
     });
 
-    it("should let the same member's two simultaneous takeQ calls both succeed", async () => {
-      for (let round = 0; round < 5; round++) {
-        const eventInstanceId = await setUpEvent();
-        const userId = await newUserId();
-        const takeQ = () =>
-          createTestClient().attendance.takeQ({ eventInstanceId, userId });
+    it("should let takeQ succeed when the same member's own Q commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const userId = await newUserId();
 
-        const results = await Promise.allSettled([takeQ(), takeQ()]);
+      const outcome = await recordCommittedDuring(
+        { eventInstanceId, userId, isPlanned: true, attendanceType: "q" },
+        () => createTestClient().attendance.takeQ({ eventInstanceId, userId }),
+      );
 
-        expect(rejectionMessages(results)).toEqual([]);
-        expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
-      }
+      expect(outcome).not.toHaveProperty("error");
+      expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
     });
 
-    it("should assign Q to a member whose HC is saved at the same moment", async () => {
-      for (let round = 0; round < 5; round++) {
-        const eventInstanceId = await setUpEvent();
-        const userId = await newUserId();
-        const client = createTestClient();
+    it("should assign Q to a member whose HC commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const userId = await newUserId();
 
-        const results = await Promise.allSettled([
-          client.attendance.assignQAndCoQs({
+      const outcome = await recordCommittedDuring(
+        { eventInstanceId, userId, isPlanned: true, attendanceType: "pax" },
+        () =>
+          createTestClient().attendance.assignQAndCoQs({
             eventInstanceId,
             qUserId: userId,
           }),
-          client.attendance.createPlanned({
-            eventInstanceId,
-            userId,
-            attendanceType: "pax",
-            keepExisting: true,
-          }),
-        ]);
+      );
 
-        expect(rejectionMessages(results)).toEqual([]);
-        expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
-      }
+      expect(outcome).not.toHaveProperty("error");
+      expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
     });
 
-    it("should keep one actual record when createActual runs twice at once", async () => {
-      for (let round = 0; round < 5; round++) {
-        const eventInstanceId = await setUpEvent();
-        const userId = await newUserId();
-        const createActual = () =>
+    it("should keep one actual record when another createActual commits first", async () => {
+      const eventInstanceId = await setUpEvent();
+      const userId = await newUserId();
+
+      const outcome = await recordCommittedDuring(
+        { eventInstanceId, userId, isPlanned: false, attendanceType: "pax" },
+        () =>
           createTestClient().attendance.createActual({
             eventInstanceId,
             userId,
-          });
+          }),
+      );
 
-        const results = await Promise.allSettled([
-          createActual(),
-          createActual(),
-        ]);
-
-        expect(rejectionMessages(results)).toEqual([]);
-        expect(
-          await db
-            .select({ isPlanned: schema.attendance.isPlanned })
-            .from(schema.attendance)
-            .where(eq(schema.attendance.eventInstanceId, eventInstanceId)),
-        ).toEqual([{ isPlanned: false }]);
-      }
+      expect(outcome).not.toHaveProperty("error");
+      expect(
+        await db
+          .select({ isPlanned: schema.attendance.isPlanned })
+          .from(schema.attendance)
+          .where(eq(schema.attendance.eventInstanceId, eventInstanceId)),
+      ).toEqual([{ isPlanned: false }]);
     });
 
     it("should refuse takeQ with CONFLICT when another Q commits first", async () => {

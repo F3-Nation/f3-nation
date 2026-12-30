@@ -172,8 +172,10 @@ async function upsertAttendance(
   const concurrentId = await updateExisting();
   if (concurrentId !== undefined) return concurrentId;
 
-  // Someone else's planned Q skipped the insert. This one fails on that index,
-  // which callers report as a conflict.
+  // Either someone else holds planned Q, or the record that skipped the insert
+  // has since been deleted. A plain insert covers both: a held Q raises the
+  // unique violation that callers report as a conflict, and otherwise the
+  // record is created.
   const [retried] = await insert().returning({ id: schema.attendance.id });
   if (!retried) {
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
