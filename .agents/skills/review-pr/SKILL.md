@@ -88,6 +88,9 @@ costs tokens, and report every failure in one message, then stop.
      (`gh repo view --json nameWithOwner --jq .nameWithOwner`): the run follows this checkout's
      rules and codeowners, which another repository doesn't share. Run from a checkout of `REPO`
      instead. A PR from a fork is fine: its base repository is this one;
+   - `git remote get-url origin` doesn't name `REPO` (as `github.com/<REPO>` or
+     `github.com:<REPO>`, with or without `.git`): `pr-review-inline` fetches the PR from
+     `origin`, which may differ from the repository `gh` picks;
    - the PR isn't `OPEN`;
    - `author.login` is `ME`: this skill reviews other people's PRs. For your own, use
      [`deliver-issue`](../deliver-issue/SKILL.md) `--pr`;

@@ -38,8 +38,8 @@ Tell me when that's done and I'll check again.
 > Your GitHub login can't comment on this repo. I'll draft the feedback for you to paste.
 
 > 🛡️ **Commits from elsewhere** _(only if the user approved any)_
-> You approved running <N> commit(s) that weren't made on this computer: <who made them, and
-> what they change about what runs at install or start, or "nothing beyond the app changes">.
+> You approved running <N> commit(s) this copy of the repository has no record of you making
+> here: <who made them, and what they change about what runs at install or start, or "nothing beyond the app changes">.
 
 **What changed:** <1–2 sentences a volunteer would follow.>
 **Parts of F3 affected:** <Map · Admin · Sign-in · …>

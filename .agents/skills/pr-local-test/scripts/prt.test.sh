@@ -5,9 +5,10 @@
 #   - init never writes through a PR-tracked `.env` symlink
 #   - load() makes the run's env authoritative over inherited settings, commented template keys
 #     included, and update re-applies that for the new commit's templates
+#   - init and update fetch the PR from the repository its url names, whatever origin points at
 #   - init refuses a PR the signed-in account didn't open, one from someone else's fork, and any
 #     failed lookup, before creating anything
-#   - init and update list commits that weren't made on this computer, and run them only when
+#   - init and update list commits this repository has no record of making here, and run them only when
 #     --approved names the exact head
 #   - setup, serve, exec and update refuse a run with no recorded ownership; info and down still work
 #   - a failed update is retried
@@ -111,7 +112,7 @@ if [ "\$1" = api ]; then
   exit 0
 fi
 [ -z "\${PRT_TEST_VIEW_FAIL-}" ] || exit 1
-echo '{"state":"OPEN","headRefOid":"$c1","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"https://example.invalid/pull/1","author":'"\${PRT_TEST_AUTHOR-{\"login\":\"me\"\}}"',"headRepositoryOwner":'"\${PRT_TEST_HEAD_OWNER-{\"login\":\"me\"\}}"'}'
+echo '{"state":"OPEN","headRefOid":"$c1","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"'"\${PRT_TEST_URL-$origin/pull/1}"'","author":'"\${PRT_TEST_AUTHOR-{\"login\":\"me\"\}}"',"headRepositoryOwner":'"\${PRT_TEST_HEAD_OWNER-{\"login\":\"me\"\}}"'}'
 EOF
 cat >"$bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -156,6 +157,27 @@ assert_eq "without PRT_PASS the inherited override is dropped" "unset" "$pass_ou
 pass_out="$(PRT_PASS=DATABASE_HOST bash -c '. "$1"; load "$2"' _ "$prt" "$run" 2>&1)"
 assert_eq "PRT_PASS refuses a connection setting" "1" "$?"
 assert_contains "the refusal names the variable" "DATABASE_HOST is a connection setting" "$pass_out"
+
+# --- a clone whose origin isn't the repository gh reads PRs from, such as a fork: that
+# repository's own PR 1 is someone else's code, so it must never be what gets fetched
+fork="$tmp_dir/fork"
+git clone -q "$origin" "$fork"
+git -C "$fork" branch -q main origin/main
+git -C "$fork" commit -q --allow-empty -m foreign
+foreign="$(git -C "$fork" rev-parse HEAD)"
+git -C "$fork" update-ref refs/pull/1/head "$foreign"
+git clone -q "$fork" "$tmp_dir/fork-main"
+out="$(cd "$tmp_dir/fork-main" && bash "$prt" init 1 --approved "$foreign" 2>&1)"
+assert_eq "init from a clone of a fork succeeds" "0" "$?"
+fork_run="$(printf '%s\n' "$out" | sed -n 's/^RUN_DIR=//p')"
+assert_contains "init fetches the PR from the repository its url names" "PR_SHA=$c1" "$out"
+out="$(bash "$prt" update "$fork_run" --approved "$foreign" 2>&1)"
+assert_contains "update fetches from that repository too" "NO_NEW_COMMITS ($c1)" "$out"
+assert_eq "the fork's own PR is never fetched" "$c1" "$(git -C "$fork_run/wt" rev-parse HEAD)"
+jq 'del(.repo_url)' "$fork_run/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$fork_run/state.json"
+out="$(bash "$prt" update "$fork_run" 2>&1)"
+assert_contains "update refuses a run that doesn't record the PR's repository" "doesn't record the PR's repository" "$out"
+bash "$prt" down "$fork_run" >/dev/null 2>&1
 
 # --- update: a commit made elsewhere runs only once the user has approved exactly that head
 echo change >"$origin/README"
@@ -341,6 +363,9 @@ assert_refused "a PR whose author's account is gone" PRT_TEST_AUTHOR=null
 assert_refused "your PR from someone else's fork" 'PRT_TEST_HEAD_OWNER={"login":"other"}'
 assert_refused "your PR from a deleted fork" PRT_TEST_HEAD_OWNER=null
 assert_refused "a run with no signed-in account" PRT_TEST_LOGIN_FAIL=1
+out="$(cd "$tmp_dir/main" && PRT_TEST_URL="$origin/pull/9" bash "$prt" init 1 2>&1)"
+assert_contains "a link to another PR number stops init" "unexpected link for PR #1" "$out"
+assert_eq "a link to another PR number leaves nothing behind" "$before" "$(leftovers)"
 assert_refused "a run with an empty login and author" PRT_TEST_CROSS=false PRT_TEST_LOGIN= PRT_TEST_AUTHOR=null
 out="$(cd "$tmp_dir/main" && PRT_TEST_VIEW_FAIL=1 bash "$prt" init 1 2>&1)"
 assert_eq "init fails when the PR can't be read" "1" "$?"

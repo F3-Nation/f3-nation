@@ -59,7 +59,7 @@ Fix PRs for security advisories aren't in that report: they live in each advisor
 
 ### Hands-on checks
 
-**Run a PR's code on your computer only when the PR is your own.** Installing or starting an app runs whatever its branch contains, as you, with your files and saved logins in reach. A separate folder and Docker containers don't change that, and reading the diff first can miss it. This covers forks, teammates' branches and Renovate alike. `pr-local-test` refuses any PR the signed-in GitHub account didn't open. On your own PR, it asks before running a commit that wasn't made on that computer, such as a teammate's push or a suggestion committed on GitHub.
+**Run a PR's code on your computer only when the PR is your own.** Installing or starting an app runs whatever its branch contains, as you, with your files and saved logins in reach. A separate folder and Docker containers don't change that, and reading the diff first can miss it. This covers forks, teammates' branches and Renovate alike. `pr-local-test` refuses any PR the signed-in GitHub account didn't open. On your own PR, it asks before running a commit your copy of the repository has no record of you making, such as a teammate's push or a suggestion committed on GitHub.
 
 So the author does the hands-on part, and a codeowner judges it:
 
@@ -67,7 +67,7 @@ So the author does the hands-on part, and a codeowner judges it:
 2. **A codeowner** compares the results and screenshots with the diff, and asks in the PR for anything missing. They rest on the author's word, so read the code behind a risky claim yourself.
 3. **The codeowner** adds the `local test: not needed` label once satisfied. It moves the PR to final review, and only counts from a codeowner other than the author.
 
-A Renovate PR has no author to test it: go by its CI results and the package's changelog, then add the label.
+A Renovate PR has no author to test it, and the report never lists it: go by its CI results and the package's changelog, then approve it. The label changes nothing there.
 
 ### Claiming a PR
 

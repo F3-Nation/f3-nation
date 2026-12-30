@@ -37,11 +37,10 @@ Ground rules:
   message should take under three minutes to read.
 - **Clean up on every exit** once `init` has succeeded, including aborts and failures, unless
   the run is in keep-running mode.
-- **Only three things reach GitHub, and the user isn't asked first:** the assignee claim
-  (Phase 1), one review on the PR, and an issue for each older bug (Phase 6). Starting the run
-  is the request for all three, unless the run is draft-only (Modes). Nothing else is posted,
-  and nothing is posted while 🙋 checks wait on the user. Phase 6 lists when a run hands over
-  drafts instead.
+- **Only two things reach GitHub, and the user isn't asked first:** one review on the PR, and
+  an issue for each older bug (Phase 6). Starting the run is the request for both, unless the
+  run is draft-only (Modes). Nothing else is posted, and nothing is posted while 🙋 checks wait
+  on the user. Phase 6 lists when a run hands over drafts instead.
 - **Reviewers suggest, authors fix.** Never push to the PR's branch, update it from the base
   branch, or edit its title or description, unless the user explicitly asks for that change on
   this PR.
@@ -70,7 +69,6 @@ The run doesn't wait for a "go" after the plan. It pauses only here, using `temp
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Phase 0 / `init` | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
 | Phase 1, `init`  | `NOT_YOUR_PR`: the run ends. `NEEDS_APPROVAL`: ask the user about the listed commits.                                                                    |
-| Phase 1, claim   | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
 | Phase 5          | 🙋 manual checks, only if there are any: wait for the user's outcomes before posting.                                                                    |
 | Phase 6          | The PR changed after the test: ask whether to re-test or post anyway.                                                                                    |
 
@@ -85,8 +83,8 @@ The user can interrupt at any point; treat "stop" or "abort" as an exit, which m
   still posted as soon as results are ready; the sandbox is torn down when the user says "done"
   or "clean up".
 - **Draft-only:** the user or the calling skill says not to post ("draft only", "don't post",
-  "return the drafts"). Skip the claim in Phase 1 and every write in Phase 6, and hand over the
-  drafted text instead. A keep-running re-test stays draft-only.
+  "return the drafts"). Skip every write in Phase 6, and hand over the drafted text instead. A
+  keep-running re-test stays draft-only.
 - **Cleanup:** "clean up pr-local-test", "/pr-local-test cleanup [run-id | all]". See
   `reference.md` → **Cleanup**.
 - **Nothing to run:** when Phase 2a finds nothing observable by running the apps (docs, CI
@@ -125,8 +123,9 @@ from the PR's Dockerfiles, claims a free port block, and creates a detached work
   in someone else's fork, or GitHub couldn't say. Nothing was fetched. End the run: give the
   `REASON`, and say that the PR's author can run this skill on their own computer and post the
   results ([review process](../../../docs/PR_REVIEW_PROCESS.md#hands-on-checks)).
-- Exit code 6 with `NEEDS_APPROVAL=<sha>`: the PR holds commits that weren't made on this
-  computer, such as a teammate's push, a suggestion committed on GitHub, or a rebased commit.
+- Exit code 6 with `NEEDS_APPROVAL=<sha>`: the PR holds commits this repository has no
+  record of making on this computer, such as a teammate's push, a suggestion committed on
+  GitHub, a rebased commit, or the user's own work from another computer or clone.
   Nothing from the PR has run. Follow [Commits from elsewhere](#commits-from-elsewhere).
 - Exit code 5 with `NEEDS_UPDATE_BRANCH`: the PR's branch predates the repo's per-checkout
   ports (`pnpm local:setup --slot`), so it needs **Update branch** before it can be tested.
@@ -140,20 +139,6 @@ from the PR's Dockerfiles, claims a free port block, and creates a detached work
 - `PR_STATE` isn't `OPEN`: say so and ask before going on; on "no", clean up.
 - `WARN=` lines and a `.nvmrc` fallback note go in the plan's mismatch box.
 - `ACTIVE_RUNS` of 4 or more: say in the plan that the machine may be slow.
-
-**Claim the PR** (skip if `CAN_POST` is false or the run is draft-only). The assignee field is how the team sees who has
-a PR, and `scripts/pr-triage.sh` shows it. Run from `$RUN/wt`:
-
-```bash
-gh pr view <N> --json author,assignees --jq '{author: .author.login, assignees: [.assignees[].login]}'
-gh api user --jq .login
-```
-
-- **The user is the PR's author** (a self-test): don't assign.
-- **Another reviewer is already assigned** (anyone besides the user and the PR's author):
-  say who and ask whether to continue (User checkpoints). Never remove another assignee.
-- **Otherwise:** `gh pr edit <N> --add-assignee @me`. If it fails, say so in the plan and carry
-  on.
 
 ### Commits from elsewhere
 
@@ -503,10 +488,8 @@ with the reason.
 4. Clear browser leftovers (`reference.md` → **Browser checks**).
 
 Report one line each for servers, containers, worktree, and ports, from the `down` output (the
-ports line comes from the earlier `down --keep-drafts`, if one ran). Add one line for the claim
-(assigned, skipped as a self-test, skipped because posting isn't available, left to the
-existing assignee, or failed). If the harness measured token usage or cost, add one line for
-it; it stays in the conversation and never goes on GitHub.
+ports line comes from the earlier `down --keep-drafts`, if one ran). If the harness measured
+token usage or cost, add one line for it; it stays in the conversation and never goes on GitHub.
 **End the final message with the verdict line again**, for example `✅ Recommendation: Approve, with optional suggestions`, so it's the last
 thing the user reads. If testing never ran, end with `No recommendation: testing didn't run.`
 

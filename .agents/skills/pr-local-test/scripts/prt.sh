@@ -96,7 +96,7 @@ require_known_commits() {
     || die "can't check who made this PR's commits; nothing from the PR was run"
   [ -n "$unknown" ] && [ "$approved" != "$head" ] || return 0
   echo "NEEDS_APPROVAL=$head"
-  echo "These commits weren't made on this computer. Nothing from the PR was run."
+  echo "This repository has no record of these commits being made on this computer. Nothing from the PR was run."
   # Names and subjects are the committer's text, so terminal control characters are dropped.
   # shellcheck disable=SC2086 # one argument per sha
   git -C "$MAIN" log --no-walk=unsorted --format='  %H %an: %s' $unknown | LC_ALL=C tr -d '\000-\011\013-\037\177'
@@ -255,10 +255,15 @@ cmd_init() {
 
   MAIN=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "run init from inside the repo"
   MAIN=$(dirname "$MAIN")
-  local info base_ref head_oid
+  local info base_ref head_oid repo_url
   info=$(cd "$MAIN" && gh pr view "$pr" --json state,headRefOid,baseRefName,isCrossRepository,url,author,headRepositoryOwner) \
     || die "gh can't read PR #$pr"
   require_own_pr "$info"
+  # gh and origin can name different repositories, as in a clone of a fork. The same number is
+  # another PR there, so fetch from the repository of the PR that was just checked.
+  repo_url=$(jq -r '.url // ""' <<<"$info")
+  [[ "$repo_url" == */pull/"$pr" ]] || die "gh returned an unexpected link for PR #$pr: '$repo_url'"
+  repo_url=${repo_url%/pull/*}
   base_ref=$(jq -r .baseRefName <<<"$info")
   head_oid=$(jq -r .headRefOid <<<"$info")
 
@@ -289,8 +294,8 @@ cmd_init() {
   k=0
 
   local refspecs=("+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" "+refs/heads/main:$ref-main")
-  git -C "$MAIN" fetch -q origin "${refspecs[@]}" \
-    || git -C "$MAIN" fetch -q origin "${refspecs[@]}" \
+  git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
+    || git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
     || die "fetch of PR #$pr failed"
   local pr_sha base_sha merge_base head_note=""
   pr_sha=$(git -C "$MAIN" rev-parse "$ref")
@@ -358,8 +363,8 @@ cmd_init() {
     --arg head_note "$head_note" --argjson slot "$slot" --argjson ports "$ports" \
     --arg project "$project" --argjson keep "$keep" --arg node_v "$node_v" --arg node_note "$node_note" \
     --arg path_prefix "$node_bin:$pnpm_dir" --arg owner_pid "$owner_pid" --arg owner_cmd "$owner_cmd" \
-    --arg ref "$ref" --arg t "$(now)" \
-    '{run_id:$run_id, pr:$pr, url:$url, pr_state:$pr_state, cross_repo:$cross, own:true, main:$main, wt:$wt,
+    --arg ref "$ref" --arg repo_url "$repo_url" --arg t "$(now)" \
+    '{run_id:$run_id, pr:$pr, url:$url, repo_url:$repo_url, pr_state:$pr_state, cross_repo:$cross, own:true, main:$main, wt:$wt,
       pr_sha:$pr_sha, tested_sha:$pr_sha, base_ref:$base_ref, base_sha:$base_sha, merge_base:$merge_base,
       head_note:$head_note, git_ref:$ref, slot:$slot, ports:$ports,
       compose_project:$project, keep:$keep, node_version:$node_v, node_note:$node_note,
@@ -629,9 +634,11 @@ cmd_update() {
       *) die "unknown flag $1" ;;
     esac
   done
-  local ref old new apps base_ref base_sha merge_base pending
+  local ref old new apps base_ref base_sha merge_base pending repo_url
+  repo_url=$(st '.repo_url // empty')
+  [ -n "$repo_url" ] || die "this run doesn't record the PR's repository; remove it with: down $RUN_DIR"
   ref=$(st .git_ref); old=$(st .tested_sha); base_ref=$(st .base_ref)
-  git -C "$MAIN" fetch -q origin "+refs/pull/$(st .pr)/head:$ref" "+refs/heads/$base_ref:$ref-base" "+refs/heads/main:$ref-main" || die "fetch failed"
+  git -C "$MAIN" fetch -q --no-tags "$repo_url" "+refs/pull/$(st .pr)/head:$ref" "+refs/heads/$base_ref:$ref-base" "+refs/heads/main:$ref-main" || die "fetch failed"
   new=$(git -C "$MAIN" rev-parse "$ref")
   # An unfinished update leaves the checkout and database somewhere past $old, so the head
   # matching $old no longer means there is nothing to do.
