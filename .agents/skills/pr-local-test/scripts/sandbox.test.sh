@@ -183,14 +183,16 @@ STUB
 report_is() { jq -e "$1" "$run_dir/results/report.json" >/dev/null || fail "$2: $(cat "$run_dir/results/report.json")"; }
 
 cat >"$run_dir/checks/plan.mjs" <<'JS'
-import { check } from "./sandbox-checks.mjs";
+import { assert, check } from "./sandbox-checks.mjs";
+check("a bare assert", () => assert(false));
 check("an empty error", () => { throw new Error(""); });
 check("an empty rejection", () => Promise.reject(""));
 JS
 expect "errors without a message" 0 "FAIL an empty error" checks
-report_is '[.checks[].status] == ["fail", "fail"]' "an error without a message"
+report_is '[.checks[].status] == ["fail", "fail", "fail"]' "an error without a message"
 
-# The time limit: the first check is stuck in a command, the second keeps going after its time.
+# The time limit: one check is stuck in a command, one keeps going after its time, and one blocks
+# the timer but ends well.
 cat >"$run_dir/checks/plan.mjs" <<'JS'
 import { check, note, serve, sql } from "./sandbox-checks.mjs";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -201,10 +203,11 @@ check("slow", async () => {
   try { serve("map"); } catch (error) { note(error.message); }
 });
 check("next", () => sleep(700));
+check("late", () => { const end = Date.now() + 1100; while (Date.now() < end); });
 JS
 : >"$CALLS"
 SANDBOX_CHECK_SECONDS=1 expect "checks that run out of time" 0 "PASS next" checks
-report_is '[.checks[].status] == ["fail", "fail", "pass"]' "checks that run out of time"
+report_is '[.checks[].status] == ["fail", "fail", "pass", "fail"]' "checks that run out of time"
 report_is '.checks[0].ms < 5000' "a stuck command held up its check"
 report_is '.checks[2].notes == []' "a late note reached the next check"
 ! kill -0 "$(cat "$CHILD")" 2>/dev/null || fail "a stuck command's child is still running"
@@ -270,7 +273,7 @@ YAML
 )"
 # Prints what makes a copy of the workflow unsafe.
 workflow_problems() {
-  local text pr_step
+  local text pr_step save_step
   diff <(printf '%s\n' "$expected_settings") <(settings "$1")
   text=$(grep -v '^ *#' "$1")
   pr_step=$(awk '/- name: Install, start and check/ { on = 1 } on' <<<"$text")
@@ -279,6 +282,10 @@ workflow_problems() {
   [ "$(grep -c 'github\.token' <<<"$text")" = 1 ] || echo "only the fetch step may have the token"
   [ -n "$pr_step" ] && ! grep -q token <<<"$pr_step" || echo "PR code must not be given a token"
   grep -q '^          persist-credentials: false$' <<<"$text" || echo "the checkout must not keep a token"
+  save_step=$(grep -A1 -- '- name: Save results' <<<"$text")
+  # shellcheck disable=SC2016 # as the workflow has it
+  grep -qF 'if: ${{ always() }}' <<<"$save_step" \
+    || echo "a run that is cancelled or runs out of time must still save its results"
 }
 problems=$(workflow_problems "$workflow")
 [ -z "$problems" ] || fail "pr-sandbox-test.yml changed a safety setting. Read sandbox.md first: $problems"
@@ -306,6 +313,7 @@ another secret|secrets.MAPS_TEST_KEY|secrets.TURBO_TOKEN
 a second secret|          CHECKS:|          X: ${{ secrets['TURBO_TOKEN'] }}\n          CHECKS:
 every secret|          CHECKS:|          X: ${{ toJSON(secrets) }}\n          CHECKS:
 a token for PR code|          CHECKS:|          GH_TOKEN: ${{ github.token }}\n          CHECKS:
+results lost on cancel|always()|!cancelled()
 a token kept in the checkout|persist-credentials: false|persist-credentials: true
 CHANGES
 

@@ -365,11 +365,13 @@ async function runCheck({ name, fn }, index) {
   let error;
   let timer;
   try {
+    const late = new Error(`not finished after ${CHECK_SECONDS} seconds`);
     const limit = new Promise((_, reject) => {
-      const late = new Error(`not finished after ${CHECK_SECONDS} seconds`);
       timer = setTimeout(() => reject(late), CHECK_SECONDS * 1000);
     });
     await Promise.race([callers.run(own, fn), limit]);
+    // Code that never waits also keeps the timer from firing.
+    if (Date.now() >= deadline) throw late;
   } catch (thrown) {
     status = "fail";
     own.over = true;

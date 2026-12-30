@@ -25,6 +25,7 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,79}\.(txt|png|json)")
 # The most of each type that is read. Text is then shortened to MAX_TEXT.
 MAX_BYTES = {"json": MB, "txt": 2 * MB, "png": 6 * MB}
 MAX_TEXT = 60_000
+MAX_CHECKS = 200
 MAX_PIXELS = 5_000 * 12_000
 PNG_START = b"\x89PNG\r\n\x1a\n"
 # Bytes per pixel for each color type a browser's screenshot can have.
@@ -67,9 +68,11 @@ def check_entry(entry: zipfile.ZipInfo) -> None:
 
 def png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
     """The parts of a PNG up to its end marker, or none if any is damaged or missing."""
+    if not data.startswith(PNG_START):
+        return []
     chunks = []
     at = len(PNG_START)
-    while data[:at].startswith(PNG_START) and at + 12 <= len(data):
+    while at + 12 <= len(data):
         size = int.from_bytes(data[at : at + 4], "big")
         kind, body = data[at + 4 : at + 8], data[at + 8 : at + 8 + size]
         checksum = data[at + 8 + size : at + 12 + size]
@@ -83,7 +86,7 @@ def png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
 
 
 def unpacks_to(packed: bytes, size: int) -> bool:
-    """Whether zlib data is whole and exactly `size` bytes, without holding it all in memory."""
+    """Whether this is only zlib data that unpacks to `size` bytes, without holding it in memory."""
     unpacker = zlib.decompressobj()
     total = 0
     try:
@@ -93,7 +96,7 @@ def unpacks_to(packed: bytes, size: int) -> bool:
             total += len(pixels)
             if not pixels and not packed:
                 break
-        return unpacker.eof and total == size
+        return unpacker.eof and not unpacker.unused_data and total == size
     except zlib.error:
         return False
 
@@ -144,7 +147,8 @@ def rebuild_report(data: bytes, pr: int, sha: str, names: set[str]) -> dict:
     if raw.get("pr") != pr or raw.get("sha") != sha:
         raise Refused("report.json is for another pull request or commit")
     checks = []
-    for item in list_of(raw.get("checks"), 200):
+    listed = list_of(raw.get("checks"), MAX_CHECKS + 1)
+    for item in listed[:MAX_CHECKS]:
         if not isinstance(item, dict):
             raise Refused("report.json holds a check that isn't one")
         checks.append(
@@ -158,6 +162,8 @@ def rebuild_report(data: bytes, pr: int, sha: str, names: set[str]) -> dict:
                 "files": [f for f in list_of(item.get("files"), 50) if isinstance(f, str) and f in names],
             }
         )
+    all_kept = len(listed) <= MAX_CHECKS
+    error = text_of(raw.get("error"), 3000) if all_kept else f"only the first {MAX_CHECKS} checks were kept"
     usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
     fields = (
         "mapLoads",
@@ -169,8 +175,8 @@ def rebuild_report(data: bytes, pr: int, sha: str, names: set[str]) -> dict:
     return {
         "pr": pr,
         "sha": sha,
-        "complete": raw.get("complete") is True,
-        "error": text_of(raw.get("error"), 3000),
+        "complete": raw.get("complete") is True and all_kept,
+        "error": error,
         "checks": checks,
         "usage": {field: number_of(usage.get(field)) for field in fields},
     }

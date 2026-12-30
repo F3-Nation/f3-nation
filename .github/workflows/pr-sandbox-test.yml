@@ -98,7 +98,8 @@ jobs:
         run: bash "$RUNNER_SCRIPT" run
 
       - name: Save results
-        if: ${{ !cancelled() }}
+        # Also when the run is cancelled or out of time: the report lists what finished.
+        if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: results
