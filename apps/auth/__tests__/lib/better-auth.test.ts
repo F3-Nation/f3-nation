@@ -21,6 +21,7 @@ import {
 } from "../../src/lib/better-auth";
 import * as logging from "../../src/lib/logging";
 import {
+  createFlowAuth,
   findOnboardedProfile,
   SECRET,
   shareSigningKey,
@@ -232,6 +233,17 @@ async function authorizeAndExchange(
     token_type: string;
   };
 }
+
+it("gives every test instance the same signing key", async () => {
+  const [flow, single] = await Promise.all([
+    createFlowAuth({}).auth.api.getJwks(),
+    createTestAuth(null).api.getJwks(),
+  ]);
+
+  expect(flow.keys).toHaveLength(1);
+  expect(single.keys).toEqual(flow.keys);
+  expect((await createFlowAuth({}).auth.api.getJwks()).keys).toEqual(flow.keys);
+});
 
 describe("Better Auth instance (#876 Phase 3) — apps/auth/src/lib/better-auth.ts", () => {
   it("issues a confidential-client access token with the real numeric user id as sub", async () => {

@@ -101,6 +101,9 @@ export function createFlowAuth(emails: Record<string, number>) {
 const first = createFlowAuth({});
 await first.auth.api.getJwks();
 signingKeys = first.memoryDb.jwks ?? [];
+if (signingKeys.length === 0) {
+  throw new Error("Better Auth saved no signing key for the tests to share");
+}
 
 export async function signIn(auth: TestAuth, email: string) {
   const otp = await auth.api.createVerificationOTP({
