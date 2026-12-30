@@ -431,6 +431,19 @@ out="$(stop_fake)"
 assert_eq "stop succeeds once they have ended" "0" "$?"
 assert_eq "it takes the app off the list then" "0" "$(servers)"
 
+# With no other program to be seen in 110's group, 112 still can't be confirmed: its parent, which
+# has ended, may have been another program's.
+again
+cat >"$fake/table" <<'EOF'
+100 1 100 T100
+110 100 110 T110
+112 1 110 T112
+EOF
+out="$(stop_fake)"
+assert_eq "stop fails when a program's parent has ended" "1" "$?"
+assert_contains "it names that program" "LEFT RUNNING process 112" "$out"
+assert_eq "leading the group doesn't make its leader the parent" "-TERM group 100,-TERM 110," "$(signals)"
+
 # --- start_command: the run's port replaces the script's, and `serve` stays on loopback
 assert_start() {
   assert_eq "start command for: $1" "$2" "$(bash -c '. "$1"; start_command "$2" 41005' _ "$prt" "$1")"
@@ -944,6 +957,31 @@ kill "$editor"
 wait "$editor" 2>/dev/null
 bash "$prt" down "$run_open" >/dev/null 2>&1
 assert_eq "down succeeds once that program has ended" "0" "$?"
+
+# --- down: it goes on when one app's result can't be saved
+git -C "$origin" update-ref refs/pull/1/head "$c1"
+out="$(cd "$tmp_dir/main" && bash "$prt" init 1 2>&1)"
+run_two="$(sed -n 's/^RUN_DIR=//p' <<<"$out")"
+pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
+pgid2="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
+start_of() { bash -c '. "$1"; proc_start "$2"' _ "$prt" "$1"; }
+jq --argjson g "$pgid" --arg s "$(start_of "$pgid")" --argjson g2 "$pgid2" --arg s2 "$(start_of "$pgid2")" \
+  '.servers = [{app: "map", port: 9, pgid: $g, started: $s}, {app: "me", port: 9, pgid: $g2, started: $s2}]' \
+  "$run_two/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_two/state.json"
+printf '#!/usr/bin/env bash\ncase "$*" in "--arg a map .servers |= "*) exit 1 ;; esac\nexec %q "$@"\n' "$(command -v jq)" >"$bin/jq"
+chmod +x "$bin/jq"
+out="$(bash "$prt" down "$run_two" --keep-drafts 2>&1)"
+assert_eq "down fails when a result can't be saved" "1" "$?"
+rm "$bin/jq"
+assert_contains "it names that app" "NOT SAVED map:" "$out"
+assert_eq "it doesn't call the app left running" "0" "$(grep -c SERVERS_LEFT <<<"$out")"
+assert_eq "it still stops the next app" "no" "$(kill -0 -- "-$pgid2" 2>/dev/null && echo yes || echo no)"
+assert_contains "it goes on to the containers" "DOCKER_REMOVED" "$out"
+assert_contains "it goes on to the worktree" "WORKTREE_REMOVED" "$out"
+assert_eq "only the unsaved app is still recorded" "map" "$(jq -r '[.servers[].app] | join(" ")' "$run_two/state.json")"
+assert_eq "a failed save leaves no temporary file" "" "$(find "$run_two" -name '.state.*')"
+bash "$prt" down "$run_two" >/dev/null 2>&1
+assert_eq "the next down succeeds" "0" "$?"
 
 # --- down: a port still in use after every app has stopped is named
 git -C "$origin" update-ref refs/pull/1/head "$c1"

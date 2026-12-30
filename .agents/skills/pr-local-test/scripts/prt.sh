@@ -133,11 +133,15 @@ listening() {
 
 st() { jq -r "$1" "$RUN_DIR/state.json"; }
 
+# Each step is checked, because `set -e` is off inside a function called before `||`.
 st_set() {
   local tmp
-  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX")
-  jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp"
-  mv "$tmp" "$RUN_DIR/state.json"
+  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX") || return 1
+  if jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp" && mv "$tmp" "$RUN_DIR/state.json"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
 }
 
 # Variable names an env file declares, commented-out examples included: a template that only
@@ -697,10 +701,11 @@ left_running() {
 
 # Stops app $1 and the programs that it verifiably started. LEFT is then whatever else may be this
 # run's and still runs. It is named, and stays in the app's record so a later stop names it again.
-LEFT=""
+# UNSAVED is $1 if the record couldn't be updated.
+LEFT="" UNSAVED=""
 stop_app() {
   local app="$1" g started target found="" same=0
-  LEFT=""
+  LEFT="" UNSAVED=""
   IFS=$'\t' read -r g started < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json") || return 0
   # Listed first: once a parent ends, nothing shows what it started.
   if group_alive "$g"; then
@@ -726,12 +731,17 @@ stop_app() {
     left_running "$target"
   done <<<"$found"
   if [ -n "$LEFT" ]; then
-    st_set --arg a "$app" --arg l "$LEFT" '(.servers[] | select(.app == $a)).left = $l'
+    st_set --arg a "$app" --arg l "$LEFT" '(.servers[] | select(.app == $a)).left = $l' || UNSAVED="$app"
   else
-    st_set --arg a "$app" '.servers |= map(select(.app != $a))'
+    st_set --arg a "$app" '.servers |= map(select(.app != $a))' || UNSAVED="$app"
   fi
+  [ -z "$UNSAVED" ] || echo "NOT SAVED $app: couldn't record the result of stopping it" >&2
 }
-stop_or_die() { stop_app "$1"; [ -z "$LEFT" ] || die "$1 may not have stopped completely; see what was left running above"; }
+stop_or_die() {
+  stop_app "$1"
+  [ -z "$LEFT" ] || die "$1 may not have stopped completely; see what was left running above"
+  [ -z "$UNSAVED" ] || die "the run's state couldn't be updated"
+}
 
 cmd_stop() { load_run "$1"; stop_or_die "${2:?app}"; echo "STOPPED ${2}"; }
 
@@ -876,12 +886,13 @@ cmd_down() {
   [ -f "$RUN_DIR/state.json" ] || { rm -rf "$RUN_DIR"; echo "REMOVED (no state)"; return 0; }
   WT=$(st .wt); MAIN=$(st .main); PROJECT=$(st .compose_project)
 
-  local app pid p ports left="" unstopped="" named="" pat
+  local app pid p ports left="" unstopped="" unsaved="" named="" pat
   pat="pr-local-test/$(st .run_id)/wt/"
   ports=$(jq -r '.servers[].port' "$RUN_DIR/state.json")
   for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do
     stop_app "$app"
     [ -z "$LEFT" ] || { unstopped="$unstopped $app"; named="$named$LEFT"; }
+    unsaved="$unsaved$UNSAVED"
   done
   # A program that names this run's checkout may be left over from the run, or may be the user's own
   # editor, so it is named and never stopped.
@@ -940,7 +951,7 @@ cmd_down() {
     rmdir "$SLOTS" "$ROOT" 2>/dev/null || true
     echo "RUN_DIR_REMOVED"
   fi
-  [ -z "$unstopped" ]
+  [ -z "$unstopped$unsaved" ]
 }
 
 # --------------------------------------------------------------------------- list

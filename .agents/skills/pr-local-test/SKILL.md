@@ -327,8 +327,9 @@ Report what happened and go to Phase 5 with partial results. Don't improvise aro
    run's servers, removes its containers and volumes, worktree, and fetched refs, and frees its
    ports. Only the drafts, `notes.md`, and `evidence/` stay. If it reports something still
    listening on one of this run's ports, name it to the user and leave it alone. If it prints
-   `SERVERS_LEFT` and fails, cleanup is incomplete: give the user each `LEFT RUNNING` line and its
-   command for looking at that process, and stop none of them yourself.
+   `SERVERS_LEFT` and fails, cleanup is incomplete. After every `down`, those in **Finish** and
+   standalone cleanup included, give the user each `LEFT RUNNING` line with its command for looking
+   at that process, and stop none of them yourself.
 4. Go straight to Phase 6: post, then present `templates.md` → **Results** with the links to
    what was posted. Don't ask first, except where Phase 6 says to.
 
