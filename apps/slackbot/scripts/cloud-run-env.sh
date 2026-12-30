@@ -32,6 +32,12 @@ declare -A API_BASE_URL_MAP=(
   [staging]="https://staging.api.f3nation.com"
 )
 
+# Environment → expected public image bucket mapping
+declare -A FILE_BUCKET_MAP=(
+  [prod]="f3-public-images"
+  [staging]="f3-public-images-staging"
+)
+
 SERVICE_NAME="f3-slackbot"
 SCRIPTS_JOB_NAME="f3-slackbot-scripts"
 REGION="us-central1"
@@ -215,6 +221,18 @@ validate_api_base_url() {
   fi
 }
 validate_api_base_url || exit 1
+
+# These name an environment too. MAP_REVALIDATION_KEY is sent to
+# MAP_REVALIDATION_URL, so a mismatch hands one environment's key to the other.
+validate_environment_value() {
+  local name="$1" expected="$2"
+  local value="${!name:-}"
+  [[ -z "$value" || "$value" == "$expected" ]] && return 0
+  echo "Error: $name for --env $ENV_NAME must be $expected."
+  return 1
+}
+validate_environment_value MAP_REVALIDATION_URL "${API_BASE_URL_MAP[$ENV_NAME]}/v1/map/revalidate" || exit 1
+validate_environment_value FILE_BUCKET_PREFIX "${FILE_BUCKET_MAP[$ENV_NAME]}" || exit 1
 
 # An empty key keeps the existing secret, so one must already exist: without it
 # the IAM grant and the Cloud Run secret reference below would both fail.

@@ -760,10 +760,58 @@ def test_mismatched_api_base_url_aborts_before_any_cloud_call(tmp_path: Path, ta
 
 
 @pytest.mark.parametrize(
+    "target,name,value",
+    [
+        ("staging", "MAP_REVALIDATION_URL", "https://api.f3nation.com/v1/map/revalidate"),
+        ("staging", "FILE_BUCKET_PREFIX", "f3-public-images"),
+        ("prod", "MAP_REVALIDATION_URL", "https://staging.api.f3nation.com/v1/map/revalidate"),
+        ("prod", "FILE_BUCKET_PREFIX", "f3-public-images-staging"),
+    ],
+)
+def test_mismatched_environment_value_aborts_before_any_cloud_call(tmp_path: Path, target: str, name: str, value: str):
+    result, calls = _run_cloud_run_env(
+        tmp_path,
+        target,
+        f"{name}={value}\nEMAIL_FROM=n@example.test\n",
+        secret_exists=True,
+    )
+    assert result.returncode != 0
+    assert f"{name} for --env {target}" in result.stdout
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "target,name,value",
+    [
+        ("staging", "MAP_REVALIDATION_URL", "https://staging.api.f3nation.com/v1/map/revalidate"),
+        ("staging", "FILE_BUCKET_PREFIX", "f3-public-images-staging"),
+        ("prod", "MAP_REVALIDATION_URL", "https://api.f3nation.com/v1/map/revalidate"),
+        ("prod", "FILE_BUCKET_PREFIX", "f3-public-images"),
+    ],
+)
+def test_matching_environment_value_is_accepted(tmp_path: Path, target: str, name: str, value: str):
+    result, calls = _run_cloud_run_env(
+        tmp_path,
+        target,
+        f"{name}={value}\nEMAIL_FROM=n@example.test\n",
+        secret_exists=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    updates = [c for c in calls if c[:3] in (["run", "services", "update"], ["run", "jobs", "update"])]
+    assert len(updates) == 2
+    for call in updates:
+        env_assignments = [
+            part.lstrip("^") for part in call[call.index("--update-env-vars") + 1].split("__F3_ENV_DELIM__")
+        ]
+        assert f"{name}={value}" in env_assignments
+
+
+@pytest.mark.parametrize(
     "target,url",
     [
         ("staging", "https://staging.api.f3nation.com"),
         ("staging", "https://staging.api.f3nation.com/"),
+        ("staging", "HTTPS://Staging.API.F3Nation.com//"),
         ("prod", "https://api.f3nation.com"),
         ("prod", "https://api.f3nation.com/"),
     ],

@@ -9,7 +9,12 @@ import requests
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../../..")))
 
 from infrastructure.api_client.client import F3ApiClient, get_f3_api_client
-from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3ApiNotFoundError
+from infrastructure.api_client.exceptions import (
+    F3ApiAuthError,
+    F3ApiBaseUrlMissingError,
+    F3ApiError,
+    F3ApiNotFoundError,
+)
 
 
 class F3ApiClientTest(unittest.TestCase):
@@ -41,6 +46,18 @@ class F3ApiClientTest(unittest.TestCase):
                 env = {"F3_API_KEY": "test-key", "SLACKBOT_ENV": deployment_env}
                 if base_url is not None:
                     env["F3_API_BASE_URL"] = base_url
+                with patch.dict(os.environ, env, clear=True):
+                    with self.assertRaisesRegex(F3ApiBaseUrlMissingError, "F3_API_BASE_URL"):
+                        F3ApiClient()
+
+    def test_rejects_blank_base_url_in_local_and_test_environments(self):
+        for deployment_env in ("local", "test"):
+            for base_url in ("", "   "):
+                env = {
+                    "F3_API_KEY": "test-key",
+                    "SLACKBOT_ENV": deployment_env,
+                    "F3_API_BASE_URL": base_url,
+                }
                 with patch.dict(os.environ, env, clear=True):
                     with self.assertRaisesRegex(ValueError, "F3_API_BASE_URL"):
                         F3ApiClient()

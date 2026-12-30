@@ -19,3 +19,7 @@ class F3ApiNotFoundError(F3ApiError):
 
 class F3ApiAuthError(F3ApiError):
     """Raised when the API returns 401 or 403."""
+
+
+class F3ApiBaseUrlMissingError(ValueError):
+    """Raised when a deployed bot has no F3_API_BASE_URL, or when it is blank."""
