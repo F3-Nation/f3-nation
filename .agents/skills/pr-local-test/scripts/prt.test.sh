@@ -338,11 +338,14 @@ stop_fake() {
     ps() {
       case "$1" in
         -Ao) [ ! -e "$RUN_DIR/ps_fails" ] && cat "$RUN_DIR/table" ;;
-        *) [ -e "$RUN_DIR/gone/-$4" ] || [ -e "$RUN_DIR/gone/$4" ] || awk -v p="$4" "\$1 == p { print \$4 }" "$RUN_DIR/table" ;;
+        *) [ "$4" != "$(cat "$RUN_DIR/no_lookup" 2>/dev/null)" ] || return 1
+          # Reused by another program once the first signal was sent.
+          ! { [ "$4" = "$(cat "$RUN_DIR/reused" 2>/dev/null)" ] && grep -qE "^-TERM -?$4\$" "$RUN_DIR/signals"; } || { echo T-other; return; }
+          [ -e "$RUN_DIR/gone/-$4" ] || [ -e "$RUN_DIR/gone/$4" ] || awk -v p="$4" "\$1 == p { print \$4 }" "$RUN_DIR/table" ;;
       esac
     }
     kill() {
-      if [ "$1" = -0 ]; then [ ! -e "$RUN_DIR/gone/$3" ]; return; fi
+      if [ "$1" = -0 ]; then [ ! -e "$RUN_DIR/gone/$3" ] && [ ! -e "$RUN_DIR/gone/-$3" ]; return; fi
       [ -s "$RUN_DIR/signals" ] || jq -r ".servers[0].left" "$RUN_DIR/state.json" >"$RUN_DIR/saved_first"
       echo "$1 $3" >>"$RUN_DIR/signals"
       [ -e "$RUN_DIR/stubborn/$3" ] || touch "$RUN_DIR/gone/$3"
@@ -354,13 +357,14 @@ signals() { LC_ALL=C sort "$fake/signals" | tr '\n' ',' | sed 's/ -/ group /g'; 
 servers() { jq '.servers | length' "$fake/state.json"; }
 echo '{"servers":[{"app":"homepage","port":3005,"pgid":100,"started":"T100"}]}' >"$fake/state.json"
 # 100 is the app. It started 110 and 120, each with a group of its own, and 131, which joined the
-# group of another program. 112's parent has ended.
+# group of another program. 112's parent has ended, and 113 is its child.
 cat >"$fake/table" <<'EOF'
 100 1 100 T100
 101 100 100 T101
 110 101 110 T110
 111 110 110 T111
 112 1 110 T112
+113 112 110 T113
 120 111 120 T120
 130 50 130 T130
 131 101 130 T131
@@ -372,6 +376,21 @@ assert_eq "stop fails when the programs can't be listed" "1" "$?"
 assert_eq "it stops nothing then" "" "$(signals)"
 assert_eq "it keeps the app in the list" "1" "$(servers)"
 rm "$fake/ps_fails"
+echo 100 >"$fake/no_lookup"
+out="$(stop_fake)"
+assert_eq "stop fails when the app's own start time can't be read" "1" "$?"
+assert_eq "it stops nothing without that start time" "" "$(signals)"
+rm "$fake/no_lookup"
+cp "$fake/state.json" "$fake/state.before"
+real_jq="$(command -v jq)"
+printf '#!/usr/bin/env bash\ncase " $* " in *").left = "*) exit 1 ;; esac\nexec %q "$@"\n' "$real_jq" >"$bin/jq"
+chmod +x "$bin/jq"
+out="$(stop_fake)"
+assert_eq "stop fails when what to stop can't be saved" "1" "$?"
+rm "$bin/jq"
+assert_eq "it stops nothing that it couldn't save" "" "$(signals)"
+assert_eq "a failed save leaves the run's state as it was" "$(cat "$fake/state.before")" "$(cat "$fake/state.json")"
+assert_eq "a failed save leaves no temporary file" "" "$(find "$fake" -name '.state.*')"
 touch "$fake/stubborn/-110"
 out="$(stop_fake)"
 assert_eq "stop fails when a program doesn't end" "1" "$?"
@@ -388,6 +407,23 @@ rm "$fake/stubborn/-110"
 out="$(stop_fake)"
 assert_eq "stop succeeds once it ends" "0" "$?"
 assert_eq "it takes the app off the list" "0" "$(servers)"
+# A program that can't be identified gets no signal, and stays listed for the next stop.
+rm -f "$fake"/gone/*
+cp "$fake/state.before" "$fake/state.json"
+echo 131 >"$fake/no_lookup"
+out="$(stop_fake)"
+assert_eq "stop fails when a program can't be identified" "1" "$?"
+assert_eq "it stops only the others" "-TERM group 100,-TERM group 110,-TERM group 120," "$(signals)"
+assert_contains "it says why" "NOT STOPPED process 131: couldn't check" "$out"
+assert_eq "it keeps that program for the next stop" $'131\tT131' "$(jq -r '.servers[0].left' "$fake/state.json")"
+rm "$fake/no_lookup"
+# 131 ends at the first signal, and another program is given its number.
+echo 131 >"$fake/reused"
+touch "$fake/stubborn/131"
+out="$(stop_fake)"
+assert_eq "stop succeeds when a number was reused" "0" "$?"
+assert_eq "the program that reused it gets no second signal" "-TERM 131," "$(signals)"
+rm "$fake/reused" "$fake/stubborn/131"
 
 # --- start_command: the run's port replaces the script's, and `serve` stays on loopback
 assert_start() {
@@ -839,6 +875,8 @@ for args in "stop $run_own map" "down-db $run_own"; do
   bash "$prt" $args >/dev/null 2>&1 </dev/null
 done
 assert_eq "no command sources its .env" "no" "$([ -e "$tmp_dir/sourced" ] && echo yes || echo no)"
+# From here on Docker runs and holds nothing, so only what a test does can make down fail.
+printf '#!/usr/bin/env bash\nexit 0\n' >"$bin/docker"
 # An app that down can't stop is named, not reported as stopped.
 pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
 started="$(bash -c '. "$1"; proc_start "$2"' _ "$prt" "$pgid")"
@@ -847,13 +885,34 @@ cp "$tmp_dir/state.server" "$run_own/state.json"
 real_ps="$(command -v ps)"
 printf '#!/usr/bin/env bash\n[ "$1" != -Ao ] || exit 1\nexec %q "$@"\n' "$real_ps" >"$bin/ps"
 chmod +x "$bin/ps"
-out="$(bash "$prt" down "$run_own" 2>&1)"
+out="$(bash "$prt" down "$run_own" --keep-drafts 2>&1)"
+assert_eq "down fails when it couldn't stop an app" "1" "$?"
 rm "$bin/ps"
 assert_contains "down names an app it couldn't stop" "SERVERS_LEFT map" "$out"
 assert_eq "it doesn't report that app as stopped" "0" "$(grep -c SERVERS_STOPPED <<<"$out")"
-kill -KILL -- "-$pgid"
-assert_contains "down still removes it" "WORKTREE_REMOVED" "$out"
+assert_contains "down still removes the worktree" "WORKTREE_REMOVED" "$out"
+bash "$prt" down "$run_own" >/dev/null 2>&1
+assert_eq "the next down succeeds" "0" "$?"
+assert_eq "the next down stops that app" "no" "$(kill -0 -- "-$pgid" 2>/dev/null && echo yes || echo no)"
 assert_eq "down removes its fetched refs" "" "$(git -C "$main" for-each-ref "refs/pr-local-test/$(basename "$run_own")*")"
+
+# --- down: a port still in use after every app has stopped is named
+git -C "$origin" update-ref refs/pull/1/head "$c1"
+out="$(cd "$tmp_dir/main" && bash "$prt" init 1 2>&1)"
+run_down="$(sed -n 's/^RUN_DIR=//p' <<<"$out")"
+pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
+started="$(bash -c '. "$1"; proc_start "$2"' _ "$prt" "$pgid")"
+rm -f "$tmp_dir/other.pid"
+python3 "$tmp_dir/listen.py" "$free_port" "$tmp_dir/other.pid" >/dev/null 2>&1
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$tmp_dir/other.pid" ] && break; sleep 0.2; done
+jq --argjson g "$pgid" --arg s "$started" --argjson p "$free_port" '.servers = [{app: "map", port: $p, pgid: $g, started: $s}]' \
+  "$run_down/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_down/state.json"
+out="$(bash "$prt" down "$run_down" 2>&1)"
+assert_eq "down succeeds when every app stopped" "0" "$?"
+assert_contains "it names a port another program still uses" "SERVERS_STOPPED (still listening: $free_port," "$out"
+assert_eq "it stopped the app" "no" "$(kill -0 -- "-$pgid" 2>/dev/null && echo yes || echo no)"
+assert_eq "it leaves the other program alone" "yes" "$(kill -0 "$(cat "$tmp_dir/other.pid")" 2>/dev/null && echo yes || echo no)"
+kill "$(cat "$tmp_dir/other.pid")"
 
 # --- init: a run-id collision retries instead of reusing another run's directory
 git -C "$origin" update-ref refs/pull/1/head "$c1"

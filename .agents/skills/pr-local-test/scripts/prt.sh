@@ -133,11 +133,15 @@ listening() {
 
 st() { jq -r "$1" "$RUN_DIR/state.json"; }
 
+# Each step is checked, because `set -e` is off inside a function called before `||`.
 st_set() {
   local tmp
-  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX")
-  jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp"
-  mv "$tmp" "$RUN_DIR/state.json"
+  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX") || return 1
+  if jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp" && mv "$tmp" "$RUN_DIR/state.json"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
 }
 
 # Variable names an env file declares, commented-out examples included: a template that only
@@ -635,13 +639,19 @@ cmd_serve() {
 
 proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
 
-# A saved group number can be reused by an unrelated job. Its leader was started by this run, so
-# a live leader must match the saved start time. A group outliving its leader can only be the
-# original one: the kernel doesn't reuse a pid that is still a process group id.
-group_is_ours() {
-  local g="$1" want="$2" have
-  have=$(proc_start "$g")
-  [ -z "$have" ] || { [ -n "$want" ] && [ "$have" = "$want" ]; }
+# Is `-<group>` or `<pid>` $1 still the one that started at $2? 0 yes, 1 no, 2 can't tell. A saved
+# number can be reused by an unrelated program, so its start time must match. A group outliving its
+# leader can only be the original one: the kernel doesn't reuse a pid that is still a process group id.
+same_target() {
+  local pid="${1#-}" want="$2" have
+  have=$(proc_start "$pid") || have=""
+  if [ -n "$have" ]; then
+    [ "$have" = "$want" ] || return 1
+  elif kill -0 -- "$pid" 2>/dev/null; then
+    return 2
+  else
+    case "$1" in -*) ;; *) return 1 ;; esac
+  fi
 }
 
 # What group $1's programs started outside that group, as `pnpm exec` does. One line each, with a
@@ -651,8 +661,11 @@ started_outside() {
   local table
   table=$(ps -Ao pid=,ppid=,pgid=,lstart=) && [ -n "$table" ] || return 1
   awk -v g="$1" '
-    function ours(p) {
-      for (; p > 1 && (p in group); p = parent[p]) if (group[p] == g) return 1
+    function ours(p,  i) {
+      for (i = 0; i < NR && p > 1 && (p in group); i++) {
+        if (group[p] == g) return 1
+        p = parent[p] > 1 ? parent[p] : group[p]
+      }
       return 0
     }
     {
@@ -663,7 +676,7 @@ started_outside() {
       for (p in group) {
         if (group[p] == g) continue
         if (ours(p)) own[group[p]] = 1
-        else if (parent[p] > 1 || !ours(group[p])) shared[group[p]] = 1
+        else shared[group[p]] = 1
       }
       for (p in group) if (group[p] != g && (group[p] in shared) && ours(p)) print p "\t" started[p]
       for (c in own) if (!(c in shared)) print "-" c "\t" started[c]
@@ -671,18 +684,23 @@ started_outside() {
 }
 # Stops each `-<group>` or `<pid>` on stdin, and prints the lines of those that are still running.
 stop_targets() {
-  local target started i
+  local target started signal i same
   while IFS=$'\t' read -r target started; do
-    { [ -n "$target" ] && kill -0 -- "$target" 2>/dev/null; } || continue
-    group_is_ours "${target#-}" "$started" \
-      || { echo "SKIPPED $(target_name "$target"): it no longer matches the process this run started" >&2; continue; }
-    kill -TERM -- "$target" 2>/dev/null || true
-    i=0
-    while kill -0 -- "$target" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-    kill -0 -- "$target" 2>/dev/null || continue
-    kill -KILL -- "$target" 2>/dev/null || true
-    i=0
-    while kill -0 -- "$target" 2>/dev/null && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
+    [ -n "$target" ] || continue
+    for signal in TERM KILL; do
+      kill -0 -- "$target" 2>/dev/null || continue 2
+      # Checked before each signal: the number can be reused while the first one is waited on.
+      same=0
+      same_target "$target" "$started" || same=$?
+      case "$same" in
+        0) ;;
+        1) echo "SKIPPED $(target_name "$target"): it no longer matches the process this run started" >&2; continue 2 ;;
+        *) echo "NOT STOPPED $(target_name "$target"): couldn't check that this run started it" >&2; break ;;
+      esac
+      kill "-$signal" -- "$target" 2>/dev/null || true
+      i=0
+      while kill -0 -- "$target" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+    done
     ! kill -0 -- "$target" 2>/dev/null || printf '%s\t%s\n' "$target" "$started"
   done
 }
@@ -690,14 +708,18 @@ target_name() { case "$1" in -*) echo "process group ${1#-}" ;; *) echo "process
 
 # Stops app $1 and what it started. Anything still running stays in its record for the next stop.
 stop_server() {
-  local app="$1" g started outside="" targets target
+  local app="$1" g started outside="" targets target same=0
   IFS=$'\t' read -r g started < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json") || return 0
   # Listed and saved first: once their parent ends, nothing shows that this run started them.
-  if group_alive "$g" && group_is_ours "$g" "$started"; then
-    outside=$(started_outside "$g") || { echo "NOT STOPPED $app: couldn't list the programs it started" >&2; return 1; }
+  if group_alive "$g"; then
+    same_target "-$g" "$started" || same=$?
+    [ "$same" != 2 ] || { echo "NOT STOPPED $app (process group $g): couldn't check that this run started it" >&2; return 1; }
+    [ "$same" != 0 ] || outside=$(started_outside "$g") \
+      || { echo "NOT STOPPED $app (process group $g): couldn't list the programs it started" >&2; return 1; }
   fi
   targets=$(printf '%s\n' "-$g"$'\t'"$started" "$outside" "$(jq -r --arg a "$app" '.servers[] | select(.app == $a) | .left // empty' "$RUN_DIR/state.json")" | awk 'NF && !seen[$0]++')
-  st_set --arg a "$app" --arg l "$targets" '(.servers[] | select(.app == $a)).left = $l'
+  st_set --arg a "$app" --arg l "$targets" '(.servers[] | select(.app == $a)).left = $l' \
+    || { echo "NOT STOPPED $app (process group $g): couldn't save what to stop" >&2; return 1; }
   targets=$(stop_targets <<<"$targets")
   if [ -n "$targets" ]; then
     st_set --arg a "$app" --arg l "$targets" '(.servers[] | select(.app == $a)).left = $l'
@@ -898,19 +920,20 @@ cmd_down() {
 
   # Keep the run listed so a second down can remove its containers and volumes.
   if ! $docker_ok; then
-    st_set '.servers = [] | .phase = "docker_pending"'
+    st_set '.phase = "docker_pending"'
     exit 1
   fi
 
   if $keep_drafts; then
     rm -rf "$RUN_DIR/logs" "$RUN_DIR/keys" "$RUN_DIR/jar"
-    st_set '.servers = [] | .phase = "torn_down"'
+    st_set '.phase = "torn_down"'
     echo "KEPT_DRAFTS=$RUN_DIR"
   else
     rm -rf "$RUN_DIR"
     rmdir "$SLOTS" "$ROOT" 2>/dev/null || true
     echo "RUN_DIR_REMOVED"
   fi
+  [ -z "$unstopped" ]
 }
 
 # --------------------------------------------------------------------------- list

@@ -326,7 +326,8 @@ Report what happened and go to Phase 5 with partial results. Don't improvise aro
 3. **Tear down**, unless the run is keep-running: `<S> down $RUN --keep-drafts`. It stops this
    run's servers, removes its containers and volumes, worktree, and fetched refs, and frees its
    ports. Only the drafts, `notes.md`, and `evidence/` stay. If it reports something still
-   listening on one of this run's ports, name it to the user and leave it alone.
+   listening on one of this run's ports, name it to the user and leave it alone. If it prints
+   `SERVERS_LEFT` and fails, an app didn't stop: run it once more, then name what is left.
 4. Go straight to Phase 6: post, then present `templates.md` → **Results** with the links to
    what was posted. Don't ask first, except where Phase 6 says to.
 
