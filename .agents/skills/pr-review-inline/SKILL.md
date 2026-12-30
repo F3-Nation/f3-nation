@@ -285,7 +285,7 @@ gh api graphql --paginate -f owner={owner} -f name={name} -F pr={n} -f query='
     repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $endCursor) {
         pageInfo { hasNextPage endCursor }
-        nodes { isResolved path line originalLine diffSide startLine startDiffSide resolvedBy { login }
+        nodes { id isResolved path line originalLine diffSide startLine startDiffSide resolvedBy { login }
           comments(first: 100) { totalCount nodes { author { login } authorAssociation url body } } }
       } } } }' \
   --jq '.data.repository.pullRequest.reviewThreads.nodes[]
@@ -300,8 +300,17 @@ A cross-repo target such as a private GHSA advisory repo often has Issues disabl
 
 Run any other fetch that fails, or stops partway through its pages, once more. If it fails again,
 the run is incomplete, as when a lane goes unreviewed (Step 9): without that feedback, nothing
-shows that the PR's earlier problems were dealt with. A thread whose `totalCount` is above 100 has
-replies this query leaves out; read them in the first fetch, which has every reply.
+shows that the PR's earlier problems were dealt with. For a resolved thread whose `totalCount` is
+above 100, read the replies this query leaves out before judging it:
+
+```bash
+gh api graphql --paginate -f id='<thread id>' -f query='
+  query($id: ID!, $endCursor: String) { node(id: $id) { ... on PullRequestReviewThread {
+    comments(first: 100, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { author { login } authorAssociation url body } } } } }' \
+  --jq '.data.node.comments.nodes[]'
+```
 
 Also build `OPEN_EXISTING`, independent of what the review finds: every concern in this
 baseline that still applies at `HEAD_SHA`. Read each cited line at `HEAD_SHA`; a concern is
@@ -679,8 +688,8 @@ user the exact command that removes it (`git worktree remove --force <path>`, or
 `rmdir <path>` for an empty parent directory).
 
 **Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path), every lane was
-reviewed, Step 9's review or clean-review comment was actually posted, and Step 9 dropped no
-finding, append one line, even when zero comments were posted:
+reviewed, Step 4 got all the existing feedback, Step 9's review or clean-review comment was
+actually posted, and Step 9 dropped no finding, append one line, even when zero comments were posted:
 
 ```bash
 [ -n "${PR_TRIAGE_LEDGER:-}" ] && mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")" && \
