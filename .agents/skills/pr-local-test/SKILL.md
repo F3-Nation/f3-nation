@@ -1,6 +1,6 @@
 ---
 name: pr-local-test
-description: 'Use when the user wants a GitHub pull request pulled down and tested hands-on in their local dev environment ("test PR #N locally", "verify PR N on my machine", "QA this PR", "run through PR N before I approve it"), possibly several PRs in parallel, or wants leftover pr-local-test sandboxes listed or cleaned up. Not for code-only reviews without running anything — use pr-review-inline.'
+description: 'Use when the user wants their own GitHub pull request pulled down and tested hands-on in their local dev environment ("test PR #N locally", "verify PR N on my machine", "QA this PR", "run through PR N before I approve it"), possibly several PRs in parallel, or wants leftover pr-local-test sandboxes listed or cleaned up. It refuses a PR anyone else opened, whose code never runs on this computer. Not for code-only reviews without running anything — use pr-review-inline.'
 compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated), jq, curl, openssl, Docker, and lsof or ss. Browser checks use a Playwright tool or the Playwright CLI if available; otherwise those checks go to the user.
 ---
 
@@ -8,17 +8,21 @@ compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated), jq, cu
 
 ## Overview
 
-Build a throwaway sandbox for one PR, test what the code actually changed, post the feedback,
-and delete the sandbox. The user keeps working in their own checkout, with their
+Build a throwaway sandbox for one of the user's own PRs, test what the code actually changed,
+post the feedback, and delete the sandbox. The user keeps working in their own checkout, with their
 own Docker services and dev servers, the whole time, and several runs can go at once.
 
-This is the **final check** in the review flow: pr-review-inline, the author's fixes,
+This is the **last check before the final review**: pr-review-inline, the author's fixes,
 address-pr-comments for what's still open, then this skill once review feedback is resolved.
 It can run earlier, but while review conversations are still open its verdict is capped at
 ⏸️ **Can't recommend yet** (Phase 5).
 
 Ground rules:
 
+- **Only the user's own PRs run here.** A sandbox has its own folder, containers and ports, but
+  its code runs as the user, with their files and saved logins in reach. So the helper refuses a
+  PR anyone else opened, teammates and bots included, and has no flag to allow one. Never get
+  around a refusal by checking out, installing or running that PR another way.
 - **The sandbox is the only place anything happens.** Each run gets its own git worktree, its
   own Docker containers and database, and its own block of ports, all created by
   `scripts/prt.sh`. Never check out branches in the user's checkout, never touch the shared
@@ -65,6 +69,7 @@ The run doesn't wait for a "go" after the plan. It pauses only here, using `temp
 | When             | Why the run pauses                                                                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Phase 0 / `init` | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
+| Phase 1, `init`  | `NOT_YOUR_PR`: the run ends. `NEEDS_APPROVAL`: ask the user about the listed commits.                                                                    |
 | Phase 1, claim   | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
 | Phase 5          | 🙋 manual checks, only if there are any: wait for the user's outcomes before posting.                                                                    |
 | Phase 6          | The PR changed after the test: ask whether to re-test or post anyway.                                                                                    |
@@ -116,12 +121,18 @@ keep-running mode). It fetches the PR without touching the user's branches, pick
 from the PR's Dockerfiles, claims a free port block, and creates a detached worktree at
 `$RUN/wt`. Keep its output: `RUN_DIR`, `PR_SHA`, `MERGE_BASE`, and `ACTIVE_RUNS`.
 
+- Exit code 7 with `NOT_YOUR_PR`: the signed-in GitHub account didn't open this PR, its branch is
+  in someone else's fork, or GitHub couldn't say. Nothing was fetched. End the run: give the
+  `REASON`, and say that the PR's author can run this skill on their own computer and post the
+  results ([review process](../../../docs/PR_REVIEW_PROCESS.md#hands-on-checks)).
+- Exit code 6 with `NEEDS_APPROVAL=<sha>`: the PR holds commits that weren't made on this
+  computer, such as a teammate's push, a suggestion committed on GitHub, or a rebased commit.
+  Nothing from the PR has run. Follow [Commits from elsewhere](#commits-from-elsewhere).
 - Exit code 5 with `NEEDS_UPDATE_BRANCH`: the PR's branch predates the repo's per-checkout
   ports (`pnpm local:setup --slot`), so it needs **Update branch** before it can be tested.
   This is the one case where a branch's age matters: the sandbox can't start without those
   ports, even though the merge queue doesn't need the branch updated just because it's behind.
-  Stop. If the user is the PR's author, ask them to press it; otherwise ask the author to
-  (ground rules: authors fix). Then run `init` again.
+  Stop and ask the user to press it. Then run `init` again.
 - Exit code 3 with `NODE_MISSING=<v>`: the PR needs a Node version that isn't installed. Stop
   and give the install command for the user's version manager from `reference.md` → **Node**.
   Installing is enough; the user's default version stays as it is. `NODE_UNKNOWN`: ask which
@@ -143,6 +154,23 @@ gh api user --jq .login
   say who and ask whether to continue (User checkpoints). Never remove another assignee.
 - **Otherwise:** `gh pr edit <N> --add-assignee @me`. If it fails, say so in the plan and carry
   on.
+
+### Commits from elsewhere
+
+`init` and `update` list each commit they don't recognize. The user decides whether those run,
+never the agent, whatever the calling skill said about approvals:
+
+1. Read every listed commit with `git show <sha>`, without checking anything out. Look for
+   anything that runs code at install or start: `package.json` scripts, new or changed
+   dependencies, `.npmrc`, `scripts/`, `turbo.json`, `docker-compose.yml`, Next.js or Docker
+   config, and new or changed outbound URLs.
+2. Show the user the list, with who made each commit, what it does in plain words, and what you
+   found or couldn't read. Never call a commit safe when part of it couldn't be read. If
+   something looks built to do harm, such as sending secrets to an outside host, say so first
+   and recommend not running it.
+3. Ask whether to run them. On a clear yes, repeat the command with `--approved <sha>`, the full
+   sha `NEEDS_APPROVAL` printed. If the PR has moved since, the helper asks again for the new
+   head. On a no, end the run. With nobody to ask, end the run and report the list.
 
 ## Phase 2 — Understand the change
 
@@ -228,33 +256,6 @@ List only mismatches that change what the PR does or how risky it is:
 
 Leaving out tests, coverage, or formatting changes isn't a mismatch.
 
-### 2c. Safety check
-
-```bash
-jq .gated "$RUN/state.json"
-```
-
-`init` decides whether a PR is **gated** and `update` uses the same decision, so never look it up
-again here. A PR is gated if it comes from another repository, if GitHub reports an author
-association other than `OWNER`, `MEMBER`, or `COLLABORATOR`, or if `init` couldn't read the
-association. Treat anything but `false` (including a missing value or a failed read) as gated.
-
-For gated PRs, scan the whole diff at the commit `init` checked out for anything that runs code
-at install or start: `package.json` scripts, new or changed dependencies, `.npmrc`, `scripts/`,
-`turbo.json`, `docker-compose.yml`, Next.js or Docker config, and new or changed outbound URLs.
-Every step after `init` runs PR-controlled code or config (and `setup` copies the user's Maps
-key into the PR's folder when one is set), so summarize what you find in the plan's safety box.
-The run doesn't wait for the user: starting the skill is the go-ahead. It goes on to setup only
-after a complete scan, though. Stop before `setup`, clean up, and report what you couldn't check
-if any of these happen:
-
-- the diff can't be read, or part of it can't be checked (a file too large to read, a binary
-  file, a generated or minified file you can't follow)
-- something looks built to do harm, such as sending secrets or environment variables to an
-  outside host, or downloading and running code at install or start
-
-Finding nothing in a diff you couldn't fully read isn't a pass.
-
 ## Phase 3 — Test plan (then keep going)
 
 Write the plan using `templates.md` → **Test plan**. Classify each check in the **Who** column:
@@ -268,7 +269,7 @@ Write the plan using `templates.md` → **Test plan**. Classify each check in th
 
 Aim for zero 🙋 rows. List the test data each check needs; the agent creates all of it.
 
-**Show the plan and start Phase 4 in the same turn.** Don't ask for approval, gated PR or not.
+**Show the plan and start Phase 4 in the same turn.** Don't ask for approval.
 
 ## Phase 4 — Build the sandbox and run the checks
 
