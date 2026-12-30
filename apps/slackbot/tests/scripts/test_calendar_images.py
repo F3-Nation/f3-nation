@@ -2601,4 +2601,9 @@ def test_generate_calendar_images_continues_when_debug_write_fails(calendar_gene
     exports = run([row("Synthetic AO", now)], now, force=True)
 
     assert len(exports) == 1
-    assert any(call.args[1] == "slack.calendar_images.debug_csv_write_failed" for call in logged.call_args_list)
+    debug_calls = [
+        call for call in logged.call_args_list if call.args[1] == "slack.calendar_images.debug_csv_write_failed"
+    ]
+    assert debug_calls
+    assert all(call.kwargs["level"] == logging.WARNING for call in debug_calls)
+    assert all("week" in call.kwargs for call in debug_calls)

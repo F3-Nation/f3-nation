@@ -140,7 +140,14 @@ def _write_debug_csv(df, region_id, region_name, week) -> None:
     try:
         df.to_csv(_debug_csv_path(region_id, region_name, week), index=False)
     except OSError as error:
-        log_error_event(logger, "slack.calendar_images.debug_csv_write_failed", error, region_id=region_id)
+        log_error_event(
+            logger,
+            "slack.calendar_images.debug_csv_write_failed",
+            error,
+            level=logging.WARNING,
+            region_id=region_id,
+            week=week,
+        )
 
 
 def _prepare_calendar_labels(df):
