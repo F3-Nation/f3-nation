@@ -65,9 +65,10 @@ some don't have one.
 [GitHub write rules](../../../AGENTS.md#writing-to-github) (signature, never resolving threads) for the rest of
 this skill. Run their pre-flight script from `origin/main`, never from the files in the current
 folder: that folder may be a checkout of someone else's PR, with the PR's copy of the script in it.
+Keep the full `refs/remotes/` name: git reads a tag or local branch called `origin/main` first.
 
 ```bash
-check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh --require-write
+check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh --require-write
 ```
 
 Leave out `--require-write` for `--dry-run`. If the check fails, or the script can't be read from

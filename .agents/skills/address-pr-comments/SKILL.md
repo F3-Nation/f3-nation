@@ -46,7 +46,7 @@ Run their pre-flight script from `origin/main`, never from the files in the curr
 folder may be a checkout of someone else's PR, with the PR's copy of the script in it.
 
 ```bash
-check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh
+check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh
 ```
 
 Put `GH_REPO=<owner>/<name>` before `bash` to check a repository other than the current checkout's,

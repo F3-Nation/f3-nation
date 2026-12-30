@@ -31,9 +31,12 @@ calls it.
    RUN="$(mktemp -d /tmp/pr-sandbox.XXXXXX)"
    # The helper as it is on `main`: the current folder may hold a pull request's copy of it.
    mkdir "$RUN/helper"
-   git fetch --no-tags origin main
-   git archive origin/main:.agents/skills/pr-local-test/scripts | tar -x -C "$RUN/helper"
+   # The full ref name: git reads a tag or local branch called `origin/main` before the fetched one.
+   git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main &&
+     git archive refs/remotes/origin/main:.agents/skills/pr-local-test/scripts | tar -x -C "$RUN/helper"
    ```
+
+   If a command fails, stop: a failed fetch could leave an old copy of the helper in use.
 
 3. **Understand the change (Phase 2).** Run its commands in the user's checkout. There is no
    `$RUN/wt` or `state.json`, so these replace its `git` commands:

@@ -122,7 +122,7 @@ The user can interrupt at any point; treat "stop" or "abort" as an exit, which m
      the current folder yet, so run the script from `origin/main`, not from the folder's files:
 
      ```bash
-     check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh
+     check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh
      ```
 
      A failure here is a stop. Then run the write pre-flight, the same command with

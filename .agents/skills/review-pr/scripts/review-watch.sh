@@ -3,7 +3,7 @@
 # shell until it is the reviewer's turn. It only reads from GitHub.
 #
 #   review-watch.sh --repo <owner/name> --pr <number>
-#                   [--wait bots | --wait ready [--head-not <sha>]]
+#                   [--wait bots | --wait ready [--head-not <sha>] [--stop-on-open-threads]]
 #                   [--no-bots] [--interval <seconds>] [--idle <seconds>] [--idle-since <time>]
 #                   [--timeout <seconds>] [--bot-grace <seconds>]
 #   review-watch.sh --repo <owner/name> --pr <number> --checkpoints
@@ -15,6 +15,7 @@
 #
 #   merged        the PR was merged
 #   closed        the PR was closed without merging
+#   threads_open  only with --stop-on-open-threads: a review thread is unresolved
 #   draft         the PR is a draft, which the review bots skip
 #   bots_pending  a bot has not finished within its grace period, or CodeRabbit's
 #                 current-head check is still running
@@ -50,8 +51,8 @@
 # and UNKNOWN hold the PR). With --head-not there is also `released_by:`, what
 # lets that commit through, read afresh on every poll: `pass` (latest_test, below,
 # passed at it), `waiver` (test_waived names someone), `edit <time>` (latest_test
-# is a failure at it from <time> that asks only for a description fix, and a person
-# has edited the description since) or `none`. A PR with more change-requesting
+# is a failure at it from <time> that asks only for a description fix, and an edit
+# GitHub credits to a named user came since) or `none`. A PR with more change-requesting
 # reviewers than one read returns is treated as unreadable (exit 1), so a
 # request beyond them can't pass unseen.
 #
@@ -76,7 +77,9 @@
 # --no-bots marks every bot skipped, for a PR whose bot reviews the caller
 # doesn't wait for. --wait bots returns on any state but draft and bots_pending. --wait ready
 # returns on merged, closed, reply_needed or ready, and waits through
-# resolve_needed like waiting. Both poll every --interval seconds
+# resolve_needed like waiting. With --stop-on-open-threads, for a PR whose author
+# never resolves threads (a bot's), it also returns on threads_open, even while
+# bots are pending. Both poll every --interval seconds
 # (default 120) and return `idle` once the PR's last update (a push, comment,
 # review or label) and the start of the wait are both more than --idle seconds
 # (default 259200, three days) ago. --timeout (default: none) ends a wait sooner,
@@ -121,7 +124,7 @@ usage_error() {
   exit 2
 }
 
-repo="" pr="" mode="once" head_not="" interval=120 idle=259200 idle_since="" timeout="" grace=1800 no_bots=false
+repo="" pr="" mode="once" head_not="" interval=120 idle=259200 idle_since="" timeout="" grace=1800 no_bots=false stop_on_open=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo | --pr | --wait | --head-not | --interval | --idle | --idle-since | --timeout | --bot-grace)
@@ -143,6 +146,7 @@ while [ $# -gt 0 ]; do
       ;;
     --checkpoints) mode="checkpoints"; shift ;;
     --no-bots) no_bots=true; shift ;;
+    --stop-on-open-threads) stop_on_open=true; shift ;;
     *) usage_error "unknown argument: $1" ;;
   esac
 done
@@ -151,6 +155,7 @@ done
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage_error "--pr must be a PR number"
 [ -z "$head_not" ] || [[ "$head_not" =~ ^[0-9a-f]{40}$ ]] || usage_error "--head-not must be a full commit SHA"
 [ -z "$head_not" ] || [ "$mode" = wait-ready ] || usage_error "--head-not goes with --wait ready"
+[ "$stop_on_open" = false ] || [ "$mode" = wait-ready ] || usage_error "--stop-on-open-threads goes with --wait ready"
 [ "$no_bots" = false ] || [ "$mode" != checkpoints ] || usage_error "--no-bots doesn't go with --checkpoints"
 [ -z "$idle_since" ] || [[ "$idle_since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
   usage_error "--idle-since must look like 2026-11-30T15:04:05Z"
@@ -254,7 +259,7 @@ QUERY='query($owner: String!, $name: String!, $pr: Int!) {
       labels(first: 50) { nodes { name } }
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
       latestOpinionatedReviews(first: 100) { totalCount nodes { author { login } state commit { oid } } }
-      userContentEdits(first: 20) { nodes { editedAt editor { __typename } } }
+      userContentEdits(first: 20) { nodes { editedAt editor { __typename login } } }
       reviews(last: 100) { nodes { author { login } submittedAt } }
       comments(last: 50) { nodes { author { login } createdAt body } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
@@ -284,7 +289,7 @@ THREADS='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
 # shellcheck disable=SC2016 # $vars below are jq's, not the shell's.
 classify() {
   jq -r --arg now "$1" --argjson grace "$grace" --argjson last "$2" --arg head_not "$head_not" \
-    --argjson no_bots "$no_bots" --arg released "$3" --arg edited_after "$4" '
+    --argjson no_bots "$no_bots" --argjson stop_on_open "$stop_on_open" --arg released "$3" --arg edited_after "$4" '
     .data.repository.pullRequest as $p
     | ($last | length) as $open
     | ([$last[] | select(.login == $p.author.login)]) as $by_author
@@ -315,11 +320,12 @@ classify() {
       | ([$p.latestOpinionatedReviews.nodes[]
           | select(.state == "CHANGES_REQUESTED" and .commit.oid == $p.headRefOid) | .author.login // "ghost"]) as $changes
       | ($edited_after != "" and any($p.userContentEdits.nodes[];
-          .editor.__typename != "Bot" and .editedAt > $edited_after)) as $edited
+          .editor.__typename == "User" and ((.editor.login // "") != "") and .editedAt > $edited_after)) as $edited
       | (if $released != "none" then $released elif $edited then "edit \($edited_after)" else "none" end) as $released_by
       | ($p.headRefOid == $head_not and $released_by == "none") as $held
       | if $p.state == "MERGED" then "merged"
         elif $p.state == "CLOSED" then "closed"
+        elif $stop_on_open and $open > 0 then "threads_open"
         elif $p.isDraft then "draft"
         elif any($bots[]; .status == "pending") then "bots_pending"
         elif $open > 0 and ($by_author | length) == $open and $answered < $open then "reply_needed"
@@ -389,7 +395,7 @@ while :; do
     misses=0
     state="${out%%$'\n'*}"
     case "$mode:$state" in
-      *:merged | *:closed | *:reply_needed | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
+      *:merged | *:closed | *:reply_needed | *:threads_open | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
       wait-bots:waiting | wait-bots:resolve_needed | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
     esac
     updated="$(sed -n 's/^  updated_at: //p' <<<"$out")"

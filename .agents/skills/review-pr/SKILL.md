@@ -116,15 +116,17 @@ costs tokens, and report every failure in one message, then stop.
    here, and any confirmed later in the run. Each sub-agent brief carries it.
 
 4. Note, without stopping, when `ME` isn't in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) on
-   `main` (`git show origin/main:.github/CODEOWNERS`, after the fetch below): only a codeowner's runs move the PR to its next stage, so this run is extra input.
+   `main` (`git show refs/remotes/origin/main:.github/CODEOWNERS`, after the fetch below): only a codeowner's runs move the PR to its next stage, so this run is extra input.
 
 Copy `review-watch.sh` from `main`, for the reason in check 1. Below, `<watch>` is the path this
-prints. Run it from this checkout, since it reads the codeowners from `origin/main` here:
+prints. Run it from this checkout, since it reads the codeowners from `origin/main` here. If the
+command fails, stop. It names refs in full because git reads a tag or local branch called
+`origin/main` before the fetched one:
 
 ```bash
-git fetch --no-tags origin main &&
+git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main &&
   dir="$(mktemp -d /tmp/review-watch.XXXXXX)" &&
-  git show origin/main:.agents/skills/review-pr/scripts/review-watch.sh >"$dir/review-watch.sh" &&
+  git show refs/remotes/origin/main:.agents/skills/review-pr/scripts/review-watch.sh >"$dir/review-watch.sh" &&
   echo "$dir/review-watch.sh"
 ```
 
@@ -231,10 +233,10 @@ the shapes it counts), only resolving them is left. Resolving is the author's jo
 goes on through that state (`resolve_needed`) as it does through `waiting`. Run it in the
 background as in Step 2.
 
-On a [Renovate PR](#renovate-prs), run the script once without `--wait` first. When its
-`open_threads` isn't `0`, stop for the reviewer instead of waiting: Renovate won't resolve them.
-On a test-only Renovate PR, add `--no-bots` to both calls: no inline review is waiting
-on the bots, so only the PR's state, its feedback and `--head-not` hold the test.
+On every [Renovate PR](#renovate-prs), pass `--stop-on-open-threads`: the wait then returns
+`threads_open` as soon as a review thread is open, since Renovate won't resolve it. Add `--no-bots`
+only when the PR is test-only: no inline review is waiting on the bots, so only the PR's state, its
+feedback and `--head-not` hold the test.
 
 ### What the wait returns
 
@@ -245,6 +247,7 @@ on the bots, so only the PR's state, its feedback and `--head-not` hold the test
 | `idle`         | Nothing happened for `--idle-hours`. Go to [Finish](#finish) with the resume command; when `answered_threads` is `open_threads`, say the author still has to resolve them. |
 | `timeout`      | Only with `--timeout`: wait again.                                                                                                                                         |
 | `reply_needed` | The author replied in every open thread, but at least one reply isn't recognized as settled. [Stop for the reviewer](#stop-for-the-reviewer).                              |
+| `threads_open` | Only on a Renovate PR: [stop for the reviewer](#stop-for-the-reviewer) and link the open threads.                                                                          |
 | `ready`        | Go to [Step 5](#step-5-decide-the-next-check).                                                                                                                             |
 | exit 1         | GitHub couldn't be read five polls running. Wait once more; if it fails again, stop and give the resume command.                                                           |
 
@@ -270,8 +273,10 @@ checked before anything reviews or tests it. Otherwise take the first row that h
 | `latest_test` is the head, `fail`                                                                                            | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`.                                |
 | Anything else                                                                                                                | [Step 6](#step-6-hands-on-test).                                                                            |
 
-On a Renovate PR that is still [test-only](#renovate-prs) at this head, skip the first two
-rows.
+On a Renovate PR, [classify this head again](#renovate-prs) before applying the table. If it is
+test-only, skip the first two rows. If it needs a full review and the wait used `--no-bots`, repeat
+[the wait](#step-4-wait-for-the-authors-turn-to-end) without `--no-bots` first, so the bots finish
+before the inline review.
 
 A codeowner waives the test with the `local test: not needed` label. `test_waived`
 counts the label while it is on the PR if a codeowner other than the author added it last and there
