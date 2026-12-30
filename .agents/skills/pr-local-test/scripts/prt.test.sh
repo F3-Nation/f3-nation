@@ -108,6 +108,23 @@ cat >"$bin/pnpm" <<EOF
 [ "\$1" != install ] || echo "CI=\${CI-unset} LEFTHOOK=\${LEFTHOOK-unset}" >>"$tmp_dir/pnpm_install_env"
 [ "\$1" != exec ] || printf '%s\n' "\${@: -1}" >>"$tmp_dir/pnpm_exec"
 [ ! -e "$tmp_dir/pnpm_fail" ] || { echo "pnpm failed" >&2; exit 1; }
+[ "\$1" != --filter ] || [ ! -e "$tmp_dir/on_build" ] || . "$tmp_dir/on_build"
+[ "\$1" != exec ] || [ ! -e "$tmp_dir/on_exec" ] || . "$tmp_dir/on_exec"
+EOF
+# Listens on port $1. With a second argument it does so as another program, and returns.
+cat >"$tmp_dir/listen.py" <<'EOF'
+import os, socket, sys, time
+s = socket.socket()
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen()
+if len(sys.argv) > 2:
+    if os.fork():
+        os._exit(0)
+    os.setsid()
+    with open(sys.argv[2], "w") as f:
+        f.write(str(os.getpid()))
+time.sleep(60)
 EOF
 cat >"$bin/gh" <<EOF
 #!/usr/bin/env bash
@@ -351,6 +368,7 @@ npm exec --package serve@14 -- serve out -l 3005
 npx --package serve@14 serve out
 pnpm run serve out
 pnpm serve out
+pnpm with-env serve out
 serve -sl 3005 out
 serve out -l3005
 serve out -- -l 3005
@@ -382,6 +400,33 @@ out="$(bash "$prt" serve "$run" homepage start 2>&1)"
 assert_eq "serve fails for a start script it can't change" "1" "$?"
 assert_contains "it names the app whose script it couldn't change" "couldn't set the port in homepage's start script" "$out"
 assert_eq "it starts nothing" "no" "$([ -e "$tmp_dir/pnpm_exec" ] && echo yes || echo no)"
+
+# --- serve: the app that answers on the run's port is the one it started
+echo '{"name":"f3-homepage","scripts":{"start":"serve out"}}' >"$run/wt/apps/homepage/package.json"
+free_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+jq --argjson p "$free_port" '.ports.homepage = $p' "$tmp_dir/state.before-serve" >"$run/state.json"
+# Like the real pnpm, it gives the app a process group of its own and passes the stop signal on.
+echo "set -m; python3 '$tmp_dir/listen.py' $free_port & trap 'kill \$!' TERM; wait" >"$tmp_dir/on_exec"
+out="$(bash "$prt" serve "$run" homepage start 2>&1)"
+assert_eq "serve reports an app that is up" "0" "$?"
+assert_contains "it says where the app is" "SERVING homepage (start) at http://localhost:$free_port" "$out"
+bash "$prt" stop "$run" homepage >/dev/null 2>&1
+assert_eq "stop ends the app" "0" "$(bash -c '. "$1"; listening "$2" && echo 1 || echo 0' _ "$prt" "$free_port")"
+# `serve` moves to another port when its own is taken, and some versions then listen everywhere.
+echo "python3 '$tmp_dir/listen.py' $free_port '$tmp_dir/other.pid' >/dev/null 2>&1; exec sleep 60" >"$tmp_dir/on_exec"
+out="$(bash "$prt" serve "$run" homepage start 2>&1)"
+assert_eq "serve fails when another program takes the port" "1" "$?"
+assert_contains "it says the app was stopped" "another program took port $free_port, so homepage was stopped" "$out"
+assert_eq "it no longer lists the app" "0" "$(jq '[.servers[] | select(.app == "homepage")] | length' "$run/state.json")"
+kill "$(cat "$tmp_dir/other.pid")"
+rm -f "$tmp_dir/pnpm_exec"
+echo "python3 '$tmp_dir/listen.py' $free_port '$tmp_dir/other.pid' >/dev/null 2>&1" >"$tmp_dir/on_build"
+sleep 1
+out="$(bash "$prt" serve "$run" homepage start 2>&1)"
+assert_contains "a port taken during the build is noticed" "port $free_port is already in use" "$out"
+assert_eq "nothing is started on it" "no" "$([ -e "$tmp_dir/pnpm_exec" ] && echo yes || echo no)"
+kill "$(cat "$tmp_dir/other.pid")"
+rm "$tmp_dir/on_build" "$tmp_dir/on_exec"
 rm -r "$run/wt/apps/homepage"
 mv "$tmp_dir/state.before-serve" "$run/state.json"
 

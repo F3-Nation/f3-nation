@@ -202,6 +202,24 @@ port() { st ".ports.$1"; }
 
 pg_container() { docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=postgres" | head -1; }
 
+# Did process group $1 start the program that listens on port $2? `pnpm exec` gives an app a group
+# of its own, so this follows each program's parents.
+group_listens() {
+  local pid pids pgid ppid
+  if command -v lsof >/dev/null 2>&1; then
+    pids=$(lsof -nP -t -iTCP:"$2" -sTCP:LISTEN 2>/dev/null)
+  else
+    pids=$(ss -ltnp 2>/dev/null | grep -E "[:.]$2[[:space:]]" | grep -oE 'pid=[0-9]+' | cut -d= -f2)
+  fi
+  for pid in $pids; do
+    while [ "${pid:-0}" -gt 1 ]; do
+      read -r pgid ppid < <(ps -o pgid=,ppid= -p "$pid" 2>/dev/null) || break
+      [ "$pgid" != "$1" ] || return 0
+      pid=$ppid
+    done
+  done
+  return 1
+}
 group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 
 # --------------------------------------------------------------------------- init
@@ -523,10 +541,11 @@ start_command() {
 
 # Accepts only settings, a known launcher, `serve` and plain arguments. In any other script the
 # address could go to the wrong program, or a second server could be left without one. `pnpm serve`
-# is refused because it can run a package script that brings an address of its own.
+# and `pnpm with-env serve` are refused because each can run a package script, which may bring an
+# address of its own or drop this one.
 serve_command() {
   local safe='[A-Za-z0-9_./:=@-]' port="$2" form cmd word args=() kept=""
-  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm exec|pnpm with-env) +)?([A-Za-z0-9_./-]*/)?serve(@[A-Za-z0-9.-]+)?)(( +$safe+)*)\$"
+  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm exec) +)?([A-Za-z0-9_./-]*/)?serve(@[A-Za-z0-9.-]+)?)(( +$safe+)*)\$"
   [[ "$1" =~ $form ]] || return 1
   cmd="${BASH_REMATCH[1]}"
   read -ra args <<<"${BASH_REMATCH[7]}" || return 1
@@ -569,6 +588,8 @@ cmd_serve() {
     (cd "$WT" && pnpm --filter "$pkg" build) >"$RUN_DIR/logs/$app-build.log" 2>&1 \
       || { tail -30 "$RUN_DIR/logs/$app-build.log"; die "$app build failed"; }
     cmd=$(start_command "$script" "$p") || die "couldn't set the port in $app's start script: $script"
+    # A build takes long enough for another program to take the port.
+    ! listening "$p" || die "port $p is already in use (lsof -nP -iTCP:$p -sTCP:LISTEN); not starting $app"
   fi
   export PRT_CMD="$cmd"
   pgid=$(cd "$dir" && PORT=$p bash -c 'set -m; nohup pnpm exec sh -c "$PRT_CMD" >"$0" 2>&1 </dev/null & echo $!' "$log")
@@ -581,6 +602,8 @@ cmd_serve() {
     [ $i -lt 240 ] || { tail -30 "$log"; die "$app not listening on $p after 240s"; }
     sleep 2; i=$((i + 2))
   done
+  # `serve` moves to another port when its own is taken, and some versions then listen everywhere.
+  group_listens "$pgid" "$p" || { stop_app "$app"; die "another program took port $p, so $app was stopped"; }
   echo "SERVING $app ($mode) at http://localhost:$p  pgid=$pgid  log=$log"
 }
 
