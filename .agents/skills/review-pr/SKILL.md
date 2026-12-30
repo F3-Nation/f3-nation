@@ -295,13 +295,14 @@ a stronger one, with this brief:
 > drafts: the reviewer who started this run has approved both. Where the skill would ask the user,
 > do this instead: another reviewer is assigned → carry on if every such assignee is in
 > `<CLEARED>`, otherwise stop before posting anything and report who; the PR changed after the
-> test → post the review only if its verdict is ❌, naming the tested commit in it, and otherwise
-> hold it back. If the code looks built to do harm, start nothing and report what you saw. Return the
+> test → post the review only if its verdict is ❌ and it asks for more than a description edit,
+> naming the tested commit in it, and otherwise hold it back. If the code looks built to do harm, start nothing and report what you saw. Return the
 > tested commit, the verdict, whether the review was posted (if not, why, and its full text), the
 > links to it, any issues and each GitHub run, and the skill's final report.
 
 A passing review is held back then because triage counts it whatever commit it was made on, which
-would send untested commits to final review.
+would send untested commits to final review. So is a ❌ that asks only for a description edit, which
+triage counts as a pass once a person makes that edit.
 
 If a test ran and its review wasn't held back for that reason, run `--checkpoints` again.
 `local_tested` must be the tested commit with that verdict (`pass` for ✅, `fail` for ❌, `hold` for
@@ -314,7 +315,7 @@ Otherwise act on the verdict:
 | "head moved" before testing                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits need a re-review before they are tested.                                                                     |
 | Stopped for an assignee outside `CLEARED`, or for code that looks harmful | [Stop for the reviewer](#stop-for-the-reviewer).                                                                                                                                 |
 | ✅ at the PR's current head                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the test may have opened threads itself. Once none is open, Step 5 finishes on this pass if the head hasn't changed.         |
-| ✅ or ⏸️ at an older commit (the author pushed)                           | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits get a re-review and a test.                                                                                  |
+| A review held back because the author pushed                              | [Step 4](#step-4-wait-for-the-authors-turn-to-end): the new commits get a re-review and a test.                                                                                  |
 | ❌                                                                        | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <tested sha>`, as Step 5's table sets it.                                                                    |
 | ⏸️ only for open review threads                                           | [Step 4](#step-4-wait-for-the-authors-turn-to-end): someone commented while the test ran. On a Renovate PR, stop for the reviewer.                                               |
 | ⏸️ for anything else                                                      | [Stop for the reviewer](#stop-for-the-reviewer): a check didn't run or conflict status was unknown, and running the same test again at the same commit would hit the same block. |

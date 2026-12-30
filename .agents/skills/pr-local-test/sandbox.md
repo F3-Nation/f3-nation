@@ -58,9 +58,10 @@ calls it.
    gives one, say the reason isn't known.
 6. **Post (Phases 5 and 6).** The tested commit is `<sha>`: use it wherever Phase 6 and its
    **Finish** read `tested_sha` from `state.json`, which this run doesn't have. If the head has
-   moved, don't offer to post a ✅ or ⏸️ review anyway: hand over the drafts and offer to test the new
-   commit. Triage counts a codeowner's ✅ whatever commit it was made on, so posting it would send
-   untested code to final review. A ❌ may still be posted, naming the commit it tested. In the review's
+   moved, don't offer to post a ✅, a ⏸️ or a ❌ that asks only for a description edit: hand over the
+   drafts and offer to test the new commit. Triage counts a codeowner's ✅ whatever commit it was made
+   on, and that kind of ❌ once the description is edited, so posting either would send untested code
+   to final review. Any other ❌ may still be posted, naming the commit it tested. In the review's
    **How this was checked** line, name the checks actually done. If no GitHub run started, say why.
    Link each run that did, and say it ran on a throwaway GitHub machine and that the pull request's
    code could have influenced what it reports. Say that screenshots and logs can be downloaded there
