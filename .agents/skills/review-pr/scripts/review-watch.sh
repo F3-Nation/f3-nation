@@ -28,8 +28,9 @@
 #                 resolving them is left, which is the author's turn
 #   waiting       it is the author's turn: a review thread is unresolved, someone
 #                 requested changes on the head commit (a push since then answers
-#                 it), or the head is --head-not's and no person has edited the
-#                 description since --edited-after
+#                 it), or the head is --head-not's and nothing has released it:
+#                 a person's description edit since --edited-after, a valid
+#                 waiver, or a newer test that passed at this head (below)
 #   ready         none of the above: it is the reviewer's turn to test
 #   idle          --wait gave up: nothing changed on the PR for --idle seconds
 #   timeout       --wait reached --timeout before anything else
@@ -93,9 +94,21 @@
 #                                            description-only marker (its only
 #                                            blocker is the description), else
 #                                            `code`
+#   latest_test: <sha> <verdict> <time> <needs> <login> | none
+#                                            the same, for the newest one by this
+#                                            account or any codeowner but the
+#                                            PR's author
+#   test_waived: <login> <time> | none       who waived the test: the PR has the
+#                                            `local test: not needed` label, and
+#                                            its newest add is by a codeowner
+#                                            other than the author and later than
+#                                            latest_test
 #
-# Exit status: 0 with a state on stdout, 1 when GitHub can't be read, 2 on a
-# usage error. Needs gh (signed in) and jq.
+# Codeowners are the @handles in this checkout's .github/CODEOWNERS
+# ($REVIEW_WATCH_CODEOWNERS overrides the file), as pr-triage.sh reads them.
+#
+# Exit status: 0 with a state on stdout, 1 when GitHub or the codeowners can't be
+# read, 2 on a usage error. Needs gh (signed in) and jq.
 set -euo pipefail
 
 usage_error() {
@@ -147,10 +160,58 @@ done
 
 owner="${repo%%/*}" name="${repo#*/}"
 
-if [ "$mode" = checkpoints ]; then
-  # REST pages through every item, where the GraphQL lists below stop at 100,
-  # and a long PR can pass 100 reviews or review comments.
+if [ "$mode" = checkpoints ] || [ -n "$head_not" ]; then
   me="$(gh api user --jq .login)" || { echo "review-watch: can't read the signed-in account" >&2; exit 1; }
+  owners_file="${REVIEW_WATCH_CODEOWNERS:-$(dirname "${BASH_SOURCE[0]}")/../../../../.github/CODEOWNERS}"
+  owners="$(awk '{ for (i = 1; i <= NF; i++) { if ($i ~ /^#/) break; if ($i ~ /^@/) print tolower(substr($i, 2)) } }' \
+    "$owners_file" | jq -Rsc 'split("\n") | map(select(. != "")) | unique
+      | if length == 0 or any(.[]; contains("/")) then error("no handles, or a team") else . end')" ||
+    { echo "review-watch: can't read each codeowner's @handle from $owners_file" >&2; exit 1; }
+fi
+
+# Prints local_tested, latest_test and test_waived, as --checkpoints describes. REST pages through
+# every item, where the GraphQL lists below stop at 100. Every step returns on its own failure, for
+# callers inside `if`.
+read_tests() {
+  local pull author tests mine latest at="" sha verdict needs login waived=""
+  pull="$(gh api "repos/${repo}/pulls/${pr}")" || return 1
+  author="$(jq -r '.user.login // "ghost"' <<<"$pull")" || return 1
+  tests="$(gh api "repos/${repo}/pulls/${pr}/reviews" --paginate | jq -r '
+    .[] | select((.body // "") | contains("<!-- pr-local-test -->"))
+    | (.body | if startswith("✅") then "pass" elif startswith("❌") then "fail" else "hold" end) as $verdict
+    | (.body | if contains("<!-- pr-local-test:description-only -->") then "description" else "code" end) as $needs
+    | "\(.submitted_at) \(.commit_id) \($verdict) \($needs) \(.user.login // "ghost")"')" || return 1
+  tests="$(awk 'NF == 5' <<<"$tests" | sort)" || return 1
+  mine="$(awk -v me="$me" '$5 == me { last = $0 } END { print last }' <<<"$tests")" || return 1
+  latest="$(jq -Rrn --arg me "$me" --arg author "$author" --argjson owners "$owners" '
+    [inputs | select(. != "") | . as $line | split(" ")[4] | ascii_downcase
+      | select(. != ($author | ascii_downcase) and (. == ($me | ascii_downcase) or IN($owners[]))) | $line]
+    | last // ""' <<<"$tests")" || return 1
+  if [ -n "$mine" ]; then
+    read -r at sha verdict needs login <<<"$mine"
+    printf 'local_tested: %s %s %s %s\n' "$sha" "$verdict" "$at" "$needs"
+  else
+    echo "local_tested: none"
+  fi
+  at=""
+  if [ -n "$latest" ]; then
+    read -r at sha verdict needs login <<<"$latest"
+    printf 'latest_test: %s %s %s %s %s\n' "$sha" "$verdict" "$at" "$needs" "$login"
+  else
+    echo "latest_test: none"
+  fi
+  if [ "$(jq 'any(.labels[]?; .name == "local test: not needed")' <<<"$pull")" = true ]; then
+    waived="$(gh api "repos/${repo}/issues/${pr}/events" --paginate | jq -c '.[]
+      | select(.event == "labeled" and .label.name == "local test: not needed")' |
+      jq -rs --arg after "$at" --arg author "$author" --argjson owners "$owners" '
+        sort_by(.created_at) | last // empty | (.actor.login // "" | ascii_downcase) as $by
+        | select($by != ($author | ascii_downcase) and ($by | IN($owners[])) and .created_at > $after)
+        | "\(.actor.login) \(.created_at)"')" || return 1
+  fi
+  echo "test_waived: ${waived:-none}"
+}
+
+if [ "$mode" = checkpoints ]; then
   inline="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate | jq -r --arg me "$me" '
     .[] | select(.user.login == $me and .original_commit_id != null and (.body | contains("<!-- pr-review-inline -->")))
     | "\(.created_at) \(.original_commit_id)"')" ||
@@ -171,26 +232,15 @@ if [ "$mode" = checkpoints ]; then
     echo "review-watch: can't read ${repo}#${pr} conversation comments" >&2
     exit 1
   fi
-  local_runs="$(gh api "repos/${repo}/pulls/${pr}/reviews" --paginate | jq -r --arg me "$me" '
-    .[] | select(.user.login == $me and ((.body // "") | contains("<!-- pr-local-test -->")))
-    | (.body | if startswith("✅") then "pass" elif startswith("❌") then "fail" else "hold" end) as $verdict
-    | (.body | if contains("<!-- pr-local-test:description-only -->") then "description" else "code" end) as $needs
-    | "\(.submitted_at) \(.commit_id) \($verdict) \($needs)"')" ||
-    { echo "review-watch: can't read ${repo}#${pr} reviews" >&2; exit 1; }
+  tests="$(read_tests)" || { echo "review-watch: can't read ${repo}#${pr} tests" >&2; exit 1; }
   newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 2' | sort | tail -1)"
-  newest_local="$(printf '%s\n' "$local_runs" | awk 'NF == 4' | sort | tail -1)"
   if [ -n "$newest_inline" ]; then
     read -r at sha <<<"$newest_inline"
     printf 'inline_reviewed: %s %s\n' "$sha" "$at"
   else
     echo "inline_reviewed: none"
   fi
-  if [ -n "$newest_local" ]; then
-    read -r at sha verdict needs <<<"$newest_local"
-    printf 'local_tested: %s %s %s %s\n' "$sha" "$verdict" "$at" "$needs"
-  else
-    echo "local_tested: none"
-  fi
+  printf '%s\n' "$tests"
   exit 0
 fi
 
@@ -226,11 +276,13 @@ THREADS='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
 
 # Prints the state and its details from the PR JSON on stdin. $2 is a JSON array
 # holding, for each unresolved thread, the login of its last commenter and
-# whether that comment closes the thread (`{login, closing}`).
+# whether that comment closes the thread (`{login, closing}`). $3 is true when a
+# waiver or a newer pass releases --head-not's commit.
 # shellcheck disable=SC2016 # $vars below are jq's, not the shell's.
 classify() {
   jq -r --arg now "$1" --argjson grace "$grace" --argjson last "$2" --arg head_not "$head_not" \
-    --arg edited_after "$edited_after" --argjson no_bots "$no_bots" '
+    --arg edited_after "$edited_after" --argjson no_bots "$no_bots" \
+    --argjson released "$3" '
     .data.repository.pullRequest as $p
     | ($last | length) as $open
     | ([$last[] | select(.login == $p.author.login)]) as $by_author
@@ -262,7 +314,7 @@ classify() {
           | select(.state == "CHANGES_REQUESTED" and .commit.oid == $p.headRefOid) | .author.login // "ghost"]) as $changes
       | ($edited_after != "" and any($p.userContentEdits.nodes[];
           .editor.__typename != "Bot" and .editedAt > $edited_after)) as $edited
-      | ($p.headRefOid == $head_not and ($edited | not)) as $held
+      | ($p.headRefOid == $head_not and ($edited or $released | not)) as $held
       | if $p.state == "MERGED" then "merged"
         elif $p.state == "CLOSED" then "closed"
         elif $p.isDraft then "draft"
@@ -285,7 +337,7 @@ classify() {
 # Callers run this inside `if`, where `set -e` is off, so every step returns on
 # its own failure.
 read_state() {
-  local response pages last as_of
+  local response pages last as_of tests released=false
   as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   response="$(gh api graphql -f query="$QUERY" -f owner="$owner" -f name="$name" -F pr="$pr")" || return 1
   [ "$(jq -r '((.errors // []) | length == 0) and .data.repository.pullRequest != null' <<<"$response")" = true ] || return 1
@@ -306,7 +358,11 @@ read_state() {
           and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])") | not)
           and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
             or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i"))))}]' <<<"$pages")" || return 1
-  classify "$as_of" "$last" <<<"$response" || return 1
+  if [ -n "$head_not" ] && [ "$(jq -r .data.repository.pullRequest.headRefOid <<<"$response")" = "$head_not" ]; then
+    tests="$(read_tests)" || return 1
+    if grep -q "^latest_test: $head_not pass " <<<"$tests" || ! grep -qx 'test_waived: none' <<<"$tests"; then released=true; fi
+  fi
+  classify "$as_of" "$last" "$released" <<<"$response" || return 1
   printf '  as_of: %s\n' "$as_of"
 }
 

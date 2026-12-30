@@ -128,7 +128,9 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
 `pr-review-inline` run, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
-when the review's only ask is a description fix, otherwise `code`. On a test-only Renovate
+when the review's only ask is a description fix, otherwise `code`. `latest_test` is the same for the
+newest test by `ME` or any codeowner but the author, and ends with who posted it: it decides what
+comes next, as it does in triage. `test_waived` says who waived the test since, or `none`. On a test-only Renovate
 PR, or with an inline review already on the PR, go to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end).
 
@@ -206,13 +208,14 @@ again, so stop for the reviewer.
 bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --wait ready --idle <idle-hours × 3600> [--head-not <sha> [--edited-after <time>]]
 ```
 
-Pass `--head-not <sha>` only when `checkpoints` says the last test failed (`fail`) at the
-PR's current head, and nobody has [waived the test](#step-5-decide-the-next-check) since: a ❌
-asks the author for fixes, so the PR isn't ready again until they push.
+Pass `--head-not <sha>` only when `checkpoints` says `latest_test` failed (`fail`) at the
+PR's current head and `test_waived` is `none`: a ❌ asks the author for fixes, so the PR isn't ready
+again until they push, or until a codeowner [waives the test](#step-5-decide-the-next-check) or
+posts a pass at that head, both of which the script watches for.
 When its `needs` is `description`, also pass `--edited-after <that test's time>`: a person's edit
 to the description is then the fix, with no push. The script returns `ready` once the bots are
 done, GitHub reports no merge conflicts, no review thread is unresolved, nobody has requested
-changes on the head commit, and the head isn't `--head-not`'s (or the description was edited).
+changes on the head commit, and the head isn't `--head-not`'s (or one of the above released it).
 When the author has answered every open thread with a closing reply (the script's header lists
 the shapes it counts), only resolving them is left. Resolving is the author's job, so the wait
 goes on through that state (`resolve_needed`) as it does through `waiting`. Run it in the
@@ -247,29 +250,22 @@ author pushed after the wait checked their feedback: go back to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end), so the new commit's feedback and bots are
 checked before anything reviews or tests it. Otherwise take the first row that holds:
 
-| Condition                                                                                                        | Next                                                                                                                                               |
-| ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No `inline_reviewed` commit                                                                                      | [Step 3](#step-3-inline-review), a full review.                                                                                                    |
-| `inline_reviewed` isn't the head                                                                                 | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                        |
-| A codeowner waived the test (below)                                                                              | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
-| `local_tested` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
-| `local_tested` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-hands-on-test): the wait returned because a person edited the description.                                                        |
-| `local_tested` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`. |
-| Anything else                                                                                                    | [Step 6](#step-6-hands-on-test).                                                                                                                   |
+| Condition                                                                                                       | Next                                                                                                                                               |
+| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No `inline_reviewed` commit                                                                                     | [Step 3](#step-3-inline-review), a full review.                                                                                                    |
+| `inline_reviewed` isn't the head                                                                                | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                        |
+| `test_waived` names a codeowner (below)                                                                         | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
+| `latest_test` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
+| `latest_test` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-hands-on-test): the wait returned because a person edited the description.                                                        |
+| `latest_test` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`. |
+| Anything else                                                                                                   | [Step 6](#step-6-hands-on-test).                                                                                                                   |
 
 On a Renovate PR that is still [test-only](#renovate-prs) at this head, skip the first two
 rows.
 
-A codeowner waives the test with the `local test: not needed` label. It counts while it is on the PR
-(`gh pr view <PR> --repo <REPO> --json labels`), and only when its newest add below is by someone in
-[`.github/CODEOWNERS`](../../../.github/CODEOWNERS) other than the PR's author, and later than the
-`local_tested` time if there is one:
-
-```bash
-gh api "repos/<REPO>/issues/<PR>/events" --paginate --jq '.[]
-  | select(.event == "labeled" and .label.name == "local test: not needed")
-  | "\(.created_at) \(.actor.login)"'
-```
+A codeowner waives the test with the `local test: not needed` label. `test_waived` counts it as
+triage does: while it is on the PR, when a codeowner other than the author added it last, after
+`latest_test`.
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
 whole round of fixes at once instead of each push. When it posts no comments, the Step 4 wait

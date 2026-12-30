@@ -35,11 +35,19 @@ calls it.
    git archive origin/main:.agents/skills/pr-local-test/scripts | tar -x -C "$RUN/helper"
    ```
 
-3. **Understand the change (Phase 2).** Run its commands in the user's checkout, with `$REF` in
-   place of `HEAD` and `$REF-base` in place of the base it reads from `state.json`. Read the pull
-   request only by commit (`git diff`, `git show`, `git grep <pattern> $REF`), and put single
+3. **Understand the change (Phase 2).** Run its commands in the user's checkout. There is no
+   `$RUN/wt` or `state.json`, so these replace its `git` commands:
+
+   ```bash
+   git diff --stat <MERGE_BASE> "$REF"
+   git diff <MERGE_BASE> "$REF"
+   git merge-tree --write-tree --name-only "$REF-base" "$REF"
+   ```
+
+   Read the pull request only by commit (`git diff`, `git show`, `git grep <pattern> $REF`), and put single
    quotes around every path, with each single quote inside it written as `'\''`. If the code looks
    built to do harm, start nothing and tell the user.
+
 4. **Plan (Phase 3).** A script does every check, and nobody can open the running apps, so there are
    no 🙋 rows. A change to a screen gets a check at phone, tablet and desktop size
    (`checkAtEachSize`), whose screenshots you look at yourself. What still needs a person, such as a
@@ -49,7 +57,10 @@ calls it.
    give the user the run's link with the reason its page or the helper's error gives. If neither
    gives one, say the reason isn't known.
 6. **Post (Phases 5 and 6).** The tested commit is `<sha>`: use it wherever Phase 6 and its
-   **Finish** read `tested_sha` from `state.json`, which this run doesn't have. In the review's
+   **Finish** read `tested_sha` from `state.json`, which this run doesn't have. If the head has
+   moved, don't offer to post a ✅ or ⏸️ review anyway: hand over the drafts and offer to test the new
+   commit. Triage counts a codeowner's ✅ whatever commit it was made on, so posting it would send
+   untested code to final review. A ❌ may still be posted, naming the commit it tested. In the review's
    **How this was checked** line, name the checks actually done. If no GitHub run started, say why.
    Link each run that did, and say it ran on a throwaway GitHub machine and that the pull request's
    code could have influenced what it reports. Say that screenshots and logs can be downloaded there

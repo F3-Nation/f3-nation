@@ -41,8 +41,8 @@ export POLL_COUNT="$tmp_dir/polls"
 # Fake gh. The PR query answers poll N with $FX/pr.N, or the highest-numbered
 # one once the sequence runs out; a file holding FAIL fails the call. The thread
 # query answers with $FX/threads, a REST read of repos/<o>/<r>/pulls/<n>/reviews
-# with $FX/pulls-reviews (and likewise for the other lists), and
-# `api user` with $FX/user. --jq is applied the way gh applies it.
+# with $FX/pulls-reviews (and likewise for the other lists), one of
+# repos/<o>/<r>/pulls/<n> with $FX/pull, and `api user` with $FX/user. --jq is applied the way gh applies it.
 cat >"$tmp_dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" | tr '\n' ' ' >>"$CALL_LOG"
@@ -79,6 +79,7 @@ case "$path" in
     if [ "$(cat "$FX/$f")" = 404 ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
     answer "$FX/$f"
     ;;
+  repos/*/*/pulls/*) answer "$FX/pull" ;;
   *) exit 1 ;;
 esac
 GH
@@ -156,6 +157,20 @@ set_prs() {
   done
 }
 threads '[]' >"$FX/threads"
+echo '{"login": "me"}' >"$FX/user"
+printf '# @carol only in a comment\n* @Me @alice\n/x/ @alice @author # @dave\n' >"$tmp_dir/CODEOWNERS"
+export REVIEW_WATCH_CODEOWNERS="$tmp_dir/CODEOWNERS"
+# pull [label]: the REST read of the PR, by `author`.
+pull() { jq -n --arg l "${1:-}" '{user: {login: "author"}, labels: [$l | select(. != "") | {name: .}]}' >"$FX/pull"; }
+# tests '[["<login>", "<time>", "<body>", "<sha>"], ...]': pr-local-test reviews.
+tests() { jq -n --argjson r "$1" '[$r[] | {user: {login: .[0]}, submitted_at: .[1], commit_id: .[3], body: "\(.[2])\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"; }
+# label_adds '[["<login>", "<time>"], ...]': adds of the waiver label.
+label_adds() { jq -n --argjson r "$1" '[{event: "labeled", label: {name: "other"}, actor: {login: "alice"}, created_at: "2030-01-01T00:00:00Z"},
+  ($r[] | {event: "labeled", label: {name: "local test: not needed"}, actor: {login: .[0]}, created_at: .[1]})]' >"$FX/issues-events"; }
+WAIVER="local test: not needed"
+pull
+tests '[]'
+label_adds '[]'
 
 # run [args]: output without the as_of and updated_at lines (live clock times),
 # newlines shown as |, then the exit status.
@@ -326,6 +341,25 @@ assert_eq "--edited-after polled until the person's edit" "2" "$(cat "$POLL_COUN
 set_prs "$(pr edits="$USER_EDIT")"
 assert_eq "--edited-after ignores an edit from before its time" \
   "timeout" "$(state --head-not "$HEAD" --edited-after "$(ago 60)" --wait ready --timeout 0)"
+T1="2026-11-01T00:00:00Z" T2="2026-11-02T00:00:00Z" T3="2026-11-03T00:00:00Z"
+held() { state --wait ready --head-not "$HEAD" --timeout 0; }
+set_prs "$(pr)"
+tests "[[\"me\", \"$T1\", \"❌\", \"$HEAD\"]]"
+assert_eq "--head-not holds while the failed test stands" "timeout" "$(held)"
+pull "$WAIVER"
+label_adds "[[\"alice\", \"$T2\"]]"
+assert_eq "--head-not is released by a codeowner's waiver" "ready" "$(held)"
+label_adds "[[\"alice\", \"$T2\"], [\"bob\", \"$T3\"]]"
+assert_eq "--head-not isn't released when someone else added the label last" "timeout" "$(held)"
+echo FAIL >"$FX/issues-events"
+assert_eq "a waiver that can't be read is a failed read" "|exit=1" "$(run --wait ready --head-not "$HEAD")"
+label_adds '[]'
+pull
+tests "[[\"me\", \"$T1\", \"❌\", \"$HEAD\"], [\"alice\", \"$T2\", \"✅\", \"$HEAD\"]]"
+assert_eq "--head-not is released by another codeowner's later pass" "ready" "$(held)"
+tests "[[\"me\", \"$T1\", \"❌\", \"$HEAD\"], [\"alice\", \"$T2\", \"✅\", \"$OTHER\"]]"
+assert_eq "--head-not isn't released by a pass at another commit" "timeout" "$(held)"
+tests '[]'
 set_prs "$(pr changes='["alice"]')" "$(pr state='"MERGED"')"
 assert_eq "--wait ready returns on merged" "merged" "$(state --wait ready)"
 set_prs "$(pr changes='["alice"]' updated="$(ago 7200)")"
@@ -346,7 +380,6 @@ set_prs "FAIL"
 assert_eq "a failed single read exits 1" "|exit=1" "$(run)"
 
 # Checkpoints.
-echo '{"login": "me"}' >"$FX/user"
 jq -n --arg h "$HEAD" --arg o "$OTHER" '[
   {user: {login: "me"}, created_at: "2026-11-01T00:00:00Z", original_commit_id: $o, body: "x\n<!-- pr-review-inline -->\n_w_"},
   {user: {login: "me"}, created_at: "2026-11-03T00:00:00Z", original_commit_id: $h, body: "x\n<!-- pr-review-inline-incomplete -->\n_w_"},
@@ -358,22 +391,22 @@ jq -n --arg h "$HEAD" '[
   {id: 5, user: {login: "me"}, submitted_at: "2026-11-05T00:00:00Z", commit_id: $h, body: ""},
   {id: 6, user: {login: "bob"}, submitted_at: "2026-11-06T00:00:00Z", commit_id: $h, body: "✅\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 assert_eq "checkpoints: newest complete inline run and newest local test of mine" \
-  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|exit=0" \
+  "inline_reviewed: $OTHER 2026-11-01T00:00:00Z|local_tested: $HEAD fail 2026-11-02T00:00:00Z code|latest_test: $HEAD fail 2026-11-02T00:00:00Z code me|test_waived: none|exit=0" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
 jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
   body: "❌ **Needs changes before approval:** description\n\n**Description mismatch:** x\n<!-- pr-local-test:description-only -->\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 echo FAIL >"$FX/reviews-comments"
 assert_eq "checkpoints: a fail marked description-only needs a description edit, whatever its line comments" \
   "local_tested: $HEAD fail 2026-11-03T00:00:00Z description" \
-  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n 2p)"
 jq -n --arg h "$HEAD" '[{id: 3, user: {login: "me"}, submitted_at: "2026-11-03T00:00:00Z", commit_id: $h,
   body: "❌ **Needs changes before approval:** a failed check\n\n**Description mismatch:** x\n<!-- pr-local-test -->"}]' >"$FX/pulls-reviews"
 assert_eq "checkpoints: a fail with a description mismatch but no description-only marker needs code" \
   "local_tested: $HEAD fail 2026-11-03T00:00:00Z code" \
-  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tail -1)"
+  "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n 2p)"
 echo '[]' >"$FX/pulls-reviews"
 echo '[]' >"$FX/pulls-comments"
-assert_eq "checkpoints: none when there are no runs" "inline_reviewed: none|local_tested: none|exit=0" \
+assert_eq "checkpoints: none when there are no runs" "inline_reviewed: none|local_tested: none|latest_test: none|test_waived: none|exit=0" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | tr '\n' '|')exit=$?"
 jq -n --arg h "$HEAD" '[{user: {login: "me"}, created_at: "2026-11-09T00:00:00Z",
   body: ("**pr-review-inline found no issues** at commit `" + $h + "`.\n\n<!-- pr-review-inline -->")}]' >"$FX/issues-comments"
@@ -388,6 +421,25 @@ echo FAIL >"$FX/issues-comments"
 assert_eq "checkpoints: any other failed conversation-comment read exits 1" "1" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
 echo '[]' >"$FX/issues-comments"
+checkpoint() { bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n "s/^$1: //p"; }
+tests "[[\"me\", \"$T1\", \"✅\", \"$HEAD\"], [\"Alice\", \"$T2\", \"❌\", \"$HEAD\"], [\"bob\", \"$T3\", \"✅\", \"$HEAD\"], [\"author\", \"$T3\", \"✅\", \"$HEAD\"]]"
+assert_eq "checkpoints: my own newest test" "$HEAD pass $T1 code" "$(checkpoint local_tested)"
+assert_eq "checkpoints: the latest test is another codeowner's, not the author's or anyone else's" \
+  "$HEAD fail $T2 code Alice" "$(checkpoint latest_test)"
+label_adds "[[\"alice\", \"$T3\"]]"
+assert_eq "checkpoints: no waiver once the label is off" "none" "$(checkpoint test_waived)"
+pull "$WAIVER"
+assert_eq "checkpoints: a codeowner's waiver after the latest test" "alice $T3" "$(checkpoint test_waived)"
+label_adds "[[\"alice\", \"$T2\"]]"
+assert_eq "checkpoints: a waiver no later than the latest test doesn't count" "none" "$(checkpoint test_waived)"
+label_adds "[[\"author\", \"$T3\"]]"
+assert_eq "checkpoints: the author can't waive the test, even as a codeowner" "none" "$(checkpoint test_waived)"
+label_adds "[[\"carol\", \"$T3\"]]"
+assert_eq "checkpoints: a name in a CODEOWNERS comment is no codeowner" "none" "$(checkpoint test_waived)"
+echo '* @Org/team' >"$tmp_dir/team"
+assert_eq "checkpoints: a team in CODEOWNERS exits 1" "1" \
+  "$(REVIEW_WATCH_CODEOWNERS="$tmp_dir/team" bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
+pull
 echo FAIL >"$FX/pulls-reviews"
 assert_eq "checkpoints: a failed read exits 1" "1" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
