@@ -167,6 +167,29 @@ describe("granting the achievement awards role", () => {
     );
   });
 
+  it("logs only the award role when a key is created with other roles too", async () => {
+    await mockAuthWithSession(await createNationAdminSession());
+    const info = vi.spyOn(logger, "logInfo");
+    onTestFinished(() => info.mockRestore());
+
+    const key = await createTestClient().apiKey.create({
+      name: "award job and editor",
+      roles: [awardsGrant, { orgId: regionId, roleName: "editor" }],
+    });
+    createdKeyIds.push(key.id);
+
+    expect(
+      info.mock.calls.filter(
+        ([event]) => event === "api.api_key.achievement_awards_granted",
+      ),
+    ).toEqual([
+      [
+        "api.api_key.achievement_awards_granted",
+        { apiKeyId: key.id, orgId: F3_NATION_ORG_ID },
+      ],
+    ]);
+  });
+
   it("refuses to create a key with it on a region, or for a region admin", async () => {
     const name = `refused ${uniqueId()}`;
     const create = (orgId: number) =>
