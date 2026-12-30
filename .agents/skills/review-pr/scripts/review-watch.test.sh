@@ -90,7 +90,7 @@ case "$path" in
     f="$(pick "$(awk -F/ '{print $(NF-2) "-" $NF}' <<<"$path")")"
     [ "$(cat "$FX/$f")" != FAIL ] || exit 1
     if [ "$(cat "$FX/$f")" = 404 ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi
-    answer "$FX/$f"
+    answer "$FX/$f" || exit 1
     if [ "$paginate" = true ] && [ -e "$FX/$f.page2" ]; then answer "$FX/$f.page2"; fi
     ;;
   repos/*/*/pulls/*) answer "$FX/$(pick pull)" ;;
@@ -328,6 +328,9 @@ run >/dev/null
 # thread filter must run in jq, the engine these tests use.
 assert_eq "the thread pages are read raw and filtered by jq, not gh's --jq" "" \
   "$(grep reviewThreads "$CALL_LOG" | grep -e '--jq' || true)"
+# The fake answers with every field, asked for or not.
+assert_eq "the PR query asks for the login of a description edit's editor" "yes" \
+  "$(grep -Eq 'editor[[:space:]]*\{([^}]*[[:space:]])?login[[:space:]}]' "$CALL_LOG" && echo yes)"
 echo '{"errors": [{"message": "Something went wrong"}]}' >"$FX/threads"
 assert_eq "an unreadable thread page is a failed read, not an empty thread list" "|exit=1" "$(run)"
 threads '[]' >"$FX/threads"
