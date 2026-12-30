@@ -239,7 +239,7 @@ expect "a script without checks" 1 "" checks
 export PRT_RUNNER="$tmp_dir/runner.sh" CALLS="$tmp_dir/runner.calls" CHILD="$tmp_dir/child.pid"
 cat >"$PRT_RUNNER" <<'STUB'
 echo "$1 ${*:3}" >>"$CALLS"
-[ "$1" != psql ] || { [ -z "$FLOOD" ] || exec yes; sleep 60 & echo $! >"$CHILD"; wait; }
+[ "$1" != psql ] || { [ -z "$SIGNALLED" ] || kill -TERM $$; [ -z "$FLOOD" ] || exec yes; sleep 60 & echo $! >"$CHILD"; wait; }
 STUB
 report_is() { jq -e "$1" "$run_dir/results/report.json" >/dev/null || fail "$2: $(cat "$run_dir/results/report.json")"; }
 
@@ -265,6 +265,9 @@ report_is '.checks[0].ms < 5000' "a stuck command held up its check"
 # So may one whose client was stopped for printing too much.
 FLOOD=1 expect "a query with too much output" 1 "FAIL stuck: psql was cut off (ENOBUFS)" checks
 report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a query with too much output"
+# And one whose client was killed, which gives Node a signal but no error.
+SIGNALLED=1 expect "a query whose client was killed" 1 "FAIL stuck: psql was cut off (SIGTERM)" checks
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a query whose client was killed"
 
 # The time limit: one check keeps going after its time, and one blocks the timer but ends well.
 cat >"$run_dir/checks/plan.mjs" <<'JS'
@@ -331,6 +334,46 @@ report_is '[.checks[].notes] == [[], [], ["a request to the API failed: ECONNREF
 echo 'import { api, check } from "./sandbox-checks.mjs"; api("/"); check("next", () => {});' >"$run_dir/checks/plan.mjs"
 expect "a refused request outside a check" 1 "" checks
 report_is '(.complete | not) and .checks == [] and (.error | contains("outside a check failed: ECONNREFUSED"))' "a refused request outside a check"
+
+# Requests sent outside a check, one of them only once another is answered. $SETUP picks the case.
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import fs from "node:fs";
+import http from "node:http";
+import { api, assert, check } from "./sandbox-checks.mjs";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const { SETUP } = process.env;
+let writes = 0;
+const server = http.createServer(async (request, reply) => {
+  await sleep(300);
+  if (request.method === "POST") writes++;
+  if (SETUP === "refused") server.close();
+  reply.setHeader("connection", "close").end("{}");
+});
+await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
+server.unref();
+const file = new URL("../state.json", import.meta.url);
+const state = JSON.parse(fs.readFileSync(file, "utf8"));
+fs.writeFileSync(file, JSON.stringify({ ...state, ports: { api: server.address().port } }));
+const write = () => void api("/two", { method: "POST" });
+if (SETUP === "late") {
+  setTimeout(() => {
+    try { write(); } catch (error) { console.log(error.message); }
+  }, 300);
+} else if (SETUP === "crashes") setTimeout(write, 300);
+else void api("/one").then((one) => one).then((one) => one).then((one) => one).then(write);
+check("next", async () => {
+  if (SETUP !== "chained") await sleep(1000);
+  assert(writes === (SETUP === "chained" ? 1 : 0), `it saw ${writes} writes`);
+});
+JS
+SETUP=chained expect "a request sent after another's answer" 0 "PASS next" checks
+SETUP=refused expect "a refused request sent after another's answer" 1 "" checks
+report_is '(.complete | not) and .checks == [] and (.error | contains("outside a check failed: ECONNREFUSED"))' "a refused request sent after another's answer"
+SETUP=late expect "a request outside a check, once checks run" 0 "only inside a check" checks
+report_is '.complete and .checks[0].status == "pass"' "a request outside a check, once checks run"
+rm "$run_dir/results/report.json"
+SETUP=crashes expect "a script that ends itself" 1 "" checks
+report_is '(.complete | not) and .checks == [] and (.error | contains("stopped before every check ran"))' "a script that ends itself"
 
 # An app that is up keeps its mode unless the script asks for another.
 jq --argjson p "$closed_port" '.servers = [{app: "api", mode: "start"}] | .ports.api = $p' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"

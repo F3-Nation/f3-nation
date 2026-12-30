@@ -20,11 +20,12 @@ bash $S results <run-id> <pr> <full sha> <new folder>
 - Leave `--maps` out unless a check can't be done without it, even when the pull request changes the
   Map. It gives the apps the Maps test key, whose daily caps are shared by every run (300 map loads,
   100 search suggestions, 50 place lookups).
-  - Needs it: what Google draws or answers (the map itself, its pins, moving and zooming, place
-    search), and the buttons and panels on top of the map. At phone size that is every control.
-  - Doesn't: the API, the database, every other app, and the Map's side panel, which shows at tablet
-    and desktop size. Without the key, the page says "Google Maps isn't available right now" where
-    the map would be.
+  - Needs it: what Google draws or answers, which is the map itself, its pins, moving and zooming,
+    place search, and the marker you drag in Admin's location editor. So do the Map's buttons and
+    panels on top of the map, which at phone size are all of its controls.
+  - Doesn't: the API, the database, anything else in the other apps, and the Map's side panel, which
+    shows at tablet and desktop size. Without the key, the page says "Google Maps isn't available
+    right now" where the map would be.
   - When you do pass it, open the Map only as often as the checks need, and say in the report which
     check needed the key.
 - `--browsers "chromium webkit"` adds Safari's engine.
@@ -95,6 +96,11 @@ checkAtEachSize("the Map loads", {}, async (page) => {
 
 For a production build, call `serve("map", "start")` outside any check. A build can take longer than
 a check's four-minute limit.
+
+Everything else belongs inside a check: once checks run, a helper called from outside one is
+refused. So is one called from a Playwright callback, such as a `page.route` handler, in any check
+after the first to open that browser. Have the callback record what it saw, and call the helper from
+the check.
 
 A failed check also saves the page's text and a screenshot, and every run saves its server logs, so
 fix a wrong script from those before using another run.

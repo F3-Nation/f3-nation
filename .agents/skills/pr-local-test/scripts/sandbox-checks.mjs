@@ -34,6 +34,7 @@ const planned = [];
 const report = [];
 // What the check script asked the API outside its checks.
 const setupRequests = [];
+let setupOver = false;
 const usage = { mapLoads: 0, searchSuggestions: 0, placeLookups: 0 };
 const browsers = new Map();
 let shots = 0;
@@ -45,6 +46,8 @@ const callers = new AsyncLocalStorage();
 function caller() {
   const own = callers.getStore();
   if (own?.over) throw new Error(`"${own.name}" has already ended`);
+  // Nothing would wait for what it starts, so it could change what a check sees.
+  assert(own || !setupOver, "once checks run, use helpers only inside a check");
   return own;
 }
 
@@ -255,6 +258,18 @@ async function failures(requests) {
   return ended
     .filter(({ status }) => status === "rejected")
     .map(({ reason }) => reason?.cause?.code ?? reason?.message ?? reason);
+}
+
+/** Waits for what the check script asked for outside its checks, then allows no more of it. */
+async function endSetup() {
+  const failed = [];
+  while (setupRequests.length > 0) {
+    failed.push(...(await failures(setupRequests.splice(0))));
+    // Lets the script act on those answers first, since it may send another request.
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  setupOver = true;
+  return failed;
 }
 
 /** Creates a user who has finished onboarding, with an optional role on an org. */
@@ -484,16 +499,19 @@ async function runCheck({ name, fn }, index) {
 
 async function runPlan() {
   const started = Date.now();
+  const stopped = "the run stopped before every check ran";
+  // Kept only if the script ends the whole process, as an error that nothing catches does.
+  writeReport(started, false, stopped);
   try {
     await import("./plan.mjs");
-    const [why] = await failures(setupRequests);
+    const [why] = await endSetup();
     assert(!stuck, stuck);
     assert(!why, `a request sent outside a check failed: ${why}`);
     assert(planned.length > 0, "the check script registered no checks");
     for (const [index, item] of planned.entries()) {
       await runCheck(item, index + 1);
       // After each one, so a run that is cut short still reports what it finished.
-      writeReport(started, false, "the run stopped before every check ran");
+      writeReport(started, false, stopped);
       assert(!stuck, stuck);
     }
     writeReport(started, true);
