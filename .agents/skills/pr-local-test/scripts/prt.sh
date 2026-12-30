@@ -202,23 +202,31 @@ port() { st ".ports.$1"; }
 
 pg_container() { docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=postgres" | head -1; }
 
-# Did process group $1 start the program that listens on port $2? `pnpm exec` gives an app a group
-# of its own, so this follows each program's parents.
+# Did process group $1 start program $2? The program can be in a process group of its own, so this
+# follows its parents.
+started_by() {
+  local pid="$2" pgid ppid
+  while [ "${pid:-0}" -gt 1 ]; do
+    read -r pgid ppid < <(ps -o pgid=,ppid= -p "$pid" 2>/dev/null) || return 1
+    [ "$pgid" != "$1" ] || return 0
+    pid=$ppid
+  done
+  return 1
+}
+# Did process group $1 start everything that listens on port $2? Two programs can share a port, one
+# on IPv4 and one on IPv6, and `localhost` can reach either.
 group_listens() {
-  local pid pids pgid ppid
+  local pid pids found
   if command -v lsof >/dev/null 2>&1; then
     pids=$(lsof -nP -t -iTCP:"$2" -sTCP:LISTEN 2>/dev/null)
   else
-    pids=$(ss -ltnp 2>/dev/null | grep -E "[:.]$2[[:space:]]" | grep -oE 'pid=[0-9]+' | cut -d= -f2)
+    found=$(ss -ltnp 2>/dev/null | grep -E "[:.]$2[[:space:]]")
+    # It leaves out the pid of a program it isn't allowed to see.
+    ! grep -qv 'pid=' <<<"$found" || return 1
+    pids=$(grep -oE 'pid=[0-9]+' <<<"$found" | cut -d= -f2)
   fi
-  for pid in $pids; do
-    while [ "${pid:-0}" -gt 1 ]; do
-      read -r pgid ppid < <(ps -o pgid=,ppid= -p "$pid" 2>/dev/null) || break
-      [ "$pgid" != "$1" ] || return 0
-      pid=$ppid
-    done
-  done
-  return 1
+  [ -n "$pids" ] || return 1
+  for pid in $pids; do started_by "$1" "$pid" || return 1; done
 }
 group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 
@@ -603,7 +611,13 @@ cmd_serve() {
     sleep 2; i=$((i + 2))
   done
   # `serve` moves to another port when its own is taken, and some versions then listen everywhere.
-  group_listens "$pgid" "$p" || { stop_app "$app"; die "another program took port $p, so $app was stopped"; }
+  # A listener that ends while it is being looked up isn't a problem, so this asks three times.
+  i=0
+  until group_listens "$pgid" "$p"; do
+    i=$((i + 1))
+    [ $i -lt 3 ] || { stop_app "$app"; die "couldn't confirm that $app is the only program on port $p, so it was stopped"; }
+    sleep 0.5
+  done
   echo "SERVING $app ($mode) at http://localhost:$p  pgid=$pgid  log=$log"
 }
 

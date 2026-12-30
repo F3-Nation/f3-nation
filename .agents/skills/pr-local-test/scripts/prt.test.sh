@@ -405,7 +405,8 @@ assert_eq "it starts nothing" "no" "$([ -e "$tmp_dir/pnpm_exec" ] && echo yes ||
 echo '{"name":"f3-homepage","scripts":{"start":"serve out"}}' >"$run/wt/apps/homepage/package.json"
 free_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 jq --argjson p "$free_port" '.ports.homepage = $p' "$tmp_dir/state.before-serve" >"$run/state.json"
-# Like the real pnpm, it gives the app a process group of its own and passes the stop signal on.
+# The app gets a process group of its own, so only its parents show that this run started it.
+# The trap passes the stop signal on to it.
 echo "set -m; python3 '$tmp_dir/listen.py' $free_port & trap 'kill \$!' TERM; wait" >"$tmp_dir/on_exec"
 out="$(bash "$prt" serve "$run" homepage start 2>&1)"
 assert_eq "serve reports an app that is up" "0" "$?"
@@ -416,9 +417,55 @@ assert_eq "stop ends the app" "0" "$(bash -c '. "$1"; listening "$2" && echo 1 |
 echo "python3 '$tmp_dir/listen.py' $free_port '$tmp_dir/other.pid' >/dev/null 2>&1; exec sleep 60" >"$tmp_dir/on_exec"
 out="$(bash "$prt" serve "$run" homepage start 2>&1)"
 assert_eq "serve fails when another program takes the port" "1" "$?"
-assert_contains "it says the app was stopped" "another program took port $free_port, so homepage was stopped" "$out"
+assert_contains "it says the app was stopped" "couldn't confirm that homepage is the only program on port $free_port, so it was stopped" "$out"
 assert_eq "it no longer lists the app" "0" "$(jq '[.servers[] | select(.app == "homepage")] | length' "$run/state.json")"
 kill "$(cat "$tmp_dir/other.pid")"
+# Two programs can share a port, one on IPv4 and one on IPv6, and `localhost` can reach either.
+cat >"$bin/lsof" <<EOF
+#!/usr/bin/env bash
+case " \$* " in
+  *" -t "*) for who in \$(cat "$tmp_dir/listeners"); do cat "$tmp_dir/\$who.pid"; done ;;
+  *) [ -e "$tmp_dir/pnpm_exec" ] ;;
+esac
+EOF
+chmod +x "$bin/lsof"
+echo "echo \$\$ >'$tmp_dir/own.pid'; exec sleep 60" >"$tmp_dir/on_exec"
+sleep 60 &
+other_pid=$!
+echo "$other_pid" >"$tmp_dir/other.pid"
+for listeners in own "own other" "other own" ""; do
+  rm -f "$tmp_dir/pnpm_exec"
+  echo "$listeners" >"$tmp_dir/listeners"
+  out="$(bash "$prt" serve "$run" homepage start 2>&1)"
+  status=$?
+  if [ "$listeners" = own ]; then
+    assert_eq "serve accepts an app that has the port to itself" "0" "$status"
+    bash "$prt" stop "$run" homepage >/dev/null 2>&1
+  else
+    assert_eq "serve fails when the port's listeners are '$listeners'" "1" "$status"
+    assert_contains "it doesn't blame a program for '$listeners'" "couldn't confirm that homepage is the only program" "$out"
+    assert_eq "it doesn't report '$listeners' as serving" "0" "$(grep -c SERVING <<<"$out")"
+  fi
+  assert_eq "the app is stopped after '$listeners'" "no" "$(kill -0 "$(cat "$tmp_dir/own.pid")" 2>/dev/null && echo yes || echo no)"
+done
+assert_eq "the other program is left alone" "yes" "$(kill -0 "$other_pid" 2>/dev/null && echo yes || echo no)"
+kill "$other_pid"
+rm "$bin/lsof"
+# Without lsof, ss names the listeners. It leaves out a program it isn't allowed to see.
+ss_check() {
+  bash -c '. "$1"
+    command() { [ "$2" != lsof ] && builtin command "$@"; }
+    ss() { printf "LISTEN 0 128 %s 0.0.0.0:* %s\n" $LINES_; }
+    ps() { case "$*" in *4321*) echo "77 1" ;; *) echo "88 1" ;; esac; }
+    LINES_="$2"; group_listens 77 41005 && echo yes || echo no' _ "$prt" "$1"
+}
+assert_eq "ss: the app's own listener" "yes" "$(ss_check '127.0.0.1:41005 users:(("node",pid=4321,fd=18))')"
+assert_eq "ss: another program's listener" "no" "$(ss_check '127.0.0.1:41005 users:(("node",pid=99,fd=18))')"
+assert_eq "ss: a listener on another port" "no" "$(ss_check '127.0.0.1:41006 users:(("node",pid=4321,fd=18))')"
+assert_eq "ss: the app and another program" "no" \
+  "$(ss_check '127.0.0.1:41005 users:(("node",pid=4321,fd=18)) [::1]:41005 users:(("node",pid=99,fd=18))')"
+assert_eq "ss: the app and a program it can't name" "no" \
+  "$(ss_check '127.0.0.1:41005 users:(("node",pid=4321,fd=18)) [::1]:41005 -')"
 rm -f "$tmp_dir/pnpm_exec"
 echo "python3 '$tmp_dir/listen.py' $free_port '$tmp_dir/other.pid' >/dev/null 2>&1" >"$tmp_dir/on_build"
 sleep 1
