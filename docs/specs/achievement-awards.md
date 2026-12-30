@@ -1,8 +1,14 @@
-# Awarding an achievement by hand
+# Achievement awards
 
 > Human designer: Crash (Andy Pickler, @BigGillyStyle)
 
 ## 1. Summary
+
+The F3 API saves achievement awards in two ways: given by hand, or in bulk for a
+job that works out who met an automatic achievement's rule. The same period rule
+applies to both.
+
+### By hand
 
 A region admin can give an achievement to one or more PAX in Slack with
 `/tag-achievement`. They pick the achievement, the PAX and the date it
@@ -16,12 +22,21 @@ announcements off, or when a channel option is chosen and no channel is saved.
 Achievements are not live: the screens open only for the regions listed in
 `ACHIEVEMENTS_ALPHA_TESTING_ORG_IDS`.
 
+### Automatic
+
+An automatic achievement carries a rule: a metric, a threshold, a cadence and
+event filters. The API has two endpoints for a job that awards them:
+`achievement.auto` lists the rules, and `achievement.awardBulk` saves awards for
+the users the job sends. The job decides who earned what, and the API trusts it
+([ADR 0011](../adr/0011-award-job-decides-who-earned-what.md)). Only nation-wide
+achievements are covered; a region's own are left out.
+
 ## 2. Context & links
 
 - Apps affected: `apps/api`, `apps/slackbot`
 - Key code:
   - [`packages/api/src/router/achievement.ts`](../../packages/api/src/router/achievement.ts):
-    `achievement.award`
+    `achievement.award`, `achievement.auto` and `achievement.awardBulk`
   - [`packages/api/src/lib/achievement-period.ts`](../../packages/api/src/lib/achievement-period.ts):
     the period rule
   - [`apps/slackbot/scripts/award_achievements.py`](../../apps/slackbot/scripts/award_achievements.py):
@@ -31,8 +46,11 @@ Achievements are not live: the screens open only for the regions listed in
 - Who may open and submit the form:
   [Manual achievement access in Slack](slack-manual-achievement-access.md)
 - Storage: one `achievements_x_users` row per award, keyed by achievement, user,
-  `award_year` and `award_period`. For an award given by hand, `date_awarded`
-  is the day it was given, in US Central time, not the day it was earned.
+  `award_year` and `award_period`. `date_awarded` is the day the API saved it, in
+  US Central time, not the day it was earned.
+- `meta.source` on an award from `achievement.awardBulk` is `auto`, or `backfill`
+  for past periods filled in later. A backfilled award is never announced. An
+  award given by hand has no `meta`.
 
 ### Award periods
 
@@ -47,7 +65,7 @@ The date earned and the achievement's cadence set the period:
 | Lifetime  | -1            | -1              |
 | None      | calendar year | -1              |
 
-Awards given by hand and automatic ones are saved under the same table, so an
+Awards given by hand and automatic ones are saved in the same table, so an
 award saved one way blocks the other for the same period.
 
 - A week that crosses New Year is one period. December 29, 2025 and January 4,
@@ -61,6 +79,8 @@ award saved one way blocks the other for the same period.
   I don't repeat the form for each of them.
 - As a region leader, I want to know who already had the award, so I can tell
   that apart from a failure.
+- As the award job, I want to send users who may already hold an award, so I can
+  recheck past periods after late backblasts without awarding anyone twice.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
@@ -79,15 +99,28 @@ award saved one way blocks the other for the same period.
 - **AC-6** — GIVEN two people award the same achievement to the same PAX at the
   same moment THEN each PAX gets it once, and only one of the two requests
   reports it as new.
-
 - **AC-7** — GIVEN the awards are saved WHEN a Slack announcement fails THEN the
   other announcements still go out, and the person who submitted is told the
   awards were saved and which PAX weren't announced.
-
 - **AC-8** — GIVEN the API's answer to an award is lost, unreadable or a server
   error THEN the person who submitted is told the awards may have been saved, that
   submitting again with the same date is safe, and that awards already saved
   won't be announced.
+- **AC-9** — GIVEN active, deleted, manual and region achievements WHEN the job
+  lists the automatic rules THEN it gets only active, automatic, nation-wide
+  ones, each with its stored rule, even one with no cadence.
+- **AC-10** — GIVEN users who hold the award, users who don't, and users who are
+  missing or inactive WHEN the job awards them in bulk THEN those who don't hold
+  it get it with the `source` sent, existing awards are unchanged, and the
+  response lists each group.
+- **AC-11** — GIVEN a bulk award was saved WHEN the same call is made again THEN
+  nothing changes and every active user is reported as already awarded.
+- **AC-12** — GIVEN the achievement is deleted, not automatic, a region's own or
+  has no cadence, or the date is after today in US Central time WHEN it is
+  awarded in bulk THEN the call is refused with `BAD_REQUEST` and nothing is saved.
+- **AC-13** — GIVEN an API key whose only role is `achievement_awards` WHEN it
+  calls anything that needs a permission or a signed-in caller, other than the
+  two automatic award endpoints, THEN it is refused.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -98,11 +131,19 @@ award saved one way blocks the other for the same period.
 | Award a nation-wide achievement    | Any active region                                                                                          | Inactive regions and orgs that aren't regions         |
 | Submit `/tag-achievement` in Slack | Active admins of the workspace's region, while it is in the alpha list; the bot calls the API with its key | Everyone else; workspaces without a region            |
 
-The PAX must be active but can be from any region, so a region can award a visitor.
+A PAX awarded by hand must be active but can be from any region, so a region
+can award a visitor.
+
+| Action                                             | Allowed                                              | Explicitly denied                                                                                |
+| -------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Call `achievement.auto` or `achievement.awardBulk` | An API key holding `achievement_awards` on F3 Nation | Everyone else: signed-in people, admin keys without the role, and calls made on behalf of a user |
+| Grant or revoke `achievement_awards`               | An F3 Nation admin signed in with their own account  | API keys and other admins; giving it to a person, or on any org but F3 Nation                    |
 
 ## 6. Out of scope / non-goals
 
-- Automatic awards, which the award job decides and stores.
+- Working out who met an automatic achievement's rule, and checking that the
+  users the job sends met it.
+- Automatic awards for a region's own achievements.
 - Removing an award.
 - Announcing awards saved by other API callers. The API announces nothing, so a
   caller that wants an announcement sends its own.
@@ -111,6 +152,11 @@ The PAX must be active but can be from any region, so a region can award a visit
 
 - `packages/api/src/router/achievement.test.ts`: stored rows for each cadence,
   repeat and simultaneous awards, and every refusal.
+- `packages/api/src/router/achievement-award-bulk.test.ts`: which rules are
+  listed, stored rows and sources, skipped users, every refusal, and what a key
+  with only the role can reach.
+- `packages/api/src/router/achievement-awards-role.test.ts`: who can grant and
+  revoke the role, and to whom.
 - `apps/slackbot/tests/features/test_achievements.py`: what the form sends, who
   is announced in each announcement mode, and what a refusal shows.
 

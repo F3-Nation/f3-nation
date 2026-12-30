@@ -83,6 +83,25 @@ curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/strava-credentials/1"
 
 `POST /v1/strava/connection` takes an F3 user id and a Strava authorization code. `GET /v1/strava/access-token/{userId}` returns a usable access token and refreshes the stored connection when it has expired. Neither response includes a refresh token. An athlete already linked to another F3 user is refused with `strava_ownership_conflict`.
 
+#### Automatic achievement awards
+
+Listing the automatic achievement rules and saving awards in bulk is a separate role, `achievement_awards`. It includes only the permission `achievements.award_bulk`, so `admin` does not imply it. It is granted, revoked and restricted to API keys the same way as `strava_credentials`.
+
+The API trusts the key: it checks that each user is active, not that they earned the award. Give the role only to the award job's own key.
+
+```bash
+# Grant: the key may read the automatic rules and save awards
+curl -X POST "https://api.f3nation.com/v1/api-key/KEY_ID/achievement-awards" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"orgId": 1}'
+
+# Remove it. The key's next award call is refused
+curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/achievement-awards/1" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+```
+
+`GET /v1/achievement/auto` returns the rules, and `POST /v1/achievement/id/{id}/award-bulk` saves awards for up to 500 users. The rules for both are in the [achievement awards spec](../../docs/specs/achievement-awards.md).
+
 ## Local Development
 
 ### Setup
