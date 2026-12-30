@@ -94,10 +94,12 @@
 #   inline_reviewed: <sha> <time> <result> | none
 #                                            newest complete pr-review-inline run;
 #                                            result is `findings` when it left
-#                                            comments or its clean-review comment
+#                                            comments, its clean-review comment
 #                                            is marked open-threads (threads it
 #                                            found unresolved, which still need
-#                                            checking), else `clean`
+#                                            checking), or anyone has posted an
+#                                            inline comment since, even one in a
+#                                            thread already resolved; else `clean`
 #   local_tested: <sha> <verdict> <time> <needs> | none
 #                                            newest pr-local-test review; verdict
 #                                            is pass, fail or hold (✅ ❌ ⏸️), and
@@ -225,10 +227,12 @@ read_tests() {
 }
 
 if [ "$mode" = checkpoints ]; then
-  inline="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate | jq -r --arg me "$me" '
+  no_comments() { echo "review-watch: can't read ${repo}#${pr} review comments" >&2; exit 1; }
+  line_comments="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate)" || no_comments
+  inline="$(jq -r --arg me "$me" '
     .[] | select(.user.login == $me and .original_commit_id != null and (.body | contains("<!-- pr-review-inline -->")))
-    | "\(.created_at) \(.original_commit_id) findings"')" ||
-    { echo "review-watch: can't read ${repo}#${pr} review comments" >&2; exit 1; }
+    | "\(.created_at) \(.original_commit_id) findings"' <<<"$line_comments")" || no_comments
+  last_comment="$(jq -rs 'map(.[].created_at) | max // ""' <<<"$line_comments")" || no_comments
   # A clean run leaves one conversation comment naming the commit it reviewed.
   # A repository with Issues disabled (a private advisory fork) answers 404,
   # which means no such comments; any other failed read is an error.
@@ -250,6 +254,8 @@ if [ "$mode" = checkpoints ]; then
   newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 3' | sort | tail -1)"
   if [ -n "$newest_inline" ]; then
     read -r at sha result <<<"$newest_inline"
+    # Not at the same second: GitHub's times stop there, and the run read the comments just before.
+    [[ "$last_comment" > "$at" ]] && result=findings
     printf 'inline_reviewed: %s %s %s\n' "$sha" "$at" "$result"
   else
     echo "inline_reviewed: none"

@@ -77,7 +77,9 @@ wrong, taken from the code:
 
 State only what the code does. Most of these are a missed case or a fix that a later commit undid,
 so never suggest that the author did it on purpose. The agent section stands on its own, as always:
-it repeats what the earlier comment asked for that is still missing.
+it repeats what the earlier comment asked for that is still missing. When the review found the same
+problem on its own, name every source (`resolved-thread, failure-paths`), and link each earlier
+thread that raised it.
 
 ## Small findings
 

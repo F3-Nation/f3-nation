@@ -137,8 +137,8 @@ bash <watch> --repo <REPO> --pr <PR> --checkpoints
 ```
 
 It prints `inline_reviewed: <sha> <time> <result>` (or `none`) for `ME`'s newest complete
-`pr-review-inline` run, whose result is `findings` when it posted comments or found review threads
-still unresolved and `clean` when it did neither, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
+`pr-review-inline` run, whose result is `findings` when it posted comments, found review threads
+still unresolved, or has an inline comment on the PR newer than it, and `clean` otherwise, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. `latest_test` is the same for the
 newest test by `ME` or any codeowner but the author, and ends with who posted it: it decides what
@@ -204,7 +204,7 @@ one, with this brief and nothing from this session's reasoning:
 > `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
 > report, the commit you reviewed, how many comments you posted, how many of those are for a
 > resolved thread that wasn't fixed, whether every lane was reviewed and all existing feedback was
-> fetched, whether any review thread was unresolved, and any post that failed.
+> fetched, whether any review thread was unresolved or any inline comment arrived during the review, and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
 sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed or a feedback fetch failed (a
@@ -219,7 +219,7 @@ again, so stop for the reviewer.
 One failed post isn't a reason to stop: the clean-review comment, refused with a 404 because the
 repository has Issues disabled. `--checkpoints` can't see that review, so for the rest of this run
 take `inline_reviewed` to be the commit the sub-agent reviewed, with the result `findings` when any
-thread was unresolved and `clean` otherwise.
+thread was unresolved or an inline comment has been posted on the PR since, and `clean` otherwise.
 
 ## Step 4: Wait for the author's turn to end
 
@@ -292,7 +292,8 @@ is no `latest_test` or the add came later.
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
 whole round of fixes at once instead of each push. It also checks every resolved thread against
-the code, and comments again on a problem that is still there. That check is why it also runs
+the code, and comments again when a claimed fix is missing or a serious problem was closed without
+a sound reason. That check is why it also runs
 when nothing was pushed: resolving a thread proves nothing by itself, and with no new code the
 check is all it does. When it posts no comments, the
 Step 4 wait after it returns at once. When three re-reviews in a row each post new

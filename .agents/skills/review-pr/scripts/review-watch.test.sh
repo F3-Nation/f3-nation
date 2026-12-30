@@ -502,6 +502,15 @@ for order in "08 clean" "10 findings"; do
   assert_eq "checkpoints: a newer run at the same commit decides the result (${order#* })" "${order#* }" \
     "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | sed -n '1s/.* //p')"
 done
+# Someone else's comment after a clean review was never checked, even once its thread is resolved.
+# The clean review that follows the recheck is newer, so the recheck doesn't repeat.
+for order in "08 clean" "10 findings"; do
+  jq -n --arg h "$HEAD" --arg at "2026-11-${order% *}T00:00:00Z" '[{user: {login: "bob"}, created_at: $at,
+    original_commit_id: $h, body: "still broken"}]' >"$FX/pulls-comments"
+  assert_eq "checkpoints: a clean review stands only until a newer inline comment (${order#* })" \
+    "inline_reviewed: $HEAD 2026-11-09T00:00:00Z ${order#* }" \
+    "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints 2>/dev/null | head -1)"
+done
 echo '[]' >"$FX/pulls-comments"
 echo 404 >"$FX/issues-comments"
 assert_eq "checkpoints: a repository without Issues reads as no clean-review comments" \
