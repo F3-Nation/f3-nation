@@ -76,8 +76,8 @@ To preview that output, build first, then run:
 pnpm --filter f3-homepage start
 ```
 
-The preview runs at [http://127.0.0.1:3005](http://127.0.0.1:3005), even in a checkout with its own
-port slot, where `dev` uses the slot's port. Only one checkout can run it at a time.
+Unlike `dev`, the preview ignores the checkout’s port slot and requests `http://127.0.0.1:3005`.
+If that port is busy, `serve` can choose another port. Open the local URL printed by `serve`.
 
 The build also generates `robots.txt` and `sitemap.xml`. Their URLs use the
 deployment domain in [public/CNAME](public/CNAME). See the
