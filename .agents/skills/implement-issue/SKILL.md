@@ -314,9 +314,7 @@ shared quota and nobody else sees it.
    it the PR URL from Step 7, not the number: a bare number resolves against the checkout's
    repository, which from a fork is the fork. It drafts its findings and posts nothing. With
    subagents, run it in one with a fresh context, giving it the PR URL but not your reasoning,
-   so it isn't anchored on your solution. It checks the PR out in a worktree of its own, which
-   an agent that confines the session to `WT` refuses to create: first leave `WT` (in Claude
-   Code, `ExitWorktree` with `action: "keep"`), then return to it for the fixes.
+   so it isn't anchored on your solution. It checks nothing out, so run it from `WT`.
 2. Fix what it found, in a new commit, and re-run the checks the fix touches. Tell the user
    about any finding you chose not to fix, and why.
 3. **Pause:** show the user the fix diff, and the new PR body if the fixes changed what it

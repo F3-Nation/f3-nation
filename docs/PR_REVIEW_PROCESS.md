@@ -119,13 +119,15 @@ The totals are input-token equivalents, each kind of token weighted by its API p
 
 ### Your own work is never touched
 
-It doesn't matter what branch you're on or what uncommitted changes you have. Each skill does its work in a **worktree**: a second, separate folder holding its own copy of the repository's files, linked to the same git history. The skill checks the PR out there, so your folder, branch, and changes stay exactly as they were. When the run ends, the skill deletes the worktree (unless you asked `pr-local-test` to keep its environment running).
+It doesn't matter what branch you're on or what uncommitted changes you have. Your folder, branch, and changes stay exactly as they were.
 
-`pr-local-test` goes further: its run gets its own Docker containers, database, and ports, so your own local apps and database keep running alongside it.
+`pr-review-inline` never checks the PR out. It downloads the PR's git history and reads the code from there, so nothing in the PR can run, and a link inside it can't lead the reviewer to a private file of yours.
+
+`pr-local-test` has to run the PR, so it checks it out in a **worktree**: a second, separate folder holding its own copy of the repository's files, linked to the same git history. When the run ends, the skill deletes the worktree, unless you asked it to keep its environment running. The run also gets its own Docker containers, database, and ports, so your own local apps and database keep running alongside it.
 
 ### Run several at once
 
-Because every run has its own worktree, you can review or test several PRs at the same time, each in its own session, while you keep using your assistant for other work in other sessions. Start one new session per PR. `pr-local-test` runs the apps for each PR it tests, so how many of those your machine handles at once depends on its memory and CPU.
+Because runs don't share any files, you can review or test several PRs at the same time, each in its own session, while you keep using your assistant for other work in other sessions. Start one new session per PR. `pr-local-test` runs the apps for each PR it tests, so how many of those your machine handles at once depends on its memory and CPU.
 
 ### Who runs which
 

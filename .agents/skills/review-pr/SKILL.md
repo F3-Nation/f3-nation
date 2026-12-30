@@ -178,8 +178,7 @@ one, with this brief and nothing from this session's reasoning:
 
 > Run the `pr-review-inline` skill on `<PR URL>` and post its findings. The reviewer who started
 > this run has approved posting. Where the skill would ask the user, do this instead: the PR isn't
-> open → stop and report it; a worktree for this PR is already registered → stop and report it,
-> without removing it; another reviewer is assigned → carry on if every such assignee is in
+> open → stop and report it; another reviewer is assigned → carry on if every such assignee is in
 > `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
 > report, the commit you reviewed, how many comments you posted, whether every lane was
 > reviewed, and any post that failed.
@@ -341,6 +340,6 @@ Tell the reviewer, in plain language:
 - What is left to them: the final hand review and approval, and any decision a stop left open.
 - Unless the PR is merged or closed, how to resume: `review-pr <PR URL>`.
 
-Both skills clean up their own worktrees and sandboxes. Before ending, check `git worktree list`
+Both skills clean up after themselves. Before ending, check `git worktree list`
 and `bash <repo root>/.agents/skills/pr-local-test/scripts/prt.sh list` for anything this run's
 sub-agents left behind, and name it with the command that removes it.
