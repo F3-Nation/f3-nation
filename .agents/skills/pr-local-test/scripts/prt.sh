@@ -512,12 +512,14 @@ cmd_setup() {
 # gets the loopback one.
 start_command() {
   local cmd
-  cmd=$(printf '%s' "$1" | sed -E \
-    -e "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/" \
-    -e "s#(^|[[:space:]])(-l|--listen)([[:space:]]+|=)[^[:space:]]+#\\1\\2 tcp://127.0.0.1:$2#") || return 1
-  if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
-  if [[ "$cmd" =~ (^|[[:space:]])serve([[:space:]]|$) && ! "$cmd" =~ [[:space:]](-l|--listen)[[:space:]] ]]; then
-    cmd="$cmd -l tcp://127.0.0.1:$2"
+  if [[ "$1" =~ (^|[[:space:]/])serve([[:space:]]|$) ]]; then
+    # It opens every address it is given, so all of them go before the run's one is added.
+    cmd=$(printf '%s' "$1" | sed -E \
+      -e "s/(^|[[:space:]])(-l|--listen|-p|--port)([[:space:]]+|=)[^[:space:]]+//g" \
+      -e "s#(^|[[:space:]/])serve([[:space:]]|\$)#\\1serve -l tcp://127.0.0.1:$2\\2#") || return 1
+  else
+    cmd=$(printf '%s' "$1" | sed -E "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/") || return 1
+    if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
   fi
   printf '%s\n' "$cmd"
 }
