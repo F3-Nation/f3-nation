@@ -72,7 +72,7 @@ follow [`.agents/skills/deliver-issue/SKILL.md`](.agents/skills/deliver-issue/SK
 Approval at `implement-issue`'s publishing gate covers those pushes and replies, and
 resolving the threads `address-pr-comments` fully addressed, and nothing more: the skill
 never merges or force-pushes, and changes code only for comments from repository
-members, collaborators and installed apps.
+members, collaborators and the review apps `address-pr-comments` names.
 
 A skill listed in [`skills-lock.json`](skills-lock.json) is vendored from an
 upstream repository with the [`skills`](https://github.com/vercel-labs/skills)
