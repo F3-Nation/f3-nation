@@ -481,7 +481,7 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
       name, meta)
     VALUES (${ao.id}, true, false, current_date,
       ${"Joiner-Mention Beatdown <\u2060@\u2060U0JOINNAME> <\u2060\u2060@\u2060\u2060W0JOINPIPE|Joe Joiner>"},
-      ${sql.json({ backblast_fngs: "<\u2060@\u2060U0JOINMETA|Jim Joiner>, joiner-@\u2060gmail.com" })})`;
+      ${sql.json({ backblast_fngs: "<\u2060@\u2060U0JOINMETA|Jim Joiner>, joiner-@\u2060gmail.com, joiner-@gmail.com" })})`;
 
   // Phone numbers in a JSON meta field (not a prose column): SCRUB must fake
   // them, while a bare digit run (a Slack ts) stays as it is.
@@ -2598,9 +2598,12 @@ async function main(): Promise<void> {
       ) && /^<@Uf3[0-9a-f]{8,}>, /.test(joinerRow?.fngs ?? ""),
       JSON.stringify(joinerRow ?? "missing"),
     );
+    const [, joinerEmail = "", plainEmail = ""] = (joinerRow?.fngs ?? "").split(
+      ", ",
+    );
     check(
-      "email holding a word joiner scrubbed",
-      isSinkAddress((joinerRow?.fngs ?? "").split(", ")[1] ?? ""),
+      "email holding a word joiner gets the same fake as without it",
+      isSinkAddress(joinerEmail) && joinerEmail === plainEmail,
       JSON.stringify(joinerRow?.fngs ?? "missing"),
     );
 
