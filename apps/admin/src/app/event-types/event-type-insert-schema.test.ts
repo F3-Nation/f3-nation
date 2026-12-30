@@ -34,5 +34,10 @@ it("rejects a category outside the list", () => {
     eventCategory: "other",
   });
 
-  expect(result.success).toBe(false);
+  expect(result.error?.issues).toEqual([
+    expect.objectContaining({
+      path: ["eventCategory"],
+      message: "Invalid event category",
+    }),
+  ]);
 });

@@ -92,7 +92,10 @@ export const LocationSelectSchema = createSelectSchema(locations);
 
 // EVENT TYPE SCHEMA
 export const EventTypeInsertSchema = createInsertSchema(eventTypes, {
-  eventCategory: z.enum(EventCategory, { error: "Required" }),
+  eventCategory: z.enum(EventCategory, {
+    error: ({ input }) =>
+      input == null || input === "" ? "Required" : "Invalid event category",
+  }),
   id: z.coerce.number().optional(),
   specificOrgId: z.coerce.number().nullish(),
   isActive: z.coerce.boolean().optional(),
