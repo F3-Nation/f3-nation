@@ -263,6 +263,7 @@ import http from "node:http";
 import { api, assert, check } from "./sandbox-checks.mjs";
 let wrote = false;
 const server = http.createServer((_, reply) => {
+  if (process.env.ANSWER_MS === "drop") return reply.destroy();
   setTimeout(() => { wrote = true; reply.end("{}"); }, Number(process.env.ANSWER_MS)).unref();
 });
 await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
@@ -277,6 +278,18 @@ SANDBOX_CHECK_SECONDS=1 ANSWER_MS=1600 expect "a request that outlives its check
 report_is '[.checks[].status] == ["fail", "pass"]' "a request that outlives its check"
 SANDBOX_CHECK_SECONDS=1 SANDBOX_REQUEST_SECONDS=2 ANSWER_MS=30000 expect "a request that never ends" 1 "FAIL sends" checks
 report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a request that never ends"
+
+ANSWER_MS=drop expect "a request whose connection drops" 1 "FAIL sends" checks
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a request whose connection drops"
+# Nothing reached an API that refused the connection, so the plan goes on.
+closed_port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+jq --argjson p "$closed_port" '.ports.api = $p' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { api, check } from "./sandbox-checks.mjs";
+check("refused", () => api("/", { method: "POST" }));
+check("next", () => {});
+JS
+expect "a request to an API that is down" 0 "PASS next" checks
 
 # An app that is up keeps its mode unless the script asks for another.
 jq '.servers = [{app: "api", mode: "start"}] | .ports.api = 9' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"

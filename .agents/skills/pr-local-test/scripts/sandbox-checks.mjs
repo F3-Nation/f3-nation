@@ -427,7 +427,11 @@ async function runCheck({ name, fn }, index) {
   clearTimeout(timer);
   // A request outlives a check that ran out of time, and could change data during the next one.
   const sent = await Promise.allSettled(own.requests);
-  if (sent.some(({ reason }) => reason?.name === "TimeoutError")) {
+  // Only a refused connection proves that nothing was sent. After any other failure, such as a
+  // timeout or a dropped connection, the API may still be working on it.
+  const unsure = ({ status, reason }) =>
+    status === "rejected" && reason?.cause?.code !== "ECONNREFUSED";
+  if (sent.some(unsure)) {
     stuck ??= `"${name}" sent the API a request that may still be running`;
   }
   for (const page of own.pages) {
