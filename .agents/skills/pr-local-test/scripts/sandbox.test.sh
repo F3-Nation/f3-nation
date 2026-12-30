@@ -375,6 +375,26 @@ rm "$run_dir/results/report.json"
 SETUP=crashes expect "a script that ends itself" 1 "" checks
 report_is '(.complete | not) and .checks == [] and (.error | contains("stopped before every check ran"))' "a script that ends itself"
 
+# What had finished is kept when a later check ends the process.
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check } from "./sandbox-checks.mjs";
+check("first", () => {});
+check("ends it", () => process.exit(3));
+JS
+expect "a check that ends the script" 3 "PASS first" checks
+report_is '(.complete | not) and ([.checks[] | [.name, .status]] == [["first", "pass"]]) and (.error | contains("stopped before every check ran"))' \
+  "a check that ends the script"
+# A check registered once checks run, or after the last one, can't be left out without a word.
+for first_ms in 600 0; do
+  cat >"$run_dir/checks/plan.mjs" <<JS
+import { check } from "./sandbox-checks.mjs";
+check("first", () => new Promise((resolve) => setTimeout(resolve, $first_ms)));
+setTimeout(() => check("late", () => {}), 300);
+JS
+  expect "a check registered late (first takes $first_ms ms)" 1 "register every check before the first one runs" checks
+  report_is '(.complete | not) and ([.checks[].name] | index("late") == null) and (.error | length > 0)' "a check registered late (first takes $first_ms ms)"
+done
+
 # An app that is up keeps its mode unless the script asks for another.
 jq --argjson p "$closed_port" '.servers = [{app: "api", mode: "start"}] | .ports.api = $p' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
 cat >"$run_dir/checks/plan.mjs" <<'JS'

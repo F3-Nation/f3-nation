@@ -52,6 +52,7 @@ function caller() {
 }
 
 export function check(name, fn) {
+  assert(!setupOver, "register every check before the first one runs");
   planned.push({ name, fn });
 }
 
@@ -515,6 +516,11 @@ async function runPlan() {
       assert(!stuck, stuck);
     }
     writeReport(started, true);
+    // What the script left running can still fail before the process ends.
+    process.once("exit", (code) => {
+      if (code !== 0)
+        writeReport(started, false, "the script failed after its last check");
+    });
   } catch (error) {
     writeReport(started, false, String(error?.stack ?? error).slice(0, 3000));
     process.exitCode = 1;

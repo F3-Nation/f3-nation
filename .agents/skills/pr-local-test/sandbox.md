@@ -97,10 +97,11 @@ checkAtEachSize("the Map loads", {}, async (page) => {
 For a production build, call `serve("map", "start")` outside any check. A build can take longer than
 a check's four-minute limit.
 
-Call every other helper from the check itself. Once checks run, a helper called from outside one is
-refused, except `note`, whose text is lost without an error. A Playwright callback, such as a
-`page.route` handler, can count as part of an earlier check that has ended. Have the callback record
-what it saw, and call helpers and `note` from the check.
+Register every check before the first one runs. Call every other helper from the check itself. Once
+checks run, a helper called from outside one is refused, except `note`, whose text is lost without
+an error. A Playwright callback, such as a `page.route` handler, can count as part of an earlier
+check that has ended. Have the callback record what it saw, and call helpers and `note` from the
+check.
 
 A failed check also saves the page's text and a screenshot, and every run saves its server logs, so
 fix a wrong script from those before using another run.
