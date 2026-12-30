@@ -1646,7 +1646,7 @@ def test_filters_shorten_every_long_name_and_keep_the_selection():
     assert [shown(g["options"]) for g in places["option_groups"]] == [["A" * 74 + "…"], ["L" * 74 + "…"]]
     assert shown(places["initial_options"]) == ["A" * 74 + "…"]
     assert shown(elements[actions.CALENDAR_HOME_EVENT_TYPE_FILTER]["initial_options"]) == ["T" * 74 + "…"]
-    assert shown(elements[actions.CALENDAR_HOME_NEARBY_REGIONS]["options"]) == ["N" * 74 + "…"]
+    assert shown(elements[actions.CALENDAR_HOME_NEARBY_REGIONS]["options"]) == ["N" * 67 + "… (7 mi)"]
     assert shown(elements[actions.CALENDAR_HOME_REGION_SEARCH]["initial_options"]) == ["R" * 74 + "…"]
 
 

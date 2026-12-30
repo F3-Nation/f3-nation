@@ -3,6 +3,7 @@ import pytest
 from utilities.slack.orm import (
     BlockView,
     CheckboxInputElement,
+    ExternalSelectElement,
     InputBlock,
     MultiStaticSelectElement,
     OptionGroup,
@@ -48,6 +49,13 @@ def test_long_selected_option_matches_the_shortened_option():
 
     assert field["initial_option"] == field["options"][0]
     assert field["initial_option"]["text"]["text"] == "n" * 74 + "…"
+
+
+def test_long_saved_choice_in_a_search_box_is_shortened():
+    field = ExternalSelectElement(initial_value={"text": "n" * 76, "value": "7"}).as_form_field(action="pick")
+
+    assert field["initial_option"]["text"]["text"] == "n" * 74 + "…"
+    assert field["initial_option"]["value"] == "7"
 
 
 def test_set_options_marks_a_shortened_name_like_every_other_menu():

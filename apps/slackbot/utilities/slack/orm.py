@@ -199,13 +199,16 @@ class SelectorOption:
     description: str = None
 
 
-def shorten_option_text(text: str) -> str:
-    """The displayed text of a dropdown, search or overflow option, cut to 75 characters.
+def shorten_option_text(text: str, suffix: str = "") -> str:
+    """The displayed text of an option, cut to 75 characters. `suffix` is added after the cut, so it always shows.
 
-    One longer option makes Slack refuse the whole modal or message, or show no search suggestions. Radio
-    buttons and checkboxes allow 150.
+    One longer dropdown, search or overflow option makes Slack refuse the whole modal or message, or show no
+    search suggestions. This module's radio buttons and checkboxes aren't cut: Slack allows them 150.
     """
-    return text[:74] + "…" if text and len(text) > 75 else text
+    limit = 75 - len(suffix)
+    if text and len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text + suffix if suffix else text
 
 
 def as_selector_options(names: List[str], values: List[str] = [], descriptions: List[str] = []) -> List[SelectorOption]:  # noqa: B006
