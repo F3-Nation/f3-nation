@@ -447,6 +447,7 @@ describe("WorkoutDetailsContent event resolution", () => {
     const notice = screen.getByRole("status");
     expect(notice.className).toContain("w-full");
     expect(notice.className).toContain("m-0");
+    expect(notice.className).toContain("mt-2");
     expect(notice.className).not.toContain("w-max");
   });
 });

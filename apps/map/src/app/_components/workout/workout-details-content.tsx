@@ -649,7 +649,7 @@ export const WorkoutDetailsContent = ({
   // Dont provide a fallback. This is indicative of worse problems
   if (!event && !isResolvingEvent) {
     if (isUpcomingInstancesError) {
-      return <ScheduleChangesNotice className="m-0 w-full" />;
+      return <ScheduleChangesNotice className="m-0 mt-2 w-full" />;
     }
     return <DeletedWorkoutWarning text="Event is unavailable." />;
   }
