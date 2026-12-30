@@ -643,42 +643,69 @@ group_is_ours() {
   [ -z "$have" ] || { [ -n "$want" ] && [ "$have" = "$want" ]; }
 }
 
-# The process groups of the programs that group $1 started outside itself, as `pnpm exec` does.
-child_groups() {
-  ps -Ao pid=,ppid=,pgid= | awk -v g="$1" '
-    { parent[$1] = $2; group[$1] = $3 }
+# What group $1's programs started outside that group, as `pnpm exec` does. One line each, with a
+# start time: `-<group>` if this run started the whole group, else each `<pid>` of its own in it. A
+# program whose parent has ended counts as its group leader's.
+started_outside() {
+  local table
+  table=$(ps -Ao pid=,ppid=,pgid=,lstart=) && [ -n "$table" ] || return 1
+  awk -v g="$1" '
+    function ours(p) {
+      for (; p > 1 && (p in group); p = parent[p]) if (group[p] == g) return 1
+      return 0
+    }
+    {
+      pid = $1; parent[pid] = $2; group[pid] = $3
+      sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); sub(/ +$/, ""); started[pid] = $0
+    }
     END {
-      for (p in group) if (group[p] != g)
-        for (q = parent[p]; q > 1 && (q in group); q = parent[q])
-          if (group[q] == g) { print group[p]; break }
-    }' | sort -u
+      for (p in group) {
+        if (group[p] == g) continue
+        if (ours(p)) own[group[p]] = 1
+        else if (parent[p] > 1 || !ours(group[p])) shared[group[p]] = 1
+      }
+      for (p in group) if (group[p] != g && (group[p] in shared) && ours(p)) print p "\t" started[p]
+      for (c in own) if (!(c in shared)) print "-" c "\t" started[c]
+    }' <<<"$table"
 }
-kill_group() {
-  local g="$1" started="${2:-}" i=0 children child
-  group_alive "$g" || return 0
-  group_is_ours "$g" "$started" || { echo "SKIPPED process group $g: it no longer matches the process this run started" >&2; return 0; }
-  # Listed first: once their parent ends, nothing shows that this run started them.
-  children=$(for child in $(child_groups "$g"); do printf '%s\t%s\n' "$child" "$(proc_start "$child")"; done)
-  kill -TERM -- "-$g" 2>/dev/null || true
-  while group_alive "$g" && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-  if group_alive "$g"; then
-    kill -KILL -- "-$g" 2>/dev/null || true
+# Stops each `-<group>` or `<pid>` on stdin, and prints the lines of those that are still running.
+stop_targets() {
+  local target started i
+  while IFS=$'\t' read -r target started; do
+    { [ -n "$target" ] && kill -0 -- "$target" 2>/dev/null; } || continue
+    group_is_ours "${target#-}" "$started" \
+      || { echo "SKIPPED $(target_name "$target"): it no longer matches the process this run started" >&2; continue; }
+    kill -TERM -- "$target" 2>/dev/null || true
     i=0
-    while group_alive "$g" && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
-    ! group_alive "$g" || return 1
-  fi
-  while IFS=$'\t' read -r child started; do
-    [ -z "$child" ] || kill_group "$child" "$started" || return 1
-  done <<<"$children"
+    while kill -0 -- "$target" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+    kill -0 -- "$target" 2>/dev/null || continue
+    kill -KILL -- "$target" 2>/dev/null || true
+    i=0
+    while kill -0 -- "$target" 2>/dev/null && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
+    ! kill -0 -- "$target" 2>/dev/null || printf '%s\t%s\n' "$target" "$started"
+  done
 }
+target_name() { case "$1" in -*) echo "process group ${1#-}" ;; *) echo "process $1" ;; esac; }
 
-stop_app() {
-  local app="$1" g started
-  while IFS=$'\t' read -r g started; do
-    [ -z "$g" ] || kill_group "$g" "$started" || die "$app (pgid $g) didn't exit"
-  done < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json")
+# Stops app $1 and what it started. Anything still running stays in its record for the next stop.
+stop_server() {
+  local app="$1" g started outside="" targets target
+  IFS=$'\t' read -r g started < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json") || return 0
+  # Listed and saved first: once their parent ends, nothing shows that this run started them.
+  if group_alive "$g" && group_is_ours "$g" "$started"; then
+    outside=$(started_outside "$g") || { echo "NOT STOPPED $app: couldn't list the programs it started" >&2; return 1; }
+  fi
+  targets=$(printf '%s\n' "-$g"$'\t'"$started" "$outside" "$(jq -r --arg a "$app" '.servers[] | select(.app == $a) | .left // empty' "$RUN_DIR/state.json")" | awk 'NF && !seen[$0]++')
+  st_set --arg a "$app" --arg l "$targets" '(.servers[] | select(.app == $a)).left = $l'
+  targets=$(stop_targets <<<"$targets")
+  if [ -n "$targets" ]; then
+    st_set --arg a "$app" --arg l "$targets" '(.servers[] | select(.app == $a)).left = $l'
+    while IFS=$'\t' read -r target _; do echo "STILL RUNNING $app: $(target_name "$target")" >&2; done <<<"$targets"
+    return 1
+  fi
   st_set --arg a "$app" '.servers |= map(select(.app != $a))'
 }
+stop_app() { stop_server "$1" || die "$1 didn't stop; try again, or name what is left to the user"; }
 
 cmd_stop() { load_run "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
 
@@ -823,11 +850,10 @@ cmd_down() {
   [ -f "$RUN_DIR/state.json" ] || { rm -rf "$RUN_DIR"; echo "REMOVED (no state)"; return 0; }
   WT=$(st .wt); MAIN=$(st .main); PROJECT=$(st .compose_project)
 
-  local g started pid p left="" pat
+  local app pid p ports left="" unstopped="" pat
   pat="pr-local-test/$(st .run_id)/wt/"
-  while IFS=$'\t' read -r g started; do
-    [ -z "$g" ] || kill_group "$g" "$started" || true
-  done < <(jq -r '.servers[] | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json")
+  ports=$(jq -r '.servers[].port' "$RUN_DIR/state.json")
+  for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do stop_server "$app" || unstopped="$unstopped $app"; done
   # Safety net: anything still running from this run's worktree (path is unique).
   for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
     case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -TERM "$pid" 2>/dev/null || true ;; esac
@@ -836,8 +862,10 @@ cmd_down() {
   for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
     case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -KILL "$pid" 2>/dev/null || true ;; esac
   done
-  for p in $(jq -r '.servers[].port' "$RUN_DIR/state.json"); do listening "$p" && left="$left $p"; done
-  if [ -n "$left" ]; then
+  for p in $ports; do listening "$p" && left="$left $p"; done
+  if [ -n "$unstopped" ]; then
+    echo "SERVERS_LEFT$unstopped (see above; still listening:${left:- none}; name them to the user)"
+  elif [ -n "$left" ]; then
     echo "SERVERS_STOPPED (still listening:$left, not in this run's process groups; name them to the user)"
   else
     echo "SERVERS_STOPPED"

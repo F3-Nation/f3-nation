@@ -17,7 +17,7 @@
 #   - setup after a failed update rebuilds the pending revision, and the head returning to the
 #     tested commit still repairs it
 #   - init claims its run directory atomically, retrying a run-id collision
-#   - check_migrations (applied vs journal), kill_group (identity-checked), and serve's port-in-use refusal
+#   - check_migrations (applied vs journal), which programs stop signals, and serve's port-in-use refusal
 #   - start_command's port rewrite, and that serve runs its result
 # Missing prerequisites (jq, git, python3, lsof or ss) fail the test.
 # Run directly: bash .agents/skills/pr-local-test/scripts/prt.test.sh
@@ -314,18 +314,80 @@ out="$(bash -c '. "$1"; load "$2"; check_migrations pr "$3"' _ "$prt" "$run" "$l
 assert_eq "matching migration count passes" "0" "$?"
 assert_contains "match reports the count" "MIGRATED(pr)=2/2" "$out"
 
-# --- kill_group: terminates a process group, and tolerates one that is already gone
+# --- stop_targets: ends a process group, and tolerates one that is already gone
+stop_group() { bash -c '. "$1"; printf "%s\t%s\n" "-$2" "$3" | stop_targets' _ "$prt" "$@" 2>&1; }
 pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
 started="$(bash -c '. "$1"; proc_start "$2"' _ "$prt" "$pgid")"
-out="$(bash -c '. "$1"; kill_group "$2" "Mon Jan  1 00:00:00 2001"' _ "$prt" "$pgid" 2>&1)"
-assert_eq "kill_group spares a group whose leader doesn't match the saved start time" "1" "$(kill -0 -- "-$pgid" 2>/dev/null && echo 1 || echo 0)"
+out="$(stop_group "$pgid" "Mon Jan  1 00:00:00 2001")"
+assert_eq "a group whose leader doesn't match the saved start time is spared" "1" "$(kill -0 -- "-$pgid" 2>/dev/null && echo 1 || echo 0)"
 assert_contains "the skipped group is reported" "SKIPPED process group $pgid" "$out"
-bash -c '. "$1"; kill_group "$2"' _ "$prt" "$pgid" 2>/dev/null
-assert_eq "kill_group spares a group with no saved start time" "1" "$(kill -0 -- "-$pgid" 2>/dev/null && echo 1 || echo 0)"
-bash -c '. "$1"; kill_group "$2" "$3"' _ "$prt" "$pgid" "$started"
-assert_eq "kill_group ends the process group" "0" "$(kill -0 -- "-$pgid" 2>/dev/null && echo 1 || echo 0)"
-bash -c '. "$1"; kill_group "$2" "$3"' _ "$prt" "$pgid" "$started"
-assert_eq "kill_group on a dead group succeeds" "0" "$?"
+stop_group "$pgid" "" >/dev/null
+assert_eq "a group with no saved start time is spared" "1" "$(kill -0 -- "-$pgid" 2>/dev/null && echo 1 || echo 0)"
+stop_group "$pgid" "$started" >/dev/null
+assert_eq "the process group is ended" "0" "$(kill -0 -- "-$pgid" 2>/dev/null && echo 1 || echo 0)"
+out="$(stop_group "$pgid" "$started")"
+assert_eq "a dead group is no failure" "0" "$?"
+assert_eq "a dead group isn't reported as running" "" "$out"
+
+# --- stop: which programs it signals, on a made-up process list with stand-ins for ps and kill
+fake="$tmp_dir/fake-run"
+mkdir -p "$fake/gone" "$fake/stubborn"
+stop_fake() {
+  : >"$fake/signals"
+  bash -c '. "$1"; RUN_DIR="$2"
+    ps() {
+      case "$1" in
+        -Ao) [ ! -e "$RUN_DIR/ps_fails" ] && cat "$RUN_DIR/table" ;;
+        *) [ -e "$RUN_DIR/gone/-$4" ] || [ -e "$RUN_DIR/gone/$4" ] || awk -v p="$4" "\$1 == p { print \$4 }" "$RUN_DIR/table" ;;
+      esac
+    }
+    kill() {
+      if [ "$1" = -0 ]; then [ ! -e "$RUN_DIR/gone/$3" ]; return; fi
+      [ -s "$RUN_DIR/signals" ] || jq -r ".servers[0].left" "$RUN_DIR/state.json" >"$RUN_DIR/saved_first"
+      echo "$1 $3" >>"$RUN_DIR/signals"
+      [ -e "$RUN_DIR/stubborn/$3" ] || touch "$RUN_DIR/gone/$3"
+    }
+    sleep() { :; }
+    stop_app homepage' _ "$prt" "$fake" 2>&1
+}
+signals() { LC_ALL=C sort "$fake/signals" | tr '\n' ',' | sed 's/ -/ group /g'; }
+servers() { jq '.servers | length' "$fake/state.json"; }
+echo '{"servers":[{"app":"homepage","port":3005,"pgid":100,"started":"T100"}]}' >"$fake/state.json"
+# 100 is the app. It started 110 and 120, each with a group of its own, and 131, which joined the
+# group of another program. 112's parent has ended.
+cat >"$fake/table" <<'EOF'
+100 1 100 T100
+101 100 100 T101
+110 101 110 T110
+111 110 110 T111
+112 1 110 T112
+120 111 120 T120
+130 50 130 T130
+131 101 130 T131
+50 1 50 T50
+EOF
+touch "$fake/ps_fails"
+out="$(stop_fake)"
+assert_eq "stop fails when the programs can't be listed" "1" "$?"
+assert_eq "it stops nothing then" "" "$(signals)"
+assert_eq "it keeps the app in the list" "1" "$(servers)"
+rm "$fake/ps_fails"
+touch "$fake/stubborn/-110"
+out="$(stop_fake)"
+assert_eq "stop fails when a program doesn't end" "1" "$?"
+assert_eq "it stops each group it started, and only its own program in a shared one" \
+  "-KILL group 110,-TERM group 100,-TERM group 110,-TERM group 120,-TERM 131," "$(signals)"
+assert_eq "it had saved all of them before the first signal" "-100 -110 -120 131 " "$(cut -f1 "$fake/saved_first" | LC_ALL=C sort | tr '\n' ' ')"
+assert_eq "it keeps only what is left" $'-110\tT110' "$(jq -r '.servers[0].left' "$fake/state.json")"
+assert_contains "it names what is still running" "STILL RUNNING homepage: process group 110" "$out"
+assert_eq "it keeps that app in the list" "1" "$(servers)"
+out="$(stop_fake)"
+assert_eq "the next stop fails while it still runs" "1" "$?"
+assert_eq "the next stop tries what was left" "-KILL group 110,-TERM group 110," "$(signals)"
+rm "$fake/stubborn/-110"
+out="$(stop_fake)"
+assert_eq "stop succeeds once it ends" "0" "$?"
+assert_eq "it takes the app off the list" "0" "$(servers)"
 
 # --- start_command: the run's port replaces the script's, and `serve` stays on loopback
 assert_start() {
@@ -415,7 +477,7 @@ assert_contains "it says where the app is" "SERVING homepage (start) at http://l
 bash "$prt" stop "$run" homepage >/dev/null 2>&1
 assert_eq "stop ends the app" "0" "$(bash -c '. "$1"; listening "$2" && echo 1 || echo 0' _ "$prt" "$free_port")"
 # The same for an app two groups down that ignores the signal, when the program between them ends first.
-echo "set -m; bash -c 'set -m; (trap \"\" TERM; exec python3 $tmp_dir/listen.py $free_port) & wait' & trap 'kill \$!' TERM; wait" >"$tmp_dir/on_exec"
+printf '%s\n' "set -m; bash -c 'set -m; (trap \"\" TERM; exec python3 \"\$1\" \"\$2\") & wait' _ $(printf '%q' "$tmp_dir/listen.py") $free_port & trap 'kill \$!' TERM; wait" >"$tmp_dir/on_exec"
 sleep 60 &
 other_pid=$!
 out="$(bash "$prt" serve "$run" homepage start 2>&1)"
@@ -762,7 +824,19 @@ for args in "stop $run_own map" "down-db $run_own"; do
   bash "$prt" $args >/dev/null 2>&1 </dev/null
 done
 assert_eq "no command sources its .env" "no" "$([ -e "$tmp_dir/sourced" ] && echo yes || echo no)"
+# An app that down can't stop is named, not reported as stopped.
+pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
+started="$(bash -c '. "$1"; proc_start "$2"' _ "$prt" "$pgid")"
+jq --argjson g "$pgid" --arg s "$started" '.servers = [{app: "map", port: 9, pgid: $g, started: $s}]' "$run_own/state.json" >"$tmp_dir/state.server"
+cp "$tmp_dir/state.server" "$run_own/state.json"
+real_ps="$(command -v ps)"
+printf '#!/usr/bin/env bash\n[ "$1" != -Ao ] || exit 1\nexec %q "$@"\n' "$real_ps" >"$bin/ps"
+chmod +x "$bin/ps"
 out="$(bash "$prt" down "$run_own" 2>&1)"
+rm "$bin/ps"
+assert_contains "down names an app it couldn't stop" "SERVERS_LEFT map" "$out"
+assert_eq "it doesn't report that app as stopped" "0" "$(grep -c SERVERS_STOPPED <<<"$out")"
+kill -KILL -- "-$pgid"
 assert_contains "down still removes it" "WORKTREE_REMOVED" "$out"
 assert_eq "down removes its fetched refs" "" "$(git -C "$main" for-each-ref "refs/pr-local-test/$(basename "$run_own")*")"
 
