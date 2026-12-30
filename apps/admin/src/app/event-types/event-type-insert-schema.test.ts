@@ -2,16 +2,22 @@ import { expect, it } from "vitest";
 
 import { EventTypeInsertSchema } from "@acme/validators";
 
-it("shows Required for both empty event type fields", () => {
-  const result = EventTypeInsertSchema.safeParse({ name: "" });
+it.each([{ name: "" }, { name: "", eventCategory: "" }])(
+  "shows Required for both empty event type fields with %j",
+  (input) => {
+    const result = EventTypeInsertSchema.safeParse(input);
 
-  expect(result.error?.issues).toEqual(
-    expect.arrayContaining([
-      expect.objectContaining({ path: ["name"], message: "Required" }),
-      expect.objectContaining({ path: ["eventCategory"], message: "Required" }),
-    ]),
-  );
-});
+    expect(result.error?.issues).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ path: ["name"], message: "Required" }),
+        expect.objectContaining({
+          path: ["eventCategory"],
+          message: "Required",
+        }),
+      ]),
+    );
+  },
+);
 
 it.each(["first_f", "second_f", "third_f"])(
   "accepts the event category %s",
