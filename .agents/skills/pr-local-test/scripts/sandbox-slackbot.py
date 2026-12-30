@@ -2,7 +2,7 @@
 
 `runner.sh slackbot` runs it from apps/slackbot on the throwaway machine. The bot's own code runs
 unchanged, except that its Slack client talks to the stand-in below. Standard input holds the
-request that slackbot() in sandbox-checks.mjs built: {team, fields, window, answers}.
+request that slackbot() in sandbox-checks.mjs built: {team, fields, windows, answers}.
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-WAIT_SECONDS = 150
+WAIT_SECONDS = float(os.environ.get("SANDBOX_BOT_SECONDS", 150))
 
 # The most characters or items Slack's documentation allows in each field:
 # https://docs.slack.dev/reference/views and https://docs.slack.dev/reference/block-kit
@@ -89,9 +89,9 @@ def problems(node: dict, kind: str, where: str) -> list[str]:
 class Slack:
     """What the stand-in was asked, and the windows it shows, with the one on top last."""
 
-    def __init__(self, team: str, window: dict | None = None, answers: dict | None = None):
+    def __init__(self, team: str, windows: list[dict] | None = None, answers: dict | None = None):
         self.team = team
-        self.windows = [window] if window else []
+        self.windows = list(windows or [])
         self.answers = answers or {}
         self.calls: list[dict] = []
         self.refused: list[str] = []
@@ -119,10 +119,21 @@ class Slack:
         old = [w for w in self.windows for key, own in ids if sent.get(key) and w.get(own) == sent[key]]
         if method == "views.update" and not old:
             return self.refuse("not_found", [f"views.update: no window {sent.get('view_id')}"])
+        # A window can be sent back in a later run, so its id must not repeat.
+        own = old[0]["id"] if old else f"V{secrets.token_hex(5).upper()}"
+        # The window below it, and the lowest one. Only a pushed window has another below it.
+        if old:
+            previous, root = old[0].get("previous_view_id"), old[0].get("root_view_id")
+        elif method == "views.push" and self.windows:
+            previous = self.windows[-1].get("id")
+            root = self.windows[-1].get("root_view_id") or previous
+        else:
+            previous, root = None, own
         shown = {
             **view,
-            # A window can be sent back in a later run, so its id must not repeat.
-            "id": old[0]["id"] if old else f"V{secrets.token_hex(5).upper()}",
+            "id": own,
+            "previous_view_id": previous,
+            "root_view_id": root,
             "team_id": self.team,
             "hash": secrets.token_hex(5),
             "state": {"values": {}},
@@ -132,6 +143,21 @@ class Slack:
         else:
             self.windows.append(shown)
         return {"ok": True, "view": shown}
+
+    def submitted(self, form: dict, answer: object) -> None:
+        """Does with a submitted form what Slack does on the bot's answer: by default, it closes."""
+        action = answer.get("response_action") if isinstance(answer, dict) else None
+        with self.lock:
+            if action == "clear":
+                self.windows.clear()
+            elif action == "push":
+                self.show("views.push", answer)
+            elif action == "update":
+                # The bot answers before it works on, so a change it made itself came later.
+                if form in self.windows:
+                    self.show("views.update", {**answer, "view_id": form.get("id")})
+            elif action != "errors":
+                self.windows = [window for window in self.windows if window.get("id") != form.get("id")]
 
     def known(self, method: str, sent: dict) -> dict:
         channel = sent.get("channel") or "CSANDBOX"
@@ -230,13 +256,38 @@ def track_jobs() -> list[concurrent.futures.Future]:
     return jobs
 
 
-def wait_for(jobs: list[concurrent.futures.Future]) -> None:
+def track_unanswered() -> list[str]:
+    """The bot's requests to this machine that got no answer. The API may still be working on them."""
+    import requests
+    from urllib3.exceptions import NewConnectionError
+
+    unanswered = []
+    request = requests.Session.request
+
+    def tracked(self, method, url, *args, **kwargs):
+        try:
+            return request(self, method, url, *args, **kwargs)
+        except requests.RequestException as error:
+            to = urllib.parse.urlsplit(url)
+            # Without a connection, nothing was sent.
+            unsent = isinstance(getattr(error.args[0], "reason", None) if error.args else None, NewConnectionError)
+            if to.hostname in ("localhost", "127.0.0.1") and not unsent:
+                unanswered.append(f"{method.upper()} {to.path}")
+            raise
+
+    requests.Session.request = tracked
+    return unanswered
+
+
+def wait_for(jobs: list[concurrent.futures.Future]) -> bool:
+    """Whether every job ended in time."""
     end = time.monotonic() + WAIT_SECONDS
     # A job can start another one.
     while running := [job for job in jobs if not job.done()]:
         if time.monotonic() > end:
-            sys.exit(f"the bot was still working after {WAIT_SECONDS} seconds")
-        concurrent.futures.wait(running, timeout=1)
+            return False
+        concurrent.futures.wait(running, timeout=min(1, WAIT_SECONDS))
+    return True
 
 
 def main() -> None:
@@ -244,7 +295,7 @@ def main() -> None:
     # The bot can print to standard output, which has to hold only the result.
     result = os.fdopen(os.dup(1), "w")
     os.dup2(2, 1)
-    slack = Slack(asked["team"], asked.get("window"), asked.get("answers"))
+    slack = Slack(asked["team"], asked.get("windows"), asked.get("answers"))
     address = listen(slack)
     jobs = track_jobs()
 
@@ -263,6 +314,7 @@ def main() -> None:
         self.proxy = None
 
     BaseClient.__init__ = to_the_stand_in
+    unanswered = track_unanswered()
 
     from main import get_slack_app
     from slack_bolt.request import BoltRequest
@@ -273,23 +325,33 @@ def main() -> None:
     slack.calls.clear()
     body, headers = signed(asked["fields"])
     response = app.dispatch(BoltRequest(body=body, headers=headers))
-    wait_for(jobs)
+    finished = wait_for(jobs)
     try:
         answer = json.loads(response.body)
     except ValueError:
         answer = response.body
-    shown = {
-        "status": response.status,
-        "answer": answer,
-        "window": slack.windows[-1] if slack.windows else None,
-        "refused": slack.refused,
-        "errors": errors.seen,
-        "calls": slack.calls,
-    }
-    print(json.dumps(shown), file=sys.stderr)
+    payload = json.loads(asked["fields"].get("payload") or "{}")
+    if payload.get("type") == "view_submission" and response.status == 200:
+        slack.submitted(payload["view"], answer)
+    # A job that didn't end in time can still be calling the stand-in.
+    with slack.lock:
+        shown = json.dumps(
+            {
+                "status": response.status,
+                "answer": answer,
+                "window": slack.windows[-1] if slack.windows else None,
+                "windows": slack.windows,
+                "refused": slack.refused,
+                "errors": errors.seen,
+                "calls": slack.calls,
+                "unanswered": unanswered,
+                "finished": finished,
+            }
+        )
+    print(shown, file=sys.stderr)
     with result:
-        json.dump(shown, result)
-    # Threads that the bot leaves running would keep the process alive.
+        result.write(shown)
+    # A normal exit waits for threads that the bot leaves running.
     sys.stderr.flush()
     os._exit(0)
 

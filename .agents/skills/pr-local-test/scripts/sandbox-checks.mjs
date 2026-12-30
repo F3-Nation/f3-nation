@@ -180,10 +180,11 @@ export async function withoutChange(paths, fn) {
       ...files,
     );
   const files = [paths].flat();
-  for (const file of files) {
-    const changed = diff([file], "--name-only");
-    assert(changed, `the pull request doesn't change ${file}`);
-  }
+  const changed = files.flatMap((file) => {
+    const names = diff([file], "--name-only", "-z").split("\0").filter(Boolean);
+    assert(names.length > 0, `the pull request doesn't change ${file}`);
+    return names;
+  });
   diff(files, `--output=${patch}`);
   const onlyPython = files.every((file) => file.endsWith(".py"));
   const apply = (...flags) => {
@@ -192,6 +193,7 @@ export async function withoutChange(paths, fn) {
         command(["stop", runDir, app], STOP_SECONDS * 1000);
       }
       git("apply", ...flags, patch);
+      forgetCompiled(wt, changed);
     } catch (error) {
       stuck ??= `couldn't undo the changes or put them back: ${error.message}`;
       throw error;
@@ -207,6 +209,18 @@ export async function withoutChange(paths, fn) {
     return await fn();
   } finally {
     own.putBack?.();
+  }
+}
+
+// Python reuses what it compiled from a file while the file's size and its time, in whole seconds,
+// stay the same. Both can when a change is undone and put back quickly.
+function forgetCompiled(wt, files) {
+  for (const file of files.filter((name) => name.endsWith(".py"))) {
+    const folder = path.join(wt, path.dirname(file), "__pycache__");
+    const compiled = `${path.basename(file, ".py")}.`;
+    for (const name of fs.existsSync(folder) ? fs.readdirSync(folder) : []) {
+      if (name.startsWith(compiled)) fs.rmSync(path.join(folder, name));
+    }
   }
 }
 
@@ -401,11 +415,16 @@ function clicked(window, click) {
   return { type: "block_actions", view: window, actions: found };
 }
 
+// The windows that were below each one the stand-in showed, by its id. Each request starts a new
+// stand-in, and a bot that gets a pushed form can change the window below it.
+const below = new Map();
+
 /**
  * Sends the Slackbot one signed request from `user` (a Slack id) in `team`, and waits until it is
  * done. Send a slash command (`command`, `text`), a click on a button in a window an earlier call
  * returned (`window`, `click`), or any other `payload`. `answers` sets what Slack's methods answer.
- * Returns { window, refused, errors, calls, status, answer }, with `window` the one on top.
+ * Returns { window, windows, refused, errors, calls, status, answer }, with `window` the one on top
+ * and `windows` all of them, that one last.
  */
 export function slackbot(options) {
   const { team, user, command: name, text = "", window, click } = options;
@@ -435,19 +454,30 @@ export function slackbot(options) {
         channel_id: "CSANDBOX",
       };
   serve("api");
+  const top = payload?.view ?? window;
   const request = {
     team,
     fields,
-    window: window ?? payload?.view,
+    windows: top ? [...(below.get(top.id) ?? []), top] : [],
     answers: options.answers,
   };
+  const running = "a request from the bot may still be running";
+  let seen;
   try {
-    return JSON.parse(run(["slackbot", runDir], JSON.stringify(request)));
+    seen = JSON.parse(run(["slackbot", runDir], JSON.stringify(request)));
   } catch (error) {
     // Only the bot was stopped. The API can still be working on what it was sent.
-    if (error.cutOff) stuck ??= "a request from the bot may still be running";
+    if (error.cutOff) stuck ??= running;
     throw error;
   }
+  const { finished, unanswered, ...shown } = seen;
+  if (unanswered.length > 0) stuck ??= `${running}: ${unanswered.join(", ")}`;
+  if (!finished) stuck ??= running;
+  assert(finished, "the bot was still working when its time was up");
+  for (const [index, { id }] of shown.windows.entries()) {
+    below.set(id, shown.windows.slice(0, index));
+  }
+  return shown;
 }
 
 /** A browser page of its own. `size` is a name from SIZES or { width, height, touch }. */

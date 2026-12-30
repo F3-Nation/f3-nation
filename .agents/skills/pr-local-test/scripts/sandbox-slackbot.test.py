@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -42,13 +43,38 @@ class BoltRequest:
     def __init__(self, body, headers):
         self.body, self.headers = body, headers
 """,
+    "requests.py": """
+from urllib3.exceptions import NewConnectionError
+class RequestException(IOError):
+    pass
+class Failed(Exception):
+    reason = NewConnectionError()
+class Session:
+    def request(self, method, url):
+        if "unsent" in url:
+            raise RequestException(Failed())
+        if "silent" in url:
+            raise RequestException("timed out")
+        return 500
+""",
+    "urllib3/__init__.py": "",
+    "urllib3/exceptions.py": """
+class NewConnectionError(Exception):
+    pass
+""",
     "main.py": """
 import hashlib, hmac, json, logging, os, time, types, urllib.parse
 from concurrent.futures import ThreadPoolExecutor
+import requests
 from slack_sdk.web.base_client import BaseClient
 SECRET = os.environ["SLACK_SIGNING_SECRET"]  # read on import, as the bot reads its settings
 def work(command):
-    time.sleep(0.2)
+    time.sleep(60 if command == "/hangs" else 0.2)
+    for url in command.split()[1:]:
+        try:
+            requests.Session().request("post", url)
+        except requests.RequestException:
+            pass
     view = {"type": "modal", "title": {"type": "plain_text", "text": command}, "blocks": []}
     reply = BaseClient().call("views.open", view=json.dumps(view))
     if not reply["ok"]:
@@ -60,7 +86,13 @@ class App:
         print("the bot prints this")
         if request.headers["x-slack-signature"] != good:
             return types.SimpleNamespace(status=401, body="")
-        ThreadPoolExecutor(1).submit(work, dict(urllib.parse.parse_qsl(request.body))["command"])
+        fields = dict(urllib.parse.parse_qsl(request.body))
+        if "payload" in fields:
+            form = json.loads(fields["payload"])["view"]
+            changed = {"type": "modal", "title": {"type": "plain_text", "text": "Changed"}, "blocks": []}
+            BaseClient().call("views.update", view_id=form["previous_view_id"], view=json.dumps(changed))
+        else:
+            ThreadPoolExecutor(1).submit(work, fields["command"])
         return types.SimpleNamespace(status=200, body="")
 def get_slack_app():
     BaseClient().call("auth.test")
@@ -161,6 +193,35 @@ class StandInTest(unittest.TestCase):
         self.assertEqual(slack.windows[0]["title"]["text"], "Changed")
         self.assertEqual(slack.answer("views.update", {"view_id": "V0", "view": view()})["error"], "not_found")
 
+    def test_windows_name_the_ones_below_them(self):
+        slack = slackbot.Slack("T1")
+        first = slack.answer("views.open", {"view": view()})["view"]
+        second = slack.answer("views.push", {"view": view()})["view"]
+        third = slack.answer("views.push", {"view": view()})["view"]
+        changed = slack.answer("views.update", {"view_id": third["id"], "view": view()})["view"]
+        self.assertEqual((first["previous_view_id"], first["root_view_id"]), (None, first["id"]))
+        self.assertEqual((second["previous_view_id"], second["root_view_id"]), (first["id"], first["id"]))
+        for shown in (third, changed):
+            self.assertEqual((shown["previous_view_id"], shown["root_view_id"]), (second["id"], first["id"]))
+
+    def test_submitted_forms(self):
+        def after(answer: object, change_it: bool = False) -> list[str]:
+            slack = slackbot.Slack("T1")
+            slack.answer("views.open", {"view": view(title=text("Below"))})
+            form = slack.answer("views.push", {"view": view(title=text("Form"))})["view"]
+            if change_it:
+                slack.answer("views.update", {"view_id": form["id"], "view": view(title=text("Saved"))})
+            slack.submitted(form, answer)
+            return [w["title"]["text"] for w in slack.windows]
+
+        wait = view(title=text("Wait"))
+        self.assertEqual(after(""), ["Below"])
+        self.assertEqual(after({"response_action": "errors", "errors": {}}), ["Below", "Form"])
+        self.assertEqual(after({"response_action": "update", "view": wait}), ["Below", "Wait"])
+        self.assertEqual(after({"response_action": "update", "view": wait}, change_it=True), ["Below", "Saved"])
+        self.assertEqual(after({"response_action": "push", "view": wait}), ["Below", "Form", "Wait"])
+        self.assertEqual(after({"response_action": "clear"}), [])
+
     def test_messages_and_other_methods(self):
         slack = slackbot.Slack("T1", answers={"users.list": {"members": [1]}, "files.list": {"files": []}})
         divider = {"type": "divider"}
@@ -173,16 +234,23 @@ class StandInTest(unittest.TestCase):
 
 
 class WholeRunTest(unittest.TestCase):
-    def run_bot(self, command: str) -> dict:
+    def run_bot(self, command: str = "", seconds: int = 30, **asked: object) -> dict:
         with tempfile.TemporaryDirectory() as folder:
             for name, source in MODULES.items():
                 path = Path(folder, name)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(source)
-            asked = {"team": "T1", "fields": {"command": command, "team_id": "T1"}}
+            asked = {"team": "T1", "fields": {"command": command, "team_id": "T1"}, **asked}
             env = {name: value for name, value in os.environ.items() if not name.lower().endswith("_proxy")}
+            env["SANDBOX_BOT_SECONDS"] = str(seconds)
             done = subprocess.run(
-                [sys.executable, SCRIPT], input=json.dumps(asked), capture_output=True, text=True, cwd=folder, env=env
+                [sys.executable, SCRIPT],
+                input=json.dumps(asked),
+                capture_output=True,
+                text=True,
+                cwd=folder,
+                env=env,
+                timeout=45,
             )
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
@@ -199,6 +267,27 @@ class WholeRunTest(unittest.TestCase):
         self.assertIsNone(seen["window"])
         self.assertEqual(seen["refused"], ["[ERROR] must be less than 25 characters [json-pointer:/view/title/text]"])
         self.assertEqual(seen["errors"], ["refused: invalid_arguments"])
+
+    def test_a_form_that_changes_the_window_below_it(self):
+        slack = slackbot.Slack("T1")
+        first = slack.answer("views.open", {"view": view()})["view"]
+        form = slack.answer("views.push", {"view": view()})["view"]
+        payload = json.dumps({"type": "view_submission", "view": form})
+        seen = self.run_bot(fields={"payload": payload}, windows=slack.windows)
+        self.assertEqual(seen["refused"], [])
+        self.assertEqual([(w["id"], w["title"]["text"]) for w in seen["windows"]], [(first["id"], "Changed")])
+        self.assertEqual(seen["window"], seen["windows"][-1])
+
+    def test_a_job_that_never_ends(self):
+        started = time.monotonic()
+        seen = self.run_bot("/hangs", seconds=1)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual((seen["finished"], seen["window"]), (False, None))
+
+    def test_requests_without_an_answer(self):
+        here, there = "http://localhost:3001", "https://example.test"
+        seen = self.run_bot(f"/save {here}/unsent {here}/fails {there}/silent {here}/silent?key=1")
+        self.assertEqual((seen["finished"], seen["unanswered"]), (True, ["POST /silent"]))
 
 
 if __name__ == "__main__":

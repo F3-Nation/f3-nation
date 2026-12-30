@@ -545,7 +545,7 @@ cat >"$SENT"
 [ "$ANSWER" != hangs ] || sleep 60
 echo "$ANSWER"
 STUB
-export SENT="$tmp_dir/sent.json" ANSWER='{"status":200,"window":{"id":"V1"}}'
+export SENT="$tmp_dir/sent.json" ANSWER='{"window":{"id":"V1"},"windows":[{"id":"V1"}],"unanswered":[],"finished":true}'
 jq '.servers = [{app: "api", mode: "dev"}]' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
 # bot <what to pass to slackbot()>
 bot() {
@@ -560,19 +560,34 @@ JS
 }
 expect "a slash command" 0 "PASS bot" bot '{ command: "/help" }'
 report_is '.checks[0].notes == ["V1"]' "a slash command"
-jq -e '.team == "T1" and .fields.command == "/help" and .fields.user_id == "U1" and .fields.team_id == "T1"' "$SENT" >/dev/null || fail "a slash command sent $(cat "$SENT")"
+jq -e '.team == "T1" and .fields.command == "/help" and .fields.user_id == "U1" and .fields.team_id == "T1" and .windows == []' "$SENT" >/dev/null || fail "a slash command sent $(cat "$SENT")"
 for click in 7 '"open_7"'; do
   expect "a click on $click" 0 "PASS bot" bot "{ window, click: $click }"
-  jq -e '(.fields.payload | fromjson) as $p | .window.id == "V1" and $p.type == "block_actions" and $p.view.id == "V1" and $p.user.id == "U1"
+  jq -e '(.fields.payload | fromjson) as $p | [.windows[].id] == ["V1"] and $p.type == "block_actions" and $p.view.id == "V1" and $p.user.id == "U1"
     and $p.actions == [{type: "button", action_id: "open_7", value: "7", block_id: "b"}]' "$SENT" >/dev/null || fail "a click on $click sent $(cat "$SENT")"
 done
 expect "a click that fits two buttons" 0 'FAIL bot: 2 buttons have the value or action id "8"' bot '{ window, click: 8 }'
 expect "a click on no button" 0 'FAIL bot: 0 buttons have' bot '{ window, click: 9 }'
 expect "a request that asks for nothing" 0 "FAIL bot: slackbot needs a command" bot '{ window }'
 expect "a payload of its own" 0 "PASS bot" bot '{ payload: { type: "view_submission", view: { id: "V9" } } }'
-jq -e '(.fields.payload | fromjson) as $p | .window.id == "V9" and $p.type == "view_submission" and $p.team.id == "T1"' "$SENT" >/dev/null || fail "a payload sent $(cat "$SENT")"
+jq -e '(.fields.payload | fromjson) as $p | [.windows[].id] == ["V9"] and $p.type == "view_submission" and $p.team.id == "T1"' "$SENT" >/dev/null || fail "a payload sent $(cat "$SENT")"
 ANSWER=hangs SANDBOX_CHECK_SECONDS=1 expect "a bot that never ends" 1 "FAIL bot: slackbot didn't finish in time" bot '{ command: "/help" }'
 report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a bot that never ends"
+ANSWER="$(jq -c '.unanswered = ["POST /v1/save"]' <<<"$ANSWER")" expect "a bot whose request got no answer" 1 "PASS bot" bot '{ command: "/help" }'
+report_is '(.complete | not) and (.checks | length) == 1 and .checks[0].notes == ["V1"] and (.error | contains("may still be running: POST /v1/save"))' "a bot whose request got no answer"
+ANSWER="$(jq -c '.finished = false' <<<"$ANSWER")" expect "a bot that ran out of time" 1 "FAIL bot: the bot was still working" bot '{ command: "/help" }'
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a bot that ran out of time"
+
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check, slackbot } from "./sandbox-checks.mjs";
+check("bot", () => {
+  const { window: view } = slackbot({ team: "T1", user: "U1", command: "/form" });
+  slackbot({ team: "T1", user: "U1", payload: { type: "view_submission", view: { ...view, typed: true } } });
+});
+JS
+ANSWER='{"window":{"id":"V2"},"windows":[{"id":"V1"},{"id":"V2"}],"unanswered":[],"finished":true}' \
+  expect "a form above another window" 0 "PASS bot" checks
+jq -e '.windows == [{id: "V1"}, {id: "V2", typed: true}]' "$SENT" >/dev/null || fail "a form above another window sent $(cat "$SENT")"
 
 # withoutChange, on a repository with one changed, one added and one deleted file.
 repo="$tmp_dir/repo/wt"
@@ -581,8 +596,10 @@ cp -R "$run_dir/checks" "$tmp_dir/repo/"
 git_in_repo() { git -C "$repo" -c user.name=test -c user.email=test@f3nation.test -c core.hooksPath=/dev/null -c commit.gpgsign=false "$@"; }
 git_in_repo init -q
 echo old >"$repo/bot.py"; echo old >"$repo/app/[id]/page.tsx"; echo same >"$repo/same.py"; echo gone >"$repo/gone.py"
+echo 'word = "old"' >"$repo/word.py"; echo __pycache__ >"$repo/.gitignore"
 git_in_repo add -A && git_in_repo commit -qm before
 echo new >"$repo/bot.py"; echo new >"$repo/app/[id]/page.tsx"; echo new >"$repo/added.py"; rm "$repo/gone.py"
+echo 'word = "new"' >"$repo/word.py"
 git_in_repo add -A && git_in_repo commit -qm after
 jq -n --arg wt "$repo" --arg before "$(git_in_repo rev-parse HEAD~1)" --arg after "$(git_in_repo rev-parse HEAD)" \
   '{pr: 7, wt: $wt, merge_base: $before, tested_sha: $after, servers: [{app: "map"}], ports: {}}' >"$tmp_dir/repo/state.json"
@@ -611,6 +628,23 @@ report_is '[.checks[].notes] == [["old,none,gone,new", "new,new,none,new"], ["ne
 report_is '[.checks[].status] == ["pass", "pass", "fail", "fail", "pass", "fail"] and .checks[2].error == "it fails without the change"' "withoutChange"
 [ "$(cat "$CALLS")" = "stop map
 stop map" ] || fail "withoutChange stopped: $(cat "$CALLS")"
+cat >"$tmp_dir/repo/checks/plan.mjs" <<'JS'
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { check, note, withoutChange } from "./sandbox-checks.mjs";
+const cwd = fileURLToPath(new URL("../wt/", import.meta.url));
+const env = { ...process.env, PYTHONDONTWRITEBYTECODE: "" };
+const code = "import sys; sys.pycache_prefix = None; import word; print(word.word)";
+const word = () => {
+  // As if the file always changed within the same second.
+  fs.utimesSync(`${cwd}word.py`, 1700000000, 1700000000);
+  note(execFileSync("python3", ["-c", code], { cwd, env, encoding: "utf8" }).trim());
+};
+check("an import", async () => { word(); await withoutChange("word.py", word); word(); });
+JS
+expect "an import without the change" 0 "PASS an import" undone
+report_is '.checks[0].notes == ["new", "old", "new"]' "an import without the change"
 [ -z "$(git_in_repo status --porcelain)" ] || fail "withoutChange left: $(git_in_repo status --porcelain)"
 cat >"$tmp_dir/repo/checks/plan.mjs" <<'JS'
 import { check, withoutChange } from "./sandbox-checks.mjs";
