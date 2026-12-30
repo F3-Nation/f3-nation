@@ -91,7 +91,15 @@
 # --checkpoints reads, instead, the signed-in account's newest review-skill runs
 # on the PR, from their hidden markers, and prints
 #
-#   inline_reviewed: <sha> <time> | none     newest complete pr-review-inline run
+#   inline_reviewed: <sha> <time> <result> | none
+#                                            newest complete pr-review-inline run;
+#                                            result is `findings` when it left
+#                                            comments, its clean-review comment
+#                                            is marked open-threads (threads it
+#                                            found unresolved, which still need
+#                                            checking), or anyone has posted an
+#                                            inline comment since, even one in a
+#                                            thread already resolved; else `clean`
 #   local_tested: <sha> <verdict> <time> <needs> | none
 #                                            newest pr-local-test review; verdict
 #                                            is pass, fail or hold (✅ ❌ ⏸️), and
@@ -219,10 +227,12 @@ read_tests() {
 }
 
 if [ "$mode" = checkpoints ]; then
-  inline="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate | jq -r --arg me "$me" '
+  no_comments() { echo "review-watch: can't read ${repo}#${pr} review comments" >&2; exit 1; }
+  line_comments="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate)" || no_comments
+  inline="$(jq -r --arg me "$me" '
     .[] | select(.user.login == $me and .original_commit_id != null and (.body | contains("<!-- pr-review-inline -->")))
-    | "\(.created_at) \(.original_commit_id)"')" ||
-    { echo "review-watch: can't read ${repo}#${pr} review comments" >&2; exit 1; }
+    | "\(.created_at) \(.original_commit_id) findings"' <<<"$line_comments")" || no_comments
+  last_comment="$(jq -rs 'map(.[].created_at) | max // ""' <<<"$line_comments")" || no_comments
   # A clean run leaves one conversation comment naming the commit it reviewed.
   # A repository with Issues disabled (a private advisory fork) answers 404,
   # which means no such comments; any other failed read is an error.
@@ -231,7 +241,8 @@ if [ "$mode" = checkpoints ]; then
   if raw="$(gh api "repos/${repo}/issues/${pr}/comments" --paginate 2>"$err_file")"; then
     clean="$(jq -r --arg me "$me" '
       .[] | select(.user.login == $me and (.body | contains("<!-- pr-review-inline -->")))
-      | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "")"' <<<"$raw")" ||
+      | "\(.created_at) \((.body | capture("at commit `(?<s>[0-9a-f]{40})`") | .s) // "") \(
+          if .body | contains("<!-- pr-review-inline:open-threads -->") then "findings" else "clean" end)"' <<<"$raw")" ||
       { echo "review-watch: can't read ${repo}#${pr} conversation comments" >&2; exit 1; }
   elif grep -q 'HTTP 404' "$err_file"; then
     clean=""
@@ -240,10 +251,13 @@ if [ "$mode" = checkpoints ]; then
     exit 1
   fi
   tests="$(read_tests)" || { echo "review-watch: can't read ${repo}#${pr} tests" >&2; exit 1; }
-  newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 2' | sort | tail -1)"
+  newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 3' | sort | tail -1)"
   if [ -n "$newest_inline" ]; then
-    read -r at sha <<<"$newest_inline"
-    printf 'inline_reviewed: %s %s\n' "$sha" "$at"
+    read -r at sha result <<<"$newest_inline"
+    # The same second counts too: GitHub's times are no finer, so the run may not have seen that
+    # comment. At worst this costs one recheck, whose own later time clears the tie.
+    [[ -n "$last_comment" && ! "$last_comment" < "$at" ]] && result=findings
+    printf 'inline_reviewed: %s %s %s\n' "$sha" "$at" "$result"
   else
     echo "inline_reviewed: none"
   fi
