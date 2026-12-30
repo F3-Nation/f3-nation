@@ -19,6 +19,8 @@ const results = process.env.RESULTS ?? path.join(runDir, "evidence");
 const runner = process.env.PRT_RUNNER ?? "";
 
 const CHECK_SECONDS = Number(process.env.SANDBOX_CHECK_SECONDS ?? 240);
+// prt.sh gives an app 15 seconds to stop.
+const STOP_SECONDS = 30;
 const MAX_SHOTS = 40;
 
 export const SIZES = {
@@ -86,13 +88,17 @@ function playwright() {
 
 function run(args, input) {
   const own = caller();
+  // No timer fires while a command runs, so it gets the time its check has left.
+  return command(args, own && Math.max(1, own.deadline - Date.now()), input);
+}
+
+function command(args, timeout, input) {
   const done = spawnSync("bash", [runner, ...args], {
     encoding: "utf8",
     input,
     maxBuffer: 32 * 1024 * 1024,
-    // No timer fires while this waits, so the command gets the time its check has left. It leads
-    // its own process group, so that whatever it started can be stopped with it.
-    timeout: own && Math.max(1, own.deadline - Date.now()),
+    timeout,
+    // It leads its own process group, so that whatever it started can be stopped with it.
     killSignal: "SIGKILL",
     detached: true,
   });
@@ -102,7 +108,7 @@ function run(args, input) {
     } catch {
       // Nothing it started is left.
     }
-    throw new Error(`${args[0]} didn't finish in the check's time`);
+    throw new Error(`${args[0]} didn't finish in time`);
   }
   if (done.status !== 0) {
     const output = `${done.stdout}\n${done.stderr}`.trim().slice(-1500);
@@ -116,10 +122,29 @@ function run(args, input) {
  * restarted only for a `mode` it isn't in.
  */
 export function serve(app, mode) {
+  caller();
+  assert(!stuck, stuck);
   const running = state().servers.find((server) => server.app === app);
   if (running && (mode ?? running.mode) === running.mode) return;
   const args = ["serve", runDir, app, mode ?? "dev"];
-  run(running ? [...args, "--restart"] : args);
+  try {
+    run(running ? [...args, "--restart"] : args);
+  } catch (error) {
+    forget(app);
+    throw error;
+  }
+}
+
+// Set when an app that didn't start couldn't be stopped either. No later check can trust the apps.
+let stuck;
+
+// prt.sh lists an app before it answers, so one that never does would look started to the next check.
+function forget(app) {
+  try {
+    command(["stop", runDir, app], STOP_SECONDS * 1000);
+  } catch (error) {
+    stuck = `${app} didn't start and couldn't be stopped: ${error.message}`;
+  }
 }
 
 export function url(app, pathname = "") {
@@ -188,16 +213,20 @@ export async function api(pathname, options = {}) {
 
 /** Creates a user who has finished onboarding, with an optional role on an org. */
 export function addUser(email, { role, org = 1 } = {}) {
-  sql(
+  const granted = sql(
     `insert into users (email, f3_name, first_name, last_name, meta)
        values (:'email', 'Sandbox', 'Test', 'User', '{"onboarding_completed": "2026-01-01T00:00:00Z"}')
        on conflict (email) do nothing;
      insert into roles_x_users_x_org (role_id, user_id, org_id)
        select r.id, u.id, :'org'::int from roles r, users u
        where r.name::text = :'role' and u.email = :'email'
-       on conflict do nothing;`,
+       on conflict do nothing;
+     select count(*) from roles_x_users_x_org x
+       join roles r on r.id = x.role_id join users u on u.id = x.user_id
+       where r.name::text = :'role' and u.email = :'email' and x.org_id = :'org'::int;`,
     { email, role: role ?? "", org },
   );
+  assert(!role || granted === "1", `${email} didn't get the '${role}' role`);
   return email;
 }
 
@@ -398,6 +427,7 @@ async function runPlan() {
     await import("./plan.mjs");
     assert(planned.length > 0, "the check script registered no checks");
     for (const [index, item] of planned.entries()) {
+      assert(!stuck, stuck);
       await runCheck(item, index + 1);
       // After each one, so a run that is cut short still reports what it finished.
       writeReport(started, false, "the run stopped before every check ran");

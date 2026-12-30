@@ -1,5 +1,7 @@
 """Tests for sandbox-results.py: what a hostile results zip can and can't get onto a computer."""
 
+from __future__ import annotations
+
 import json
 import os
 import struct
@@ -27,12 +29,17 @@ def png(
     rows: int | None = None,
     extra: bytes = b"",
     noise: bool = False,
+    bad_row: int | None = None,
     tail: bytes = b"",
 ) -> bytes:
-    """An RGB image. `rows` changes how much image data it really holds."""
+    """An RGB image. `rows` changes how much image data it really holds, and `bad_row` has a false filter type."""
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    size = (1 + width * 3) * (height if rows is None else rows)
-    pixels = zlib.compress(os.urandom(size) if noise else b"\0" * size)
+    row, count = 1 + width * 3, height if rows is None else rows
+    data = bytearray(os.urandom(row * count) if noise else row * count)
+    data[::row] = bytes(count)
+    if bad_row is not None:
+        data[bad_row * row] = 5
+    pixels = zlib.compress(data)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + extra + chunk(b"IDAT", pixels + tail) + chunk(b"IEND", b"")
 
 
@@ -116,7 +123,12 @@ class ResultsTest(unittest.TestCase):
             "shot.svg",
             ".zshrc",
             "package.json",
-            "a.txt\n",
+            "requirements.txt",
+            "CMakeLists.txt",
+            "image.png",
+            "log-a.png",
+            "shot-a.txt",
+            "log-a.txt\n",
             "-rf.txt",
         ):
             with self.subTest(name=name):
@@ -124,20 +136,26 @@ class ResultsTest(unittest.TestCase):
         self.assertFalse((self.root / "escape.txt").exists())
 
     def test_refuses_names_that_differ_only_by_case(self) -> None:
-        self.assert_refused(self.run_with([("report.json", report()), ("a.txt", b"1"), ("A.txt", b"2")]))
+        self.assert_refused(self.run_with([("report.json", report()), ("log-a.txt", b"1"), ("log-A.txt", b"2")]))
 
     def test_refuses_oversized_content(self) -> None:
-        big_text = ("big.txt", b"x" * (2 * 1024 * 1024 + 1))
+        big_text = ("log-big.txt", b"x" * (2 * 1024 * 1024 + 1))
         many = [(f"log-{n}.txt", b"x") for n in range(151)]
-        heavy = [(f"shot-{n}.png", png() + b"\0" * (6 * 1024 * 1024 - 60)) for n in range(8)]
-        for name, extra in (("file", [big_text]), ("count", many), ("total", heavy)):
-            with self.subTest(name):
-                self.assert_refused(self.run_with([("report.json", report()), *extra]))
+        heavy = [(f"shot-{n}.png", png().ljust(6 * 1024 * 1024, b"\0")) for n in range(8)]
+        for reason, extra in (
+            ("log-big.txt is over", [big_text]),
+            ("it holds over", many),
+            ("it unpacks to over", heavy),
+        ):
+            with self.subTest(reason):
+                result = self.run_with([("report.json", report()), *extra])
+                self.assert_refused(result)
+                self.assertIn(reason, result.stderr)
 
     def test_refuses_compression_that_expands_without_a_limit(self) -> None:
         for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
             with self.subTest(method=method):
-                entry = zipfile.ZipInfo("log.txt")
+                entry = zipfile.ZipInfo("log-map.txt")
                 entry.compress_type = method
                 result = self.run_with([("report.json", report()), (entry, b"x")])
                 self.assert_refused(result)
@@ -147,7 +165,7 @@ class ResultsTest(unittest.TestCase):
         data = b"x" * (3 * 1024 * 1024)
         with zipfile.ZipFile(self.zip, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("report.json", report())
-            archive.writestr("big.txt", data)
+            archive.writestr("log-big.txt", data)
         size = struct.pack("<I", len(data))
         self.zip.write_bytes(self.zip.read_bytes().replace(size, struct.pack("<I", 100)))
         self.assert_refused(self.run_script())
@@ -164,9 +182,20 @@ class ResultsTest(unittest.TestCase):
             ("too few rows", png(rows=843)),
             ("more than it declares", png(rows=20_000)),
             ("hidden after the picture", png(tail=b"hidden")),
+            ("a false filter in the first row", png(bad_row=0)),
+            # Past the first megabyte, which is how much is unpacked at a time.
+            ("a false filter in the last row", png(1300, 1300, noise=True, bad_row=1299)),
         ):
             with self.subTest(name):
-                self.assert_refused(self.run_with([("report.json", report()), ("shot.png", data)]))
+                result = self.run_with([("report.json", report()), ("shot-1.png", data)])
+                self.assert_refused(result)
+                self.assertIn("shot-1.png", result.stderr)
+
+    def test_saves_a_large_picture(self) -> None:
+        picture = png(1300, 1300, noise=True)
+        result = self.run_with([("report.json", report()), ("shot-1.png", picture)])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.out / "shot-1.png").read_bytes(), picture)
 
     def test_a_shortened_list_of_checks_is_not_complete(self) -> None:
         for count, complete in ((200, "yes"), (201, "no")):
@@ -183,7 +212,7 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual((self.out / "shot-01.png").read_bytes(), png())
 
     def test_a_png_of_tiny_parts_is_read_quickly(self) -> None:
-        result = self.run_with([("report.json", report()), ("shot.png", png(extra=chunk(b"tEXt", b"") * 500_000))])
+        result = self.run_with([("report.json", report()), ("shot-1.png", png(extra=chunk(b"tEXt", b"") * 500_000))])
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_refuses_text_that_grows_past_the_limit(self) -> None:
@@ -206,7 +235,7 @@ class ResultsTest(unittest.TestCase):
         ):
             with self.subTest(name):
                 self.assert_refused(self.run_with([("report.json", data)]))
-        self.assert_refused(self.run_with([("log.txt", b"no report")]))
+        self.assert_refused(self.run_with([("log-map.txt", b"no report")]))
 
     def test_strips_hidden_characters_and_shortens_logs(self) -> None:
         hostile = "\x1b]0;title\x07safe\u202e\u200b\u200d end\r\n"
@@ -215,7 +244,7 @@ class ResultsTest(unittest.TestCase):
             "status": "PASS",
             "error": hostile,
             "extra": "dropped",
-            "files": ["../../x", "log.txt"],
+            "files": ["../../x", "log-map.txt"],
         }
         result = self.run_with(
             [
@@ -223,11 +252,11 @@ class ResultsTest(unittest.TestCase):
                     "report.json",
                     report(checks=[check], complete="yes", instructions="run this"),
                 ),
-                ("log.txt", hostile.encode() + b"y" * 100_000),
+                ("log-map.txt", hostile.encode() + b"y" * 100_000),
             ]
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        log = (self.out / "log.txt").read_text()
+        log = (self.out / "log-map.txt").read_text()
         self.assertTrue(log.startswith("]0;titlesafe end\n"))
         self.assertLess(len(log), 61_000)
         text = (self.out / "report.json").read_text()
@@ -235,7 +264,7 @@ class ResultsTest(unittest.TestCase):
             self.assertNotIn(hidden, text)
         saved = json.loads(text)
         self.assertEqual(saved["checks"][0]["status"], "fail")
-        self.assertEqual(saved["checks"][0]["files"], ["log.txt"])
+        self.assertEqual(saved["checks"][0]["files"], ["log-map.txt"])
         self.assertFalse(saved["complete"])
 
     def test_never_writes_into_an_existing_folder(self) -> None:

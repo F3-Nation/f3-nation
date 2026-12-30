@@ -5,6 +5,7 @@
 #   sandbox.sh start <pr> <sha> <check-script> [--browsers chromium|"chromium webkit"] [--maps] [--at-base]
 #   sandbox.sh wait <run-id>                      until the run ends, at most an hour
 #   sandbox.sh results <run-id> <pr> <sha> <new folder>
+#   sandbox.sh allow <run-id> <pr> <sha>          for the workflow: fails past the limit of runs
 #
 # Set GH_REPO=<owner>/<name> to use a repository other than F3-Nation/f3-nation.
 set -euo pipefail
@@ -12,8 +13,9 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${GH_REPO:-F3-Nation/f3-nation}"
 WORKFLOW="pr-sandbox-test.yml"
-MAX_RUNS=3          # per commit
+MAX_RUNS=3          # per commit, counting reruns
 MAX_INPUT=65000     # GitHub refuses 65,535 characters or more across all inputs
+MAX_FAILED_READS=5  # in a row, while waiting for a run
 MAX_ZIP=20971520    # bytes; an honest run is a few megabytes
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -24,10 +26,10 @@ require_pr_and_sha() {
 }
 require_run_id() { [[ "$1" =~ ^[0-9]+$ ]] || die "'$1' isn't a run id"; }
 
-# The run ids already used for this commit, newest first.
+# The runs that tested this commit, as a JSON array.
 runs_for() {
   gh api --method GET --paginate "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f event=workflow_dispatch -f per_page=100 \
-    | jq -r --arg title "PR $1 at $2" '.workflow_runs[] | select(.display_title == $title and .conclusion != "skipped") | .id'
+    | jq -s --arg title "PR $1 at $2" '[.[].workflow_runs[] | select(.display_title == $title and .conclusion != "skipped")]'
 }
 
 cmd_start() {
@@ -51,7 +53,8 @@ cmd_start() {
   head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha) || die "can't read PR #$pr"
   [ "$head" = "$sha" ] || die "PR #$pr is now at $head; review the new commits before testing them"
   used=$(runs_for "$pr" "$sha") || die "can't list earlier runs"
-  used=$(grep -c . <<<"$used" || true)
+  # An early answer. The workflow's own count is the one that holds when two people start a run.
+  used=$(jq 'map(.run_attempt) | add // 0' <<<"$used")
   [ "$used" -lt "$MAX_RUNS" ] || die "this commit already had $used runs; report the remaining checks as not tested"
 
   body=$(jq -n --arg pr "$pr" --arg sha "$sha" --rawfile checks "$script" --arg browsers "$browsers" \
@@ -67,14 +70,38 @@ cmd_start() {
   echo "RUNS_LEFT=$((MAX_RUNS - used - 1))"
 }
 
+# Run by the workflow before the job that runs PR code. Two runs started together each count only
+# what came before them, so the first may go ahead. It fails when GitHub doesn't answer.
+cmd_allow() {
+  [ $# -eq 3 ] || die "usage: allow <run-id> <pr> <sha>"
+  require_run_id "$1"
+  require_pr_and_sha "$2" "$3"
+  local own runs used
+  own=$(gh api "repos/$REPO/actions/runs/$1") || die "can't read run $1"
+  runs=$(runs_for "$2" "$3") || die "can't list earlier runs"
+  # A run that was started again since has a later time, but its earlier attempts still count.
+  used=$(jq -e --argjson own "$own" 'def started: [.run_started_at, .id];
+    map(select(.id != $own.id) | if started < ($own | started) then .run_attempt else .run_attempt - 1 end)
+    | (add // 0) + $own.run_attempt' <<<"$runs") || die "can't count earlier runs"
+  [ "$used" -le "$MAX_RUNS" ] || die "this is run $used of one commit, and the limit is $MAX_RUNS"
+  echo "ALLOWED run $used of $MAX_RUNS"
+}
+
 cmd_wait() {
   [ $# -eq 1 ] || die "usage: wait <run-id>"
   require_run_id "$1"
-  local waited=0 state
+  local waited=0 failed=0 state why
   while [ "$waited" -lt 3600 ]; do
-    # A failed read is tried again at the next interval.
-    state=$(gh api "repos/$REPO/actions/runs/$1" --jq '"\(.status) \(.conclusion)"' 2>/dev/null) || state=""
-    case "$state" in "completed "*) echo "CONCLUSION=${state#completed }"; return 0 ;; esac
+    if state=$(gh api "repos/$REPO/actions/runs/$1" --jq '"\(.status) \(.conclusion)"' 2>/dev/null); then
+      failed=0
+      case "$state" in "completed "*) echo "CONCLUSION=${state#completed }"; return 0 ;; esac
+    else
+      failed=$((failed + 1))
+      if [ "$failed" -ge "$MAX_FAILED_READS" ]; then
+        why=$({ gh api "repos/$REPO/actions/runs/$1" 2>&1 >/dev/null || true; } | grep -oE 'HTTP [0-9]{3}' | head -1 || true)
+        die "can't read run $1 (${why:-no answer from GitHub}); check its number and 'gh auth status'"
+      fi
+    fi
     sleep "${SANDBOX_INTERVAL:-30}"
     waited=$((waited + 30))
   done
@@ -117,7 +144,7 @@ cmd_results() {
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   cmd="${1:-}"; shift || true
   case "$cmd" in
-    start) cmd_start "$@" ;; wait) cmd_wait "$@" ;; results) cmd_results "$@" ;;
-    *) sed -n '2,9p' "$0"; exit 2 ;;
+    start) cmd_start "$@" ;; wait) cmd_wait "$@" ;; results) cmd_results "$@" ;; allow) cmd_allow "$@" ;;
+    *) sed -n '2,10p' "$0"; exit 2 ;;
   esac
 fi

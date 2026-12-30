@@ -21,7 +21,8 @@ from pathlib import Path
 MB = 1024 * 1024
 MAX_FILES = 150
 MAX_TOTAL = 40 * MB
-NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,79}\.(txt|png|json)")
+# The names runner.sh and sandbox-checks.mjs save files under.
+NAME = re.compile(r"report\.json|(log|page)-[A-Za-z0-9-]{1,80}\.txt|shot-[A-Za-z0-9-]{1,80}\.png")
 # The most of each type that is read. Text is then shortened to MAX_TEXT.
 MAX_BYTES = {"json": MB, "txt": 2 * MB, "png": 6 * MB}
 MAX_TEXT = 60_000
@@ -59,7 +60,7 @@ def check_entry(entry: zipfile.ZipInfo) -> None:
     kind = stat.S_IFMT(entry.external_attr >> 16)
     if entry.is_dir() or kind not in (0, stat.S_IFREG):
         raise Refused(f"{clean(entry.filename, 100)!r} isn't a plain file")
-    if not NAME.fullmatch(entry.filename) or (entry.filename.endswith(".json") and entry.filename != "report.json"):
+    if not NAME.fullmatch(entry.filename):
         raise Refused(f"unexpected file name {clean(entry.filename, 100)!r}")
     # zipfile expands the other methods without a limit, so a tiny file could fill the memory.
     if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
@@ -85,14 +86,18 @@ def png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
     return []
 
 
-def unpacks_to(packed: bytes, size: int) -> bool:
-    """Whether this is only zlib data that unpacks to `size` bytes, without holding it in memory."""
+def unpacks_to(packed: bytes, rows: int, row_size: int) -> bool:
+    """Whether this is only zlib data holding `rows` whole PNG rows, without keeping it in memory."""
     unpacker = zlib.decompressobj()
+    size = rows * row_size
     total = 0
     try:
         while total <= size and not unpacker.eof:
             pixels = unpacker.decompress(packed, MB)
             packed = unpacker.unconsumed_tail
+            # Each row starts with its filter type, and PNG has five.
+            if max(pixels[-total % row_size :: row_size], default=0) > 4:
+                return False
             total += len(pixels)
             if not pixels and not packed:
                 break
@@ -113,7 +118,7 @@ def rebuild_png(name: str, data: bytes) -> bytes:
     if depth != 8 or color not in PNG_COLORS or methods != [0, 0, 0]:
         raise Refused(f"{name} isn't the kind of PNG a browser saves")
     packed = b"".join(body for kind, body in chunks if kind == b"IDAT")
-    if not unpacks_to(packed, height * (1 + width * PNG_COLORS[color])):
+    if not unpacks_to(packed, height, 1 + width * PNG_COLORS[color]):
         raise Refused(f"{name} has damaged image data")
     return PNG_START + b"".join(png_chunk(*part) for part in ((b"IHDR", header), (b"IDAT", packed), (b"IEND", b"")))
 

@@ -75,6 +75,12 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+# Each letter of this file is one read of the run: F fails, and P finds it still going.
+if [[ "$path" == */actions/runs/123 ]] && [ -s "$GH_DIR/reads" ]; then
+  reads=$(cat "$GH_DIR/reads")
+  printf %s "${reads:1}" >"$GH_DIR/reads"
+  case "$reads" in F*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; *) echo "in_progress null"; exit ;; esac
+fi
 case "$path" in
   # Older API versions start the run without saying which one it is.
   */dispatches) [ "$version" = "X-GitHub-Api-Version: 2026-03-10" ] || exit 0; file=dispatch ;;
@@ -93,7 +99,7 @@ run_json() {
     path: ".github/workflows/pr-sandbox-test.yml", head_branch: "main", head_sha: $main,
     display_title: "PR 7 at \($sha)", head_repository: {full_name: "F3-Nation/f3-nation"}}' | jq "$1" >"$GH_DIR/run.json"
 }
-runs_json() { jq -n --arg t "PR 7 at $sha" --argjson n "$1" '{workflow_runs: [range($n) | {id: ., display_title: $t, conclusion: "success"}]}' >"$GH_DIR/runs.json"; }
+runs_json() { jq -n --arg t "PR 7 at $sha" --argjson n "$1" '{workflow_runs: [range($n) | {id: ., display_title: $t, conclusion: "success", run_attempt: 1}]}' >"$GH_DIR/runs.json"; }
 
 # shellcheck disable=SC2016 # sent as written
 echo 'check("a", () => {}); // "quotes" $HOME `id`' >"$tmp_dir/plan.mjs"
@@ -108,6 +114,9 @@ jq -e --rawfile plan "$tmp_dir/plan.mjs" --arg sha "$sha" \
 : >"$GH_DIR/calls"
 runs_json 3
 expect "a fourth run of one commit" 1 "already had 3 runs" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
+runs_json 1
+jq '.workflow_runs[0].run_attempt = 3' "$GH_DIR/runs.json" >"$tmp_dir/runs" && mv "$tmp_dir/runs" "$GH_DIR/runs.json"
+expect "a start after two reruns" 1 "already had 3 runs" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
 runs_json 0
 answer pull "{\"head\":{\"sha\":\"$other\"}}"
 expect "a PR that moved on" 1 "is now at $other" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
@@ -120,6 +129,39 @@ expect "a missing flag value" 1 "--browsers needs a value" sandbox start 7 "$sha
 
 run_json .
 expect "wait" 0 "CONCLUSION=success" sandbox wait 123
+printf FFFFPFFFF >"$GH_DIR/reads"
+expect "a wait through a few failed reads" 0 "CONCLUSION=success" sandbox wait 123
+printf 'F%.0s' {1..99} >"$GH_DIR/reads"
+expect "a wait for a run that can't be read" 1 "can't read run 123 (HTTP 404)" sandbox wait 123
+[ "$(wc -c <"$GH_DIR/reads")" -ge 90 ] || fail "wait kept asking for a run it can't read"
+rm "$GH_DIR/reads"
+
+# The workflow's own limit. allow <id of the run asking> <its attempt> <its start> <each other run: id attempt start>
+allow() {
+  local id="$1" others
+  jq -n --argjson id "$1" --argjson n "$2" --arg at "$3" '{id: $id, run_attempt: $n, run_started_at: $at}' >"$GH_DIR/run.json"
+  shift 3
+  others=$(printf '%s\n' "$@" | jq -Rn --arg t "PR 7 at $sha" '[inputs | select(. != "") | split(" ")
+    | {id: (.[0] | tonumber), run_attempt: (.[1] | tonumber), run_started_at: .[2], display_title: $t, conclusion: "success"}]')
+  jq -n --argjson others "$others" --slurpfile own "$GH_DIR/run.json" --arg t "PR 7 at $sha" \
+    '{workflow_runs: ($others + [$own[0] + {display_title: $t, conclusion: null},
+      {id: 1, run_attempt: 9, run_started_at: "0", display_title: "PR 8 at x", conclusion: "success"},
+      {id: 2, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "skipped"}])}' >"$GH_DIR/runs.json"
+  sandbox allow "$id" 7 "$sha"
+}
+expect "a first run" 0 "ALLOWED run 1 of 3" allow 10 1 T1
+expect "the first of two started together" 0 "ALLOWED run 3 of 3" allow 12 1 T3 "10 1 T1" "11 1 T2" "13 1 T3"
+expect "the second of two started together" 1 "this is run 4" allow 13 1 T3 "10 1 T1" "11 1 T2" "12 1 T3"
+expect "a third rerun" 1 "this is run 4" allow 10 4 T4
+expect "a rerun after two later runs" 1 "this is run 4" allow 10 2 T4 "11 1 T2" "12 1 T3"
+expect "a run before an older one's rerun" 0 "ALLOWED run 3 of 3" allow 12 1 T3 "10 2 T4" "11 1 T2"
+rm "$GH_DIR/runs.json"
+expect "a history GitHub won't give" 1 "can't list earlier runs" sandbox allow 10 7 "$sha"
+echo '{"message":"no"}' >"$GH_DIR/runs.json"
+expect "a history that isn't one" 1 "can't list earlier runs" sandbox allow 10 7 "$sha"
+expect "a commit written another way" 1 "full 40-character" sandbox allow 10 7 "${sha/a/A}"
+runs_json 0
+run_json .
 
 python3 -I - "$GH_DIR/results.zip" "$sha" <<'PY'
 import json, sys, zipfile
@@ -229,13 +271,73 @@ expect "serve" 0 "PASS modes" checks
 [ "$(cat "$CALLS")" = "serve map dev
 serve api dev --restart" ] || fail "serve ran: $(cat "$CALLS")"
 
+# A stand-in for runner.sh whose first `serve` leaves behind a server that never answers.
+cat >"$PRT_RUNNER" <<'STUB'
+state="$2/state.json"
+edit() { jq "$@" "$state" >"$state.new" && mv "$state.new" "$state"; }
+echo "$1 ${*:3}" >>"$CALLS"
+case "$1" in
+  psql) cat >"$SQL"; echo "$ANSWER" ;;
+  serve)
+    set -m
+    sleep 60 >/dev/null 2>&1 &
+    edit --arg a "$3" --arg m "$4" --argjson g $! '.servers += [{app: $a, mode: $m, pgid: $g}]'
+    [ "$(grep -c ^serve "$CALLS")" -gt 1 ] || { echo $! >"$CHILD"; [ "$HOW" != hangs ] || sleep 60; echo "never answered" >&2; exit 1; } ;;
+  stop)
+    [ "$HOW" != stays ] || { echo "it didn't exit" >&2; exit 1; }
+    kill -- "-$(jq --arg a "$3" '.servers[] | select(.app == $a).pgid' "$state")"
+    edit --arg a "$3" '.servers |= map(select(.app != $a))' ;;
+esac
+STUB
+export SQL="$tmp_dir/sent.sql" ANSWER=0 HOW=
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check, serve } from "./sandbox-checks.mjs";
+check("starts", () => serve("map"));
+check("uses it", () => serve("map"));
+JS
+stop_servers() {
+  local g
+  for g in $(jq '.servers[].pgid // empty' "$run_dir/state.json"); do kill -- "-$g" 2>/dev/null; done
+  jq '.servers = []' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+}
+stop_servers
+for HOW in fails hangs; do
+  : >"$CALLS"
+  SANDBOX_CHECK_SECONDS=2 expect "an app that $HOW to start" 0 "PASS uses it" checks
+  report_is '[.checks[].status] == ["fail", "pass"]' "an app that $HOW to start"
+  [ "$(cat "$CALLS")" = "serve map dev
+stop map
+serve map dev" ] || fail "after an app that $HOW to start: $(cat "$CALLS")"
+  ! kill -0 "$(cat "$CHILD")" 2>/dev/null || fail "an app that $HOW to start is still running"
+  stop_servers
+done
+report_is '.checks[0].error | startswith("serve didn")' "a hung start lost its own error"
+: >"$CALLS"
+HOW=stays expect "an app that can't be stopped" 1 "FAIL starts: serve failed: never answered" checks
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("map didn\u0027t start and couldn\u0027t be stopped"))' \
+  "an app that can't be stopped"
+stop_servers
+
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { addUser, check } from "./sandbox-checks.mjs";
+check("a role", () => addUser("a@f3nation.test", { role: "edtior" }));
+check("no role", () => addUser("b@f3nation.test"));
+JS
+expect "a role that doesn't exist" 0 "FAIL a role: a@f3nation.test didn't get the 'edtior' role" checks
+report_is '.checks[1].status == "pass"' "a user without a role"
+ANSWER=1 expect "a role that does" 0 "PASS a role" checks
+
 python3 "$script_dir/sandbox-results.test.py" >"$tmp_dir/py.log" 2>&1 || fail "sandbox-results: $(cat "$tmp_dir/py.log")"
 
 # --- the workflow's safety settings. Its comments, input descriptions and steps may change freely.
 # Every other line must be exactly as listed, so a new trigger, job, permission or override fails.
-settings() { sed -E '/^ *#/d; /^$/d; s/ +#.*//; /^        (description|required|type|default|options):/d; /^    steps:/,$ { /^    steps:/b
-  /^ {5}/d
-}' "$1"; }
+settings() {
+  awk '/^ *#/ || /^$/ { next } { sub(/ +#.*/, "") }
+    /^        (description|required|type|default|options):/ { next }
+    /^    steps:$/ { print; in_steps = 1; next }
+    in_steps && /^     / { next }
+    { in_steps = 0; print }' "$1"
+}
 expected_settings="$(cat <<'YAML'
 name: PR sandbox test
 run-name: "PR ${{ inputs.pr }} at ${{ inputs.sha }}"
@@ -254,11 +356,22 @@ concurrency:
   group: pr-sandbox-test-${{ inputs.pr }}
   cancel-in-progress: false
 jobs:
-  test:
+  allow:
     if: >-
       github.repository_owner == 'F3-Nation' &&
       github.ref == 'refs/heads/main' &&
       !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      attempt: ${{ steps.allow.outputs.attempt }}
+    steps:
+  test:
+    needs: allow
+    if: needs.allow.outputs.attempt == github.run_attempt
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: pr-sandbox-test
@@ -280,9 +393,13 @@ workflow_problems() {
   pr_step=$(awk '/- name: Install, start and check/ { on = 1 } on' <<<"$text")
   [ "$(grep -oE 'secrets[^ ]*' <<<"$text")" = "secrets.MAPS_TEST_KEY" ] \
     || echo "the Maps test key, used once, is the only secret allowed"
-  [ "$(grep -c 'github\.token' <<<"$text")" = 1 ] || echo "only the fetch step may have the token"
+  [ "$(grep -c 'github\.token' <<<"$text")" = 2 ] || echo "only the limit and fetch steps may have the token"
+  # shellcheck disable=SC2016 # as the workflow has it
+  grep -qF 'sandbox.sh allow "$GITHUB_RUN_ID" "$PR" "$SHA"' <<<"$(grep -A1 '^        run: |$' <<<"$text")" \
+    || echo "the first job must check the limit of runs"
   [ -n "$pr_step" ] && ! grep -q token <<<"$pr_step" || echo "PR code must not be given a token"
-  grep -q '^          persist-credentials: false$' <<<"$text" || echo "the checkout must not keep a token"
+  [ "$(grep -c '^          persist-credentials: false$' <<<"$text")" = "$(grep -c 'uses: actions/checkout@' <<<"$text")" ] \
+    || echo "a checkout must not keep a token"
   save_step=$(grep -A1 -- '- name: Save results' <<<"$text")
   # shellcheck disable=SC2016 # as the workflow has it
   grep -qF 'if: ${{ always() }}' <<<"$save_step" \
@@ -310,6 +427,11 @@ the shared cache|cache-mode: none|cache-mode: read-write
 a cache setting on the job|    timeout-minutes: 45|    timeout-minutes: 45\n    cache-mode: read-write
 another environment|environment: pr-sandbox-test|environment: production
 no environment|    environment: pr-sandbox-test|
+PR code that reads the run history|pull-requests: read|actions: read
+a test that skips the limit|    needs: allow|    needs: []
+a rerun that skips the limit|needs.allow.outputs.attempt == github.run_attempt|needs.allow.result == 'success'
+no limit|sandbox.sh allow|sandbox.sh wait
+a limit that can't stop the run|sandbox.sh allow "$GITHUB_RUN_ID"|sandbox.sh allow 1
 another job|jobs:|jobs:\n  other:\n    runs-on: ubuntu-latest
 another secret|secrets.MAPS_TEST_KEY|secrets.TURBO_TOKEN
 a second secret|          CHECKS:|          X: ${{ secrets['TURBO_TOKEN'] }}\n          CHECKS:

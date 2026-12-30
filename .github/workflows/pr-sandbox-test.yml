@@ -47,13 +47,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  test:
+  # A job of its own, because PR code must not get the permission it needs.
+  allow:
     # From main only, so a pull request can't change the workflow that tests it.
     # In a private repository every minute would be billed.
     if: >-
       github.repository_owner == 'F3-Nation' &&
       github.ref == 'refs/heads/main' &&
       !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # list this commit's earlier runs
+      contents: read # check out main
+    outputs:
+      attempt: ${{ steps.allow.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Stop past the limit of runs for one commit
+        id: allow
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          bash .agents/skills/pr-local-test/scripts/sandbox.sh allow "$GITHUB_RUN_ID" "$PR" "$SHA"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >>"$GITHUB_OUTPUT"
+
+  test:
+    needs: allow
+    # Skipped when the job above didn't run. "Re-run failed jobs" reuses its old
+    # answer, so the attempt must match too.
+    if: needs.allow.outputs.attempt == github.run_attempt
     # Only a standard GitHub-hosted machine: new for each job, and free for
     # public repositories.
     runs-on: ubuntu-latest
