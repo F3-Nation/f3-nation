@@ -74,7 +74,10 @@ outranks all of them. In addition:
 Every check here is cheap and reads only GitHub and this machine. Run them all before anything
 costs tokens, and report every failure in one message, then stop.
 
-1. `bash scripts/gh-check.sh --require-write` from the repo root.
+1. GitHub write access: the pre-flight command in `pr-review-inline`'s
+   [Step 1](../pr-review-inline/SKILL.md#step-1--resolve-the-target-pr-and-capture-the-head-sha),
+   which runs the script from `origin/main`. The current folder may be a checkout of someone else's
+   PR, so never run `scripts/gh-check.sh` from it.
 2. Tools: `git`, `gh` and `jq` are installed.
 3. Read the PR and who is signed in:
 

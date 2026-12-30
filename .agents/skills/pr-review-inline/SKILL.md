@@ -63,10 +63,17 @@ some don't have one.
 
 **Repo GitHub policy first, before any `gh` call.** Follow the repo's
 [GitHub write rules](../../../AGENTS.md#writing-to-github) (signature, never resolving threads) for the rest of
-this skill. Run the pre-flight: read-only for `--dry-run`, with write access otherwise. If it fails, stop
-here — the review would be wasted work if the comments can't be posted. For a cross-repo target
-(below), resolve `OWNER` and `REPO` from the PR URL first and run it with `GH_REPO="$OWNER/$REPO"`,
-so it checks the target, not this checkout.
+this skill. Run their pre-flight script from `origin/main`, never from the files in the current
+folder: that folder may be a checkout of someone else's PR, with the PR's copy of the script in it.
+
+```bash
+check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh --require-write
+```
+
+Leave out `--require-write` for `--dry-run`. If the check fails, or the script can't be read from
+`origin/main`, stop here — the review would be wasted work if the comments can't be posted. For a
+cross-repo target (below), take the owner and name from the PR URL first and put
+`GH_REPO=<owner>/<name>` before `bash`, so it checks the target, not this checkout.
 
 ```bash
 # Repo context
@@ -424,8 +431,8 @@ wrong; only the code is.
 
 **`--dry-run`:** don't post. Show each drafted comment, in full, with its `path:line` in the
 report, and post only the ones the user then approves. Before posting them later, re-run the
-GitHub pre-flight and compare `gh pr view <n> --repo {owner}/{name} --json headRefOid` with `HEAD_SHA`. If the author
-has pushed since, say so: the comments still attach to `HEAD_SHA`, and a line may have moved or
+Step 1 pre-flight with `--require-write`, and compare
+`gh pr view <n> --repo {owner}/{name} --json headRefOid` with `HEAD_SHA`. If the author has pushed since, say so: the comments still attach to `HEAD_SHA`, and a line may have moved or
 been fixed, so offer a `--rereview` instead.
 
 Post **one comment per finding**, each attached to its own file and line, all submitted
