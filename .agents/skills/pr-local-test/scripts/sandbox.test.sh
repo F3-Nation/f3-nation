@@ -65,12 +65,13 @@ mkdir -p "$tmp_dir/bin" "$tmp_dir/gh"
 cat >"$tmp_dir/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$GH_DIR/calls"
-filter=. path="" version=""
+filter=. path="" version="" filtered=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter="$2"; shift ;;
     -H) version="$2"; shift ;;
     --input) cat >"$GH_DIR/sent.json"; shift ;;
+    event=* | status=* | created=* | branch=* | head_sha=*) filtered=true ;;
     repos/*) path="$1" ;;
   esac
   shift
@@ -84,7 +85,8 @@ fi
 case "$path" in
   # Older API versions start the run without saying which one it is.
   */dispatches) [ "$version" = "X-GitHub-Api-Version: 2026-03-10" ] || exit 0; file=dispatch ;;
-  */workflows/*/runs) file=runs ;; */pulls/*) file=pull ;;
+  # GitHub gives only the newest 1,000 runs when the list is filtered.
+  */workflows/*/runs) ! $filtered || exit 1; file=runs ;; */pulls/*) file=pull ;;
   */compare/*) file=compare ;; */zip) cat "$GH_DIR/results.zip"; exit ;;
   */artifacts) file=artifacts ;; */actions/runs/*) file=run ;; *) exit 1 ;;
 esac
@@ -117,6 +119,11 @@ expect "a fourth run of one commit" 1 "already had 3 runs" sandbox start 7 "$sha
 runs_json 1
 jq '.workflow_runs[0].run_attempt = 3' "$GH_DIR/runs.json" >"$tmp_dir/runs" && mv "$tmp_dir/runs" "$GH_DIR/runs.json"
 expect "a start after two reruns" 1 "already had 3 runs" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
+expect "a start on another PR at the same commit" 1 "already had 3 runs" sandbox start 8 "$sha" "$tmp_dir/plan.mjs"
+answer pull "{\"head\":{\"sha\":\"$other\"}}"
+expect "a start at another commit" 0 "RUNS_LEFT=2" sandbox start 7 "$other" "$tmp_dir/plan.mjs"
+answer pull "{\"head\":{\"sha\":\"$sha\"}}"
+: >"$GH_DIR/calls"
 runs_json 0
 answer pull "{\"head\":{\"sha\":\"$other\"}}"
 expect "a PR that moved on" 1 "is now at $other" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
@@ -145,13 +152,14 @@ allow() {
     | {id: (.[0] | tonumber), run_attempt: (.[1] | tonumber), run_started_at: .[2], display_title: $t, conclusion: "success"}]')
   jq -n --argjson others "$others" --slurpfile own "$GH_DIR/run.json" --arg t "PR 7 at $sha" \
     '{workflow_runs: ($others + [$own[0] + {display_title: $t, conclusion: null},
-      {id: 1, run_attempt: 9, run_started_at: "0", display_title: "PR 8 at x", conclusion: "success"},
+      {id: 1, run_attempt: 9, run_started_at: "0", display_title: "PR 7 at x", conclusion: "success"},
       {id: 2, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "skipped"}])}' >"$GH_DIR/runs.json"
-  sandbox allow "$id" 7 "$sha"
+  sandbox allow "$id" "${ALLOW_PR:-7}" "$sha"
 }
 expect "a first run" 0 "ALLOWED run 1 of 3" allow 10 1 T1
 expect "the first of two started together" 0 "ALLOWED run 3 of 3" allow 12 1 T3 "10 1 T1" "11 1 T2" "13 1 T3"
 expect "the second of two started together" 1 "this is run 4" allow 13 1 T3 "10 1 T1" "11 1 T2" "12 1 T3"
+ALLOW_PR=8 expect "a fourth run, on another PR at the same commit" 1 "this is run 4" allow 13 1 T4 "10 1 T1" "11 1 T2" "12 1 T3"
 expect "a third rerun" 1 "this is run 4" allow 10 4 T4
 expect "a rerun after two later runs" 1 "this is run 4" allow 10 2 T4 "11 1 T2" "12 1 T3"
 expect "a run before an older one's rerun" 0 "ALLOWED run 3 of 3" allow 12 1 T3 "10 2 T4" "11 1 T2"
@@ -233,12 +241,21 @@ JS
 expect "errors without a message" 0 "FAIL an empty error" checks
 report_is '[.checks[].status] == ["fail", "fail", "fail"]' "an error without a message"
 
-# The time limit: one check is stuck in a command, one keeps going after its time, and one blocks
-# the timer but ends well.
+# A query that outlives its check may still be running in the database, so the plan ends there.
 cat >"$run_dir/checks/plan.mjs" <<'JS'
-import { check, note, serve, sql } from "./sandbox-checks.mjs";
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+import { check, sql } from "./sandbox-checks.mjs";
 check("stuck", () => sql("select 1"));
+check("next", () => {});
+JS
+SANDBOX_CHECK_SECONDS=1 expect "a stuck query" 1 "FAIL stuck: psql didn't finish in time" checks
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("may still be running"))' "a stuck query"
+report_is '.checks[0].ms < 5000' "a stuck command held up its check"
+! kill -0 "$(cat "$CHILD")" 2>/dev/null || fail "a stuck command's child is still running"
+
+# The time limit: one check keeps going after its time, and one blocks the timer but ends well.
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check, note, serve } from "./sandbox-checks.mjs";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 check("slow", async () => {
   await sleep(1300);
   note("late");
@@ -249,11 +266,9 @@ check("late", () => { const end = Date.now() + 1100; while (Date.now() < end); }
 JS
 : >"$CALLS"
 SANDBOX_CHECK_SECONDS=1 expect "checks that run out of time" 0 "PASS next" checks
-report_is '[.checks[].status] == ["fail", "fail", "pass", "fail"]' "checks that run out of time"
-report_is '.checks[0].ms < 5000' "a stuck command held up its check"
-report_is '.checks[2].notes == []' "a late note reached the next check"
-! kill -0 "$(cat "$CHILD")" 2>/dev/null || fail "a stuck command's child is still running"
-report_is '.checks[1].notes == ["late", "\"slow\" has already ended"]' "a check whose time was up could still use a helper"
+report_is '[.checks[].status] == ["fail", "pass", "fail"]' "checks that run out of time"
+report_is '.checks[1].notes == []' "a late note reached the next check"
+report_is '.checks[0].notes == ["late", "\"slow\" has already ended"]' "a check whose time was up could still use a helper"
 
 # A request that outlives its check. The server answers after $ANSWER_MS.
 jq '.servers = [{app: "api", mode: "start"}]' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
@@ -263,8 +278,9 @@ import http from "node:http";
 import { api, assert, check } from "./sandbox-checks.mjs";
 let wrote = false;
 const server = http.createServer((_, reply) => {
-  if (process.env.ANSWER_MS === "drop") return reply.destroy();
-  setTimeout(() => { wrote = true; reply.end("{}"); }, Number(process.env.ANSWER_MS)).unref();
+  const drop = process.env.ANSWER_MS === "drop";
+  setTimeout(() => { wrote = true; reply.end("{}"); }, drop ? 500 : Number(process.env.ANSWER_MS)).unref();
+  if (drop) reply.destroy();
 });
 await new Promise((ready) => server.listen(0, "127.0.0.1", ready));
 server.unref();
@@ -287,12 +303,18 @@ jq --argjson p "$closed_port" '.ports.api = $p' "$run_dir/state.json" >"$tmp_dir
 cat >"$run_dir/checks/plan.mjs" <<'JS'
 import { api, check } from "./sandbox-checks.mjs";
 check("refused", () => api("/", { method: "POST" }));
+check("fails before it is awaited", async () => {
+  const sent = api("/");
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await sent;
+});
 check("next", () => {});
 JS
 expect "a request to an API that is down" 0 "PASS next" checks
+report_is '[.checks[].status] == ["fail", "fail", "pass"]' "a request to an API that is down"
 
 # An app that is up keeps its mode unless the script asks for another.
-jq '.servers = [{app: "api", mode: "start"}] | .ports.api = 9' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+jq --argjson p "$closed_port" '.servers = [{app: "api", mode: "start"}] | .ports.api = $p' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
 cat >"$run_dir/checks/plan.mjs" <<'JS'
 import { api, check, serve } from "./sandbox-checks.mjs";
 check("modes", async () => {
@@ -313,19 +335,28 @@ state="$2/state.json"
 edit() { jq "$@" "$state" >"$state.new" && mv "$state.new" "$state"; }
 echo "$1 ${*:3}" >>"$CALLS"
 case "$1" in
-  psql) cat >"$SQL"; echo "$ANSWER" ;;
+  psql) # Has one grant: editor on org 7 for a@f3nation.test. Finds it only when asked for all three.
+    asked=$(cat) found=1
+    asked=${asked%;} asked=${asked##*;}
+    for part in "select count(*) from roles_x_users_x_org x" "r.name::text = :'role'" "u.email = :'email'" "x.org_id = :'org'::int"; do
+      [[ "$asked" == *"$part"* ]] || found=0
+    done
+    for var in role=editor org=7 email=a@f3nation.test; do [[ " $* " == *" $var "* ]] || found=0; done
+    echo "$found" ;;
   serve)
     set -m
     sleep 60 >/dev/null 2>&1 &
+    [ "$HOW" != unlisted ] || { echo $! >"$CHILD"; sleep 60; }
     edit --arg a "$3" --arg m "$4" --argjson g $! '.servers += [{app: $a, mode: $m, pgid: $g}]'
     [ "$(grep -c ^serve "$CALLS")" -gt 1 ] || { echo $! >"$CHILD"; [ "$HOW" != hangs ] || sleep 60; echo "never answered" >&2; exit 1; } ;;
   stop)
     [ "$HOW" != stays ] || { echo "it didn't exit" >&2; exit 1; }
-    kill -- "-$(jq --arg a "$3" '.servers[] | select(.app == $a).pgid' "$state")"
+    group=$(jq --arg a "$3" '.servers[] | select(.app == $a).pgid' "$state")
+    [ -z "$group" ] || kill -- "-$group"
     edit --arg a "$3" '.servers |= map(select(.app != $a))' ;;
 esac
 STUB
-export SQL="$tmp_dir/sent.sql" ANSWER=0 HOW=
+export HOW=
 cat >"$run_dir/checks/plan.mjs" <<'JS'
 import { check, serve } from "./sandbox-checks.mjs";
 check("starts", () => serve("map"));
@@ -353,15 +384,25 @@ HOW=stays expect "an app that can't be stopped" 1 "FAIL starts: serve failed: ne
 report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("map didn\u0027t start and couldn\u0027t be stopped"))' \
   "an app that can't be stopped"
 stop_servers
+: >"$CALLS"
+HOW=unlisted SANDBOX_CHECK_SECONDS=2 expect "an app that isn't listed yet" 1 "FAIL starts: serve didn't finish in time" checks
+report_is '(.complete | not) and (.checks | length) == 1 and (.error | contains("map may still be running"))' "an app that isn't listed yet"
+kill -- "-$(cat "$CHILD")" 2>/dev/null || fail "the app that isn't listed yet had already stopped"
+# The last check has no later one to protect, but the report still can't call the run complete.
+echo 'import { check, serve } from "./sandbox-checks.mjs"; check("starts", () => serve("map"));' >"$run_dir/checks/plan.mjs"
+: >"$CALLS"
+HOW=stays expect "an app that the last check can't stop" 1 "FAIL starts" checks
+report_is '(.complete | not) and (.error | contains("be stopped"))' "an app that the last check can't stop"
+stop_servers
 
 cat >"$run_dir/checks/plan.mjs" <<'JS'
 import { addUser, check } from "./sandbox-checks.mjs";
-check("a role", () => addUser("a@f3nation.test", { role: "edtior" }));
+check("a role", () => addUser("a@f3nation.test", { role: "editor", org: 7 }));
+check("a misspelled role", () => addUser("a@f3nation.test", { role: "edtior", org: 7 }));
 check("no role", () => addUser("b@f3nation.test"));
 JS
-expect "a role that doesn't exist" 0 "FAIL a role: a@f3nation.test didn't get the 'edtior' role" checks
-report_is '.checks[1].status == "pass"' "a user without a role"
-ANSWER=1 expect "a role that does" 0 "PASS a role" checks
+expect "roles" 0 "FAIL a misspelled role: a@f3nation.test didn't get the 'edtior' role" checks
+report_is '[.checks[].status] == ["pass", "fail", "pass"]' "roles"
 
 python3 "$script_dir/sandbox-results.test.py" >"$tmp_dir/py.log" 2>&1 || fail "sandbox-results: $(cat "$tmp_dir/py.log")"
 
@@ -389,7 +430,7 @@ on:
 permissions: {}
 cache-mode: none
 concurrency:
-  group: pr-sandbox-test-${{ inputs.pr }}
+  group: pr-sandbox-test-${{ inputs.sha }}
   cancel-in-progress: false
 jobs:
   allow:

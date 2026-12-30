@@ -26,10 +26,11 @@ require_pr_and_sha() {
 }
 require_run_id() { [[ "$1" =~ ^[0-9]+$ ]] || die "'$1' isn't a run id"; }
 
-# The runs that tested this commit, as a JSON array.
+# The runs that tested this commit, for any pull request, as a JSON array. The list isn't filtered
+# by GitHub, which would then give only the newest 1,000.
 runs_for() {
-  gh api --method GET --paginate "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f event=workflow_dispatch -f per_page=100 \
-    | jq -s --arg title "PR $1 at $2" '[.[].workflow_runs[] | select(.display_title == $title and .conclusion != "skipped")]'
+  gh api --method GET --paginate "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f per_page=100 \
+    | jq -s --arg title "^PR [1-9][0-9]* at $1\$" '[.[].workflow_runs[] | select((.display_title | test($title)) and .conclusion != "skipped")]'
 }
 
 cmd_start() {
@@ -52,7 +53,7 @@ cmd_start() {
   local head used id body
   head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha) || die "can't read PR #$pr"
   [ "$head" = "$sha" ] || die "PR #$pr is now at $head; review the new commits before testing them"
-  used=$(runs_for "$pr" "$sha") || die "can't list earlier runs"
+  used=$(runs_for "$sha") || die "can't list earlier runs"
   # An early answer. The workflow's own count is the one that holds when two people start a run.
   used=$(jq 'map(.run_attempt) | add // 0' <<<"$used")
   [ "$used" -lt "$MAX_RUNS" ] || die "this commit already had $used runs; report the remaining checks as not tested"
@@ -78,7 +79,7 @@ cmd_allow() {
   require_pr_and_sha "$2" "$3"
   local own runs used
   own=$(gh api "repos/$REPO/actions/runs/$1") || die "can't read run $1"
-  runs=$(runs_for "$2" "$3") || die "can't list earlier runs"
+  runs=$(runs_for "$3") || die "can't list earlier runs"
   # A run that was started again since has a later time, but its earlier attempts still count.
   used=$(jq -e --argjson own "$own" 'def started: [.run_started_at, .id];
     map(select(.id != $own.id) | if started < ($own | started) then .run_attempt else .run_attempt - 1 end)

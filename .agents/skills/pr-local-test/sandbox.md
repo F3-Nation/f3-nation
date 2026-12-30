@@ -21,9 +21,9 @@ bash $S results <run-id> <pr> <full sha> <new folder>
   caps are shared by every run (300 map loads, 100 search suggestions, 50 place lookups).
 - `--browsers "chromium webkit"` adds Safari's engine.
 - `--at-base` seeds the database before the pull request's changes, then applies its migrations.
-- One commit gets three runs, counting reruns, and GitHub stops any more. After that, report the
-  remaining checks as not tested. To repeat a run, use "Re-run all jobs": "Re-run failed jobs"
-  skips the test.
+- One commit gets three runs, counting reruns and other pull requests at that commit, and GitHub
+  stops any more. After that, report the remaining checks as not tested. To repeat a run, use
+  "Re-run all jobs": "Re-run failed jobs" skips the test.
 - Everything the workflow is sent and everything it saves is public. Use invented data, and never
   test or describe a suspected security hole there: follow [`SECURITY.md`](../../../SECURITY.md).
 
@@ -60,18 +60,18 @@ checkAtEachSize("the Map loads", {}, async (page) => {
 });
 ```
 
-| Helper                                   | What it does                                                                                                        |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `check(name, fn)`                        | Registers a check. It fails if `fn` throws or takes over four minutes, and the next check runs                      |
-| `checkAtEachSize(name, options, fn)`     | Runs `fn(page, size)` at phone, tablet and desktop size and saves a screenshot of each. Options: `sizes`, `engines` |
-| `openPage({ size, engine })`             | A browser page of its own. `size` is `phone`, `tablet`, `desktop` or `{ width, height }`                            |
-| `signIn(page, app, { role, org })`       | Signs the page in to `map`, `admin` or `me` as a new user                                                           |
-| `serve(app, mode)`                       | Starts an app that isn't up, in `dev` mode by default. `start` runs the production build                            |
-| `api(path, { method, key, body })`       | Calls `apps/api`; returns `{ status, body }`                                                                        |
-| `apiKey(role, org)`                      | A key with that role. Some routes accept only a signed-in person                                                    |
-| `sql(query, vars)`, `rows(select, vars)` | Queries the run's database; write a variable as `:'name'`                                                           |
-| `screenshot(page, label)`, `note(text)`  | Adds evidence to the report                                                                                         |
-| `expect(locator)`, `assert(value, text)` | Playwright's waiting assertions, and a plain one                                                                    |
+| Helper                                   | What it does                                                                                                                      |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `check(name, fn)`                        | Registers a check. Throws and timeouts (four minutes) fail it. Later checks run unless unfinished work could affect their results |
+| `checkAtEachSize(name, options, fn)`     | Runs `fn(page, size)` at phone, tablet and desktop size and saves a screenshot of each. Options: `sizes`, `engines`               |
+| `openPage({ size, engine })`             | A browser page of its own. `size` is `phone`, `tablet`, `desktop` or `{ width, height }`                                          |
+| `signIn(page, app, { role, org })`       | Signs the page in to `map`, `admin` or `me` as a new user                                                                         |
+| `serve(app, mode)`                       | Starts an app that isn't up, in `dev` mode by default. `start` runs the production build                                          |
+| `api(path, { method, key, body })`       | Calls `apps/api`; returns `{ status, body }`                                                                                      |
+| `apiKey(role, org)`                      | A key with that role. Some routes accept only a signed-in person                                                                  |
+| `sql(query, vars)`, `rows(select, vars)` | Queries the run's database; write a variable as `:'name'`                                                                         |
+| `screenshot(page, label)`, `note(text)`  | Adds evidence to the report                                                                                                       |
+| `expect(locator)`, `assert(value, text)` | Playwright's waiting assertions, and a plain one                                                                                  |
 
 For a production build, call `serve("map", "start")` outside any check. A build can take longer than
 a check's four-minute limit.

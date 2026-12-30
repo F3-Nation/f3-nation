@@ -43,7 +43,7 @@ permissions: {}
 cache-mode: none
 
 concurrency:
-  group: pr-sandbox-test-${{ inputs.pr }}
+  group: pr-sandbox-test-${{ inputs.sha }}
   cancel-in-progress: false
 
 jobs:

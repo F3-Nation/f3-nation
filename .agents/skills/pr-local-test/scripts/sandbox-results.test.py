@@ -133,7 +133,9 @@ class ResultsTest(unittest.TestCase):
             "-rf.txt",
         ):
             with self.subTest(name=name):
-                self.assert_refused(self.run_with([("report.json", report()), (name, b"x")]))
+                # A real picture, so that only its name is wrong.
+                data = png() if name.endswith(".png") else b"x"
+                self.assert_refused(self.run_with([("report.json", report()), (name, data)]))
         self.assertFalse((self.root / "escape.txt").exists())
 
     def test_refuses_names_that_differ_only_by_case(self) -> None:

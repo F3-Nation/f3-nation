@@ -20,7 +20,7 @@ const runner = process.env.PRT_RUNNER ?? "";
 
 const CHECK_SECONDS = Number(process.env.SANDBOX_CHECK_SECONDS ?? 240);
 const REQUEST_SECONDS = Number(process.env.SANDBOX_REQUEST_SECONDS ?? 90);
-// prt.sh gives an app 15 seconds to stop.
+// Leaves time for both a graceful shutdown and a forced one.
 const STOP_SECONDS = 30;
 const MAX_SHOTS = 40;
 
@@ -109,7 +109,8 @@ function command(args, timeout, input) {
     } catch {
       // Nothing it started is left.
     }
-    throw new Error(`${args[0]} didn't finish in time`);
+    const late = new Error(`${args[0]} didn't finish in time`);
+    throw Object.assign(late, { timedOut: true });
   }
   if (done.status !== 0) {
     const output = `${done.stdout}\n${done.stderr}`.trim().slice(-1500);
@@ -131,7 +132,7 @@ export function serve(app, mode) {
   try {
     run(running ? [...args, "--restart"] : args);
   } catch (error) {
-    forget(app);
+    forget(app, error.timedOut);
     throw error;
   }
 }
@@ -140,11 +141,14 @@ export function serve(app, mode) {
 let stuck;
 
 // prt.sh lists an app before it answers, so one that never does would look started to the next check.
-function forget(app) {
+function forget(app, timedOut) {
+  // For a moment after an app starts, it isn't listed yet and `stop` can't find it.
+  const listed = state().servers.some((server) => server.app === app);
+  if (timedOut && !listed) stuck ??= `${app} may still be running`;
   try {
     command(["stop", runDir, app], STOP_SECONDS * 1000);
   } catch (error) {
-    stuck = `${app} didn't start and couldn't be stopped: ${error.message}`;
+    stuck ??= `${app} didn't start and couldn't be stopped: ${error.message}`;
   }
 }
 
@@ -155,7 +159,13 @@ export function url(app, pathname = "") {
 /** Runs SQL. `vars` are psql variables: `:'name'` quotes one, so never build SQL from strings. */
 export function sql(query, vars = {}) {
   const flags = Object.entries(vars).flatMap(([k, v]) => ["-v", `${k}=${v}`]);
-  return run(["psql", runDir, "-qAt", ...flags], query);
+  try {
+    return run(["psql", runDir, "-qAt", ...flags], query);
+  } catch (error) {
+    // Only the client was stopped. The database can still be working on what it was sent.
+    if (error.timedOut) stuck ??= "a query may still be running";
+    throw error;
+  }
 }
 
 /** The rows of one SELECT, as objects. */
@@ -189,17 +199,20 @@ export function apiKey(role, org = 1) {
 }
 
 /** Calls apps/api. Returns { status, body }, with body parsed when it is JSON. */
-export async function api(pathname, options = {}) {
+export function api(pathname, options = {}) {
   const own = caller();
-  serve("api");
-  const sent = request(url("api", pathname), options);
+  const sent = request(pathname, options);
   own?.requests.push(sent);
+  // Node ends the whole run when a promise fails before anything waits for it. Whoever awaits this
+  // one still gets the error.
+  sent.catch(() => undefined);
   return sent;
 }
 
-async function request(target, options) {
+async function request(pathname, options) {
   const { method = "GET", key, body, headers = {} } = options;
-  const response = await fetch(target, {
+  serve("api");
+  const response = await fetch(url("api", pathname), {
     method,
     headers: {
       client: "pr-local-test",
@@ -451,10 +464,10 @@ async function runPlan() {
     await import("./plan.mjs");
     assert(planned.length > 0, "the check script registered no checks");
     for (const [index, item] of planned.entries()) {
-      assert(!stuck, stuck);
       await runCheck(item, index + 1);
       // After each one, so a run that is cut short still reports what it finished.
       writeReport(started, false, "the run stopped before every check ran");
+      assert(!stuck, stuck);
     }
     writeReport(started, true);
   } catch (error) {
