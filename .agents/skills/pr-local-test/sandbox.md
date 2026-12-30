@@ -5,6 +5,47 @@ How to test a pull request whose code must not run on your computer. The
 checks it on a GitHub machine that is deleted afterwards. Your computer sends a check script and
 reads the results, so it needs `gh`, `jq` and `python3`, but no Docker.
 
+## Run the whole test
+
+[`SKILL.md`](SKILL.md)'s phases, ground rules and templates still apply, with these changes. The
+pull request's files are never checked out, and `prt.sh` isn't used, so skip every step that
+calls it.
+
+1. **Before anything else.** Run the write pre-flight from Phase 0; without write access GitHub won't
+   start the workflow, so a failure ends the run. `python3` is needed, Docker isn't. The pull
+   request must be open and belong to this repository: the private fork of a security advisory
+   can't be tested here, because everything a run does is public. Then claim it as `pr-review-inline`'s
+   [Step 1](../pr-review-inline/SKILL.md#step-1--resolve-the-target-pr-and-capture-the-head-sha)
+   describes, unless the user opened it.
+2. **Fetch it to read (Phase 1).** `<rand>` is a random number, and `<sha>` is `headRefOid`:
+
+   ```bash
+   gh pr view <N> --json state,headRefOid,baseRefName
+   REF="refs/pr-sandbox/<N>-<rand>"
+   git fetch --no-tags origin "+pull/<N>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+   git rev-parse "$REF"               # must print <sha>
+   git merge-base "$REF" "$REF-base"  # MERGE_BASE
+   RUN="$(mktemp -d /tmp/pr-sandbox.XXXXXX)"
+   ```
+
+3. **Understand the change (Phase 2).** Run its commands in the user's checkout, with `$REF` in
+   place of `HEAD` and `$REF-base` in place of the base it reads from `state.json`. Read the pull
+   request only by commit (`git diff`, `git show`, `git grep <pattern> $REF`), and put single
+   quotes around every path. If the code looks built to do harm, start nothing and tell the user.
+4. **Plan (Phase 3).** A script does every check, and nobody can open the running apps, so there are
+   no 🙋 rows. A change to a screen gets a check at phone, tablet and desktop size
+   (`checkAtEachSize`), whose screenshots you look at yourself. What still needs a person, such as a
+   real phone, is ⏭️ with the reason.
+5. **Test (Phase 4).** [Write the check script](#write-a-check-script), [run it](#run-a-test) and
+   [read the results](#read-the-results). When a run ends with no results, the machine's own setup
+   failed: give the user the run's link, and mark every check ⏸️.
+6. **Post (Phases 5 and 6).** The tested commit is `<sha>`. The review's **How this was checked**
+   line says the test ran on a throwaway GitHub machine, links the run, says its screenshots and
+   logs can be downloaded there for three days, and that the pull request's code could have
+   influenced what it reports.
+7. **Clean up on every exit.** Delete both refs (`git update-ref -d "$REF"` and the same for
+   `$REF-base`) and the `$RUN` folder, after giving the user any screenshot they asked to keep.
+
 ## Run a test
 
 Run these from your own checkout, never from the pull request's files:
