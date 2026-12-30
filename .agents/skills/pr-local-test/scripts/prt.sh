@@ -133,15 +133,11 @@ listening() {
 
 st() { jq -r "$1" "$RUN_DIR/state.json"; }
 
-# Each step is checked, because `set -e` is off inside a function called before `||`.
 st_set() {
   local tmp
-  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX") || return 1
-  if jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp" && mv "$tmp" "$RUN_DIR/state.json"; then
-    return 0
-  fi
-  rm -f "$tmp"
-  return 1
+  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX")
+  jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp"
+  mv "$tmp" "$RUN_DIR/state.json"
 }
 
 # Variable names an env file declares, commented-out examples included: a template that only
@@ -597,7 +593,7 @@ cmd_serve() {
   p=$(port "$app")
   if [ "$(jq -r --arg a "$app" '[.servers[] | select(.app == $a)] | length' "$RUN_DIR/state.json")" != 0 ]; then
     $restart || die "$app already started; pass --restart"
-    stop_app "$app"
+    stop_or_die "$app"
   fi
   pkg=$(jq -r .name "$dir/package.json")
   script=$(jq -r --arg m "$mode" '.scripts[$m] // empty' "$dir/package.json")
@@ -624,14 +620,14 @@ cmd_serve() {
   until listening "$p"; do
     group_alive "$pgid" || { tail -30 "$log"; die "$app exited before listening — see $log"; }
     # It may be up on another port.
-    [ "$SECONDS" -lt "$end" ] || { stop_app "$app"; tail -30 "$log" || true; die "$app not listening on $p after ${limit}s, so it was stopped"; }
+    [ "$SECONDS" -lt "$end" ] || { stop_or_die "$app"; tail -30 "$log" || true; die "$app not listening on $p after ${limit}s, so it was stopped"; }
     sleep 2
   done
   # Retry, because a listener can end between being listed and having its parents checked.
   i=0
   until group_listens "$pgid" "$p"; do
     i=$((i + 1))
-    [ $i -lt 3 ] || { stop_app "$app"; die "couldn't confirm that $app is the only program on port $p, so it was stopped"; }
+    [ $i -lt 3 ] || { stop_or_die "$app"; die "couldn't confirm that $app is the only program on port $p, so it was stopped"; }
     sleep 0.5
   done
   echo "SERVING $app ($mode) at http://localhost:$p  pgid=$pgid  log=$log"
@@ -654,23 +650,17 @@ same_target() {
   fi
 }
 
-# What group $1's programs started outside that group, as `pnpm exec` does. One line each, with a
-# start time: `-<group>` if this run started the whole group, else each `<pid>` of its own in it. A
-# program whose parent has ended counts as its group leader's, unless the group also holds another
-# program's: then either could have started it, so it is named on stderr and left out.
+# What group $1's programs started outside that group, as `pnpm exec` does: a `<pid>` and its start
+# time per line. Only parents that are all still running show that, so any other program in the same
+# groups is listed as `?<pid>`.
 started_outside() {
   local table
   table=$(ps -Ao pid=,ppid=,pgid=,lstart=) && [ -n "$table" ] || return 1
   awk -v g="$1" '
-    # Sets `unsure` to the shared group that kept it from telling, if one did.
     function ours(p,  i) {
-      unsure = ""
       for (i = 0; i < NR && p > 1 && (p in group); i++) {
         if (group[p] == g) return 1
-        if (parent[p] > 1) { p = parent[p]; continue }
-        if (group[p] == p) return 0
-        if (group[p] in shared) { unsure = group[p]; return 0 }
-        p = group[p]
+        p = parent[p]
       }
       return 0
     }
@@ -679,71 +669,71 @@ started_outside() {
       sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); sub(/ +$/, ""); started[pid] = $0
     }
     END {
-      # Repeated, because a group found to be shared can make another one unsure.
-      do {
-        found = 0
-        for (p in group) if (group[p] != g && !(group[p] in shared) && !ours(p)) { shared[group[p]] = 1; found = 1 }
-      } while (found)
-      for (p in group) {
-        if (group[p] == g) continue
-        if (ours(p)) {
-          own[group[p]] = 1
-          if (group[p] in shared) print p "\t" started[p]
-        } else if (unsure != "") maybe[p] = unsure
-      }
-      for (c in own) if (!(c in shared)) print "-" c "\t" started[c]
-      for (p in maybe) if (maybe[p] in own) print "LEFT ALONE process " p ": can\047t tell whether this run started it" >"/dev/stderr"
+      for (p in group) if (group[p] != g && ours(p)) { mine[p] = 1; joined[group[p]] = 1; print p "\t" started[p] }
+      for (p in group) if ((group[p] in joined) && !(p in mine)) print "?" p "\t" started[p]
     }' <<<"$table"
 }
-# Stops each `-<group>` or `<pid>` on stdin, and prints the lines of those that are still running.
-stop_targets() {
-  local target started signal i same
-  while IFS=$'\t' read -r target started; do
-    [ -n "$target" ] || continue
-    for signal in TERM KILL; do
-      kill -0 -- "$target" 2>/dev/null || continue 2
-      # Checked before each signal: the number can be reused while the first one is waited on.
-      same=0
-      same_target "$target" "$started" || same=$?
-      case "$same" in
-        0) ;;
-        1) echo "SKIPPED $(target_name "$target"): it no longer matches the process this run started" >&2; continue 2 ;;
-        *) echo "NOT STOPPED $(target_name "$target"): couldn't check that this run started it" >&2; break ;;
-      esac
-      kill "-$signal" -- "$target" 2>/dev/null || true
-      i=0
-      while kill -0 -- "$target" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-    done
-    ! kill -0 -- "$target" 2>/dev/null || printf '%s\t%s\n' "$target" "$started"
+# Stops `-<group>` or `<pid>` $1 if it still is the one that started at $2.
+stop_target() {
+  local signal i same
+  for signal in TERM KILL; do
+    kill -0 -- "$1" 2>/dev/null || return 0
+    # Checked before each signal: the number can be reused while the first one is waited on.
+    same=0
+    same_target "$1" "$2" || same=$?
+    [ "$same" != 1 ] || echo "SKIPPED $(target_name "$1"): it no longer matches the process this run started" >&2
+    [ "$same" = 0 ] || return 0
+    kill "-$signal" -- "$1" 2>/dev/null || true
+    i=0
+    while kill -0 -- "$1" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
   done
 }
 target_name() { case "$1" in -*) echo "process group ${1#-}" ;; *) echo "process $1" ;; esac; }
+left_running() {
+  local look="ps -o pid,ppid,pgid,command -p $1"
+  case "$1" in -*) look="pgrep -lg ${1#-}" ;; esac
+  echo "LEFT RUNNING $(target_name "$1"): couldn't stop it, or confirm that this run started it. To look at it: $look" >&2
+}
 
-# Stops app $1 and what it started. Anything still running stays in its record for the next stop.
-stop_server() {
-  local app="$1" g started outside="" targets target same=0
+# Stops app $1 and the programs that it verifiably started. LEFT is then whatever else may be this
+# run's and still runs. It is named, and stays in the app's record so a later stop names it again.
+LEFT=""
+stop_app() {
+  local app="$1" g started target found="" same=0
+  LEFT=""
   IFS=$'\t' read -r g started < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json") || return 0
-  # Listed and saved first: once their parent ends, nothing shows that this run started them.
+  # Listed first: once a parent ends, nothing shows what it started.
   if group_alive "$g"; then
     same_target "-$g" "$started" || same=$?
-    [ "$same" != 2 ] || { echo "NOT STOPPED $app (process group $g): couldn't check that this run started it" >&2; return 1; }
-    [ "$same" != 0 ] || outside=$(started_outside "$g") \
-      || { echo "NOT STOPPED $app (process group $g): couldn't list the programs it started" >&2; return 1; }
+    if [ "$same" = 2 ] || { [ "$same" = 0 ] && ! found=$(started_outside "$g"); }; then
+      LEFT="-$g"
+      left_running "$LEFT"
+      return 0
+    fi
   fi
-  targets=$(printf '%s\n' "-$g"$'\t'"$started" "$outside" "$(jq -r --arg a "$app" '.servers[] | select(.app == $a) | .left // empty' "$RUN_DIR/state.json")" | awk 'NF && !seen[$0]++')
-  st_set --arg a "$app" --arg l "$targets" '(.servers[] | select(.app == $a)).left = $l' \
-    || { echo "NOT STOPPED $app (process group $g): couldn't save what to stop" >&2; return 1; }
-  targets=$(stop_targets <<<"$targets")
-  if [ -n "$targets" ]; then
-    st_set --arg a "$app" --arg l "$targets" '(.servers[] | select(.app == $a)).left = $l'
-    while IFS=$'\t' read -r target _; do echo "STILL RUNNING $app: $(target_name "$target")" >&2; done <<<"$targets"
-    return 1
+  found=$(printf '%s\n' "-$g"$'\t'"$started" "$found" "$(jq -r --arg a "$app" '.servers[] | select(.app == $a) | .left // empty' "$RUN_DIR/state.json")" \
+    | awk 'NF { key = $0; sub(/^\?/, "", key); if (!seen[key]++) print }')
+  while IFS=$'\t' read -r target started; do
+    case "$target" in "" | \?*) ;; *) stop_target "$target" "$started" ;; esac
+  done <<<"$found"
+  while IFS=$'\t' read -r target started; do
+    target="${target#\?}"
+    { [ -n "$target" ] && kill -0 -- "$target" 2>/dev/null; } || continue
+    same=0
+    same_target "$target" "$started" || same=$?
+    [ "$same" != 1 ] || continue
+    LEFT="$LEFT?$target"$'\t'"$started"$'\n'
+    left_running "$target"
+  done <<<"$found"
+  if [ -n "$LEFT" ]; then
+    st_set --arg a "$app" --arg l "$LEFT" '(.servers[] | select(.app == $a)).left = $l'
+  else
+    st_set --arg a "$app" '.servers |= map(select(.app != $a))'
   fi
-  st_set --arg a "$app" '.servers |= map(select(.app != $a))'
 }
-stop_app() { stop_server "$1" || die "$1 didn't stop; try again, or name what is left to the user"; }
+stop_or_die() { stop_app "$1"; [ -z "$LEFT" ] || die "$1 may not have stopped completely; see what was left running above"; }
 
-cmd_stop() { load_run "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
+cmd_stop() { load_run "$1"; stop_or_die "${2:?app}"; echo "STOPPED ${2}"; }
 
 # --------------------------------------------------------------------------- helpers
 cmd_exec() {
@@ -823,7 +813,7 @@ cmd_update() {
   # The new commit may need another Node; stop before touching the run if it isn't installed.
   resolve_node "$new" || exit 3
   apps=$(jq -r '[.servers[].app] | join(" ")' "$RUN_DIR/state.json")
-  for a in $apps; do stop_app "$a"; done
+  for a in $apps; do stop_or_die "$a"; done
   checkout_wt "$new"
   # The new commit's templates may name variables the run was loaded without.
   isolate_env
@@ -889,7 +879,7 @@ cmd_down() {
   local app pid p ports left="" unstopped="" pat
   pat="pr-local-test/$(st .run_id)/wt/"
   ports=$(jq -r '.servers[].port' "$RUN_DIR/state.json")
-  for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do stop_server "$app" || unstopped="$unstopped $app"; done
+  for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do stop_app "$app"; [ -z "$LEFT" ] || unstopped="$unstopped $app"; done
   # Safety net: anything still running from this run's worktree (path is unique).
   for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
     case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -TERM "$pid" 2>/dev/null || true ;; esac
@@ -900,7 +890,7 @@ cmd_down() {
   done
   for p in $ports; do listening "$p" && left="$left $p"; done
   if [ -n "$unstopped" ]; then
-    echo "SERVERS_LEFT$unstopped (see above; still listening:${left:- none}; name them to the user)"
+    echo "SERVERS_LEFT$unstopped (cleanup is incomplete: name what was left running above to the user; still listening:${left:- none})"
   elif [ -n "$left" ]; then
     echo "SERVERS_STOPPED (still listening:$left, not in this run's process groups; name them to the user)"
   else

@@ -314,8 +314,8 @@ out="$(bash -c '. "$1"; load "$2"; check_migrations pr "$3"' _ "$prt" "$run" "$l
 assert_eq "matching migration count passes" "0" "$?"
 assert_contains "match reports the count" "MIGRATED(pr)=2/2" "$out"
 
-# --- stop_targets: ends a process group, and tolerates one that is already gone
-stop_group() { bash -c '. "$1"; printf "%s\t%s\n" "-$2" "$3" | stop_targets' _ "$prt" "$@" 2>&1; }
+# --- stop_target: ends a process group, and tolerates one that is already gone
+stop_group() { bash -c '. "$1"; stop_target "-$2" "$3"' _ "$prt" "$@" 2>&1; }
 pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
 started="$(bash -c '. "$1"; proc_start "$2"' _ "$prt" "$pgid")"
 out="$(stop_group "$pgid" "Mon Jan  1 00:00:00 2001")"
@@ -327,7 +327,7 @@ stop_group "$pgid" "$started" >/dev/null
 assert_eq "the process group is ended" "0" "$(kill -0 -- "-$pgid" 2>/dev/null && echo 1 || echo 0)"
 out="$(stop_group "$pgid" "$started")"
 assert_eq "a dead group is no failure" "0" "$?"
-assert_eq "a dead group isn't reported as running" "" "$out"
+assert_eq "a dead group isn't reported" "" "$out"
 
 # --- stop: which programs it signals, on a made-up process list with stand-ins for ps and kill
 fake="$tmp_dir/fake-run"
@@ -346,30 +346,26 @@ stop_fake() {
     }
     kill() {
       if [ "$1" = -0 ]; then [ ! -e "$RUN_DIR/gone/$3" ] && [ ! -e "$RUN_DIR/gone/-$3" ]; return; fi
-      [ -s "$RUN_DIR/signals" ] || jq -r ".servers[0].left" "$RUN_DIR/state.json" >"$RUN_DIR/saved_first"
       echo "$1 $3" >>"$RUN_DIR/signals"
       [ -e "$RUN_DIR/stubborn/$3" ] || touch "$RUN_DIR/gone/$3"
     }
     sleep() { :; }
-    stop_app homepage' _ "$prt" "$fake" 2>&1
+    stop_or_die homepage' _ "$prt" "$fake" 2>&1
 }
 signals() { LC_ALL=C sort "$fake/signals" | tr '\n' ',' | sed 's/ -/ group /g'; }
 servers() { jq '.servers | length' "$fake/state.json"; }
 echo '{"servers":[{"app":"homepage","port":3005,"pgid":100,"started":"T100"}]}' >"$fake/state.json"
-# 100 is the app. It started 110 and 120, each with a group of its own, and 131, which joined the
-# group of another program. 112's parent has ended, and 113 is its child.
+# 100 is the app. It started 110 and 120, each with a group of its own.
 cat >"$fake/table" <<'EOF'
 100 1 100 T100
 101 100 100 T101
 110 101 110 T110
 111 110 110 T111
-112 1 110 T112
-113 112 110 T113
 120 111 120 T120
-130 50 130 T130
-131 101 130 T131
 50 1 50 T50
 EOF
+cp "$fake/state.json" "$fake/state.before"
+again() { rm -f "$fake"/gone/* "$fake"/stubborn/*; cp "$fake/state.before" "$fake/state.json"; }
 touch "$fake/ps_fails"
 out="$(stop_fake)"
 assert_eq "stop fails when the programs can't be listed" "1" "$?"
@@ -381,82 +377,59 @@ out="$(stop_fake)"
 assert_eq "stop fails when the app's own start time can't be read" "1" "$?"
 assert_eq "it stops nothing without that start time" "" "$(signals)"
 rm "$fake/no_lookup"
-cp "$fake/state.json" "$fake/state.before"
-real_jq="$(command -v jq)"
-printf '#!/usr/bin/env bash\ncase " $* " in *").left = "*) exit 1 ;; esac\nexec %q "$@"\n' "$real_jq" >"$bin/jq"
-chmod +x "$bin/jq"
 out="$(stop_fake)"
-assert_eq "stop fails when what to stop can't be saved" "1" "$?"
-rm "$bin/jq"
-assert_eq "it stops nothing that it couldn't save" "" "$(signals)"
-assert_eq "a failed save leaves the run's state as it was" "$(cat "$fake/state.before")" "$(cat "$fake/state.json")"
-assert_eq "a failed save leaves no temporary file" "" "$(find "$fake" -name '.state.*')"
-touch "$fake/stubborn/-110"
+assert_eq "stop succeeds when every program is the app's" "0" "$?"
+assert_eq "it stops the app's group and each program started outside it" \
+  "-TERM group 100,-TERM 110,-TERM 111,-TERM 120," "$(signals)"
+assert_eq "it takes the app off the list" "0" "$(servers)"
+# A program that ignores the first signal gets the second. One that survives both is named.
+again
+touch "$fake/stubborn/110"
 out="$(stop_fake)"
 assert_eq "stop fails when a program doesn't end" "1" "$?"
-assert_eq "it stops each group it started, and only its own program in a shared one" \
-  "-KILL group 110,-TERM group 100,-TERM group 110,-TERM group 120,-TERM 131," "$(signals)"
-assert_eq "it had saved all of them before the first signal" "-100 -110 -120 131 " "$(cut -f1 "$fake/saved_first" | LC_ALL=C sort | tr '\n' ' ')"
-assert_eq "it keeps only what is left" $'-110\tT110' "$(jq -r '.servers[0].left' "$fake/state.json")"
-assert_contains "it names what is still running" "STILL RUNNING homepage: process group 110" "$out"
-assert_eq "it keeps that app in the list" "1" "$(servers)"
-out="$(stop_fake)"
-assert_eq "the next stop fails while it still runs" "1" "$?"
-assert_eq "the next stop tries what was left" "-KILL group 110,-TERM group 110," "$(signals)"
-rm "$fake/stubborn/-110"
-out="$(stop_fake)"
-assert_eq "stop succeeds once it ends" "0" "$?"
-assert_eq "it takes the app off the list" "0" "$(servers)"
-# A program that can't be identified gets no signal, and stays listed for the next stop.
-rm -f "$fake"/gone/*
-cp "$fake/state.before" "$fake/state.json"
-echo 131 >"$fake/no_lookup"
+assert_eq "it sends that program both signals" "-KILL 110,-TERM group 100,-TERM 110,-TERM 111,-TERM 120," "$(signals)"
+assert_contains "it names what is still running" "LEFT RUNNING process 110" "$out"
+assert_eq "it keeps the app in the list then" "1" "$(servers)"
+# A program that can't be identified gets no signal.
+again
+echo 111 >"$fake/no_lookup"
 out="$(stop_fake)"
 assert_eq "stop fails when a program can't be identified" "1" "$?"
-assert_eq "it stops only the others" "-TERM group 100,-TERM group 110,-TERM group 120," "$(signals)"
-assert_contains "it says why" "NOT STOPPED process 131: couldn't check" "$out"
-assert_eq "it keeps that program for the next stop" $'131\tT131' "$(jq -r '.servers[0].left' "$fake/state.json")"
+assert_eq "it stops only the others" "-TERM group 100,-TERM 110,-TERM 120," "$(signals)"
+assert_contains "it names that program" "LEFT RUNNING process 111" "$out"
 rm "$fake/no_lookup"
-# 131 ends at the first signal, and another program is given its number.
-echo 131 >"$fake/reused"
-touch "$fake/stubborn/131"
+# 110 ends at the first signal, and another program is given its number.
+again
+echo 110 >"$fake/reused"
+touch "$fake/stubborn/110"
 out="$(stop_fake)"
 assert_eq "stop succeeds when a number was reused" "0" "$?"
-assert_eq "the program that reused it gets no second signal" "-TERM 131," "$(signals)"
-rm "$fake/reused" "$fake/stubborn/131"
-# 140 is another program's, in a group that this run's 110 leads. 112 and 113, whose parents have
-# ended, could be either's, and so could 111, which 112 started in a group of its own, and 81 and 91,
-# which 112 started in the groups of this run's 80 and 90.
-rm -f "$fake"/gone/*
-cp "$fake/state.before" "$fake/state.json"
-cp "$fake/table" "$fake/table.before"
+assert_eq "the program that reused it gets no second signal" "-TERM group 100,-TERM 110,-TERM 111,-TERM 120," "$(signals)"
+rm "$fake/reused"
+# 111 is another program's, in a group that this run's 110 leads. 112's parent has ended, so either
+# could have started it.
+again
 cat >"$fake/table" <<'EOF'
 100 1 100 T100
 110 100 110 T110
-111 112 111 T111
+111 50 110 T111
 112 1 110 T112
-113 1 110 T113
-80 110 80 T80
-81 112 80 T81
-90 110 90 T90
-91 112 90 T91
-140 50 110 T140
 50 1 50 T50
 EOF
 out="$(stop_fake)"
-assert_eq "stop succeeds when a shared group holds programs it can't place" "0" "$?"
-assert_eq "it stops only the programs it is sure of in those groups" "-TERM group 100,-TERM 110,-TERM 80,-TERM 90," "$(signals)"
-assert_eq "it names each program it can't place" "111 112 113 81 91 " \
-  "$(sed -n 's/^LEFT ALONE process \([0-9]*\):.*/\1/p' <<<"$out" | LC_ALL=C sort | tr '\n' ' ')"
-# A program that leads its own group and has no parent ends the search. Following it back to itself
-# would take a step for each program on the computer, which takes minutes here.
-rm -f "$fake"/gone/*
-cp "$fake/state.before" "$fake/state.json"
-{ cat "$fake/table.before"; awk 'BEGIN { for (i = 1000; i < 21000; i++) print i, 1, i, "T" i }'; } >"$fake/table"
-began=$SECONDS
+assert_eq "stop fails when a shared group holds programs it can't confirm" "1" "$?"
+assert_eq "it stops only the program it can confirm" "-TERM group 100,-TERM 110," "$(signals)"
+assert_eq "it names each program it can't confirm" "111 112 " \
+  "$(sed -n 's/^LEFT RUNNING process \([0-9]*\):.*/\1/p' <<<"$out" | LC_ALL=C sort | tr '\n' ' ')"
+assert_contains "it says how to look at one" "ps -o pid,ppid,pgid,command -p 112" "$out"
 out="$(stop_fake)"
-assert_eq "other programs without a parent don't slow the search" "quick" "$([ $((SECONDS - began)) -lt 10 ] && echo quick || echo slow)"
-assert_eq "they don't change what is stopped" "-TERM group 100,-TERM group 110,-TERM group 120,-TERM 131," "$(signals)"
+assert_eq "the next stop still fails while they run" "1" "$?"
+assert_contains "it names them again" "LEFT RUNNING process 112" "$out"
+assert_eq "it still doesn't signal them" "" "$(signals)"
+touch "$fake/gone/111" "$fake/gone/112"
+out="$(stop_fake)"
+assert_eq "stop succeeds once they have ended" "0" "$?"
+assert_eq "it takes the app off the list then" "0" "$(servers)"
 
 # --- start_command: the run's port replaces the script's, and `serve` stays on loopback
 assert_start() {
