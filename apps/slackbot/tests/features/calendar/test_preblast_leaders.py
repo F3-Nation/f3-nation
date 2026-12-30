@@ -208,18 +208,34 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
     assert [block["action_id"] for block in info.action_blocks] == expected_actions
 
 
-def _preblast_with_attendance(attendance, slack_users):
+def _preblast_with_attendance(attendance, slack_users, *, padding=0):
     with (
         patch.object(event_preblast, "_build_event_instance_service") as evt_svc,
         patch.object(event_preblast, "_build_attendance_service") as att_svc,
         patch("f3_data_models.utils.DbManager.find_records", return_value=slack_users),
     ):
         evt_svc.return_value.get_by_id.return_value = _info([]).event_record
+        evt_svc.return_value.get_by_id.return_value.name += "x" * padding
         att_svc.return_value.get_planned_for_event_instance.return_value = attendance
         return event_preblast.build_preblast_info(
             region_record=MagicMock(team_id="T1", preblast_moleskin_template=None),
             event_instance_id=EVENT_ID,
         )
+
+
+@pytest.mark.parametrize("extra", [0, 1, 100])
+def test_preblast_keeps_short_mentions_at_section_limit(extra):
+    attendance = [
+        AttendanceData(id=1, event_instance_id=EVENT_ID, user_id=1, attendance_type=Attendance_Type.q, f3_name="A")
+    ]
+    original = _preblast_with_attendance(attendance, []).preblast_blocks[0]["text"]["text"]
+    padding = 3000 - len(original) + extra
+    text = _preblast_with_attendance(attendance, [], padding=padding).preblast_blocks[0]["text"]["text"]
+
+    assert len(text) <= 3000
+    assert text.endswith("*Q:* @A\n*HC Count:* 1\n*HCs:* @A")
+    if extra == 0:
+        assert len(text) == 3000
 
 
 def test_large_preblast_keeps_whole_mentions_count_and_buttons():

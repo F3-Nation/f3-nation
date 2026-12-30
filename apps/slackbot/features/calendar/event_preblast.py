@@ -1589,15 +1589,20 @@ def build_preblast_info(
         f"\n*Date:* {event.start_date.strftime('%A, %B %d') if event.start_date else 'TBD'}"
         f"\n*Time:* {event.start_time or 'TBD'}"
         f"\n*Where:* {location_display or 'TBD'}"
-        f"\n*Event Type:* {event_type_display}"
-        + (f"\n*Event Tag:* {event_tag_display}" if event_tag_display else "")
-        + "\n*Q:* "
+        f"\n*Event Type:* {event_type_display}" + (f"\n*Event Tag:* {event_tag_display}" if event_tag_display else "")
     )
+    q_header = "\n*Q:* "
     hc_header = f"\n*HC Count:* {hc_count}\n*HCs:* "
-    available = 3000 - len(event_details) - len(hc_header)
-    q_list = _attendance_list(q_mentions, available - len(f"{len(hc_mentions)} more")) if q_mentions else "Open!"
+    q_min = min(len(" ".join(q_mentions)), len(f"{len(q_mentions)} more")) if q_mentions else len("Open!")
+    hc_min = min(len(" ".join(hc_mentions)), len(f"{len(hc_mentions)} more")) if hc_mentions else len("None")
+    available = 3000 - len(q_header) - len(hc_header)
+    details_limit = available - q_min - hc_min
+    if len(event_details) > details_limit:
+        event_details = event_details[: details_limit - 1] + "…"
+    available -= len(event_details)
+    q_list = _attendance_list(q_mentions, available - hc_min) if q_mentions else "Open!"
     hc_list = _attendance_list(hc_mentions, available - len(q_list)) if hc_mentions else "None"
-    event_details += q_list + hc_header + hc_list
+    event_details += q_header + q_list + hc_header + hc_list
 
     # Fallback sequence for preblast: rich text, plaintext, region default, global default
     if event.preblast_rich and isinstance(event.preblast_rich, dict):
