@@ -27,7 +27,7 @@ from application.event_instance import EventInstanceData
 from application.preblast import PreblastEventTypeData
 from application.preblast.service import PreblastService
 from utilities.constants import SLACK_SELECT_OPTION_LIMIT
-from utilities.helper_functions import current_date_cst, escape_mrkdwn
+from utilities.helper_functions import current_date_cst, escape_mrkdwn, hhmm_to_picker_time
 from utilities.slack import actions
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
@@ -314,8 +314,10 @@ class PreblastViews:
 
         # ── Populate initial values ─────────────────────────────────────
         initial_values = _title_and_preblast_values(event, preblast_moleskin_template)
-        if event.start_time:
-            initial_values[actions.EVENT_PREBLAST_START_TIME] = f"{event.start_time[:2]}:{event.start_time[2:]}"
+        # Slack rejects the whole form over a malformed time, so leave the required picker empty for the Q to fill in.
+        start_time = hhmm_to_picker_time(event.start_time)
+        if start_time:
+            initial_values[actions.EVENT_PREBLAST_START_TIME] = start_time
         if event.location_id:
             initial_values[actions.EVENT_PREBLAST_LOCATION] = str(event.location_id)
         if event.event_tag_ids:

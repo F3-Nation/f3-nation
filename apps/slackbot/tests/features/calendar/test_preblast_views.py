@@ -1147,6 +1147,40 @@ def test_long_location_labels_serialize_without_changing_ids_or_names(length, se
     assert locations == [{"id": 1, "name": "L" * length}, {"id": 2, "name": "Ordinary park"}]
 
 
+@pytest.mark.parametrize(
+    ("start_time", "initial_time"),
+    [
+        ("0515", "05:15"),
+        ("0000", "00:00"),
+        ("2359", "23:59"),
+        ("515\u202fAM", None),
+        ("515", None),
+        ("05150", None),
+        ("0515\n", None),
+        ("2400", None),
+        ("0560", None),
+        ("٠٥١٥", None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_editor_opens_whatever_the_stored_start_time_is(start_time, initial_time):
+    form = PreblastViews.build_preblast_form(
+        _event(start_time=start_time),
+        locations=[],
+        event_tags=[],
+        event_types=[],
+        preblast_service=PreblastService(),
+    )
+    client = MagicMock()
+    form.update_modal(client, "V_LOADING", "Edit Event Preblast", actions.EVENT_PREBLAST_CALLBACK_ID)
+    payload = client.views_update.call_args.kwargs["view"]
+    block = next(b for b in payload["blocks"] if b.get("block_id") == actions.EVENT_PREBLAST_START_TIME)
+    assert block["element"].get("initial_time") == initial_time
+    # The Q has to pick a time when the stored one can't be shown.
+    assert not block.get("optional")
+
+
 @pytest.mark.parametrize("failure", ["build", "update", "double_update"])
 def test_preblast_failure_replaces_loading_with_private_serializable_error(failure):
     client = MagicMock()
