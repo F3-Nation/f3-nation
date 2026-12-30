@@ -42,6 +42,6 @@ Sections 1 and 2 are required and lead the report; they stand whether or not any
 posted.
 
 **Next step.** The usual order is this review, the author's fixes, `address-pr-comments` for
-anything still open, and then the
-[hands-on check](../../../docs/PR_REVIEW_PROCESS.md#hands-on-checks) once review feedback is
-resolved: `pr-local-test` runs only on the computer of the PR's own author.
+anything still open, and then `pr-local-test` as the
+[hands-on test](../../../docs/PR_REVIEW_PROCESS.md#hands-on-tests) once review feedback is
+resolved.

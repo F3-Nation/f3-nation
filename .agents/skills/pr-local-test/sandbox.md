@@ -5,15 +5,84 @@ How to test a pull request whose code must not run on your computer. The
 checks it on a GitHub machine that is deleted afterwards. Your computer sends a check script and
 reads the results, so it needs `gh`, `jq` and `python3`, but no Docker.
 
+## Run the whole test
+
+[`SKILL.md`](SKILL.md)'s phases, ground rules and templates still apply, with these changes. The
+pull request's files are never checked out, and `prt.sh` isn't used, so skip every step that
+calls it.
+
+1. **Before anything else.** Run the write pre-flight from Phase 0; without write access GitHub won't
+   start the workflow, so a failure ends the run. `python3` is needed, Docker isn't. The pull
+   request must be open and belong to this repository: the private fork of a security advisory
+   can't be tested here, because everything a run does is public. Then claim it as `pr-review-inline`'s
+   [Step 1](../pr-review-inline/SKILL.md#step-1--resolve-the-target-pr-and-capture-the-head-sha)
+   describes, unless the user opened it or the run is draft-only. A draft-only run still starts a
+   public workflow run, so if the user wants nothing on GitHub at all, stop and say so.
+2. **Fetch it to read (Phase 1).** `<rand>` is a random number, and `<sha>` is `headRefOid`:
+
+   ```bash
+   gh pr view <N> --json state,headRefOid
+   # Never pasted into a command: a branch name can contain `$(...)`, which the shell would run.
+   BASE="$(gh pr view <N> --json baseRefName --jq .baseRefName)"
+   REF="refs/pr-sandbox/<N>-<rand>"
+   git fetch --no-tags origin "+pull/<N>/head:$REF" "+refs/heads/$BASE:$REF-base"
+   git rev-parse "$REF"               # must print <sha>
+   git merge-base "$REF" "$REF-base"  # MERGE_BASE
+   RUN="$(mktemp -d /tmp/pr-sandbox.XXXXXX)"
+   # The helper as it is on `main`: the current folder may hold a pull request's copy of it.
+   mkdir "$RUN/helper"
+   # The full ref name: git reads a tag or local branch called `origin/main` before the fetched one.
+   git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main &&
+     git archive refs/remotes/origin/main:.agents/skills/pr-local-test/scripts | tar -x -C "$RUN/helper"
+   ```
+
+   If a command fails, stop: a failed fetch could leave an old copy of the helper in use.
+
+3. **Understand the change (Phase 2).** Run its commands in the user's checkout. There is no
+   `$RUN/wt` or `state.json`, so these replace its `git` commands:
+
+   ```bash
+   git diff --stat <MERGE_BASE> "$REF"
+   git diff <MERGE_BASE> "$REF"
+   git merge-tree --write-tree --name-only "$REF-base" "$REF"
+   ```
+
+   Read the pull request only by commit (`git diff`, `git show`, `git grep <pattern> $REF`), and put single
+   quotes around every path, with each single quote inside it written as `'\''`. If the code looks
+   built to do harm, start nothing and tell the user.
+
+4. **Plan (Phase 3).** A script does every check, and nobody can open the running apps, so there are
+   no 🙋 rows. A change to a screen gets a check at phone, tablet and desktop size
+   (`checkAtEachSize`), whose screenshots you look at yourself. What still needs a person, such as a
+   real phone, is ⏭️ with the reason.
+5. **Test (Phase 4).** [Write the check script](#write-a-check-script), [run it](#run-a-test) and
+   [read the results](#read-the-results). When a run ends with no results, mark every check ⏸️ and
+   give the user the run's link with the reason its page or the helper's error gives. If neither
+   gives one, say the reason isn't known.
+6. **Post (Phases 5 and 6).** The tested commit is `<sha>`: use it wherever Phase 6 and its
+   **Finish** read `tested_sha` from `state.json`, which this run doesn't have. If the head has
+   moved, don't offer to post a ✅, a ⏸️ or a ❌ that asks only for a description edit: hand over the
+   drafts and offer to test the new commit. Triage counts a codeowner's ✅ whatever commit it was made
+   on, and that kind of ❌ once the description is edited, so posting either would send untested code
+   to final review. Any other ❌ may still be posted, naming the commit it tested. In the review's
+   **How this was checked** line, name the checks actually done. If no GitHub run started, say why.
+   Link each run that did, and say it ran on a throwaway GitHub machine and that the pull request's
+   code could have influenced what it reports. Say that screenshots and logs can be downloaded there
+   for three days only if the run saved some.
+7. **Clean up on every exit.** If a GitHub run hasn't ended, cancel it
+   (`gh run cancel <run-id> --repo F3-Nation/f3-nation`), and if that fails, ask the user to cancel it
+   from its link. Then delete both refs (`git update-ref -d "$REF"` and the same for
+   `$REF-base`) and the `$RUN` folder, after giving the user any screenshot they asked to keep.
+
 ## Run a test
 
-Run these from your own checkout, never from the pull request's files:
+Use the helper copied from `main` when [fetching the pull request to read](#run-the-whole-test):
 
 ```bash
-S=.agents/skills/pr-local-test/scripts/sandbox.sh
-bash $S start <pr> <full sha> <check-script.mjs> --browsers chromium
-bash $S wait <run-id>
-bash $S results <run-id> <pr> <full sha> <new folder>
+S="$RUN/helper/sandbox.sh"
+bash "$S" start <pr> <full sha> <check-script.mjs> --browsers chromium
+bash "$S" wait <run-id>
+bash "$S" results <run-id> <pr> <full sha> <new folder>
 ```
 
 - `start` accepts only the pull request's newest commit, so read the diff at that same commit first.

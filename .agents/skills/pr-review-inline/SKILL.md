@@ -65,9 +65,10 @@ some don't have one.
 [GitHub write rules](../../../AGENTS.md#writing-to-github) (signature, never resolving threads) for the rest of
 this skill. Run their pre-flight script from `origin/main`, never from the files in the current
 folder: that folder may be a checkout of someone else's PR, with the PR's copy of the script in it.
+Keep the full `refs/remotes/` name: git reads a tag or local branch called `origin/main` first.
 
 ```bash
-check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh --require-write
+check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh --require-write
 ```
 
 Leave out `--require-write` for `--dry-run`. If the check fails, or the script can't be read from
@@ -128,11 +129,13 @@ cd "$(git rev-parse --show-toplevel)"
 # Refs of this run's own, not the shared FETCH_HEAD, which a parallel run can overwrite. <rand>
 # is a random number such as bash's $RANDOM.
 REF="refs/pr-review-inline/<n>-<rand>"
+# Never pasted into a command: a branch name can contain `$(...)`, which the shell would run.
+BASE="$(gh pr view <n> --repo {owner}/{name} --json baseRefName --jq .baseRefName)"
 # Same-repo PR: fetch from origin.
-git fetch --no-tags origin "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+git fetch --no-tags origin "+pull/<n>/head:$REF" "+refs/heads/$BASE:$REF-base"
 # Cross-repo PR (Step 1 found a different {owner}/{name}): that repo isn't a configured remote,
 # so fetch by full URL. These repos usually share history with the main repo, so this is fast.
-git fetch --no-tags "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+git fetch --no-tags "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/$BASE:$REF-base"
 git rev-parse "$REF"   # must print HEAD_SHA
 MERGE_BASE="$(git merge-base "$REF" "$REF-base")"
 # Whether the PR would merge cleanly into its base (the report gives the result).

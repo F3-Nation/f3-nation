@@ -102,21 +102,21 @@ its writing mode. When you review a PR, apply its review mode to every comment
 and markdown line the PR adds or changes; [`REVIEW.md`](REVIEW.md) makes that
 part of every review.
 
-To review a PR with inline comments, or to test the user's own PR hands-on in a
-local sandbox, follow
+To review a PR with inline comments, or to test one hands-on, follow
 [`.agents/skills/pr-review-inline/SKILL.md`](.agents/skills/pr-review-inline/SKILL.md)
 or
 [`.agents/skills/pr-local-test/SKILL.md`](.agents/skills/pr-local-test/SKILL.md).
-`pr-local-test` refuses a PR anyone else opened, because its code would run with
-the user's files and saved logins in reach: never test one another way.
+`pr-local-test` runs the user's own PR in a local sandbox and anyone else's on a
+throwaway GitHub machine. Never check out, install or run someone else's PR on
+the user's computer: its code would have their files and saved logins in reach.
 Who runs each of them, and when, is set by
 [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md).
-To review someone else's PR in one unattended pass — wait for the review bots,
-review inline, wait while the author resolves every thread, and re-review —
-follow
+To run both on someone else's PR in one unattended pass — wait for the review
+bots, review inline, wait while the author resolves every thread, re-review and
+test, and test again after a failed test — follow
 [`.agents/skills/review-pr/SKILL.md`](.agents/skills/review-pr/SKILL.md).
-Starting it approves everything `pr-review-inline` posts; it never runs the PR's
-code, resolves threads, approves the PR or queues it for merging.
+Starting it approves everything those two skills post; it never resolves
+threads, approves the PR or queues it for merging.
 `pr-review-inline`'s reviewer prompts are bundled with it, so every assistant
 runs the same prompts, and its `--dry-run` option reviews your own draft PR
 without posting anything.
@@ -282,7 +282,7 @@ changed, not by its scope** — is documented in
 
 These rules cover everything an AI assistant writes to GitHub — issues, pull requests, comments, and review replies:
 
-- **Pre-flight:** run `bash scripts/gh-check.sh` before reading through `gh`, and `bash scripts/gh-check.sh --require-write` before writing. It confirms `gh` is signed in and can reach the repository with the access needed; set `GH_REPO=<owner>/<name>` to check a repository other than the current checkout. If it fails, show the user its message and stop. In a checkout of someone else's PR, the PR may have changed the script, so run the one on `origin/main` instead: `check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh`, with `--require-write` at the end for the write check. A CI workflow that grants its agent access through job `permissions:` skips both checks: a failed `gh` call fails the run, and the write check tests push access, which a token limited to the writes it needs doesn't have.
+- **Pre-flight:** run `bash scripts/gh-check.sh` before reading through `gh`, and `bash scripts/gh-check.sh --require-write` before writing. It confirms `gh` is signed in and can reach the repository with the access needed; set `GH_REPO=<owner>/<name>` to check a repository other than the current checkout. If it fails, show the user its message and stop. In a checkout of someone else's PR, the PR may have changed the script, so run the one on `origin/main` instead: `check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh`, with `--require-write` at the end for the write check. A CI workflow that grants its agent access through job `permissions:` skips both checks: a failed `gh` call fails the run, and the write check tests push access, which a token limited to the writes it needs doesn't have.
 - **Signature:** end every issue body, PR body, and comment with `_written by <model_name>_`, exactly once, as its final line. Name the actual model or agent (`Claude Opus 5.5`, `Codex`), not a generic label like `AI`. A footer your tool adds on its own goes above it.
 - **Migration label:** When opening or updating a PR, check its full diff against the base branch. If any path under `packages/db/drizzle/` changed, add the `db:migrate` label with `gh pr edit <number> --repo <owner>/<name> --add-label db:migrate`, naming the repository the PR targets. If an update leaves no such path in the diff, remove the label with `gh pr edit <number> --repo <owner>/<name> --remove-label db:migrate`. The label flags Drizzle changes for release and migration coordination: the release may need a migration, and merging the PR may mean other open migration PRs must be updated. Labels need only triage access, so try this edit even when the `--require-write` pre-flight fails for lack of push access. If GitHub refuses it (common for a PR from a fork), carry on and tell the user to ask a maintainer to change the label. Every other write still stops on a failed pre-flight.
 - **Draft PRs:** open pull requests with `gh pr create --draft`; the author marks them ready for review. The hosted review apps skip drafts and start once a PR is marked ready, so work in progress doesn't use up their review runs.

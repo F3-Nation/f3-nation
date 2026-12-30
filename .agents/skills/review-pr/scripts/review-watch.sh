@@ -3,7 +3,7 @@
 # shell until it is the reviewer's turn. It only reads from GitHub.
 #
 #   review-watch.sh --repo <owner/name> --pr <number>
-#                   [--wait bots | --wait ready [--head-not <sha> [--edited-after <time>]]]
+#                   [--wait bots | --wait ready [--head-not <sha>] [--stop-on-open-threads]]
 #                   [--no-bots] [--interval <seconds>] [--idle <seconds>] [--idle-since <time>]
 #                   [--timeout <seconds>] [--bot-grace <seconds>]
 #   review-watch.sh --repo <owner/name> --pr <number> --checkpoints
@@ -15,6 +15,7 @@
 #
 #   merged        the PR was merged
 #   closed        the PR was closed without merging
+#   threads_open  only with --stop-on-open-threads: a review thread is unresolved
 #   draft         the PR is a draft, which the review bots skip
 #   bots_pending  a bot has not finished within its grace period, or CodeRabbit's
 #                 current-head check is still running
@@ -28,8 +29,8 @@
 #                 resolving them is left, which is the author's turn
 #   waiting       it is the author's turn: a review thread is unresolved, someone
 #                 requested changes on the head commit (a push since then answers
-#                 it), or the head is --head-not's and no person has edited the
-#                 description since --edited-after
+#                 it), or the head is --head-not's and nothing has released it
+#                 (below)
 #   ready         none of the above: it is the reviewer's turn to test
 #   idle          --wait gave up: nothing changed on the PR for --idle seconds
 #   timeout       --wait reached --timeout before anything else
@@ -47,7 +48,11 @@
 # `changes_requested:` (logins, or `none`), `answered_threads:` (open threads
 # whose last comment is the author's closing reply, still theirs to resolve)
 # and `mergeable:` (GitHub's MERGEABLE, CONFLICTING or UNKNOWN; CONFLICTING
-# and UNKNOWN hold the PR). A PR with more change-requesting
+# and UNKNOWN hold the PR). With --head-not there is also `released_by:`, what
+# lets that commit through, read afresh on every poll: `pass` (latest_test, below,
+# passed at it), `waiver` (test_waived names someone), `edit <time>` (latest_test
+# is a failure at it from <time> that asks only for a description fix, and an edit
+# GitHub credits to a named user came since) or `none`. A PR with more change-requesting
 # reviewers than one read returns is treated as unreadable (exit 1), so a
 # request beyond them can't pass unseen.
 #
@@ -72,7 +77,9 @@
 # --no-bots marks every bot skipped, for a PR whose bot reviews the caller
 # doesn't wait for. --wait bots returns on any state but draft and bots_pending. --wait ready
 # returns on merged, closed, reply_needed or ready, and waits through
-# resolve_needed like waiting. Both poll every --interval seconds
+# resolve_needed like waiting. With --stop-on-open-threads, for a PR whose author
+# never resolves threads (a bot's), it also returns on threads_open, even while
+# bots are pending. Both poll every --interval seconds
 # (default 120) and return `idle` once the PR's last update (a push, comment,
 # review or label) and the start of the wait are both more than --idle seconds
 # (default 259200, three days) ago. --timeout (default: none) ends a wait sooner,
@@ -93,9 +100,23 @@
 #                                            description-only marker (its only
 #                                            blocker is the description), else
 #                                            `code`
+#   latest_test: <sha> <verdict> <time> <needs> <login> | none
+#                                            the same, for the newest one by this
+#                                            account or any codeowner but the
+#                                            PR's author
+#   test_waived: <login> <time> | none       who waived the test: the PR has the
+#                                            `local test: not needed` label, and
+#                                            its newest add is by a codeowner
+#                                            other than the author and later than
+#                                            latest_test
 #
-# Exit status: 0 with a state on stdout, 1 when GitHub can't be read, 2 on a
-# usage error. Needs gh (signed in) and jq.
+# Codeowners are the @handles in .github/CODEOWNERS, as pr-triage.sh reads them,
+# taken from origin/main as the current folder's repository last fetched it: the
+# files checked out there may be a pull request's, whose author must not choose
+# who can waive its test. $REVIEW_WATCH_CODEOWNERS names a file to read instead.
+#
+# Exit status: 0 with a state on stdout, 1 when GitHub or the codeowners can't be
+# read, 2 on a usage error. Needs gh (signed in) and jq.
 set -euo pipefail
 
 usage_error() {
@@ -103,10 +124,10 @@ usage_error() {
   exit 2
 }
 
-repo="" pr="" mode="once" head_not="" edited_after="" interval=120 idle=259200 idle_since="" timeout="" grace=1800 no_bots=false
+repo="" pr="" mode="once" head_not="" interval=120 idle=259200 idle_since="" timeout="" grace=1800 no_bots=false stop_on_open=false
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo | --pr | --wait | --head-not | --edited-after | --interval | --idle | --idle-since | --timeout | --bot-grace)
+    --repo | --pr | --wait | --head-not | --interval | --idle | --idle-since | --timeout | --bot-grace)
       [ $# -ge 2 ] || usage_error "$1 needs a value"
       case "$1" in
         --repo) repo="$2" ;;
@@ -115,7 +136,6 @@ while [ $# -gt 0 ]; do
           case "$2" in bots | ready) mode="wait-$2" ;; *) usage_error "--wait must be bots or ready" ;; esac
           ;;
         --head-not) head_not="$2" ;;
-        --edited-after) edited_after="$2" ;;
         --interval) interval="$2" ;;
         --idle) idle="$2" ;;
         --idle-since) idle_since="$2" ;;
@@ -126,6 +146,7 @@ while [ $# -gt 0 ]; do
       ;;
     --checkpoints) mode="checkpoints"; shift ;;
     --no-bots) no_bots=true; shift ;;
+    --stop-on-open-threads) stop_on_open=true; shift ;;
     *) usage_error "unknown argument: $1" ;;
   esac
 done
@@ -134,12 +155,10 @@ done
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || usage_error "--pr must be a PR number"
 [ -z "$head_not" ] || [[ "$head_not" =~ ^[0-9a-f]{40}$ ]] || usage_error "--head-not must be a full commit SHA"
 [ -z "$head_not" ] || [ "$mode" = wait-ready ] || usage_error "--head-not goes with --wait ready"
-[ -z "$edited_after" ] || [ -n "$head_not" ] || usage_error "--edited-after goes with --head-not"
+[ "$stop_on_open" = false ] || [ "$mode" = wait-ready ] || usage_error "--stop-on-open-threads goes with --wait ready"
 [ "$no_bots" = false ] || [ "$mode" != checkpoints ] || usage_error "--no-bots doesn't go with --checkpoints"
-for t in "$edited_after" "$idle_since"; do
-  [ -z "$t" ] || [[ "$t" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
-    usage_error "--edited-after and --idle-since must look like 2026-11-30T15:04:05Z"
-done
+[ -z "$idle_since" ] || [[ "$idle_since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] ||
+  usage_error "--idle-since must look like 2026-11-30T15:04:05Z"
 for n in "$interval" "$idle" "${timeout:-0}" "$grace"; do
   [[ "$n" =~ ^[0-9]+$ ]] || usage_error "--interval, --idle, --timeout and --bot-grace take whole seconds"
 done
@@ -147,10 +166,59 @@ done
 
 owner="${repo%%/*}" name="${repo#*/}"
 
-if [ "$mode" = checkpoints ]; then
-  # REST pages through every item, where the GraphQL lists below stop at 100,
-  # and a long PR can pass 100 reviews or review comments.
+if [ "$mode" = checkpoints ] || [ -n "$head_not" ]; then
   me="$(gh api user --jq .login)" || { echo "review-watch: can't read the signed-in account" >&2; exit 1; }
+  owners_from="${REVIEW_WATCH_CODEOWNERS:-origin/main:.github/CODEOWNERS}"
+  owners="$({ if [ -n "${REVIEW_WATCH_CODEOWNERS:-}" ]; then cat "$owners_from"; else git show "refs/remotes/$owners_from"; fi; } |
+    awk '{ for (i = 1; i <= NF; i++) { if ($i ~ /^#/) break; if ($i ~ /^@/) print tolower(substr($i, 2)) } }' | jq -Rsc 'split("\n") | map(select(. != "")) | unique
+      | if length == 0 or any(.[]; contains("/")) then error("no handles, or a team") else . end')" ||
+    { echo "review-watch: can't read each codeowner's @handle from $owners_from" >&2; exit 1; }
+fi
+
+# Prints local_tested, latest_test and test_waived, as --checkpoints describes. REST pages through
+# every item, where the GraphQL lists below stop at 100. Every step returns on its own failure, for
+# callers inside `if`.
+read_tests() {
+  local pull author tests mine latest at="" sha verdict needs login waived=""
+  pull="$(gh api "repos/${repo}/pulls/${pr}")" || return 1
+  author="$(jq -r '.user.login // "ghost"' <<<"$pull")" || return 1
+  tests="$(gh api "repos/${repo}/pulls/${pr}/reviews" --paginate | jq -r '
+    .[] | select((.body // "") | contains("<!-- pr-local-test -->"))
+    | (.body | if startswith("✅") then "pass" elif startswith("❌") then "fail" else "hold" end) as $verdict
+    | (.body | if contains("<!-- pr-local-test:description-only -->") then "description" else "code" end) as $needs
+    | "\(.submitted_at) \(.commit_id) \($verdict) \($needs) \(.user.login // "ghost")"')" || return 1
+  # Only by time: GitHub lists reviews oldest first, which settles two in the same second.
+  tests="$(awk 'NF == 5' <<<"$tests" | sort -s -k1,1)" || return 1
+  mine="$(awk -v me="$me" '$5 == me { last = $0 } END { print last }' <<<"$tests")" || return 1
+  latest="$(jq -Rrn --arg me "$me" --arg author "$author" --argjson owners "$owners" '
+    [inputs | select(. != "") | . as $line | split(" ")[4] | ascii_downcase
+      | select(. != ($author | ascii_downcase) and (. == ($me | ascii_downcase) or IN($owners[]))) | $line]
+    | last // ""' <<<"$tests")" || return 1
+  if [ -n "$mine" ]; then
+    read -r at sha verdict needs login <<<"$mine"
+    printf 'local_tested: %s %s %s %s\n' "$sha" "$verdict" "$at" "$needs"
+  else
+    echo "local_tested: none"
+  fi
+  at=""
+  if [ -n "$latest" ]; then
+    read -r at sha verdict needs login <<<"$latest"
+    printf 'latest_test: %s %s %s %s %s\n' "$sha" "$verdict" "$at" "$needs" "$login"
+  else
+    echo "latest_test: none"
+  fi
+  if [ "$(jq 'any(.labels[]?; .name == "local test: not needed")' <<<"$pull")" = true ]; then
+    waived="$(gh api "repos/${repo}/issues/${pr}/events" --paginate | jq -c '.[]
+      | select(.event == "labeled" and .label.name == "local test: not needed")' |
+      jq -rs --arg after "$at" --arg author "$author" --argjson owners "$owners" '
+        sort_by(.created_at) | last // empty | (.actor.login // "" | ascii_downcase) as $by
+        | select($by != ($author | ascii_downcase) and ($by | IN($owners[])) and .created_at > $after)
+        | "\(.actor.login) \(.created_at)"')" || return 1
+  fi
+  echo "test_waived: ${waived:-none}"
+}
+
+if [ "$mode" = checkpoints ]; then
   inline="$(gh api "repos/${repo}/pulls/${pr}/comments" --paginate | jq -r --arg me "$me" '
     .[] | select(.user.login == $me and .original_commit_id != null and (.body | contains("<!-- pr-review-inline -->")))
     | "\(.created_at) \(.original_commit_id)"')" ||
@@ -171,26 +239,15 @@ if [ "$mode" = checkpoints ]; then
     echo "review-watch: can't read ${repo}#${pr} conversation comments" >&2
     exit 1
   fi
-  local_runs="$(gh api "repos/${repo}/pulls/${pr}/reviews" --paginate | jq -r --arg me "$me" '
-    .[] | select(.user.login == $me and ((.body // "") | contains("<!-- pr-local-test -->")))
-    | (.body | if startswith("✅") then "pass" elif startswith("❌") then "fail" else "hold" end) as $verdict
-    | (.body | if contains("<!-- pr-local-test:description-only -->") then "description" else "code" end) as $needs
-    | "\(.submitted_at) \(.commit_id) \($verdict) \($needs)"')" ||
-    { echo "review-watch: can't read ${repo}#${pr} reviews" >&2; exit 1; }
+  tests="$(read_tests)" || { echo "review-watch: can't read ${repo}#${pr} tests" >&2; exit 1; }
   newest_inline="$(printf '%s\n%s\n' "$inline" "$clean" | awk 'NF == 2' | sort | tail -1)"
-  newest_local="$(printf '%s\n' "$local_runs" | awk 'NF == 4' | sort | tail -1)"
   if [ -n "$newest_inline" ]; then
     read -r at sha <<<"$newest_inline"
     printf 'inline_reviewed: %s %s\n' "$sha" "$at"
   else
     echo "inline_reviewed: none"
   fi
-  if [ -n "$newest_local" ]; then
-    read -r at sha verdict needs <<<"$newest_local"
-    printf 'local_tested: %s %s %s %s\n' "$sha" "$verdict" "$at" "$needs"
-  else
-    echo "local_tested: none"
-  fi
+  printf '%s\n' "$tests"
   exit 0
 fi
 
@@ -202,7 +259,7 @@ QUERY='query($owner: String!, $name: String!, $pr: Int!) {
       labels(first: 50) { nodes { name } }
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) { nodes { ... on ReadyForReviewEvent { createdAt } } }
       latestOpinionatedReviews(first: 100) { totalCount nodes { author { login } state commit { oid } } }
-      userContentEdits(first: 20) { nodes { editedAt editor { __typename } } }
+      userContentEdits(first: 20) { nodes { editedAt editor { __typename login } } }
       reviews(last: 100) { nodes { author { login } submittedAt } }
       comments(last: 50) { nodes { author { login } createdAt body } }
       commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
@@ -226,11 +283,13 @@ THREADS='query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
 
 # Prints the state and its details from the PR JSON on stdin. $2 is a JSON array
 # holding, for each unresolved thread, the login of its last commenter and
-# whether that comment closes the thread (`{login, closing}`).
+# whether that comment closes the thread (`{login, closing}`). $3 is `pass`,
+# `waiver` or `none`, as released_by describes, and $4 the time after which a
+# person's description edit releases --head-not's commit, empty when none can.
 # shellcheck disable=SC2016 # $vars below are jq's, not the shell's.
 classify() {
   jq -r --arg now "$1" --argjson grace "$grace" --argjson last "$2" --arg head_not "$head_not" \
-    --arg edited_after "$edited_after" --argjson no_bots "$no_bots" '
+    --argjson no_bots "$no_bots" --argjson stop_on_open "$stop_on_open" --arg released "$3" --arg edited_after "$4" '
     .data.repository.pullRequest as $p
     | ($last | length) as $open
     | ([$last[] | select(.login == $p.author.login)]) as $by_author
@@ -261,10 +320,12 @@ classify() {
       | ([$p.latestOpinionatedReviews.nodes[]
           | select(.state == "CHANGES_REQUESTED" and .commit.oid == $p.headRefOid) | .author.login // "ghost"]) as $changes
       | ($edited_after != "" and any($p.userContentEdits.nodes[];
-          .editor.__typename != "Bot" and .editedAt > $edited_after)) as $edited
-      | ($p.headRefOid == $head_not and ($edited | not)) as $held
+          .editor.__typename == "User" and ((.editor.login // "") != "") and .editedAt > $edited_after)) as $edited
+      | (if $released != "none" then $released elif $edited then "edit \($edited_after)" else "none" end) as $released_by
+      | ($p.headRefOid == $head_not and $released_by == "none") as $held
       | if $p.state == "MERGED" then "merged"
         elif $p.state == "CLOSED" then "closed"
+        elif $stop_on_open and $open > 0 then "threads_open"
         elif $p.isDraft then "draft"
         elif any($bots[]; .status == "pending") then "bots_pending"
         elif $open > 0 and ($by_author | length) == $open and $answered < $open then "reply_needed"
@@ -279,13 +340,14 @@ classify() {
       "  open_threads: \($open)",
       "  changes_requested: \(if ($changes | length) > 0 then ($changes | join(",")) else "none" end)",
       "  answered_threads: \($answered)",
-      "  mergeable: \($p.mergeable)"'
+      "  mergeable: \($p.mergeable)",
+      (if $head_not == "" then empty else "  released_by: \($released_by)" end)'
 }
 
 # Callers run this inside `if`, where `set -e` is off, so every step returns on
 # its own failure.
 read_state() {
-  local response pages last as_of
+  local response pages last as_of tests released=none edited_after="" sha verdict at needs
   as_of="$(date -u +%Y-%m-%dT%H:%M:%SZ)" || return 1
   response="$(gh api graphql -f query="$QUERY" -f owner="$owner" -f name="$name" -F pr="$pr")" || return 1
   [ "$(jq -r '((.errors // []) | length == 0) and .data.repository.pullRequest != null' <<<"$response")" = true ] || return 1
@@ -306,7 +368,14 @@ read_state() {
           and ($b | test("(^|[\\s(])@[A-Za-z0-9][A-Za-z0-9-]*($|[^A-Za-z0-9/-])") | not)
           and (($b | test("^\\s*(\\*\\*)?(fixed in|accepted|suggested change not used|not changed|not changing)\\b"; "i"))
             or ($b | test("\\bfixed in `?[0-9a-f]{7,40}`?\\.?\\s*(_written by [^\\n]*_\\s*)?$"; "i"))))}]' <<<"$pages")" || return 1
-  classify "$as_of" "$last" <<<"$response" || return 1
+  if [ -n "$head_not" ] && [ "$(jq -r .data.repository.pullRequest.headRefOid <<<"$response")" = "$head_not" ]; then
+    tests="$(read_tests)" || return 1
+    read -r sha verdict at needs _ <<<"$(sed -n 's/^latest_test: //p' <<<"$tests")"
+    if ! grep -qx 'test_waived: none' <<<"$tests"; then released=waiver
+    elif [ "$sha $verdict" = "$head_not pass" ]; then released=pass
+    elif [ "$sha $verdict $needs" = "$head_not fail description" ]; then edited_after="$at"; fi
+  fi
+  classify "$as_of" "$last" "$released" "$edited_after" <<<"$response" || return 1
   printf '  as_of: %s\n' "$as_of"
 }
 
@@ -326,7 +395,7 @@ while :; do
     misses=0
     state="${out%%$'\n'*}"
     case "$mode:$state" in
-      *:merged | *:closed | *:reply_needed | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
+      *:merged | *:closed | *:reply_needed | *:threads_open | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
       wait-bots:waiting | wait-bots:resolve_needed | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
     esac
     updated="$(sed -n 's/^  updated_at: //p' <<<"$out")"
