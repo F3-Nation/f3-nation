@@ -504,7 +504,7 @@ describe("account merge requests", () => {
     });
   });
 
-  it("allows an old email once per request, in any letter case or padding", async () => {
+  it("rejects case duplicates per request and space-padded emails", async () => {
     await fixture(async (tx) => {
       const first = await openRequest(
         tx,
