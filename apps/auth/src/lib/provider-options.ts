@@ -28,11 +28,15 @@ export interface AuthOptionsInput {
   baseURL: string;
   secret: string;
   /**
-   * F3_API_AUDIENCE: the API's resource identifier. Env validation requires it
-   * at runtime; it is missing only while `next build` loads the routes with
-   * validation skipped, and the plugin can't start with an empty resource.
+   * F3_API_AUDIENCE: the API's resource identifier. Required, except while
+   * `next build` loads the routes with env validation skipped.
    */
   apiAudience: string | undefined;
+  /**
+   * True only during `next build`, which constructs the provider once
+   * without its environment. Then a missing apiAudience is allowed.
+   */
+  building?: boolean;
   /** Delivers an emailed sign-in code. */
   sendSignInCode: (email: string, code: string) => Promise<void>;
   /** Accept plain-http localhost redirect URIs (local development only). */
@@ -101,6 +105,9 @@ async function needsOnboarding(
 
 export function buildAuthOptions(input: AuthOptionsInput) {
   const { db } = input;
+  if (!input.apiAudience && !input.building) {
+    throw new Error("F3_API_AUDIENCE is not set");
+  }
 
   return {
     baseURL: input.baseURL,

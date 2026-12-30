@@ -346,6 +346,28 @@ describe("authorization code flow", () => {
     expect(row!.meta?.onboarding_completed).toBeUndefined();
   });
 
+  it("keeps the user's other meta keys", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    await provider.db
+      .update(users)
+      .set({ meta: { home_region_nudge_opt_out: true } })
+      .where(eq(users.id, userId));
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Pat",
+        lastName: "Smith",
+      }),
+    ).toEqual({ ok: true });
+    const [row] = await provider.db
+      .select({ meta: users.meta })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row!.meta?.home_region_nudge_opt_out).toBe(true);
+    expect(row!.meta?.onboarding_completed).toEqual(expect.any(String));
+  });
+
   it("keeps an existing home region when the field is left empty", async () => {
     const email = newEmail();
     await provider.signIn(email);
