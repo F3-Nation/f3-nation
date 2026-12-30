@@ -39,7 +39,7 @@ const ENDPOINT = `${BASE_URL}${BASE_PATH}`;
 const ISSUER = BASE_URL;
 const REDIRECT_URI = "https://phase3-client.example.com/callback";
 const PUBLIC_REDIRECT_URI = "com.f3nation.phase3test:/oauth2redirect";
-// Created while the file loads, like the shared signing key.
+// Generate the legacy key outside the test so RSA key generation cannot consume its timeout.
 const { publicKey: legacyPublicKey } = await generateKeyPair("RS256");
 
 function base64url(input: Buffer): string {
@@ -243,6 +243,16 @@ it("gives every test instance the same signing key", async () => {
   expect(flow.keys).toHaveLength(1);
   expect(single.keys).toEqual(flow.keys);
   expect((await createFlowAuth({}).auth.api.getJwks()).keys).toEqual(flow.keys);
+});
+
+it("isolates signing-key rows between test instances", () => {
+  const first = createFlowAuth({}).memoryDb.jwks;
+  const second = createFlowAuth({}).memoryDb.jwks;
+
+  expect(first).toHaveLength(1);
+  expect(second).toHaveLength(1);
+  expect(first).not.toBe(second);
+  expect(first?.[0]).not.toBe(second?.[0]);
 });
 
 describe("Better Auth instance (#876 Phase 3) — apps/auth/src/lib/better-auth.ts", () => {
