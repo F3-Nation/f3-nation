@@ -26,6 +26,9 @@ from scripts import calendar_images
 from scripts.calendar_images import _calendar_time_sort_key, _normalize_label_value, _prepare_calendar_labels
 from tests import log_privacy
 
+# Captured before the fixture replaces it with a no-op, for tests that need real pandas writes.
+REAL_TO_CSV = pd.DataFrame.to_csv
+
 
 def v1_filename(region_id=1, week="current", timestamp="20260930T100000000000Z", fingerprint="a" * 64):
     return f"{region_id}-{week}-v1-{timestamp}-{fingerprint}-abcdefghij.png"
@@ -266,7 +269,7 @@ def calendar_generation(monkeypatch):
     def export(style, filename, **kwargs):
         exports.append((filename, style.data.copy()))
 
-    def run(rows, at, force=False, special_events=None):
+    def run(rows, at, force=False, special_events=None, region_name="Test region"):
         nonlocal now, pending
         pending = None
         now = at
@@ -274,7 +277,7 @@ def calendar_generation(monkeypatch):
         space.settings = deepcopy(settings)
         monkeypatch.setattr(calendar_images, "get_session", MagicMock(side_effect=[session]))
         session.query.return_value.all.side_effect = [
-            [(SimpleNamespace(id=1, name="Test region"), None, space)],
+            [(SimpleNamespace(id=1, name=region_name), None, space)],
             rows,
             [],
             *([special_events] if special_events is not None else []),
@@ -1118,6 +1121,23 @@ def test_content_changes_invalidate_images_even_with_old_timestamps(calendar_gen
         assert image_metadata(settings, now + timedelta(hours=1))[1] != image_metadata(before, now)[1]
     assert session.commit.call_count == 2
     assert run(changed, now + timedelta(hours=2)) == []
+
+
+@pytest.mark.parametrize("region_name", ["North/South", "North South"])
+def test_region_names_with_path_characters_render_without_debug_files(
+    calendar_generation, monkeypatch, tmp_path, capsys, region_name
+):
+    run, row, settings, _ = calendar_generation
+    monkeypatch.chdir(tmp_path)
+    # Keep the real pandas writer so a parent-directory error would fail this test again.
+    monkeypatch.setattr(pd.DataFrame, "to_csv", REAL_TO_CSV)
+    now = datetime(2026, 9, 30, 10)
+
+    exports = run([row("AO", now, region_name=region_name)], now, region_name=region_name)
+
+    assert len(exports) == 1
+    assert f"Running for {region_name}" in capsys.readouterr().out
+    assert not list(tmp_path.rglob("debug_*"))
 
 
 @pytest.mark.parametrize("changed_index", [0, 1, 2])
