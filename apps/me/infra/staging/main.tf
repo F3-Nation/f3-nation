@@ -70,13 +70,10 @@ module "app" {
     "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
     "roles/run.serviceAgent"              = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
   }
-  extra_service_accounts = [local.compute_email, google_service_account.gcs_upload.email]
+  extra_service_accounts = [local.compute_email]
 
   secrets = {
     "oauth-client-secret" = []
-    "gcs-credentials"     = []
-    "f3-api-key"          = []
-    "session-secret"      = []
   }
 
   env = {
@@ -89,29 +86,7 @@ module "app" {
     F3_CHANNEL             = "staging"
     APPS_DIRECTORY_ENABLED = "false"
   }
-  # Earlier releases mount it as GCS_CREDENTIALS, so their revisions need it
-  # to start.
-  retained_secrets = ["gcs-credentials"]
-  # No code reads these. Their deletion protection is off so the change that
-  # removes them from secrets can delete them.
-  deletable_secrets = ["gcs-credentials", "f3-api-key", "session-secret"]
   env_secrets = {
     OAUTH_CLIENT_SECRET = "oauth-client-secret"
   }
-}
-
-# This account has a user-managed key, which isn't declared: a key declared
-# here would put the private key in state.
-resource "google_service_account" "gcs_upload" {
-  project      = local.project_id
-  account_id   = "gcs-upload"
-  display_name = "GCS Upload"
-}
-
-data "google_iam_policy" "nobody" {}
-
-# Nobody may act as the account.
-resource "google_service_account_iam_policy" "gcs_upload" {
-  service_account_id = google_service_account.gcs_upload.name
-  policy_data        = data.google_iam_policy.nobody.policy_data
 }
