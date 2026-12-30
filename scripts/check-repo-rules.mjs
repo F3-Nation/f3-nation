@@ -319,8 +319,10 @@ for (const f of files) {
 
 // Each `next dev` or `next start` needs the flag itself: one passed to another
 // command in the script does nothing. When the flag repeats, Next uses the last.
+const commandsIn = (script) => script.split(/&&|\|\||[;|&\n]/);
+
 function nextOnEveryInterface(script) {
-  return script.split(/&&|\|\||[;|&\n]/).some((command) => {
+  return commandsIn(script).some((command) => {
     const next = /\bnext\s+(?:dev|start)\b(.*)$/.exec(command);
     if (!next) return false;
     const hosts = [...next[1].matchAll(/\s(?:-H|--hostname)(?:\s+|=)(\S+)/g)];
@@ -328,10 +330,35 @@ function nextOnEveryInterface(script) {
   });
 }
 
+// apps/api listens on every interface unless F3_API_HOST is set, which a
+// deployment needs. A script that no longer names the server also fails, so
+// moving that file can't switch this check off.
+function apiOnEveryInterface(script) {
+  const servers = commandsIn(script).filter((c) =>
+    /\bsrc\/server\.ts\b/.test(c),
+  );
+  return (
+    servers.length === 0 ||
+    servers.some((command) => {
+      const [assignments] = /^\s*(?:[A-Za-z_]\w*=\S*\s+)*/.exec(command);
+      const hosts = [...assignments.matchAll(/(?:^|\s)F3_API_HOST=(\S*)/g)];
+      return hosts.at(-1)?.[1] !== "127.0.0.1";
+    })
+  );
+}
+
 for (const f of files.filter((f) => basename(f) === "package.json")) {
   const text = read(f);
   if (text === null) continue;
-  for (const [name, script] of Object.entries(JSON.parse(text).scripts ?? {})) {
+  const scripts = JSON.parse(text).scripts ?? {};
+  if (f === "apps/api/package.json" && apiOnEveryInterface(scripts.dev ?? "")) {
+    fail(
+      f,
+      "scripts.dev must start src/server.ts with F3_API_HOST=127.0.0.1, or every device on the network can reach it",
+      "AGENTS.md",
+    );
+  }
+  for (const [name, script] of Object.entries(scripts)) {
     if (nextOnEveryInterface(script)) {
       fail(
         f,

@@ -232,6 +232,12 @@ expect "host flag on another command fails" 1 "apps/web/package.json" '{"scripts
 expect "a later host flag that overrides loopback fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 --hostname=0.0.0.0"}}' "scripts.dev"
 expect "every next command in a script is checked" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 & next start"}}' "scripts.dev"
 expect "next on loopback and next build pass" 0 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 -p 3000","build":"next build"}}'
+expect "API dev server without a host fails" 1 "apps/api/package.json" '{"scripts":{"dev":"TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "API dev server on every interface fails" 1 "apps/api/package.json" '{"scripts":{"dev":"TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} F3_API_HOST=0.0.0.0 pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "API host set on another command fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 true && pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "a later API host that overrides loopback fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 F3_API_HOST=0.0.0.0 pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "API dev script that names no server fails" 1 "apps/api/package.json" '{"scripts":{"dev":"pnpm with-env tsx watch src/main.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "API on loopback passes, and its deployed start isn't checked" 0 "apps/api/package.json" '{"scripts":{"dev":"TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} F3_API_HOST=127.0.0.1 pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts","start":"node dist/server.js"}}'
 expect "comment marker in a tagged dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT $a$/* $$ $a$;\nCREATE INDEX CONCURRENTLY i ON t (c);' "0002_y.sql:2"
 expect "comment in a dollar-quoted body passes" 0 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\n-- no INDEX CONCURRENTLY here\nEND $$;'
 expect "escaped quote in an E string hides nothing" 1 "packages/db/drizzle/0002_y.sql" "SELECT E'\\'/*'; CREATE INDEX CONCURRENTLY i ON t (c);" "CONCURRENTLY"
