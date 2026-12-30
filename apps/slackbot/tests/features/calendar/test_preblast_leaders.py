@@ -173,7 +173,8 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
         start_date=date(2026, 11, 2),
         start_time="0530",
         end_time="0615",
-        event_type_ids=[5],
+        event_type_ids=[5, 6],
+        event_type_names=["Ruck & Run", "@channel"],
         event_tag_ids=[],
         meta={},
     )
@@ -202,6 +203,7 @@ def test_build_preblast_info_filters_leaders_for_q_line_and_actions(viewer, expe
         )
 
     lines = info.preblast_blocks[0]["text"]["text"].splitlines()
+    assert "*Event Type:* Ruck &amp; Run / @\u2060channel" in lines
     assert f"*Q:* <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
     assert f"*HCs:* <@{SLACK_IDS[PAX_USER]}> <@{SLACK_IDS[CO_Q_USER]}> <@{SLACK_IDS[Q_USER]}>" in lines
     assert info.user_is_q is expected_is_q

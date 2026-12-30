@@ -6,6 +6,8 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 import unittest
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from application.event_type import EventTypeData
 from application.event_type.service import EventTypeService
 from features.calendar.event_type import (
@@ -598,6 +600,28 @@ class EventTypeAcronymUniqueTest(unittest.TestCase):
 
         service.update_org_specific_type.assert_called_once_with(42, "Ruck Club", "Ru", "second_f")
         mock_send_error.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["created", "edited", "deleted"])
+def test_the_log_message_shows_the_event_type_as_plain_text(action):
+    with (
+        patch("features.calendar.event_type.post_bot_log") as bot_log,
+        patch("features.calendar.event_type._build_event_type_service") as build_service,
+    ):
+        service = build_service.return_value
+        service.get_all_event_types_for_org.return_value = [_make_type(id=42, name="<!channel>")]
+        if action == "deleted":
+            body = {
+                "user": {"id": "U123"},
+                "actions": [{"action_id": f"{EVENT_TYPE_EDIT_DELETE}_42", "selected_option": {"value": "Delete"}}],
+            }
+            handle_event_type_edit_delete(body, MagicMock(), MagicMock(), {}, MagicMock())
+        else:
+            metadata = '{"edit_event_type_id": 42}' if action == "edited" else "{}"
+            body = _submission_body(name="<!channel>", category="first_f", acronym="CH", metadata=metadata)
+            handle_event_type_add(body, MagicMock(), MagicMock(), {}, MagicMock())
+
+    assert f"Event type {action}: &lt;!channel&gt; by <@U123>" in bot_log.call_args.kwargs["text"]
 
 
 class BuildEventTypeServiceTest(unittest.TestCase):

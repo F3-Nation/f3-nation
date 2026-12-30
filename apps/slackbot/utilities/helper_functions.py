@@ -1137,6 +1137,11 @@ def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
     return escape_mrkdwn(name[:limit]) + "…"
 
 
+def plain_name(name: str) -> str:
+    """A name shown as plain text in mrkdwn: escaped, cut short when very long, and with any mention defused."""
+    return defuse_mentions(listed_name(name))
+
+
 # Leaves room in a Slack section for the sentence around the names.
 LISTED_NAMES_LIMIT = 2000
 

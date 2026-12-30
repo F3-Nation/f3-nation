@@ -117,6 +117,28 @@ def test_lineup_shows_the_qs_name_literally():
     assert "<!channel>" not in block["text"]["text"]
 
 
+@pytest.mark.parametrize("closed,q_user_id", [(True, None), (False, 1), (False, None)])
+@pytest.mark.parametrize(
+    "name,shown",
+    [
+        ("Ruck & Run", "Ruck &amp; Run"),
+        ("<!channel>", "&lt;!channel&gt;"),
+        ("@channel", "@\u2060channel"),
+        ("&" * 3000, "&amp;" * 200 + "…"),
+    ],
+)
+def test_lineup_shows_the_event_type_as_plain_text(closed, q_user_id, name, shown):
+    item = _lineup_item(PLACEHOLDER)
+    item.event_type.name = name
+    item.q_user_id = q_user_id
+    if closed:
+        item.event.series_exception = q_lineups.Series_Exception.closed
+
+    (block,) = q_lineups.build_lineup_blocks([item], SimpleNamespace(name="Synthetic AO"))
+
+    assert block["text"]["text"].splitlines()[1] == f"{shown} 0530"
+
+
 def test_signing_up_on_a_combined_lineup_refreshes_it_with_ao_names_shown_literally(monkeypatch):
     monkeypatch.setattr(q_lineups, "get_user", lambda *_a, **_k: SimpleNamespace(user_id=42))
 
