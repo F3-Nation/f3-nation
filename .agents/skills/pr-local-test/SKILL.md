@@ -108,9 +108,16 @@ The user can interrupt at any point; treat "stop" or "abort" as an exit, which m
      (or `ss` on Linux). Install hints are in `reference.md`.
    - Docker running: `docker info` (fixes in `reference.md`).
    - GitHub access, through the repo's
-     [read pre-flight](../../../AGENTS.md#writing-to-github), run from `<repo root>`. A failure
-     here is a stop. Then run the write pre-flight; if only that fails, it isn't a stop: set
-     `CAN_POST=false`, and the plan says feedback is drafted but not posted.
+     [read pre-flight](../../../AGENTS.md#writing-to-github). Nothing has checked whose code is in
+     the current folder yet, so run the script from `origin/main`, not from the folder's files:
+
+     ```bash
+     check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh
+     ```
+
+     A failure here is a stop. Then run the write pre-flight, the same command with
+     `--require-write` at the end; if only that fails, it isn't a stop: set `CAN_POST=false`, and
+     the plan says feedback is drafted but not posted.
 
 ## Phase 1 — Create the sandbox
 
@@ -438,7 +445,7 @@ Run this phase's `gh` commands from `<repo root>`: `down --keep-drafts` has alre
 Results (`templates.md` → **Results**), when:
 
 - the run is draft-only;
-- `CAN_POST` is false, or the write pre-flight (run from `<repo root>`) fails;
+- `CAN_POST` is false, or the GitHub write-access pre-flight (run from `<repo root>`) fails;
 - the PR's head moved since the test: compare `gh pr view <N> --json headRefOid` with
   `jq -r .tested_sha $RUN/state.json`. Triage counts a passing review whatever commit it was
   made on, so say the results are for the older commit and ask whether to re-test the new one

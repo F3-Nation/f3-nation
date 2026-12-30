@@ -83,7 +83,7 @@ the branch it created as `LOCAL_BRANCH`.
 
 Only with `--local-test`. Run [`pr-local-test`](../pr-local-test/SKILL.md) on the PR URL in a
 subagent with a fresh context, giving it the URL but not your reasoning, and tell it to return
-its results and draft review to you and never post them. Like `pr-review-inline`, it checks the
+its results and draft review to you and never post them. It checks the
 PR out in a worktree of its own: leave `WT` first (in Claude Code, `ExitWorktree` with
 `action: "keep"`) and return to it for the fixes.
 
