@@ -118,9 +118,9 @@ Never use the user's own browser (e.g. Claude in Chrome): it holds their real si
   Phase 0) and `<S> list` shows no other run, delete the folder. Otherwise delete only your
   `<run-id>-*` files and tell the user the rest is there.
 - **Google Maps.** The Map needs a real `F3_GOOGLE_API_KEY`; `setup` copies it from the user's
-  `apps/map/.env` and `apps/admin/.env`. If it printed `MAPS_KEY=none`, the desktop Map page crashes with
-  `InvalidKeyMapError`. Then block `maps.googleapis.com` in the run's context and use a phone
-  viewport (390×844), where the workout panel opens as a drawer, and say so in the results.
+  `apps/map/.env` and `apps/admin/.env`. If it printed `MAPS_KEY=none`, the page
+  says "Google Maps isn't available right now" where the map would be. Then only the side panel can
+  be tested, at tablet and desktop size: every other control sits on the map. Say so in the results.
   Loading Google's map tiles with the user's key isn't "test traffic"; it's fine.
 
 ### `apps/api` directly

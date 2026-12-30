@@ -21,10 +21,10 @@ bash $S results <run-id> <pr> <full sha> <new folder>
   Map. It gives the apps the Maps test key, whose daily caps are shared by every run (300 map loads,
   100 search suggestions, 50 place lookups).
   - Needs it: what Google draws or answers (the map itself, its pins, moving and zooming, place
-    search), and the Map page at desktop size, which crashes without a key.
-  - Doesn't: the API, the database, every other app, and the Map's own panels and forms. Check those
-    at phone size with Google blocked before the page opens:
-    `await page.route("https://maps.googleapis.com/**", (route) => route.abort())`.
+    search), and the buttons and panels on top of the map. At phone size that is every control.
+  - Doesn't: the API, the database, every other app, and the Map's side panel, which shows at tablet
+    and desktop size. Without the key, the page says "Google Maps isn't available right now" where
+    the map would be.
   - When you do pass it, open the Map only as often as the checks need, and say in the report which
     check needed the key.
 - `--browsers "chromium webkit"` adds Safari's engine.
@@ -60,6 +60,18 @@ check("anonymous requests cannot list users, but admins can", async () => {
 });
 
 serve("map");
+const sizes = ["tablet", "desktop"];
+checkAtEachSize("the Map's side panel loads", { sizes }, async (page) => {
+  await page.goto(url("map"), { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("Nearby workouts").first()).toBeVisible({
+    timeout: 60_000,
+  });
+});
+```
+
+This one waits for the map itself, so it needs `--maps`:
+
+```js
 checkAtEachSize("the Map loads", {}, async (page) => {
   await page.goto(url("map"), { waitUntil: "domcontentloaded" });
   await expect(page.locator(".gm-style").first()).toBeVisible({
