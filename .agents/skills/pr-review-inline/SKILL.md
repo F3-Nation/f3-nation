@@ -140,7 +140,8 @@ REVIEW_DIR="$(mktemp -d /tmp/pr-review.XXXXXX)" && mkdir "$REVIEW_DIR/bodies"
   with the commands in [`reviewer-brief.md`](reviewer-brief.md)'s "Where to read". The files in
   the current folder are the user's own, at some other version: `git grep` without a commit, or a
   file-reading or search tool, silently answers from those instead.
-- **Quote every path** in single quotes. A file name can contain `$(...)` or backticks.
+- **Quote every path** in single quotes, and write each single quote inside it as `'\''`. A file
+  name can contain `$(...)`, backticks, or a quote that ends the string early and lets them run.
 - `git merge-tree --write-tree` exits 0 for a clean merge and 1 for conflicts (listing the
   files). Exit 1 is a result, not a failure: record it and keep going. Any other exit status
   means the check itself failed, so report the conflict state as unknown. The file list is
@@ -235,8 +236,9 @@ places a change can run code on a reviewer's machine or in CI, or change what ou
 - `AGENTS.md`, `REVIEW.md`, `CLAUDE.md`, `.agents/skills/`, `.github/copilot-instructions.md`, and other
   agent instructions, since they change what reviewers' and authors' agents do
 - new or changed outbound URLs, `.npmrc`, `scripts/`, Docker and Next.js config
-- symbolic links and submodules (`new file mode 120000` and `160000` in the diff): once checked
-  out, a link can open a file outside the repository
+- symbolic links and submodules: any file the diff shows with mode `120000` or `160000`, on an
+  `index` line (an existing one repointed) as well as a `new file mode` or `new mode` line. Once
+  checked out, a link can open a file outside the repository
 
 A legitimate change in one of these is still recorded, so a human knows where to look. Only a
 real defect becomes an inline finding; the checklist itself is report content and is never

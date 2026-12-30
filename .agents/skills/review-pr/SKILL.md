@@ -340,6 +340,8 @@ Tell the reviewer, in plain language:
 - What is left to them: the final hand review and approval, and any decision a stop left open.
 - Unless the PR is merged or closed, how to resume: `review-pr <PR URL>`.
 
-Both skills clean up after themselves. Before ending, check `git worktree list`
-and `bash <repo root>/.agents/skills/pr-local-test/scripts/prt.sh list` for anything this run's
-sub-agents left behind, and name it with the command that removes it.
+Both skills clean up after themselves. Before ending, check `git worktree list`,
+`git for-each-ref 'refs/pr-review-inline/<PR>-*'` and
+`bash <repo root>/.agents/skills/pr-local-test/scripts/prt.sh list` for anything this run's
+sub-agents left behind, plus any review folder the inline review reported keeping, and name each
+with the command that removes it.

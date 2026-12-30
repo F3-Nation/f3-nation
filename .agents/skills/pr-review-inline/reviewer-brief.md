@@ -31,13 +31,18 @@ git diff [BASE_SHA]..[HEAD_SHA]
 git show '[HEAD_SHA]:<path>' | cat -n              a whole file, with line numbers
 git show '[HEAD_SHA]:<folder>/'                    what a folder holds
 git grep -n -e '<pattern>' [HEAD_SHA] -- '<path>'  search; without -- '<path>', the whole repo
-git grep -l -e '' [HEAD_SHA] -- '*<name>*'         find files by name
+git diff --name-only 4b825dc642cb6eb9a060e54bf8d69288fbee4904 [HEAD_SHA] -- '*<name>*'
+                                                   find files by name (that id is git's empty tree)
 git log [HEAD_SHA] -- '<path>'                     history
 
 The files in that folder belong to the person running the review and are at another version.
 Don't open or search them, with these commands or any other tool: git grep without a commit
-silently searches them. Write the commit out and put paths in single quotes, as above: zsh mangles
-"$SHA:apps/x" when the commit is in a variable.
+silently searches them. Write the commit out, as above: zsh mangles "$SHA:apps/x" when the commit
+is in a variable.
+
+Put every path and pattern in single quotes, and write each single quote inside one as `'\''`. The
+PR's author chose those names, and one holding a quote and $(...) would otherwise run a command on
+this computer.
 
 ## Repo standards
 Read the standards below from this source, before anything else: [STANDARDS_SOURCE]
