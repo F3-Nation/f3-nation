@@ -101,7 +101,7 @@ run_json() {
     path: ".github/workflows/pr-sandbox-test.yml", head_branch: "main", head_sha: $main,
     display_title: "PR 7 at \($sha)", head_repository: {full_name: "F3-Nation/f3-nation"}}' | jq "$1" >"$GH_DIR/run.json"
 }
-runs_json() { jq -n --arg t "PR 7 at $sha" --argjson n "$1" '{workflow_runs: [range($n) | {id: ., display_title: $t, conclusion: "success", run_attempt: 1}]}' >"$GH_DIR/runs.json"; }
+runs_json() { jq -n --arg t "PR 7 at $sha" --argjson n "$1" '{workflow_runs: [range($n) | {id: ., display_title: $t, conclusion: "success", run_attempt: 1, event: "workflow_dispatch", head_branch: "main"}]}' >"$GH_DIR/runs.json"; }
 
 # shellcheck disable=SC2016 # sent as written
 echo 'check("a", () => {}); // "quotes" $HOME `id`' >"$tmp_dir/plan.mjs"
@@ -153,7 +153,11 @@ allow() {
   jq -n --argjson others "$others" --slurpfile own "$GH_DIR/run.json" --arg t "PR 7 at $sha" \
     '{workflow_runs: ($others + [$own[0] + {display_title: $t, conclusion: null},
       {id: 1, run_attempt: 9, run_started_at: "0", display_title: "PR 7 at x", conclusion: "success"},
-      {id: 2, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "skipped"}])}' >"$GH_DIR/runs.json"
+      {id: 2, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "skipped"}]
+      | map({event: "workflow_dispatch", head_branch: "main"} + .)
+      # A pull request can change its own copy of the workflow to run by itself, under any title.
+      | . + [{event: "pull_request", head_branch: "main"}, {event: "workflow_dispatch", head_branch: "other"}
+        | . + {id: 3, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "success"}])}' >"$GH_DIR/runs.json"
   sandbox allow "$id" "${ALLOW_PR:-7}" "$sha"
 }
 expect "a first run" 0 "ALLOWED run 1 of 3" allow 10 1 T1
