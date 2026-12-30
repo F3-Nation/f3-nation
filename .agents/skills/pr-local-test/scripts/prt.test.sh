@@ -114,7 +114,9 @@ if [ "\$1" = api ]; then
   exit 0
 fi
 [ -z "\${PRT_TEST_VIEW_FAIL-}" ] || exit 1
-echo '{"state":"OPEN","headRefOid":"'"\${PRT_TEST_HEAD-\$(git -C "$origin" rev-parse refs/pull/1/head)}"'","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"'"\${PRT_TEST_URL-$origin/pull/1}"'","author":'"\${PRT_TEST_AUTHOR-{\"login\":\"me\"\}}"',"headRepositoryOwner":'"\${PRT_TEST_HEAD_OWNER-{\"login\":\"me\"\}}"'}'
+# A default with braces in it needs a variable: bash 3.2 keeps the backslash of an escaped one.
+me='{"login":"me"}'
+echo '{"state":"OPEN","headRefOid":"'"\${PRT_TEST_HEAD-\$(git -C "$origin" rev-parse refs/pull/1/head)}"'","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"'"\${PRT_TEST_URL-$origin/pull/1}"'","author":'"\${PRT_TEST_AUTHOR-\$me}"',"headRepositoryOwner":'"\${PRT_TEST_HEAD_OWNER-\$me}"'}'
 EOF
 cat >"$bin/curl" <<'EOF'
 #!/usr/bin/env bash
