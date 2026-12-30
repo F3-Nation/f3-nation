@@ -117,21 +117,31 @@ check_root() {
   chmod 700 "$ROOT"
 }
 
+# Does anything answer at address $1, port $2?
+answers() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
+# Every listener, from `ss`, which leaves out the pid of another user's program. Fails without `ss`,
+# or when it fails, and then `lsof` is asked, which leaves out such a program altogether.
+all_listeners() { command -v ss >/dev/null 2>&1 && ss -ltnp 2>/dev/null; }
 listening() {
-  if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  local all
+  if all=$(all_listeners); then
+    grep -qE "[:.]$1[[:space:]]" <<<"$all"
   else
-    ss -ltn 2>/dev/null | grep -qE "[:.]$1[[:space:]]"
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 || answers 127.0.0.1 "$1" || answers ::1 "$1"
   fi
 }
 
 st() { jq -r "$1" "$RUN_DIR/state.json"; }
 
+# Each step is checked, because `set -e` is off inside a function called before `||`.
 st_set() {
   local tmp
-  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX")
-  jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp"
-  mv "$tmp" "$RUN_DIR/state.json"
+  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX") || return 1
+  if jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp" && mv "$tmp" "$RUN_DIR/state.json"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
 }
 
 # Variable names an env file declares, commented-out examples included: a template that only
@@ -202,6 +212,36 @@ port() { st ".ports.$1"; }
 
 pg_container() { docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=postgres" | head -1; }
 
+# Did process group $1 start program $2? The program can be in a process group of its own, so this
+# follows its parents.
+started_by() {
+  local pid="$2" pgid ppid
+  while [ "${pid:-0}" -gt 1 ]; do
+    read -r pgid ppid < <(ps -o pgid=,ppid= -p "$pid" 2>/dev/null) || return 1
+    [ "$pgid" != "$1" ] || return 0
+    pid=$ppid
+  done
+  return 1
+}
+# Did process group $1 start everything that listens on port $2? Two programs can share a port, one
+# on IPv4 and one on IPv6, and `localhost` can reach either.
+group_listens() {
+  local pid pids all found
+  if all=$(all_listeners); then
+    found=$(grep -E "[:.]$2[[:space:]]" <<<"$all")
+    ! grep -qv 'pid=' <<<"$found" || return 1
+    pids=$(grep -oE 'pid=[0-9]+' <<<"$found" | cut -d= -f2)
+  else
+    # One line per socket, such as `tIPv4 n127.0.0.1:3000`, after a line with its program's pid.
+    found=$(lsof -nP -iTCP:"$2" -sTCP:LISTEN -Fptn 2>/dev/null | awk '/^p/; /^t/ { t = $0 } /^n/ { print t, $0 }')
+    # A listener missing from the snapshot may be hidden or newly started; ownership is unconfirmed.
+    ! answers 127.0.0.1 "$2" || grep -qE ' n(127\.0\.0\.1|\*):' <<<"$found" || return 1
+    ! answers ::1 "$2" || grep -qE '^tIPv6 n(\[::1\]|\*):' <<<"$found" || return 1
+    pids=$(sed -n 's/^p//p' <<<"$found")
+  fi
+  [ -n "$pids" ] || return 1
+  for pid in $pids; do started_by "$1" "$pid" || return 1; done
+}
 group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 
 # --------------------------------------------------------------------------- init
@@ -396,9 +436,12 @@ cmd_init() {
 }
 
 # --------------------------------------------------------------------------- setup
+# Lefthook's install script writes the hooks that every checkout of this repository shares, so they
+# would run this run's copy of Lefthook on the user's own commits. It skips that when CI is set,
+# unless LEFTHOOK is 1 or true.
 pnpm_install() {
   local sha; sha=$(git -C "$WT" rev-parse --short HEAD)
-  (cd "$WT" && pnpm install --frozen-lockfile) >"$RUN_DIR/logs/install-$sha.log" 2>&1 \
+  (cd "$WT" && env -u LEFTHOOK CI=true pnpm install --frozen-lockfile) >"$RUN_DIR/logs/install-$sha.log" 2>&1 \
     || { tail -30 "$RUN_DIR/logs/install-$sha.log"; die "pnpm install failed at $sha"; }
 }
 
@@ -504,6 +547,45 @@ cmd_setup() {
 }
 
 # --------------------------------------------------------------------------- servers
+# Prints start script $1 changed to listen on port $2, so a run never collides with another
+# checkout. `serve` listens on every network interface unless it is given an address, so it always
+# gets the loopback one.
+start_command() {
+  local cmd
+  if [[ "$1" =~ (^|[^[:alnum:]_.-])serve([^[:alnum:]_.-]|$) ]]; then
+    serve_command "$1" "$2"
+    return
+  fi
+  cmd=$(printf '%s' "$1" | sed -E "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/") || return 1
+  if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
+  printf '%s\n' "$cmd"
+}
+
+# Accepts only settings, a known launcher, `serve` and plain arguments. In any other script the
+# address could go to the wrong program, or a second server could be left without one. `pnpm serve`
+# and `pnpm with-env serve` are refused because each can run a package script, which may bring an
+# address of its own or drop this one. So is a version, as in `serve@14`: when its port is taken,
+# `serve` moves to another one, and some versions then listen everywhere.
+serve_command() {
+  local safe='[A-Za-z0-9_./:=@-]' port="$2" form cmd word args=() kept=""
+  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm exec) +)?([A-Za-z0-9_./-]*/)?serve)(( +$safe+)*)\$"
+  [[ "$1" =~ $form ]] || return 1
+  cmd="${BASH_REMATCH[1]}"
+  read -ra args <<<"${BASH_REMATCH[6]}" || return 1
+  # It opens every address it is given, so all of them are left out before the run's one is added.
+  set -- ${args[@]+"${args[@]}"}
+  while [ $# -gt 0 ]; do
+    word="$1"; shift
+    case "$word" in
+      -l | --listen | -p | --port) [ $# -gt 0 ] && [[ "$1" != -* ]] || return 1; shift ;;
+      --listen=* | --port=* | -l=* | -p=*) ;;
+      --?* | -[A-Za-z] | [!-]*) kept="$kept $word" ;;
+      *) return 1 ;; # such as -sl, which is -s and -l in one
+    esac
+  done
+  printf '%s\n' "$cmd -l tcp://127.0.0.1:$port$kept"
+}
+
 cmd_serve() {
   load "$1"
   local app="${2:-}" mode="${3:-dev}" restart=false
@@ -515,7 +597,7 @@ cmd_serve() {
   p=$(port "$app")
   if [ "$(jq -r --arg a "$app" '[.servers[] | select(.app == $a)] | length' "$RUN_DIR/state.json")" != 0 ]; then
     $restart || die "$app already started; pass --restart"
-    stop_app "$app"
+    stop_or_die "$app"
   fi
   pkg=$(jq -r .name "$dir/package.json")
   script=$(jq -r --arg m "$mode" '.scripts[$m] // empty' "$dir/package.json")
@@ -528,57 +610,140 @@ cmd_serve() {
   else
     (cd "$WT" && pnpm --filter "$pkg" build) >"$RUN_DIR/logs/$app-build.log" 2>&1 \
       || { tail -30 "$RUN_DIR/logs/$app-build.log"; die "$app build failed"; }
-    # Some start scripts hard-code a port: rewrite the flag, or add one for `next start`.
-    cmd=$(printf '%s' "$script" | sed -E "s/(^|[[:space:]])(-p|--port|-l)([[:space:]]+|=)[^[:space:]]+/\1\2 $p/")
-    if [ "$cmd" = "$script" ] && printf '%s' "$script" | grep -q 'next '; then cmd="$script -p $p"; fi
+    cmd=$(start_command "$script" "$p") || die "couldn't set the port in $app's start script: $script"
+    # A build takes long enough for another program to take the port.
+    ! listening "$p" || die "port $p is already in use (lsof -nP -iTCP:$p -sTCP:LISTEN); not starting $app"
   fi
   export PRT_CMD="$cmd"
   pgid=$(cd "$dir" && PORT=$p bash -c 'set -m; nohup pnpm exec sh -c "$PRT_CMD" >"$0" 2>&1 </dev/null & echo $!' "$log")
   started=$(proc_start "$pgid")
   st_set --arg a "$app" --argjson port "$p" --arg m "$mode" --argjson g "$pgid" --arg s "$started" --arg l "$log" --arg c "$cmd" \
     '.servers += [{app:$a, port:$port, mode:$m, pgid:$g, started:$s, log:$l, command:$c}] | .phase = "testing"'
-  local i=0
+  local i limit="${PRT_START_SECONDS:-240}" # PRT_START_SECONDS is a test hook
+  local end=$((SECONDS + limit)) # the port checks take time too
   until listening "$p"; do
     group_alive "$pgid" || { tail -30 "$log"; die "$app exited before listening — see $log"; }
-    [ $i -lt 240 ] || { tail -30 "$log"; die "$app not listening on $p after 240s"; }
-    sleep 2; i=$((i + 2))
+    # It may be up on another port.
+    [ "$SECONDS" -lt "$end" ] || { stop_or_die "$app"; tail -30 "$log" || true; die "$app not listening on $p after ${limit}s, so it was stopped"; }
+    sleep 2
+  done
+  # Retry, because a listener can end between being listed and having its parents checked.
+  i=0
+  until group_listens "$pgid" "$p"; do
+    i=$((i + 1))
+    [ $i -lt 3 ] || { stop_or_die "$app"; die "couldn't confirm that $app is the only program on port $p, so it was stopped"; }
+    sleep 0.5
   done
   echo "SERVING $app ($mode) at http://localhost:$p  pgid=$pgid  log=$log"
 }
 
 proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
 
-# A saved group number can be reused by an unrelated job. Its leader was started by this run, so
-# a live leader must match the saved start time. A group outliving its leader can only be the
-# original one: the kernel doesn't reuse a pid that is still a process group id.
-group_is_ours() {
-  local g="$1" want="$2" have
-  have=$(proc_start "$g")
-  [ -z "$have" ] || { [ -n "$want" ] && [ "$have" = "$want" ]; }
+# Is `-<group>` or `<pid>` $1 still the one that started at $2? 0 yes, 1 no, 2 can't tell. A saved
+# number can be reused by an unrelated program, so its start time must match. A group outliving its
+# leader can only be the original one: the kernel doesn't reuse a pid that is still a process group id.
+same_target() {
+  local pid="${1#-}" want="$2" have
+  have=$(proc_start "$pid") || have=""
+  if [ -n "$have" ]; then
+    [ "$have" = "$want" ] || return 1
+  elif kill -0 -- "$pid" 2>/dev/null; then
+    return 2
+  else
+    case "$1" in -*) ;; *) return 1 ;; esac
+  fi
 }
 
-kill_group() {
-  local g="$1" started="${2:-}" i=0
-  group_alive "$g" || return 0
-  group_is_ours "$g" "$started" || { echo "SKIPPED process group $g: it no longer matches the process this run started" >&2; return 0; }
-  kill -TERM -- "-$g" 2>/dev/null || true
-  while group_alive "$g" && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-  group_alive "$g" || return 0
-  kill -KILL -- "-$g" 2>/dev/null || true
-  i=0
-  while group_alive "$g" && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
-  ! group_alive "$g"
+# What group $1's programs started outside that group, as `pnpm exec` does: a `<pid>` and its start
+# time per line. Only parents that are all still running show that, so any other program in the same
+# groups is listed as `?<pid>`.
+started_outside() {
+  local table
+  table=$(ps -Ao pid=,ppid=,pgid=,lstart=) && [ -n "$table" ] || return 1
+  awk -v g="$1" '
+    function ours(p,  i) {
+      for (i = 0; i < NR && p > 1 && (p in group); i++) {
+        if (group[p] == g) return 1
+        p = parent[p]
+      }
+      return 0
+    }
+    {
+      pid = $1; parent[pid] = $2; group[pid] = $3
+      sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); sub(/ +$/, ""); started[pid] = $0
+    }
+    END {
+      for (p in group) if (group[p] != g && ours(p)) { mine[p] = 1; joined[group[p]] = 1; print p "\t" started[p] }
+      for (p in group) if ((group[p] in joined) && !(p in mine)) print "?" p "\t" started[p]
+    }' <<<"$table"
+}
+# Stops `-<group>` or `<pid>` $1 if it still is the one that started at $2.
+stop_target() {
+  local signal i same
+  for signal in TERM KILL; do
+    kill -0 -- "$1" 2>/dev/null || return 0
+    # Checked before each signal: the number can be reused while the first one is waited on.
+    same=0
+    same_target "$1" "$2" || same=$?
+    [ "$same" != 1 ] || echo "SKIPPED $(target_name "$1"): it no longer matches the process this run started" >&2
+    [ "$same" = 0 ] || return 0
+    kill "-$signal" -- "$1" 2>/dev/null || true
+    i=0
+    while kill -0 -- "$1" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+  done
+}
+target_name() { case "$1" in -*) echo "process group ${1#-}" ;; *) echo "process $1" ;; esac; }
+left_running() {
+  local look="ps -o pid,ppid,pgid,command -p $1"
+  case "$1" in -*) look="pgrep -lg ${1#-}" ;; esac
+  echo "LEFT RUNNING $(target_name "$1"): couldn't stop it, or confirm that this run started it. To look at it: $look" >&2
 }
 
+# Stops app $1 and the programs that it verifiably started. LEFT is then whatever else may be this
+# run's and still runs. It is named, and stays in the app's record so a later stop names it again.
+# UNSAVED is $1 if the record couldn't be updated.
+LEFT="" UNSAVED=""
 stop_app() {
-  local app="$1" g started
-  while IFS=$'\t' read -r g started; do
-    [ -z "$g" ] || kill_group "$g" "$started" || die "$app (pgid $g) didn't exit"
-  done < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json")
-  st_set --arg a "$app" '.servers |= map(select(.app != $a))'
+  local app="$1" g started target found="" same=0
+  LEFT="" UNSAVED=""
+  IFS=$'\t' read -r g started < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json") || return 0
+  # Listed first: once a parent ends, nothing shows what it started.
+  if group_alive "$g"; then
+    same_target "-$g" "$started" || same=$?
+    if [ "$same" = 2 ] || { [ "$same" = 0 ] && ! found=$(started_outside "$g"); }; then
+      LEFT="-$g"
+      left_running "$LEFT"
+      return 0
+    fi
+  fi
+  found=$(printf '%s\n' "-$g"$'\t'"$started" "$found" "$(jq -r --arg a "$app" '.servers[] | select(.app == $a) | .left // empty' "$RUN_DIR/state.json")" \
+    | awk 'NF { key = $0; sub(/^\?/, "", key); if (!seen[key]++) print }')
+  while IFS=$'\t' read -r target started; do
+    case "$target" in "" | \?*) ;; *) stop_target "$target" "$started" ;; esac
+  done <<<"$found"
+  while IFS=$'\t' read -r target started; do
+    target="${target#\?}"
+    { [ -n "$target" ] && kill -0 -- "$target" 2>/dev/null; } || continue
+    same=0
+    same_target "$target" "$started" || same=$?
+    [ "$same" != 1 ] || continue
+    LEFT="$LEFT?$target"$'\t'"$started"$'\n'
+    left_running "$target"
+  done <<<"$found"
+  if [ -n "$LEFT" ]; then
+    st_set --arg a "$app" --arg l "$LEFT" '(.servers[] | select(.app == $a)).left = $l' || UNSAVED="$app"
+  else
+    st_set --arg a "$app" '.servers |= map(select(.app != $a))' || UNSAVED="$app"
+  fi
+  [ -z "$UNSAVED" ] || echo "NOT SAVED $app: couldn't record the result of stopping it" >&2
+}
+stop_or_die() {
+  stop_app "$1"
+  [ -z "$LEFT" ] || die "$1 may not have stopped completely; see what was left running above"
+  [ -z "$UNSAVED" ] || die "the run's state couldn't be updated"
 }
 
-cmd_stop() { load_run "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
+cmd_stop() { load_run "$1"; stop_or_die "${2:?app}"; echo "STOPPED ${2}"; }
 
 # --------------------------------------------------------------------------- helpers
 cmd_exec() {
@@ -658,7 +823,7 @@ cmd_update() {
   # The new commit may need another Node; stop before touching the run if it isn't installed.
   resolve_node "$new" || exit 3
   apps=$(jq -r '[.servers[].app] | join(" ")' "$RUN_DIR/state.json")
-  for a in $apps; do stop_app "$a"; done
+  for a in $apps; do stop_or_die "$a"; done
   checkout_wt "$new"
   # The new commit's templates may name variables the run was loaded without.
   isolate_env
@@ -721,21 +886,27 @@ cmd_down() {
   [ -f "$RUN_DIR/state.json" ] || { rm -rf "$RUN_DIR"; echo "REMOVED (no state)"; return 0; }
   WT=$(st .wt); MAIN=$(st .main); PROJECT=$(st .compose_project)
 
-  local g started pid p left="" pat
+  local app pid p ports left="" unstopped="" unsaved="" named="" pat
   pat="pr-local-test/$(st .run_id)/wt/"
-  while IFS=$'\t' read -r g started; do
-    [ -z "$g" ] || kill_group "$g" "$started" || true
-  done < <(jq -r '.servers[] | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json")
-  # Safety net: anything still running from this run's worktree (path is unique).
-  for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
-    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -TERM "$pid" 2>/dev/null || true ;; esac
+  ports=$(jq -r '.servers[].port' "$RUN_DIR/state.json")
+  for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do
+    stop_app "$app"
+    [ -z "$LEFT" ] || { unstopped="$unstopped $app"; named="$named$LEFT"; }
+    unsaved="$unsaved$UNSAVED"
   done
+  # A program that names this run's checkout may be left over from the run, or may be the user's own
+  # editor, so it is named and never stopped.
   sleep 1
   for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
-    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -KILL "$pid" 2>/dev/null || true ;; esac
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) ;; *) continue ;; esac
+    ! grep -q "^?$pid"$'\t' <<<"$named" || continue
+    left_running "$pid"
+    case "$unstopped" in *" unidentified") ;; *) unstopped="$unstopped unidentified" ;; esac
   done
-  for p in $(jq -r '.servers[].port' "$RUN_DIR/state.json"); do listening "$p" && left="$left $p"; done
-  if [ -n "$left" ]; then
+  for p in $ports; do listening "$p" && left="$left $p"; done
+  if [ -n "$unstopped" ]; then
+    echo "SERVERS_LEFT$unstopped (cleanup is incomplete: name what was left running above to the user; still listening:${left:- none})"
+  elif [ -n "$left" ]; then
     echo "SERVERS_STOPPED (still listening:$left, not in this run's process groups; name them to the user)"
   else
     echo "SERVERS_STOPPED"
@@ -767,19 +938,20 @@ cmd_down() {
 
   # Keep the run listed so a second down can remove its containers and volumes.
   if ! $docker_ok; then
-    st_set '.servers = [] | .phase = "docker_pending"'
+    st_set '.phase = "docker_pending"'
     exit 1
   fi
 
   if $keep_drafts; then
     rm -rf "$RUN_DIR/logs" "$RUN_DIR/keys" "$RUN_DIR/jar"
-    st_set '.servers = [] | .phase = "torn_down"'
+    st_set '.phase = "torn_down"'
     echo "KEPT_DRAFTS=$RUN_DIR"
   else
     rm -rf "$RUN_DIR"
     rmdir "$SLOTS" "$ROOT" 2>/dev/null || true
     echo "RUN_DIR_REMOVED"
   fi
+  [ -z "$unstopped$unsaved" ]
 }
 
 # --------------------------------------------------------------------------- list
