@@ -64,10 +64,9 @@ serve("map");
 const sizes = ["tablet", "desktop"];
 checkAtEachSize("the Map's side panel loads", { sizes }, async (page) => {
   await page.goto(url("map"), { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Nearby workouts").first()).toBeVisible({
-    timeout: 60_000,
-  });
-  await expect(page.getByText("Loading nearby workouts")).toHaveCount(0, {
+  // The heading shows before the workouts do, so this waits for a workout.
+  const list = page.getByTestId("nearby-locations");
+  await expect(list.getByRole("button").first()).toBeVisible({
     timeout: 60_000,
   });
 });
@@ -98,8 +97,8 @@ checkAtEachSize("the Map loads", {}, async (page) => {
 | `expect(locator)`, `assert(value, text)` | Playwright's waiting assertions, and a plain one                                                                                  |
 
 Assert something that only the finished page shows. A heading can appear while the data under it is
-still loading, and "no error text" also passes on a blank page. `signIn` leaves the page blank, so
-open the page you want to test after it.
+still loading, and "no error text" also passes on a blank page. `signIn` doesn't open or
+reload anything in the page, so go to the page you want to test after it.
 
 For a production build, call `serve("map", "start")` outside any check. A build can take longer than
 a check's four-minute limit.
