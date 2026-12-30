@@ -118,9 +118,9 @@ Never use the user's own browser (e.g. Claude in Chrome): it holds their real si
   Phase 0) and `<S> list` shows no other run, delete the folder. Otherwise delete only your
   `<run-id>-*` files and tell the user the rest is there.
 - **Google Maps.** The Map needs a real `F3_GOOGLE_API_KEY`; `setup` copies it from the user's
-  `apps/map/.env` and `apps/admin/.env`. If it printed `MAPS_KEY=none`, the desktop Map page crashes with
-  `InvalidKeyMapError`. Then block `maps.googleapis.com` in the run's context and use a phone
-  viewport (390×844), where the workout panel opens as a drawer, and say so in the results.
+  `apps/map/.env` and `apps/admin/.env`. If it printed `MAPS_KEY=none`, the page
+  says "Google Maps isn't available right now" where the map would be. Then only the side panel can
+  be tested, at tablet and desktop size: every other control sits on the map. Say so in the results.
   Loading Google's map tiles with the user's key isn't "test traffic"; it's fine.
 
 ### `apps/api` directly
@@ -173,13 +173,9 @@ answers with a 308 redirect, which plain `curl` reports in place of the real res
 
 - Results say the apps are still up, with `<S> info` URLs.
 - **New commits:** `<S> update $RUN` fetches the PR's newest commits, stops the servers, moves
-  the worktree, reinstalls, and applies new migrations. For a gated PR it stops at
-  `NEEDS_SCAN <old> -> <new>` (exit code 6) before running anything: scan
-  `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist and put what you
-  find in the fresh results. Pass `--scanned` only after a complete scan of that exact commit:
-  if the diff can't be read or fully checked, or something looks built to do harm, stop as
-  Phase 2c says. Otherwise run `<S> update $RUN --scanned <new>` without asking the user.
-  If the PR moved again meanwhile, it prints `NEEDS_SCAN` for the newer head. If it prints
+  the worktree, reinstalls, and applies new migrations. If the PR gained commits
+  that this repository has no record of making here, it stops with `NEEDS_APPROVAL=<sha>` (exit
+  code 6) before running anything: follow `SKILL.md` Phase 1 → **Commits from elsewhere**. If it prints
   `EXISTING_MIGRATIONS_CHANGED`, rebuild the database: `<S> down-db $RUN`, then `setup` (with
   `--at-base` if 2a called for it). Then restart the servers you need, re-run the checks
   touched by the new diff (`git -C "$RUN/wt" diff <old> <new>`), re-run every `SKILL.md` Phase 2a

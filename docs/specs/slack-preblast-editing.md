@@ -114,7 +114,11 @@ attendance while respecting Slack's presentation limits.
   unchanged. The current roster determines leadership regardless of who made
   the assignment.
   HC, Un-HC and taking an open Q remain self-service.
-- **AC-17** — GIVEN a Q or attendee with no account in the workspace the
+- **AC-17** — GIVEN an upcoming Q whose date, AO name and event types make a
+  button label longer than 75 characters WHEN the Q runs `/preblast` THEN the
+  picker opens and that button shows the first 74 characters and an ellipsis.
+  The button still opens the same event. `/backblast` does the same for past Qs.
+- **AC-18** — GIVEN a Q or attendee with no account in the workspace the
   preblast posts in WHEN it posts or is redrawn THEN they show as `@` and their
   F3 name, which mentions no one even when it reads as a mention, such as
   `channel` or a member's Slack handle. A name over 200 characters is cut short

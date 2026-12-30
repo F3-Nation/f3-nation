@@ -200,7 +200,7 @@ async function startDockerPostgres(): Promise<() => void> {
     "-e",
     `POSTGRES_DB=${DB_NAME}`,
     "-p",
-    `${PORT}:5432`,
+    `127.0.0.1:${PORT}:5432`,
     POSTGRES_IMAGE,
   ]);
   for (let i = 0; ; i++) {
