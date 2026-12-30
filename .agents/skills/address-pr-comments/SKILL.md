@@ -42,9 +42,16 @@ Check these before Step 1 and report everything missing in one message.
 Stop at the first failing check.
 
 **Check 0: Repo GitHub policy.** Read the repo's [GitHub write rules](../../../AGENTS.md#writing-to-github).
-Don't run their pre-flight script, `scripts/gh-check.sh`: the current folder may be a checkout of
-someone else's PR, and that would run the PR's copy of it. The requirements above and Check 1 cover
-its read check, and Check 2 makes its write check with `gh` alone.
+Run their pre-flight script from `origin/main`, never from the files in the current folder: that
+folder may be a checkout of someone else's PR, with the PR's copy of the script in it.
+
+```bash
+check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh
+```
+
+Put `GH_REPO=<owner>/<name>` before `bash` to check a repository other than the current checkout's,
+such as the one in a PR URL the user gave, and add `--require-write` at the end for the write check.
+If the script can't be read from `origin/main`, stop.
 
 Follow those rules — the `_written by <model_name>_` signature, draft PRs, resolving only the
 threads Step 5d allows — for the rest of this skill.
@@ -86,17 +93,11 @@ me="$(gh api user --jq .login)" && [ -n "$me" ] &&
       then "yours" else "draft only" end'
 ```
 
-- **`yours`**: the signed-in `gh` account opened it, from `BASE_REPO` or its own fork. Run the write
-  check below on `HEAD_REPO`, stop if it fails, and go on to Step 2.
+- **`yours`**: the signed-in `gh` account opened it, from `BASE_REPO` or its own fork. Run
+  Check 0's write check with `GH_REPO=<HEAD_REPO>`, stop if it fails, and go on to Step 2.
 - **`draft only`**: follow [Draft only](#draft-only-someone-elses-pr) instead of Steps 2 to 6.
 - **No output**: a lookup failed. Run it once more; if it still prints nothing, follow Draft only,
   and tell the user that the check failed, with `gh`'s error, rather than that the PR isn't theirs.
-
-The write check passes when this prints `WRITE`, `MAINTAIN` or `ADMIN`:
-
-```bash
-gh repo view <HEAD_REPO or BASE_REPO> --json viewerPermission --jq .viewerPermission
-```
 
 ## Draft only: someone else's PR
 
@@ -117,7 +118,8 @@ that, and offer the drafted change as a patch they can apply by hand.
    ```
 
    `--no-write-fetch-head` matters: another run in the same checkout may be about to check out the
-   commit its own fetch recorded in `FETCH_HEAD`. Use this `headRefOid` from here on. If either command fails, show the user its error and stop.
+   commit its own fetch recorded in `FETCH_HEAD`. Use this `headRefOid` from here on. If either
+   command fails, show the user its error and stop.
 
 2. **Fetch the feedback** with [Step 3](#step-3--fetch-all-feedback).
 3. **Check each comment against the code**, by [5a](#5a--code-changes)'s rules for weighing one,
@@ -145,9 +147,11 @@ that, and offer the drafted change as a patch they can apply by hand.
      the author. The terse reply forms don't apply, because they report a change that was made or
      declined.
    - **Resolve** is always no.
-   - The approval covers posting the replies and nothing else. Before presenting the plan, run
-     Check 2's write check on `BASE_REPO`; if it fails, don't offer to post, and give the user the
-     drafts.
+   - The approval covers posting the replies and nothing else. Nothing will run, so leave out
+     Step 4's list of commits made elsewhere, along with the base-branch fetch it needs: that fetch
+     overwrites `FETCH_HEAD`.
+   - Before presenting the plan, run Check 0's write check with `GH_REPO=<BASE_REPO>`; if it fails,
+     don't offer to post, and give the user the drafts.
 
 5. **Post the approved replies.** The PR may have changed while the plan waited, so first read
    `headRefOid` again and repeat Step 3. If a read fails, post nothing and show the error. If the
@@ -393,18 +397,24 @@ lockfile, hook config or scripts, say so in the plan so the user can decide.
 Opening the PR doesn't mean the user wrote every commit on it: anyone who can push to the branch
 can add one. So the plan also names `headRefOid` as the version that will run, and lists each
 commit this repository has no record of making on this computer. Get `BASE_SHA` with the first three
-commands in [Check commits from others](#check-commits-from-others):
+commands in [Check commits from others](#check-commits-from-others), stopping if one fails:
 
 ```bash
-git rev-list --count <headRefOid> ^<BASE_SHA>
-git rev-list <headRefOid> ^<BASE_SHA> \
-  | grep -vxFf <(git log -g --branches --format='%H %gs' | grep -E '^[0-9a-f]+ commit( \((initial|merge)\))?: ' | cut -d' ' -f1) \
-  | while read -r sha; do git log -1 --format='%H %an: %s' "$sha"; done
+(
+  commits="$(git rev-list <headRefOid> ^<BASE_SHA>)" && [ -n "$commits" ] || exit 1
+  log="$(git log -g --branches --format='%H %gs')" || exit 1
+  made="$(printf '%s\n' "$log" | sed -nE 's/^([0-9a-f]+) commit( \((initial|merge)\))?: .*/\1/p')" || exit 1
+  printf '%s\n' "$commits" | while read -r sha; do
+    case "$made" in *"$sha"*) ;; *) git log -1 --format='%H %an: %s' "$sha" || exit 1 ;; esac
+  done || exit 1
+  echo "complete: $(printf '%s\n' "$commits" | wc -l | tr -d ' ') commits checked"
+)
 ```
 
-If the first command fails, stop. The second reads git's local log of commits made here, because a
-commit's author is only text its maker chose. It prints nothing when every commit was made here. A
-teammate's push, a suggestion committed on GitHub, and the user's own amended, rebased or
+Without the `complete:` line, a step failed and the list may be missing commits: stop, and don't
+ask for approval. With it, every commit not listed above it was made here. The command goes by git's
+local log of commits made here, because a commit's author is only text its maker chose. A teammate's
+push, a suggestion committed on GitHub, and the user's own amended, rebased or
 other-computer commits all appear. Read each listed commit with `git show <sha>` and say in the
 plan who it names and what it does. Approving the plan approves those commits and no others: if the
 branch gains more before Step 5b's push, list them the same way and ask again before running or
