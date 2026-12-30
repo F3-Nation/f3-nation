@@ -5,8 +5,15 @@
 #   - init never writes through a PR-tracked `.env` symlink
 #   - load() makes the run's env authoritative over inherited settings, commented template keys
 #     included, and update re-applies that for the new commit's templates
-#   - update --scanned is bound to the scanned commit for every gated PR (a fork, an author outside
-#     the team, or a failed author lookup), and a failed update is retried
+#   - init and update fetch the PR from the repository its url names, whatever origin points at
+#   - init refuses a PR the signed-in account didn't open, one from someone else's fork, and any
+#     failed lookup, before creating anything
+#   - init and update list commits this repository has no record of making here, and run them only when
+#     --approved names the exact head
+#   - init stops when the PR's head changes between the ownership check and the fetch
+#   - setup, serve, exec, psql and update refuse a run with no recorded ownership; info and down still
+#     work, and no command sources that run's .env
+#   - a failed update is retried
 #   - setup after a failed update rebuilds the pending revision, and the head returning to the
 #     tested commit still repairs it
 #   - init claims its run directory atomically, retrying a run-id collision
@@ -84,6 +91,8 @@ git -C "$origin" commit -q -m c1
 c1="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c1"
 git clone -q "$origin" "$tmp_dir/main"
+# Later PR commits stay off main, so none of them counts as already merged.
+git -C "$origin" checkout -q -b pr
 
 # --- stubs
 bin="$tmp_dir/bin"
@@ -100,11 +109,12 @@ EOF
 cat >"$bin/gh" <<EOF
 #!/usr/bin/env bash
 if [ "\$1" = api ]; then
-  [ -z "\${PRT_TEST_ASSOC_FAIL-}" ] || exit 1
-  echo "\${PRT_TEST_ASSOC-CONTRIBUTOR}"
+  [ -z "\${PRT_TEST_LOGIN_FAIL-}" ] || exit 1
+  echo "\${PRT_TEST_LOGIN-me}"
   exit 0
 fi
-echo '{"state":"OPEN","headRefOid":"$c1","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"https://example.invalid/pull/1"}'
+[ -z "\${PRT_TEST_VIEW_FAIL-}" ] || exit 1
+echo '{"state":"OPEN","headRefOid":"'"\${PRT_TEST_HEAD-\$(git -C "$origin" rev-parse refs/pull/1/head)}"'","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"'"\${PRT_TEST_URL-$origin/pull/1}"'","author":'"\${PRT_TEST_AUTHOR-{\"login\":\"me\"\}}"',"headRepositoryOwner":'"\${PRT_TEST_HEAD_OWNER-{\"login\":\"me\"\}}"'}'
 EOF
 cat >"$bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -150,7 +160,28 @@ pass_out="$(PRT_PASS=DATABASE_HOST bash -c '. "$1"; load "$2"' _ "$prt" "$run" 2
 assert_eq "PRT_PASS refuses a connection setting" "1" "$?"
 assert_contains "the refusal names the variable" "DATABASE_HOST is a connection setting" "$pass_out"
 
-# --- update: a fork's commits run only once the agent has scanned exactly that commit
+# --- a clone whose origin isn't the repository gh reads PRs from, such as a fork: that
+# repository's own PR 1 is someone else's code, so it must never be what gets fetched
+fork="$tmp_dir/fork"
+git clone -q "$origin" "$fork"
+git -C "$fork" branch -q main origin/main
+git -C "$fork" commit -q --allow-empty -m foreign
+foreign="$(git -C "$fork" rev-parse HEAD)"
+git -C "$fork" update-ref refs/pull/1/head "$foreign"
+git clone -q "$fork" "$tmp_dir/fork-main"
+out="$(cd "$tmp_dir/fork-main" && bash "$prt" init 1 --approved "$foreign" 2>&1)"
+assert_eq "init from a clone of a fork succeeds" "0" "$?"
+fork_run="$(printf '%s\n' "$out" | sed -n 's/^RUN_DIR=//p')"
+assert_contains "init fetches the PR from the repository its url names" "PR_SHA=$c1" "$out"
+out="$(bash "$prt" update "$fork_run" --approved "$foreign" 2>&1)"
+assert_contains "update fetches from that repository too" "NO_NEW_COMMITS ($c1)" "$out"
+assert_eq "the fork's own PR is never fetched" "$c1" "$(git -C "$fork_run/wt" rev-parse HEAD)"
+jq 'del(.repo_url)' "$fork_run/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$fork_run/state.json"
+out="$(bash "$prt" update "$fork_run" 2>&1)"
+assert_contains "update refuses a run that doesn't record the PR's repository" "doesn't record the PR's repository" "$out"
+bash "$prt" down "$fork_run" >/dev/null 2>&1
+
+# --- update: a commit made elsewhere runs only once the user has approved exactly that head
 echo change >"$origin/README"
 git -C "$origin" add -A
 git -C "$origin" commit -q -m c2
@@ -158,23 +189,25 @@ c2="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c2"
 
 out="$(bash "$prt" update "$run" 2>&1)"
-assert_eq "fork update without a scan exits 6" "6" "$?"
-assert_contains "NEEDS_SCAN names the sha to scan" "update --scanned $c2" "$out"
+assert_eq "an update with a commit made elsewhere exits 6" "6" "$?"
+assert_contains "NEEDS_APPROVAL names the head" "NEEDS_APPROVAL=$c2" "$out"
+assert_contains "it lists the commit" "$c2 t: c2" "$out"
+assert_eq "nothing was checked out" "$c1" "$(git -C "$run/wt" rev-parse HEAD)"
 
-out="$(bash "$prt" update "$run" --scanned "$c1" 2>&1)"
-assert_eq "a scan of a stale sha exits 6" "6" "$?"
-assert_contains "a stale scan asks for the new head" "NEEDS_SCAN $c1 -> $c2" "$out"
+out="$(bash "$prt" update "$run" --approved "$c1" 2>&1)"
+assert_eq "an approval of a stale sha exits 6" "6" "$?"
+assert_contains "a stale approval asks for the new head" "NEEDS_APPROVAL=$c2" "$out"
 
 # --- update: a failed install keeps the run incomplete so the retry repeats it
 touch "$tmp_dir/pnpm_fail"
-out="$(bash "$prt" update "$run" --scanned "$c2" 2>&1)"
+out="$(bash "$prt" update "$run" --approved "$c2" 2>&1)"
 assert_eq "update fails when install fails" "1" "$?"
 assert_eq "failed update does not advance tested_sha" "$c1" "$(jq -r .tested_sha "$run/state.json")"
 assert_eq "failed update records the pending revision" "$c2" "$(jq -r .update_pending "$run/state.json")"
 assert_eq "failed update marks the phase incomplete" "update_incomplete" "$(jq -r .phase "$run/state.json")"
 
 rm "$tmp_dir/pnpm_fail"
-out="$(bash "$prt" update "$run" --scanned "$c2" 2>&1)"
+out="$(bash "$prt" update "$run" --approved "$c2" 2>&1)"
 assert_eq "same-head retry repeats the preparation and succeeds" "0" "$?"
 assert_contains "retry reports the update" "UPDATED $c1 -> $c2" "$out"
 assert_eq "successful retry advances tested_sha" "$c2" "$(jq -r .tested_sha "$run/state.json")"
@@ -188,7 +221,7 @@ git -C "$origin" add -A
 git -C "$origin" commit -q -m c3
 c3="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c3"
-out="$(bash "$prt" update "$run" --scanned "$c3" 2>&1)"
+out="$(bash "$prt" update "$run" --approved "$c3" 2>&1)"
 assert_eq "update stops when the new Node isn't installed" "3" "$?"
 assert_contains "it names the missing Node" "NODE_MISSING=99.0.0" "$out"
 assert_eq "the worktree stays on the tested commit" "$c2" "$(git -C "$run/wt" rev-parse HEAD)"
@@ -202,7 +235,7 @@ git -C "$origin" add -A
 git -C "$origin" commit -q -m c4
 c4="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c4"
-out="$(bash "$prt" update "$run" --scanned "$c4" 2>&1)"
+out="$(bash "$prt" update "$run" --approved "$c4" 2>&1)"
 assert_eq "update with a new template key succeeds" "0" "$?"
 assert_contains "it reports the added key" "ENV_KEYS_ADDED=apps/auth/.env:NEW_KEY" "$out"
 assert_contains "it appends the key without touching existing ones" "EMAIL_SERVER=smtp://local
@@ -223,7 +256,7 @@ git -C "$origin" commit -q -m c5
 c5="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c5"
 : >"$tmp_dir/pnpm_probe"
-out="$(PROBE_KEY=leak bash "$prt" update "$run" --scanned "$c5" 2>&1)"
+out="$(PROBE_KEY=leak bash "$prt" update "$run" --approved "$c5" 2>&1)"
 assert_eq "update with an inherited new-template variable succeeds" "0" "$?"
 assert_eq "install sees the new template's variable unset" "unset" "$(sort -u "$tmp_dir/pnpm_probe")"
 rm "$tmp_dir/pnpm_probe"
@@ -235,11 +268,11 @@ git -C "$origin" commit -q -m c6
 c6="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c6"
 touch "$tmp_dir/pnpm_fail"
-out="$(bash "$prt" update "$run" --scanned "$c6" 2>&1)"
+out="$(bash "$prt" update "$run" --approved "$c6" 2>&1)"
 assert_eq "an update that fails during install exits 1" "1" "$?"
 rm "$tmp_dir/pnpm_fail"
 git -C "$origin" update-ref refs/pull/1/head "$c5"
-out="$(bash "$prt" update "$run" --scanned "$c5" 2>&1)"
+out="$(bash "$prt" update "$run" --approved "$c5" 2>&1)"
 assert_eq "update after the head returns to the tested commit succeeds" "0" "$?"
 assert_eq "it is not reported as nothing to do" "no" "$([[ "$out" == *NO_NEW_COMMITS* ]] && echo yes || echo no)"
 assert_eq "the checkout moves back to the tested commit" "$c5" "$(git -C "$run/wt" rev-parse HEAD)"
@@ -297,7 +330,7 @@ git -C "$origin" commit -q --allow-empty -m c7
 c7="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c7"
 touch "$tmp_dir/pnpm_fail"
-bash "$prt" update "$run" --scanned "$c7" >/dev/null 2>&1
+bash "$prt" update "$run" --approved "$c7" >/dev/null 2>&1
 rm "$tmp_dir/pnpm_fail"
 assert_eq "a second failed update records its pending revision" "$c7" "$(jq -r .update_pending "$run/state.json")"
 echo 3 >"$tmp_dir/applied"
@@ -306,67 +339,184 @@ assert_eq "setup rebuilds the pending revision" "0" "$?"
 assert_eq "the rebuilt revision becomes the tested commit" "$c7" "$(jq -r .tested_sha "$run/state.json")"
 assert_eq "setup clears the pending revision" "none" "$(jq -r '.update_pending // "none"' "$run/state.json")"
 assert_eq "setup leaves the run ready" "ready" "$(jq -r .phase "$run/state.json")"
-out="$(bash "$prt" update "$run" --scanned "$c7" 2>&1)"
+out="$(bash "$prt" update "$run" --approved "$c7" 2>&1)"
 assert_contains "a completed rebuild leaves nothing to update" "NO_NEW_COMMITS" "$out"
 
-# --- init/update: a PR that isn't a fork is still gated when its author is outside the team
-git -C "$origin" commit -q --allow-empty -m c8
-c8="$(git -C "$origin" rev-parse HEAD)"
-git -C "$origin" update-ref refs/pull/1/head "$c7"
-gated_run() {
-  local out
-  out="$(cd "$tmp_dir/main" && env "$@" bash "$prt" init 1 2>&1)" || {
-    echo "FAIL: init for the gating check failed: $out" >&2
-    exit 1
-  }
-  printf '%s\n' "$out" | sed -n 's/^RUN_DIR=//p'
+# --- init: only the signed-in account's own PR gets a sandbox, and a refusal leaves nothing behind
+git -C "$origin" update-ref refs/pull/1/head "$c1"
+leftovers() {
+  find "$PRT_ROOT" -mindepth 1 -maxdepth 2 | sort
+  git -C "$tmp_dir/main" for-each-ref refs/pr-local-test
+  git -C "$tmp_dir/main" worktree list
 }
-run_outside="$(gated_run PRT_TEST_CROSS=false PRT_TEST_ASSOC=CONTRIBUTOR)"
-assert_eq "a non-fork PR from outside the team is gated" "true" "$(jq -r .gated "$run_outside/state.json")"
-run_unknown="$(gated_run PRT_TEST_CROSS=false PRT_TEST_ASSOC_FAIL=1)"
-assert_eq "a failed author lookup is gated" "true" "$(jq -r .gated "$run_unknown/state.json")"
-run_member="$(gated_run PRT_TEST_CROSS=false PRT_TEST_ASSOC=MEMBER)"
-assert_eq "a non-fork PR from a team member isn't gated" "false" "$(jq -r .gated "$run_member/state.json")"
-assert_eq "a fork PR is gated" "true" "$(jq -r .gated "$(gated_run PRT_TEST_ASSOC=MEMBER)/state.json")"
-git -C "$origin" update-ref refs/pull/1/head "$c8"
-out="$(bash "$prt" update "$run_outside" 2>&1)"
-assert_eq "a gated non-fork update without a scan exits 6" "6" "$?"
-assert_contains "it asks for a scan of the new head" "NEEDS_SCAN $c7 -> $c8" "$out"
-out="$(bash "$prt" update "$run_unknown" 2>&1)"
-assert_eq "an update after a failed author lookup without a scan exits 6" "6" "$?"
-out="$(bash "$prt" update "$run_member" 2>&1)"
-assert_contains "a team member's non-fork update needs no scan" "UPDATED $c7 -> $c8" "$out"
+before="$(leftovers)"
+assert_refused() {
+  local description="$1" out code
+  shift
+  out="$(cd "$tmp_dir/main" && env "$@" bash "$prt" init 1 2>&1)"
+  code=$?
+  assert_eq "$description is refused" "7" "$code"
+  assert_contains "$description: the refusal is named" "NOT_YOUR_PR=1" "$out"
+  assert_eq "$description: nothing is left behind" "$before" "$(leftovers)"
+}
+assert_refused "another author's PR" PRT_TEST_CROSS=false 'PRT_TEST_AUTHOR={"login":"other"}'
+assert_refused "a Renovate PR" PRT_TEST_CROSS=false 'PRT_TEST_AUTHOR={"login":"app/renovate"}'
+assert_refused "a PR whose author's account is gone" PRT_TEST_AUTHOR=null
+assert_refused "your PR from someone else's fork" 'PRT_TEST_HEAD_OWNER={"login":"other"}'
+assert_refused "your PR from a deleted fork" PRT_TEST_HEAD_OWNER=null
+assert_refused "a run with no signed-in account" PRT_TEST_LOGIN_FAIL=1
+out="$(cd "$tmp_dir/main" && PRT_TEST_URL="$origin/pull/9" bash "$prt" init 1 2>&1)"
+assert_contains "a link to another PR number stops init" "unexpected link for PR #1" "$out"
+assert_eq "a link to another PR number leaves nothing behind" "$before" "$(leftovers)"
+out="$(cd "$tmp_dir/main" && PRT_TEST_HEAD="$c2" bash "$prt" init 1 2>&1)"
+assert_eq "init stops when the PR moves between the check and the fetch" "1" "$?"
+assert_contains "it names both heads" "GitHub reported $c2, then sent $c1" "$out"
+assert_eq "a PR that moved leaves nothing behind" "$before" "$(leftovers)"
+assert_refused "a run with an empty login and author" PRT_TEST_CROSS=false PRT_TEST_LOGIN= PRT_TEST_AUTHOR=null
+out="$(cd "$tmp_dir/main" && PRT_TEST_VIEW_FAIL=1 bash "$prt" init 1 2>&1)"
+assert_eq "init fails when the PR can't be read" "1" "$?"
+assert_eq "an unreadable PR leaves nothing behind" "$before" "$(leftovers)"
+out="$(cd "$tmp_dir/main" && PRT_TEST_CROSS=false PRT_TEST_AUTHOR='{"login":"other"}' bash "$prt" init 1 --approved "$c1" 2>&1)"
+assert_eq "--approved doesn't open someone else's PR" "7" "$?"
 
-# --- update: a run with no recorded gating, or one whose gating can't be read, isn't trusted
-git -C "$origin" commit -q --allow-empty -m c9
-c9="$(git -C "$origin" rev-parse HEAD)"
-git -C "$origin" update-ref refs/pull/1/head "$c9"
-state_tmp="$(mktemp "$run_member/.state.XXXXXX")" || {
-  echo "FAIL: could not create the state temporary file" >&2
-  exit 1
+# --- init: commits this computer didn't make are listed, and run only when their head is approved
+main="$tmp_dir/main"
+try_init() { (cd "$main" && PRT_TEST_CROSS=false bash "$prt" init 1 "$@" 2>&1); }
+new_branch() { git -C "$main" checkout -q -B "$1" "$2"; }
+commit_here() {
+  echo "$1" >"$main/$2"
+  git -C "$main" add -A
+  git -C "$main" commit -q -m "$1"
 }
-jq 'del(.gated)' "$run_member/state.json" >"$state_tmp"
-mv "$state_tmp" "$run_member/state.json"
-out="$(bash "$prt" update "$run_member" 2>&1)"
-assert_eq "a run made before gating was recorded needs a scan" "6" "$?"
-assert_contains "it asks for a scan of the new head" "NEEDS_SCAN $c8 -> $c9" "$out"
-jq '.gated = false' "$run_member/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_member/state.json"
-real_jq="$(command -v jq)"
-mkdir -p "$tmp_dir/jqfail"
-cat >"$tmp_dir/jqfail/jq" <<EOF
+publish() { git -C "$main" push -q -f origin HEAD:refs/pull/1/head; }
+assert_asks() {
+  local description="$1" want="$2" head out code
+  publish
+  head="$(git -C "$main" rev-parse HEAD)"
+  before="$(leftovers)"
+  out="$(try_init)"
+  code=$?
+  assert_eq "$description needs approval" "6" "$code"
+  assert_contains "$description: the head to approve is named" "NEEDS_APPROVAL=$head" "$out"
+  assert_contains "$description: the commit is listed" "$want" "$out"
+  assert_eq "$description: nothing is left behind" "$before" "$(leftovers)"
+}
+assert_runs() {
+  local description="$1" out code
+  shift
+  publish
+  out="$(try_init "$@")"
+  code=$?
+  assert_eq "$description needs no further approval" "0" "$code"
+}
+git -C "$origin" checkout -q -B mate "$c1"
+echo theirs >"$origin/theirs"
+git -C "$origin" add -A
+git -C "$origin" commit -q -m "mate work"
+mate="$(git -C "$origin" rev-parse HEAD)"
+git -C "$main" fetch -q origin mate
+
+new_branch own "$c1"
+commit_here "own work" mine
+assert_runs "a commit made here"
+git -C "$main" commit -q --amend -m "own work, reworded"
+assert_runs "an amended commit of your own"
+
+git -C "$origin" checkout -q main
+echo merged >"$origin/merged"
+git -C "$origin" add -A
+git -C "$origin" commit -q -m "already in main"
+git -C "$main" fetch -q origin main
+# Commits made with plumbing never reach the local log, as with a merge made on GitHub.
+clean_merge="$(git -C "$main" commit-tree -p HEAD -p origin/main -m "Merge main" "$(git -C "$main" merge-tree --write-tree HEAD origin/main)")"
+git -C "$main" reset -q --hard "$clean_merge"
+assert_runs "a clean merge of main made on GitHub"
+own_head="$(git -C "$main" rev-parse HEAD~1)"
+evil_merge="$(git -C "$main" commit-tree -p "$own_head" -p origin/main -m "Merge with extras" "$(git -C "$main" rev-parse "$mate^{tree}")")"
+git -C "$main" reset -q --hard "$evil_merge"
+assert_asks "a merge that carries its own edits" "$evil_merge"
+
+new_branch mixed "$mate"
+commit_here "own work on top" mine2
+assert_asks "a teammate's commit under your own" "$mate"
+mixed="$(git -C "$main" rev-parse HEAD)"
+out="$(try_init --approved "$mate")"
+assert_eq "approving a commit other than the head isn't enough" "6" "$?"
+out="$(try_init --approved)"
+assert_eq "--approved without a commit is an error" "1" "$?"
+assert_runs "an approved head" --approved "$mixed"
+
+new_branch amended "$mate"
+git -C "$main" commit -q --amend -m "mate work, amended"
+assert_asks "a teammate's commit you amended" "mate work, amended"
+new_branch picked "$own_head"
+git -C "$main" cherry-pick "$mate" >/dev/null
+assert_asks "a teammate's commit you cherry-picked" "mate work"
+new_branch rebased "$mate"
+git -C "$main" rebase -q origin/main >/dev/null 2>&1
+assert_asks "a teammate's commit you rebased" "mate work"
+new_branch forwarded "$c1"
+git -C "$main" merge -q --ff-only "$mate"
+assert_asks "a teammate's commit you pulled" "$mate"
+
+esc="$(git -C "$main" commit-tree -p "$c1" -m $'sneaky \033[2Jtext' "$c1^{tree}")"
+git -C "$main" reset -q --hard "$esc"
+assert_asks "a commit with control characters in its subject" "sneaky [2Jtext"
+
+mkdir -p "$tmp_dir/gitfail"
+real_git="$(command -v git)"
+cat >"$tmp_dir/gitfail/git" <<EOF
 #!/usr/bin/env bash
-[ "\$2" != .gated ] || exit 1
-exec "$real_jq" "\$@"
+case "\$*" in *rev-list*) exit 1 ;; esac
+exec "$real_git" "\$@"
 EOF
-chmod +x "$tmp_dir/jqfail/jq"
-out="$(PATH="$tmp_dir/jqfail:$PATH" bash "$prt" update "$run_member" 2>&1)"
-assert_eq "an update that can't read the gating state fails" "1" "$?"
-assert_contains "it says why" "can't read whether this run is gated" "$out"
-assert_eq "the checkout stays on the tested commit" "$c8" "$(git -C "$run_member/wt" rev-parse HEAD)"
-assert_eq "tested_sha is unchanged" "$c8" "$(jq -r .tested_sha "$run_member/state.json")"
+chmod +x "$tmp_dir/gitfail/git"
+out="$(PATH="$tmp_dir/gitfail:$PATH" try_init)"
+assert_eq "init fails when the commits can't be listed" "1" "$?"
+assert_contains "it says why" "can't check who made" "$out"
+
+# --- update: your own new commits need no approval, a teammate's push does
+new_branch updating "$c1"
+commit_here "first" up1
+publish
+run_own="$(try_init | sed -n 's/^RUN_DIR=//p')"
+commit_here "second" up2
+publish
+out="$(bash "$prt" update "$run_own" 2>&1)"
+assert_contains "an update with your own commit needs no approval" "UPDATED" "$out"
+second="$(git -C "$main" rev-parse HEAD)"
+pushed="$(git -C "$main" commit-tree -p HEAD -m "pushed by a teammate" "HEAD^{tree}")"
+git -C "$main" push -q -f origin "$pushed:refs/pull/1/head"
+out="$(bash "$prt" update "$run_own" 2>&1)"
+assert_eq "an update with a teammate's push needs approval" "6" "$?"
+assert_contains "only the new commit is listed" "NEEDS_APPROVAL=$pushed" "$out"
+assert_eq "the checkout stays on the tested commit" "$second" "$(git -C "$run_own/wt" rev-parse HEAD)"
+assert_eq "tested_sha is unchanged" "$second" "$(jq -r .tested_sha "$run_own/state.json")"
+
+# --- a run whose state doesn't record it as the user's own can only be inspected and removed
+jq 'del(.own)' "$run_own/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_own/state.json"
+# Its .env may hold someone else's code too, so no command may source it, refused or not.
+echo "touch '$tmp_dir/sourced'" >>"$run_own/wt/.env"
+for args in "setup $run_own" "serve $run_own map" "exec $run_own -- touch $tmp_dir/ran" "psql $run_own" "update $run_own --approved $pushed"; do
+  # shellcheck disable=SC2086 # split into the subcommand and its arguments
+  out="$(bash "$prt" $args 2>&1)"
+  assert_eq "${args%% *} refuses a run with no recorded ownership" "1" "$?"
+  assert_contains "${args%% *} says how to remove it" "down $run_own" "$out"
+done
+assert_eq "exec ran nothing" "no" "$([ -e "$tmp_dir/ran" ] && echo yes || echo no)"
+bash "$prt" info "$run_own" >/dev/null 2>&1
+assert_eq "info still works on it" "0" "$?"
+for args in "stop $run_own map" "down-db $run_own"; do
+  # shellcheck disable=SC2086 # split into the subcommand and its arguments
+  bash "$prt" $args >/dev/null 2>&1 </dev/null
+done
+assert_eq "no command sources its .env" "no" "$([ -e "$tmp_dir/sourced" ] && echo yes || echo no)"
+out="$(bash "$prt" down "$run_own" 2>&1)"
+assert_contains "down still removes it" "WORKTREE_REMOVED" "$out"
+assert_eq "down removes its fetched refs" "" "$(git -C "$main" for-each-ref "refs/pr-local-test/$(basename "$run_own")*")"
 
 # --- init: a run-id collision retries instead of reusing another run's directory
-git -C "$origin" update-ref refs/pull/1/head "$c7"
+git -C "$origin" update-ref refs/pull/1/head "$c1"
 mkdir -p "$PRT_ROOT/pr1-aaaa"
 echo keep >"$PRT_ROOT/pr1-aaaa/sentinel"
 printf 'aaaa\nbbbb\n' >"$tmp_dir/suffixes"

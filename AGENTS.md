@@ -102,19 +102,21 @@ its writing mode. When you review a PR, apply its review mode to every comment
 and markdown line the PR adds or changes; [`REVIEW.md`](REVIEW.md) makes that
 part of every review.
 
-To review a PR with inline comments, or to test one hands-on in a local
-sandbox, follow
+To review a PR with inline comments, or to test the user's own PR hands-on in a
+local sandbox, follow
 [`.agents/skills/pr-review-inline/SKILL.md`](.agents/skills/pr-review-inline/SKILL.md)
 or
 [`.agents/skills/pr-local-test/SKILL.md`](.agents/skills/pr-local-test/SKILL.md).
+`pr-local-test` refuses a PR anyone else opened, because its code would run with
+the user's files and saved logins in reach: never test one another way.
 Who runs each of them, and when, is set by
 [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md).
-To run both on someone else's PR in one unattended pass — wait for the review
-bots, review inline, wait while the author resolves every thread, re-review
-and test, and test again after a failed test — follow
+To review someone else's PR in one unattended pass — wait for the review bots,
+review inline, wait while the author resolves every thread, and re-review —
+follow
 [`.agents/skills/review-pr/SKILL.md`](.agents/skills/review-pr/SKILL.md).
-Starting it approves everything those two skills post; it never resolves
-threads, approves the PR or queues it for merging.
+Starting it approves everything `pr-review-inline` posts; it never runs the PR's
+code, resolves threads, approves the PR or queues it for merging.
 `pr-review-inline`'s reviewer prompts are bundled with it, so every assistant
 runs the same prompts, and its `--dry-run` option reviews your own draft PR
 without posting anything.
