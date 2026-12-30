@@ -71,10 +71,12 @@ const issueMessages = (input: object) =>
   ]);
 
 it("shows Required for both an empty name and an unset category", () => {
-  expect(issueMessages({ name: "" })).toEqual([
+  const required = [
     ["name", "Required"],
     ["eventCategory", "Required"],
-  ]);
+  ];
+  expect(issueMessages({ name: "" })).toEqual(required);
+  expect(issueMessages({ name: "", eventCategory: null })).toEqual(required);
 });
 
 it.each(["first_f", "second_f", "third_f"])(
