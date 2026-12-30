@@ -396,9 +396,12 @@ cmd_init() {
 }
 
 # --------------------------------------------------------------------------- setup
+# Lefthook's install script writes the hooks that every checkout of this repository shares, so they
+# would run this run's copy of Lefthook on the user's own commits. It skips that when CI is set,
+# unless LEFTHOOK is too.
 pnpm_install() {
   local sha; sha=$(git -C "$WT" rev-parse --short HEAD)
-  (cd "$WT" && pnpm install --frozen-lockfile) >"$RUN_DIR/logs/install-$sha.log" 2>&1 \
+  (cd "$WT" && env -u LEFTHOOK CI=true pnpm install --frozen-lockfile) >"$RUN_DIR/logs/install-$sha.log" 2>&1 \
     || { tail -30 "$RUN_DIR/logs/install-$sha.log"; die "pnpm install failed at $sha"; }
 }
 
@@ -504,6 +507,18 @@ cmd_setup() {
 }
 
 # --------------------------------------------------------------------------- servers
+# Prints start script $1 changed to listen on port $2: it replaces a hard-coded port, or adds the
+# flag for `next start`. `serve -l` with only a port listens on every network interface, so it
+# always gets the loopback address too.
+start_command() {
+  local cmd
+  cmd=$(printf '%s' "$1" | sed -E \
+    -e "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/" \
+    -e "s#(^|[[:space:]])(-l|--listen)([[:space:]]+|=)[^[:space:]]+#\\1\\2 tcp://127.0.0.1:$2#")
+  if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
+  printf '%s\n' "$cmd"
+}
+
 cmd_serve() {
   load "$1"
   local app="${2:-}" mode="${3:-dev}" restart=false
@@ -528,9 +543,7 @@ cmd_serve() {
   else
     (cd "$WT" && pnpm --filter "$pkg" build) >"$RUN_DIR/logs/$app-build.log" 2>&1 \
       || { tail -30 "$RUN_DIR/logs/$app-build.log"; die "$app build failed"; }
-    # Some start scripts hard-code a port: rewrite the flag, or add one for `next start`.
-    cmd=$(printf '%s' "$script" | sed -E "s/(^|[[:space:]])(-p|--port|-l)([[:space:]]+|=)[^[:space:]]+/\1\2 $p/")
-    if [ "$cmd" = "$script" ] && printf '%s' "$script" | grep -q 'next '; then cmd="$script -p $p"; fi
+    cmd=$(start_command "$script" "$p")
   fi
   export PRT_CMD="$cmd"
   pgid=$(cd "$dir" && PORT=$p bash -c 'set -m; nohup pnpm exec sh -c "$PRT_CMD" >"$0" 2>&1 </dev/null & echo $!' "$log")
