@@ -20,7 +20,11 @@ import {
   memoryAdapter,
 } from "../../src/lib/better-auth";
 import * as logging from "../../src/lib/logging";
-import { findOnboardedProfile } from "./better-auth-fixture";
+import {
+  findOnboardedProfile,
+  SECRET,
+  shareSigningKey,
+} from "./better-auth-fixture";
 import type {
   CreateAuthInstanceOptions,
   MemoryDB,
@@ -34,6 +38,8 @@ const ENDPOINT = `${BASE_URL}${BASE_PATH}`;
 const ISSUER = BASE_URL;
 const REDIRECT_URI = "https://phase3-client.example.com/callback";
 const PUBLIC_REDIRECT_URI = "com.f3nation.phase3test:/oauth2redirect";
+// Created while the file loads, like the shared signing key.
+const { publicKey: legacyPublicKey } = await generateKeyPair("RS256");
 
 function base64url(input: Buffer): string {
   return input
@@ -67,7 +73,7 @@ function createTestAuth(
   const options: CreateAuthInstanceOptions = {
     baseURL: BASE_URL,
     basePath: BASE_PATH,
-    secret: "test-only-not-a-real-secret",
+    secret: SECRET,
     issuer: ISSUER,
     database: memoryAdapter(memoryDb),
     sendVerificationOTP: () => Promise.resolve(),
@@ -87,6 +93,7 @@ function createTestAuth(
   for (const table of Object.keys(getAuthTables(authOptions))) {
     memoryDb[table] ??= [];
   }
+  shareSigningKey(memoryDb);
   return createAuthInstance(options);
 }
 
@@ -305,9 +312,8 @@ describe("Better Auth instance (#876 Phase 3) — apps/auth/src/lib/better-auth.
     // packages/sso-old fetches <origin>/.well-known/jwks.json, which with the
     // flag on serves the hand-rolled f3-auth-1 key followed by Better Auth's
     // (app/.well-known/jwks.json). Serve that same shape here.
-    const { publicKey } = await generateKeyPair("RS256");
     const legacyKey = {
-      ...(await exportJWK(publicKey)),
+      ...(await exportJWK(legacyPublicKey)),
       alg: "RS256",
       use: "sig",
       kid: "f3-auth-1",

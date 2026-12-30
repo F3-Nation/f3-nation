@@ -15,6 +15,8 @@ import type { F3Profile, MemoryDB } from "../../src/lib/better-auth";
 
 export const BASE_URL = "http://localhost:3999";
 const BASE_PATH = "/api/auth2";
+/** Encrypts the shared signing key, so every instance that uses the key needs this secret. */
+export const SECRET = "test-only-not-a-real-secret";
 // Better Auth's endpoints live under BASE_PATH, but tokens carry the bare
 // origin (BASE_URL) as iss, matching getAuth() and what relying parties expect.
 export const ENDPOINT = `${BASE_URL}${BASE_PATH}`;
@@ -51,6 +53,17 @@ export function findOnboardedProfile(): Promise<F3Profile> {
 
 export type TestAuth = ReturnType<typeof createAuthInstance>;
 
+let signingKeys: MemoryDB[string] = [];
+
+/**
+ * Gives an instance the one signing key all of them share. Without it, each
+ * creates its own RSA key during a test, which takes a random amount of time
+ * and on a busy machine can use up the test's time limit.
+ */
+export function shareSigningKey(memoryDb: MemoryDB) {
+  memoryDb.jwks = structuredClone(signingKeys);
+}
+
 /**
  * One instance whose `users` table is `profiles` (keyed by users.id), with
  * every email in `emails` mapped to its users.id. Tests mutate `profiles`
@@ -62,7 +75,7 @@ export function createFlowAuth(emails: Record<string, number>) {
   const options = {
     baseURL: BASE_URL,
     basePath: BASE_PATH,
-    secret: "test-only-not-a-real-secret",
+    secret: SECRET,
     issuer: BASE_URL,
     database: memoryAdapter(memoryDb),
     sendVerificationOTP: () => Promise.resolve(),
@@ -80,8 +93,14 @@ export function createFlowAuth(emails: Record<string, number>) {
   for (const table of Object.keys(getAuthTables(authOptions))) {
     memoryDb[table] ??= [];
   }
+  shareSigningKey(memoryDb);
   return { auth: createAuthInstance(options), memoryDb, profiles, options };
 }
+
+// Runs while the test file loads, which no test's time limit covers.
+const first = createFlowAuth({});
+await first.auth.api.getJwks();
+signingKeys = first.memoryDb.jwks ?? [];
 
 export async function signIn(auth: TestAuth, email: string) {
   const otp = await auth.api.createVerificationOTP({
