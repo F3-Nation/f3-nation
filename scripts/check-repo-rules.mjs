@@ -319,9 +319,12 @@ for (const f of files) {
 
 // Each `next dev` or `next start` needs the flag itself: one passed to another
 // command in the script does nothing. When the flag repeats, Next uses the last.
+// Quoting or a comment from there on is refused, because this doesn't read shell
+// syntax and could take text inside it for the command.
 const commandsIn = (script) => script.split(/&&|\|\||[;|&\n]/);
 
 function nextOnEveryInterface(script) {
+  if (/\bnext\s+(?:dev|start)\b[^]*["'`\\#]/.test(script)) return true;
   return commandsIn(script).some((command) => {
     const next = /\bnext\s+(?:dev|start)\b(.*)$/.exec(command);
     if (!next) return false;
@@ -331,28 +334,23 @@ function nextOnEveryInterface(script) {
 }
 
 // apps/api listens on every interface unless F3_API_HOST is set, which a
-// deployment needs. A script that no longer names the server also fails, so
-// moving that file can't switch this check off. Only one form passes, the host
-// set right before `pnpm with-env tsx`: this doesn't read shell quoting, or know
-// what another command in between does to the setting.
+// deployment needs. The whole script must have this one form: plain settings, the
+// host, then a single command that ends in the server's file. This doesn't read
+// shell syntax, so anything else could hide a server with another address.
 const API_ON_LOOPBACK =
-  /^\s*(?:[A-Za-z_]\w*=[^\s"'\\]*\s+)*F3_API_HOST=127\.0\.0\.1 pnpm with-env tsx\s/;
-
-function apiOnEveryInterface(script) {
-  const servers = commandsIn(script).filter((c) =>
-    /\bsrc\/server\.ts\b/.test(c),
-  );
-  return servers.length === 0 || servers.some((c) => !API_ON_LOOPBACK.test(c));
-}
+  /^(?:[A-Za-z_]\w*=[\w.:/${}-]* +)*F3_API_HOST=127\.0\.0\.1 pnpm with-env tsx(?: [\w./=-]+)* src\/server\.ts$/;
 
 for (const f of files.filter((f) => basename(f) === "package.json")) {
   const text = read(f);
   if (text === null) continue;
   const scripts = JSON.parse(text).scripts ?? {};
-  if (f === "apps/api/package.json" && apiOnEveryInterface(scripts.dev ?? "")) {
+  if (
+    f === "apps/api/package.json" &&
+    !API_ON_LOOPBACK.test(scripts.dev ?? "")
+  ) {
     fail(
       f,
-      "scripts.dev must start src/server.ts with `F3_API_HOST=127.0.0.1 pnpm with-env tsx` so the API binds only to loopback",
+      "scripts.dev must be one command, `F3_API_HOST=127.0.0.1 pnpm with-env tsx … src/server.ts` after any plain settings, so the API binds only to loopback",
       "AGENTS.md",
     );
   }
@@ -360,7 +358,7 @@ for (const f of files.filter((f) => basename(f) === "package.json")) {
     if (nextOnEveryInterface(script)) {
       fail(
         f,
-        `scripts.${name} runs next without -H 127.0.0.1, so every device on the network can reach it`,
+        `scripts.${name} must run next with a plain -H 127.0.0.1 and no quotes or comment after it, or every device on the network could reach it`,
         "AGENTS.md",
       );
     }

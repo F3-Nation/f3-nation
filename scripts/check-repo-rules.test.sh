@@ -231,6 +231,9 @@ expect "next start on another host fails" 1 "apps/web/package.json" '{"scripts":
 expect "host flag on another command fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev && echo -H 127.0.0.1"}}' "scripts.dev"
 expect "a later host flag that overrides loopback fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 --hostname=0.0.0.0"}}' "scripts.dev"
 expect "every next command in a script is checked" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 & next start"}}' "scripts.dev"
+expect "a next command inside a quoted setting fails" 1 "apps/web/package.json" '{"scripts":{"dev":"NOTE=\"; next dev -H 127.0.0.1 \" next dev"}}' "scripts.dev"
+expect "a commented-out next host fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev # -H 127.0.0.1"}}' "scripts.dev"
+expect "a quoted setting before next passes" 0 "apps/web/package.json" '{"scripts":{"dev":"NODE_OPTIONS=\u0027--inspect\u0027 next dev -H 127.0.0.1"}}'
 expect "next on loopback and next build pass" 0 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 -p 3000","build":"next build"}}'
 expect "API dev server without a host fails" 1 "apps/api/package.json" '{"scripts":{"dev":"TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "API dev server on every interface fails" 1 "apps/api/package.json" '{"scripts":{"dev":"TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} F3_API_HOST=0.0.0.0 pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts"}}' "F3_API_HOST=127.0.0.1"
@@ -239,6 +242,10 @@ expect "a later API host that overrides loopback fails" 1 "apps/api/package.json
 expect "an API host after a quoted setting fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 NODE_OPTIONS=\"--enable-source-maps --trace-warnings\" F3_API_HOST=0.0.0.0 pnpm with-env tsx watch src/server.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "an API host inside another setting fails" 1 "apps/api/package.json" '{"scripts":{"dev":"NOTE=\"use F3_API_HOST=127.0.0.1 pnpm with-env tsx \" pnpm with-env tsx src/server.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "an API host inside a single-quoted setting fails" 1 "apps/api/package.json" '{"scripts":{"dev":"NOTE=\u0027use F3_API_HOST=127.0.0.1 pnpm with-env tsx \u0027 pnpm with-env tsx src/server.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "an API host after a quoted semicolon fails" 1 "apps/api/package.json" '{"scripts":{"dev":"NOTE=\"example; F3_API_HOST=127.0.0.1 pnpm with-env tsx \" F3_API_HOST=0.0.0.0 pnpm with-env tsx src/server.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "an API host after an escaped semicolon fails" 1 "apps/api/package.json" '{"scripts":{"dev":"NOTE=a\\; F3_API_HOST=127.0.0.1 pnpm with-env tsx src/server.ts"}}' "F3_API_HOST=127.0.0.1"
+expect "an API server inside another command fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 pnpm with-env tsx x.ts $(pnpm with-env tsx src/server.ts)"}}' "F3_API_HOST=127.0.0.1"
+expect "an API server that is only in a comment fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 pnpm with-env tsx other.ts # src/server.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "an API host after an escaped space fails" 1 "apps/api/package.json" '{"scripts":{"dev":"NOTE=use\\ F3_API_HOST=127.0.0.1 pnpm with-env tsx src/server.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "an API host removed before the server starts fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 env -u F3_API_HOST pnpm with-env tsx watch src/server.ts"}}' "F3_API_HOST=127.0.0.1"
 expect "an API host removed inside with-env fails" 1 "apps/api/package.json" '{"scripts":{"dev":"F3_API_HOST=127.0.0.1 pnpm with-env env -i tsx watch src/server.ts"}}' "F3_API_HOST=127.0.0.1"
