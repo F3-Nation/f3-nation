@@ -231,6 +231,20 @@ def test_a_long_region_name_is_shortened_in_the_region_picker(monkeypatch):
     assert picker["initial_option"]["value"] == "7"
 
 
+def test_long_ao_and_event_type_names_are_shortened_in_their_pickers(monkeypatch):
+    view = _form_view(monkeypatch, ((3, "t" * 76, True),), aos=((AO_ID, "a" * 76),))
+
+    options = {
+        block["block_id"]: [(o["text"]["text"], o["value"]) for o in block["element"]["options"]]
+        for block in view["blocks"]
+        if block.get("block_id") in (paxminer_mapping.PAXMINER_AO, paxminer_mapping.PAXMINER_EVENT_TYPE)
+    }
+    assert options == {
+        paxminer_mapping.PAXMINER_AO: [("a" * 74 + "…", str(AO_ID))],
+        paxminer_mapping.PAXMINER_EVENT_TYPE: [("t" * 74 + "…", "3")],
+    }
+
+
 @pytest.mark.parametrize(
     ("event_types", "aos", "missing"),
     [
