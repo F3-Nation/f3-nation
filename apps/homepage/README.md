@@ -70,6 +70,15 @@ pnpm build --filter f3-homepage
 
 Output is written to `apps/homepage/out/`. This is what gets deployed to GitHub Pages.
 
+To preview that output, build first, then run:
+
+```bash
+pnpm --filter f3-homepage start
+```
+
+The preview runs at [http://127.0.0.1:3005](http://127.0.0.1:3005), even in a checkout with its own
+port slot, where `dev` uses the slot's port. Only one checkout can run it at a time.
+
 The build also generates `robots.txt` and `sitemap.xml`. Their URLs use the
 deployment domain in [public/CNAME](public/CNAME). See the
 [crawl metadata spec](../../docs/specs/homepage-crawl-metadata.md) for the pages the sitemap lists.
