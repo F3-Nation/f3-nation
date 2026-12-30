@@ -4,7 +4,7 @@
 # Bash 3.2 compatible (macOS default).
 # shellcheck disable=SC2016 # jq programs are single-quoted on purpose
 #
-#   bash prt.sh init <pr> [--keep]          create the sandbox (from inside the repo)
+#   bash prt.sh init <pr> [--keep] [--approved <sha>]  create the sandbox (from inside the repo)
 #   bash prt.sh setup <run-dir> [--at-base] install, local:setup (Docker, .env, migrate, seed)
 #   bash prt.sh serve <run-dir> <app> [dev|start] [--restart]
 #   bash prt.sh stop <run-dir> <app>
@@ -12,14 +12,18 @@
 #     (inherited settings the env files define are dropped; PRT_PASS="NAME ..." keeps chosen overrides)
 #   bash prt.sh psql <run-dir> [psql args]  psql into this run's database (stdin ok)
 #   bash prt.sh info <run-dir>              ports, URLs, server status
-#   bash prt.sh update <run-dir> [--scanned <sha>]  pull the PR's newest commits (keep-running)
+#   bash prt.sh update <run-dir> [--approved <sha>]  pull the PR's newest commits (keep-running)
 #   bash prt.sh down-db <run-dir>           delete this run's containers + data (then setup)
 #   bash prt.sh down <run-dir> [--keep-drafts]
 #   bash prt.sh list                        every run on this machine, with liveness
 #
-# When changing this script: never follow a symlink from the PR's checkout when
-# copying or writing files, and never let an inherited DATABASE_* setting reach
-# a run, which would point the sandbox at a remote database.
+# A PR's code runs here with the user's own files and logins in reach, so a sandbox is only ever
+# made for a PR the signed-in GitHub account opened, and commits made anywhere but this computer
+# wait for the user's approval.
+#
+# When changing this script: never add a way around the ownership check, never follow a
+# symlink from the PR's checkout when copying or writing files, and never let an inherited
+# DATABASE_* setting reach a run, which would point the sandbox at a remote database.
 set -euo pipefail
 
 ROOT="${PRT_ROOT:-/tmp/pr-local-test}" # PRT_ROOT is a test hook
@@ -32,13 +36,78 @@ RUN_DIR_RE="^$ROOT/pr[0-9]+-[0-9a-f]{4}\$"
 die() { echo "ERROR: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# The SKILL.md Phase 2c rule: a fork, or an author outside the team, or an unknown author.
-is_gated() {
-  local cross="$1" assoc="$2"
-  case "$cross:$assoc" in
-    false:OWNER | false:MEMBER | false:COLLABORATOR) echo false ;;
-    *) echo true ;;
-  esac
+refuse_pr() {
+  echo "NOT_YOUR_PR=1"
+  echo "REASON=$1"
+  echo "Only your own pull requests run on this computer. Nothing was fetched or run."
+  exit 7
+}
+
+# Stops unless the PR in $1 (gh's JSON) was opened by the signed-in account, from this repository
+# or that account's own fork. Anything it can't read counts as someone else's.
+require_own_pr() {
+  local info="$1" me author head_owner
+  me=$(gh api user --jq .login 2>/dev/null) || me=""
+  [ -n "$me" ] || refuse_pr "couldn't read which GitHub account is signed in"
+  author=$(jq -r '.author.login // empty' <<<"$info")
+  [ "$author" = "$me" ] || refuse_pr "opened by ${author:-an unknown account}, and you're signed in as $me"
+  [ "$(jq -r .isCrossRepository <<<"$info")" != false ] || return 0
+  head_owner=$(jq -r '.headRepositoryOwner.login // empty' <<<"$info")
+  [ "$head_owner" = "$me" ] || refuse_pr "its branch is in a fork owned by ${head_owner:-an unknown account}"
+}
+
+# Commits this computer made, from Git's local logs of HEAD and the branches. A pushed commit's
+# author is only text its maker chose, while a fetch never logs a "commit". Rebased and
+# cherry-picked commits are left out: they can carry someone else's change, and the log doesn't
+# say whose. An amended commit counts only when the one it replaced does.
+local_commits() {
+  local dir
+  dir=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir) || return 1
+  { find "$dir/logs/HEAD" "$dir/logs/refs/heads" "$dir"/worktrees/*/logs/HEAD -type f -exec cat {} + 2>/dev/null || true; } \
+    | awk -F'\t' '
+        { split($1, f, " ") }
+        $2 ~ /^commit( \((initial|merge)\))?: / { made[f[2]] = 1 }
+        $2 ~ /^commit \(amend\): / && (f[1] in made) { made[f[2]] = 1 }
+        END { for (c in made) print c }'
+}
+
+# Prints each commit in head $1 that isn't in main ($2) or already tested ($3, optional), wasn't
+# made on this computer, and isn't a merge Git reproduces exactly from its two parents. Those
+# parents are listed on their own when they need it.
+unrecognized_commits() {
+  local head="$1" main="$2" tested="${3:-}" list made c p1 p2 more tree
+  list=$(git -C "$MAIN" rev-list --parents "$head" "^$main" ${tested:+"^$tested"}) || return 1
+  made=$(local_commits) || return 1
+  while read -r c p1 p2 more; do
+    [ -n "$c" ] || continue
+    ! grep -qxF "$c" <<<"$made" || continue
+    if [ -n "$p2" ] && [ -z "$more" ] && tree=$(git -C "$MAIN" merge-tree --write-tree "$p1" "$p2" 2>/dev/null); then
+      [ "${tree%%$'\n'*}" != "$(git -C "$MAIN" rev-parse "$c^{tree}")" ] || continue
+    fi
+    echo "$c"
+  done <<<"$list"
+}
+
+# Stops with NEEDS_APPROVAL unless every commit is recognized, or $4 is exactly the head $1. The
+# head's sha fixes its whole history, so approving it approves only the commits listed here.
+require_known_commits() {
+  local head="$1" main="$2" tested="$3" approved="$4" unknown
+  unknown=$(unrecognized_commits "$head" "$main" "$tested") \
+    || die "can't check who made this PR's commits; nothing from the PR was run"
+  [ -n "$unknown" ] && [ "$approved" != "$head" ] || return 0
+  echo "NEEDS_APPROVAL=$head"
+  echo "This repository has no record of these commits being made on this computer. Nothing from the PR was run."
+  # Names and subjects are the committer's text, so terminal control characters are dropped.
+  # shellcheck disable=SC2086 # one argument per sha
+  git -C "$MAIN" log --no-walk=unsorted --format='  %H %an: %s' $unknown | LC_ALL=C tr -d '\000-\011\013-\037\177'
+  exit 6
+}
+
+# A run made without the ownership check may hold someone else's code: it can be inspected and
+# removed, never run.
+require_own_run() {
+  [ "$(st '.own // false')" = true ] \
+    || die "this run doesn't record that the PR is yours, so nothing in it runs; remove it with: down $RUN_DIR"
 }
 
 # A run's state.json decides what load sources and down deletes, so the root must be ours alone.
@@ -94,9 +163,9 @@ isolate_env() {
   done
 }
 
-# Loads a run: its paths, its Node, and its ports (the worktree's root .env,
-# which Compose, local:setup and the apps' dev scripts all read).
-load() {
+# Reads a run's paths from its state, without evaluating anything in its worktree. Enough to
+# inspect or stop a run that may hold someone else's code.
+load_run() {
   RUN_DIR="${1:-}"
   RUN_DIR="${RUN_DIR%/}"
   [[ "$RUN_DIR" =~ $RUN_DIR_RE ]] || die "not a run dir: '$RUN_DIR'"
@@ -105,6 +174,15 @@ load() {
   WT=$(st .wt)
   MAIN=$(st .main)
   PROJECT=$(st .compose_project)
+  st_set '.'
+}
+
+# Loads a run in order to run its code: its paths, its Node, and its ports (the worktree's root
+# .env, which Compose, local:setup and the apps' dev scripts all read). Sourcing that file runs
+# whatever is in it, so the ownership check comes first.
+load() {
+  load_run "$1"
+  require_own_run
   PATH="$(st .path_prefix):$PATH"
   isolate_env
   local k pass="${PRT_PASS:-}" kept=""
@@ -118,7 +196,6 @@ load() {
   # shellcheck disable=SC2163 # kept holds quoted NAME=value words
   [ -z "$kept" ] || eval "export $kept"
   set +a
-  st_set '.'
 }
 
 port() { st ".ports.$1"; }
@@ -128,6 +205,13 @@ pg_container() { docker ps -q --filter "label=com.docker.compose.project=$PROJEC
 group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 
 # --------------------------------------------------------------------------- init
+delete_refs() {
+  local r
+  for r in "$1" "$1-base" "$1-main"; do
+    git -C "$MAIN" update-ref -d "$r" || echo "WARN=couldn't delete $r" >&2
+  done
+}
+
 # Node for a commit: the exact version from its Dockerfiles, else its .nvmrc. Sets NODE_V,
 # NODE_NOTE, NODE_BIN and PNPM_DIR; prints the reason and returns 3 when it can't.
 resolve_node() {
@@ -168,13 +252,31 @@ resolve_node() {
 }
 
 cmd_init() {
-  local pr="${1:-}" keep=false a
-  [[ "$pr" =~ ^[0-9]+$ ]] || die "usage: init <pr-number> [--keep]"
+  local pr="${1:-}" keep=false approved="" a
+  [[ "$pr" =~ ^[0-9]+$ ]] || die "usage: init <pr-number> [--keep] [--approved <sha>]"
   shift
-  for a in "$@"; do case "$a" in --keep) keep=true ;; *) die "unknown flag $a" ;; esac; done
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --keep) keep=true; shift ;;
+      --approved) approved="${2:-}"; [ -n "$approved" ] || die "--approved needs the approved head's full sha"; shift 2 ;;
+      *) die "unknown flag $1" ;;
+    esac
+  done
 
   MAIN=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "run init from inside the repo"
   MAIN=$(dirname "$MAIN")
+  local info base_ref head_oid repo_url
+  info=$(cd "$MAIN" && gh pr view "$pr" --json state,headRefOid,baseRefName,isCrossRepository,url,author,headRepositoryOwner) \
+    || die "gh can't read PR #$pr"
+  require_own_pr "$info"
+  # gh and origin can name different repositories, as in a clone of a fork. The same number is
+  # another PR there, so fetch from the repository of the PR that was just checked.
+  repo_url=$(jq -r '.url // ""' <<<"$info")
+  [[ "$repo_url" == */pull/"$pr" ]] || die "gh returned an unexpected link for PR #$pr: '$repo_url'"
+  repo_url=${repo_url%/pull/*}
+  base_ref=$(jq -r .baseRefName <<<"$info")
+  head_oid=$(jq -r .headRefOid <<<"$info")
+
   local run_id ref k=0 slot="" base e ok
   # The run dir is the claim on run_id and its refs: plain mkdir fails on an existing run, so a
   # suffix collision retries instead of reusing (and later cleaning up) another run's directory.
@@ -188,7 +290,7 @@ cmd_init() {
   done
   [ -n "$RUN_DIR" ] || die "couldn't claim a run directory for PR #$pr; try again"
   ref="refs/pr-local-test/$run_id"
-  cleanup_refs() { git -C "$MAIN" update-ref -d "$ref" 2>/dev/null || true; git -C "$MAIN" update-ref -d "$ref-base" 2>/dev/null || true; }
+  cleanup_refs() { delete_refs "$ref"; }
   # An interrupt or set -e exit before state.json exists would otherwise leak the slot, run dir,
   # worktree and refs. Disarmed once the state is written.
   init_cleanup() {
@@ -201,22 +303,17 @@ cmd_init() {
   trap init_cleanup EXIT
   k=0
 
-  local info base_ref head_oid
-  info=$(cd "$MAIN" && gh pr view "$pr" --json state,headRefOid,baseRefName,isCrossRepository,url) || die "gh can't read PR #$pr"
-  base_ref=$(jq -r .baseRefName <<<"$info")
-  head_oid=$(jq -r .headRefOid <<<"$info")
-  local assoc gated
-  assoc=$(cd "$MAIN" && gh api "repos/{owner}/{repo}/pulls/$pr" --jq .author_association 2>/dev/null) || assoc=""
-  gated=$(is_gated "$(jq -r .isCrossRepository <<<"$info")" "$assoc")
-
-  git -C "$MAIN" fetch -q origin "+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" \
-    || git -C "$MAIN" fetch -q origin "+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" \
+  local refspecs=("+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" "+refs/heads/main:$ref-main")
+  git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
+    || git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
     || die "fetch of PR #$pr failed"
-  local pr_sha base_sha merge_base head_note=""
+  local pr_sha base_sha merge_base
   pr_sha=$(git -C "$MAIN" rev-parse "$ref")
+  [ "$pr_sha" = "$head_oid" ] \
+    || die "PR #$pr changed while it was being read: GitHub reported $head_oid, then sent $pr_sha; run init again"
   base_sha=$(git -C "$MAIN" rev-parse "$ref-base")
   merge_base=$(git -C "$MAIN" merge-base "$pr_sha" "$base_sha")
-  [ "$pr_sha" = "$head_oid" ] || head_note="GitHub reports head $head_oid but fetch got $pr_sha (push in flight?)"
+  require_known_commits "$pr_sha" "$(git -C "$MAIN" rev-parse "$ref-main")" "" "$approved"
 
   # The sandbox relies on per-checkout ports (local:setup --slot support).
   if ! git -C "$MAIN" cat-file -e "$pr_sha:scripts/lib/local-ports.sh" 2>/dev/null; then
@@ -272,15 +369,15 @@ cmd_init() {
   jq -n \
     --arg run_id "$run_id" --argjson pr "$pr" --arg main "$MAIN" --arg wt "$RUN_DIR/wt" \
     --arg url "$(jq -r .url <<<"$info")" --arg pr_state "$(jq -r .state <<<"$info")" \
-    --argjson cross "$(jq .isCrossRepository <<<"$info")" --argjson gated "$gated" \
+    --argjson cross "$(jq .isCrossRepository <<<"$info")" \
     --arg pr_sha "$pr_sha" --arg base_ref "$base_ref" --arg base_sha "$base_sha" --arg merge_base "$merge_base" \
-    --arg head_note "$head_note" --argjson slot "$slot" --argjson ports "$ports" \
+    --argjson slot "$slot" --argjson ports "$ports" \
     --arg project "$project" --argjson keep "$keep" --arg node_v "$node_v" --arg node_note "$node_note" \
     --arg path_prefix "$node_bin:$pnpm_dir" --arg owner_pid "$owner_pid" --arg owner_cmd "$owner_cmd" \
-    --arg ref "$ref" --arg t "$(now)" \
-    '{run_id:$run_id, pr:$pr, url:$url, pr_state:$pr_state, cross_repo:$cross, gated:$gated, main:$main, wt:$wt,
+    --arg ref "$ref" --arg repo_url "$repo_url" --arg t "$(now)" \
+    '{run_id:$run_id, pr:$pr, url:$url, repo_url:$repo_url, pr_state:$pr_state, cross_repo:$cross, own:true, main:$main, wt:$wt,
       pr_sha:$pr_sha, tested_sha:$pr_sha, base_ref:$base_ref, base_sha:$base_sha, merge_base:$merge_base,
-      head_note:$head_note, git_ref:$ref, slot:$slot, ports:$ports,
+      git_ref:$ref, slot:$slot, ports:$ports,
       compose_project:$project, keep:$keep, node_version:$node_v, node_note:$node_note,
       path_prefix:$path_prefix, owner_pid:$owner_pid, owner_cmd:$owner_cmd,
       phase:"init", servers:[], db_mode:null, created_at:$t, updated_at:$t}' \
@@ -296,7 +393,6 @@ cmd_init() {
   echo "PORT_BLOCK=$base"
   echo "ACTIVE_RUNS=$active"
   echo "KEEP=$keep"
-  [ -z "$head_note" ] || echo "WARN=$head_note"
 }
 
 # --------------------------------------------------------------------------- setup
@@ -482,7 +578,7 @@ stop_app() {
   st_set --arg a "$app" '.servers |= map(select(.app != $a))'
 }
 
-cmd_stop() { load "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
+cmd_stop() { load_run "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
 
 # --------------------------------------------------------------------------- helpers
 cmd_exec() {
@@ -492,13 +588,15 @@ cmd_exec() {
 }
 
 cmd_psql() {
-  load "$1"; shift
+  load_run "$1"; shift
+  # The container comes from the run's own Compose file, so its psql may be someone else's program.
+  require_own_run
   local cid; cid=$(pg_container); [ -n "$cid" ] || die "Postgres isn't up; run setup"
   exec docker exec -i "$cid" psql -U f3local -d f3nation -v ON_ERROR_STOP=1 "$@"
 }
 
 cmd_info() {
-  load "$1"
+  load_run "$1"
   jq -r '"run \(.run_id)  PR #\(.pr)  phase=\(.phase)  keep=\(.keep)  tested=\(.tested_sha[0:9])  db=\(.db_mode)",
          "worktree \(.wt)",
          (.ports | to_entries[] | "  \(.key): \(.value)")' "$RUN_DIR/state.json"
@@ -537,34 +635,24 @@ refresh_env() {
 
 cmd_update() {
   load "$1"; shift
-  local scanned_sha="" a
+  local approved="" a
   while [ $# -gt 0 ]; do
     case "$1" in
-      --scanned) scanned_sha="${2:-}"; [ -n "$scanned_sha" ] || die "--scanned needs the scanned commit sha"; shift 2 ;;
+      --approved) approved="${2:-}"; [ -n "$approved" ] || die "--approved needs the approved head's full sha"; shift 2 ;;
       *) die "unknown flag $1" ;;
     esac
   done
-  local ref old new apps base_ref base_sha merge_base pending
+  local ref old new apps base_ref base_sha merge_base pending repo_url
+  repo_url=$(st '.repo_url // empty')
+  [ -n "$repo_url" ] || die "this run doesn't record the PR's repository; remove it with: down $RUN_DIR"
   ref=$(st .git_ref); old=$(st .tested_sha); base_ref=$(st .base_ref)
-  git -C "$MAIN" fetch -q origin "+refs/pull/$(st .pr)/head:$ref" "+refs/heads/$base_ref:$ref-base" || die "fetch failed"
+  git -C "$MAIN" fetch -q --no-tags "$repo_url" "+refs/pull/$(st .pr)/head:$ref" "+refs/heads/$base_ref:$ref-base" "+refs/heads/main:$ref-main" || die "fetch failed"
   new=$(git -C "$MAIN" rev-parse "$ref")
   # An unfinished update leaves the checkout and database somewhere past $old, so the head
   # matching $old no longer means there is nothing to do.
   pending=$(st '.update_pending // empty')
   if [ "$new" = "$old" ] && [ -z "$pending" ]; then echo "NO_NEW_COMMITS ($old)"; return 0; fi
-  # A gated PR's new commits run nothing until the agent has scanned exactly this commit, so a
-  # push between the scan and the install can't slip an unscanned revision in. Only an explicit
-  # false skips the scan; a run made before the field existed counts as gated.
-  local gated
-  gated=$(st .gated) || die "can't read whether this run is gated; nothing was changed"
-  if [ "$gated" != false ]; then
-    local scanned_oid=""
-    [ -z "$scanned_sha" ] || scanned_oid=$(git -C "$MAIN" rev-parse --verify -q "$scanned_sha^{commit}" 2>/dev/null || true)
-    if [ "$scanned_oid" != "$new" ]; then
-      echo "NEEDS_SCAN $old -> $new (scan git -C $WT diff $old $new, then run update --scanned $new)"
-      exit 6
-    fi
-  fi
+  require_known_commits "$new" "$(git -C "$MAIN" rev-parse "$ref-main")" "$old" "$approved"
   base_sha=$(git -C "$MAIN" rev-parse "$ref-base")
   merge_base=$(git -C "$MAIN" merge-base "$new" "$base_sha")
   # The new commit may need another Node; stop before touching the run if it isn't installed.
@@ -616,7 +704,7 @@ docker_cleanup() {
 }
 
 cmd_down_db() {
-  load "$1"
+  load_run "$1"
   docker info >/dev/null 2>&1 || die "Docker isn't running; start it, then run down-db again"
   docker_cleanup
   st_set '.db_mode = null'
@@ -666,8 +754,7 @@ cmd_down() {
     git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null || true
     git -C "$MAIN" worktree prune
     local ref; ref=$(st .git_ref)
-    git -C "$MAIN" update-ref -d "$ref" 2>/dev/null || true
-    git -C "$MAIN" update-ref -d "$ref-base" 2>/dev/null || true
+    delete_refs "$ref"
   fi
   rm -rf "$WT"
   echo "WORKTREE_REMOVED"

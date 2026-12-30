@@ -129,6 +129,7 @@ catalog:
   react-qr-code: ^2.2.0
   react-responsive: ^10.0.1
   rrule: 2.8.1
+  serve: ^14.2.8
   server-only: ^0.0.1
   sharp: ^0.35.6
   skills: ^1.12.1

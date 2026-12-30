@@ -1,5 +1,26 @@
 # Changelog
 
+## [7.5.0](https://github.com/F3-Nation/f3-nation/compare/api@7.4.0...api@7.5.0) (2026-12-29)
+
+
+### Features
+
+* **api,slackbot:** award achievements by hand through the API ([#2289](https://github.com/F3-Nation/f3-nation/issues/2289)) ([15cee00](https://github.com/F3-Nation/f3-nation/commit/15cee00ad84eca0971471c3aa77bd7a27313cd7a))
+
+
+### Bug Fixes
+
+* **api,slackbot:** reject an unknown or unavailable event tag on an event instance ([#2488](https://github.com/F3-Nation/f3-nation/issues/2488)) ([6982317](https://github.com/F3-Nation/f3-nation/commit/6982317e0853e5bfe77f097e1d4c5c94cbde3fbf))
+* **validators,map:** let a workout be edited when its stored address is too short ([#2473](https://github.com/F3-Nation/f3-nation/issues/2473)) ([7ddbea3](https://github.com/F3-Nation/f3-nation/commit/7ddbea352dc991d912a8caf54acd895b0e88bd56))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.5.0
+    * @acme/db bumped to 0.18.0
+
 ## [7.4.0](https://github.com/F3-Nation/f3-nation/compare/api@7.3.0...api@7.4.0) (2026-12-28)
 
 

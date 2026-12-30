@@ -1,8 +1,8 @@
 # Pull request review process
 
-A pull request goes through these review stages on its way to `main`: automated AI review, a deeper AI review run by a codeowner, a hands-on local test, and a codeowner's approval. After each stage, the author addresses whatever feedback it raised before the PR moves on. Most of the reviewing is done by AI, so the codeowners — all volunteers — spend their time on a PR that has already been checked, fixed, and tested. Small PRs may skip some stages; see [Small PRs](#small-prs).
+A pull request goes through these review stages on its way to `main`: automated AI review, a deeper AI review run by a codeowner, a hands-on check, and a codeowner's approval. After each stage, the author addresses whatever feedback it raised before the PR moves on. Most of the reviewing is done by AI, so the codeowners — all volunteers — spend their time on a PR that has already been checked, fixed, and tested. Small PRs may skip some stages; see [Small PRs](#small-prs).
 
-Codeowners (listed in [`.github/CODEOWNERS`](../.github/CODEOWNERS)) run the review and test skills. `pr-local-test` runs the PR's code on your own machine, and both skills' results carry weight in the final review, so someone accountable for the code runs them. Anyone else is welcome to run them too, as extra input, but only a codeowner's run moves the PR to its next stage in the Codeowners PR Report. A codeowner can run them on their own PR as a self-check; that run doesn't move it, so the PR still waits for another codeowner. `pnpm pr:triage` also counts runs recorded in your own local ledger, except on your own PRs. If you're an author who isn't a codeowner, your part is opening the PR, marking it ready, and addressing the feedback, including resolving the review threads.
+Codeowners (listed in [`.github/CODEOWNERS`](../.github/CODEOWNERS)) run `pr-review-inline`, because its results carry weight in the final review and someone accountable for the code should run it. Anyone else is welcome to run it too, as extra input, but only a codeowner's run moves the PR to its next stage in the Codeowners PR Report. `pr-local-test` runs the PR's code, so it works only on [your own PRs](#hands-on-checks). A codeowner's skill runs on their own PR are a self-check that doesn't move it, so the PR still waits for another codeowner. `pnpm pr:triage` also counts runs recorded in your own local ledger, except on your own PRs. If you're an author who isn't a codeowner, your part is opening the PR, marking it ready, and addressing the feedback, including resolving the review threads.
 
 ## The flow
 
@@ -16,14 +16,14 @@ flowchart TD
     F -- "No: not yet addressed" --> E
     F -- "No: a question is waiting" --> Q["Author leaves the thread open<br/>and asks in it; nudge in Slack if it sits"]
     Q --> E
-    F -- Yes --> L{"Codeowner wants<br/>a local test?"}
-    L -- Yes --> G["6. A codeowner runs pr-local-test"]
+    F -- Yes --> L{"Codeowner wants<br/>a hands-on check?"}
+    L -- Yes --> G["6. Author runs pr-local-test<br/>and posts the results"]
     L -- No --> I
-    G --> H{"Local test result"}
-    H -- "❌ Don't approve yet:<br/>fixes needed" --> E
-    H -- "❌ Don't approve yet:<br/>large rework" --> D
-    H -- "⏸️ Can't recommend yet:<br/>clear what it names" --> L
-    H -- "✅ Recommends approval" --> I["7. A codeowner reviews the PR by hand"]
+    G --> H{"Codeowner checks<br/>the results"}
+    H -- "Fixes needed" --> E
+    H -- "Large rework" --> D
+    H -- "Something wasn't shown" --> G
+    H -- "Satisfied: adds the label<br/>'local test: not needed'" --> I["7. A codeowner reviews the PR by hand"]
     I --> J{"Codeowner satisfied?"}
     J -- "No: new comments" --> E
     J -- Yes --> K["Codeowner approves and merges"]
@@ -31,21 +31,21 @@ flowchart TD
 
 `pr-review-inline` gives the PR to several reviewers, each focused on one aspect of the code: correctness, access and data exposure, failure handling, tests, and whether the comments and docs are true. The reviewer prompts ship with the skill, so every assistant runs the same prompts. A PR that changes only ordinary docs gets just the docs reviewer. Changes to agent instructions (anything under `.agents/`, `.claude/` or `.github/`, any `AGENTS.md`, `REVIEW.md` or `CLAUDE.md`, and any doc an `AGENTS.md` tells agents they must read) count as code and get all five, and so does every PR from a fork or an outside contributor. The skill picks how deep to go from the diff, never from how it was asked: only a very small, contained change from a team member can get a single reviewer covering every aspect. The "Pick the depth" list in [`pr-review-inline`](../.agents/skills/pr-review-inline/SKILL.md) sets the exact conditions.
 
-On a PR's first pass, the answer to "Codeowner wants a local test?" is normally Yes. No is for a small PR (see [Small PRs](#small-prs)), or for fixes after a local test that a reviewer can confirm by reading the diff.
+On a PR's first pass, the answer to "Codeowner wants a hands-on check?" is normally Yes. No is for a small PR (see [Small PRs](#small-prs)), or for fixes after a check that a reviewer can confirm by reading the diff.
 
 The bots run on free open-source quotas, so they don't review every push. CodeRabbit reviews when the PR is marked ready and pauses after two reviewed commits ([`.coderabbit.yaml`](../.coderabbit.yaml)); Greptile reviews once when the PR is marked ready, or when it's opened or reopened out of Draft, and never on a push ([`.greptile/config.json`](../.greptile/config.json)). When the flow loops back after real changes, push the fixes together, then ask for a fresh pass with a PR comment: `@coderabbitai review` and `@greptileai`. Each request spends a review from the shared quota, so skip it for small follow-ups. The `skip-ai-review` label keeps both bots off a PR. The bots whose open threads keep the `ready for human review` label off are listed in `BOT_LOGINS` in [`ready-for-human-review-label.cjs`](../.github/scripts/ready-for-human-review-label.cjs).
 
 ## Who does what
 
-| Stage                     | Who            | What they do                                                                                                       |
-| ------------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 1. Open as Draft          | Author         | Opens the PR in **Draft** while the work is in progress                                                            |
-| 2. Ready for review       | Author         | Switches the PR to **Ready for review** once the work is ready for others to review and CI passes\*                |
-| 3. Bot review             | AI review bots | Post review comments automatically; nothing to start                                                               |
-| 4. Inline review          | A codeowner    | Runs the `pr-review-inline` skill once the bots have finished                                                      |
-| 5. Address feedback       | Author         | Fixes, replies to, and resolves every thread; the `address-pr-comments` skill helps                                |
-| 6. Local test             | A codeowner    | Runs the `pr-local-test` skill once every thread is resolved, unless the codeowner decides the PR doesn't need one |
-| 7. Final review and merge | A codeowner    | Reviews by hand, then approves and merges, or leaves comments that send the PR back to the author                  |
+| Stage                     | Who                      | What they do                                                                                                                                                   |
+| ------------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Open as Draft          | Author                   | Opens the PR in **Draft** while the work is in progress                                                                                                        |
+| 2. Ready for review       | Author                   | Switches the PR to **Ready for review** once the work is ready for others to review and CI passes\*                                                            |
+| 3. Bot review             | AI review bots           | Post review comments automatically; nothing to start                                                                                                           |
+| 4. Inline review          | A codeowner              | Runs the `pr-review-inline` skill once the bots have finished                                                                                                  |
+| 5. Address feedback       | Author                   | Fixes, replies to, and resolves every thread; the `address-pr-comments` skill helps                                                                            |
+| 6. Hands-on check         | Author, then a codeowner | The author runs `pr-local-test` on their own PR and posts what it shows; a codeowner [checks it](#hands-on-checks), unless they decide the PR doesn't need one |
+| 7. Final review and merge | A codeowner              | Reviews by hand, then approves and merges, or leaves comments that send the PR back to the author                                                              |
 
 \* **First-time contributors:** when someone who has never had a PR merged here opens one from a fork, its CI doesn't start until a maintainer approves the run. This keeps code from an unknown account from running in the repository's CI. Mark the PR ready once the work is ready for review; CI starts after the approval. Once one of your PRs has merged, the hold no longer applies.
 
@@ -57,9 +57,21 @@ Codeowners also get the **Codeowners PR Report** in the #monorepo Slack channel 
 
 Fix PRs for security advisories aren't in that report: they live in each advisory's temporary private fork, which GitHub keeps hidden from workflows. An org owner, security manager or repository admin who is in the private #security-managers Slack channel can post the same report for those PRs with the [`security-advisory-report`](../.agents/skills/security-advisory-report/SKILL.md) agent skill. It also lists every open advisory whose fix PR is waiting on its author or that has no open fix PR yet, so the report shows which advisories still need work. It runs on their own machine with their own GitHub and Slack logins.
 
+### Hands-on checks
+
+**Run a PR's code on your computer only when the PR is your own.** Installing or starting an app runs whatever its branch contains, as you, with your files and saved logins in reach. A separate folder and Docker containers don't change that, and reading the diff first can miss it. This covers forks, teammates' branches and Renovate alike. `pr-local-test` refuses any PR the signed-in GitHub account didn't open. On your own PR, it asks before running a commit your copy of the repository has no record of you making, such as a teammate's push or a suggestion committed on GitHub.
+
+So the author does the hands-on part, and a codeowner judges it:
+
+1. **The author** runs `/pr-local-test 1234` on their own PR, which posts a results table on it. If the skill can't post (an outside contributor may not have access), it drafts the results, and the author pastes them into a PR comment. For a change to a screen, they also add screenshots at phone (390×844), tablet (768×1024) and desktop (1440×900) sizes. Ask the skill to keep its screenshots, then drag them into a PR comment: it deletes them otherwise.
+2. **A codeowner** compares the results and screenshots with the diff, and asks in the PR for anything missing. They rest on the author's word, so read the code behind a risky claim yourself. If the results show a problem, say in a PR comment what needs fixing, even when the author already reported it: the report doesn't read an author's own test results, and your comment is what puts the PR back on the author's turn.
+3. **The codeowner** adds the `local test: not needed` label once satisfied. It moves the PR to final review, and only counts from a codeowner other than the author.
+
+A Renovate PR has no author to test it, and the report never lists it: go by its CI results and the package's changelog, then approve it. The label changes nothing there.
+
 ### Claiming a PR
 
-**A codeowner claims a PR by assigning themselves** on GitHub, and the next report shows it under their name. `pr-review-inline` and `pr-local-test` do this for you, except on your own PR. A PR counts as claimed once a codeowner other than its author is assigned; until then, it shows in the report as needing a codeowner. When you take over a PR someone else claimed, add yourself rather than removing them, and say so in the PR.
+**A codeowner claims a PR by assigning themselves** on GitHub, and the next report shows it under their name. `pr-review-inline` does this for you, except on your own PR. A PR counts as claimed once a codeowner other than its author is assigned; until then, it shows in the report as needing a codeowner. When you take over a PR someone else claimed, add yourself rather than removing them, and say so in the PR.
 
 ### Merging
 
@@ -69,7 +81,7 @@ If a required check fails in the queue, GitHub takes the PR out of the queue and
 
 ## Running the review and test skills
 
-Running either skill takes one command and a PR number. Both live in [`.agents/skills/`](../.agents/skills/).
+Running either skill takes one command and a PR number: `pr-review-inline` on someone else's PR, `pr-local-test` on [your own](#hands-on-checks). Both live in [`.agents/skills/`](../.agents/skills/).
 
 ### Set up your machine (once)
 
@@ -99,13 +111,13 @@ For Codex, add the Playwright MCP server with `codex mcp add playwright -- npx @
 
 3. **Let it work.** `pr-review-inline` posts its findings as line-level comments on the PR. `pr-local-test` posts its results as a review on the PR without asking first, files an issue for each untracked bug it finds that the PR didn't cause, and then shows you the results. It waits for any checks only you can do, asks first if the PR changed after the test, points you to private vulnerability reporting for a possible security bug the PR didn't cause, and posts nothing when you tell it not to.
 
-Run `pr-local-test` once every review thread is resolved, since it won't recommend approval while any is still open. Each skill file explains its options and verdicts: [`pr-review-inline`](../.agents/skills/pr-review-inline/SKILL.md), [`pr-local-test`](../.agents/skills/pr-local-test/SKILL.md).
+Run `pr-local-test` on your PR once every review thread is resolved, since its verdict is held while any is still open. Each skill file explains its options and verdicts: [`pr-review-inline`](../.agents/skills/pr-review-inline/SKILL.md), [`pr-local-test`](../.agents/skills/pr-local-test/SKILL.md).
 
 ### Run the whole review in one go
 
-`/review-pr 1234` takes someone else's PR from bot review through local testing. It waits for the AI bots to finish, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits and runs `pr-local-test`, which posts its results. After a ❌ result it waits for the author's fixes and tests again. It ends when the local test recommends approval, ready for your hand review. On a Renovate PR that changes nothing under `.github/` it skips the bots and the inline review and runs only the local test, since a dependency bump is checked by running it.
+`/review-pr 1234` takes someone else's PR from bot review to the point where only the hands-on check and your final review are left. It waits for the AI bots to finish, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits, and ends when the latest commit is reviewed with no thread open. It never runs the PR's code. A Renovate PR that changes nothing under `.github/` isn't reviewed, since a code review has little to say about a dependency bump.
 
-Starting it approves everything the two skills post. It stops and asks you only for what an agent can't do in your place: checks only a person can run, answers to threads where the author is waiting on you, and anything that blocks a skill, such as Docker not running. It never resolves threads, approves the PR or queues it for merging, and it refuses to run on your own PR. To resume a run that stopped, type the same command again, in the same session or a new one: it reads where the PR stands from GitHub. Details: [`review-pr`](../.agents/skills/review-pr/SKILL.md).
+Starting it approves everything `pr-review-inline` posts. It stops and asks you only for what an agent can't do in your place, such as answers to threads where the author is waiting on you. It never resolves threads, approves the PR or queues it for merging, and it refuses to run on your own PR. To resume a run that stopped, type the same command again, in the same session or a new one: it reads where the PR stands from GitHub. Details: [`review-pr`](../.agents/skills/review-pr/SKILL.md).
 
 ### See what your reviews cost
 
@@ -119,21 +131,23 @@ The totals are input-token equivalents, each kind of token weighted by its API p
 
 ### Your own work is never touched
 
-It doesn't matter what branch you're on or what uncommitted changes you have. Each skill does its work in a **worktree**: a second, separate folder holding its own copy of the repository's files, linked to the same git history. The skill checks the PR out there, so your folder, branch, and changes stay exactly as they were. When the run ends, the skill deletes the worktree (unless you asked `pr-local-test` to keep its environment running).
+It doesn't matter what branch you're on or what uncommitted changes you have. Your folder, branch, and changes stay exactly as they were.
 
-`pr-local-test` goes further: its run gets its own Docker containers, database, and ports, so your own local apps and database keep running alongside it.
+`pr-review-inline` never checks the PR out. It downloads the PR's git history and reads the code from there, so the PR's files never land in a folder where a tool could run them or follow a link in them to a private file of yours. The assistant is also told not to run anything from the PR, but that is an instruction, not a lock.
+
+`pr-local-test` has to run the PR, so it checks it out in a **worktree**: a second, separate folder holding its own copy of the repository's files, linked to the same git history. When the run ends, the skill deletes the worktree, unless you asked it to keep its environment running. The run also gets its own Docker containers, database, and ports, so your own local apps and database keep running alongside it.
 
 ### Run several at once
 
-Because every run has its own worktree, you can review or test several PRs at the same time, each in its own session, while you keep using your assistant for other work in other sessions. Start one new session per PR. `pr-local-test` runs the apps for each PR it tests, so how many of those your machine handles at once depends on its memory and CPU.
+Runs share the repository's history but give their own refs, worktrees and folders unique names, so you can review several PRs, or test several of your own, at the same time, each in its own session, while you keep using your assistant for other work in other sessions. Start one new session per PR. `pr-local-test` runs the apps for each PR it tests, so how many of those your machine handles at once depends on its memory and CPU.
 
 ### Who runs which
 
-When the PR's author is a codeowner, their own skill runs are a self-check and don't move the PR. It leaves the inline-review stage when a different codeowner runs either skill, and the local-test stage when a different codeowner runs `pr-local-test` or adds the `local test: not needed` label. A different codeowner running both catches more, because an author running both with their own assistant can carry the same blind spots through both. The final codeowner review can still catch what they miss, but by then it costs another round of fixes and often a re-test.
+When the PR's author is a codeowner, their own skill runs are a self-check and don't move the PR. It leaves the inline-review stage when a different codeowner runs `pr-review-inline`, and the local-test stage when a different codeowner adds the `local test: not needed` label. Another codeowner's review catches more, because an author checking their own PR with their own assistant can carry the same blind spots through every check. The final codeowner review can still catch what they miss, but by then it costs another round of fixes and often a re-test.
 
 ## After the local test
 
-When `pr-local-test` recommends approval, the PR goes to a codeowner's final review. When a codeowner decides a PR doesn't need a local test, they add the **`local test: not needed`** label, which moves it to final review the same way. The label only counts when a codeowner other than the PR's author adds it.
+A codeowner adds the **`local test: not needed`** label once the author's [hands-on check](#hands-on-checks) satisfies them, or when they decide the PR doesn't need one. Either way the PR goes to final review. The label only counts when a codeowner other than the PR's author adds it.
 
 ⏸️ **Can't recommend yet** means something kept the test from finishing — a review thread still open, a check it couldn't run, a merge status it couldn't confirm — not a problem in the code. Clear what it names. Whether `pr-local-test` runs again afterward is the reviewer's call: a check it couldn't run needs another run before it counts, while threads that were only open may just need resolving.
 

@@ -608,6 +608,7 @@ def handle_other_region_backblast_post(
             the_date=event.start_date,
             ao_name=escape_mrkdwn(event.org.name),
             q_name=escape_mrkdwn(q_name),
+            poster_name=q_name,
             coqs_names=escape_mrkdwn(co_qs_names),
             pax_names=escape_mrkdwn(pax_names),
             fngs_formatted=escape_mrkdwn(fngs_formatted),

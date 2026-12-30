@@ -2,6 +2,24 @@
 
 <!-- version list -->
 
+## [2.19.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.18.0...slackbot@2.19.0) (2026-12-29)
+
+
+### Features
+
+* **api,slackbot:** award achievements by hand through the API ([#2289](https://github.com/F3-Nation/f3-nation/issues/2289)) ([15cee00](https://github.com/F3-Nation/f3-nation/commit/15cee00ad84eca0971471c3aa77bd7a27313cd7a))
+
+
+### Bug Fixes
+
+* **api,slackbot:** reject an unknown or unavailable event tag on an event instance ([#2488](https://github.com/F3-Nation/f3-nation/issues/2488)) ([6982317](https://github.com/F3-Nation/f3-nation/commit/6982317e0853e5bfe77f097e1d4c5c94cbde3fbf))
+* **deps:** update python dependencies (non-major) ([#2449](https://github.com/F3-Nation/f3-nation/issues/2449)) ([8b65bb7](https://github.com/F3-Nation/f3-nation/commit/8b65bb75d64666bd8408a09cabf91c61725bcb27))
+* **slackbot:** disable PostHog local evaluation to stop the feature-flag warning ([#2491](https://github.com/F3-Nation/f3-nation/issues/2491)) ([#2497](https://github.com/F3-Nation/f3-nation/issues/2497)) ([d94f79d](https://github.com/F3-Nation/f3-nation/commit/d94f79d7f05d67045716ef668c6920217c7830e0))
+* **slackbot:** keep a location's map pin in place when it is edited ([#2520](https://github.com/F3-Nation/f3-nation/issues/2520)) ([252a381](https://github.com/F3-Nation/f3-nation/commit/252a3810cfc386d31f43e989a79cab2c3f06b649))
+* **slackbot:** keep backblast custom fields of the same type separate ([#2471](https://github.com/F3-Nation/f3-nation/issues/2471)) ([234e39b](https://github.com/F3-Nation/f3-nation/commit/234e39b68b6e63aedc950407660f4cdf02137a45))
+* **slackbot:** keep mentions in downrange backblast copies from notifying anyone ([#2506](https://github.com/F3-Nation/f3-nation/issues/2506)) ([c0cc413](https://github.com/F3-Nation/f3-nation/commit/c0cc413f2d5e0a3246b46bcbb4fba8485d44652b))
+* **slackbot:** keep whole numbers whole in decimal number inputs ([#2514](https://github.com/F3-Nation/f3-nation/issues/2514)) ([4bf6c33](https://github.com/F3-Nation/f3-nation/commit/4bf6c33f167d0b18f5866a9b63b593ae73c89526))
+
 ## [2.18.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.17.2...slackbot@2.18.0) (2026-12-28)
 
 

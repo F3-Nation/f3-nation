@@ -143,6 +143,15 @@ export const eventInstances = pgTable(
     index("idx_event_instances_start_date_active")
       .using("btree", table.startDate.asc().nullsLast().op("date_ops"))
       .where(sql`is_active`),
+    index("idx_event_instances_public_series_date")
+      .using(
+        "btree",
+        table.seriesId,
+        table.startDate,
+        table.startTime,
+        table.id,
+      )
+      .where(sql`is_active AND NOT is_private`),
     foreignKey({
       columns: [table.locationId],
       foreignColumns: [locations.id],
