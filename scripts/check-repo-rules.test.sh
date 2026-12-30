@@ -220,8 +220,17 @@ expect "comment marker in a dollar quote hides nothing" 1 "packages/db/drizzle/0
 expect "port published on every interface fails" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - "${DB_PORT:-5433}:5432"' "docker-compose.yml:4"
 expect "port published on 0.0.0.0 fails" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - 0.0.0.0:5433:5432 # db' "docker-compose.yml:4"
 expect "loopback port and volumes pass" 0 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - "127.0.0.1:${DB_PORT:-5433}:5432"\n    volumes:\n      - data:/var/lib\n      - ./x.sql:/x.sql:ro'
+expect "single port fails" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - "5432"' "docker-compose.yml:4"
+expect "port after a loopback one fails" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - "127.0.0.1:5433:5432"\n\n      # web\n      - 8025:8025' "docker-compose.yml:7"
+expect "long port syntax fails" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - target: 5432\n        published: 5433' "docker-compose.yml:4"
+expect "inline port list fails" 1 "compose.dev.yaml" $'services:\n  db:\n    ports: ["5433:5432"]' "compose.dev.yaml:3"
+expect "unindented port list is checked" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n    - 5433:5432\n    volumes:\n    - data:/var/lib' "docker-compose.yml:4"
+expect "lists after ports aren't checked as ports" 0 "docker-compose.yml" $'services:\n  db:\n    ports:\n    - 127.0.0.1:5433:5432\n    command:\n    - "5432"\n  web:\n    expose:\n      - "80"'
 expect "next dev without a host fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev --port 3000"}}' "scripts.dev"
 expect "next start on another host fails" 1 "apps/web/package.json" '{"scripts":{"start":"next start -H 0.0.0.0"}}' "scripts.start"
+expect "host flag on another command fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev && echo -H 127.0.0.1"}}' "scripts.dev"
+expect "a later host flag that overrides loopback fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 --hostname=0.0.0.0"}}' "scripts.dev"
+expect "every next command in a script is checked" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 & next start"}}' "scripts.dev"
 expect "next on loopback and next build pass" 0 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 -p 3000","build":"next build"}}'
 expect "comment marker in a tagged dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT $a$/* $$ $a$;\nCREATE INDEX CONCURRENTLY i ON t (c);' "0002_y.sql:2"
 expect "comment in a dollar-quoted body passes" 0 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\n-- no INDEX CONCURRENTLY here\nEND $$;'

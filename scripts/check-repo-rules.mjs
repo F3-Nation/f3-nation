@@ -280,23 +280,59 @@ checkGrep(
 
 // ── Local services ──────────────────────────────────────────────────────────
 
-checkGrep(
-  (f) => /^docker-compose[^/]*\.ya?ml$/.test(basename(f)),
-  // A short-syntax port list item whose host address is missing or isn't
-  // 127.0.0.1. A volume item has a path after its colon, so it never matches.
-  /^\s*-\s*["']?(?!127\.0\.0\.1:)(?:(?:[\d.]+|\[[^\]]*\]):)?(?:\$\{[^}]*\}|[\d-]+):(?:\$\{[^}]*\}|[\d-]+)(?:\/\w+)?["']?\s*(?:#.*)?$/,
-  "publish local ports on 127.0.0.1, not on every network interface",
-  "AGENTS.md",
-);
+// Only `- 127.0.0.1:<host>:<container>` items pass. Compose's other forms (a
+// single port, a mapping with `target:`, an inline list) can publish on every
+// interface, and accepting the safe ones would take a YAML parser.
+for (const f of files) {
+  if (!/^(docker-)?compose[^/]*\.ya?ml$/.test(basename(f))) continue;
+  let portsIndent = -1;
+  let itemIndent = -1;
+  (read(f) ?? "").split(/\r?\n/).forEach((line, index) => {
+    const content = line.trim();
+    if (content === "" || content.startsWith("#")) return;
+    const indent = line.length - line.trimStart().length;
+    const flag = () =>
+      fail(
+        `${f}:${index + 1}`,
+        `publish local ports as 127.0.0.1:<host port>:<container port>, not on every network interface: ${content}`,
+        "AGENTS.md",
+      );
+    const key = /^ports:\s*(.*)$/.exec(content);
+    if (key) {
+      portsIndent = indent;
+      itemIndent = -1;
+      if (key[1] !== "" && !key[1].startsWith("#")) flag();
+      return;
+    }
+    if (portsIndent === -1) return;
+    const isItem = /^-(\s|$)/.test(content);
+    if (indent < portsIndent || (indent === portsIndent && !isItem)) {
+      portsIndent = -1;
+      return;
+    }
+    if (itemIndent === -1) itemIndent = indent;
+    if (isItem && indent === itemIndent) {
+      if (!/^-\s+["']?127\.0\.0\.1:/.test(content)) flag();
+    }
+  });
+}
+
+// Each `next dev` or `next start` needs the flag itself: one passed to another
+// command in the script does nothing. When the flag repeats, Next uses the last.
+function nextOnEveryInterface(script) {
+  return script.split(/&&|\|\||[;|&\n]/).some((command) => {
+    const next = /\bnext\s+(?:dev|start)\b(.*)$/.exec(command);
+    if (!next) return false;
+    const hosts = [...next[1].matchAll(/\s(?:-H|--hostname)(?:\s+|=)(\S+)/g)];
+    return hosts.at(-1)?.[1] !== "127.0.0.1";
+  });
+}
 
 for (const f of files.filter((f) => basename(f) === "package.json")) {
   const text = read(f);
   if (text === null) continue;
   for (const [name, script] of Object.entries(JSON.parse(text).scripts ?? {})) {
-    if (
-      /\bnext (dev|start)\b/.test(script) &&
-      !/\s(-H|--hostname)[\s=]127\.0\.0\.1(\s|$)/.test(script)
-    ) {
+    if (nextOnEveryInterface(script)) {
       fail(
         f,
         `scripts.${name} runs next without -H 127.0.0.1, so every device on the network can reach it`,
