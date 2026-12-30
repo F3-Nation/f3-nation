@@ -12,21 +12,17 @@ the wrong dates or values.
 pnpm db:repair:series-drift
 ```
 
-finds what the cascade would have changed and prints, per series id, how many
-changes of each kind it would make. It only reads. For an active series:
+The command prints proposed changes and holds by series ID without writing. Existing
+workouts never change AO: another host may be intentional. The repair leaves
+the entire workout alone when it finds a different host, an exception, a
+recorded move, attendance or blast evidence. See the [hold rules](../../../docs/specs/series-status-cascade.md#drift-repair-safeguards).
+The following rules apply only to unprotected workouts in active series:
 
-- **AO:** every date gets the series' AO.
-- **Time, location, name and description:** a date without a
-  `series_exception` gets the series' values. Every exception date keeps its
-  own (the series' earlier values aren't stored, so there's no telling which
-  exception values were deliberate).
-- **Event types:** a date without a `series_exception` gets the series' set.
-  Every exception date keeps its own, since an admin may have set them on
-  purpose. Here the repair keeps more than the cascade: a series edit through
-  the API still gives exception dates the series' event types.
+- **Time, location, name, description and event types:** copy the series' values.
 - **New dates:** a series with no future dates (one created through a map
-  request) gets four years of them, as series creation does, with the
-  series' values, event types and tags.
+  request) gets up to four years of them, as series creation does, with the
+  series' values, event types and tags. A moved workout reserves both its
+  actual date and its original slot.
 - **A later end date:** the schedule's dates after the series' latest date
   are created through its end date, at most four years ahead.
 - **An earlier end date:** active dates without an exception after the
@@ -41,7 +37,7 @@ changes of each kind it would make. It only reads. For an active series:
   left alone: an admin can move one date to another day without an
   exception, and a gap may be a date someone deleted.
 
-For an inactive series, its active future dates are deactivated
+For an inactive series, only unprotected active future dates are deactivated
 (deleted-workout dates). Past dates and inactive dates are never changed, and
 privacy, highlight, meta and existing dates' event tags aren't checked.
 
@@ -59,14 +55,14 @@ read the per-kind counts before writing:
   every location as it is.
 - **Name:** a Q's title from the Slack preblast form, which saves a name
   without setting an exception. `--skip-name` leaves every name as it is.
-- **AO:** a date moved to another AO on purpose. `--skip-ao` leaves every AO
-  as it is.
+- **AO:** `--skip-ao` omits AO-only differences from the report. It never
+  allows another change to a workout hosted by a different AO.
 - `--skip-description` and `--skip-event-types` leave those as they are, and
   `--skip-schedule` creates no dates and deactivates none that are off the
-  schedule.
+  schedule. It does not skip inactive-series cleanup.
 
-`--apply` asks you to type the database name, then makes the changes the dry
-run listed in one transaction. It locks the series and their future dates,
+`--apply` builds a fresh preview, asks you to type the database name, then
+makes the listed changes in one transaction. It locks the series and their future dates,
 plans again, and rolls back if the plan changed. Audit history records the
 writes with source `series-drift-repair`. Pressing Ctrl+D at the prompt stops
 without writing.
@@ -77,31 +73,6 @@ database name, series ids and counts.
 
 ### Undoing a repair
 
-Each changed date's earlier values are in `public_history.event_instances`.
-This puts back every date's values from before its first repair, so it also
-overwrites any edit made to that date since; add a `changed_at` bound to undo
-one run only. It doesn't delete the dates the repair created (rows in
-`public_history.event_instances` with `op = 'I'` and the same source) or put
-back event types.
-
-```sql
-BEGIN;
-SELECT set_config('app.source', 'series-drift-repair-undo', true);
-UPDATE event_instances ei
-SET start_time = h.old_row ->> 'start_time',
-    end_time = h.old_row ->> 'end_time',
-    location_id = (h.old_row ->> 'location_id')::int,
-    org_id = (h.old_row ->> 'org_id')::int,
-    name = h.old_row ->> 'name',
-    description = h.old_row ->> 'description',
-    is_active = (h.old_row ->> 'is_active')::boolean,
-    updated = timezone('utc'::text, now())
-FROM (
-  SELECT DISTINCT ON (row_id) row_id, old_row
-  FROM public_history.event_instances
-  WHERE changed_via = 'series-drift-repair' AND op = 'U'
-  ORDER BY row_id, id
-) h
-WHERE ei.id = h.row_id::int;
-COMMIT;
-```
+For a committed repair, follow the [scoped rollback procedure](../../../docs/specs/series-status-cascade.md#repair-rollback).
+Replaying the earliest repair of every date would undo later edits and
+could restore workouts that were deliberately canceled.

@@ -44,6 +44,7 @@ describe("series drift repair against Postgres", () => {
   const requestIds: string[] = [];
   const tag = uniqueId();
 
+  let userId: number;
   let region: number;
   let ao1: number;
   let ao2: number;
@@ -197,6 +198,7 @@ describe("series drift repair against Postgres", () => {
       missing: keep(plan.missing),
       offSchedule: keep(plan.offSchedule),
       deleted: keep(plan.deleted),
+      held: keep(plan.held),
     };
   };
 
@@ -205,6 +207,12 @@ describe("series drift repair against Postgres", () => {
     sorted(plan.drifted.map(({ id }) => id));
 
   beforeAll(async () => {
+    const [user] = await db
+      .insert(schema.users)
+      .values({ email: `drift-${tag}@example.com` })
+      .returning({ id: schema.users.id });
+    if (!user) throw new Error("Missing synthetic member");
+    userId = user.id;
     const tree = await createMixedOrgTree(orgIds);
     region = tree.territoryBranch.region.id;
     ao1 = tree.territoryBranch.ao.id;
@@ -364,6 +372,7 @@ describe("series drift repair against Postgres", () => {
         .delete(schema.events)
         .where(inArray(schema.events.id, seriesIds));
     }
+    await db.delete(schema.users).where(eq(schema.users.id, userId));
     for (const id of [eventType, ownType]) {
       if (id === undefined) continue;
       await db.delete(schema.eventTypes).where(eq(schema.eventTypes.id, id));
@@ -382,6 +391,9 @@ describe("series drift repair against Postgres", () => {
     const plan = await mine();
     expect(plan.drifted.find(({ id }) => id === ids.a)).toEqual({
       id: ids.a,
+      startDate: day(7),
+      sourceAo: ao1,
+      targetAo: ao1,
       seriesId: series.s,
       time: true,
       location: true,
@@ -390,19 +402,13 @@ describe("series drift repair against Postgres", () => {
       description: true,
       eventTypes: true,
     });
-    // An exception date keeps its own time, description and event types, but
-    // follows the series' AO.
-    expect(plan.drifted.find(({ id }) => id === ids.b)).toEqual({
+    expect(plan.drifted.some(({ id }) => id === ids.b)).toBe(false);
+    expect(plan.held).toContainEqual({
       id: ids.b,
       seriesId: series.s,
-      time: false,
-      location: false,
-      org: true,
-      name: false,
-      description: false,
-      eventTypes: false,
+      reason: "exception",
     });
-    expect(driftedIds(plan)).toEqual(sorted([ids.a, ids.b, ids.g]));
+    expect(driftedIds(plan)).toEqual(sorted([ids.a, ids.g]));
     expect(
       plan.missing.map(({ seriesId, startDate }) => [seriesId, startDate]),
     ).toEqual([
@@ -430,9 +436,7 @@ describe("series drift repair against Postgres", () => {
 
   it("widens to every series with allSeries", async () => {
     const plan = await mine({ allSeries: true });
-    expect(driftedIds(plan)).toEqual(
-      sorted([ids.a, ids.b, ids.f, ids.g, ids.h]),
-    );
+    expect(driftedIds(plan)).toEqual(sorted([ids.a, ids.f, ids.g, ids.h]));
     expect(sorted(plan.deleted.map(({ id }) => id))).toEqual(
       sorted([ids.e, ids.dd1]),
     );
@@ -474,6 +478,9 @@ describe("series drift repair against Postgres", () => {
       {
         ...fields,
         id: ids.a,
+        startDate: day(7),
+        sourceAo: ao1,
+        targetAo: ao1,
         seriesId: series.s,
         time: true,
         location: true,
@@ -481,8 +488,16 @@ describe("series drift repair against Postgres", () => {
         description: true,
         eventTypes: true,
       },
-      { ...fields, id: ids.b, seriesId: series.s, org: true },
-      { ...fields, id: ids.g, seriesId: series.g, time: true },
+
+      {
+        ...fields,
+        startDate: day(0),
+        sourceAo: ao2,
+        targetAo: ao2,
+        id: ids.g,
+        seriesId: series.g,
+        time: true,
+      },
     ];
     const schedule = {
       missing: [
@@ -539,6 +554,147 @@ describe("series drift repair against Postgres", () => {
     });
   });
 
+  it.each([
+    ["q", true],
+    ["co_q", false],
+    ["pax", true],
+  ] as const)(
+    "rejects %s added on another connection after preview",
+    async (attendanceType, isPlanned) => {
+      const preview = await findDrift(client, NO_OPTIONS);
+      const before = await read(ids.r1);
+      await db
+        .insert(schema.attendance)
+        .values({ userId, eventInstanceId: ids.r1, isPlanned, attendanceType });
+      try {
+        const changed = await findDrift(client, NO_OPTIONS);
+        expect(changed.held.find((d) => d.id === ids.r1)?.reason).toBe(
+          attendanceType === "pax" ? "attendance" : "Q or Co-Q",
+        );
+        await expect(
+          connectionDeps(client).inTransaction(async (repair) => {
+            await repair(NO_OPTIONS, preview);
+          }),
+        ).rejects.toThrow(/differ from the dry run/);
+        expect(await read(ids.r1)).toEqual(before);
+        expect(await datesOf(series.m)).toEqual([]);
+        expect([
+          ...(await client`SELECT attendance_type FROM attendance WHERE event_instance_id=${ids.r1}`),
+        ]).toEqual([{ attendance_type: attendanceType }]);
+      } finally {
+        await db
+          .delete(schema.attendance)
+          .where(eq(schema.attendance.eventInstanceId, ids.r1));
+      }
+    },
+  );
+
+  it("holds a different host without an exception even when AO drift is skipped", async () => {
+    await client`UPDATE event_instances SET org_id=${ao1} WHERE id=${ids.g}`;
+    try {
+      const plan = await mine({ skipAo: true });
+      expect(plan.held).toEqual([
+        { id: ids.g, seriesId: series.g, reason: "different AO" },
+      ]);
+      expect(driftedIds(plan)).not.toContain(ids.g);
+    } finally {
+      await client`UPDATE event_instances SET org_id=${ao2} WHERE id=${ids.g}`;
+    }
+  });
+
+  it("rejects a preblast added to a field repair after preview", async () => {
+    const preview = await findDrift(client, NO_OPTIONS);
+    await client`UPDATE event_instances SET preblast='notice' WHERE id=${ids.g}`;
+    try {
+      await expect(
+        connectionDeps(client).inTransaction(async (repair) => {
+          await repair(NO_OPTIONS, preview);
+        }),
+      ).rejects.toThrow(/differ from the dry run/);
+      expect(await read(ids.g)).toMatchObject({
+        preblast: "notice",
+        startTime: "0530",
+      });
+    } finally {
+      await client`UPDATE event_instances SET preblast=NULL WHERE id=${ids.g}`;
+    }
+  });
+
+  it("blocks a concurrent attendance insert until the repair transaction ends", async () => {
+    const preview = await findDrift(client, NO_OPTIONS);
+    const writer = postgres(testDatabaseUrl, { max: 1 });
+    try {
+      await expect(
+        connectionDeps(client).inTransaction(async (repair) => {
+          await repair(NO_OPTIONS, preview);
+          await expect(
+            writer.begin(async (tx) => {
+              await tx`SET LOCAL lock_timeout = '150ms'`;
+              await tx`INSERT INTO attendance (user_id,event_instance_id,is_planned) VALUES (${userId},${ids.r1},true)`;
+            }),
+          ).rejects.toMatchObject({ code: "55P03" });
+          throw new Error("Rollback lock probe");
+        }),
+      ).rejects.toThrow("Rollback lock probe");
+      expect((await read(ids.r1))?.isActive).toBe(true);
+    } finally {
+      await writer.end();
+    }
+  });
+
+  it("rejects a changed workout date even when the same fields still drift", async () => {
+    const options = { ...NO_OPTIONS, skipSchedule: true };
+    const preview = await findDrift(client, options);
+    await client`UPDATE event_instances SET start_date=${day(8)} WHERE id=${ids.g}`;
+    try {
+      await expect(
+        connectionDeps(client).inTransaction(async (repair) => {
+          await repair(options, preview);
+          throw new Error("Accepted a moved date");
+        }),
+      ).rejects.toThrow(/differ from the dry run/);
+      expect((await read(ids.g))?.startDate).toBe(day(8));
+    } finally {
+      await client`UPDATE event_instances SET start_date=${day(0)} WHERE id=${ids.g}`;
+    }
+  });
+
+  it("rejects a coordinated host and series move before deactivation", async () => {
+    const preview = await findDrift(client, NO_OPTIONS);
+    const move = async (ao: number) => {
+      await client`UPDATE events SET org_id=${ao} WHERE id=${series.d}`;
+      await client`UPDATE event_instances SET org_id=${ao} WHERE id=${ids.dd1}`;
+    };
+    await move(ao2);
+    try {
+      await expect(
+        connectionDeps(client).inTransaction(async (repair) => {
+          await repair(NO_OPTIONS, preview);
+          throw new Error("Accepted a new host");
+        }),
+      ).rejects.toThrow(/differ from the dry run/);
+      expect(await read(ids.dd1)).toMatchObject({ orgId: ao2, isActive: true });
+    } finally {
+      await move(ao1);
+    }
+  });
+
+  it("rejects a new destination AO even when the missing dates are identical", async () => {
+    const preview = await findDrift(client, NO_OPTIONS);
+    await client`UPDATE events SET org_id=${ao2} WHERE id=${series.m}`;
+    try {
+      await expect(
+        connectionDeps(client).inTransaction(async (repair) => {
+          await repair(NO_OPTIONS, preview);
+          throw new Error("Accepted a stale destination");
+        }),
+      ).rejects.toThrow(/differ from the dry run/);
+      expect(await datesOf(series.m)).toEqual([]);
+    } finally {
+      await client`UPDATE events SET org_id=${ao1} WHERE id=${series.m}`;
+    }
+  });
+
   it("rolls back without writing when the plan changed since the dry run", async () => {
     const planned = await findDrift(client, NO_OPTIONS);
     // Fix one drifted date by hand after the dry run.
@@ -577,7 +733,103 @@ describe("series drift repair against Postgres", () => {
     await approve({ eventId: shortened });
     await insertDate(shortened);
     const beyond = await insertDate(shortened, { startDate: day(7) });
-    const untouched = ["c", "d", "e", "f", "h", "dd0", "r3", "mv"] as const;
+    const movedSeries = await insertSeries(ao1, { endDate: day(7) });
+    await approve({ eventId: movedSeries });
+    await insertDate(movedSeries, {
+      startDate: day(-1),
+      seriesSlotDate: day(0),
+    });
+    const protectedDates = [
+      {
+        id: await insertDate(shortened, {
+          startDate: day(14),
+          startTime: "0600",
+        }),
+        reason: "attendance",
+      },
+      {
+        id: await insertDate(series.d, { startDate: day(21) }),
+        reason: "Q or Co-Q",
+      },
+      {
+        id: await insertDate(series.d, {
+          startDate: day(28),
+          seriesException: "closed",
+        }),
+        reason: "exception",
+      },
+      {
+        id: await insertDate(shortened, { startDate: day(35), orgId: ao2 }),
+        reason: "different AO",
+      },
+      {
+        id: await insertDate(series.d, {
+          startDate: day(42),
+          seriesException: "miscellaneous",
+        }),
+        reason: "exception",
+      },
+    ];
+    await db.insert(schema.attendance).values([
+      { eventInstanceId: protectedDates[0]!.id, userId, isPlanned: false },
+      {
+        eventInstanceId: protectedDates[1]!.id,
+        userId,
+        isPlanned: true,
+        attendanceType: "q",
+      },
+    ]);
+    protectedDates.push(
+      {
+        id: await insertDate(shortened, {
+          startDate: day(15),
+          seriesSlotDate: day(16),
+        }),
+        reason: "moved",
+      },
+      {
+        id: await insertDate(shortened, { startDate: day(17), paxCount: 1 }),
+        reason: "attendance",
+      },
+      {
+        id: await insertDate(shortened, { startDate: day(18), fngCount: 1 }),
+        reason: "attendance",
+      },
+    );
+    for (const [i, blast] of [
+      { preblast: "notice" },
+      { backblast: "report" },
+      { preblastRich: {} },
+      { backblastRich: {} },
+      { preblastTs: 1 },
+      { backblastTs: 1 },
+    ].entries()) {
+      protectedDates.push({
+        id: await insertDate(shortened, {
+          startDate: day(49 + i * 7),
+          ...blast,
+        }),
+        reason: "blast",
+      });
+    }
+    const snapshot = () =>
+      Promise.all(protectedDates.map(({ id }) => read(id)));
+    const original = await snapshot();
+    const preview = await findDrift(client, NO_OPTIONS);
+    for (const { id, reason } of protectedDates) {
+      expect(preview.held.find((d) => d.id === id)?.reason).toBe(reason);
+    }
+    const untouched = [
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "h",
+      "dd0",
+      "r3",
+      "mv",
+    ] as const;
     const before = await Promise.all(untouched.map((key) => read(ids[key])));
 
     const outcome = await runRepair(
@@ -591,6 +843,14 @@ describe("series drift repair against Postgres", () => {
       },
     );
     expect(outcome).toBe("applied");
+    expect(await snapshot()).toEqual(original);
+    expect((await datesOf(movedSeries)).map((d) => d.startDate)).toEqual([
+      day(-1),
+      day(7),
+    ]);
+    const historyRows =
+      await client`SELECT row_id FROM public_history.event_instances WHERE changed_via=${AUDIT_SOURCE} AND row_id=ANY(${protectedDates.map((d) => String(d.id))}::text[])`;
+    expect([...historyRows]).toEqual([]);
 
     expect(await read(ids.a)).toMatchObject({
       startTime: "0515",
@@ -605,7 +865,7 @@ describe("series drift repair against Postgres", () => {
       seriesException: "different-time",
       startTime: "0600",
       endTime: "0645",
-      orgId: ao1,
+      orgId: ao2,
       description: "own",
     });
     // The exception date keeps the type an admin gave it.
@@ -659,6 +919,9 @@ describe("series drift repair against Postgres", () => {
     expect([...history].map((row) => row.changed_via)).toEqual([AUDIT_SOURCE]);
 
     expect(await mine({ skipName: true })).toEqual({
+      held: preview.held.filter((d) =>
+        Object.values(series).includes(d.seriesId),
+      ),
       drifted: [],
       missing: [],
       offSchedule: [],

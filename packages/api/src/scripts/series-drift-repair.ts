@@ -4,32 +4,15 @@
  * series cascade (src/lib/cascade-service.ts) would have when the series was
  * created, edited or deleted.
  *
- * For an active series in scope it:
- * - sets each date's AO to the series' AO;
- * - on a date without a `series_exception`, sets its time, location, name and
- *   description to the series' values (the series' earlier values aren't
- *   stored, so every exception date keeps its own);
- * - on a date without a `series_exception`, sets the event types to the
- *   series' (an exception date keeps its own, as an admin may have set them
- *   on purpose, e.g. a convergence marked Ruck; unlike a series edit through
- *   the API, which still rewrites them);
- * - on the schedule (`seriesScheduleDates`, the cascade's own recurrence
- *   walk): gives a series with no future dates four years of them, adds the
- *   dates a later end date calls for, and moves a series whose schedule
- *   changed onto its new dates (see `scheduleChanges`); new dates get the
- *   series' event types and tags.
+ * Repair holds any candidate with an exception, a reserved slot, another
+ * host AO, attendance or a blast. A series mismatch alone cannot distinguish
+ * drift from an intentional host change. Unmarked per-date edits can still
+ * look like drift: review the counts and use the skip flags to preserve them.
  *
- * For an inactive series, it deactivates the future dates the deleted
- * workout left on the calendar.
- *
- * Past dates and inactive dates are left alone. Privacy, highlight, meta and
- * existing dates' event tags are not checked.
- *
- * Some differences are deliberate per-date edits made without an exception:
- * a one-off away workout's location, a Q's preblast title (the Slack preblast
- * form saves a name without setting an exception), or a date moved to another
- * AO. The dry run counts each change per series for review, and the
- * `--skip-*` flags leave a field, or the schedule, untouched.
+ * Active recurring series supply the schedule, time, location, name,
+ * description and event types. New dates also inherit the series tags.
+ * Inactive series can only deactivate unprotected dates. Past and inactive
+ * workouts are never updated.
  *
  * By default only series named by an approved map update request (or whose
  * AO an approved AO-level request names) are checked, which keeps the write
@@ -58,7 +41,7 @@ const USAGE =
   "  --all-series        check every series, not only those named by an approved update request\n" +
   "  --skip-location     leave every date's location as it is\n" +
   "  --skip-name         leave every date's name as it is (keeps Q preblast titles)\n" +
-  "  --skip-ao           leave every date's AO as it is\n" +
+  "  --skip-ao           omit AO-only differences from the hold report\n" +
   "  --skip-description  leave every date's description as it is\n" +
   "  --skip-event-types  leave every date's event types as they are\n" +
   "  --skip-schedule     create no dates and deactivate none that are off the schedule";
@@ -116,19 +99,36 @@ const FIELDS = [
 type Field = (typeof FIELDS)[number];
 
 /** One date whose values differ from its series, and which ones do. */
-export type DriftedDate = { id: number; seriesId: number } & Record<
-  Field,
-  boolean
->;
+export type DriftedDate = {
+  id: number;
+  seriesId: number;
+  startDate: string;
+  sourceAo: number;
+  targetAo: number;
+} & Record<Field, boolean>;
 
 /** One date to create (`id` 0) or deactivate. */
 interface DateChange {
+  targetAo: number;
   id: number;
   seriesId: number;
   startDate: string;
 }
 
+interface HeldDate {
+  id: number;
+  seriesId: number;
+  reason:
+    | "exception"
+    | "different AO"
+    | "attendance"
+    | "Q or Co-Q"
+    | "blast"
+    | "moved";
+}
+
 export interface RepairPlan {
+  held: HeldDate[];
   drifted: DriftedDate[];
   /** Dates the schedule falls on that the series has no row for. */
   missing: DateChange[];
@@ -194,6 +194,17 @@ export function formatSummary(plan: RepairPlan, verb: string): string {
   const lines = summaries.map(
     (s) => `  series ${s.seriesId}: ${kindCounts(s)}`,
   );
+  const holds = new Map<number, Map<string, number>>();
+  for (const { seriesId, reason } of plan.held) {
+    const counts = holds.get(seriesId) ?? new Map<string, number>();
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+    holds.set(seriesId, counts);
+  }
+  for (const [seriesId, counts] of holds) {
+    const reasons = Array.from(counts, ([reason, n]) => `${reason} ${n}`);
+    lines.push(`  series ${seriesId} held: ${reasons.join(", ")}`);
+  }
+  if (!summaries.length) return lines.join("\n");
   const totals = emptyCounts();
   for (const s of summaries) for (const kind of KINDS) totals[kind] += s[kind];
   lines.push(
@@ -270,7 +281,7 @@ const seriesTypeIds = (sql: Queryable) => sql`
  */
 const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
   SELECT * FROM (
-    SELECT ei.id, ei.series_id,
+    SELECT ei.id, ei.series_id, ei.start_date::text, ei.org_id AS source_ao,
            s.start_time, s.end_time, s.location_id, s.org_id, s.name,
            s.description,
            (ei.series_exception IS NULL AND (
@@ -311,6 +322,8 @@ const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
 
 interface ScheduledSeries extends SeriesSchedule {
   id: number;
+  targetAo: number;
+  reserved: string[];
   /** Every row from today on: date, whether active, and its exception. */
   dates: {
     id: number;
@@ -326,7 +339,7 @@ async function scheduledSeries(
   options: DriftOptions,
 ): Promise<{ today: string; series: ScheduledSeries[] }> {
   const rows = await sql<(ScheduledSeries & { today: string })[]>`
-    SELECT s.id,
+    SELECT s.id, s.org_id AS "targetAo",
            s.start_date::text AS "startDate",
            s.end_date::text AS "endDate",
            s.day_of_week AS "dayOfWeek",
@@ -334,6 +347,8 @@ async function scheduledSeries(
            s.recurrence_interval AS "recurrenceInterval",
            s.index_within_interval AS "indexWithinInterval",
            ${today(sql)}::text AS today,
+           ARRAY(SELECT ei.series_slot_date::text FROM event_instances ei
+                 WHERE ei.series_id = s.id AND ei.series_slot_date >= ${today(sql)}) AS reserved,
            COALESCE((
              SELECT json_agg(json_build_object(
                       'id', ei.id,
@@ -399,9 +414,13 @@ export function scheduleChanges(
     series.endDate && series.endDate < horizon ? series.endDate : horizon;
   const expected = seriesScheduleDates({ ...series, endDate }, 4, fromDate);
   const onSchedule = new Set(expected);
-  const existing = new Set(series.dates.map(({ startDate }) => startDate));
+  const existing = new Set([
+    ...series.reserved,
+    ...series.dates.map(({ startDate }) => startDate),
+  ]);
   const toChange = (startDate: string) => ({
     id: 0,
+    targetAo: series.targetAo,
     seriesId: series.id,
     startDate,
   });
@@ -411,7 +430,12 @@ export function scheduleChanges(
   );
   const offSchedule = open
     .filter(({ startDate }) => !onSchedule.has(startDate))
-    .map(({ id, startDate }) => ({ id, seriesId: series.id, startDate }));
+    .map(({ id, startDate }) => ({
+      id,
+      seriesId: series.id,
+      startDate,
+      targetAo: series.targetAo,
+    }));
   const missing = expected.filter((date) => !existing.has(date));
   // Up to the latest date; with no dates, or a start after them, all of it.
   const within = (date: string) => !latest || latest < start || date <= latest;
@@ -422,7 +446,7 @@ export function scheduleChanges(
       offSchedule.length >= Math.floor(open.length / 2)) ||
     missingWithin.length * 2 > expectedWithin.length;
 
-  if (rescheduled) {
+  if (rescheduled || ((!latest || latest < start) && missing.length > 0)) {
     return { missing: missing.map(toChange), offSchedule };
   }
   const { endDate: seriesEnd } = series;
@@ -441,6 +465,7 @@ export async function findDrift(
 ): Promise<RepairPlan> {
   const drifted = await sql<DriftedDate[]>`
     SELECT d.id, d.series_id AS "seriesId", d.time_drift AS "time",
+           d.start_date AS "startDate", d.source_ao AS "sourceAo", d.org_id AS "targetAo",
            d.location_drift AS "location", d.org_drift AS "org",
            d.name_drift AS "name", d.description_drift AS "description",
            d.types_drift AS "eventTypes"
@@ -448,7 +473,7 @@ export async function findDrift(
     ORDER BY d.id
   `;
   const deleted = await sql<DateChange[]>`
-    SELECT ei.id, ei.series_id AS "seriesId", ei.start_date::text AS "startDate"
+    SELECT ei.id, ei.series_id AS "seriesId", ei.start_date::text AS "startDate", s.org_id AS "targetAo"
     FROM event_instances ei
     JOIN events s ON s.id = ei.series_id
     WHERE NOT s.is_active
@@ -458,6 +483,7 @@ export async function findDrift(
     ORDER BY ei.id
   `;
   const plan: RepairPlan = {
+    held: [],
     drifted: [...drifted],
     missing: [],
     offSchedule: [],
@@ -474,6 +500,37 @@ export async function findDrift(
     const off = new Set(plan.offSchedule.map(({ id }) => id));
     plan.drifted = plan.drifted.filter(({ id }) => !off.has(id));
   }
+  // Check all write paths together so a held deactivation cannot fall back
+  // to a field update on the same workout.
+  const ids = [...plan.drifted, ...plan.offSchedule, ...plan.deleted].map(
+    (d) => d.id,
+  );
+  if (ids.length) {
+    plan.held = await sql<HeldDate[]>`
+      SELECT * FROM (
+        SELECT ei.id, ei.series_id AS "seriesId",
+          CASE
+            WHEN ei.series_exception IS NOT NULL THEN 'exception'
+            WHEN ei.series_slot_date IS NOT NULL THEN 'moved'
+            WHEN EXISTS (SELECT 1 FROM attendance a WHERE a.event_instance_id = ei.id
+                         AND a.attendance_type IN ('q', 'co_q')) THEN 'Q or Co-Q'
+            WHEN ei.pax_count > 0 OR ei.fng_count > 0 OR EXISTS (
+              SELECT 1 FROM attendance a WHERE a.event_instance_id = ei.id
+            ) THEN 'attendance'
+            WHEN ei.preblast IS NOT NULL OR ei.backblast IS NOT NULL
+              OR ei.preblast_rich IS NOT NULL OR ei.backblast_rich IS NOT NULL
+              OR ei.preblast_ts IS NOT NULL OR ei.backblast_ts IS NOT NULL THEN 'blast'
+            WHEN ei.org_id <> s.org_id THEN 'different AO'
+          END AS reason
+        FROM event_instances ei JOIN events s ON s.id = ei.series_id
+        WHERE ei.id = ANY(${ids}::int[])
+      ) candidates WHERE reason IS NOT NULL ORDER BY id
+    `;
+    const held = new Set(plan.held.map((d) => d.id));
+    plan.drifted = plan.drifted.filter((d) => !held.has(d.id));
+    plan.offSchedule = plan.offSchedule.filter((d) => !held.has(d.id));
+    plan.deleted = plan.deleted.filter((d) => !held.has(d.id));
+  }
   return plan;
 }
 
@@ -484,11 +541,18 @@ const planKeys = (plan: RepairPlan) =>
     // would copy that series' values, which nobody reviewed.
     ...plan.drifted.map(
       (d) =>
-        `drift:${d.id}:${d.seriesId}:${FIELDS.map((f) => Number(d[f])).join("")}`,
+        `drift:${d.id}:${d.seriesId}:${d.startDate}:${d.sourceAo}:${d.targetAo}:${FIELDS.map((f) => Number(d[f])).join("")}`,
     ),
-    ...plan.missing.map((m) => `missing:${m.seriesId}:${m.startDate}`),
-    ...plan.offSchedule.map((m) => `off:${m.id}:${m.seriesId}`),
-    ...plan.deleted.map((m) => `deleted:${m.id}:${m.seriesId}`),
+    ...plan.held.map((d) => `held:${d.id}:${d.seriesId}:${d.reason}`),
+    ...plan.missing.map(
+      (m) => `missing:${m.seriesId}:${m.startDate}:${m.targetAo}`,
+    ),
+    ...plan.offSchedule.map(
+      (m) => `off:${m.id}:${m.seriesId}:${m.startDate}:${m.targetAo}`,
+    ),
+    ...plan.deleted.map(
+      (m) => `deleted:${m.id}:${m.seriesId}:${m.startDate}:${m.targetAo}`,
+    ),
   ].sort();
 
 export const samePlan = (a: RepairPlan, b: RepairPlan) => {
@@ -521,19 +585,18 @@ async function repairDrift(
   // Fail fast rather than queue behind a long write on these tables.
   await tx`SELECT set_config('lock_timeout', '5s', true)`;
   await tx`SELECT set_config('app.source', ${AUDIT_SOURCE}, true)`;
+  // Match workout placement's series-first order. FOR UPDATE also blocks
+  // new attendance foreign-key checks until the protected plan commits.
+  const seriesIds = summarize(planned).map((row) => row.seriesId);
   await tx`
-    SELECT ei.id FROM event_instances ei
-    JOIN events s ON s.id = ei.series_id
-    WHERE ei.start_date >= ${today(tx)}
-      AND ((s.is_active AND s.day_of_week IS NOT NULL AND ${activeScope(tx, options)})
-           OR (NOT s.is_active AND ${deletedScope(tx, options)}))
-    FOR UPDATE
+    SELECT id FROM events WHERE id = ANY(${seriesIds}::int[])
+    ORDER BY id FOR UPDATE
   `;
   await tx`
-    SELECT s.id FROM events s
-    WHERE (s.is_active AND s.day_of_week IS NOT NULL AND ${activeScope(tx, options)})
-       OR (NOT s.is_active AND ${deletedScope(tx, options)})
-    FOR UPDATE
+    SELECT id FROM event_instances
+    WHERE (start_date >= ${today(tx)} OR series_slot_date >= ${today(tx)})
+      AND series_id = ANY(${seriesIds}::int[])
+    ORDER BY id FOR UPDATE
   `;
   const current = await findDrift(tx, options);
   if (!samePlan(current, planned)) {
@@ -549,7 +612,6 @@ async function repairDrift(
       SET start_time = CASE WHEN d.time_drift THEN d.start_time ELSE ei.start_time END,
           end_time = CASE WHEN d.time_drift THEN d.end_time ELSE ei.end_time END,
           location_id = CASE WHEN d.location_drift THEN d.location_id ELSE ei.location_id END,
-          org_id = CASE WHEN d.org_drift THEN d.org_id ELSE ei.org_id END,
           name = CASE WHEN d.name_drift THEN d.name ELSE ei.name END,
           description = CASE WHEN d.description_drift THEN d.description ELSE ei.description END,
           updated = timezone('utc'::text, now())
@@ -706,7 +768,11 @@ export async function runRepair(
 
   const planned = await deps.findDrift(options);
   if (isEmpty(planned)) {
-    deps.print("No drifted future dates.");
+    deps.print(
+      planned.held.length
+        ? formatSummary(planned, "would change") + "\nNo automatic changes."
+        : "No drifted future dates.",
+    );
     return "nothing";
   }
   deps.print(formatSummary(planned, "would change"));

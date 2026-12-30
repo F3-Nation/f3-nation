@@ -26,6 +26,9 @@ const date = (
 ): DriftedDate => ({
   id,
   seriesId,
+  startDate: "2027-01-04",
+  sourceAo: 10,
+  targetAo: 10,
   time: false,
   location: false,
   org: false,
@@ -40,6 +43,7 @@ const plan = (parts: Partial<RepairPlan> = {}): RepairPlan => ({
   missing: [],
   offSchedule: [],
   deleted: [],
+  held: [],
   ...parts,
 });
 
@@ -84,9 +88,11 @@ describe("summarize and formatSummary", () => {
       date(2, 2, { location: true, org: true }),
       date(3, 9, { name: true, eventTypes: true }),
     ],
-    missing: [{ id: 0, seriesId: 9, startDate: "2027-01-04" }],
-    offSchedule: [{ id: 7, seriesId: 9, startDate: "2027-01-03" }],
-    deleted: [{ id: 8, seriesId: 4, startDate: "2027-01-03" }],
+    missing: [{ id: 0, targetAo: 10, seriesId: 9, startDate: "2027-01-04" }],
+    offSchedule: [
+      { id: 7, targetAo: 10, seriesId: 9, startDate: "2027-01-03" },
+    ],
+    deleted: [{ id: 8, targetAo: 10, seriesId: 4, startDate: "2027-01-03" }],
   });
 
   it("counts each kind of change per series in series order", () => {
@@ -118,6 +124,8 @@ describe("summarize and formatSummary", () => {
 describe("scheduleChanges", () => {
   // 2027-01-04 is a Monday.
   const monday = {
+    targetAo: 10,
+    reserved: [],
     id: 5,
     startDate: "2026-12-07",
     endDate: null,
@@ -139,7 +147,12 @@ describe("scheduleChanges", () => {
     );
     expect(offSchedule).toEqual([]);
     expect(missing).toHaveLength(209);
-    expect(missing[0]).toEqual({ id: 0, seriesId: 5, startDate: "2027-01-04" });
+    expect(missing[0]).toEqual({
+      id: 0,
+      targetAo: 10,
+      seriesId: 5,
+      startDate: "2027-01-04",
+    });
   });
 
   it("generates no more than four years for a far-off end date", () => {
@@ -168,6 +181,14 @@ describe("scheduleChanges", () => {
         "2027-01-04",
       ),
     ).toEqual({ missing: [], offSchedule: [] });
+  });
+
+  it("reserves the original slot even when the workout moved into the past", () => {
+    const result = scheduleChanges(
+      { ...monday, dates: [], reserved: ["2027-01-04"], endDate: "2027-01-11" },
+      "2027-01-04",
+    );
+    expect(result.missing.map((d) => d.startDate)).toEqual(["2027-01-11"]);
   });
 
   it("stops at the series' end date", () => {
@@ -311,7 +332,7 @@ describe("scheduleChanges", () => {
 describe("samePlan", () => {
   const base = plan({
     drifted: [date(1, 1, { time: true })],
-    missing: [{ id: 0, seriesId: 1, startDate: "2027-01-04" }],
+    missing: [{ id: 0, targetAo: 10, seriesId: 1, startDate: "2027-01-04" }],
   });
 
   it("matches the same changes in any order", () => {
@@ -334,13 +355,17 @@ describe("samePlan", () => {
       samePlan(base, plan({ ...base, drifted: [date(1, 2, { time: true })] })),
     ).toBe(false);
     const off = plan({
-      offSchedule: [{ id: 3, seriesId: 1, startDate: "2027-01-04" }],
+      offSchedule: [
+        { id: 3, targetAo: 10, seriesId: 1, startDate: "2027-01-04" },
+      ],
     });
     expect(
       samePlan(
         off,
         plan({
-          offSchedule: [{ id: 3, seriesId: 2, startDate: "2027-01-04" }],
+          offSchedule: [
+            { id: 3, targetAo: 10, seriesId: 2, startDate: "2027-01-04" },
+          ],
         }),
       ),
     ).toBe(false);
@@ -352,7 +377,9 @@ describe("samePlan", () => {
         base,
         plan({
           ...base,
-          deleted: [{ id: 3, seriesId: 2, startDate: "2027-01-04" }],
+          deleted: [
+            { id: 3, targetAo: 10, seriesId: 2, startDate: "2027-01-04" },
+          ],
         }),
       ),
     ).toBe(false);
@@ -388,7 +415,7 @@ describe("askOrDecline", () => {
 
 const planned = plan({
   drifted: [date(1, 46065, { time: true }), date(2, 46065, { time: true })],
-  missing: [{ id: 0, seriesId: 7, startDate: "2027-01-04" }],
+  missing: [{ id: 0, targetAo: 10, seriesId: 7, startDate: "2027-01-04" }],
 });
 
 function makeDeps(overrides: Partial<RepairDeps> = {}) {
@@ -436,6 +463,27 @@ describe("runRepair", () => {
     );
     expect(deps.findDrift).toHaveBeenCalledWith(options);
     expect(repair).toHaveBeenCalledWith(options, planned);
+  });
+
+  it("reports holds by series and reason without prompting for a holds-only plan", async () => {
+    const held = plan({
+      held: [
+        { id: 100, seriesId: 5, reason: "attendance" },
+        { id: 101, seriesId: 5, reason: "attendance" },
+        { id: 102, seriesId: 5, reason: "blast" },
+      ],
+    });
+    const { deps, output } = makeDeps({
+      findDrift: () => Promise.resolve(held),
+    });
+    expect(await runRepair({ ...defaults, apply: true }, deps)).toBe("nothing");
+    expect(output.join("\n")).toContain("series 5 held: attendance 2, blast 1");
+    expect(output.join("\n")).not.toContain("100");
+    expect(deps.confirm).not.toHaveBeenCalled();
+    expect(deps.inTransaction).not.toHaveBeenCalled();
+    expect(formatSummary({ ...planned, held: held.held }, "changed")).toContain(
+      "series 5 held: attendance 2, blast 1",
+    );
   });
 
   it("does nothing when nothing drifted", async () => {
