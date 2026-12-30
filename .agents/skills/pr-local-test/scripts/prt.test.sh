@@ -326,7 +326,9 @@ assert_start "npx serve out" "npx serve -l tcp://127.0.0.1:41005 out"
 assert_start "npx serve@14 out -l 3005" "npx serve@14 -l tcp://127.0.0.1:41005 out"
 assert_start "next start -p 3005 --dir serve-out" "next start -p 41005 --dir serve-out"
 assert_start "serve -l 3005 --listen tcp://0.0.0.0:3006 out -l 3007" "serve -l tcp://127.0.0.1:41005 out"
-# The address goes to one server, so a script that could start another is refused.
+assert_start "TZ=UTC pnpm exec serve -s --cors out" "TZ=UTC pnpm exec serve -l tcp://127.0.0.1:41005 -s --cors out"
+# Only a plain command with one server is changed. In anything else the address could go to the
+# wrong program, or a second server could have none.
 while IFS= read -r script; do
   out="$(bash -c '. "$1"; start_command "$2" 41005' _ "$prt" "$script" 2>/dev/null)"
   assert_eq "refuses to start: $script" "1 " "$? $out"
@@ -341,11 +343,23 @@ sh -c "serve out -l 3005"
 sh -c 'serve out -l 3005'
 sh -c serve\ out
 runner --use=serve out
+serve "out dir"
+serve 'out dir'
+serve out\ dir
+npm exec --package serve@14 -- serve out -l 3005
+npx --package serve@14 serve out
+pnpm run serve out
+serve -sl 3005 out
+serve out -l3005
+serve out -- -l 3005
+serve out -l
+serve out $EXTRA
+serve out # -l 3005
 SCRIPTS
 out="$(bash -c '. "$1"; start_command "$2" 41005' _ "$prt" $'serve out\nserve other' 2>/dev/null)"
 assert_eq "refuses to start a script of two lines" "1 " "$? $out"
 assert_start "serve" "serve -l tcp://127.0.0.1:41005"
-bash -c '. "$1"; sed() { return 1; }; cmd=$(start_command "serve out -l 3005" 41005)' _ "$prt" >/dev/null 2>&1
+bash -c '. "$1"; sed() { return 1; }; cmd=$(start_command "next start -p 3005" 41005)' _ "$prt" >/dev/null 2>&1
 assert_eq "a failed port rewrite is reported" "1" "$?"
 
 # --- serve: start mode runs the rewritten command. The stubbed app exits at once, so serve fails.
@@ -358,11 +372,9 @@ assert_eq "serve starts the app on the run's port, on loopback" \
   "serve -l tcp://127.0.0.1:$(jq -r .ports.homepage "$run/state.json") out" "$(cat "$tmp_dir/pnpm_exec" 2>/dev/null)"
 cp "$tmp_dir/state.before-serve" "$run/state.json"
 rm -f "$tmp_dir/pnpm_exec"
-mkdir "$tmp_dir/bad_sed"
-printf '%s\n' '#!/bin/sh' 'case "$*" in *tcp://*) exit 1 ;; esac' "exec $(command -v sed) \"\$@\"" >"$tmp_dir/bad_sed/sed"
-chmod +x "$tmp_dir/bad_sed/sed"
-out="$(PATH="$tmp_dir/bad_sed:$PATH" bash "$prt" serve "$run" homepage start 2>&1)"
-assert_eq "serve fails when the port rewrite does" "1" "$?"
+echo '{"name":"f3-homepage","scripts":{"start":"serve out & serve other"}}' >"$run/wt/apps/homepage/package.json"
+out="$(bash "$prt" serve "$run" homepage start 2>&1)"
+assert_eq "serve fails for a start script it can't change" "1" "$?"
 assert_contains "it names the app whose script it couldn't change" "couldn't set the port in homepage's start script" "$out"
 assert_eq "it starts nothing" "no" "$([ -e "$tmp_dir/pnpm_exec" ] && echo yes || echo no)"
 rm -r "$run/wt/apps/homepage"
