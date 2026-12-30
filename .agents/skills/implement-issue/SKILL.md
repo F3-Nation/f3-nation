@@ -315,6 +315,12 @@ shared quota and nobody else sees it.
    repository, which from a fork is the fork. It drafts its findings and posts nothing. With
    subagents, run it in one with a fresh context, giving it the PR URL but not your reasoning,
    so it isn't anchored on your solution. It checks nothing out, so run it from `WT`.
+
+   If the draft changes anything under `.agents/skills/pr-review-inline/`, `WT` holds the draft's
+   version of the review skill, which must not judge itself. Have the review follow the skill as it
+   is on `origin/main`: read its `SKILL.md` and every file that links with
+   `git show 'origin/main:.agents/skills/pr-review-inline/<file>'`, run from `WT`.
+
 2. Fix what it found, in a new commit, and re-run the checks the fix touches. Tell the user
    about any finding you chose not to fix, and why.
 3. **Pause:** show the user the fix diff, and the new PR body if the fixes changed what it
