@@ -11,8 +11,9 @@ Take someone else's PR through every stage the
 review: wait for the review bots, run [`pr-review-inline`](../pr-review-inline/SKILL.md), wait
 while the author answers and resolves every thread, re-review what they pushed, and run
 [`pr-local-test`](../pr-local-test/SKILL.md), which posts its results. After a ❌ result it waits
-for the author's fixes and tests again. The run ends when the test recommends approval at the
-PR's current head, or the PR is merged or closed, or it stops for the reviewer.
+for the author's fixes and tests again. After a pass, the run checks for new feedback and finishes
+only if the same commit is still ready for hand review. It also stops if the PR is merged or
+closed, or the reviewer needs to act.
 
 **The PR's code never runs on this computer**, where it would have the reviewer's files and saved
 logins in reach. `pr-local-test` runs it on a GitHub machine that is deleted afterwards
