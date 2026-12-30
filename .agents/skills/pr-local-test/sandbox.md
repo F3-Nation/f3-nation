@@ -60,16 +60,19 @@ checkAtEachSize("the Map loads", {}, async (page) => {
 
 | Helper                                   | What it does                                                                                                        |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `check(name, fn)`                        | Registers a check. It passes unless `fn` throws, and has four minutes                                               |
+| `check(name, fn)`                        | Registers a check. It fails if `fn` throws or takes over four minutes, and the next check runs                      |
 | `checkAtEachSize(name, options, fn)`     | Runs `fn(page, size)` at phone, tablet and desktop size and saves a screenshot of each. Options: `sizes`, `engines` |
 | `openPage({ size, engine })`             | A browser page of its own. `size` is `phone`, `tablet`, `desktop` or `{ width, height }`                            |
 | `signIn(page, app, { role, org })`       | Signs the page in to `map`, `admin` or `me` as a new user                                                           |
-| `serve(app, mode)`                       | Starts an app: `dev` by default, or `start` for the production build                                                |
+| `serve(app, mode)`                       | Starts an app that isn't up, in `dev` mode by default. `start` runs the production build                            |
 | `api(path, { method, key, body })`       | Calls `apps/api`; returns `{ status, body }`                                                                        |
 | `apiKey(role, org)`                      | A key with that role. Some routes accept only a signed-in person                                                    |
 | `sql(query, vars)`, `rows(select, vars)` | Queries the run's database; write a variable as `:'name'`                                                           |
 | `screenshot(page, label)`, `note(text)`  | Adds evidence to the report                                                                                         |
 | `expect(locator)`, `assert(value, text)` | Playwright's waiting assertions, and a plain one                                                                    |
+
+Start production builds outside any check, as the `serve("map")` line above does: a build can take
+longer than the four minutes a check has.
 
 A failed check also saves the page's text and a screenshot, and every run saves its server logs, so
 fix a wrong script from those before using another run.
@@ -90,8 +93,9 @@ The pull request can take over the machine, so nothing there is worth taking. `s
 fails when the workflow loses one of these:
 
 - **No secret except the Maps test key.** PR code can read that key, so treat it as public: it
-  belongs to its own Google Cloud project, and Google refuses requests past its daily caps. Never
-  put a developer's, preview or production key there.
+  belongs to its own Google Cloud project, and Google refuses requests past its daily caps. Set
+  those caps before saving the key as the secret. Never put a developer's, preview or production key
+  there.
 - **A read-only token**, given only to the step before PR code runs.
 - **`cache-mode: none`**, because trusted builds restore from `main`'s cache.
 - **The workflow on `main`**, so a pull request can't change its own test.

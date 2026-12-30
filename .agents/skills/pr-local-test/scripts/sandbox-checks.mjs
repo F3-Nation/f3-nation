@@ -3,6 +3,7 @@
 //
 // It runs beside the pull request's code, which can change anything it writes. The reviewer's
 // computer trusts none of it: sandbox-results.py decides what is let through.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
@@ -17,7 +18,7 @@ const runDir = path.dirname(state().wt);
 const results = process.env.RESULTS ?? path.join(runDir, "evidence");
 const runner = process.env.PRT_RUNNER ?? "";
 
-const CHECK_TIMEOUT_MS = 4 * 60_000;
+const CHECK_SECONDS = Number(process.env.SANDBOX_CHECK_SECONDS ?? 240);
 const MAX_SHOTS = 40;
 
 export const SIZES = {
@@ -30,8 +31,17 @@ const planned = [];
 const report = [];
 const usage = { mapLoads: 0, searchSuggestions: 0, placeLookups: 0 };
 const browsers = new Map();
-let current;
 let shots = 0;
+
+// The check each helper was called from. JavaScript can't stop a check that ran out of time, so
+// its helpers refuse it instead, and what it still reports stays with it and not the next check.
+const callers = new AsyncLocalStorage();
+
+function caller() {
+  const own = callers.getStore();
+  if (own?.over) throw new Error(`"${own.name}" has already ended`);
+  return own;
+}
 
 export function check(name, fn) {
   planned.push({ name, fn });
@@ -58,7 +68,11 @@ export function assert(condition, message) {
 }
 
 export function note(text) {
-  current?.notes.push(String(text).slice(0, 500));
+  addNote(callers.getStore(), text);
+}
+
+function addNote(own, text) {
+  own?.notes.push(String(text).slice(0, 500));
 }
 
 /** Playwright's own `expect`, whose locator assertions wait and retry. */
@@ -71,11 +85,25 @@ function playwright() {
 }
 
 function run(args, input) {
+  const own = caller();
   const done = spawnSync("bash", [runner, ...args], {
     encoding: "utf8",
     input,
     maxBuffer: 32 * 1024 * 1024,
+    // No timer fires while this waits, so the command gets the time its check has left. It leads
+    // its own process group, so that whatever it started can be stopped with it.
+    timeout: own && Math.max(1, own.deadline - Date.now()),
+    killSignal: "SIGKILL",
+    detached: true,
   });
+  if (done.error?.code === "ETIMEDOUT") {
+    try {
+      process.kill(-done.pid, "SIGKILL");
+    } catch {
+      // Nothing it started is left.
+    }
+    throw new Error(`${args[0]} didn't finish in the check's time`);
+  }
   if (done.status !== 0) {
     const output = `${done.stdout}\n${done.stderr}`.trim().slice(-1500);
     throw new Error(`${args[0]} failed: ${output}`);
@@ -83,11 +111,14 @@ function run(args, input) {
   return done.stdout.trim();
 }
 
-/** Starts an app if it isn't up yet: map, api, admin, me, auth or homepage. */
-export function serve(app, mode = "dev") {
+/**
+ * Starts an app if it isn't up yet: map, api, admin, me, auth or homepage. An app that is up is
+ * restarted only for a `mode` it isn't in.
+ */
+export function serve(app, mode) {
   const running = state().servers.find((server) => server.app === app);
-  if (running?.mode === mode) return;
-  const args = ["serve", runDir, app, mode];
+  if (running && (mode ?? running.mode) === running.mode) return;
+  const args = ["serve", runDir, app, mode ?? "dev"];
   run(running ? [...args, "--restart"] : args);
 }
 
@@ -134,6 +165,7 @@ export function apiKey(role, org = 1) {
 /** Calls apps/api. Returns { status, body }, with body parsed when it is JSON. */
 export async function api(pathname, options = {}) {
   const { method = "GET", key, body, headers = {} } = options;
+  caller();
   serve("api");
   const response = await fetch(url("api", pathname), {
     method,
@@ -172,6 +204,7 @@ export function addUser(email, { role, org = 1 } = {}) {
 /** A browser page of its own. `size` is a name from SIZES or { width, height, touch }. */
 export async function openPage(options = {}) {
   const { size = "desktop", engine = "chromium", context: extra } = options;
+  const own = caller();
   if (!browsers.has(engine)) {
     browsers.set(engine, await playwright()[engine].launch());
   }
@@ -182,8 +215,9 @@ export async function openPage(options = {}) {
   const context = await browsers.get(engine).newContext({ ...shape, ...extra });
   context.on("request", (request) => countGoogleUse(request.url()));
   const page = await context.newPage();
-  page.on("pageerror", (error) => note(`page error: ${error.message}`));
-  current?.pages.push(page);
+  page.on("pageerror", (error) => addNote(own, `page error: ${error.message}`));
+  own?.pages.push(page);
+  if (own?.over) await context.close();
   return page;
 }
 
@@ -267,7 +301,14 @@ const fileName = (label) =>
     .slice(0, 60);
 
 export async function screenshot(page, label) {
-  if (shots >= MAX_SHOTS) return note(`no screenshot: over ${MAX_SHOTS}`);
+  await saveScreenshot(caller(), page, label);
+}
+
+async function saveScreenshot(own, page, label) {
+  if (shots >= MAX_SHOTS) {
+    addNote(own, `no screenshot: over ${MAX_SHOTS}`);
+    return;
+  }
   shots += 1;
   const name = `shot-${String(shots).padStart(2, "0")}-${fileName(label)}.png`;
   await page.screenshot({
@@ -275,23 +316,23 @@ export async function screenshot(page, label) {
     animations: "disabled",
     timeout: 30_000,
   });
-  current?.files.push(name);
+  own?.files.push(name);
 }
 
 // What the agent needs to fix a wrong script without spending another run on a look around.
-async function saveFailure(index) {
-  for (const page of current.pages.filter((open) => !open.isClosed())) {
+async function saveFailure(own, index) {
+  for (const page of own.pages.filter((open) => !open.isClosed())) {
     try {
-      await screenshot(page, `failed ${current.name}`);
+      await saveScreenshot(own, page, `failed ${own.name}`);
       const text = await page.locator("body").innerText({ timeout: 10_000 });
-      const name = `page-${index}-${current.pages.indexOf(page)}.txt`;
+      const name = `page-${index}-${own.pages.indexOf(page)}.txt`;
       fs.writeFileSync(
         path.join(results, name),
         `${page.url()}\n\n${text}`.slice(0, 50_000),
       );
-      current.files.push(name);
+      own.files.push(name);
     } catch (error) {
-      note(`couldn't save the page: ${error.message}`);
+      addNote(own, `couldn't save the page: ${error.message}`);
     }
   }
 }
@@ -318,29 +359,33 @@ function writeReport(started, complete, error) {
 
 async function runCheck({ name, fn }, index) {
   const started = Date.now();
-  current = { name, notes: [], files: [], pages: [] };
+  const deadline = started + CHECK_SECONDS * 1000;
+  const own = { name, notes: [], files: [], pages: [], deadline, over: false };
+  let status = "pass";
   let error;
   let timer;
   try {
     const limit = new Promise((_, reject) => {
-      const minutes = CHECK_TIMEOUT_MS / 60_000;
-      const late = new Error(`not finished after ${minutes} minutes`);
-      timer = setTimeout(() => reject(late), CHECK_TIMEOUT_MS);
+      const late = new Error(`not finished after ${CHECK_SECONDS} seconds`);
+      timer = setTimeout(() => reject(late), CHECK_SECONDS * 1000);
     });
-    await Promise.race([fn(), limit]);
+    await Promise.race([callers.run(own, fn), limit]);
   } catch (thrown) {
-    error = String(thrown?.message ?? thrown).slice(0, 3000);
-    await saveFailure(index);
+    status = "fail";
+    own.over = true;
+    const message = String(thrown?.message ?? thrown).slice(0, 3000);
+    error = message || "it failed without a message";
+    await saveFailure(own, index);
   }
+  own.over = true;
   clearTimeout(timer);
-  for (const page of current.pages) {
+  for (const page of own.pages) {
     await page
       .context()
       .close()
       .catch(() => undefined);
   }
-  const { notes, files } = current;
-  const status = error ? "fail" : "pass";
+  const { notes, files } = own;
   report.push({ name, status, ms: Date.now() - started, error, notes, files });
   console.log(`${status.toUpperCase()} ${name}${error ? `: ${error}` : ""}`);
 }

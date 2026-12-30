@@ -65,17 +65,20 @@ mkdir -p "$tmp_dir/bin" "$tmp_dir/gh"
 cat >"$tmp_dir/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$GH_DIR/calls"
-filter=. path=""
+filter=. path="" version=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter="$2"; shift ;;
+    -H) version="$2"; shift ;;
     --input) cat >"$GH_DIR/sent.json"; shift ;;
     repos/*) path="$1" ;;
   esac
   shift
 done
 case "$path" in
-  */dispatches) file=dispatch ;; */workflows/*/runs) file=runs ;; */pulls/*) file=pull ;;
+  # Older API versions start the run without saying which one it is.
+  */dispatches) [ "$version" = "X-GitHub-Api-Version: 2026-03-10" ] || exit 0; file=dispatch ;;
+  */workflows/*/runs) file=runs ;; */pulls/*) file=pull ;;
   */compare/*) file=compare ;; */zip) cat "$GH_DIR/results.zip"; exit ;;
   */artifacts) file=artifacts ;; */actions/runs/*) file=run ;; *) exit 1 ;;
 esac
@@ -126,7 +129,13 @@ with zipfile.ZipFile(sys.argv[1], "w") as archive:
 PY
 answer compare '{"status":"behind"}'
 answer artifacts '{"artifacts":[{"id":9,"name":"results","expired":false,"size_in_bytes":500}]}'
-expect "results" 0 "COMPLETE=yes" sandbox results 123 7 "$sha" "$tmp_dir/out"
+mkdir "$tmp_dir/downloads"
+TMPDIR="$tmp_dir/downloads" expect "results" 0 "COMPLETE=yes" sandbox results 123 7 "$sha" "$tmp_dir/out"
+mv "$GH_DIR/results.zip" "$tmp_dir/good.zip"
+echo nonsense >"$GH_DIR/results.zip"
+TMPDIR="$tmp_dir/downloads" expect "a refused zip" 4 "REFUSED" sandbox results 123 7 "$sha" "$tmp_dir/no"
+mv "$tmp_dir/good.zip" "$GH_DIR/results.zip"
+[ -z "$(ls -A "$tmp_dir/downloads")" ] || fail "a downloaded zip was left behind"
 [ -f "$tmp_dir/out/report.json" ] || fail "results saved no report"
 expect "results into an existing folder" 1 "already exists" sandbox results 123 7 "$sha" "$tmp_dir/out"
 
@@ -165,26 +174,140 @@ jq -e '(.complete | not) and .checks == [] and (.error | length > 0)' "$run_dir/
 echo '' >"$run_dir/checks/plan.mjs"
 expect "a script without checks" 1 "" checks
 
+# A stand-in for runner.sh that records each call. Its `psql` starts a child and never ends.
+export PRT_RUNNER="$tmp_dir/runner.sh" CALLS="$tmp_dir/runner.calls" CHILD="$tmp_dir/child.pid"
+cat >"$PRT_RUNNER" <<'STUB'
+echo "$1 ${*:3}" >>"$CALLS"
+[ "$1" != psql ] || { sleep 60 & echo $! >"$CHILD"; wait; }
+STUB
+report_is() { jq -e "$1" "$run_dir/results/report.json" >/dev/null || fail "$2: $(cat "$run_dir/results/report.json")"; }
+
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check } from "./sandbox-checks.mjs";
+check("an empty error", () => { throw new Error(""); });
+check("an empty rejection", () => Promise.reject(""));
+JS
+expect "errors without a message" 0 "FAIL an empty error" checks
+report_is '[.checks[].status] == ["fail", "fail"]' "an error without a message"
+
+# The time limit: the first check is stuck in a command, the second keeps going after its time.
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { check, note, serve, sql } from "./sandbox-checks.mjs";
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+check("stuck", () => sql("select 1"));
+check("slow", async () => {
+  await sleep(1300);
+  note("late");
+  try { serve("map"); } catch (error) { note(error.message); }
+});
+check("next", () => sleep(700));
+JS
+: >"$CALLS"
+SANDBOX_CHECK_SECONDS=1 expect "checks that run out of time" 0 "PASS next" checks
+report_is '[.checks[].status] == ["fail", "fail", "pass"]' "checks that run out of time"
+report_is '.checks[0].ms < 5000' "a stuck command held up its check"
+report_is '.checks[2].notes == []' "a late note reached the next check"
+! kill -0 "$(cat "$CHILD")" 2>/dev/null || fail "a stuck command's child is still running"
+report_is '.checks[1].notes == ["late", "\"slow\" has already ended"]' "a check whose time was up could still use a helper"
+
+# An app that is up keeps its mode unless the script asks for another.
+jq '.servers = [{app: "api", mode: "start"}] | .ports.api = 9' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+cat >"$run_dir/checks/plan.mjs" <<'JS'
+import { api, check, serve } from "./sandbox-checks.mjs";
+check("modes", async () => {
+  await api("/").catch(() => {});
+  serve("api", "start");
+  serve("map");
+  serve("api", "dev");
+});
+JS
+: >"$CALLS"
+expect "serve" 0 "PASS modes" checks
+[ "$(cat "$CALLS")" = "serve map dev
+serve api dev --restart" ] || fail "serve ran: $(cat "$CALLS")"
+
 python3 "$script_dir/sandbox-results.test.py" >"$tmp_dir/py.log" 2>&1 || fail "sandbox-results: $(cat "$tmp_dir/py.log")"
 
-# --- the workflow's safety settings, without its comments
-grep -v '^ *#' "$workflow" >"$tmp_dir/workflow.yml"
-workflow="$tmp_dir/workflow.yml"
-has() { grep -qE -- "$1" "$workflow" || fail "pr-sandbox-test.yml: $2"; }
-has '^cache-mode: none$' "must not be able to write to main's cache"
-has '^permissions: \{\}$' "must start with no permissions"
-has "github\.ref == 'refs/heads/main'" "must run from main only"
-has '^ +!github\.event\.repository\.private$' "must not run where minutes are billed"
-has '^    runs-on: ubuntu-latest$' "must use the free GitHub-hosted machine"
-has '^    timeout-minutes: 45$' "must stop after 45 minutes"
-has '^          persist-credentials: false$' "must not leave a token in the checkout"
-! grep -nE '^ +[a-z-]+: write|id-token|environment:|self-hosted|pull_request:|pull_request_target' "$workflow" >&2 \
-  || fail "pr-sandbox-test.yml: has a permission, trigger or machine it must not have"
-secrets=$(grep -oE 'secrets[.[][A-Za-z_"'\'']+' "$workflow" | sort -u)
-[ "$secrets" = secrets.MAPS_TEST_KEY ] || fail "pr-sandbox-test.yml: the Maps test key is the only secret allowed, found: $secrets"
-[ "$(grep -c 'github\.token' "$workflow")" = 1 ] || fail "pr-sandbox-test.yml: only the fetch step may have the token"
-! awk '/- name: Install, start and check/ { on = 1 } on' "$workflow" | grep -n 'token' >&2 \
-  || fail "pr-sandbox-test.yml: PR code must not be given a token"
+# --- the workflow's safety settings. Its comments, input descriptions and steps may change freely.
+# Every other line must be exactly as listed, so a new trigger, job, permission or override fails.
+settings() { sed -E '/^ *#/d; /^$/d; s/ +#.*//; /^        (description|required|type|default|options):/d; /^    steps:/,$ { /^    steps:/b
+  /^ {5}/d
+}' "$1"; }
+expected_settings="$(cat <<'YAML'
+name: PR sandbox test
+run-name: "PR ${{ inputs.pr }} at ${{ inputs.sha }}"
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+      sha:
+      checks:
+      browsers:
+      maps:
+      at_base:
+permissions: {}
+cache-mode: none
+concurrency:
+  group: pr-sandbox-test-${{ inputs.pr }}
+  cancel-in-progress: false
+jobs:
+  test:
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      github.ref == 'refs/heads/main' &&
+      !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      PR: ${{ inputs.pr }}
+      SHA: ${{ inputs.sha }}
+      RUNNER_SCRIPT: .agents/skills/pr-local-test/scripts/runner.sh
+    steps:
+YAML
+)"
+# Prints what makes a copy of the workflow unsafe.
+workflow_problems() {
+  local text pr_step
+  diff <(printf '%s\n' "$expected_settings") <(settings "$1")
+  text=$(grep -v '^ *#' "$1")
+  pr_step=$(awk '/- name: Install, start and check/ { on = 1 } on' <<<"$text")
+  [ "$(grep -oE 'secrets[^ ]*' <<<"$text")" = "secrets.MAPS_TEST_KEY" ] \
+    || echo "the Maps test key, used once, is the only secret allowed"
+  [ "$(grep -c 'github\.token' <<<"$text")" = 1 ] || echo "only the fetch step may have the token"
+  [ -n "$pr_step" ] && ! grep -q token <<<"$pr_step" || echo "PR code must not be given a token"
+  grep -q '^          persist-credentials: false$' <<<"$text" || echo "the checkout must not keep a token"
+}
+problems=$(workflow_problems "$workflow")
+[ -z "$problems" ] || fail "pr-sandbox-test.yml changed a safety setting. Read sandbox.md first: $problems"
+# Each of these changes to the workflow must be noticed.
+while IFS='|' read -r label from to; do
+  FROM="$from" TO="$to" python3 -c 'import os, sys
+text, old, new = sys.stdin.read(), os.environ["FROM"], os.environ["TO"].replace("\\n", "\n")
+assert old in text, old
+print(text.replace(old, new, 1), end="")' <"$workflow" >"$tmp_dir/changed.yml" || fail "can't try: $label"
+  [ -n "$(workflow_problems "$tmp_dir/changed.yml")" ] || fail "the workflow check misses $label"
+done <<'CHANGES'
+another trigger|on:|on:\n  push:
+a trigger for pull requests|on:|on:\n  pull_request_target:
+an alternative to main|github.ref == 'refs/heads/main' &&|github.ref == 'refs/heads/main' ||
+a private repository|      !github.event.repository.private|      true
+a write permission|contents: read|contents: write
+another permission|contents: read|id-token: write\n      contents: read
+a permission for every job|permissions: {}|permissions: write-all
+a self-hosted machine|runs-on: ubuntu-latest|runs-on: [self-hosted]
+the shared cache|cache-mode: none|cache-mode: read-write
+a cache setting on the job|    timeout-minutes: 45|    timeout-minutes: 45\n    cache-mode: read-write
+an environment|    timeout-minutes: 45|    timeout-minutes: 45\n    environment: production
+another job|jobs:|jobs:\n  other:\n    runs-on: ubuntu-latest
+another secret|secrets.MAPS_TEST_KEY|secrets.TURBO_TOKEN
+a second secret|          CHECKS:|          X: ${{ secrets['TURBO_TOKEN'] }}\n          CHECKS:
+every secret|          CHECKS:|          X: ${{ toJSON(secrets) }}\n          CHECKS:
+a token for PR code|          CHECKS:|          GH_TOKEN: ${{ github.token }}\n          CHECKS:
+a token kept in the checkout|persist-credentials: false|persist-credentials: true
+CHANGES
 
 [ "$failures" -eq 0 ] || { echo "$failures sandbox test(s) failed" >&2; exit 1; }
 echo "sandbox tests passed"

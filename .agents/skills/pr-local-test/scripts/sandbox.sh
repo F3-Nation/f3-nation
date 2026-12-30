@@ -57,7 +57,9 @@ cmd_start() {
   body=$(jq -n --arg pr "$pr" --arg sha "$sha" --rawfile checks "$script" --arg browsers "$browsers" \
     --arg maps "$maps" --arg at_base "$at_base" \
     '{ref: "main", inputs: {pr: $pr, sha: $sha, checks: $checks, browsers: $browsers, maps: $maps, at_base: $at_base}}')
-  id=$(gh api --method POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" --input - --jq .workflow_run_id <<<"$body") \
+  # Before this API version, GitHub starts the run without saying which one it is.
+  id=$(gh api --method POST "repos/$REPO/actions/workflows/$WORKFLOW/dispatches" \
+    -H "X-GitHub-Api-Version: 2026-03-10" --input - --jq .workflow_run_id <<<"$body") \
     || die "GitHub didn't start the run"
   [[ "$id" =~ ^[0-9]+$ ]] || die "GitHub started a run but didn't say which; find it at https://github.com/$REPO/actions/workflows/$WORKFLOW"
   echo "RUN_ID=$id"

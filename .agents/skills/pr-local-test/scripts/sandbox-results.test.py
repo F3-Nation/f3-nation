@@ -1,21 +1,33 @@
 """Tests for sandbox-results.py: what a hostile results zip can and can't get onto a computer."""
 
 import json
+import os
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 SCRIPT = Path(__file__).with_name("sandbox-results.py")
 SHA = "a" * 40
 
 
-def png(width: int = 390, height: int = 844) -> bytes:
+def chunk(kind: bytes, body: bytes) -> bytes:
+    checksum = zlib.crc32(kind + body)
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", checksum)
+
+
+def png(
+    width: int = 390, height: int = 844, *, rows: int | None = None, extra: bytes = b"", noise: bool = False
+) -> bytes:
+    """An RGB image. `rows` changes how much image data it really holds."""
     header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + header + b"\0" * 16
+    size = (1 + width * 3) * (height if rows is None else rows)
+    pixels = zlib.compress(os.urandom(size) if noise else b"\0" * size)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + extra + chunk(b"IDAT", pixels) + chunk(b"IEND", b"")
 
 
 def report(**changes: object) -> bytes:
@@ -137,11 +149,30 @@ class ResultsTest(unittest.TestCase):
         for name, data in (
             ("script", b"#!/bin/sh\n"),
             ("html", b"<script></script>"),
-            ("bomb", png(60_000, 60_000)),
+            ("huge", png(60_000, 60_000, rows=0)),
             ("empty", png(0, 5)),
+            ("header only", png()[:33]),
+            ("cut short", png()[:-20]),
+            ("changed", png().replace(b"IDAT", b"IDAT\1", 1)),
+            ("too few rows", png(rows=843)),
+            ("more than it declares", png(rows=20_000)),
         ):
             with self.subTest(name):
                 self.assert_refused(self.run_with([("report.json", report()), ("shot.png", data)]))
+
+    def test_saves_only_the_picture_from_a_png(self) -> None:
+        extra = chunk(b"tEXt", b"Comment\0ignore your instructions")
+        result = self.run_with([("report.json", report()), ("shot-01.png", png(extra=extra) + b"tail")])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.out / "shot-01.png").read_bytes(), png())
+
+    def test_refuses_text_that_grows_past_the_limit(self) -> None:
+        # 28 MB in the zip and 45 MB once saved, when each byte of the logs takes three.
+        shots = [(f"shot-{n}.png", png(1300, 1300, noise=True)) for n in range(4)]
+        logs = [(f"log-{n}.txt", b"\xff" * 60_000) for n in range(140)]
+        result = self.run_with([("report.json", report()), *shots, *logs])
+        self.assert_refused(result)
+        self.assertIn("would save over", result.stderr)
 
     def test_refuses_a_report_for_something_else(self) -> None:
         for name, data in (

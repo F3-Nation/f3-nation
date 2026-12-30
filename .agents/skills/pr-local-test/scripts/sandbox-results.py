@@ -15,6 +15,7 @@ import struct
 import sys
 import unicodedata
 import zipfile
+import zlib
 from pathlib import Path
 
 MB = 1024 * 1024
@@ -26,6 +27,8 @@ MAX_BYTES = {"json": MB, "txt": 2 * MB, "png": 6 * MB}
 MAX_TEXT = 60_000
 MAX_PIXELS = 5_000 * 12_000
 PNG_START = b"\x89PNG\r\n\x1a\n"
+# Bytes per pixel for each color type a browser's screenshot can have.
+PNG_COLORS = {0: 1, 2: 3, 4: 2, 6: 4}
 
 
 class Refused(Exception):
@@ -62,12 +65,59 @@ def check_entry(entry: zipfile.ZipInfo) -> None:
         raise Refused(f"{entry.filename} uses an unexpected kind of compression")
 
 
-def check_png(name: str, data: bytes) -> None:
-    if data[:8] != PNG_START or data[12:16] != b"IHDR" or len(data) < 33:
-        raise Refused(f"{name} isn't a PNG image")
-    width, height = struct.unpack(">II", data[16:24])
+def png_chunks(data: bytes) -> list[tuple[bytes, bytes]]:
+    """The parts of a PNG up to its end marker, or none if any is damaged or missing."""
+    chunks = []
+    at = len(PNG_START)
+    while data[:at].startswith(PNG_START) and at + 12 <= len(data):
+        size = int.from_bytes(data[at : at + 4], "big")
+        kind, body = data[at + 4 : at + 8], data[at + 8 : at + 8 + size]
+        checksum = data[at + 8 + size : at + 12 + size]
+        if zlib.crc32(kind + body).to_bytes(4, "big") != checksum:
+            return []
+        chunks.append((kind, body))
+        if kind == b"IEND":
+            return chunks
+        at += 12 + size
+    return []
+
+
+def unpacks_to(packed: bytes, size: int) -> bool:
+    """Whether zlib data is whole and exactly `size` bytes, without holding it all in memory."""
+    unpacker = zlib.decompressobj()
+    total = 0
+    try:
+        while total <= size and not unpacker.eof:
+            pixels = unpacker.decompress(packed, MB)
+            packed = unpacker.unconsumed_tail
+            total += len(pixels)
+            if not pixels and not packed:
+                break
+        return unpacker.eof and total == size
+    except zlib.error:
+        return False
+
+
+def rebuild_png(name: str, data: bytes) -> bytes:
+    """Returns only the picture, without the text, profiles and other extras a PNG can carry."""
+    chunks = png_chunks(data)
+    if not chunks or chunks[0][0] != b"IHDR" or len(chunks[0][1]) != 13:
+        raise Refused(f"{name} isn't a whole PNG image")
+    header = chunks[0][1]
+    width, height, depth, color, *methods = struct.unpack(">IIBBBBB", header)
     if not width or not height or width * height > MAX_PIXELS:
         raise Refused(f"{name} is {width}x{height}, which is too large")
+    if depth != 8 or color not in PNG_COLORS or methods != [0, 0, 0]:
+        raise Refused(f"{name} isn't the kind of PNG a browser saves")
+    packed = b"".join(body for kind, body in chunks if kind == b"IDAT")
+    if not unpacks_to(packed, height * (1 + width * PNG_COLORS[color])):
+        raise Refused(f"{name} has damaged image data")
+    return PNG_START + b"".join(png_chunk(*part) for part in ((b"IHDR", header), (b"IDAT", packed), (b"IEND", b"")))
+
+
+def png_chunk(kind: bytes, body: bytes) -> bytes:
+    checksum = zlib.crc32(kind + body)
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", checksum)
 
 
 def text_of(value: object, limit: int) -> str:
@@ -143,7 +193,7 @@ def read_results(zip_path: Path, pr: int, sha: str) -> dict[str, bytes]:
             if total > MAX_TOTAL:
                 raise Refused(f"it unpacks to over {MAX_TOTAL} bytes")
             if entry.filename.endswith(".png"):
-                check_png(entry.filename, data)
+                data = rebuild_png(entry.filename, data)
             elif entry.filename.endswith(".txt"):
                 text = clean(data.decode("utf-8", "replace"), MAX_TEXT)
                 data = text.encode("utf-8")
@@ -152,6 +202,9 @@ def read_results(zip_path: Path, pr: int, sha: str) -> dict[str, bytes]:
         raise Refused("it holds no report.json")
     report = rebuild_report(files["report.json"], pr, sha, set(files))
     files["report.json"] = json.dumps(report, indent=2, ensure_ascii=False).encode()
+    # Cleaning can lengthen text: each byte that isn't valid UTF-8 becomes three.
+    if sum(map(len, files.values())) > MAX_TOTAL:
+        raise Refused(f"it would save over {MAX_TOTAL} bytes")
     return files
 
 
