@@ -57,7 +57,9 @@ function isSinkAddress(email: string): boolean {
     lower.startsWith(`${SINK_LOCAL}+`) && lower.endsWith(`@${SINK_DOMAIN}`)
   );
 }
-const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+// The Slack bot can put a word joiner (U+2060) after the @ of a typed address.
+const EMAIL_REGEX =
+  /[A-Za-z0-9._%+-]+@\u2060?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 // A North American phone number written with separators: 704-555-1234,
 // (704) 555-1234, 704.555.1234, +1 704 555 1234. Separators are required so
 // bare digit runs (Slack timestamps like 1791314072.092799, ids) don't match.
@@ -72,8 +74,9 @@ const NON_EMAIL_TLD_GUARD = /\.[A-Za-z]{2,}$/;
 
 // Slack mention syntax, both documented forms, including enterprise-grid `W`
 // ids. Wider than obfuscate-db.ts's SLACK_MENTION_REGEX (any case), so it
-// sees the fakes as well as anything real.
-const SLACK_MENTION_REGEX = /<@([UW][A-Za-z0-9]+)(?:\|[^>]*)?>/g;
+// sees the fakes as well as anything real, with or without the word joiners
+// (U+2060) the Slack bot adds.
+const SLACK_MENTION_REGEX = /<\u2060?@\u2060?([UW][A-Za-z0-9]+)(?:\|[^>]*)?>/g;
 // What fakeSlackId writes: `Uf3` + lowercase hex. Real Slack ids are
 // uppercase only (U024BE7LH, W0GRIDUSER, and all-hex ones like UABC12345),
 // so every mention that isn't exactly this shape survived un-rewritten.
@@ -257,7 +260,8 @@ async function sweepForEmails(sql: Sql): Promise<void> {
             );
             break;
           }
-          for (const match of text.match(EMAIL_REGEX) ?? []) {
+          for (const found of text.match(EMAIL_REGEX) ?? []) {
+            const match = found.replace("\u2060", "");
             if (IMAGE_DENSITY_SUFFIX.test(match)) continue;
             // Real TLDs are alphabetic. Double-encoded JSON leaves a literal
             // "\n" before an @handle ("\n@F.3."), which the regex reads as

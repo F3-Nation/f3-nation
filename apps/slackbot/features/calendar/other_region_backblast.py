@@ -29,6 +29,7 @@ from features.backblast import (
     _is_refusal,
     _refusal_reason,
     _save_failed_message,
+    _shortened,
     capture_backblast_weather,
     cross_post_downrange,
     save_backblast,
@@ -463,7 +464,7 @@ def handle_other_region_backblast_post(
     header_text = post_header + weather_text + custom_text
     if len(header_text) > SLACK_SECTION_TEXT_LIMIT:
         # A title or names long enough to pass Slack's section limit on their own are cut; the saved text keeps them.
-        header_text = header_text[: SLACK_SECTION_TEXT_LIMIT - 1] + "…"
+        header_text = _shortened(header_text, SLACK_SECTION_TEXT_LIMIT - 1) + "…"
     msg_block = SectionBlock(text=MarkdownTextObject(text=header_text)).to_dict()
     moleskin_text = parse_rich_block(moleskin)
     # The message's own text is mrkdwn too, so what the Q typed is escaped there as well.
@@ -658,15 +659,17 @@ def _post_as_text(client: WebClient, post: dict, text: str, event_instance_id: i
     refuses even those, the text is posted alone.
     """
     blocks = [
-        SectionBlock(text=MarkdownTextObject(text=text[:SLACK_SECTION_TEXT_LIMIT])).to_dict(),
+        SectionBlock(text=MarkdownTextObject(text=_shortened(text, SLACK_SECTION_TEXT_LIMIT))).to_dict(),
         _buttons(event_instance_id),
     ]
     try:
-        return client.chat_postMessage(**post, text=text[:SLACK_TEXT_FALLBACK_MAX_CHARS], blocks=blocks), True
+        return client.chat_postMessage(
+            **post, text=_shortened(text, SLACK_TEXT_FALLBACK_MAX_CHARS), blocks=blocks
+        ), True
     except SlackApiError as error:
         if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
             raise
-        return client.chat_postMessage(**post, text=text[:SLACK_TEXT_FALLBACK_MAX_CHARS]), False
+        return client.chat_postMessage(**post, text=_shortened(text, SLACK_TEXT_FALLBACK_MAX_CHARS)), False
 
 
 def _buttons(event_instance_id: int) -> dict:

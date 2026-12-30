@@ -241,8 +241,10 @@ function fakeSlackId(original: string): string {
 }
 
 // Emails hiding in free text / JSON get the same deterministic fake as the
-// dedicated email columns, so relational consistency holds there too.
-const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
+// dedicated email columns, so relational consistency holds there too. The
+// Slack bot can put a word joiner (U+2060) after the @ of a typed address.
+const EMAIL_REGEX =
+  /[A-Za-z0-9._%+-]+@\u2060?[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 // A North American phone number written with separators: 704-555-1234,
 // (704) 555-1234, 704.555.1234, +1 704 555 1234. Separators are required so
 // bare digit runs (Slack timestamps like 1791314072.092799, ids) don't match.
@@ -264,7 +266,9 @@ const PHONE_REGEX =
 // The display name after the pipe is itself real PII, so it is dropped
 // rather than rewritten — the replacement always emits the bare form.
 // Uppercase only, as real ids are: it never matches a `<@Uf3…>` fake.
-const SLACK_MENTION_REGEX = /<@([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
+// The Slack bot saves a mention typed from another region with a word joiner
+// (U+2060) after its "<" and "@", so that it notifies no one.
+const SLACK_MENTION_REGEX = /<\u2060?@\u2060?([UW][A-Z0-9]+)(?:\|[^>]*)?>/g;
 
 function isAllowlistedEmail(email: string): boolean {
   // Already a sink address: final. (Old @obfuscated.f3nation.dev fakes are
@@ -282,9 +286,10 @@ function scrubText(value: string): string {
     SLACK_MENTION_REGEX,
     (_match, id: string) => `<@${fakeSlackId(id)}>`,
   );
-  const withoutEmails = withoutMentions.replace(EMAIL_REGEX, (match) =>
-    isAllowlistedEmail(match) ? match : fakeEmail(match),
-  );
+  const withoutEmails = withoutMentions.replace(EMAIL_REGEX, (match) => {
+    const email = match.replace("\u2060", "");
+    return isAllowlistedEmail(email) ? match : fakeEmail(email);
+  });
   // fakePhone's own output (555-NXX-XXXX) is left as is, so a re-run is a no-op.
   return withoutEmails.replace(PHONE_REGEX, (match) =>
     match.startsWith("555-") ? match : fakePhone(match),

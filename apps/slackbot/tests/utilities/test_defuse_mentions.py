@@ -79,3 +79,15 @@ def test_links_the_bot_wrote_are_unchanged():
 @pytest.mark.parametrize("text", ["<!channel> @here", "<@U123>", "a <", "<<!here>"])
 def test_defusing_twice_changes_nothing_more(text):
     assert defuse_typed_text(defuse_typed_text(text)) == defuse_typed_text(text)
+
+
+def test_a_typed_link_with_an_ampersand_keeps_the_name_in_it():
+    link = "https://a.com/?x=1&u=@bob"
+
+    assert defuse_typed_text(link) == link
+    assert defuse_mentions(link.replace("&", "&amp;")) == link.replace("&", "&amp;")
+
+
+@pytest.mark.parametrize("before", ["https://a.com/?x=1&u=", "https://a.com/?x=1&", "https://a.com/?x=1&amp;", "&lt;"])
+def test_an_ampersand_does_not_shield_a_channel_mention(before):
+    assert defuse_mentions(f"{before}@here") == f"{before}@\u2060here"

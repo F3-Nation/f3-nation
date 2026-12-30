@@ -1106,7 +1106,7 @@ _COMMON_DOMAIN = (
     r"(?<![^\s(])(?:[A-Za-z0-9][A-Za-z0-9-]*\.)*[A-Za-z0-9][A-Za-z0-9-]+\.(?:com|org|net|edu|gov|io|co|us|be|me|tv|app)"
 )
 _LINK_OR_MENTION_AT = re.compile(
-    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&amp;(?!@)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&(?!(?:amp;)?@|lt;|gt;)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
     rf"|{_COMMON_DOMAIN}/(?:[A-Za-z0-9_.-]+/)*(?!{_NOTIFIES_CHANNEL})@(?=\w)"
     r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
     r"|@(?=\w)"
@@ -1133,7 +1133,8 @@ def defuse_mention_codes(text: str) -> str:
 
 
 def defuse_typed_text(text: str) -> str:
-    """Keep anything a person typed in a plain text field from mentioning anyone, as typed or as a code.
+    """Keep what a person typed in a plain text field from mentioning anyone, as typed or as a code, except an `@name`
+    in or right after a URL, which `defuse_mentions` leaves alone.
 
     For typed text only: it also stops links written as `<https://…|label>`, which the bot's own messages use."""
     return defuse_mentions(defuse_mention_codes(text))

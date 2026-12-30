@@ -702,7 +702,7 @@ def test_a_header_past_slacks_section_limit_is_cut_and_saved_whole(brook):
     orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
 
     header = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
-    assert len(header) == 3000 and header.endswith("…")
+    assert 2990 < len(header) <= 3000 and header.endswith("&amp;…")
     assert title in brook.save.call_args.args[0]["backblast"]
 
 
@@ -1119,3 +1119,22 @@ def test_typed_mention_codes_are_saved_so_that_no_later_post_can_make_them_live(
     assert fields["meta"]["backblast_untaggable_pax"] == "Bob <\u2060!here>"
     assert fields["meta"]["backblast_fngs"] == "Newbie <\u2060!everyone>"
     assert "<!" not in json.dumps(fields)
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_cut_never_leaves_part_of_a_name_that_mentions_the_channel(brook, refused):
+    """Slack doesn't link this address, so an `@here` at the end of the cut text would notify the channel."""
+    for length in range(2850, 2990):
+        brook.target_client.chat_postMessage.side_effect = [
+            *([SlackApiError("refused", {"error": "invalid_blocks"})] if refused else []),
+            {"channel": "C_BROOK_BB", "ts": "1700000000.000100"},
+        ]
+        body = _submit_body()
+        title = body["view"]["state"]["values"][actions.BACKBLAST_TITLE][actions.BACKBLAST_TITLE]
+        title["value"] = "x" * length + " www.example.zzz/@hereford"
+
+        orb.handle_other_region_backblast_post(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+        section = brook.target_client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
+        assert len(section) <= 3000
+        assert not re.search(r"@here(?!ford)", section)

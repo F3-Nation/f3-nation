@@ -75,8 +75,9 @@ def foreign_references_as_text(
     IDs don't resolve outside the workspace they came from, so user mentions in ``team_id``'s workspace become F3
     names ("a PAX" without one), and channel links and group mentions plain text naming ``place``, the workspace they
     came from as the reader sees it. ``@here``, ``@channel`` and ``@everyone`` become plain text, so they notify no one
-    in a channel of the other workspace. Every ``<`` in text, link addresses and F3 names gets an invisible character
-    after it, so that a code such as ``<!channel>`` stays plain where the text is also posted outside its blocks.
+    in a channel of the other workspace. Every ``<`` in rich text, its link addresses and F3 names gets an invisible
+    character after it, so that a code such as ``<!channel>`` stays plain where the text is also posted outside its
+    blocks. Mrkdwn text keeps its mentions and codes; only its channel links change.
     """
     user_ids: set[str] = set()
     channel_text = f"a channel in {place}"
