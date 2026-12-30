@@ -186,3 +186,14 @@ def test_signing_up_on_a_combined_lineup_refreshes_it_with_ao_names_shown_litera
     text = " ".join(block.get("text", {}).get("text", "") for block in blocks)
     assert "*&lt;!channel&gt; AO:*" in text
     assert "<!channel>" not in text
+
+
+@pytest.mark.parametrize("character", ["@", "&", "x"])
+def test_a_long_q_name_never_takes_a_lineup_row_past_slacks_section_limit(character):
+    item = _lineup_item("https://storage.googleapis.com/f3-public-images/user-avatars/42.png")
+    item.q_name = character * 5000
+
+    (block,) = q_lineups.build_lineup_blocks([item], SimpleNamespace(name="Synthetic AO"))
+
+    assert len(block["text"]["text"]) <= 3000
+    assert block["text"]["text"].endswith("…")

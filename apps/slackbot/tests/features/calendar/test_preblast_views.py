@@ -1134,6 +1134,21 @@ def test_an_f3_name_that_reads_as_a_mention_notifies_no_one(name):
     assert _format_attendance_user(attendance, {}) == f"@{name}".replace("@", "@\u2060")
 
 
+@pytest.mark.parametrize(
+    "name,shown",
+    [
+        ("x" * 200, "x" * 200),
+        ("x" * 201, "x" * 200 + "…"),
+        ("x" * 195 + "@hereford", "x" * 195 + "@\u2060here…"),
+        ("x" * 199 + "&&", "x" * 199 + "&amp;…"),
+    ],
+)
+def test_a_long_f3_name_is_cut_without_breaking_it_or_letting_it_mention_anyone(name, shown):
+    attendance = SimpleNamespace(user_id=5, f3_name=name)
+
+    assert _format_attendance_user(attendance, {}) == f"@\u2060{shown}"
+
+
 @pytest.mark.parametrize("length", [75, 76, 82])
 @pytest.mark.parametrize("selected_id", [1, 2])
 def test_long_location_labels_serialize_without_changing_ids_or_names(length, selected_id):

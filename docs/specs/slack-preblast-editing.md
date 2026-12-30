@@ -117,7 +117,8 @@ attendance while respecting Slack's presentation limits.
 - **AC-17** — GIVEN a Q or attendee with no account in the workspace the
   preblast posts in WHEN it posts or is redrawn THEN they show as `@` and their
   F3 name, which mentions no one even when it reads as a mention, such as
-  `channel` or a member's Slack handle.
+  `channel` or a member's Slack handle. A name over 200 characters is cut short
+  with `…`.
 
 ## 5. Roles & authorization (RBAC)
 
