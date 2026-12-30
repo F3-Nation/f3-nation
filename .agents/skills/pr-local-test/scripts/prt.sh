@@ -550,13 +550,14 @@ start_command() {
 # Accepts only settings, a known launcher, `serve` and plain arguments. In any other script the
 # address could go to the wrong program, or a second server could be left without one. `pnpm serve`
 # and `pnpm with-env serve` are refused because each can run a package script, which may bring an
-# address of its own or drop this one.
+# address of its own or drop this one. So is a version, as in `serve@14`: when its port is taken,
+# `serve` moves to another one, and some versions then listen everywhere.
 serve_command() {
   local safe='[A-Za-z0-9_./:=@-]' port="$2" form cmd word args=() kept=""
-  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm exec) +)?([A-Za-z0-9_./-]*/)?serve(@[A-Za-z0-9.-]+)?)(( +$safe+)*)\$"
+  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm exec) +)?([A-Za-z0-9_./-]*/)?serve)(( +$safe+)*)\$"
   [[ "$1" =~ $form ]] || return 1
   cmd="${BASH_REMATCH[1]}"
-  read -ra args <<<"${BASH_REMATCH[7]}" || return 1
+  read -ra args <<<"${BASH_REMATCH[6]}" || return 1
   # It opens every address it is given, so all of them are left out before the run's one is added.
   set -- ${args[@]+"${args[@]}"}
   while [ $# -gt 0 ]; do
@@ -604,14 +605,14 @@ cmd_serve() {
   started=$(proc_start "$pgid")
   st_set --arg a "$app" --argjson port "$p" --arg m "$mode" --argjson g "$pgid" --arg s "$started" --arg l "$log" --arg c "$cmd" \
     '.servers += [{app:$a, port:$port, mode:$m, pgid:$g, started:$s, log:$l, command:$c}] | .phase = "testing"'
-  local i=0
+  local i=0 limit="${PRT_START_SECONDS:-240}" # PRT_START_SECONDS is a test hook
   until listening "$p"; do
     group_alive "$pgid" || { tail -30 "$log"; die "$app exited before listening — see $log"; }
-    [ $i -lt 240 ] || { tail -30 "$log"; die "$app not listening on $p after 240s"; }
+    # It may be up on another port.
+    [ $i -lt "$limit" ] || { tail -30 "$log"; stop_app "$app"; die "$app not listening on $p after ${limit}s, so it was stopped"; }
     sleep 2; i=$((i + 2))
   done
-  # `serve` moves to another port when its own is taken, and some versions then listen everywhere.
-  # A listener that ends while it is being looked up isn't a problem, so this asks three times.
+  # Retry, because a listener can end between being listed and having its parents checked.
   i=0
   until group_listens "$pgid" "$p"; do
     i=$((i + 1))

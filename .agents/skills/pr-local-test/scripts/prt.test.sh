@@ -341,7 +341,6 @@ assert_start "serve out --port=3005 -l=3006 -p=3007" "serve -l tcp://127.0.0.1:4
 assert_start "./node_modules/.bin/serve out --port 3005" "./node_modules/.bin/serve -l tcp://127.0.0.1:41005 out"
 assert_start "serve out -p 3005" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "npx serve out" "npx serve -l tcp://127.0.0.1:41005 out"
-assert_start "npx serve@14 out -l 3005" "npx serve@14 -l tcp://127.0.0.1:41005 out"
 assert_start "next start -p 3005 --dir serve-out" "next start -p 41005 --dir serve-out"
 assert_start "serve -l 3005 --listen tcp://0.0.0.0:3006 out -l 3007" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "TZ=UTC pnpm exec serve -s --cors out" "TZ=UTC pnpm exec serve -l tcp://127.0.0.1:41005 -s --cors out"
@@ -367,6 +366,8 @@ serve out\ dir
 npm exec --package serve@14 -- serve out -l 3005
 npx --package serve@14 serve out
 pnpm run serve out
+npx serve@14.2.4 out -l 3005
+serve@14 out
 pnpm serve out
 pnpm with-env serve out
 serve -sl 3005 out
@@ -424,7 +425,12 @@ kill "$(cat "$tmp_dir/other.pid")"
 cat >"$bin/lsof" <<EOF
 #!/usr/bin/env bash
 case " \$* " in
-  *" -t "*) for who in \$(cat "$tmp_dir/listeners"); do cat "$tmp_dir/\$who.pid"; done ;;
+  *" -t "*)
+    echo lookup >>"$tmp_dir/lookups"
+    who=\$(cat "$tmp_dir/listeners")
+    # Names nobody the first two times.
+    [ "\$who" != recovers ] || { who=own; [ "\$(grep -c . "$tmp_dir/lookups")" -ge 3 ] || who=; }
+    for who in \$who; do cat "$tmp_dir/\$who.pid"; done ;;
   *) [ -e "$tmp_dir/pnpm_exec" ] ;;
 esac
 EOF
@@ -433,13 +439,15 @@ echo "echo \$\$ >'$tmp_dir/own.pid'; exec sleep 60" >"$tmp_dir/on_exec"
 sleep 60 &
 other_pid=$!
 echo "$other_pid" >"$tmp_dir/other.pid"
-for listeners in own "own other" "other own" ""; do
-  rm -f "$tmp_dir/pnpm_exec"
+for listeners in own recovers "own other" "other own" ""; do
+  rm -f "$tmp_dir/pnpm_exec" "$tmp_dir/lookups"
   echo "$listeners" >"$tmp_dir/listeners"
   out="$(bash "$prt" serve "$run" homepage start 2>&1)"
   status=$?
-  if [ "$listeners" = own ]; then
-    assert_eq "serve accepts an app that has the port to itself" "0" "$status"
+  if [ "$listeners" = own ] || [ "$listeners" = recovers ]; then
+    assert_eq "serve accepts an app that has the port to itself ($listeners)" "0" "$status"
+    assert_contains "it reports that app as serving ($listeners)" "SERVING homepage" "$out"
+    assert_eq "it leaves that app running ($listeners)" "yes" "$(kill -0 "$(cat "$tmp_dir/own.pid")" 2>/dev/null && echo yes || echo no)"
     bash "$prt" stop "$run" homepage >/dev/null 2>&1
   else
     assert_eq "serve fails when the port's listeners are '$listeners'" "1" "$status"
@@ -451,6 +459,12 @@ done
 assert_eq "the other program is left alone" "yes" "$(kill -0 "$other_pid" 2>/dev/null && echo yes || echo no)"
 kill "$other_pid"
 rm "$bin/lsof"
+# If the other program ends first, nothing is left on the port, but the app is still up elsewhere.
+out="$(PRT_START_SECONDS=2 bash "$prt" serve "$run" homepage start 2>&1)"
+assert_eq "serve fails for an app that never reaches its port" "1" "$?"
+assert_contains "it says so" "homepage not listening on $free_port after 2s, so it was stopped" "$out"
+assert_eq "it stops that app" "no" "$(kill -0 "$(cat "$tmp_dir/own.pid")" 2>/dev/null && echo yes || echo no)"
+assert_eq "it no longer lists that app" "0" "$(jq '[.servers[] | select(.app == "homepage")] | length' "$run/state.json")"
 # Without lsof, ss names the listeners. It leaves out a program it isn't allowed to see.
 ss_check() {
   bash -c '. "$1"
