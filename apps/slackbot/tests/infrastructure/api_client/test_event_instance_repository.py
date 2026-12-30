@@ -362,6 +362,7 @@ class ParseInstanceTest(unittest.TestCase):
         self.assertEqual(result.event_tag_ids, [4])
         self.assertEqual(result.start_date, date(2026, 6, 1))
         self.assertEqual(result.org_name, "The Dark Tower")
+        self.assertEqual(result.org_parent_id, 5)
         self.assertEqual(result.location_name, "The Field")
         self.assertEqual(result.series_id, 2)
 

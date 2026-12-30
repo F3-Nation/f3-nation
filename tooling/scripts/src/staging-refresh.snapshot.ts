@@ -42,7 +42,7 @@ type Sql = postgres.Sql;
 const SNAPSHOT_FORMAT_VERSION = 1;
 
 /** Emptied by the trim: everything verify-target sweeps, plus history. */
-const TRIM_SCHEMAS = ["public", "auth", "slackbot"];
+const TRIM_SCHEMAS = ["public", "auth", "identity", "slackbot"];
 
 export interface TrimResult {
   emptied: number;

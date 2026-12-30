@@ -101,6 +101,13 @@ move imported events to an AO in another region, so the bot doesn't compare
 the AO with the workspace's region. See
 [PAXminer mapping](../../../docs/specs/slack-paxminer-mapping.md).
 
+Awarding an achievement sends the workspace's region as `orgId`, and the API
+refuses an achievement that region can't use. The API knows only the bot's key,
+so the bot checks that the person is a region admin and that the workspace still
+belongs to the region. See
+[Awarding an achievement by hand](../../../docs/specs/achievement-awards.md) and
+[Manual achievement access in Slack](../../../docs/specs/slack-manual-achievement-access.md).
+
 Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
 own key. The bot checks that the member is a region admin or Site Q. The API
 checks editor access on the stored host and rejects an inactive workout or a
@@ -111,7 +118,7 @@ The scheduled home-region job calls `POST /v1/user/home-region/backfill` with
 no acting user. The bot's key needs `entities.manage` on F3 Nation. See
 [Home-region backfill](../../../docs/specs/home-region-backfill.md).
 
-### Event instance dates and event types
+### Event instance dates, event types and event tag
 
 `POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
 `YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
@@ -121,6 +128,11 @@ legacy `eventTypeId`. A retired event type is accepted. An `eventTypeId` of 0
 counts as not sent. When both fields are sent, `eventTypeIds` is used and an
 `eventTypeId` that doesn't exist is ignored, but a negative, fractional or
 out-of-range one still refuses the request.
+
+An `eventTagId` that doesn't exist, or that no tag can have (0 included), is
+refused with a 400. A tag the instance doesn't already have must also be active
+and either nation-wide or specific to the org being saved or its parent, or it is
+refused with a 400. Null clears the tag, and leaving the field out keeps it.
 
 ### Recurring workout end dates
 

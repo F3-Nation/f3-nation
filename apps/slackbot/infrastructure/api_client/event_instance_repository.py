@@ -83,9 +83,11 @@ def _parse_instance(raw: dict) -> EventInstanceData:
     org_raw = raw.get("org")
     org_name = None
     org_meta = None
+    org_parent_id = None
     if org_raw and isinstance(org_raw, dict):
         org_name = org_raw.get("name")
         org_meta = org_raw.get("meta")
+        org_parent_id = org_raw.get("parentId")
 
     location_raw = raw.get("location")
     location_name = None
@@ -128,6 +130,7 @@ def _parse_instance(raw: dict) -> EventInstanceData:
         series_exception=raw.get("seriesException", raw.get("series_exception")),
         org_name=org_name,
         org_meta=org_meta,
+        org_parent_id=org_parent_id,
         location_name=location_name,
         location_latitude=location_latitude,
         location_longitude=location_longitude,

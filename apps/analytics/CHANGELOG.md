@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/F3-Nation/f3-nation/compare/analytics@1.5.0...analytics@1.5.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **deps:** update python dependencies (non-major) ([#2449](https://github.com/F3-Nation/f3-nation/issues/2449)) ([8b65bb7](https://github.com/F3-Nation/f3-nation/commit/8b65bb75d64666bd8408a09cabf91c61725bcb27))
+
 ## [1.5.0](https://github.com/F3-Nation/f3-nation/compare/analytics@1.4.0...analytics@1.5.0) (2026-12-28)
 
 

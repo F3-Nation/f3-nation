@@ -5,7 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 from f3_data_models.models import User_Status
+from sqlalchemy.exc import SQLAlchemyError
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
@@ -13,6 +15,7 @@ from features import achievements
 from infrastructure.api_client.exceptions import F3ApiError
 from scripts.award_achievements import SUPPORTED_THRESHOLD_TYPES
 from utilities import constants
+from utilities.builders import send_error_response
 from utilities.slack import actions
 
 REGION_ID = 17
@@ -512,6 +515,10 @@ def test_deactivate_achievement_deletes_by_id(monkeypatch):
     api.delete.assert_called_once_with("/v1/achievement/id/5")
 
 
+def _all_awarded(user_ids):
+    return {"awardedUserIds": user_ids, "alreadyAwardedUserIds": []}
+
+
 @pytest.fixture
 def manual_award(monkeypatch):
     monkeypatch.setattr(constants, "ALL_USERS_ARE_ADMINS", True)
@@ -521,7 +528,12 @@ def manual_award(monkeypatch):
     monkeypatch.setattr(achievements, "get_admin_users", admins)
     options = MagicMock(return_value=[SimpleNamespace(name="Badge", id=5, description="Monthly award")])
     monkeypatch.setattr(achievements.AchievementService, "get_all_achievements", options)
+    award = MagicMock(side_effect=lambda _id, _org, user_ids, _date: _all_awarded(user_ids))
+    monkeypatch.setattr(achievements, "award_achievement", award)
+    inactive_names = MagicMock(return_value=[])
+    monkeypatch.setattr(achievements, "inactive_user_names", inactive_names)
     transaction = MagicMock()
+    transaction.return_value.__exit__.return_value = False
     session = transaction.return_value.__enter__.return_value
     monkeypatch.setattr(achievements, "session_scope", transaction)
     refresh = MagicMock()
@@ -547,7 +559,9 @@ def manual_award(monkeypatch):
         admins=admins,
         options=options,
         resolve=resolve,
-        write=session.add_all,
+        transaction=transaction,
+        award=award,
+        inactive_names=inactive_names,
         region=region,
         client=MagicMock(),
     )
@@ -564,7 +578,7 @@ def test_only_region_admins_can_open_manual_awards(manual_award, actor):
     view = bot.client.views_update.call_args.kwargs["view"]
     assert "region admin" in view["blocks"][0]["text"]["text"]
     assert "submit" not in view
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.client.chat_postMessage.assert_not_called()
 
 
@@ -579,11 +593,11 @@ def test_inactive_admin_cannot_open_manual_awards(manual_award, actor):
     bot.client.chat_postMessage.assert_not_called()
 
 
-def _award_submission():
+def _award_submission(selected=("U_VISITOR",), date="2026-01-12"):
     values = {
         **_state(actions.ACHIEVEMENT_SELECT, _choice("5")),
-        **_state(actions.ACHIEVEMENT_PAX, {"type": "multi_users_select", "selected_users": ["U_VISITOR"]}),
-        **_state(actions.ACHIEVEMENT_DATE, {"type": "datepicker", "selected_date": "2026-01-12"}),
+        **_state(actions.ACHIEVEMENT_PAX, {"type": "multi_users_select", "selected_users": list(selected)}),
+        **_state(actions.ACHIEVEMENT_DATE, {"type": "datepicker", "selected_date": date}),
     }
     return {"user": {"id": "U_ADMIN"}, "view": {"blocks": [], "state": {"values": values}}}
 
@@ -603,7 +617,7 @@ def test_access_revoked_after_open_prevents_awards_and_announcements(manual_awar
         bot.admin.status = User_Status.inactive
     monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.resolve.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     denial = bot.client.chat_postMessage.call_args.kwargs
@@ -624,7 +638,7 @@ def test_unverified_or_reassigned_workspace_refuses_cached_admin(manual_award, m
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
     bot.options.assert_not_called()
     bot.resolve.assert_not_called()
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
     assert bot.refresh.call_count == 2
@@ -654,7 +668,7 @@ def test_admin_cannot_award_foreign_inactive_or_missing_achievement(manual_award
     bot = manual_award
     monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=rows))
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.resolve.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     denial = bot.client.chat_postMessage.call_args.kwargs
@@ -674,7 +688,7 @@ def test_achievement_deactivated_during_recipient_lookup_is_refused(manual_award
     bot.resolve.side_effect = deactivate
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
     bot.resolve.assert_called_once()
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
 
@@ -691,7 +705,7 @@ def test_reassignment_during_recipient_lookup_prevents_award(manual_award, monke
     bot.resolve.side_effect = reassign
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
     bot.resolve.assert_called_once()
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     assert bot.client.chat_postMessage.call_args.kwargs["channel"] == "U_ADMIN"
     assert bot.refresh.call_count == 1
@@ -708,9 +722,7 @@ def test_admin_can_award_a_visitor_and_announce(manual_award, monkeypatch, owner
     monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(owner)]))
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
     bot.admins.assert_called_once_with(REGION_ID, "T_REGION")
-    bot.write.assert_called_once()
-    (award,) = bot.write.call_args.args[0]
-    assert (award.achievement_id, award.user_id) == (5, 21)
+    bot.award.assert_called_once_with(5, REGION_ID, [21], "2026-01-12")
     bot.client.chat_postMessage.assert_called_once_with(channel="C_AWARDS", text="🏆 *Badge*\nEarned by <@U_VISITOR>")
 
 
@@ -735,7 +747,7 @@ def test_submission_requires_verified_region_admin(manual_award, monkeypatch, mi
     monkeypatch.setattr(achievements.DbManager, "find_records", lookup)
     achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
     lookup.assert_not_called()
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     if missing == "actor":
         bot.client.chat_postMessage.assert_not_called()
     else:
@@ -753,7 +765,7 @@ def test_missing_actor_replaces_loading_view_without_sending_a_dm(manual_award):
     assert "region admin" in update["view"]["blocks"][0]["text"]["text"]
     assert "submit" not in update["view"]
     bot.options.assert_not_called()
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.client.chat_postMessage.assert_not_called()
 
 
@@ -767,11 +779,308 @@ def test_no_achievements_placeholder_is_refused_before_lookup(manual_award, monk
     achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
     lookup.assert_not_called()
     bot.resolve.assert_not_called()
-    bot.write.assert_not_called()
+    bot.award.assert_not_called()
     bot.client.chat_postMessage.assert_called_once()
     denial = bot.client.chat_postMessage.call_args.kwargs
     assert denial["channel"] == "U_ADMIN"
     assert denial["text"] == achievements.NOT_REGION_ACHIEVEMENT
+
+
+# The manual_award fixture replaces award_achievement; this is the real one.
+AWARD_ACHIEVEMENT = achievements.award_achievement
+
+
+@pytest.fixture
+def award_bot(manual_award, monkeypatch):
+    """Drives the real tag handler for a region admin with a raw payload; the API call and the reads are patched."""
+    bot = manual_award
+    award = bot.award
+    award.side_effect = None
+    award.return_value = {"awardedUserIds": [101, 102], "alreadyAwardedUserIds": []}
+    send_error = MagicMock()
+    logger = MagicMock()
+    users = {"U1": 101, "U2": 102}
+    badge = _badge(REGION_ID)
+    badge.name, badge.description, badge.image_url = "Iron <PAX>", "Synthetic", "https://example.test/b.png"
+    monkeypatch.setattr(achievements, "send_error_response", send_error)
+    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[badge]))
+    bot.resolve.side_effect = lambda slack_id, *_: SimpleNamespace(slack_id=slack_id, user_id=users[slack_id])
+
+    def submit(send_option="post_individually", send=1):
+        bot.workspace.settings.update(
+            send_achievements=send, achievement_channel="C1", achievement_send_option=send_option
+        )
+        body = _award_submission(["U1", "U2"], "2026-04-15")
+        achievements.handle_tag_achievement(body, bot.client, logger, {}, bot.region)
+        return [(call.kwargs["channel"], call.kwargs["text"]) for call in bot.client.chat_postMessage.call_args_list]
+
+    return SimpleNamespace(
+        award=award,
+        inactive_names=bot.inactive_names,
+        session=bot.session,
+        transaction=bot.transaction,
+        send_error=send_error,
+        client=bot.client,
+        logger=logger,
+        submit=submit,
+    )
+
+
+def test_tagging_awards_every_pax_in_one_call_with_the_picked_date(award_bot):
+    award_bot.submit()
+
+    award_bot.award.assert_called_once_with(5, REGION_ID, [101, 102], "2026-04-15")
+
+
+@pytest.mark.parametrize(
+    "send_option,channels",
+    [("post_individually", ["C1", "C1"]), ("post_summary", ["C1"]), ("send_in_dms_only", ["U1", "U2"])],
+)
+def test_tagging_announces_every_new_award_and_sends_no_notice(award_bot, send_option, channels):
+    messages = award_bot.submit(send_option)
+
+    assert [channel for channel, _ in messages] == channels
+    assert all("*Iron" in text for _, text in messages)
+
+
+@pytest.mark.parametrize(
+    "send_option,announced_in", [("post_individually", "C1"), ("post_summary", "C1"), ("send_in_dms_only", "U2")]
+)
+def test_tagging_announces_only_new_awards_and_tells_the_submitter_who_already_had_it(
+    award_bot, send_option, announced_in
+):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+
+    (channel, announcement), (notice_channel, notice) = award_bot.submit(send_option)
+
+    assert channel == announced_in
+    assert "<@U1>" not in announcement
+    assert notice_channel == "U_ADMIN"
+    assert "<@U1>" in notice and "<@U2>" not in notice
+    assert "Iron &lt;PAX&gt;" in notice
+
+
+def test_tagging_announces_nothing_when_everyone_already_had_the_award(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [], "alreadyAwardedUserIds": [101, 102]}
+
+    messages = award_bot.submit("post_summary")
+
+    assert [channel for channel, _ in messages] == ["U_ADMIN"]
+
+
+def test_tagging_with_announcements_off_still_tells_the_submitter_who_already_had_it(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+
+    assert [channel for channel, _ in award_bot.submit(send=0)] == ["U_ADMIN"]
+
+
+def test_an_inactive_pax_is_named_and_nobody_is_awarded(award_bot):
+    award_bot.inactive_names.return_value = ["Synthetic Two"]
+
+    assert award_bot.submit() == []
+
+    assert [pax.user_id for pax in award_bot.inactive_names.call_args.args[0]] == [101, 102]
+    award_bot.award.assert_not_called()
+    assert award_bot.send_error.call_args.args[2] == (
+        "Nobody was awarded: these PAX have inactive F3 accounts: Synthetic Two. "
+        "Remove them, or have them reactivate their account, then try again."
+    )
+
+
+def test_a_long_list_of_inactive_pax_still_fits_a_slack_section(award_bot):
+    award_bot.inactive_names.return_value = [f"<{n:03}>" + "x" * 35 for n in range(200)]
+    award_bot.send_error.side_effect = send_error_response
+
+    ((channel, text),) = award_bot.submit()
+
+    (block,) = award_bot.client.chat_postMessage.call_args.kwargs["blocks"]
+    assert channel == "U_ADMIN"
+    assert len(block["text"]["text"]) <= 3000
+    assert "&lt;000&gt;" in text and " more. Remove them" in text
+    award_bot.award.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "detail,shown",
+    [
+        (
+            '{"code": "BAD_REQUEST", "message": "This region can\'t award this achievement"}',
+            "This region can't award this achievement",
+        ),
+        (
+            '{"code": "BAD_REQUEST", "message": "x", "data": {"issues": [{"path": ["userIds"], "code": "too_big"}]}}',
+            "The achievement couldn't be awarded. Reopen the form and try again.",
+        ),
+    ],
+)
+def test_a_refused_award_shows_a_reason_and_announces_nothing(award_bot, detail, shown):
+    award_bot.award.side_effect = F3ApiError(400, detail)
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == shown
+    logged = award_bot.logger.warning.call_args.args[0]
+    assert "slackbot.achievement.award_refused" in logged
+    assert "code=BAD_REQUEST" in logged and f"org_id={REGION_ID}" in logged and "achievement_id=5" in logged
+
+
+def test_a_failed_announcement_does_not_stop_the_others_or_look_like_a_failed_award(award_bot):
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None, None]
+
+    messages = award_bot.submit("send_in_dms_only")
+
+    assert [channel for channel, _ in messages] == ["U1", "U2", "U_ADMIN"]
+    notice = messages[-1][1]
+    assert "*Iron &lt;PAX&gt;* awards were saved" in notice and "couldn't be sent" in notice
+    assert "<@U1>" in notice and "<@U2>" not in notice
+    award_bot.logger.log.assert_called_once()
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "slackbot.achievement.announce_failed" in logged and "user_ids=101 " in logged
+    award_bot.send_error.assert_not_called()
+
+
+def test_a_failed_summary_names_every_new_award(award_bot):
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None]
+
+    _, (_, notice) = award_bot.submit("post_summary")
+
+    assert "<@U1>" in notice and "<@U2>" in notice
+    assert "user_ids=101,102 " in award_bot.logger.log.call_args.args[2]
+
+
+def test_a_failed_announcement_still_tells_the_submitter_who_already_had_it(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+    award_bot.client.chat_postMessage.side_effect = [RuntimeError("synthetic"), None]
+
+    (_, _), (channel, notice) = award_bot.submit("post_summary")
+
+    assert channel == "U_ADMIN"
+    assert "couldn't be sent" in notice and "<@U1>" in notice
+
+
+def test_a_failed_notice_to_the_submitter_does_not_look_like_a_failed_award(award_bot):
+    award_bot.award.return_value = {"awardedUserIds": [102], "alreadyAwardedUserIds": [101]}
+    award_bot.client.chat_postMessage.side_effect = [None, RuntimeError("synthetic")]
+
+    messages = award_bot.submit("post_summary")
+
+    assert [channel for channel, _ in messages] == ["C1", "U_ADMIN"]
+    assert "slackbot.achievement.notice_failed" in award_bot.logger.log.call_args.args[2]
+    award_bot.send_error.assert_not_called()
+
+
+def test_other_award_failures_go_to_the_shared_error_handler(award_bot):
+    award_bot.award.side_effect = F3ApiError(403, "{}")
+
+    with pytest.raises(F3ApiError):
+        award_bot.submit()
+    award_bot.client.chat_postMessage.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [0, 408, 500, 504])
+def test_an_award_with_an_unknown_outcome_is_not_called_a_failure(award_bot, status):
+    award_bot.award.side_effect = F3ApiError(status, "synthetic")
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "slackbot.achievement.award_unconfirmed" in logged and f"status={status}" in logged
+
+
+def test_an_unconfirmed_award_logs_why_no_answer_came(award_bot):
+    error = F3ApiError(0, "synthetic")
+    error.__cause__ = requests.ReadTimeout("synthetic detail")
+    award_bot.award.side_effect = error
+
+    award_bot.submit()
+
+    logged = award_bot.logger.log.call_args.args[2]
+    assert "cause=ReadTimeout" in logged and "synthetic detail" not in logged
+
+
+@pytest.mark.parametrize("already", [False, True])
+def test_two_slack_accounts_for_one_pax_count_once(award_bot, monkeypatch, already):
+    monkeypatch.setattr(achievements, "get_user", lambda slack_id, *_: SimpleNamespace(slack_id=slack_id, user_id=101))
+    award_bot.award.return_value = {
+        "awardedUserIds": [] if already else [101],
+        "alreadyAwardedUserIds": [101] if already else [],
+    }
+
+    ((_, text),) = award_bot.submit()
+
+    assert award_bot.award.call_args.args[2] == [101]
+    assert "<@U1>" in text and "<@U2>" not in text
+
+
+def test_award_achievement_posts_to_the_award_endpoint_as_the_bot(monkeypatch):
+    api = MagicMock()
+    api.post.return_value = {"awardedUserIds": [101], "alreadyAwardedUserIds": []}
+    monkeypatch.setattr(achievements, "get_f3_api_client", lambda: api)
+
+    assert achievements.award_achievement(5, REGION_ID, [101], "2026-04-15") == api.post.return_value
+    api.post.assert_called_once_with(
+        "/v1/achievement/id/5/award",
+        json={"orgId": REGION_ID, "userIds": [101], "earnedOn": "2026-04-15"},
+        timeout_seconds=20.0,
+    )
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [None, "", "<html>", [], {}, {"awardedUserIds": [101]}, {"awardedUserIds": None, "alreadyAwardedUserIds": []}],
+)
+def test_an_unreadable_award_reply_is_an_unknown_outcome(award_bot, monkeypatch, reply):
+    api = MagicMock()
+    api.post.return_value = reply
+    monkeypatch.setattr(achievements, "get_f3_api_client", lambda: api)
+    award_bot.award.side_effect = AWARD_ACHIEVEMENT
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    assert "slackbot.achievement.award_unconfirmed" in award_bot.logger.log.call_args.args[2]
+
+
+def test_the_workspace_is_held_for_the_api_call_and_released_before_announcing(award_bot):
+    release = award_bot.transaction.return_value.__exit__
+    release.return_value = False
+    released_during_call = []
+    released_during_posts = []
+    award_bot.award.side_effect = lambda *_: (
+        released_during_call.append(release.called) or {"awardedUserIds": [101, 102], "alreadyAwardedUserIds": []}
+    )
+    award_bot.client.chat_postMessage.side_effect = lambda **_: released_during_posts.append(release.called)
+
+    award_bot.submit()
+
+    assert released_during_call == [False]
+    assert released_during_posts == [True, True]
+    release.assert_called_once()
+
+
+def test_awards_are_announced_when_only_releasing_the_workspace_fails(award_bot):
+    award_bot.transaction.return_value.__exit__.side_effect = SQLAlchemyError("synthetic")
+
+    assert [channel for channel, _ in award_bot.submit("post_summary")] == ["C1"]
+    award_bot.send_error.assert_not_called()
+    assert "slackbot.achievement.workspace_release_failed" in award_bot.logger.log.call_args.args[2]
+
+
+def test_a_lost_answer_is_reported_even_when_releasing_the_workspace_also_fails(award_bot):
+    award_bot.award.side_effect = F3ApiError(0, "synthetic")
+    award_bot.transaction.return_value.__exit__.side_effect = SQLAlchemyError("synthetic")
+
+    assert award_bot.submit() == []
+    assert award_bot.send_error.call_args.args[2] == achievements.ACHIEVEMENT_AWARD_UNCONFIRMED
+    logged = [call.args[2] for call in award_bot.logger.log.call_args_list]
+    assert any("slackbot.achievement.workspace_release_failed" in line for line in logged)
+    assert any("slackbot.achievement.award_unconfirmed" in line and "status=0" in line for line in logged)
+
+
+def test_a_database_failure_before_the_award_goes_to_the_shared_error_handler(award_bot):
+    award_bot.session.scalar.side_effect = SQLAlchemyError("synthetic")
+
+    with pytest.raises(SQLAlchemyError):
+        award_bot.submit()
+    award_bot.award.assert_not_called()
 
 
 def _section_text(blocks, block_id):
@@ -847,8 +1156,7 @@ def _tag_achievement(bot, monkeypatch, send_option, *, name, description):
     bot.resolve.return_value = SimpleNamespace(user_id=1, slack_id="U1")
     bot.workspace.settings.update(achievement_channel="C-ACH", achievement_send_option=send_option)
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
-    (award,) = bot.write.call_args.args[0]
-    assert (award.achievement_id, award.user_id) == (5, 1)
+    bot.award.assert_called_once_with(5, REGION_ID, [1], "2026-01-12")
     return bot.client
 
 
@@ -886,25 +1194,6 @@ def test_tag_announcements_omit_a_missing_description(manual_award, monkeypatch,
     assert client.chat_postMessage.call_args.kwargs["text"] == expected
 
 
-def test_every_recipient_gets_an_award_in_the_selected_period(manual_award, monkeypatch):
-    bot = manual_award
-    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
-    monkeypatch.setattr(achievements, "current_date_cst", lambda: "TODAY")
-    bot.resolve.side_effect = lambda slack_id, *_: SimpleNamespace(
-        user_id={"U_VISITOR": 21, "U_SECOND": 22}[slack_id], slack_id=slack_id
-    )
-    body = _award_submission()
-    values = body["view"]["state"]["values"]
-    values[actions.ACHIEVEMENT_PAX][actions.ACHIEVEMENT_PAX]["selected_users"] = ["U_VISITOR", "U_SECOND"]
-    values[actions.ACHIEVEMENT_DATE][actions.ACHIEVEMENT_DATE]["selected_date"] = "2025-03-12"
-    achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
-    awards = bot.write.call_args.args[0]
-    assert [(a.user_id, a.award_year, a.award_period, a.date_awarded) for a in awards] == [
-        (21, 2025, 3, "TODAY"),
-        (22, 2025, 3, "TODAY"),
-    ]
-
-
 @pytest.mark.parametrize(
     ("stored", "channels"),
     [
@@ -919,32 +1208,8 @@ def test_announcement_follows_stored_settings(manual_award, monkeypatch, stored,
     bot.workspace.settings.update(stored)
     monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
     achievements.handle_tag_achievement(_award_submission(), bot.client, MagicMock(), {}, bot.region)
-    bot.write.assert_called_once()
+    bot.award.assert_called_once()
     assert [call.kwargs["channel"] for call in bot.client.chat_postMessage.call_args_list] == channels
-
-
-def test_duplicate_holder_named_privately_without_announcement(manual_award, monkeypatch):
-    bot = manual_award
-    bot.session.scalars.return_value = [21]
-    bot.resolve.side_effect = [
-        SimpleNamespace(user_id=21, slack_id="U_VISITOR"),
-        SimpleNamespace(user_id=22, slack_id="U_SECOND"),
-    ]
-    body = _award_submission()
-    body["view"]["state"]["values"][actions.ACHIEVEMENT_PAX][actions.ACHIEVEMENT_PAX]["selected_users"] = [
-        "U_VISITOR",
-        "U_SECOND",
-    ]
-    monkeypatch.setattr(achievements.DbManager, "find_records", MagicMock(return_value=[_badge(REGION_ID)]))
-    achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
-    bot.write.assert_not_called()
-    bot.client.chat_postMessage.assert_called_once()
-    message = bot.client.chat_postMessage.call_args.kwargs
-    assert message["channel"] == "U_ADMIN"
-    assert "<@U_VISITOR>" in message["text"]
-    assert "U_SECOND" not in message["text"]
-    assert "Remove" in message["text"]
-    assert "blocks" not in message
 
 
 def test_reopening_uses_refreshed_workspace_for_new_admin(manual_award, monkeypatch):
@@ -982,7 +1247,7 @@ def test_individual_posts_use_write_time_settings_and_one_mention_per_account(ma
     values = body["view"]["state"]["values"]
     values[actions.ACHIEVEMENT_PAX][actions.ACHIEVEMENT_PAX]["selected_users"] = ["U_VISITOR", "U_ALIAS", "U_SECOND"]
     achievements.handle_tag_achievement(body, bot.client, MagicMock(), {}, bot.region)
-    assert [award.user_id for award in bot.write.call_args.args[0]] == [21, 22]
+    bot.award.assert_called_once_with(5, REGION_ID, [21, 22], "2026-01-12")
     assert [call.kwargs["text"] for call in bot.client.chat_postMessage.call_args_list] == [
         "🏆 *Badge*\n\nEarned by <@U_VISITOR>!",
         "🏆 *Badge*\n\nEarned by <@U_SECOND>!",

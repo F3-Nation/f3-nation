@@ -74,6 +74,8 @@ const parent = aliasedTable(schema.events, "parent_series");
 
 // Rank across locations before filtering to a pin. A moved date must not
 // leave a second pin at the home venue for the following occurrence.
+// The explicit ID list lets Postgres probe the series/date index instead
+// of scanning every future instance before joining to the eligible series.
 const nextNonWeeklyIds = sql`
   WITH dated AS MATERIALIZED (
     SELECT * FROM ${schema.events} AS parent_series
@@ -84,7 +86,8 @@ const nextNonWeeklyIds = sql`
   FROM ${schema.eventInstances} AS candidate
   JOIN dated AS parent_series ON ${parent.id} = ${candidate.seriesId}
   JOIN ${schema.locations} AS venue ON ${venue.id} = ${mapVenueId(candidate, parent)}
-  WHERE ${candidate.isActive} AND NOT ${candidate.isPrivate}
+  WHERE ${candidate.seriesId} = ANY(ARRAY(SELECT id FROM dated))
+    AND ${candidate.isActive} AND NOT ${candidate.isPrivate}
     AND ${candidate.startDate} >= CURRENT_DATE
     AND ${venue.isActive} AND ${venue.latitude} IS NOT NULL AND ${venue.longitude} IS NOT NULL
     AND ${orgAndAncestorsAreActive(venue.orgId)}

@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.16.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.2...admin@2.16.0) (2026-12-29)
+
+
+### Features
+
+* **db:** add Better Auth's tables and make users its user table ([#2347](https://github.com/F3-Nation/f3-nation/issues/2347)) ([59562a3](https://github.com/F3-Nation/f3-nation/commit/59562a333afc84dd3c7027dad75a724392bf5f03))
+
+
+### Performance Improvements
+
+* **api,db:** limit Map date lookups to non-weekly series ([#2511](https://github.com/F3-Nation/f3-nation/issues/2511)) ([680261d](https://github.com/F3-Nation/f3-nation/commit/680261d9347a2653bf185f1d7b36995e602a14e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.5.0
+    * @acme/validators bumped to 0.8.0
+
 ## [2.15.2](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.1...admin@2.15.2) (2026-12-28)
 
 

@@ -32,6 +32,7 @@ class EventInstanceData(BaseModel):
     # Nested display data (populated from API by-id response, not crupdate)
     org_name: str | None = None
     org_meta: dict | None = None
+    org_parent_id: int | None = None  # An AO's region; None for an event owned by a region or an area
     location_name: str | None = None
     location_latitude: float | None = None
     location_longitude: float | None = None

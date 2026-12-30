@@ -64,6 +64,36 @@ import {
   openModal,
 } from "~/utils/store/modal";
 
+interface AoDefaultLocationOption {
+  id: number;
+  locationName: string;
+  regionId?: number | null;
+  isActive?: boolean;
+  addressStreet?: string | null;
+  addressStreet2?: string | null;
+  addressCity?: string | null;
+  addressState?: string | null;
+  addressZip?: string | null;
+  addressCountry?: string | null;
+}
+
+function defaultLocationLabel(location: AoDefaultLocationOption): string {
+  const address = [
+    location.addressStreet,
+    location.addressStreet2,
+    location.addressCity,
+    location.addressState,
+    location.addressZip,
+    location.addressCountry,
+  ]
+    .map((part) => part?.trim())
+    .filter(Boolean)
+    .join(", ");
+  const details = address.length > 0 ? address : `ID ${location.id}`;
+  const name = location.locationName.trim();
+  return name ? `${name} · ${details}` : `Location · ${details}`;
+}
+
 interface AdminOrgEditModalProps {
   orgType: EditableOrgType;
   id?: number | null;
@@ -318,6 +348,73 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
   );
 
   const isEditing = !!org?.id;
+  const selectedParentId = form.watch("parentId");
+  const draftDefaultLocationId = form.watch("defaultLocationId");
+  const defaultLocationRegionId =
+    config.defaultLocation &&
+    org?.id != null &&
+    typeof selectedParentId === "number" &&
+    selectedParentId > 0
+      ? selectedParentId
+      : null;
+  const {
+    data: regionLocations,
+    isError: locationListError,
+    refetch: refetchLocationList,
+  } = useFetchAllPages<AoDefaultLocationOption>({
+    path: ["location", "all"],
+    queryKey: ["location.all.aoDefault", defaultLocationRegionId],
+    enabled: defaultLocationRegionId != null,
+    fetchPage: async ({ pageIndex, pageSize }) => {
+      const { locations: items, totalCount } = await client.location.all({
+        regionIds: [defaultLocationRegionId!],
+        statuses: ["active"],
+        pageIndex,
+        pageSize,
+      });
+      return { items, total: totalCount };
+    },
+  });
+  const storedDefaultLocationId = org?.defaultLocationId ?? null;
+  const activeRegionLocations = (regionLocations ?? [])
+    .filter(
+      (location) =>
+        location.isActive !== false &&
+        (location.regionId == null ||
+          location.regionId === defaultLocationRegionId),
+    )
+    .sort(
+      (left, right) =>
+        left.locationName.localeCompare(right.locationName) ||
+        left.id - right.id,
+    );
+  const savedDefaultInList =
+    storedDefaultLocationId != null &&
+    activeRegionLocations.some(
+      (location) => location.id === storedDefaultLocationId,
+    );
+  const unavailableDraftLocationId =
+    draftDefaultLocationId != null &&
+    draftDefaultLocationId !== storedDefaultLocationId &&
+    !activeRegionLocations.some(
+      (location) => location.id === draftDefaultLocationId,
+    )
+      ? draftDefaultLocationId
+      : null;
+  const previousDefaultLocationRegionId = useRef(defaultLocationRegionId);
+  useEffect(() => {
+    if (previousDefaultLocationRegionId.current === defaultLocationRegionId) {
+      return;
+    }
+    previousDefaultLocationRegionId.current = defaultLocationRegionId;
+    const current = form.getValues("defaultLocationId");
+    if (current != null && current !== storedDefaultLocationId) {
+      form.setValue("defaultLocationId", null, {
+        shouldDirty: true,
+        shouldValidate: true,
+      });
+    }
+  }, [defaultLocationRegionId, form, storedDefaultLocationId]);
   const actionText = isEditing ? "update" : "add";
   const actionTextPast = isEditing ? "updated" : "added";
   const showDeactivateButton =
@@ -833,6 +930,82 @@ function OrgEditForm({ orgType, id, isProd = true }: AdminOrgEditModalProps) {
                   )}
                 />
               </div>
+              {config.defaultLocation && isEditing && (
+                <div className={fieldClass}>
+                  <FormField
+                    control={form.control}
+                    name="defaultLocationId"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Default Location</FormLabel>
+                        <Select
+                          value={
+                            field.value == null ? "none" : String(field.value)
+                          }
+                          onValueChange={(value) =>
+                            field.onChange(
+                              value === "none" ? null : Number(value),
+                            )
+                          }
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="No default" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent className="max-w-[calc(100vw-2rem)]">
+                            <SelectItem value="none">No default</SelectItem>
+                            {storedDefaultLocationId != null &&
+                              !savedDefaultInList && (
+                                <SelectItem
+                                  value={String(storedDefaultLocationId)}
+                                >
+                                  {`Current default (#${storedDefaultLocationId})`}
+                                </SelectItem>
+                              )}
+                            {unavailableDraftLocationId != null && (
+                              <SelectItem
+                                value={String(unavailableDraftLocationId)}
+                              >
+                                {`Unavailable selection (#${unavailableDraftLocationId})`}
+                              </SelectItem>
+                            )}
+                            {activeRegionLocations.map((location) => (
+                              <SelectItem
+                                key={location.id}
+                                value={String(location.id)}
+                              >
+                                {defaultLocationLabel(location)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {locationListError && (
+                          <p
+                            role="alert"
+                            className="flex items-center gap-1 text-xs text-destructive"
+                          >
+                            Could not load locations.
+                            <button
+                              type="button"
+                              className="underline"
+                              onClick={() => void refetchLocationList()}
+                            >
+                              Retry
+                            </button>
+                          </p>
+                        )}
+                        <p className="text-xs text-muted-foreground">
+                          Slack suggests this location for new unscheduled
+                          events and new event series. Changing it won’t move
+                          existing events or event series.
+                        </p>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              )}
               {config.locationDescription && (
                 <div className={fieldClass}>
                   <FormField

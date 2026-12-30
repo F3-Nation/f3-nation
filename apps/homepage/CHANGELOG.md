@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.1](https://github.com/F3-Nation/f3-nation/compare/homepage@1.15.0...homepage@1.15.1) (2026-12-29)
+
+
+### Performance Improvements
+
+* **api,db:** limit Map date lookups to non-weekly series ([#2511](https://github.com/F3-Nation/f3-nation/issues/2511)) ([680261d](https://github.com/F3-Nation/f3-nation/commit/680261d9347a2653bf185f1d7b36995e602a14e1))
+
 ## [1.15.0](https://github.com/F3-Nation/f3-nation/compare/homepage@1.14.0...homepage@1.15.0) (2026-12-28)
 
 
