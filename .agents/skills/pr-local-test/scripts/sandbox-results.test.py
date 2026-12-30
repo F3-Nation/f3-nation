@@ -115,6 +115,15 @@ class ResultsTest(unittest.TestCase):
             with self.subTest(name):
                 self.assert_refused(self.run_with([("report.json", report()), *extra]))
 
+    def test_refuses_compression_that_expands_without_a_limit(self) -> None:
+        for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(method=method):
+                entry = zipfile.ZipInfo("log.txt")
+                entry.compress_type = method
+                result = self.run_with([("report.json", report()), (entry, b"x")])
+                self.assert_refused(result)
+                self.assertIn("kind of compression", result.stderr)
+
     def test_refuses_a_false_declared_size(self) -> None:
         data = b"x" * (3 * 1024 * 1024)
         with zipfile.ZipFile(self.zip, "w", zipfile.ZIP_DEFLATED) as archive:

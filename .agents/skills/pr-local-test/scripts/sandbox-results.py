@@ -57,6 +57,9 @@ def check_entry(entry: zipfile.ZipInfo) -> None:
         raise Refused(f"{clean(entry.filename, 100)!r} isn't a plain file")
     if not NAME.fullmatch(entry.filename) or (entry.filename.endswith(".json") and entry.filename != "report.json"):
         raise Refused(f"unexpected file name {clean(entry.filename, 100)!r}")
+    # zipfile expands the other methods without a limit, so a tiny file could fill the memory.
+    if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise Refused(f"{entry.filename} uses an unexpected kind of compression")
 
 
 def check_png(name: str, data: bytes) -> None:
