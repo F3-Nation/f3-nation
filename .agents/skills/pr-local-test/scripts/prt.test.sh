@@ -407,13 +407,23 @@ echo '{"name":"f3-homepage","scripts":{"start":"serve out"}}' >"$run/wt/apps/hom
 free_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 jq --argjson p "$free_port" '.ports.homepage = $p' "$tmp_dir/state.before-serve" >"$run/state.json"
 # The app gets a process group of its own, so only its parents show that this run started it.
-# The trap passes the stop signal on to it.
-echo "set -m; python3 '$tmp_dir/listen.py' $free_port & trap 'kill \$!' TERM; wait" >"$tmp_dir/on_exec"
+# Nothing passes the stop signal on to it.
+echo "set -m; python3 '$tmp_dir/listen.py' $free_port & wait" >"$tmp_dir/on_exec"
 out="$(bash "$prt" serve "$run" homepage start 2>&1)"
 assert_eq "serve reports an app that is up" "0" "$?"
 assert_contains "it says where the app is" "SERVING homepage (start) at http://localhost:$free_port" "$out"
 bash "$prt" stop "$run" homepage >/dev/null 2>&1
 assert_eq "stop ends the app" "0" "$(bash -c '. "$1"; listening "$2" && echo 1 || echo 0' _ "$prt" "$free_port")"
+# The same for an app two groups down that ignores the signal, when the program between them ends first.
+echo "set -m; bash -c 'set -m; (trap \"\" TERM; exec python3 $tmp_dir/listen.py $free_port) & wait' & trap 'kill \$!' TERM; wait" >"$tmp_dir/on_exec"
+sleep 60 &
+other_pid=$!
+out="$(bash "$prt" serve "$run" homepage start 2>&1)"
+assert_eq "serve reports an app two groups down" "0" "$?"
+bash "$prt" stop "$run" homepage >/dev/null 2>&1
+assert_eq "stop ends an app that ignores the signal" "0" "$(bash -c '. "$1"; listening "$2" && echo 1 || echo 0' _ "$prt" "$free_port")"
+assert_eq "stop leaves other programs alone" "yes" "$(kill -0 "$other_pid" 2>/dev/null && echo yes || echo no)"
+kill "$other_pid"
 # `serve` moves to another port when its own is taken, and some versions then listen everywhere.
 echo "python3 '$tmp_dir/listen.py' $free_port '$tmp_dir/other.pid' >/dev/null 2>&1; exec sleep 60" >"$tmp_dir/on_exec"
 out="$(bash "$prt" serve "$run" homepage start 2>&1)"

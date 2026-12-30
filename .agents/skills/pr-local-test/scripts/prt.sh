@@ -640,17 +640,33 @@ group_is_ours() {
   [ -z "$have" ] || { [ -n "$want" ] && [ "$have" = "$want" ]; }
 }
 
+# The process groups of the programs that group $1 started outside itself, as `pnpm exec` does.
+child_groups() {
+  ps -Ao pid=,ppid=,pgid= | awk -v g="$1" '
+    { parent[$1] = $2; group[$1] = $3 }
+    END {
+      for (p in group) if (group[p] != g)
+        for (q = parent[p]; q > 1 && (q in group); q = parent[q])
+          if (group[q] == g) { print group[p]; break }
+    }' | sort -u
+}
 kill_group() {
-  local g="$1" started="${2:-}" i=0
+  local g="$1" started="${2:-}" i=0 children child
   group_alive "$g" || return 0
   group_is_ours "$g" "$started" || { echo "SKIPPED process group $g: it no longer matches the process this run started" >&2; return 0; }
+  # Listed first: once their parent ends, nothing shows that this run started them.
+  children=$(for child in $(child_groups "$g"); do printf '%s\t%s\n' "$child" "$(proc_start "$child")"; done)
   kill -TERM -- "-$g" 2>/dev/null || true
   while group_alive "$g" && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-  group_alive "$g" || return 0
-  kill -KILL -- "-$g" 2>/dev/null || true
-  i=0
-  while group_alive "$g" && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
-  ! group_alive "$g"
+  if group_alive "$g"; then
+    kill -KILL -- "-$g" 2>/dev/null || true
+    i=0
+    while group_alive "$g" && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
+    ! group_alive "$g" || return 1
+  fi
+  while IFS=$'\t' read -r child started; do
+    [ -z "$child" ] || kill_group "$child" "$started" || return 1
+  done <<<"$children"
 }
 
 stop_app() {
