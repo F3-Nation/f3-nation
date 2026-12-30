@@ -115,14 +115,23 @@ costs tokens, and report every failure in one message, then stop.
    `CLEARED` is the list of assignees the reviewer has agreed to work beside: those confirmed
    here, and any confirmed later in the run. Each sub-agent brief carries it.
 
-4. Note, without stopping, when `ME` isn't in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS):
-   only a codeowner's runs move the PR to its next stage, so this run is extra input.
+4. Note, without stopping, when `ME` isn't in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) on
+   `main` (`git show origin/main:.github/CODEOWNERS`, after the fetch below): only a codeowner's runs move the PR to its next stage, so this run is extra input.
 
-Run `review-watch.sh` by its absolute path in this skill's `scripts/` directory. Then check
-where the PR stands, which a resumed run needs:
+Copy `review-watch.sh` from `main`, for the reason in check 1. Below, `<watch>` is the path this
+prints. Run it from this checkout, since it reads the codeowners from `origin/main` here:
 
 ```bash
-bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --checkpoints
+git fetch --no-tags origin main &&
+  dir="$(mktemp -d /tmp/review-watch.XXXXXX)" &&
+  git show origin/main:.agents/skills/review-pr/scripts/review-watch.sh >"$dir/review-watch.sh" &&
+  echo "$dir/review-watch.sh"
+```
+
+Then check where the PR stands, which a resumed run needs:
+
+```bash
+bash <watch> --repo <REPO> --pr <PR> --checkpoints
 ```
 
 It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
@@ -130,7 +139,8 @@ It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. `latest_test` is the same for the
 newest test by `ME` or any codeowner but the author, and ends with who posted it: it decides what
-comes next, as it does in triage. `test_waived` says who waived the test since, or `none`. On a test-only Renovate
+comes next in this run. If `ME` isn't a codeowner, triage ignores their reports when it selects the
+latest test. `test_waived` says who waived the test since, or `none`. On a test-only Renovate
 PR, or with an inline review already on the PR, go to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end).
 
@@ -164,7 +174,7 @@ because Renovate never resolves them.
 ## Step 2: Wait for the review bots
 
 ```bash
-bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --wait bots --idle <idle-hours × 3600>
+bash <watch> --repo <REPO> --pr <PR> --wait bots --idle <idle-hours × 3600>
 ```
 
 The inline review runs after the bots so it can skip what they already said, and the author
@@ -205,15 +215,15 @@ again, so stop for the reviewer.
 ## Step 4: Wait for the author's turn to end
 
 ```bash
-bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --wait ready --idle <idle-hours × 3600> [--head-not <sha> [--edited-after <time>]]
+bash <watch> --repo <REPO> --pr <PR> --wait ready --idle <idle-hours × 3600> [--head-not <sha>]
 ```
 
 Pass `--head-not <sha>` only when `checkpoints` says `latest_test` failed (`fail`) at the
 PR's current head and `test_waived` is `none`: a ❌ asks the author for fixes, so the PR isn't ready
-again until they push, or until a codeowner [waives the test](#step-5-decide-the-next-check) or
-posts a pass at that head, both of which the script watches for.
-When its `needs` is `description`, also pass `--edited-after <that test's time>`: a person's edit
-to the description is then the fix, with no push. The script returns `ready` once the bots are
+again until they push. The script also lets that head through, and says so in `released_by`, when a
+codeowner [waives the test](#step-5-decide-the-next-check) or posts a pass at it, or, while the
+`needs` of `latest_test` is `description`, when a person edits the description after that test: the
+edit is then the fix, with no push. The script returns `ready` once the bots are
 done, GitHub reports no merge conflicts, no review thread is unresolved, nobody has requested
 changes on the head commit, and the head isn't `--head-not`'s (or one of the above released it).
 When the author has answered every open thread with a closing reply (the script's header lists
@@ -250,22 +260,22 @@ author pushed after the wait checked their feedback: go back to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end), so the new commit's feedback and bots are
 checked before anything reviews or tests it. Otherwise take the first row that holds:
 
-| Condition                                                                                                       | Next                                                                                                                                               |
-| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| No `inline_reviewed` commit                                                                                     | [Step 3](#step-3-inline-review), a full review.                                                                                                    |
-| `inline_reviewed` isn't the head                                                                                | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                        |
-| `test_waived` names a codeowner (below)                                                                         | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
-| `latest_test` is the head, `pass`                                                                               | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                  |
-| `latest_test` is the head, `fail`, `needs` is `description`, and the wait that led here passed `--edited-after` | [Step 6](#step-6-hands-on-test): the wait returned because a person edited the description.                                                        |
-| `latest_test` is the head, `fail`                                                                               | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`, and `--edited-after <the test's time>` when `needs` is `description`. |
-| Anything else                                                                                                   | [Step 6](#step-6-hands-on-test).                                                                                                                   |
+| Condition                                                                                                                    | Next                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| No `inline_reviewed` commit                                                                                                  | [Step 3](#step-3-inline-review), a full review.                                                             |
+| `inline_reviewed` isn't the head                                                                                             | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end). |
+| `test_waived` names a codeowner (below)                                                                                      | [Finish](#finish): the PR is ready for a codeowner's hand review.                                           |
+| `latest_test` is the head, `pass`                                                                                            | [Finish](#finish): the PR is ready for a codeowner's hand review.                                           |
+| `latest_test` is the head, `fail`, `needs` is `description`, and the wait returned `released_by: edit` with that test's time | [Step 6](#step-6-hands-on-test): the wait returned because a person edited the description.                 |
+| `latest_test` is the head, `fail`                                                                                            | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`.                                |
+| Anything else                                                                                                                | [Step 6](#step-6-hands-on-test).                                                                            |
 
 On a Renovate PR that is still [test-only](#renovate-prs) at this head, skip the first two
 rows.
 
-A codeowner waives the test with the `local test: not needed` label. `test_waived` counts it as
-triage does: while it is on the PR, when a codeowner other than the author added it last, after
-`latest_test`.
+A codeowner waives the test with the `local test: not needed` label. `test_waived`
+counts the label while it is on the PR if a codeowner other than the author added it last and there
+is no `latest_test` or the add came later.
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
 whole round of fixes at once instead of each push. When it posts no comments, the Step 4 wait
@@ -343,7 +353,7 @@ Tell the reviewer, in plain language:
 - What is left to them: the final hand review and approval, and any decision a stop left open.
 - Unless the PR is merged or closed, how to resume: `review-pr <PR URL>`.
 
-Both skills clean up after themselves. Before ending, check `git worktree list` and
+Both skills clean up after themselves. Before ending, delete the folder `<watch>` is in, and check `git worktree list` and
 `git for-each-ref 'refs/pr-review-inline/<PR>-*' 'refs/pr-sandbox/<PR>-*'` for anything this run's
 sub-agents left behind, plus any review folder the inline review reported keeping, and name each
 with the command that removes it.
