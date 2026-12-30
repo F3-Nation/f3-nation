@@ -4,7 +4,7 @@
   "version": "1.15.1",
   "private": true,
   "scripts": {
-    "dev": "next dev --port ${F3_HOMEPAGE_PORT:-3005}",
+    "dev": "next dev -H 127.0.0.1 --port ${F3_HOMEPAGE_PORT:-3005}",
     "build": "next build",
     "start": "serve out -l tcp://127.0.0.1:3005",
     "lint": "eslint . --max-warnings 0",
