@@ -147,9 +147,7 @@ that, and offer the drafted change as a patch they can apply by hand.
      the author. The terse reply forms don't apply, because they report a change that was made or
      declined.
    - **Resolve** is always no.
-   - The approval covers posting the replies and nothing else. Nothing will run, so leave out
-     Step 4's list of commits made elsewhere, along with the base-branch fetch it needs: that fetch
-     overwrites `FETCH_HEAD`.
+   - Approval covers posting replies only. Since no PR code will run, omit Step 4’s list of commits made elsewhere and the base-branch fetch it needs.
    - Before presenting the plan, run Check 0's write check with `GH_REPO=<BASE_REPO>`; if it fails,
      don't offer to post, and give the user the drafts.
 
