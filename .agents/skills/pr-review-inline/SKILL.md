@@ -128,11 +128,13 @@ cd "$(git rev-parse --show-toplevel)"
 # Refs of this run's own, not the shared FETCH_HEAD, which a parallel run can overwrite. <rand>
 # is a random number such as bash's $RANDOM.
 REF="refs/pr-review-inline/<n>-<rand>"
+# Never pasted into a command: a branch name can contain `$(...)`, which the shell would run.
+BASE="$(gh pr view <n> --repo {owner}/{name} --json baseRefName --jq .baseRefName)"
 # Same-repo PR: fetch from origin.
-git fetch --no-tags origin "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+git fetch --no-tags origin "+pull/<n>/head:$REF" "+refs/heads/$BASE:$REF-base"
 # Cross-repo PR (Step 1 found a different {owner}/{name}): that repo isn't a configured remote,
 # so fetch by full URL. These repos usually share history with the main repo, so this is fast.
-git fetch --no-tags "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+git fetch --no-tags "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/$BASE:$REF-base"
 git rev-parse "$REF"   # must print HEAD_SHA
 MERGE_BASE="$(git merge-base "$REF" "$REF-base")"
 # Whether the PR would merge cleanly into its base (the report gives the result).

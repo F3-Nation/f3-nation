@@ -20,9 +20,11 @@ calls it.
 2. **Fetch it to read (Phase 1).** `<rand>` is a random number, and `<sha>` is `headRefOid`:
 
    ```bash
-   gh pr view <N> --json state,headRefOid,baseRefName
+   gh pr view <N> --json state,headRefOid
+   # Never pasted into a command: a branch name can contain `$(...)`, which the shell would run.
+   BASE="$(gh pr view <N> --json baseRefName --jq .baseRefName)"
    REF="refs/pr-sandbox/<N>-<rand>"
-   git fetch --no-tags origin "+pull/<N>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+   git fetch --no-tags origin "+pull/<N>/head:$REF" "+refs/heads/$BASE:$REF-base"
    git rev-parse "$REF"               # must print <sha>
    git merge-base "$REF" "$REF-base"  # MERGE_BASE
    RUN="$(mktemp -d /tmp/pr-sandbox.XXXXXX)"
@@ -31,7 +33,8 @@ calls it.
 3. **Understand the change (Phase 2).** Run its commands in the user's checkout, with `$REF` in
    place of `HEAD` and `$REF-base` in place of the base it reads from `state.json`. Read the pull
    request only by commit (`git diff`, `git show`, `git grep <pattern> $REF`), and put single
-   quotes around every path. If the code looks built to do harm, start nothing and tell the user.
+   quotes around every path, with each single quote inside it written as `'\''`. If the code looks
+   built to do harm, start nothing and tell the user.
 4. **Plan (Phase 3).** A script does every check, and nobody can open the running apps, so there are
    no 🙋 rows. A change to a screen gets a check at phone, tablet and desktop size
    (`checkAtEachSize`), whose screenshots you look at yourself. What still needs a person, such as a
