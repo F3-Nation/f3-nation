@@ -130,11 +130,13 @@ function command(args, timeout, input) {
 
 /**
  * Starts an app if it isn't up yet: map, api, admin, me, auth or homepage. An app that is up is
- * restarted only for a `mode` it isn't in.
+ * restarted only for a `mode` it isn't in. Every other app calls the API, so that starts first.
  */
 export function serve(app, mode) {
   caller();
   assert(!stuck, stuck);
+  // Without it, a page can still look loaded while its requests fail.
+  if (app !== "api") serve("api");
   const running = state().servers.find((server) => server.app === app);
   if (running && (mode ?? running.mode) === running.mode) return;
   const args = ["serve", runDir, app, mode ?? "dev"];
@@ -349,7 +351,6 @@ export async function signIn(page, app, { role, org } = {}) {
   signIns += 1;
   const email = addUser(`sandbox-${signIns}@f3nation.test`, { role, org });
   const http = page.context().request;
-  serve("api");
   serve(app);
   if (app !== "map") serve("auth");
   const issuer = url(app === "map" ? "map" : "auth");

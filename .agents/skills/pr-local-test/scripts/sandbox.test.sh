@@ -410,6 +410,13 @@ JS
 expect "serve" 0 "PASS modes" checks
 [ "$(cat "$CALLS")" = "serve map dev
 serve api dev --restart" ] || fail "serve ran: $(cat "$CALLS")"
+# Every other app needs the API, which starts first and in its own mode.
+jq '.servers = []' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+echo 'import { check, serve } from "./sandbox-checks.mjs"; check("map", () => serve("map", "start"));' >"$run_dir/checks/plan.mjs"
+: >"$CALLS"
+expect "an app without the API up" 0 "PASS map" checks
+[ "$(cat "$CALLS")" = "serve api dev
+serve map start" ] || fail "an app without the API up: $(cat "$CALLS")"
 
 # A stand-in for runner.sh whose first `serve` leaves behind a server that never answers.
 cat >"$PRT_RUNNER" <<'STUB'
@@ -447,7 +454,8 @@ JS
 stop_servers() {
   local g
   for g in $(jq '.servers[].pgid // empty' "$run_dir/state.json"); do kill -- "-$g" 2>/dev/null; done
-  jq '.servers = []' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+  # The API stays listed, so these tests start only the app they name.
+  jq '.servers = [{app: "api", mode: "dev"}]' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
 }
 stop_servers
 for HOW in fails hangs; do
@@ -491,9 +499,18 @@ import { api, check } from "./sandbox-checks.mjs";
 check("asks", () => api("/"));
 check("next", () => {});
 JS
+jq '.servers = []' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
 : >"$CALLS"
 HOW=fails expect "an API that fails to start" 0 "FAIL asks: serve failed: never answered" checks
 report_is '[.checks[].status] == ["fail", "pass"]' "an API that fails to start"
+stop_servers
+# An app isn't started without the API it needs.
+jq '.servers = []' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+echo 'import { check, serve } from "./sandbox-checks.mjs"; check("map", () => serve("map"));' >"$run_dir/checks/plan.mjs"
+: >"$CALLS"
+HOW=fails expect "an app whose API fails to start" 0 "FAIL map: serve failed: never answered" checks
+[ "$(cat "$CALLS")" = "serve api dev
+stop api" ] || fail "an app whose API fails to start: $(cat "$CALLS")"
 stop_servers
 
 # Each callback gets the size it was registered with. A stand-in for Playwright opens the pages.
