@@ -440,7 +440,7 @@ merging them.
       | if ($r.data.nodes | length) == $n and all($r.errors[]?; .type == "NOT_FOUND")
         then $r.data.nodes[] | select(. != null)
           | ((.repository.nameWithOwner // "" | ascii_downcase) == ($repo | ascii_downcase)
-            and ((.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR"))
+            and ((.author.__typename == "User" and (.authorAssociation | IN("OWNER", "MEMBER", "COLLABORATOR")))
               or (.author.__typename == "Bot"
                 and (.author.login | IN("coderabbitai", "greptile-apps", "qodo-code-review"))))) as $trusted
           | "\(.id) \(if $trusted then "trusted" else "untrusted" end) \(.author.__typename) \(.author.login)"
