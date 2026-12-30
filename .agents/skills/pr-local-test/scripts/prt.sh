@@ -398,7 +398,7 @@ cmd_init() {
 # --------------------------------------------------------------------------- setup
 # Lefthook's install script writes the hooks that every checkout of this repository shares, so they
 # would run this run's copy of Lefthook on the user's own commits. It skips that when CI is set,
-# unless LEFTHOOK is too.
+# unless LEFTHOOK is 1 or true.
 pnpm_install() {
   local sha; sha=$(git -C "$WT" rev-parse --short HEAD)
   (cd "$WT" && env -u LEFTHOOK CI=true pnpm install --frozen-lockfile) >"$RUN_DIR/logs/install-$sha.log" 2>&1 \
@@ -507,15 +507,18 @@ cmd_setup() {
 }
 
 # --------------------------------------------------------------------------- servers
-# Prints start script $1 changed to listen on port $2: it replaces a hard-coded port, or adds the
-# flag for `next start`. `serve -l` with only a port listens on every network interface, so it
-# always gets the loopback address too.
+# Prints start script $1 changed to listen on port $2, so a run never collides with another
+# checkout. `serve` listens on every network interface unless it is given an address, so it always
+# gets the loopback one.
 start_command() {
   local cmd
   cmd=$(printf '%s' "$1" | sed -E \
     -e "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/" \
     -e "s#(^|[[:space:]])(-l|--listen)([[:space:]]+|=)[^[:space:]]+#\\1\\2 tcp://127.0.0.1:$2#")
   if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
+  if [[ "$cmd" =~ (^|[[:space:]])serve([[:space:]]|$) && ! "$cmd" =~ [[:space:]](-l|--listen)[[:space:]] ]]; then
+    cmd="$cmd -l tcp://127.0.0.1:$2"
+  fi
   printf '%s\n' "$cmd"
 }
 

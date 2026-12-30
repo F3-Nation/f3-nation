@@ -258,7 +258,7 @@ c5="$(git -C "$origin" rev-parse HEAD)"
 git -C "$origin" update-ref refs/pull/1/head "$c5"
 : >"$tmp_dir/pnpm_probe"
 rm -f "$tmp_dir/pnpm_install_env"
-out="$(PROBE_KEY=leak LEFTHOOK=1 bash "$prt" update "$run" --approved "$c5" 2>&1)"
+out="$(PROBE_KEY=leak CI=false LEFTHOOK=1 bash "$prt" update "$run" --approved "$c5" 2>&1)"
 assert_eq "update with an inherited new-template variable succeeds" "0" "$?"
 assert_eq "install sees the new template's variable unset" "unset" "$(sort -u "$tmp_dir/pnpm_probe")"
 rm "$tmp_dir/pnpm_probe"
@@ -318,6 +318,9 @@ assert_start "next start -H 127.0.0.1 --port 3003" "next start -H 127.0.0.1 --po
 assert_start "serve out -l 3005" "serve out -l tcp://127.0.0.1:41005"
 assert_start "serve out -l tcp://127.0.0.1:3005" "serve out -l tcp://127.0.0.1:41005"
 assert_start "serve out --listen=3005" "serve out --listen tcp://127.0.0.1:41005"
+assert_start "serve out -l tcp://127.0.0.1:41005" "serve out -l tcp://127.0.0.1:41005"
+assert_start "npx serve out" "npx serve out -l tcp://127.0.0.1:41005"
+assert_start "serve" "serve -l tcp://127.0.0.1:41005"
 
 # --- serve: refuses a port that is already taken
 busy_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
