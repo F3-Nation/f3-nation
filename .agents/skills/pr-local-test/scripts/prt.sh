@@ -522,19 +522,20 @@ start_command() {
 }
 
 # Accepts only settings, a known launcher, `serve` and plain arguments. In any other script the
-# address could go to the wrong program, or a second server could be left without one.
+# address could go to the wrong program, or a second server could be left without one. `pnpm serve`
+# is refused because it can run a package script that brings an address of its own.
 serve_command() {
   local safe='[A-Za-z0-9_./:=@-]' port="$2" form cmd word args=() kept=""
-  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm|pnpm exec|pnpm with-env) +)?([A-Za-z0-9_./-]*/)?serve(@[A-Za-z0-9.-]+)?)(( +$safe+)*)\$"
+  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm exec|pnpm with-env) +)?([A-Za-z0-9_./-]*/)?serve(@[A-Za-z0-9.-]+)?)(( +$safe+)*)\$"
   [[ "$1" =~ $form ]] || return 1
   cmd="${BASH_REMATCH[1]}"
-  read -ra args <<<"${BASH_REMATCH[7]}"
+  read -ra args <<<"${BASH_REMATCH[7]}" || return 1
   # It opens every address it is given, so all of them are left out before the run's one is added.
   set -- ${args[@]+"${args[@]}"}
   while [ $# -gt 0 ]; do
     word="$1"; shift
     case "$word" in
-      -l | --listen | -p | --port) [ $# -gt 0 ] || return 1; shift ;;
+      -l | --listen | -p | --port) [ $# -gt 0 ] && [[ "$1" != -* ]] || return 1; shift ;;
       --listen=* | --port=* | -l=* | -p=*) ;;
       --?* | -[A-Za-z] | [!-]*) kept="$kept $word" ;;
       *) return 1 ;; # such as -sl, which is -s and -l in one

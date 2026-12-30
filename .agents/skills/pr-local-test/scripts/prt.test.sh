@@ -320,6 +320,7 @@ assert_start "next start -H 127.0.0.1 --port 3003" "next start -H 127.0.0.1 --po
 assert_start "serve out -l 3005" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "serve out -l tcp://127.0.0.1:3005" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "serve out --listen=3005" "serve -l tcp://127.0.0.1:41005 out"
+assert_start "serve out --port=3005 -l=3006 -p=3007" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "./node_modules/.bin/serve out --port 3005" "./node_modules/.bin/serve -l tcp://127.0.0.1:41005 out"
 assert_start "serve out -p 3005" "serve -l tcp://127.0.0.1:41005 out"
 assert_start "npx serve out" "npx serve -l tcp://127.0.0.1:41005 out"
@@ -349,10 +350,12 @@ serve out\ dir
 npm exec --package serve@14 -- serve out -l 3005
 npx --package serve@14 serve out
 pnpm run serve out
+pnpm serve out
 serve -sl 3005 out
 serve out -l3005
 serve out -- -l 3005
 serve out -l
+serve out --listen --cors
 serve out $EXTRA
 serve out # -l 3005
 SCRIPTS
@@ -361,6 +364,8 @@ assert_eq "refuses to start a script of two lines" "1 " "$? $out"
 assert_start "serve" "serve -l tcp://127.0.0.1:41005"
 bash -c '. "$1"; sed() { return 1; }; cmd=$(start_command "next start -p 3005" 41005)' _ "$prt" >/dev/null 2>&1
 assert_eq "a failed port rewrite is reported" "1" "$?"
+out="$(bash -c '. "$1"; read() { return 1; }; start_command "serve out" 41005 || exit 1' _ "$prt" 2>/dev/null)"
+assert_eq "refuses to start when the arguments can't be read" "1 " "$? $out"
 
 # --- serve: start mode runs the rewritten command. The stubbed app exits at once, so serve fails.
 cp "$run/state.json" "$tmp_dir/state.before-serve"
