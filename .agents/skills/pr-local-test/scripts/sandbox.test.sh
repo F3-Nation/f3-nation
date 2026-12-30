@@ -504,6 +504,14 @@ jq '.servers = []' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state
 HOW=fails expect "an API that fails to start" 0 "FAIL asks: serve failed: never answered" checks
 report_is '[.checks[].status] == ["fail", "pass"]' "an API that fails to start"
 stop_servers
+# An app isn't started without the API it needs.
+jq '.servers = []' "$run_dir/state.json" >"$tmp_dir/state" && mv "$tmp_dir/state" "$run_dir/state.json"
+echo 'import { check, serve } from "./sandbox-checks.mjs"; check("map", () => serve("map"));' >"$run_dir/checks/plan.mjs"
+: >"$CALLS"
+HOW=fails expect "an app whose API fails to start" 0 "FAIL map: serve failed: never answered" checks
+[ "$(cat "$CALLS")" = "serve api dev
+stop api" ] || fail "an app whose API fails to start: $(cat "$CALLS")"
+stop_servers
 
 # Each callback gets the size it was registered with. A stand-in for Playwright opens the pages.
 mkdir -p "$tmp_dir/wt/apps/map/node_modules/@playwright/test"
