@@ -114,6 +114,10 @@ attendance while respecting Slack's presentation limits.
   unchanged. The current roster determines leadership regardless of who made
   the assignment.
   HC, Un-HC and taking an open Q remain self-service.
+- **AC-17** — GIVEN a Q or attendee with no account in the workspace the
+  preblast posts in WHEN it posts or is redrawn THEN they show as `@` and their
+  F3 name in plain text, which notifies no one even when the name reads as a
+  mention, such as `channel` or a member's Slack handle.
 
 ## 5. Roles & authorization (RBAC)
 

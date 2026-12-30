@@ -1124,6 +1124,14 @@ def defuse_mentions(text: str) -> str:
     return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
 
 
+def at_name(name: str) -> str:
+    """A member's name for mrkdwn as `@name` that mentions no one, whatever the name is.
+
+    Every @ gets a word joiner, even in a web address, where `defuse_mentions` leaves some alone to keep links
+    working."""
+    return f"@{escape_mrkdwn(name)}".replace("@", "@\u2060")
+
+
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.
 LISTED_NAME_LIMIT = 200
 

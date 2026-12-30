@@ -1124,7 +1124,10 @@ def test_an_attendee_without_a_slack_account_is_named_by_escaped_f3_name():
     assert _format_attendance_user(attendance, {5: "U_FIVE"}) == "<@U_FIVE>"
 
 
-@pytest.mark.parametrize("name", ["channel", "everyone", "here comes trouble", "slack_handle", "Pickle @here"])
+@pytest.mark.parametrize(
+    "name",
+    ["channel", "everyone", "here comes trouble", "slack_handle", "Pickle @here", "www.example.com/@slack_handle"],
+)
 def test_an_f3_name_that_reads_as_a_mention_notifies_no_one(name):
     attendance = SimpleNamespace(user_id=5, f3_name=name)
 

@@ -113,11 +113,14 @@ def test_lineup_shows_the_qs_name_literally():
 
     (block,) = q_lineups.build_lineup_blocks([item], SimpleNamespace(name="Synthetic AO"))
 
-    assert "@&lt;!channel&gt;" in block["text"]["text"]
+    assert "@\u2060&lt;!channel&gt;" in block["text"]["text"]
     assert "<!channel>" not in block["text"]["text"]
 
 
-@pytest.mark.parametrize("name", ["channel", "everyone", "here comes trouble", "slack_handle", "Pickle @here"])
+@pytest.mark.parametrize(
+    "name",
+    ["channel", "everyone", "here comes trouble", "slack_handle", "Pickle @here", "www.example.com/@slack_handle"],
+)
 def test_a_qs_name_that_reads_as_a_mention_notifies_no_one(name):
     item = _lineup_item("https://storage.googleapis.com/f3-public-images/user-avatars/42.png")
     item.q_name = name
