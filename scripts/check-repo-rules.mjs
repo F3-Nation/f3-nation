@@ -332,18 +332,22 @@ function nextOnEveryInterface(script) {
 
 // apps/api listens on every interface unless F3_API_HOST is set, which a
 // deployment needs. A script that no longer names the server also fails, so
-// moving that file can't switch this check off.
+// moving that file can't switch this check off. The host must be set once, among
+// the settings before the command and after no quoted one: this doesn't read
+// shell quoting, so it can't tell what a setting past a quote does.
 function apiOnEveryInterface(script) {
   const servers = commandsIn(script).filter((c) =>
     /\bsrc\/server\.ts\b/.test(c),
   );
   return (
     servers.length === 0 ||
-    servers.some((command) => {
-      const [assignments] = /^\s*(?:[A-Za-z_]\w*=\S*\s+)*/.exec(command);
-      const hosts = [...assignments.matchAll(/(?:^|\s)F3_API_HOST=(\S*)/g)];
-      return hosts.at(-1)?.[1] !== "127.0.0.1";
-    })
+    servers.some(
+      (command) =>
+        command.split("F3_API_HOST=").length !== 2 ||
+        !/^\s*(?:[A-Za-z_]\w*=[^\s"'\\]*\s+)*F3_API_HOST=127\.0\.0\.1\s/.test(
+          command,
+        ),
+    )
   );
 }
 
@@ -354,7 +358,7 @@ for (const f of files.filter((f) => basename(f) === "package.json")) {
   if (f === "apps/api/package.json" && apiOnEveryInterface(scripts.dev ?? "")) {
     fail(
       f,
-      "scripts.dev must start src/server.ts with F3_API_HOST=127.0.0.1, or every device on the network can reach it",
+      "scripts.dev must start src/server.ts with F3_API_HOST=127.0.0.1 so the API binds only to loopback",
       "AGENTS.md",
     );
   }
