@@ -1,6 +1,7 @@
 import type { OrgType, UserRole } from "@acme/shared/app/enums";
 import {
   ROLE_ORG_TYPES,
+  isServiceRole,
   roleAllowedOnOrgType,
 } from "@acme/shared/app/permissions";
 
@@ -56,6 +57,12 @@ export const ROLE_DISPLAY = {
     badgeClassName: "bg-orange-100 text-orange-800 border-orange-200",
     assignable: false,
   },
+  achievement_awards: {
+    label: "Achievement awards",
+    description: "The key can save automatic achievement awards in bulk",
+    badgeClassName: "bg-orange-100 text-orange-800 border-orange-200",
+    assignable: false,
+  },
   user: {
     label: "User",
     description: "Users have no extra access",
@@ -69,7 +76,7 @@ export const ROLES_IN_DISPLAY_ORDER = Object.keys(ROLE_DISPLAY) as UserRole[];
 
 /** The roles a person can hold, for filtering users by role. */
 export const PERSON_ROLES_IN_DISPLAY_ORDER = ROLES_IN_DISPLAY_ORDER.filter(
-  (role) => role !== "act_for_users" && role !== "strava_credentials",
+  (role) => role !== "act_for_users" && !isServiceRole(role),
 );
 
 const FALLBACK_BADGE_CLASS = "bg-muted text-muted-foreground border-muted";

@@ -101,6 +101,7 @@ class User_Role(enum.Enum):
         password_reader
         act_for_users
         strava_credentials
+        achievement_awards
     """
 
     user = 1
@@ -110,6 +111,7 @@ class User_Role(enum.Enum):
     password_reader = 5
     act_for_users = 6
     strava_credentials = 7
+    achievement_awards = 8
 
 
 class Update_Request_Status(enum.Enum):
