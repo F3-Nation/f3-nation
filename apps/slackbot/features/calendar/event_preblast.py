@@ -53,6 +53,7 @@ from utilities.database.special_queries import (
 )
 from utilities.helper_functions import (
     current_date_cst,
+    defuse_mentions,
     escape_mrkdwn,
     extract_state_values,
     fix_from_llm_tags,
@@ -1004,8 +1005,8 @@ def _format_attendance_user(attendance: AttendanceData, attendance_slack_dict: d
     slack_id = attendance_slack_dict.get(attendance.user_id)
     if slack_id:
         return f"<@{slack_id}>"
-    # The F3 name is member-supplied, so it is escaped before going into mrkdwn.
-    return f"@{escape_mrkdwn(attendance.f3_name or 'Unknown')}"
+    # The F3 name is member-supplied: escaped, and defused so that one such as "channel" doesn't mention anyone.
+    return defuse_mentions(f"@{escape_mrkdwn(attendance.f3_name or 'Unknown')}")
 
 
 # ---------------------------------------------------------------------------

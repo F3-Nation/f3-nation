@@ -32,6 +32,7 @@ from utilities import storage
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import (
     current_date_cst,
+    defuse_mentions,
     escape_mrkdwn,
     get_user,
     log_error_event,
@@ -227,7 +228,7 @@ def build_lineup_blocks(org_events: List[PreblastItem], org: Org) -> List[dict]:
             label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{event.event_type.name} {event.event.start_time}\n*CLOSED.*"  # noqa
             accessory = None
         elif event.q_user_id is not None:
-            q_label = f"@{escape_mrkdwn(event.q_name)}" if event.q_name else "Q signed up"
+            q_label = defuse_mentions(f"@{escape_mrkdwn(event.q_name)}") if event.q_name else "Q signed up"
             label = f"*{event.event.start_date.strftime('%A, %m/%d')}*\n{event.event_type.name} {event.event.start_time}\n{q_label}"  # noqa
             placeholder_url = "https://www.publicdomainpictures.net/pictures/40000/t2/question-mark.jpg"
             image_url = event.slack_avatar_url or event.q_avatar_url or placeholder_url

@@ -355,8 +355,8 @@ class PreblastViewsTest(unittest.TestCase):
         )
 
         event_details = preblast_info.preblast_blocks[0]["text"]["text"]
-        self.assertIn("*Q:* @Dredd <@UGHOST>", event_details)
-        self.assertIn("*HCs:* @Dredd <@UGHOST>", event_details)
+        self.assertIn("*Q:* @\u2060Dredd <@UGHOST>", event_details)
+        self.assertIn("*HCs:* @\u2060Dredd <@UGHOST>", event_details)
         self.assertNotIn("*Q:* Open!", event_details)
         self.assertNotIn("*HCs:* None", event_details)
 
@@ -1120,8 +1120,15 @@ def test_hc_thread_reply_names_the_user_by_the_label_given(user_label, named):
 def test_an_attendee_without_a_slack_account_is_named_by_escaped_f3_name():
     attendance = SimpleNamespace(user_id=5, f3_name="Pickle <!here>")
 
-    assert _format_attendance_user(attendance, {}) == "@Pickle &lt;!here&gt;"
+    assert _format_attendance_user(attendance, {}) == "@\u2060Pickle &lt;!here&gt;"
     assert _format_attendance_user(attendance, {5: "U_FIVE"}) == "<@U_FIVE>"
+
+
+@pytest.mark.parametrize("name", ["channel", "everyone", "here comes trouble", "slack_handle", "Pickle @here"])
+def test_an_f3_name_that_reads_as_a_mention_notifies_no_one(name):
+    attendance = SimpleNamespace(user_id=5, f3_name=name)
+
+    assert _format_attendance_user(attendance, {}) == f"@{name}".replace("@", "@\u2060")
 
 
 @pytest.mark.parametrize("length", [75, 76, 82])
