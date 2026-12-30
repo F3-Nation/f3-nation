@@ -1,0 +1,369 @@
+// What a check script imports. The script registers checks; this file runs them in order and
+// writes report.json, screenshots and page text to $RESULTS. How to write one: ../sandbox.md.
+//
+// It runs beside the pull request's code, which can change anything it writes. The reviewer's
+// computer trusts none of it: sandbox-results.py decides what is let through.
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const stateFile = fileURLToPath(new URL("../state.json", import.meta.url));
+const state = () => JSON.parse(fs.readFileSync(stateFile, "utf8"));
+// The run folder as prt.sh spells it, which is the only spelling it accepts.
+const runDir = path.dirname(state().wt);
+const results = process.env.RESULTS ?? path.join(runDir, "evidence");
+const runner = process.env.PRT_RUNNER ?? "";
+
+const CHECK_TIMEOUT_MS = 4 * 60_000;
+const MAX_SHOTS = 40;
+
+export const SIZES = {
+  phone: { viewport: { width: 390, height: 844 }, hasTouch: true },
+  tablet: { viewport: { width: 768, height: 1024 }, hasTouch: true },
+  desktop: { viewport: { width: 1440, height: 900 }, hasTouch: false },
+};
+
+const planned = [];
+const report = [];
+const usage = { mapLoads: 0, searchSuggestions: 0, placeLookups: 0 };
+const browsers = new Map();
+let current;
+let shots = 0;
+
+export function check(name, fn) {
+  planned.push({ name, fn });
+}
+
+/** Registers `fn` once per size (and browser), with a fresh page each time. */
+export function checkAtEachSize(name, options, fn) {
+  const { sizes = Object.keys(SIZES), engines = ["chromium"] } = options;
+  for (const engine of engines) {
+    for (const size of sizes) {
+      const label = typeof size === "string" ? size : `${size.width}px`;
+      const suffix = engine === "chromium" ? label : `${label}, ${engine}`;
+      check(`${name} (${suffix})`, async () => {
+        const page = await openPage({ ...options, size, engine });
+        await fn(page, label);
+        await screenshot(page, `${name} ${suffix}`);
+      });
+    }
+  }
+}
+
+export function assert(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+export function note(text) {
+  current?.notes.push(String(text).slice(0, 500));
+}
+
+/** Playwright's own `expect`, whose locator assertions wait and retry. */
+export const expect = (...args) => playwright().expect(...args);
+
+function playwright() {
+  return createRequire(path.join(state().wt, "apps/map/package.json"))(
+    "@playwright/test",
+  );
+}
+
+function run(args, input) {
+  const done = spawnSync("bash", [runner, ...args], {
+    encoding: "utf8",
+    input,
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (done.status !== 0) {
+    const output = `${done.stdout}\n${done.stderr}`.trim().slice(-1500);
+    throw new Error(`${args[0]} failed: ${output}`);
+  }
+  return done.stdout.trim();
+}
+
+/** Starts an app if it isn't up yet: map, api, admin, me, auth or homepage. */
+export function serve(app, mode = "dev") {
+  const running = state().servers.find((server) => server.app === app);
+  if (running?.mode === mode) return;
+  const args = ["serve", runDir, app, mode];
+  run(running ? [...args, "--restart"] : args);
+}
+
+export function url(app, pathname = "") {
+  return `http://localhost:${state().ports[app]}${pathname}`;
+}
+
+/** Runs SQL. `vars` are psql variables: `:'name'` quotes one, so never build SQL from strings. */
+export function sql(query, vars = {}) {
+  const flags = Object.entries(vars).flatMap(([k, v]) => ["-v", `${k}=${v}`]);
+  return run(["psql", runDir, "-qAt", ...flags], query);
+}
+
+/** The rows of one SELECT, as objects. */
+export function rows(select, vars = {}) {
+  const query = select.trim().replace(/;$/, "");
+  return JSON.parse(
+    sql(`select coalesce(json_agg(t), '[]') from (${query}) t;`, vars),
+  );
+}
+
+const keys = new Map();
+
+/** An API key holding `role` (editor or admin) on `org`. Org 1 is the Nation. */
+export function apiKey(role, org = 1) {
+  const id = `${role}:${org}`;
+  if (!keys.has(id)) {
+    const key = `f3_${randomBytes(24).toString("hex")}`;
+    addUser("sandbox-keys@f3nation.test");
+    const granted = sql(
+      `insert into api_keys (key, name, owner_id)
+         select :'key', :'name', id from users where email = 'sandbox-keys@f3nation.test';
+       insert into roles_x_api_keys_x_org (api_key_id, role_id, org_id)
+         select k.id, r.id, :'org'::int from api_keys k, roles r
+         where k.key = :'key' and r.name::text = :'role' returning 1;`,
+      { key, role, org, name: `sandbox ${id}` },
+    );
+    assert(granted === "1", `there is no '${role}' role to give a key`);
+    keys.set(id, key);
+  }
+  return keys.get(id);
+}
+
+/** Calls apps/api. Returns { status, body }, with body parsed when it is JSON. */
+export async function api(pathname, options = {}) {
+  const { method = "GET", key, body, headers = {} } = options;
+  serve("api");
+  const response = await fetch(url("api", pathname), {
+    method,
+    headers: {
+      client: "pr-local-test",
+      ...(key && { authorization: `Bearer ${key}` }),
+      ...(body !== undefined && { "content-type": "application/json" }),
+      ...headers,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: AbortSignal.timeout(90_000),
+  });
+  const text = await response.text();
+  try {
+    return { status: response.status, body: JSON.parse(text) };
+  } catch {
+    return { status: response.status, body: text };
+  }
+}
+
+/** Creates a user who has finished onboarding, with an optional role on an org. */
+export function addUser(email, { role, org = 1 } = {}) {
+  sql(
+    `insert into users (email, f3_name, first_name, last_name, meta)
+       values (:'email', 'Sandbox', 'Test', 'User', '{"onboarding_completed": "2026-01-01T00:00:00Z"}')
+       on conflict (email) do nothing;
+     insert into roles_x_users_x_org (role_id, user_id, org_id)
+       select r.id, u.id, :'org'::int from roles r, users u
+       where r.name::text = :'role' and u.email = :'email'
+       on conflict do nothing;`,
+    { email, role: role ?? "", org },
+  );
+  return email;
+}
+
+/** A browser page of its own. `size` is a name from SIZES or { width, height, touch }. */
+export async function openPage(options = {}) {
+  const { size = "desktop", engine = "chromium", context: extra } = options;
+  if (!browsers.has(engine)) {
+    browsers.set(engine, await playwright()[engine].launch());
+  }
+  const shape = SIZES[size] ?? {
+    viewport: { width: size.width, height: size.height },
+    hasTouch: size.touch ?? size.width < 1024,
+  };
+  const context = await browsers.get(engine).newContext({ ...shape, ...extra });
+  context.on("request", (request) => countGoogleUse(request.url()));
+  const page = await context.newPage();
+  page.on("pageerror", (error) => note(`page error: ${error.message}`));
+  current?.pages.push(page);
+  return page;
+}
+
+// The Maps test key's daily caps are shared by every run, so each run reports what it used.
+function countGoogleUse(target) {
+  const { hostname, pathname } = new URL(target);
+  if (hostname === "maps.googleapis.com" && pathname === "/maps/api/js") {
+    usage.mapLoads += 1;
+  } else if (hostname === "places.googleapis.com") {
+    const field = pathname.endsWith(":autocomplete")
+      ? "searchSuggestions"
+      : "placeLookups";
+    usage[field] += 1;
+  }
+}
+
+async function mailedCode(email, pattern) {
+  const inbox = url("mailpit", "/api/v1");
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const query = encodeURIComponent(`to:"${email}"`);
+    const found = await (await fetch(`${inbox}/search?query=${query}`)).json();
+    if (found.messages?.length) {
+      const id = found.messages[0].ID;
+      const mail = await (await fetch(`${inbox}/message/${id}`)).json();
+      const code = pattern.exec(`${mail.Subject}\n${mail.HTML}`)?.[1];
+      if (code) return code;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  throw new Error(`no sign-in code arrived for ${email}`);
+}
+
+let signIns = 0;
+
+/** Signs `page` in to map, admin or me as a new user. Returns the user's email. */
+export async function signIn(page, app, { role, org } = {}) {
+  // Each address gets one code at a time and few an hour, so every sign-in uses a new one.
+  signIns += 1;
+  const email = addUser(`sandbox-${signIns}@f3nation.test`, { role, org });
+  const http = page.context().request;
+  serve("api");
+  serve(app);
+  if (app !== "map") serve("auth");
+  const issuer = url(app === "map" ? "map" : "auth");
+  const { csrfToken } = await (
+    await http.get(`${issuer}/api/auth/csrf`)
+  ).json();
+
+  if (app === "map") {
+    const sent = await http.post(`${issuer}/api/auth/signin/otp`, {
+      form: { csrfToken, email, callbackUrl: issuer, json: "true" },
+    });
+    assert(sent.ok(), `the Map didn't send a code (${sent.status()})`);
+    const token = await mailedCode(email, /code: ([0-9A-Z]{6})\b/);
+    const query = new URLSearchParams({ email, token, callbackUrl: issuer });
+    await http.get(`${issuer}/api/auth/callback/otp?${query}`);
+    const session = await (await http.get(`${issuer}/api/auth/session`)).json();
+    assert(session?.user?.email === email, "the Map sign-in didn't take");
+    return email;
+  }
+
+  const sent = await http.post(`${issuer}/api/verify-email?action=send`, {
+    data: { email },
+  });
+  assert(sent.ok(), `auth didn't send a code (${sent.status()})`);
+  const code = await mailedCode(email, /code=([0-9]{6})/);
+  await http.post(`${issuer}/api/auth/callback/email-mfa`, {
+    form: { csrfToken, email, code, callbackUrl: `${issuer}/`, json: "true" },
+  });
+  await http.get(url(app, "/api/auth/login?returnTo=/"));
+  const me = await (await http.get(url(app, "/api/auth/me"))).json();
+  assert(me?.user?.email === email, `the ${app} sign-in didn't take`);
+  return email;
+}
+
+const fileName = (label) =>
+  label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .slice(0, 60);
+
+export async function screenshot(page, label) {
+  if (shots >= MAX_SHOTS) return note(`no screenshot: over ${MAX_SHOTS}`);
+  shots += 1;
+  const name = `shot-${String(shots).padStart(2, "0")}-${fileName(label)}.png`;
+  await page.screenshot({
+    path: path.join(results, name),
+    animations: "disabled",
+    timeout: 30_000,
+  });
+  current?.files.push(name);
+}
+
+// What the agent needs to fix a wrong script without spending another run on a look around.
+async function saveFailure(index) {
+  for (const page of current.pages.filter((open) => !open.isClosed())) {
+    try {
+      await screenshot(page, `failed ${current.name}`);
+      const text = await page.locator("body").innerText({ timeout: 10_000 });
+      const name = `page-${index}-${current.pages.indexOf(page)}.txt`;
+      fs.writeFileSync(
+        path.join(results, name),
+        `${page.url()}\n\n${text}`.slice(0, 50_000),
+      );
+      current.files.push(name);
+    } catch (error) {
+      note(`couldn't save the page: ${error.message}`);
+    }
+  }
+}
+
+function writeReport(started, complete, error) {
+  const { pr, tested_sha: sha } = state();
+  const disk = fs.statfsSync(runDir);
+  const body = {
+    version: 1,
+    pr,
+    sha,
+    complete,
+    error,
+    checks: report,
+    usage: {
+      ...usage,
+      checkSeconds: Math.round((Date.now() - started) / 1000),
+      diskFreeGb: Math.round((disk.bavail * disk.bsize) / 1e8) / 10,
+    },
+  };
+  const file = path.join(results, "report.json");
+  fs.writeFileSync(file, JSON.stringify(body, null, 2));
+}
+
+async function runCheck({ name, fn }, index) {
+  const started = Date.now();
+  current = { name, notes: [], files: [], pages: [] };
+  let error;
+  let timer;
+  try {
+    const limit = new Promise((_, reject) => {
+      const minutes = CHECK_TIMEOUT_MS / 60_000;
+      const late = new Error(`not finished after ${minutes} minutes`);
+      timer = setTimeout(() => reject(late), CHECK_TIMEOUT_MS);
+    });
+    await Promise.race([fn(), limit]);
+  } catch (thrown) {
+    error = String(thrown?.message ?? thrown).slice(0, 3000);
+    await saveFailure(index);
+  }
+  clearTimeout(timer);
+  for (const page of current.pages) {
+    await page
+      .context()
+      .close()
+      .catch(() => undefined);
+  }
+  const { notes, files } = current;
+  const status = error ? "fail" : "pass";
+  report.push({ name, status, ms: Date.now() - started, error, notes, files });
+  console.log(`${status.toUpperCase()} ${name}${error ? `: ${error}` : ""}`);
+}
+
+async function runPlan() {
+  const started = Date.now();
+  try {
+    await import("./plan.mjs");
+    assert(planned.length > 0, "the check script registered no checks");
+    for (const [index, item] of planned.entries()) {
+      await runCheck(item, index + 1);
+      // After each one, so a run that is cut short still reports what it finished.
+      writeReport(started, false, "the run stopped before every check ran");
+    }
+    writeReport(started, true);
+  } catch (error) {
+    writeReport(started, false, String(error?.stack ?? error).slice(0, 3000));
+    process.exitCode = 1;
+  }
+  for (const browser of browsers.values()) await browser.close();
+}
+
+// Node resolves links in import.meta.url but not in argv. runPlan isn't awaited because the check
+// script imports this module, which has to finish loading first.
+const started = process.argv[1] && fs.realpathSync(process.argv[1]);
+if (started === fileURLToPath(import.meta.url)) void runPlan();

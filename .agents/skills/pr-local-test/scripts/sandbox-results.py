@@ -1,0 +1,183 @@
+"""Lets a sandbox run's results onto this computer, after checking them.
+
+    python3 -I sandbox-results.py <results.zip> <new folder> --pr <n> --sha <commit>
+
+The zip comes from a machine the pull request may have taken over, so nothing in it is trusted.
+Only report.json, plain-text logs and PNG screenshots are written, under names and sizes checked
+here. Anything else refuses the whole zip: an honest run never makes it.
+"""
+
+import argparse
+import json
+import re
+import stat
+import struct
+import sys
+import unicodedata
+import zipfile
+from pathlib import Path
+
+MB = 1024 * 1024
+MAX_FILES = 150
+MAX_TOTAL = 40 * MB
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,79}\.(txt|png|json)")
+# The most of each type that is read. Text is then shortened to MAX_TEXT.
+MAX_BYTES = {"json": MB, "txt": 2 * MB, "png": 6 * MB}
+MAX_TEXT = 60_000
+MAX_PIXELS = 5_000 * 12_000
+PNG_START = b"\x89PNG\r\n\x1a\n"
+
+
+class Refused(Exception):
+    """The zip holds something an honest run doesn't produce."""
+
+
+def clean(text: str, limit: int) -> str:
+    """Drops control and invisible characters, which can hide text or drive a terminal."""
+    kept = "".join(c for c in text if c in "\n\t" or unicodedata.category(c)[0] != "C")
+    if len(kept) <= limit:
+        return kept
+    half = limit // 2
+    return f"{kept[:half]}\n[... {len(kept) - limit} characters removed ...]\n{kept[-half:]}"
+
+
+def read_entry(archive: zipfile.ZipFile, entry: zipfile.ZipInfo) -> bytes:
+    limit = MAX_BYTES[entry.filename.rsplit(".", 1)[1]]
+    # Reads one byte past the limit, because the size a zip declares can be false.
+    with archive.open(entry) as source:
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise Refused(f"{entry.filename} is over {limit} bytes")
+    return data
+
+
+def check_entry(entry: zipfile.ZipInfo) -> None:
+    kind = stat.S_IFMT(entry.external_attr >> 16)
+    if entry.is_dir() or kind not in (0, stat.S_IFREG):
+        raise Refused(f"{clean(entry.filename, 100)!r} isn't a plain file")
+    if not NAME.fullmatch(entry.filename) or (entry.filename.endswith(".json") and entry.filename != "report.json"):
+        raise Refused(f"unexpected file name {clean(entry.filename, 100)!r}")
+
+
+def check_png(name: str, data: bytes) -> None:
+    if data[:8] != PNG_START or data[12:16] != b"IHDR" or len(data) < 33:
+        raise Refused(f"{name} isn't a PNG image")
+    width, height = struct.unpack(">II", data[16:24])
+    if not width or not height or width * height > MAX_PIXELS:
+        raise Refused(f"{name} is {width}x{height}, which is too large")
+
+
+def text_of(value: object, limit: int) -> str:
+    return clean(value, limit) if isinstance(value, str) else ""
+
+
+def number_of(value: object) -> float:
+    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    return value if is_number and 0 <= value < 1e9 else 0
+
+
+def list_of(value: object, most: int) -> list:
+    return value[:most] if isinstance(value, list) else []
+
+
+def rebuild_report(data: bytes, pr: int, sha: str, names: set[str]) -> dict:
+    """Copies only the fields a report has, so nothing unexpected is passed on."""
+    try:
+        raw = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError) as error:
+        raise Refused("report.json isn't JSON") from error
+    if not isinstance(raw, dict) or raw.get("version") != 1:
+        raise Refused("report.json isn't a report")
+    if raw.get("pr") != pr or raw.get("sha") != sha:
+        raise Refused("report.json is for another pull request or commit")
+    checks = []
+    for item in list_of(raw.get("checks"), 200):
+        if not isinstance(item, dict):
+            raise Refused("report.json holds a check that isn't one")
+        checks.append(
+            {
+                "name": text_of(item.get("name"), 200),
+                # Anything but a plain "pass" counts as a failure.
+                "status": "pass" if item.get("status") == "pass" else "fail",
+                "ms": number_of(item.get("ms")),
+                "error": text_of(item.get("error"), 3000),
+                "notes": [text_of(n, 500) for n in list_of(item.get("notes"), 50)],
+                "files": [f for f in list_of(item.get("files"), 50) if isinstance(f, str) and f in names],
+            }
+        )
+    usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else {}
+    fields = (
+        "mapLoads",
+        "searchSuggestions",
+        "placeLookups",
+        "checkSeconds",
+        "diskFreeGb",
+    )
+    return {
+        "pr": pr,
+        "sha": sha,
+        "complete": raw.get("complete") is True,
+        "error": text_of(raw.get("error"), 3000),
+        "checks": checks,
+        "usage": {field: number_of(usage.get(field)) for field in fields},
+    }
+
+
+def read_results(zip_path: Path, pr: int, sha: str) -> dict[str, bytes]:
+    files: dict[str, bytes] = {}
+    total = 0
+    with zipfile.ZipFile(zip_path) as archive:
+        entries = archive.infolist()
+        if len(entries) > MAX_FILES:
+            raise Refused(f"it holds over {MAX_FILES} files")
+        for entry in entries:
+            check_entry(entry)
+            # Some disks treat names that differ only by case as one file.
+            if entry.filename.lower() in {name.lower() for name in files}:
+                raise Refused(f"{entry.filename} appears twice")
+            data = read_entry(archive, entry)
+            total += len(data)
+            if total > MAX_TOTAL:
+                raise Refused(f"it unpacks to over {MAX_TOTAL} bytes")
+            if entry.filename.endswith(".png"):
+                check_png(entry.filename, data)
+            elif entry.filename.endswith(".txt"):
+                text = clean(data.decode("utf-8", "replace"), MAX_TEXT)
+                data = text.encode("utf-8")
+            files[entry.filename] = data
+    if "report.json" not in files:
+        raise Refused("it holds no report.json")
+    report = rebuild_report(files["report.json"], pr, sha, set(files))
+    files["report.json"] = json.dumps(report, indent=2, ensure_ascii=False).encode()
+    return files
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("zip", type=Path)
+    parser.add_argument("folder", type=Path)
+    parser.add_argument("--pr", type=int, required=True)
+    parser.add_argument("--sha", required=True)
+    args = parser.parse_args()
+    try:
+        files = read_results(args.zip, args.pr, args.sha)
+    except Refused as reason:
+        print(f"REFUSED: {reason}. Nothing was saved.", file=sys.stderr)
+        return 4
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError) as error:
+        print(f"REFUSED: the zip can't be read ({type(error).__name__}).", file=sys.stderr)
+        return 4
+    # Fails when the folder exists, so results never mix with, or write through, what was there.
+    args.folder.mkdir(mode=0o700)
+    for name, data in files.items():
+        (args.folder / name).write_bytes(data)
+    report = json.loads(files["report.json"])
+    passed = sum(check["status"] == "pass" for check in report["checks"])
+    print(f"RESULTS={args.folder}")
+    print(f"COMPLETE={'yes' if report['complete'] else 'no'}")
+    print(f"PASSED={passed}/{len(report['checks'])}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
