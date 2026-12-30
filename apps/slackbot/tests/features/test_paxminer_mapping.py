@@ -187,11 +187,11 @@ def test_a_refusal_the_admin_cannot_fix_goes_to_the_dev_team(bot, status, detail
     assert [call[0] for call in bot.logger.method_calls] == [level]
 
 
-def _form_view(monkeypatch, event_types, aos=((AO_ID, "AO"),)) -> dict:
+def _form_view(monkeypatch, event_types, aos=((AO_ID, "AO"),), region_name="R&D Region") -> dict:
     """The form for a region with these (id, name, is_active) event types and (id, name) active AOs."""
     region = SimpleNamespace(
         id=7,
-        name="R&D Region",
+        name=region_name,
         event_types=[SimpleNamespace(id=i, name=name, is_active=active) for i, name, active in event_types],
     )
     monkeypatch.setattr(paxminer_mapping.DbManager, "get", lambda *args, **kwargs: region)
@@ -221,6 +221,14 @@ def test_the_form_can_be_submitted_with_the_regions_aos(monkeypatch):
     picker = next(b for b in view["blocks"] if b.get("block_id") == paxminer_mapping.PAXMINER_AO)["element"]
     assert [option["value"] for option in picker["options"]] == [str(AO_ID), "23"]
     assert view["submit"]["text"] == "Submit"
+
+
+def test_a_long_region_name_is_shortened_in_the_region_picker(monkeypatch):
+    view = _form_view(monkeypatch, ((3, "Run", True),), region_name="n" * 76)
+
+    picker = next(b for b in view["blocks"] if b.get("block_id") == paxminer_mapping.PAXMINER_REGION)["element"]
+    assert picker["initial_option"]["text"]["text"] == "n" * 74 + "…"
+    assert picker["initial_option"]["value"] == "7"
 
 
 @pytest.mark.parametrize(

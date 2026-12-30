@@ -12,6 +12,7 @@ from utilities import storage
 from utilities.constants import ENABLE_DEBUGGING
 from utilities.helper_functions import escape_mrkdwn, safe_get
 from utilities.slack import actions
+from utilities.slack.orm import shorten_option_text
 
 
 def as_selector_options(names: List[str], values: List[str] = None, descriptions: List[str] = None) -> List[Option]:
@@ -20,7 +21,7 @@ def as_selector_options(names: List[str], values: List[str] = None, descriptions
     for i, name in enumerate(names):
         value = values[i] if values else name
         description = descriptions[i] if descriptions else None
-        options.append(Option(text=name if len(name) <= 75 else name[:74] + "…", value=value, description=description))
+        options.append(Option(text=shorten_option_text(name), value=value, description=description))
     if not options:
         options.append(Option(text="No options available", value="none"))
     return options
@@ -114,7 +115,10 @@ class SdkBlockView:
                         block.element.initial_option = selected_option
                 elif block.element.type == "external_select":
                     block.element.initial_option = {
-                        "text": {"type": "plain_text", "text": values[block.block_id].get("text", "")},
+                        "text": {
+                            "type": "plain_text",
+                            "text": shorten_option_text(values[block.block_id].get("text", "")),
+                        },
                         "value": values[block.block_id].get("value", ""),
                     }
                 elif block.element.type == "multi_external_select":

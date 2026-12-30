@@ -99,9 +99,9 @@ must not leave the user indefinitely on a loading view.
   by AO name, with the event id breaking any remaining tie so pages never
   overlap.
 - **AC-16** — GIVEN an AO, location, event type or region name longer than 75
-  characters WHEN the filter inputs render THEN its option shows the first 74
-  characters and an ellipsis, a selected option stays selected, and the
-  calendar opens. Option values are unchanged.
+  characters WHEN the filter inputs render or a region search matches it THEN its
+  option shows the first 74 characters and an ellipsis, a selected option stays
+  selected, and the calendar opens. Option values are unchanged.
 
 ## 5. Roles & authorization (RBAC)
 
