@@ -876,17 +876,21 @@ cmd_down() {
   [ -f "$RUN_DIR/state.json" ] || { rm -rf "$RUN_DIR"; echo "REMOVED (no state)"; return 0; }
   WT=$(st .wt); MAIN=$(st .main); PROJECT=$(st .compose_project)
 
-  local app pid p ports left="" unstopped="" pat
+  local app pid p ports left="" unstopped="" named="" pat
   pat="pr-local-test/$(st .run_id)/wt/"
   ports=$(jq -r '.servers[].port' "$RUN_DIR/state.json")
-  for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do stop_app "$app"; [ -z "$LEFT" ] || unstopped="$unstopped $app"; done
-  # Safety net: anything still running from this run's worktree (path is unique).
-  for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
-    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -TERM "$pid" 2>/dev/null || true ;; esac
+  for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do
+    stop_app "$app"
+    [ -z "$LEFT" ] || { unstopped="$unstopped $app"; named="$named$LEFT"; }
   done
+  # A program that names this run's checkout may be left over from the run, or may be the user's own
+  # editor, so it is named and never stopped.
   sleep 1
   for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
-    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -KILL "$pid" 2>/dev/null || true ;; esac
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) ;; *) continue ;; esac
+    ! grep -q "^?$pid"$'\t' <<<"$named" || continue
+    left_running "$pid"
+    case "$unstopped" in *" unidentified") ;; *) unstopped="$unstopped unidentified" ;; esac
   done
   for p in $ports; do listening "$p" && left="$left $p"; done
   if [ -n "$unstopped" ]; then

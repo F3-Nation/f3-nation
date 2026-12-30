@@ -924,6 +924,27 @@ bash "$prt" down "$run_off" >/dev/null 2>&1
 assert_eq "the next down succeeds once both work" "0" "$?"
 assert_eq "it stops the app" "no" "$(kill -0 -- "-$pgid" 2>/dev/null && echo yes || echo no)"
 
+# --- down: a program that only names the run's checkout is left running
+git -C "$origin" update-ref refs/pull/1/head "$c1"
+out="$(cd "$tmp_dir/main" && bash "$prt" init 1 2>&1)"
+run_open="$(sed -n 's/^RUN_DIR=//p' <<<"$out")"
+pgid="$(bash -c 'set -m; sleep 300 >/dev/null 2>&1 & echo $!')"
+started="$(bash -c '. "$1"; proc_start "$2"' _ "$prt" "$pgid")"
+jq --argjson g "$pgid" --arg s "$started" '.servers = [{app: "map", port: 9, pgid: $g, started: $s}]' \
+  "$run_open/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_open/state.json"
+python3 -c 'import time; time.sleep(300)' "/tmp/pr-local-test/$(basename "$run_open")/wt/README.md" >/dev/null 2>&1 &
+editor=$!
+out="$(bash "$prt" down "$run_open" --keep-drafts 2>&1)"
+assert_eq "down fails while a program names the run's checkout" "1" "$?"
+assert_contains "it names that program" "LEFT RUNNING process $editor" "$out"
+assert_contains "it says cleanup is incomplete" "SERVERS_LEFT unidentified (cleanup is incomplete" "$out"
+assert_eq "it doesn't stop that program" "yes" "$(kill -0 "$editor" 2>/dev/null && echo yes || echo no)"
+assert_eq "it still stops the app" "no" "$(kill -0 -- "-$pgid" 2>/dev/null && echo yes || echo no)"
+kill "$editor"
+wait "$editor" 2>/dev/null
+bash "$prt" down "$run_open" >/dev/null 2>&1
+assert_eq "down succeeds once that program has ended" "0" "$?"
+
 # --- down: a port still in use after every app has stopped is named
 git -C "$origin" update-ref refs/pull/1/head "$c1"
 out="$(cd "$tmp_dir/main" && bash "$prt" init 1 2>&1)"
