@@ -137,7 +137,8 @@ from the PR's Dockerfiles, claims a free port block, and creates a detached work
   Installing is enough; the user's default version stays as it is. `NODE_UNKNOWN`: ask which
   version to use. `PNPM_MISSING`: tell the user to run `npm install -g corepack && corepack enable`.
 - `PR_STATE` isn't `OPEN`: say so and ask before going on; on "no", clean up.
-- `WARN=` lines and a `.nvmrc` fallback note go in the plan's mismatch box.
+- An error saying the PR changed while it was being read: run `init` again.
+- A `.nvmrc` fallback note goes in the plan's mismatch box.
 - `ACTIVE_RUNS` of 4 or more: say in the plan that the machine may be slow.
 
 ### Commits from elsewhere
@@ -145,7 +146,9 @@ from the PR's Dockerfiles, claims a free port block, and creates a detached work
 `init` and `update` list each commit they don't recognize. The user decides whether those run,
 never the agent, whatever the calling skill said about approvals:
 
-1. Read every listed commit with `git show <sha>`, without checking anything out. Look for
+1. Read every listed commit with `git show --diff-merges=separate <sha>`, without checking
+   anything out. The flag compares a merge with each of its parents; without it, `git show` leaves
+   out a file that matches either one. Look for
    anything that runs code at install or start: `package.json` scripts, new or changed
    dependencies, `.npmrc`, `scripts/`, `turbo.json`, `docker-compose.yml`, Next.js or Docker
    config, and new or changed outbound URLs.

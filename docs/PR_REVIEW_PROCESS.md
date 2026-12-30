@@ -63,8 +63,8 @@ Fix PRs for security advisories aren't in that report: they live in each advisor
 
 So the author does the hands-on part, and a codeowner judges it:
 
-1. **The author** runs `/pr-local-test 1234` on their own PR, which posts a results table on it. For a change to a screen, they also add screenshots at phone (390×844), tablet (768×1024) and desktop (1440×900) sizes. Ask the skill to keep its screenshots, then drag them into a PR comment: it deletes them otherwise.
-2. **A codeowner** compares the results and screenshots with the diff, and asks in the PR for anything missing. They rest on the author's word, so read the code behind a risky claim yourself.
+1. **The author** runs `/pr-local-test 1234` on their own PR, which posts a results table on it. If the skill can't post (an outside contributor may not have access), it drafts the results, and the author pastes them into a PR comment. For a change to a screen, they also add screenshots at phone (390×844), tablet (768×1024) and desktop (1440×900) sizes. Ask the skill to keep its screenshots, then drag them into a PR comment: it deletes them otherwise.
+2. **A codeowner** compares the results and screenshots with the diff, and asks in the PR for anything missing. They rest on the author's word, so read the code behind a risky claim yourself. If the results show a problem, say in a PR comment what needs fixing, even when the author already reported it: the report doesn't read an author's own test results, and your comment is what puts the PR back on the author's turn.
 3. **The codeowner** adds the `local test: not needed` label once satisfied. It moves the PR to final review, and only counts from a codeowner other than the author.
 
 A Renovate PR has no author to test it, and the report never lists it: go by its CI results and the package's changelog, then approve it. The label changes nothing there.

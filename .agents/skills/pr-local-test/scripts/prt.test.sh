@@ -10,7 +10,9 @@
 #     failed lookup, before creating anything
 #   - init and update list commits this repository has no record of making here, and run them only when
 #     --approved names the exact head
-#   - setup, serve, exec and update refuse a run with no recorded ownership; info and down still work
+#   - init stops when the PR's head changes between the ownership check and the fetch
+#   - setup, serve, exec and update refuse a run with no recorded ownership; info and down still
+#     work, and no command sources that run's .env
 #   - a failed update is retried
 #   - setup after a failed update rebuilds the pending revision, and the head returning to the
 #     tested commit still repairs it
@@ -112,7 +114,7 @@ if [ "\$1" = api ]; then
   exit 0
 fi
 [ -z "\${PRT_TEST_VIEW_FAIL-}" ] || exit 1
-echo '{"state":"OPEN","headRefOid":"$c1","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"'"\${PRT_TEST_URL-$origin/pull/1}"'","author":'"\${PRT_TEST_AUTHOR-{\"login\":\"me\"\}}"',"headRepositoryOwner":'"\${PRT_TEST_HEAD_OWNER-{\"login\":\"me\"\}}"'}'
+echo '{"state":"OPEN","headRefOid":"'"\${PRT_TEST_HEAD-\$(git -C "$origin" rev-parse refs/pull/1/head)}"'","baseRefName":"main","isCrossRepository":'"\${PRT_TEST_CROSS-true}"',"url":"'"\${PRT_TEST_URL-$origin/pull/1}"'","author":'"\${PRT_TEST_AUTHOR-{\"login\":\"me\"\}}"',"headRepositoryOwner":'"\${PRT_TEST_HEAD_OWNER-{\"login\":\"me\"\}}"'}'
 EOF
 cat >"$bin/curl" <<'EOF'
 #!/usr/bin/env bash
@@ -366,6 +368,10 @@ assert_refused "a run with no signed-in account" PRT_TEST_LOGIN_FAIL=1
 out="$(cd "$tmp_dir/main" && PRT_TEST_URL="$origin/pull/9" bash "$prt" init 1 2>&1)"
 assert_contains "a link to another PR number stops init" "unexpected link for PR #1" "$out"
 assert_eq "a link to another PR number leaves nothing behind" "$before" "$(leftovers)"
+out="$(cd "$tmp_dir/main" && PRT_TEST_HEAD="$c2" bash "$prt" init 1 2>&1)"
+assert_eq "init stops when the PR moves between the check and the fetch" "1" "$?"
+assert_contains "it names both heads" "GitHub reported $c2, then sent $c1" "$out"
+assert_eq "a PR that moved leaves nothing behind" "$before" "$(leftovers)"
 assert_refused "a run with an empty login and author" PRT_TEST_CROSS=false PRT_TEST_LOGIN= PRT_TEST_AUTHOR=null
 out="$(cd "$tmp_dir/main" && PRT_TEST_VIEW_FAIL=1 bash "$prt" init 1 2>&1)"
 assert_eq "init fails when the PR can't be read" "1" "$?"
@@ -489,6 +495,8 @@ assert_eq "tested_sha is unchanged" "$second" "$(jq -r .tested_sha "$run_own/sta
 
 # --- a run whose state doesn't record it as the user's own can only be inspected and removed
 jq 'del(.own)' "$run_own/state.json" >"$tmp_dir/state.json" && mv "$tmp_dir/state.json" "$run_own/state.json"
+# Its .env may hold someone else's code too, so no command may source it, refused or not.
+echo "touch '$tmp_dir/sourced'" >>"$run_own/wt/.env"
 for args in "setup $run_own" "serve $run_own map" "exec $run_own -- touch $tmp_dir/ran" "update $run_own --approved $pushed"; do
   # shellcheck disable=SC2086 # split into the subcommand and its arguments
   out="$(bash "$prt" $args 2>&1)"
@@ -498,6 +506,11 @@ done
 assert_eq "exec ran nothing" "no" "$([ -e "$tmp_dir/ran" ] && echo yes || echo no)"
 bash "$prt" info "$run_own" >/dev/null 2>&1
 assert_eq "info still works on it" "0" "$?"
+for args in "stop $run_own map" "psql $run_own" "down-db $run_own"; do
+  # shellcheck disable=SC2086 # split into the subcommand and its arguments
+  bash "$prt" $args >/dev/null 2>&1 </dev/null
+done
+assert_eq "no command sources its .env" "no" "$([ -e "$tmp_dir/sourced" ] && echo yes || echo no)"
 out="$(bash "$prt" down "$run_own" 2>&1)"
 assert_contains "down still removes it" "WORKTREE_REMOVED" "$out"
 assert_eq "down removes its fetched refs" "" "$(git -C "$main" for-each-ref "refs/pr-local-test/$(basename "$run_own")*")"

@@ -163,9 +163,9 @@ isolate_env() {
   done
 }
 
-# Loads a run: its paths, its Node, and its ports (the worktree's root .env,
-# which Compose, local:setup and the apps' dev scripts all read).
-load() {
+# Reads a run's paths from its state, without evaluating anything in its worktree. Enough to
+# inspect or stop a run that may hold someone else's code.
+load_run() {
   RUN_DIR="${1:-}"
   RUN_DIR="${RUN_DIR%/}"
   [[ "$RUN_DIR" =~ $RUN_DIR_RE ]] || die "not a run dir: '$RUN_DIR'"
@@ -174,6 +174,15 @@ load() {
   WT=$(st .wt)
   MAIN=$(st .main)
   PROJECT=$(st .compose_project)
+  st_set '.'
+}
+
+# Loads a run in order to run its code: its paths, its Node, and its ports (the worktree's root
+# .env, which Compose, local:setup and the apps' dev scripts all read). Sourcing that file runs
+# whatever is in it, so the ownership check comes first.
+load() {
+  load_run "$1"
+  require_own_run
   PATH="$(st .path_prefix):$PATH"
   isolate_env
   local k pass="${PRT_PASS:-}" kept=""
@@ -187,7 +196,6 @@ load() {
   # shellcheck disable=SC2163 # kept holds quoted NAME=value words
   [ -z "$kept" ] || eval "export $kept"
   set +a
-  st_set '.'
 }
 
 port() { st ".ports.$1"; }
@@ -199,7 +207,9 @@ group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 # --------------------------------------------------------------------------- init
 delete_refs() {
   local r
-  for r in "$1" "$1-base" "$1-main"; do git -C "$MAIN" update-ref -d "$r" 2>/dev/null || true; done
+  for r in "$1" "$1-base" "$1-main"; do
+    git -C "$MAIN" update-ref -d "$r" || echo "WARN=couldn't delete $r" >&2
+  done
 }
 
 # Node for a commit: the exact version from its Dockerfiles, else its .nvmrc. Sets NODE_V,
@@ -297,11 +307,12 @@ cmd_init() {
   git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
     || git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
     || die "fetch of PR #$pr failed"
-  local pr_sha base_sha merge_base head_note=""
+  local pr_sha base_sha merge_base
   pr_sha=$(git -C "$MAIN" rev-parse "$ref")
+  [ "$pr_sha" = "$head_oid" ] \
+    || die "PR #$pr changed while it was being read: GitHub reported $head_oid, then sent $pr_sha; run init again"
   base_sha=$(git -C "$MAIN" rev-parse "$ref-base")
   merge_base=$(git -C "$MAIN" merge-base "$pr_sha" "$base_sha")
-  [ "$pr_sha" = "$head_oid" ] || head_note="GitHub reports head $head_oid but fetch got $pr_sha (push in flight?)"
   require_known_commits "$pr_sha" "$(git -C "$MAIN" rev-parse "$ref-main")" "" "$approved"
 
   # The sandbox relies on per-checkout ports (local:setup --slot support).
@@ -360,13 +371,13 @@ cmd_init() {
     --arg url "$(jq -r .url <<<"$info")" --arg pr_state "$(jq -r .state <<<"$info")" \
     --argjson cross "$(jq .isCrossRepository <<<"$info")" \
     --arg pr_sha "$pr_sha" --arg base_ref "$base_ref" --arg base_sha "$base_sha" --arg merge_base "$merge_base" \
-    --arg head_note "$head_note" --argjson slot "$slot" --argjson ports "$ports" \
+    --argjson slot "$slot" --argjson ports "$ports" \
     --arg project "$project" --argjson keep "$keep" --arg node_v "$node_v" --arg node_note "$node_note" \
     --arg path_prefix "$node_bin:$pnpm_dir" --arg owner_pid "$owner_pid" --arg owner_cmd "$owner_cmd" \
     --arg ref "$ref" --arg repo_url "$repo_url" --arg t "$(now)" \
     '{run_id:$run_id, pr:$pr, url:$url, repo_url:$repo_url, pr_state:$pr_state, cross_repo:$cross, own:true, main:$main, wt:$wt,
       pr_sha:$pr_sha, tested_sha:$pr_sha, base_ref:$base_ref, base_sha:$base_sha, merge_base:$merge_base,
-      head_note:$head_note, git_ref:$ref, slot:$slot, ports:$ports,
+      git_ref:$ref, slot:$slot, ports:$ports,
       compose_project:$project, keep:$keep, node_version:$node_v, node_note:$node_note,
       path_prefix:$path_prefix, owner_pid:$owner_pid, owner_cmd:$owner_cmd,
       phase:"init", servers:[], db_mode:null, created_at:$t, updated_at:$t}' \
@@ -382,7 +393,6 @@ cmd_init() {
   echo "PORT_BLOCK=$base"
   echo "ACTIVE_RUNS=$active"
   echo "KEEP=$keep"
-  [ -z "$head_note" ] || echo "WARN=$head_note"
 }
 
 # --------------------------------------------------------------------------- setup
@@ -436,7 +446,6 @@ migrate() {
 
 cmd_setup() {
   load "$1"; shift
-  require_own_run
   local at_base=false a
   for a in "$@"; do case "$a" in --at-base) at_base=true ;; *) die "unknown flag $a" ;; esac; done
   local pr_sha merge_base pending base_sha=""
@@ -497,7 +506,6 @@ cmd_setup() {
 # --------------------------------------------------------------------------- servers
 cmd_serve() {
   load "$1"
-  require_own_run
   local app="${2:-}" mode="${3:-dev}" restart=false
   [ -n "$app" ] || die "usage: serve <run-dir> <app> [dev|start] [--restart]"
   case "$mode" in dev | start) ;; --restart) mode=dev; restart=true ;; *) die "mode must be dev or start" ;; esac
@@ -570,24 +578,23 @@ stop_app() {
   st_set --arg a "$app" '.servers |= map(select(.app != $a))'
 }
 
-cmd_stop() { load "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
+cmd_stop() { load_run "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
 
 # --------------------------------------------------------------------------- helpers
 cmd_exec() {
   load "$1"; shift
-  require_own_run
   [ "${1:-}" = "--" ] && shift
   cd "$WT" && exec "$@"
 }
 
 cmd_psql() {
-  load "$1"; shift
+  load_run "$1"; shift
   local cid; cid=$(pg_container); [ -n "$cid" ] || die "Postgres isn't up; run setup"
   exec docker exec -i "$cid" psql -U f3local -d f3nation -v ON_ERROR_STOP=1 "$@"
 }
 
 cmd_info() {
-  load "$1"
+  load_run "$1"
   jq -r '"run \(.run_id)  PR #\(.pr)  phase=\(.phase)  keep=\(.keep)  tested=\(.tested_sha[0:9])  db=\(.db_mode)",
          "worktree \(.wt)",
          (.ports | to_entries[] | "  \(.key): \(.value)")' "$RUN_DIR/state.json"
@@ -626,7 +633,6 @@ refresh_env() {
 
 cmd_update() {
   load "$1"; shift
-  require_own_run
   local approved="" a
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -696,7 +702,7 @@ docker_cleanup() {
 }
 
 cmd_down_db() {
-  load "$1"
+  load_run "$1"
   docker info >/dev/null 2>&1 || die "Docker isn't running; start it, then run down-db again"
   docker_cleanup
   st_set '.db_mode = null'

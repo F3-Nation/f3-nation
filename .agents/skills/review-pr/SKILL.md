@@ -119,8 +119,9 @@ bash <this skill's directory>/scripts/review-watch.sh --repo <REPO> --pr <PR> --
 ```
 
 It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
-`pr-review-inline` run. Its `local_tested` line doesn't change what this run does. With an inline
-review already on the PR, go to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
+`pr-review-inline` run. Its `local_tested` line doesn't change what this run does. Classify a
+[Renovate PR](#renovate-prs) first, on a resumed run too: its files may have changed since the
+last review. Then, with an inline review already on the PR, go to [Step 4](#step-4-wait-for-the-authors-turn-to-end).
 
 ### Renovate PRs
 
@@ -227,7 +228,9 @@ Run `--checkpoints` again and read the PR's head (`gh pr view <PR> --repo <REPO>
 headRefOid --jq .headRefOid`). When that head isn't the `head:` the `ready` result reported, the
 author pushed after the wait checked their feedback: go back to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end), so the new commit's feedback and bots are
-checked before anything reviews it. Otherwise take the first row that holds:
+checked before anything reviews it. On a [Renovate PR](#renovate-prs) whose head isn't the
+`inline_reviewed` commit, classify it again, and stop on `nothing-to-review`. Otherwise take the
+first row that holds:
 
 | Condition                        | Next                                                                                                        |
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------- |
