@@ -278,6 +278,34 @@ checkGrep(
   "AGENTS.md",
 );
 
+// ── Local services ──────────────────────────────────────────────────────────
+
+checkGrep(
+  (f) => /^docker-compose[^/]*\.ya?ml$/.test(basename(f)),
+  // A short-syntax port list item whose host address is missing or isn't
+  // 127.0.0.1. A volume item has a path after its colon, so it never matches.
+  /^\s*-\s*["']?(?!127\.0\.0\.1:)(?:(?:[\d.]+|\[[^\]]*\]):)?(?:\$\{[^}]*\}|[\d-]+):(?:\$\{[^}]*\}|[\d-]+)(?:\/\w+)?["']?\s*(?:#.*)?$/,
+  "publish local ports on 127.0.0.1, not on every network interface",
+  "AGENTS.md",
+);
+
+for (const f of files.filter((f) => basename(f) === "package.json")) {
+  const text = read(f);
+  if (text === null) continue;
+  for (const [name, script] of Object.entries(JSON.parse(text).scripts ?? {})) {
+    if (
+      /\bnext (dev|start)\b/.test(script) &&
+      !/\s(-H|--hostname)[\s=]127\.0\.0\.1(\s|$)/.test(script)
+    ) {
+      fail(
+        f,
+        `scripts.${name} runs next without -H 127.0.0.1, so every device on the network can reach it`,
+        "AGENTS.md",
+      );
+    }
+  }
+}
+
 // ── Docker and runtime pins ─────────────────────────────────────────────────
 
 const nvmrc = (read(".nvmrc") ?? "").trim();

@@ -217,6 +217,12 @@ expect "block comment before CONCURRENTLY fails" 1 "packages/db/drizzle/0002_y.s
 expect "line comment before CONCURRENTLY fails" 1 "packages/db/drizzle/0002_y.sql" $'CREATE INDEX -- note\nCONCURRENTLY "i" ON "t" ("c");' "0002_y.sql:1"
 expect "comment marker in a SQL string hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT \'/*\';\nCREATE INDEX CONCURRENTLY "i" ON "t" ("c");' "0002_y.sql:2"
 expect "comment marker in a dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" 'SELECT $$/*$$; CREATE INDEX CONCURRENTLY i ON t (c);' "CONCURRENTLY"
+expect "port published on every interface fails" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - "${DB_PORT:-5433}:5432"' "docker-compose.yml:4"
+expect "port published on 0.0.0.0 fails" 1 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - 0.0.0.0:5433:5432 # db' "docker-compose.yml:4"
+expect "loopback port and volumes pass" 0 "docker-compose.yml" $'services:\n  db:\n    ports:\n      - "127.0.0.1:${DB_PORT:-5433}:5432"\n    volumes:\n      - data:/var/lib\n      - ./x.sql:/x.sql:ro'
+expect "next dev without a host fails" 1 "apps/web/package.json" '{"scripts":{"dev":"next dev --port 3000"}}' "scripts.dev"
+expect "next start on another host fails" 1 "apps/web/package.json" '{"scripts":{"start":"next start -H 0.0.0.0"}}' "scripts.start"
+expect "next on loopback and next build pass" 0 "apps/web/package.json" '{"scripts":{"dev":"next dev -H 127.0.0.1 -p 3000","build":"next build"}}'
 expect "comment marker in a tagged dollar quote hides nothing" 1 "packages/db/drizzle/0002_y.sql" $'SELECT $a$/* $$ $a$;\nCREATE INDEX CONCURRENTLY i ON t (c);' "0002_y.sql:2"
 expect "comment in a dollar-quoted body passes" 0 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\n-- no INDEX CONCURRENTLY here\nEND $$;'
 expect "escaped quote in an E string hides nothing" 1 "packages/db/drizzle/0002_y.sql" "SELECT E'\\'/*'; CREATE INDEX CONCURRENTLY i ON t (c);" "CONCURRENTLY"

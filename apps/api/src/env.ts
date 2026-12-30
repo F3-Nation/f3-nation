@@ -27,7 +27,8 @@ export const env = createEnv({
    */
   server: {
     AUTH_SECRET: z.string().min(1),
-    // Optional bind address; disposable local tests restrict the API to loopback.
+    // Optional bind address. The `dev` script and disposable local tests set it
+    // to loopback; unset, the API listens on every interface, as Cloud Run needs.
     F3_API_HOST: z.string().min(1).optional(),
     // DB connection strings consumed by @acme/db. This schema only declares and
     // validates them; the DATABASE_URL -> TEST_DATABASE_URL switch for
