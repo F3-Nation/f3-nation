@@ -7,8 +7,9 @@
  * tables), secrets/sessions are truncated, and JSON/free-text columns are
  * scrubbed of email-shaped strings. Prod's Slack tables (slack_spaces,
  * slack_users, orgs_x_slack_spaces, and every table in the slackbot schema)
- * are emptied, not scrubbed: staging keeps
- * its own Slack data across a refresh (staging-slack.ts).
+ * are emptied, not scrubbed, so the staging bot can't act on prod's
+ * workspaces or messages. Of staging's own Slack data, only what
+ * staging-slack.ts stashes comes back after a refresh.
  *
  * It refuses, before writing anything, a table it has never classified or a
  * column missing from the reviewed-column snapshot (obfuscate-db.columns.txt):
