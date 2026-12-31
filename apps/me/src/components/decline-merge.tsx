@@ -54,29 +54,42 @@ const declineView = async (token: string): Promise<View> => {
 
 export function DeclineMerge() {
   const [view, setView] = useState<View>({ step: "loading" });
-  const token = useRef<string | null>(null);
+  const token = useRef("");
 
-  const load = useCallback(async () => {
-    setView(await loadView(token.current ?? ""));
+  const run = useCallback(async (ask: (token: string) => Promise<View>) => {
+    const asked = token.current;
+    const answer = await ask(asked);
+    // Another link may have been opened in this tab meanwhile.
+    if (token.current === asked) setView(answer);
   }, []);
 
   useEffect(() => {
-    if (token.current === null) {
-      token.current =
-        new URLSearchParams(window.location.hash.slice(1)).get("token") ?? "";
+    const readToken = () => {
+      const found = new URLSearchParams(window.location.hash.slice(1)).get(
+        "token",
+      );
+      if (!found) return false;
+      token.current = found;
       // Keep the token out of the address bar and browser history.
       window.history.replaceState(null, "", window.location.pathname);
-    }
-    void load();
-  }, [load]);
+      return true;
+    };
+    // A link opened in a tab already on this page changes only the fragment,
+    // so the browser doesn't load the page again.
+    const onHashChange = () => {
+      if (!readToken()) return;
+      setView({ step: "loading" });
+      void run(loadView);
+    };
+    readToken();
+    void run(loadView);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, [run]);
 
-  const decline = async () => {
+  const start = (ask: (token: string) => Promise<View>) => {
     setView({ step: "loading" });
-    setView(await declineView(token.current ?? ""));
-  };
-  const retry = () => {
-    setView({ step: "loading" });
-    void load();
+    void run(ask);
   };
 
   const screens: Record<View["step"], () => [string, ReactNode]> = {
@@ -89,7 +102,7 @@ export function DeclineMerge() {
       "Something went wrong",
       <div key="text" className="flex flex-col gap-4">
         <p>We couldn&apos;t reach F3 Nation. Try again in a moment.</p>
-        <Button onClick={retry}>Try again</Button>
+        <Button onClick={() => start(loadView)}>Try again</Button>
       </div>,
     ],
     declined: () => [
@@ -111,13 +124,13 @@ export function DeclineMerge() {
       "Stop this account merge?",
       view.step === "open" && (
         <div key="text" className="flex flex-col gap-4">
-          <p>
+          <p className="[overflow-wrap:anywhere]">
             <strong>{view.keptF3Name ?? view.keptEmail}</strong>
             {view.keptF3Name && ` (${view.keptEmail})`} asked to merge your F3
             account into theirs, which deletes yours.
           </p>
           <p>If that wasn&apos;t you, decline it.</p>
-          <Button variant="destructive" onClick={() => void decline()}>
+          <Button variant="destructive" onClick={() => start(declineView)}>
             This wasn&apos;t me. Decline the merge
           </Button>
         </div>
