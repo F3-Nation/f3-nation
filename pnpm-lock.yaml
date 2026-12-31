@@ -1443,6 +1443,9 @@ importers:
       '@orpc/client':
         specifier: 'catalog:'
         version: 1.17.4(@opentelemetry/api@1.10.0)
+      '@orpc/experimental-ratelimit':
+        specifier: 'catalog:'
+        version: 1.17.4(@opentelemetry/api@1.10.0)
       '@orpc/server':
         specifier: 'catalog:'
         version: 1.17.4(@opentelemetry/api@1.10.0)
