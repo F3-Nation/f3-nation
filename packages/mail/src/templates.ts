@@ -114,7 +114,7 @@ const accountMergeEmail = (title: string, content: string) => `<html>
   <body>
     <div class="container">
       <div class="header">${title}</div>
-      <div class="content">${content}</div>
+      <div class="content" style="word-break: break-word">${content}</div>
       <div class="footer">
         This is an automated message from F3 Nation. Please do not reply to this email.
       </div>

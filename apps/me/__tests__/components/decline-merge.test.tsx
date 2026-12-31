@@ -1,5 +1,5 @@
 import { StrictMode } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import DeclineMergePage, { metadata } from "@/app/account-merge/decline/page";
@@ -102,6 +102,45 @@ describe("DeclineMerge", () => {
     render(<DeclineMerge />);
     expect(await screen.findByText("This link doesn't work")).toBeVisible();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("switches to a link opened in the same tab, even before the first loads", async () => {
+    let answerFirst: (response: Response) => void = () => undefined;
+    fetchMock.mockReturnValueOnce(
+      new Promise((resolve) => (answerFirst = resolve)),
+    );
+    render(<DeclineMerge />);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    reply({ ...open, keptEmail: "second@example.test", keptF3Name: null });
+    window.location.hash = "#token=second";
+    const button = await declineButton();
+    await act(async () => {
+      answerFirst(Response.json({ ...open, keptF3Name: "First" }));
+      await Promise.resolve();
+    });
+    expect(screen.getByText("second@example.test")).toBeInTheDocument();
+    expect(screen.queryByText("First")).toBeNull();
+    expect(window.location.hash).toBe("");
+
+    reply({ status: "declined" });
+    await userEvent.click(button);
+    expect(await screen.findByText("The merge is declined")).toBeVisible();
+    expect(calls()).toEqual([
+      [VIEW, { token: "a+b" }],
+      [VIEW, { token: "second" }],
+      [DECLINE, { token: "second" }],
+    ]);
+  });
+
+  it("ignores a change of the address that carries no token", async () => {
+    reply({ ...open, keptF3Name: null });
+    render(<DeclineMerge />);
+    await declineButton();
+    window.location.hash = "#other";
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(await declineButton()).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("offers another try when F3 Nation can't be reached", async () => {
