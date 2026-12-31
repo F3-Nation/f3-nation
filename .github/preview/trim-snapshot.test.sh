@@ -60,13 +60,15 @@ docker run -d --name "$container" \
   -e POSTGRES_PASSWORD=postgres \
   "$postgres_image" >/dev/null
 
+# The image first starts a temporary server that listens on the local socket
+# only. Probe TCP, so that this waits for the final server.
 for _ in $(seq 1 30); do
-  if docker exec "$container" pg_isready -U postgres >/dev/null 2>&1; then
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
-if ! docker exec "$container" pg_isready -U postgres >/dev/null 2>&1; then
+if ! docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then
   echo "FAIL: postgres did not become ready"
   exit 1
 fi
@@ -75,8 +77,17 @@ run_check() {
   docker exec -i "$container" psql -U postgres -d postgres -v ON_ERROR_STOP=1
 }
 
+# Stops the test when the rows to check could not be set up, so that this is
+# never reported as a verdict on the allowlist.
+run_fixture() {
+  if ! docker exec -i "$container" psql -U postgres -d postgres -v ON_ERROR_STOP=1 -q "$@"; then
+    echo "FAIL: could not set up the test data"
+    exit 1
+  fi
+}
+
 for table in update_requests user_strava_credentials slack_spaces expansions_x_users; do
-  docker exec "$container" psql -U postgres -d postgres -q -c \
+  run_fixture -c \
     "DROP TABLE IF EXISTS ${table}; CREATE TABLE ${table} (id int); INSERT INTO ${table} VALUES (1);"
   if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >"$check_out" 2>&1; then
     echo "FAIL: a row in ${table} was allowed"
@@ -88,10 +99,10 @@ for table in update_requests user_strava_credentials slack_spaces expansions_x_u
   else
     echo "PASS: a row in ${table} is rejected"
   fi
-  docker exec "$container" psql -U postgres -d postgres -q -c "DROP TABLE IF EXISTS ${table};"
+  run_fixture -c "DROP TABLE IF EXISTS ${table};"
 done
 
-docker exec "$container" psql -U postgres -d postgres -q -c \
+run_fixture -c \
   "DROP TABLE IF EXISTS orgs; CREATE TABLE orgs (id int); INSERT INTO orgs VALUES (1);"
 if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >"$check_out" 2>&1; then
   echo "PASS: an allowlisted table may keep rows"
@@ -101,7 +112,7 @@ else
   failures=$((failures + 1))
 fi
 
-docker exec "$container" psql -U postgres -d postgres -q -c \
+run_fixture -c \
   "CREATE SCHEMA extra; CREATE TABLE extra.secret (id int);"
 if printf 'BEGIN;\n%s\n%s\nCOMMIT;\n' "$keep" "$check" | run_check >"$check_out" 2>&1; then
   echo "FAIL: an extra schema was allowed"
@@ -114,7 +125,7 @@ else
   echo "PASS: a schema migrations do not create is rejected"
 fi
 
-docker exec -i "$container" psql -U postgres -d postgres -q <<'SQL'
+run_fixture <<'SQL'
 DROP TABLE IF EXISTS roles_x_users_x_org, roles_x_api_keys_x_org, api_keys, users;
 CREATE TABLE users (id int PRIMARY KEY, email text);
 CREATE TABLE api_keys (id int PRIMARY KEY, owner_id int);
@@ -147,7 +158,7 @@ else
   failures=$((failures + 1))
 fi
 
-docker exec "$container" psql -U postgres -d postgres -q -c \
+run_fixture -c \
   "INSERT INTO users (id, email) VALUES (3, 'left-behind@example.com');"
 if printf 'BEGIN;\n%s\nCOMMIT;\n' "$dev_users" | run_check >"$check_out" 2>&1; then
   echo "FAIL: a leftover non-dev user was allowed"
