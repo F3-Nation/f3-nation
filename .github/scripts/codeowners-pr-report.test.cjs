@@ -1074,3 +1074,16 @@ test("isListed matches what the report lists", () => {
   assert.equal(isListed(pr(1, { bucket: "THREADS" }), teamFacts), false);
   assert.equal(isListed(pr(1), undefined), false);
 });
+
+test("🏛️ lists an open architecture hold, dated from when it was raised", () => {
+  const held = { ...teamFacts, holdSince: NOW - 4 * DAY };
+  const result = report([pr(1, { bucket: "THREADS" })], { facts: { 1: held } });
+  assert.match(lineFor(list(result, "🏛️"), 1), /4d/);
+});
+
+test("🏛️ leaves a PR whose inline review isn't done under 🙋", () => {
+  const held = { ...teamFacts, holdSince: NOW - DAY };
+  const result = report([pr(1, { bucket: "INLINE" })], { facts: { 1: held } });
+  assert.equal(list(result, "🏛️"), undefined);
+  assert.ok(lineFor(list(result, "🙋"), 1));
+});

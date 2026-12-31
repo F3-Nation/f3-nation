@@ -1,7 +1,7 @@
 ---
 name: pr-review-inline
 description: 'Use when the user wants a GitHub pull request reviewed with the findings posted as inline, line-level comments on the PR ("review PR #N and comment inline", "inline PR review", "leave inline review comments"). Not for reading or addressing comments already on a PR — use address-pr-comments.'
-compatibility: Any agent with a shell (Claude Code, Codex, Cursor and others). Needs git and gh (authenticated). Every prompt it uses ships with it, so no plugin or other skill is needed; a sub-agent tool gives each reviewer its own context.
+compatibility: Any agent with a shell (Claude Code, Codex, Cursor and others). Needs git and gh (authenticated), and a Slack tool to raise architecture questions. Every prompt it uses ships with it, so no plugin or other skill is needed; a sub-agent tool gives each reviewer its own context.
 ---
 
 # Inline PR Review
@@ -20,7 +20,10 @@ Conventions:
   comments go in one `COMMENT` review, so the author gets one notification and the
   conversation shows one review instead of a review per comment. The review's body only counts
   the findings; every finding lives in its inline comment. The one top-level comment is the
-  short "no issues" note a clean review posts (Step 9).
+  short "no issues" note a clean review posts (Step 9). The
+  [architecture hold](architecture-hold.md) is separate: its thread posts before the review.
+- **High-impact PRs wait for a person.** A PR that changes the architecture or a core behavior is
+  held until a codeowner decides, however clean its code is (Step 4).
 - **Every comment serves two readers.** A plain-language explanation for a human who may not
   read the code, then a `## For the coding agent` section with a self-contained spec an AI agent
   can execute without any other context ([`comment-format.md`](comment-format.md)).
@@ -116,6 +119,15 @@ account you post as (`gh api user --jq .login`):
   user who, and ask whether to continue before going further. Never remove another assignee.
 - **Otherwise:** `gh pr edit <n> --repo {owner}/{name} --add-assignee @me`. If that fails (no
   write access, or a cross-repo target), say so in the report and carry on.
+
+**The bots go first** (skip for `--dry-run`, `--rereview`, a draft, or your own PR). Run this
+review only once the AI review bots have finished and every thread they opened is resolved; the
+[architecture hold](architecture-hold.md) fires at that point. The bots are the `BOT_LOGINS` in
+`git show refs/remotes/origin/main:.github/scripts/ready-for-human-review-label.cjs`. Check their
+reviews and the PR's review threads; when a bot is still working or one of its threads is open, say
+which, post nothing and stop, unless the user says to review anyway. A bot that hasn't posted
+within 30 minutes of the PR being marked ready isn't coming, and the `skip-ai-review` label turns
+bots off.
 
 ## Step 2 — Fetch the PR without checking it out
 
@@ -330,6 +342,14 @@ closed only when you confirm the code now does what the comment asked, or a late
 why it is intended and no one disputes it. Anything you can't confirm stays open. Step 9 reads
 this list, because the review can say nothing new about a problem it was told to skip.
 
+### Architecture hold
+
+Now, with the bots' threads closed (Step 1) and before any reviewer runs, apply
+[`architecture-hold.md`](architecture-hold.md) to the PR: flag it when in doubt, hold it, raise the
+question in `#codeowners`, or record a decision made there. Starting this skill approves those
+posts. The review carries on either way: a hold never skips or shortens it. An open hold thread
+counts in `OPEN_EXISTING`, but never as covering a code finding in Step 8.
+
 ### Check the threads already resolved
 
 Resolving a thread is the author's to do, and GitHub lets a PR merge once every thread is
@@ -337,6 +357,9 @@ resolved, whether or not anything was fixed. So on every run, read each resolved
 the code at `HEAD_SHA`. The code is the evidence. A reply that says "Fixed in `<sha>`" is a claim
 to check, not an answer, and a later commit can undo a fix that was real when the reply was
 written. Look beyond the commented line: the fix may be in another file.
+
+[`architecture-hold.md`](architecture-hold.md) alone judges hold threads; leave them out of this
+check.
 
 Skip a thread only when someone other than the PR's author decided that the code can stay as it is:
 the account you post as resolved it, or a reviewer (`authorAssociation` of `OWNER`, `MEMBER` or
@@ -386,6 +409,7 @@ re-read the same few lines. It runs only when every one of these holds; when any
 review is full:
 
 - the PR isn't gated (Step 1);
+- the PR has no [architecture hold](architecture-hold.md), open or decided;
 - at most 50 changed lines in at most 5 files, counted as Step 3 records them;
 - no changed file is agent instructions, and the diff touches no item on Step 3's safety
   checklist;

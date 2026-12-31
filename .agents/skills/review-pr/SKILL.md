@@ -8,7 +8,8 @@ compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated), jq and
 
 Take someone else's PR through every stage the
 [review process](../../../docs/PR_REVIEW_PROCESS.md) gives a codeowner before the final hand
-review: wait for the review bots, run [`pr-review-inline`](../pr-review-inline/SKILL.md), wait
+review: wait for the review bots and for their threads to close, run
+[`pr-review-inline`](../pr-review-inline/SKILL.md), wait
 while the author answers and resolves every thread, re-review what they pushed, and run
 [`pr-local-test`](../pr-local-test/SKILL.md), which posts its results. After a ❌ result it waits
 for the author's fixes and tests again. After a pass, the run checks for new feedback and finishes
@@ -65,7 +66,8 @@ outranks all of them. In addition:
   reviews it by hand after this run and decides. `pr-local-test` submits one review with the
   `COMMENT` event, which does neither.
 - **Never resolve a review thread**, and never reply in one on the reviewer's behalf. Threads are
-  the author's to resolve, and the reviewer's own answers are theirs to write.
+  the author's to resolve, and the reviewer's own answers are theirs to write. The one exception is
+  recording a codeowner's [architecture decision](../pr-review-inline/architecture-hold.md).
 - **Never push to the PR, update its branch, or edit its title, description or labels.**
   Reviewers suggest; authors fix.
 - **Never ask a review bot for another pass** (`@coderabbitai review`, `@greptileai`): each
@@ -190,8 +192,11 @@ ready counts as not running (`silent`), and the `skip-ai-review` label turns Cod
 Greptile off (`skipped`).
 
 Its first line is the state. `waiting`, `ready`, `reply_needed` and `resolve_needed` mean the
-bots are done: go on to Step 3. Any other state, or exit 1, is handled as [Step 4's table](#what-the-wait-returns)
-says.
+bots are done. The inline review, and with it the
+[architecture hold](../pr-review-inline/architecture-hold.md), waits for their threads to be closed
+too: go on to Step 3 on `ready`, and on any of the other three wait as in
+[Step 4](#step-4-wait-for-the-authors-turn-to-end) until it returns `ready`. Any other state, or
+exit 1, is handled as [Step 4's table](#what-the-wait-returns) says.
 
 ## Step 3: Inline review
 
@@ -204,7 +209,7 @@ one, with this brief and nothing from this session's reasoning:
 > `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
 > report, the commit you reviewed, how many comments you posted, how many of those are for a
 > resolved thread that wasn't fixed, whether every lane was reviewed and all existing feedback was
-> fetched, whether any review thread was unresolved or any inline comment arrived during the review, and any post that failed.
+> fetched, whether any review thread was unresolved or any inline comment arrived during the review, whether an architecture decision is open (with its Slack link), and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
 sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed or a feedback fetch failed (a
@@ -244,6 +249,18 @@ On every [Renovate PR](#renovate-prs), pass `--stop-on-open-threads`: the wait t
 `threads_open` as soon as a review thread is open, since Renovate won't resolve it. Add `--no-bots`
 only when the PR is test-only: no inline review is waiting on the bots, so only the PR's state, its
 feedback and `--head-not` hold the test.
+
+### While an architecture decision is open
+
+A PR with an open [architecture hold](../pr-review-inline/architecture-hold.md) waits for as long
+as the decision takes. Run two waits in the background side by side: this step's, with
+`--idle 315360000` added so it never ends for inactivity, and
+[the decision watch](../pr-review-inline/architecture-hold.md#wait-for-a-reply). Handle whichever
+returns, then start it again while the other keeps running. `reply_needed` with no thread but the
+hold awaiting the reviewer isn't a stop, and the hold alone doesn't count in it. Once the decision
+is recorded, stop the decision watch and drop `--idle 315360000`.
+
+A session that can't keep waiting stops and gives the resume command; the hold stays on the PR.
 
 ### What the wait returns
 
@@ -354,6 +371,8 @@ Stop, say why in plain language, and wait for the reviewer, when:
 - `pr-local-test` found code that looks built to do harm: say what it saw. Nothing was run;
 - someone outside `CLEARED` was assigned during the run: name them. On the reviewer's go-ahead,
   add them to `CLEARED` and run the step again;
+- an [architecture hold](../pr-review-inline/architecture-hold.md) couldn't be raised in
+  `#codeowners`: give the message to post;
 - three re-reviews in a row each posted new comments.
 
 When the reviewer answers in this session, go on from where the run stopped. If they start a new

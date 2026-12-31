@@ -40,6 +40,9 @@ const path = require("node:path");
 const MARKER = "<!-- pr-author-nudge";
 const STALE_LABEL = "stale";
 const KEEP_OPEN_LABEL = "keep-open";
+// The line that opens pr-review-inline's architecture hold thread. Matched as a
+// whole line, so a quoted copy doesn't count.
+const HOLD_MARKER = /^<!-- pr-review-inline:architecture-hold -->\r?$/m;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Days of the author's turn before the nudge and before the close, by who the
@@ -250,6 +253,17 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
       }
     }
   }
+  // An architecture hold waits on a codeowner's decision, so it is never the
+  // author's turn to answer or resolve it.
+  const isHold = (thread) =>
+    (thread.comments?.nodes ?? []).some(
+      (c) => commentCounts(c) && HOLD_MARKER.test(c.body ?? ""),
+    );
+  const holds = threads.filter((t) => !t.isResolved && isHold(t));
+  const authorThreads = threads.filter((t) => !isHold(t));
+  const holdSince = holds.length
+    ? minTs(...holds.map((t) => ts(t.comments.nodes[0].createdAt)))
+    : null;
   const contexts = headCommit?.statusCheckRollup?.contexts?.nodes ?? [];
   // GitHub keeps no push time for an ordinary push, and a commit's date is
   // whatever its author set: a commit dated 2099 would hold the PR open
@@ -321,7 +335,7 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     });
   }
 
-  const waitingThreads = threads.filter(
+  const waitingThreads = authorThreads.filter(
     (thread) => !thread.isResolved && waitingSince(thread) != null,
   );
   if (!pr.isDraft && waitingThreads.length) {
@@ -331,14 +345,14 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
       count: waitingThreads.length,
     });
   }
-  const answeredThreads = threads.filter(
+  const answeredThreads = authorThreads.filter(
     (thread) => !thread.isResolved && answeredSince(thread) != null,
   );
   // The same handoff as pr-triage.sh and review-watch.sh: when every open
   // qualifying thread ends with the author's reply and one of those replies
   // asks something, a reviewer owes an answer, so resolving isn't the
   // author's turn.
-  const openThreads = threads.filter(
+  const openThreads = authorThreads.filter(
     (thread) => !thread.isResolved && qualifies(thread),
   );
   const reviewerOwesReply =
@@ -396,6 +410,7 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     reasons,
     lastAuthorActivity,
     pushTimeKnown: headArrival != null,
+    holdSince,
     nudge,
   };
 }

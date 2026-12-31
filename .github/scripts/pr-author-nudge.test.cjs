@@ -1617,3 +1617,36 @@ test("a legacy status or the force-push that brought the head gives its push tim
   // A force-push to an earlier head says nothing about the current one.
   assert.equal(run(forced("old"), 30, nudged).why, "push time unknown");
 });
+
+const holdThread = (days, body, who = "pax2", association) => ({
+  isResolved: false,
+  comments: { nodes: [comment(who, days, association, body)] },
+});
+const HOLD = "Needs a decision\n\n<!-- pr-review-inline:architecture-hold -->";
+
+test("an architecture hold is never the author's turn", () => {
+  const pr = basePr({ reviewThreads: { nodes: [holdThread(1, HOLD)] } });
+  const facts = summarize(pr, [], null);
+  assert.deepEqual(facts.reasons, []);
+  assert.equal(facts.holdSince, T0 + DAY);
+});
+
+test("a hold doesn't hide the author's other threads", () => {
+  const pr = basePr({
+    reviewThreads: { nodes: [holdThread(1, HOLD), thread("pax2", 2)] },
+  });
+  const [reason] = summarize(pr, [], null).reasons;
+  assert.equal(reason.kind, "threads");
+  assert.equal(reason.count, 1);
+});
+
+test("a quoted or outsider's hold marker, or a resolved hold, holds nothing", () => {
+  for (const nodes of [
+    [holdThread(1, "> <!-- pr-review-inline:architecture-hold -->")],
+    [{ ...holdThread(1, HOLD), isResolved: true }],
+    [holdThread(1, HOLD, "drive-by", "NONE")],
+  ]) {
+    const facts = summarize(basePr({ reviewThreads: { nodes } }), [], null);
+    assert.equal(facts.holdSince, null);
+  }
+});

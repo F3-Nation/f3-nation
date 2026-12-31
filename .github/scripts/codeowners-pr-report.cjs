@@ -12,6 +12,7 @@
  *      it is claimed but pr-review-inline hasn't run yet
  *   🧪 claimed, needs pr-local-test
  *   ✅ claimed, needs final review, approval and merge
+ *   🏛️ an architecture hold is open, waiting on a codeowner's decision
  *   💬 the author replied in every open thread and asked a reviewer
  *      something; the reviewer answers, and the author resolves
  *   ✍️ the author owes a reply, push or description edit that nobody else
@@ -48,6 +49,7 @@ const PR_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/;
 const SLACK_ID = /^[UW][A-Z0-9]+$/;
 
 const LISTS = [
+  ["decision", "🏛️ Needs an architecture decision (reply in #codeowners)"],
   ["owner", "🙋 Needs a codeowner (run `/pr-review-inline`)"],
   ["local", "🧪 Needs `/pr-local-test`"],
   ["final", "✅ Needs final review, approval and merge"],
@@ -143,6 +145,16 @@ function place(pr, facts, codeowners, slackIds) {
   const mentions = (logins) =>
     logins.map((l) => mention(l, slackIds)).join(" ");
   const author = mention(pr.author, slackIds);
+
+  // An open architecture hold is the codeowners' to decide, whatever else the
+  // author owes. INLINE stays in 🙋: the review that raised it isn't done.
+  if (facts.holdSince != null && bucket !== "INLINE" && bucket !== "DRAFT") {
+    return {
+      list: "decision",
+      since: new Date(facts.holdSince).toISOString(),
+      details: [`by ${author}`, ...(claimed ? [mentions(claimers)] : [])],
+    };
+  }
 
   // A codeowner's comment, or the fixes or description edit a local test
   // asked for, is the author's turn to pr-triage but no reason to the nudge,

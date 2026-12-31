@@ -9,7 +9,7 @@ Codeowners (listed in [`.github/CODEOWNERS`](../.github/CODEOWNERS)) run the rev
 ```mermaid
 flowchart TD
     A["1. Author opens the PR as a Draft"] --> B["2. Author marks it 'Ready for review'"]
-    B --> C["3. AI bots review automatically"]
+    B --> C["3. AI bots review automatically;<br/>author resolves their threads"]
     C --> D["4. A codeowner runs pr-review-inline"]
     D --> E["5. Author addresses all feedback<br/>(reply to each thread, then resolve it)"]
     E --> F{"All threads resolved?"}
@@ -35,6 +35,32 @@ On a PR's first pass, the answer to "Codeowner wants a hands-on test?" is normal
 
 The bots run on free open-source quotas, so they don't review every push. CodeRabbit reviews when the PR is marked ready and pauses after two reviewed commits ([`.coderabbit.yaml`](../.coderabbit.yaml)); Greptile reviews once when the PR is marked ready, or when it's opened or reopened out of Draft, and never on a push ([`.greptile/config.json`](../.greptile/config.json)). When the flow loops back after real changes, push the fixes together, then ask for a fresh pass with a PR comment: `@coderabbitai review` and `@greptileai`. Each request spends a review from the shared quota, so skip it for small follow-ups. The `skip-ai-review` label keeps both bots off a PR. The bots whose open threads keep the `ready for human review` label off are listed in `BOT_LOGINS` in [`ready-for-human-review-label.cjs`](../.github/scripts/ready-for-human-review-label.cjs).
 
+## Architecture decisions
+
+`pr-review-inline` holds a PR that changes the architecture or a core behavior until a person
+decides it should. It flags generously: when in doubt, it holds. What it flags is listed in
+[`architecture-hold.md`](../.agents/skills/pr-review-inline/architecture-hold.md); when a hold
+wasn't needed, or one was missed, change that list.
+
+- It fires once the AI bots have finished and their threads are resolved, so `pr-review-inline`
+  waits for that.
+- Before any reviewer runs, it opens a 🏛️ thread on the PR, which keeps the PR from merging, and
+  asks the question in the #codeowners Slack channel.
+- It adds the `impact review` label, which stays on after the decision. Search for it to see what
+  has been flagged.
+- Discuss it in that Slack thread. To decide, a codeowner other than the author replies `approve`
+  or `changes: <what>`.
+- There is no time limit, and silence is never approval.
+- `review-pr` watches the thread while it runs, with a script that asks your assistant (Claude Code
+  or Codex) to check it through your Slack connection and wakes the run when someone replies. A
+  later run of either skill reads it too. The run records the decision on the PR, and on approval
+  resolves the 🏛️ thread.
+- The thread isn't the author's to resolve, so it never starts the author's reminder clock. The
+  Codeowners PR Report lists the PR until it is decided.
+
+Only a PR that gets `pr-review-inline` is checked. Before merging one without it (see
+[Small PRs](#small-prs)), make sure it needs no such decision.
+
 ## Who does what
 
 | Stage                     | Who            | What they do                                                                                                                                               |
@@ -42,7 +68,7 @@ The bots run on free open-source quotas, so they don't review every push. CodeRa
 | 1. Open as Draft          | Author         | Opens the PR in **Draft** while the work is in progress                                                                                                    |
 | 2. Ready for review       | Author         | Switches the PR to **Ready for review** once the work is ready for others to review and CI passes\*                                                        |
 | 3. Bot review             | AI review bots | Post review comments automatically; nothing to start                                                                                                       |
-| 4. Inline review          | A codeowner    | Runs the `pr-review-inline` skill once the bots have finished                                                                                              |
+| 4. Inline review          | A codeowner    | Runs the `pr-review-inline` skill once the bots have finished and their threads are resolved                                                               |
 | 5. Address feedback       | Author         | Fixes, replies to, and resolves every thread; the `address-pr-comments` skill helps                                                                        |
 | 6. Hands-on test          | A codeowner    | Runs `pr-local-test`, which [tests the PR on a GitHub machine](#hands-on-tests), once every thread is resolved, unless they decide the PR doesn't need one |
 | 7. Final review and merge | A codeowner    | Reviews by hand, then approves and merges, or leaves comments that send the PR back to the author                                                          |
@@ -53,7 +79,7 @@ The bots run on free open-source quotas, so they don't review every push. CodeRa
 
 Anyone can run `pnpm pr:triage`, author or codeowner. It sorts every open PR by the stage it's waiting on, so you can pick up whatever needs you, including your own PRs that are waiting on you. A PR shows as needing `pr-review-inline` as soon as it's ready for review, whether or not the AI bots have posted yet, so check for their reviews before you run it. `pnpm my-work` lists only the issues, PRs and security advisories that are waiting on you. [Finding PRs that need you](CONTRIBUTING.md#finding-prs-that-need-you) covers the setup and options of both.
 
-Codeowners also get the **Codeowners PR Report** in the #monorepo Slack channel each weekday morning, except on the holidays listed in [`.github/holidays.json`](../.github/holidays.json), when it posts a holiday greeting instead. It lists the PRs a codeowner can act on that day, and those waiting on an author nobody else will remind, in five groups: nobody has claimed it yet, it needs `pr-local-test`, it needs final review, approval and merge, its author replied in every open thread and at least one reply isn't recognized as settled, or it is waiting on its author for something the reminders don't cover. A PR waiting on its author isn't listed otherwise; those get the author reminders in [PRs waiting on their author](#prs-waiting-on-their-author). There are two exceptions, because nobody else would move the PR. A PR those reminders skip (a deleted author account, a bot author other than Renovate and release-please, or the `keep-open` label) is listed in its usual group, or in the last group while it waits on unresolved threads. A PR waiting on its author only for an answer to a codeowner's conversation comment, or for the fixes or description edit a local test asked for, is listed in the last group, aged from that request. Each PR has a light for how long it has been the codeowners' turn, or in the last group how long the author's request has gone unanswered, on the same timings as those reminders: 🟡 from the day an author would be reminded, 🔴 from the day an author's PR would close. Click through to a PR and take it, or reply in the report's thread to hand one off or ask for help.
+Codeowners also get the **Codeowners PR Report** in the #monorepo Slack channel each weekday morning, except on the holidays listed in [`.github/holidays.json`](../.github/holidays.json), when it posts a holiday greeting instead. It lists the PRs a codeowner can act on that day, and those waiting on an author nobody else will remind, in six groups: it is waiting on an [architecture decision](#architecture-decisions), nobody has claimed it yet, it needs `pr-local-test`, it needs final review, approval and merge, its author replied in every open thread and at least one reply isn't recognized as settled, or it is waiting on its author for something the reminders don't cover. A PR waiting on its author isn't listed otherwise; those get the author reminders in [PRs waiting on their author](#prs-waiting-on-their-author). There are two exceptions, because nobody else would move the PR. A PR those reminders skip (a deleted author account, a bot author other than Renovate and release-please, or the `keep-open` label) is listed in its usual group, or in the last group while it waits on unresolved threads. A PR waiting on its author only for an answer to a codeowner's conversation comment, or for the fixes or description edit a local test asked for, is listed in the last group, aged from that request. Each PR has a light for how long it has been the codeowners' turn, or in the last group how long the author's request has gone unanswered, on the same timings as those reminders: 🟡 from the day an author would be reminded, 🔴 from the day an author's PR would close. Click through to a PR and take it, or reply in the report's thread to hand one off or ask for help.
 
 Fix PRs for security advisories aren't in that report: they live in each advisory's temporary private fork, which GitHub keeps hidden from workflows. An org owner, security manager or repository admin who is in the private #security-managers Slack channel can post the same report for those PRs with the [`security-advisory-report`](../.agents/skills/security-advisory-report/SKILL.md) agent skill. It also lists every open advisory whose fix PR is waiting on its author or that has no open fix PR yet, so the report shows which advisories still need work. It runs on their own machine with their own GitHub and Slack logins.
 
@@ -123,9 +149,9 @@ Run `pr-local-test` once every review thread is resolved, since it won't recomme
 
 ### Run the whole review in one go
 
-`/review-pr 1234` takes someone else's PR from bot review through the hands-on test. It waits for the AI bots to finish, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits, checks that each resolved thread was really dealt with, and runs `pr-local-test` on a GitHub machine, which posts its results. After a ❌ result it waits for the author's fixes and tests again. After a pass, it checks for new feedback and finishes only if the same commit is still ready for your hand review. On a Renovate PR that changes nothing under `.github/` it skips the bots and the inline review and runs only the test, since a dependency bump is checked by running it.
+`/review-pr 1234` takes someone else's PR from bot review through the hands-on test. It waits for the AI bots to finish and their threads to close, runs `pr-review-inline`, then waits, at no cost, while the author answers and resolves every thread. Once they have, it re-reviews any new commits, checks that each resolved thread was really dealt with, and runs `pr-local-test` on a GitHub machine, which posts its results. After a ❌ result it waits for the author's fixes and tests again. After a pass, it checks for new feedback and finishes only if the same commit is still ready for your hand review. On a Renovate PR that changes nothing under `.github/` it skips the bots and the inline review and runs only the test, since a dependency bump is checked by running it.
 
-Starting it approves everything the two skills post. It stops and asks you only for what an agent can't do in your place: answers to threads where the author is waiting on you, and anything that blocks a skill, such as a GitHub machine that didn't start. It never resolves threads, approves the PR or queues it for merging, and it refuses to run on your own PR. To resume a run that stopped, type the same command again, in the same session or a new one: it reads where the PR stands from GitHub. Details: [`review-pr`](../.agents/skills/review-pr/SKILL.md).
+Starting it approves everything the two skills post, including an architecture question in #codeowners. It stops and asks you only for what an agent can't do in your place: answers to threads where the author is waiting on you, and anything that blocks a skill, such as a GitHub machine that didn't start. It never resolves threads (except to record an architecture decision), approves the PR or queues it for merging, and it refuses to run on your own PR. To resume a run that stopped, type the same command again, in the same session or a new one: it reads where the PR stands from GitHub. Details: [`review-pr`](../.agents/skills/review-pr/SKILL.md).
 
 ### See what your reviews cost
 

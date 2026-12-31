@@ -321,6 +321,10 @@ the thread open for that case, so read every reply against the comments before i
 replies with what is still missing; the reply is what brings it back as work. `isOutdated: true` means the commented line has since changed — check whether
 the concern still applies before planning a fix.
 
+A thread whose first comment has the line `<!-- pr-review-inline:architecture-hold -->` is a
+question for the codeowners, not feedback to carry out: don't plan a change, reply or resolve for
+it, and tell the user the PR waits on that [decision](../pr-review-inline/architecture-hold.md).
+
 Review bodies and conversation comments (#2, #3) cannot be resolved. Treat one as already
 addressed when a later conversation comment, thread reply or COMMENT review body carries a
 `_written by …_` signature (see Step 5c), was posted by the PR author's account or the signed-in
