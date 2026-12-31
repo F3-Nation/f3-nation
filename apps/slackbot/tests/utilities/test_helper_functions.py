@@ -939,7 +939,7 @@ def test_text_and_rich_text_names_use_workspace_context():
         }
     )
     region = SimpleNamespace(team_id="T_SECOND")
-    client = SimpleNamespace(conversations_list=lambda: {"channels": []})
+    client = SimpleNamespace()
     assert helper_functions.replace_user_channel_ids("Hello <@USHARED>", region, client, None) == "Hello Second Name"
     block = {
         "type": "rich_text",

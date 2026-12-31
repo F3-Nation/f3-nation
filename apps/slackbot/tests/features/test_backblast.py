@@ -1355,13 +1355,14 @@ def test_a_moleskin_linking_channels_without_a_name_still_posts_and_saves(
     assert "ao-public unknown-channel unknown-channel" in fields["backblast"]
     assert fields["backblastTs"] == 999.0
     client.chat_postMessage.assert_called_once()
-    # The region's own post keeps Slack's channel links, which Slack names for each reader.
+    # Only the saved text gets the placeholder: the region's own post keeps the channel links as written.
     assert client.chat_postMessage.call_args.kwargs["blocks"][1] == moleskin
     failures = [r for r in caplog.records if r.message.startswith("slack.channel.lookup_failed")]
     assert failures
     for record in failures:
         assert record.levelno == logging.WARNING
         assert "channel_id=CPRIVATE" in record.message and "slack_error=channel_not_found" in record.message
+        assert f"team_id={region_record.team_id}" in record.message
 
 
 def test_a_failed_channel_lookup_for_another_reason_does_not_post_or_save(
@@ -1377,9 +1378,11 @@ def test_a_failed_channel_lookup_for_another_reason_does_not_post_or_save(
     client.conversations_list.return_value = {"channels": []}
     client.conversations_info.side_effect = SlackApiError("ratelimited", {"ok": False, "error": "ratelimited"})
 
-    with pytest.raises(SlackApiError):
+    with pytest.raises(SlackApiError) as raised:
         _post_scheduled_backblast(submission_body, posting_context, region_record)
 
+    assert raised.value.response["error"] == "ratelimited"
+    client.conversations_info.assert_called_once_with(channel="CPRIVATE")
     client.chat_postMessage.assert_not_called()
     posting_context.save.assert_not_called()
 

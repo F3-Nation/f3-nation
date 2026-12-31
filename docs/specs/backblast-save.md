@@ -116,6 +116,11 @@ rules.
   with a server error, WHEN the save may still have committed, THEN the post
   stays and the Q is told to check the event before trying again, so it isn't
   saved twice.
+- **AC-9a — Slack, linked channels:** GIVEN a moleskine that links a channel
+  Slack gives the bot no name for, such as a private channel it isn't in,
+  WHEN the backblast is submitted, THEN it still posts and saves, and the saved
+  text shows `unknown-channel` in place of the name. WHEN the name lookup fails
+  for any other reason, THEN nothing is posted or saved.
 - **AC-10 — Slack, copies notify no channel:** GIVEN a mention such as `@channel`
   or `@here`, picked or typed, in any field of a backblast, WHEN a copy goes to
   another region's downrange channel, THEN it shows there as plain text. A
