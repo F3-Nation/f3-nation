@@ -39,6 +39,10 @@ env:
   STRAVA_CLIENT_SECRET: ci-strava-client-secret
   # The stand-in, which creates no ticket.
   FEEDBACK_DESTINATION: local
+  FEEDBACK_GITHUB_REPOSITORY: ci-owner/ci-repository
+  FEEDBACK_GITHUB_APP_ID: "1"
+  FEEDBACK_GITHUB_INSTALLATION_ID: "1"
+  FEEDBACK_GITHUB_PRIVATE_KEY: ci-feedback-private-key-placeholder
   PROXY_CLIENT_IP_SECRET: ci-proxy-client-ip-secret-placeholder
   # Next.js (mocks)
   NEXT_PUBLIC_API_URL: http://localhost:3001
