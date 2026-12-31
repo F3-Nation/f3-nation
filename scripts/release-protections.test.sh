@@ -278,6 +278,9 @@ run --apply >/dev/null
 assert_eq "apply narrows a staging environment to main and its own release tag" \
   "branch:main tag:identity@*" \
   "$(jq -r '[.branch_policies[] | "\(.type):\(.name)"] | sort | join(" ")' "$tmp_dir/state/policies/auth-staging.json")"
+assert_eq "auth-production deploys only from identity@* tags and main" \
+  "branch:main tag:identity@*" \
+  "$(jq -r '[.branch_policies[] | "\(.type):\(.name)"] | sort | join(" ")' "$tmp_dir/state/policies/auth-production.json")"
 
 # 3. A second apply on a protected repo updates the rulesets in place.
 : >"$tmp_dir/state/writes.log"

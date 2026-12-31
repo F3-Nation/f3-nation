@@ -22,13 +22,13 @@ resources its stack declares. Any other project is not yet managed by tofu.
 | `f3nation-monitoring` | [`monitoring/`](monitoring/)                                  |
 
 `bootstrap/` also adds its own members to the policy of `f3data`, which holds
-the shared Cloud SQL instances: `roles/cloudsql.client` for the runtime
-account of each app stack that connects to one, limited to its own
-environment's instance, and `roles/iam.securityReviewer` for `tofu-plan`, so
+the shared Cloud SQL instances: `roles/cloudsql.client` for each runtime
+account in `cloudsql_clients` ([`bootstrap/main.tf`](bootstrap/main.tf)),
+limited to its own environment's instance, and `roles/iam.securityReviewer` for `tofu-plan`, so
 drift runs can read those grants. It also grants `tofu-plan` `roles/browser`
 on each production project the alerts watch that has no stack of its own, so
 drift runs of `monitoring/` can look the project up. The rest of `f3data`, including the access
-of services that no stack manages, is not managed here.
+of services not in `cloudsql_clients`, is not managed here.
 
 ## Layout
 

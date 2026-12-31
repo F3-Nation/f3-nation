@@ -239,8 +239,10 @@ RELEASE_VERSION=<the fix version> …`, pushes the image to the project's
 
 Never re-deploy an `auth@` tag up to and including `auth@2.10.3` with **Run
 workflow** using the tag's own workflow file, and never re-run an old Deploy
-Auth run: those workflow files still target `f3-auth`, so they would replace
-auth2 with an older release. Deploy Identity accepts only
-`identity@` tags, so it can't put auth2 code on the `identity` service.
+Auth run: those workflow files target `f3-auth`. The `auth-staging` and
+`auth-production` environments refuse them because they accept only `main` and
+`identity@*` tags. Keep `auth@*` out of both, or an old run could replace auth2
+with an older release. Deploy Identity accepts only `identity@` tags, so it
+can't put auth2 code on the `identity` service.
 
 auth2 is deleted once every app has moved off it.

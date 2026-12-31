@@ -73,5 +73,4 @@ If there are errors, offer to dig deeper into specific log entries by their `ins
 ## Adding a New App
 
 1. Add two lines to `apps.conf` (staging + prod) with the format: `APP:ENV:GCP_PROJECT:SERVICE_NAME:REGION`
-2. Update the [Registered Apps](#registered-apps) table
-3. Test with `/logs <app>` and `/logs <app> prod` to verify both environments work
+2. Test with `/logs <app>` and `/logs <app> prod` to verify both environments work

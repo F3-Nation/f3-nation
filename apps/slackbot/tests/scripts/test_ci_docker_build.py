@@ -211,8 +211,13 @@ def test_deploys_of_the_shared_nextjs_dockerfile_name_their_app():
 
 def test_identity_releases_deploy_to_the_identity_projects_with_each_environments_database():
     # A swap would attach the production database to the staging service.
-    jobs = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-identity.yml").read_text())["jobs"]
-    arguments = jobs["deploy"]["with"]
+    workflow = yaml.safe_load((REPO_ROOT / ".github/workflows/deploy-identity.yml").read_text())
+    # A release tag starts the deploy only if the component, trigger and prefix agree.
+    # PyYAML reads the key `on` as True.
+    assert workflow[True]["push"]["tags"] == ["identity@*"]
+    release_config = json.loads((REPO_ROOT / "release-please-config.json").read_text())
+    assert release_config["packages"]["apps/auth"]["component"] == "identity"
+    arguments = workflow["jobs"]["deploy"]["with"]
     assert arguments["image_name"] == arguments["service_name"] == "identity"
     assert arguments["tag_prefix"] == "identity@"
     assert arguments["staging_project"] == "f3nation-identity-staging"
