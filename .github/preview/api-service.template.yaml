@@ -54,6 +54,13 @@ spec:
               value: ${API_URL}
             - name: NEXT_PUBLIC_MAP_URL
               value: ${MAP_URL}
+            # The OpenID Connect provider's issuer and this API's resource
+            # identifier; packages/api accepts the provider's access tokens
+            # by issuer and audience. See docs/PREVIEW_AUTH.md.
+            - name: AUTH_ISSUER
+              value: ${AUTH_URL}/api/auth
+            - name: F3_API_AUDIENCE
+              value: ${API_URL}
             # The auth preview's URL — packages/api verifies RS256 bearer
             # JWTs against ${AUTH_URL}/.well-known/jwks.json (issuer check
             # included), which is how E2E carries a signed-in identity to the

@@ -15,7 +15,7 @@ from Better Auth's defaults, and why, are listed under
 
 ## 2. Context & links
 
-- App affected: auth (the provider).
+- Apps affected: auth (the provider) and api (accepts its access tokens).
 - Key code:
   - Configuration: [`apps/auth/src/lib/provider-options.ts`](../../apps/auth/src/lib/provider-options.ts)
     (Better Auth with `emailOTP`, `jwt` and `oauthProvider` from
@@ -29,6 +29,9 @@ from Better Auth's defaults, and why, are listed under
     mapped to Better Auth's model names by `betterAuthSchema` in
     [`packages/db/src/index.ts`](../../packages/db/src/index.ts).
   - Client library: [`packages/sso`](../../packages/sso) (`@f3nation/sso`).
+  - API: `getSessionFromJWT` in
+    [`packages/api/src/shared.ts`](../../packages/api/src/shared.ts), with
+    [`provider-issuer.ts`](../../packages/api/src/provider-issuer.ts) beside it.
   - Tests: [`apps/auth/__tests__/lib/provider.test.ts`](../../apps/auth/__tests__/lib/provider.test.ts).
 
 ### Provider
@@ -154,6 +157,31 @@ this contract, for any JavaScript server; the Next.js helpers build on it.
   provider or JWKS outage is `provider_unavailable` or `jwks_unavailable`,
   never a pass and never a sign-out.
 
+### API
+
+The API (`packages/api`) accepts a provider access token as a bearer
+credential when the token's issuer, RS256 signature (against `jwks_uri`),
+`exp` and `aud` are valid, using the client library's access-token verifier:
+
+- `AUTH_ISSUER` is the provider's issuer, compared to `iss` exactly.
+  `F3_API_AUDIENCE` is the API's resource identifier, which `aud` must equal
+  or include. Both are required in `apps/api`, and setting one without the
+  other fails startup.
+- The token's unverified `iss` only picks the check: a token naming any
+  other issuer is never sent to the provider's verifier, and the provider's
+  discovery document and keys are fetched on the first token that names it.
+- The user is `users.id = sub`. A `sub` that names no user is refused.
+- Authorization comes from the user's roles in the database, read on every
+  request. The token carries no roles.
+- There is no client allowlist and no `token_use` check: the provider gives
+  a token with this `aud` only to clients linked to the API resource, and an
+  id_token's `aud` is a client id.
+- A token from an issuer in `AUTH_TRUSTED_ISSUERS` keeps that path's checks
+  (`token_use: "access"` and a `client_id` in `AUTH_TRUSTED_CLIENT_IDS`).
+- A refused token falls through to the API-key check, so the request is
+  answered 401. A JWKS or discovery outage is logged as
+  `api.auth.jwks_unavailable` and also refuses the token.
+
 ## 3. User stories
 
 - As an F3 member, I want to enter one emailed code and be signed in, so that
@@ -267,6 +295,18 @@ this contract, for any JavaScript server; the Next.js helpers build on it.
 - **AC-27** — GIVEN a value sealed with `sealSession` WHEN it is altered,
   unsealed with another secret or past its expiry THEN `unsealSession`
   returns `null`.
+- **AC-28** — GIVEN a provider access token for an existing user with a
+  valid issuer, signature, `exp` and `aud` WHEN it is sent to the API as a
+  bearer token THEN the request runs as that user with their database roles,
+  whatever its `client_id` and with no `token_use`.
+- **AC-29** — GIVEN a provider access token WHEN its `aud` doesn't include
+  `F3_API_AUDIENCE` (an id_token included), its `iss` is another issuer, it
+  has expired, it is signed by a key not at `jwks_uri`, or its `sub` names no
+  user THEN the API answers 401.
+- **AC-30** — GIVEN an access token from an issuer in `AUTH_TRUSTED_ISSUERS`
+  WHEN it is sent to the API THEN it is checked on that path, including
+  `token_use` and `AUTH_TRUSTED_CLIENT_IDS`, and never by the provider's
+  verifier.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -323,6 +363,15 @@ this contract, for any JavaScript server; the Next.js helpers build on it.
   seal/unseal round trip, tampering, wrong key and expiry; sign-out URL;
   unsafe return paths, against a local test provider in
   [`packages/sso/src`](../../packages/sso/src).
+
+- **API** (AC-28 to AC-30): a valid token resolves the user and roles; wrong
+  `aud`, wrong or unknown `iss`, expired, unknown key and unknown user are
+  401; an auth2 token takes the old path; a provider outage is logged and
+  refused; only one of the two variables fails startup
+  ([`provider-token.test.ts`](../../packages/api/src/provider-token.test.ts),
+  [`provider-issuer.test.ts`](../../packages/api/src/provider-issuer.test.ts),
+  and through the app in
+  [`provider-token.char.test.ts`](../../apps/api/characterization/auth/provider-token.char.test.ts)).
 
 ## 8. Observability
 

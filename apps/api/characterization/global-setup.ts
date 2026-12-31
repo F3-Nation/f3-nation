@@ -10,6 +10,15 @@ export const FIXTURE_KID = "f3-auth-1";
 /** The client_id signFixtureJwt signs; the API must trust it. */
 export const FIXTURE_CLIENT_ID = "characterization";
 
+/**
+ * Where the fixture server plays the OpenID Connect provider: its issuer is
+ * `<server origin>${PROVIDER_ISSUER_PATH}`, with discovery under it and keys
+ * at PROVIDER_JWKS_PATH, outside the issuer path, so a relying party that
+ * computes the key path instead of reading discovery fails.
+ */
+const PROVIDER_ISSUER_PATH = "/api/auth";
+const PROVIDER_JWKS_PATH = "/provider/jwks";
+
 /** Stable synthetic origin, matched to transport.ts's CHAR_BASE. */
 const CHAR_BASE = "http://api.characterization.test";
 
@@ -85,10 +94,25 @@ export async function setup(): Promise<void> {
     keys: [{ ...publicJwk, alg: "RS256", use: "sig", kid: FIXTURE_KID }],
   };
 
+  // Set once the server listens and its origin is known.
+  let providerDiscovery: Record<string, unknown> = {};
   server = createServer((req, res) => {
-    if (req.url === "/.well-known/jwks.json") {
+    const json = (body: unknown) => {
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify(jwks));
+      res.end(JSON.stringify(body));
+    };
+    // One key pair serves both the earlier server and the provider.
+    if (
+      req.url === "/.well-known/jwks.json" ||
+      req.url === PROVIDER_JWKS_PATH
+    ) {
+      json(jwks);
+      return;
+    }
+    if (
+      req.url === `${PROVIDER_ISSUER_PATH}/.well-known/openid-configuration`
+    ) {
+      json(providerDiscovery);
       return;
     }
     res.writeHead(404);
@@ -112,6 +136,14 @@ export async function setup(): Promise<void> {
   process.env.NEXT_PUBLIC_AUTH_URL = `http://127.0.0.1:${address.port}`;
   process.env.AUTH_TRUSTED_ISSUERS = process.env.NEXT_PUBLIC_AUTH_URL;
   process.env.AUTH_TRUSTED_CLIENT_IDS = FIXTURE_CLIENT_ID;
+  const origin = `http://127.0.0.1:${address.port}`;
+  process.env.AUTH_ISSUER = `${origin}${PROVIDER_ISSUER_PATH}`;
+  // The API's resource identifier is its own (synthetic) base URL.
+  process.env.F3_API_AUDIENCE = CHAR_BASE;
+  providerDiscovery = {
+    issuer: process.env.AUTH_ISSUER,
+    jwks_uri: `${origin}${PROVIDER_JWKS_PATH}`,
+  };
   // Pin the API base so the `/` redirect target and the OpenAPI servers[0].url
   // are identical across developers and targets instead of leaking a per-dev
   // NEXT_PUBLIC_API_URL from apps/api/.env into goldens.

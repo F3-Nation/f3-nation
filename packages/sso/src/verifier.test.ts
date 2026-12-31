@@ -40,6 +40,23 @@ async function codeOf(promise: Promise<unknown>) {
 }
 
 describe("createAccessTokenVerifier", () => {
+  it("bounds the discovery request with a timeout, and fails as jwks_unavailable when it fires", async () => {
+    let signal: AbortSignal | null | undefined;
+    const verifier = createAccessTokenVerifier({
+      issuer: ISSUER,
+      audience: API_AUDIENCE,
+      fetch: (_input, init) => {
+        signal = init?.signal;
+        return Promise.reject(
+          new DOMException("The operation timed out.", "TimeoutError"),
+        );
+      },
+    });
+    expect(await codeOf(verifier.verify("a.b.c"))).toBe("jwks_unavailable");
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(signal?.aborted).toBe(false);
+  });
+
   it("accepts a token for the audience and returns its claims", async () => {
     const { provider, verifier } = await setup();
     const token = await provider.accessToken({ resource: API_AUDIENCE });

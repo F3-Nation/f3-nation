@@ -32,6 +32,7 @@
     "@acme/validators": "workspace:*",
     "@better-auth/core": "catalog:",
     "@f3nation/health": "workspace:*",
+    "@f3nation/sso": "workspace:*",
     "@orpc/experimental-ratelimit": "catalog:",
     "@orpc/openapi": "catalog:",
     "@orpc/server": "catalog:",

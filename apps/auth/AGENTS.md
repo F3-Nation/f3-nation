@@ -176,8 +176,9 @@ client is hostile.
   algorithm and issuer and passing `requiredClaims: ["exp"]` (`jwtVerify`
   alone accepts a token with no `exp`). Never trust a decoded payload or the
   mere presence of a cookie.
-- Bearer verifiers check `token_use`: ID tokens share keys and issuer with
-  access tokens and are not credentials.
+- Bearer verifiers refuse ID tokens, which share keys and issuer with access
+  tokens and are not credentials: check `token_use`, or require an `aud` that
+  is the API's resource identifier (an ID token's `aud` is a client id).
 - Never copy roles or other privilege claims from client-supplied data
   (session `update()` payloads, cookies, headers) into a token; re-read them
   from the DB. A fix for forged or over-privileged tokens also invalidates
@@ -188,7 +189,8 @@ client is hostile.
   error.
 - Each trusted issuer's `iss` and JWKS location match what relying parties
   compute (that issuer's bare origin and `/.well-known/jwks.json`), pinned by
-  a test that verifies a real token.
+  a test that verifies a real token. The OpenID Connect provider's keys are
+  read from its discovery document's `jwks_uri`, never a computed path.
 - Classify `jose` errors by `err.code`, not `name` or message (minification
   breaks names).
 - The provider is an OpenID Connect provider only. An authorize

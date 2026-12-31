@@ -35,6 +35,11 @@ export const env = createEnv({
     // NODE_ENV=test happens in getDbUrl() (packages/db), not here.
     DATABASE_URL: z.string().min(1).optional(),
     TEST_DATABASE_URL: z.string().min(1).optional(),
+    // The OpenID Connect provider's issuer, exactly as its tokens' `iss`
+    // states it (`<origin>/api/auth`), and this API's resource identifier,
+    // which a provider token's `aud` must include.
+    AUTH_ISSUER: z.url(),
+    F3_API_AUDIENCE: z.url(),
     NODE_ENV: z
       .enum(["development", "production", "test"])
       .default("development"),
@@ -60,6 +65,8 @@ export const env = createEnv({
     F3_API_HOST: process.env.F3_API_HOST,
     DATABASE_URL: process.env.DATABASE_URL,
     TEST_DATABASE_URL: process.env.TEST_DATABASE_URL,
+    AUTH_ISSUER: process.env.AUTH_ISSUER,
+    F3_API_AUDIENCE: process.env.F3_API_AUDIENCE,
   },
   skipValidation:
     !!process.env.CI ||

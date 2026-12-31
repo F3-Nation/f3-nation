@@ -1667,6 +1667,9 @@ importers:
       '@f3nation/health':
         specifier: workspace:*
         version: link:../health
+      '@f3nation/sso':
+        specifier: workspace:*
+        version: link:../sso
       '@orpc/experimental-ratelimit':
         specifier: 'catalog:'
         version: 1.17.4(@opentelemetry/api@1.10.0)
