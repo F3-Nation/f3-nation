@@ -50,7 +50,7 @@ const submit = () =>
 
 describe("onboarding form", () => {
   it("requires first and last name before saving", () => {
-    render(<OnboardingForm initial={null} regions={regions} />);
+    render(<OnboardingForm accountId="7" initial={null} regions={regions} />);
     fireEvent.change(screen.getByLabelText("First name"), {
       target: { value: "Pat" },
     });
@@ -62,7 +62,9 @@ describe("onboarding form", () => {
   });
 
   it("saves the prefilled profile and resumes the authorization request", async () => {
-    render(<OnboardingForm initial={profile} regions={regions} />);
+    render(
+      <OnboardingForm accountId="7" initial={profile} regions={regions} />,
+    );
     expect(screen.getByLabelText<HTMLInputElement>(/F3 name/).value).toBe(
       "Hambone",
     );
@@ -73,7 +75,7 @@ describe("onboarding form", () => {
     await vi.waitFor(() =>
       expect(continueAuthorization).toHaveBeenCalledWith({ created: true }),
     );
-    expect(saveOnboardingAction).toHaveBeenCalledWith({
+    expect(saveOnboardingAction).toHaveBeenCalledWith("7", {
       ...profile,
       phone: "555-0100",
       homeRegionId: 9,
@@ -88,13 +90,14 @@ describe("onboarding form", () => {
     continueAuthorization.mockResolvedValueOnce({ data: {}, error: null });
     render(
       <OnboardingForm
+        accountId="7"
         initial={{ ...profile, homeRegionId: null }}
         regions={[]}
       />,
     );
     submit();
     await vi.waitFor(() => expect(assign).toHaveBeenCalledWith("/"));
-    expect(saveOnboardingAction.mock.lastCall?.[0]).toMatchObject({
+    expect(saveOnboardingAction.mock.lastCall?.[1]).toMatchObject({
       homeRegionId: null,
     });
   });
@@ -105,7 +108,9 @@ describe("onboarding form", () => {
       error: "That region is no longer available. Choose another.",
       field: "homeRegionId",
     });
-    render(<OnboardingForm initial={profile} regions={regions} />);
+    render(
+      <OnboardingForm accountId="7" initial={profile} regions={regions} />,
+    );
     submit();
     expect((await screen.findByRole("alert")).textContent).toBe(
       "That region is no longer available. Choose another.",
@@ -113,7 +118,7 @@ describe("onboarding form", () => {
     expect(continueAuthorization).not.toHaveBeenCalled();
     submit();
     await vi.waitFor(() => expect(continueAuthorization).toHaveBeenCalled());
-    expect(saveOnboardingAction.mock.lastCall?.[0]).toMatchObject({
+    expect(saveOnboardingAction.mock.lastCall?.[1]).toMatchObject({
       homeRegionId: null,
     });
   });
@@ -124,14 +129,16 @@ describe("onboarding form", () => {
       error: "Enter your last name.",
       field: "lastName",
     });
-    render(<OnboardingForm initial={profile} regions={regions} />);
+    render(
+      <OnboardingForm accountId="7" initial={profile} regions={regions} />,
+    );
     submit();
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Enter your last name.",
     );
     submit();
     await vi.waitFor(() => expect(continueAuthorization).toHaveBeenCalled());
-    expect(saveOnboardingAction.mock.lastCall?.[0]).toMatchObject({
+    expect(saveOnboardingAction.mock.lastCall?.[1]).toMatchObject({
       homeRegionId: 9,
     });
   });
@@ -141,7 +148,9 @@ describe("onboarding form", () => {
       data: null,
       error: { message: "expired" },
     });
-    render(<OnboardingForm initial={profile} regions={regions} />);
+    render(
+      <OnboardingForm accountId="7" initial={profile} regions={regions} />,
+    );
     submit();
     expect((await screen.findByRole("alert")).textContent).toContain(
       "Your details are saved.",
@@ -150,7 +159,9 @@ describe("onboarding form", () => {
 
   it("shows a generic error when saving throws", async () => {
     saveOnboardingAction.mockRejectedValueOnce(new Error("network"));
-    render(<OnboardingForm initial={profile} regions={regions} />);
+    render(
+      <OnboardingForm accountId="7" initial={profile} regions={regions} />,
+    );
     submit();
     expect((await screen.findByRole("alert")).textContent).toBe(
       "Something went wrong. Try again.",

@@ -19,25 +19,44 @@ export const ISSUER = `${BASE_URL}/api/auth`;
 export const API_AUDIENCE = "http://localhost:3001";
 export const REDIRECT_URI = "http://localhost:3000/callback";
 
-/** The app's Better Auth configuration on the provider tests' database. */
-export function createTestProvider() {
+/**
+ * The app's Better Auth configuration on the provider tests' database.
+ * Better Auth skips its origin checks under NODE_ENV=test; `checkOrigins`
+ * turns them back on.
+ */
+export function createTestProvider({ checkOrigins = false } = {}) {
   const client = postgres(authTestDatabaseUrl(), {
     max: 4,
     onnotice: () => undefined,
   });
   const db = drizzle(client, { schema });
   const sentCodes = new Map<string, string>();
+  /** Calls to the mail callback, sent or not. */
+  const mailAttempts: string[] = [];
+  /** Addresses whose next email fails, as a rejecting mail server would. */
+  const failNextSendTo = new Set<string>();
+  const options = buildAuthOptions({
+    db,
+    baseURL: BASE_URL,
+    secret: "provider-test-secret-at-least-32-characters",
+    apiAudience: API_AUDIENCE,
+    sendSignInCode: async (email, code) => {
+      mailAttempts.push(email);
+      if (failNextSendTo.delete(email)) {
+        throw new Error("550 mailbox unavailable");
+      }
+      sentCodes.set(email, code);
+    },
+    allowLocalhostRedirects: true,
+    logger: { disabled: true },
+  });
   const auth = betterAuth(
-    buildAuthOptions({
-      db,
-      baseURL: BASE_URL,
-      secret: "provider-test-secret-at-least-32-characters",
-      apiAudience: API_AUDIENCE,
-      sendSignInCode: async (email, code) => {
-        sentCodes.set(email, code);
-      },
-      allowLocalhostRedirects: true,
-    }),
+    checkOrigins
+      ? {
+          ...options,
+          advanced: { ...options.advanced, disableOriginCheck: false },
+        }
+      : options,
   );
 
   /** Sends a request through the provider's handler, as a browser would. */
@@ -71,10 +90,15 @@ export function createTestProvider() {
     );
   }
 
-  async function sendCode(email: string, ip = "203.0.113.10") {
+  async function sendCode(
+    email: string,
+    ip = "203.0.113.10",
+    body: Record<string, unknown> = {},
+    headers: Record<string, string> = {},
+  ) {
     return request("/email-otp/send-verification-otp", {
-      json: { email, type: "sign-in" },
-      headers: { "x-forwarded-for": ip },
+      json: { email, type: "sign-in", ...body },
+      headers: { "x-forwarded-for": ip, ...headers },
     });
   }
 
@@ -96,6 +120,7 @@ export function createTestProvider() {
    */
   async function registerClient(
     overrides: Partial<typeof providerOauthClient.$inferInsert> = {},
+    { linkApi = true } = {},
   ): Promise<{ clientId: string }> {
     const clientId = `test-${randomBytes(6).toString("hex")}`;
     await db
@@ -118,9 +143,11 @@ export function createTestProvider() {
       updatedAt: new Date(),
       ...overrides,
     });
-    await db
-      .insert(providerOauthClientResource)
-      .values({ clientId, resourceId: API_AUDIENCE, createdAt: new Date() });
+    if (linkApi) {
+      await db
+        .insert(providerOauthClientResource)
+        .values({ clientId, resourceId: API_AUDIENCE, createdAt: new Date() });
+    }
     return { clientId };
   }
 
@@ -128,6 +155,8 @@ export function createTestProvider() {
     auth,
     db,
     sentCodes,
+    mailAttempts,
+    failNextSendTo,
     request,
     sendCode,
     signIn,

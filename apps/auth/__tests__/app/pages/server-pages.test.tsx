@@ -32,9 +32,11 @@ vi.mock("~/lib/onboarding", () => ({
   saveOnboarding,
 }));
 vi.mock("~/app/onboarding/onboarding-form", () => ({
-  OnboardingForm: (props: { initial: unknown; regions: unknown[] }) => (
-    <p>form {JSON.stringify(props)}</p>
-  ),
+  OnboardingForm: (props: {
+    accountId: string;
+    initial: unknown;
+    regions: unknown[];
+  }) => <p>form {JSON.stringify(props)}</p>,
 }));
 vi.mock("~/app/consent/consent-form", () => ({
   ConsentForm: (props: { clientName: string | null; scopes: string[] }) => (
@@ -71,7 +73,7 @@ describe("onboarding page", () => {
     render(await OnboardingPage());
     expect(readOnboardingProfile).toHaveBeenCalledWith(db, 42);
     expect(screen.getByText(/^form /).textContent).toBe(
-      'form {"initial":{"firstName":"Pat"},"regions":[{"id":1,"name":"Alpha"}]}',
+      'form {"accountId":"42","initial":{"firstName":"Pat"},"regions":[{"id":1,"name":"Alpha"}]}',
     );
   });
 });
@@ -79,7 +81,7 @@ describe("onboarding page", () => {
 describe("onboarding action", () => {
   it("refuses without a session", async () => {
     getSession.mockResolvedValue(null);
-    expect(await saveOnboardingAction({})).toEqual({
+    expect(await saveOnboardingAction("42", {})).toEqual({
       ok: false,
       error: "Your sign-in expired. Sign in again.",
     });
@@ -89,7 +91,7 @@ describe("onboarding action", () => {
   it("saves for the signed-in user only", async () => {
     getSession.mockResolvedValue({ user: { id: "42" } });
     saveOnboarding.mockResolvedValue({ ok: true });
-    expect(await saveOnboardingAction({ firstName: "Pat" })).toEqual({
+    expect(await saveOnboardingAction("42", { firstName: "Pat" })).toEqual({
       ok: true,
     });
     expect(saveOnboarding).toHaveBeenCalledWith(db, 42, { firstName: "Pat" });

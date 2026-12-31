@@ -31,5 +31,11 @@ export default async function OnboardingPage() {
     readOnboardingProfile(db, Number(session.user.id)),
     listActiveRegions(db),
   ]);
-  return <OnboardingForm initial={profile} regions={regions} />;
+  return (
+    <OnboardingForm
+      accountId={String(session.user.id)}
+      initial={profile}
+      regions={regions}
+    />
+  );
 }

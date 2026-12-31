@@ -45,8 +45,8 @@ export default function SignOutButton() {
   return (
     <div className="space-y-4 rounded-md border border-destructive/50 bg-destructive/5 p-5">
       <p className="text-base font-medium text-destructive">
-        Web apps sign you out within an hour. Mobile apps stay signed in until
-        you sign out in the app.
+        This signs you out here. To end your sessions in other apps, sign out in
+        each app separately.
       </p>
       {error && (
         <p role="alert" className="text-base text-destructive">

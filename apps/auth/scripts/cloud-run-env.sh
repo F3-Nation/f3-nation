@@ -163,17 +163,27 @@ push_secret() {
   local var="$1" secret_id="$2" value="$3" project="$4" sa_email="$5"
   echo " [$var] Processing secret $secret_id..."
 
-  # Create secret if it doesn't exist
+  # Create the secret only when Secret Manager says it doesn't exist. Any
+  # other failed lookup, or a failed create (someone else just made it),
+  # stops the script: adding a first version to a secret that already holds
+  # one would make the stored signing keys unreadable.
   echo " [$var] Checking if secret exists."
-  if ! gcloud secrets describe "$secret_id" --project "$project" &>/dev/null; then
+  local describe_err
+  if ! describe_err="$(gcloud secrets describe "$secret_id" --project "$project" 2>&1 >/dev/null)"; then
+    if [[ "$describe_err" != *NOT_FOUND* ]]; then
+      echo " [$var] ERROR: Could not look up $secret_id; nothing was changed." >&2
+      exit 1
+    fi
     if [[ -z "$value" ]]; then
       echo " [$var] Value not in environment. Skipping."
       return 0
     fi
 
     echo " [$var] Secret $secret_id does not exist. Creating."
-    gcloud secrets create "$secret_id" --project "$project" --replication-policy="automatic" 2>/dev/null || true
-    echo -n "$value" | gcloud secrets versions add "$secret_id" --project "$project" --data-file=-
+    gcloud secrets create "$secret_id" --project "$project" --replication-policy="automatic" \
+      || { echo " [$var] ERROR: Could not create $secret_id; nothing was added. Run the script again." >&2; exit 1; }
+    echo -n "$value" | gcloud secrets versions add "$secret_id" --project "$project" --data-file=- \
+      || { echo " [$var] ERROR: Could not add the first version of $secret_id." >&2; exit 1; }
 
     echo " [$var] Granting access to Cloud Run service account."
     gcloud secrets add-iam-policy-binding "$secret_id" \

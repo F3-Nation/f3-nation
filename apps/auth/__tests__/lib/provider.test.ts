@@ -1,5 +1,5 @@
 import { createLocalJWKSet, decodeJwt, jwtVerify } from "jose";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { eq, sql } from "@acme/db";
 import { orgs, providerSession, users } from "@acme/db/schema/schema";
@@ -92,6 +92,28 @@ async function onboardedUser(email = newEmail()) {
   });
   expect(saved).toEqual({ ok: true });
   return { email, cookie, userId };
+}
+
+/** Runs `body` with Date.now() starting at `start`; `at(ms)` moves it. */
+async function withClock<T>(
+  body: (at: (offsetMs: number) => void) => Promise<T>,
+  start = Date.now(),
+) {
+  vi.useFakeTimers({ toFake: ["Date"], now: start });
+  try {
+    return await body((offsetMs) => vi.setSystemTime(start + offsetMs));
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+/** The address's code-send slots used in the last hour. */
+async function usedSendSlots(email: string) {
+  const rows = await provider.db.execute<{ used: number }>(
+    sql`SELECT count(*)::int AS used FROM identity.rate_limit
+        WHERE key LIKE ${`code-send:${email}:%`} AND last_request > 0`,
+  );
+  return rows[0]!.used;
 }
 
 async function redirectedCode(res: Response) {
@@ -253,6 +275,38 @@ describe("authorization code flow", () => {
       email,
       email_verified: true,
     });
+  });
+
+  it("keeps a user in onboarding who resumes before saving", async () => {
+    const email = newEmail();
+    const { cookie } = await provider.signIn(email);
+    const first = await authorize(cookie);
+    const location = first.headers.get("location")!;
+    expect(location.startsWith("/onboarding?")).toBe(true);
+
+    const resumed = await provider.request("/oauth2/continue", {
+      json: { created: true, oauth_query: oauthQuery(location) },
+      cookie,
+    });
+    const text = await resumed.text();
+    const target = new URL(
+      (JSON.parse(text) as { url?: string }).url ?? "/",
+      BASE_URL,
+    );
+    expect(target.searchParams.get("code")).toBeNull();
+    expect(`${target.origin}${target.pathname}`).not.toBe(REDIRECT_URI);
+    const profile = await readOnboardingProfile(
+      provider.db,
+      await userIdFor(email),
+    );
+    expect(profile).not.toBeNull();
+    const [row] = await provider.db
+      .select({ meta: users.meta })
+      .from(users)
+      .where(eq(users.email, email));
+    expect(
+      (row?.meta as Record<string, unknown> | null)?.onboarding_completed,
+    ).toBeUndefined();
   });
 
   it("stores the optional onboarding fields", async () => {
@@ -564,6 +618,60 @@ describe("authorization code flow", () => {
     expect(online.refresh_token).toBeUndefined();
   });
 
+  it("refuses a reused refresh token and the token that replaced it", async () => {
+    const native = await provider.registerClient({
+      applicationType: "native",
+      grantTypes: ["authorization_code", "refresh_token"],
+      scopes: ["openid", "profile", "email", "offline_access"],
+    });
+    const { cookie } = await onboardedUser();
+    const firstTokens = async () => {
+      const { verifier, challenge } = pkce();
+      return tokensFor(
+        await codeFor(
+          cookie,
+          {
+            client_id: native.clientId,
+            scope: "openid profile email offline_access",
+          },
+          challenge,
+        ),
+        verifier,
+        native.clientId,
+      );
+    };
+    const refresh = (token: string) =>
+      provider.request("/oauth2/token", {
+        form: {
+          grant_type: "refresh_token",
+          refresh_token: token,
+          client_id: native.clientId,
+        },
+      });
+
+    // Control: each rotated token works once, in turn.
+    const control = await firstTokens();
+    const second = await refresh(control.refresh_token!);
+    expect(second.status).toBe(200);
+    const { refresh_token: next } = (await second.json()) as {
+      refresh_token: string;
+    };
+    expect((await refresh(next)).status).toBe(200);
+
+    const tokens = await firstTokens();
+    const rotated = await refresh(tokens.refresh_token!);
+    expect(rotated.status).toBe(200);
+    const { refresh_token: replacement } = (await rotated.json()) as {
+      refresh_token: string;
+    };
+    const reused = await refresh(tokens.refresh_token!);
+    expect(reused.status).toBe(400);
+    expect(await reused.json()).toMatchObject({ error: "invalid_grant" });
+    const afterReuse = await refresh(replacement);
+    expect(afterReuse.status).toBe(400);
+    expect(await afterReuse.json()).toMatchObject({ error: "invalid_grant" });
+  });
+
   it("shows the consent page for prompt=consent", async () => {
     const { cookie } = await onboardedUser();
     const res = await authorize(cookie, { prompt: "consent" });
@@ -601,6 +709,18 @@ describe("authorization code flow", () => {
     const location = res.headers.get("location") ?? "";
     const text = location || (await res.text());
     expect(text).toContain("invalid_target");
+  });
+
+  it("gives the API audience only to a client linked to it", async () => {
+    const { cookie } = await onboardedUser();
+    const linked = pkce();
+    expect(await codeFor(cookie, {}, linked.challenge)).toBeTruthy();
+
+    const unlinked = await provider.registerClient({}, { linkApi: false });
+    const res = await authorize(cookie, { client_id: unlinked.clientId });
+    const text = res.headers.get("location") ?? (await res.text());
+    expect(text).toContain("invalid_target");
+    expect(text).not.toContain("code=");
   });
 
   it("answers prompt=none with login_required when signed out", async () => {
@@ -811,15 +931,99 @@ describe("sign-in codes", () => {
     expect(statuses.filter((status) => status === 429)).toHaveLength(3);
   });
 
-  it("starts a new window once the old one has passed", async () => {
+  it("limits sends over any 60 minutes, not a window from the first send", async () => {
     const email = newEmail();
-    for (let i = 0; i < CODE_SENDS_PER_ADDRESS; i++) {
-      await provider.sendCode(email);
+    const minute = 60_000;
+    await withClock(async (at) => {
+      expect((await provider.sendCode(email)).status).toBe(200);
+      at(59 * minute);
+      for (let i = 1; i < CODE_SENDS_PER_ADDRESS; i++) {
+        expect((await provider.sendCode(email)).status).toBe(200);
+      }
+      at(60 * minute + 1000);
+      expect((await provider.sendCode(email)).status).toBe(200);
+      const attempts = provider.mailAttempts.length;
+      expect((await provider.sendCode(email)).status).toBe(429);
+      expect(provider.mailAttempts).toHaveLength(attempts);
+    });
+  });
+
+  it.each([
+    ["another code type", { type: "forget-password" }],
+    ["no code type", { type: undefined }],
+    ["an invalid address", { email: "not-an-address" }],
+  ])(
+    "refuses %s without mailing or using up a send",
+    async (_case, body: Record<string, unknown>) => {
+      const { email } = await onboardedUser();
+      const target = typeof body.email === "string" ? body.email : email;
+      const attempts = provider.mailAttempts.length;
+      const used = await usedSendSlots(target);
+      const res = await provider.sendCode(email, undefined, body);
+      expect(res.status).toBe(400);
+      expect(provider.mailAttempts).toHaveLength(attempts);
+      expect(await usedSendSlots(target)).toBe(used);
+    },
+  );
+
+  it("refuses an untrusted origin without mailing or using up a send", async () => {
+    const strict = createTestProvider({ checkOrigins: true });
+    try {
+      const email = newEmail();
+      const res = await strict.sendCode(
+        email,
+        undefined,
+        {},
+        {
+          origin: "https://evil.example",
+        },
+      );
+      expect(res.status).toBe(403);
+      expect(strict.mailAttempts).toEqual([]);
+      expect(await usedSendSlots(email)).toBe(0);
+      expect((await strict.sendCode(email)).status).toBe(200);
+      expect(strict.mailAttempts).toEqual([email]);
+    } finally {
+      await strict.close();
     }
-    await provider.db.execute(
-      sql`UPDATE identity.rate_limit SET last_request = 0 WHERE key = ${`code-send:${email}`}`,
-    );
-    expect((await provider.sendCode(email)).status).toBe(200);
+  });
+
+  it("reports a failed email and gives the send back", async () => {
+    const email = newEmail();
+    provider.failNextSendTo.add(email);
+    const failed = await provider.sendCode(email);
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toMatchObject({
+      message: "We couldn't send your code. Try again in a minute.",
+    });
+    expect(await usedSendSlots(email)).toBe(0);
+
+    const retried = await provider.sendCode(email);
+    expect(retried.status).toBe(200);
+    expect(provider.sentCodes.get(email)).toBeTruthy();
+    expect(await usedSendSlots(email)).toBe(1);
+  });
+
+  it("accepts a code for 5 minutes and refuses it after", async () => {
+    const minute = 60_000;
+    const onTime = newEmail();
+    const late = newEmail();
+    await withClock(async (at) => {
+      await provider.sendCode(onTime);
+      await provider.sendCode(late);
+      at(5 * minute - 1000);
+      const accepted = await provider.request("/sign-in/email-otp", {
+        json: { email: onTime, otp: provider.sentCodes.get(onTime) },
+      });
+      expect(accepted.status).toBe(200);
+      expect(cookieFrom(accepted)).toContain("session_token");
+      at(5 * minute + 1000);
+      const refused = await provider.request("/sign-in/email-otp", {
+        json: { email: late, otp: provider.sentCodes.get(late) },
+      });
+      expect(refused.status).toBe(400);
+      expect(cookieFrom(refused)).not.toContain("session_token");
+    });
   });
 });
 
