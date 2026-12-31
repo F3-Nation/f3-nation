@@ -124,6 +124,17 @@ rules.
   [the other-regions spec](slack-calendar-home-other-regions.md) makes those in
   the title, untaggable PAX, FNGs and moleskine plain text when the Q wrote it
   from another region's Slack.
+- **AC-11 — Slack, leaders from outside the workspace:** GIVEN a workout whose
+  Q or a Co-Q has no account in its region's Slack, WHEN its backblast form
+  opens, THEN "PAX not in this Slack space" lists them with their role, and WHEN
+  the form is submitted with them still listed, THEN they keep that role and the
+  post names them. Someone removed from that field and searched for again is a
+  PAX.
+- **AC-12 — Slack, choosing the Q:** GIVEN a Q listed as in AC-11, WHEN the form
+  opens, THEN "The Q" and "The PAX" may be left empty. WHEN someone is picked as
+  the Q, THEN they replace the listed Q, who is saved as a PAX. WHEN no one is
+  picked and the Q is no longer listed, THEN the form stays open with an error
+  and nothing is posted or saved.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -155,6 +166,8 @@ edit a backblast stays in the Slack app, as
   attendance.
 - AC-4 with AC-7: an unscheduled backblast creates its event and the posted
   message can be edited.
+- AC-11 and AC-12: editing the text of a backblast led by someone from outside
+  the workspace changes no one's role.
 - AC-8 and AC-9: a refused save takes the new post down, and a save with an
   unknown outcome keeps it.
 

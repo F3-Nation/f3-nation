@@ -20,6 +20,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features import strava
+from features.backblast import missing_q_errors
 from features.calendar.event_instance import EventCreatorNotQError
 from features.calendar.series import PartialSeriesCreateError, SeriesAccessError, SeriesEditError, series_date_errors
 from infrastructure.api_client.exceptions import (
@@ -41,7 +42,13 @@ from utilities.helper_functions import (
     update_local_region_records,
 )
 from utilities.routing import MAIN_MAPPER
-from utilities.slack.actions import ADD_SERIES_CALLBACK_ID, EVENT_PREBLAST_HC_UN_HC, LOADING_ID
+from utilities.slack.actions import (
+    ADD_SERIES_CALLBACK_ID,
+    BACKBLAST_CALLBACK_ID,
+    BACKBLAST_EDIT_CALLBACK_ID,
+    EVENT_PREBLAST_HC_UN_HC,
+    LOADING_ID,
+)
 from utilities.slack_tokens.crypto import check_encryption_key
 
 
@@ -196,6 +203,9 @@ def main_response(body: dict, logger: logging.Logger, client: WebClient, ack: Ac
                 body["submission_view_id"] = submission_view_id
 
             if request_id == ADD_SERIES_CALLBACK_ID and (errors := series_date_errors(body)):
+                ack(response_action="errors", errors=errors)
+                return
+            if request_id in (BACKBLAST_CALLBACK_ID, BACKBLAST_EDIT_CALLBACK_ID) and (errors := missing_q_errors(body)):
                 ack(response_action="errors", errors=errors)
                 return
             if has_submission_ack:

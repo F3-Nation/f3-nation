@@ -2481,3 +2481,216 @@ def test_a_draft_saved_without_posting_keeps_its_fngs_and_untaggable_pax(
 
     assert fields["meta"]["backblast_fngs"] == "Newbie"
     assert fields["meta"]["backblast_untaggable_pax"] == "Guest"
+
+
+# Attendees with no account in this workspace, by F3 user id.
+VISITORS = {
+    7: SimpleNamespace(id=7, f3_name="Mainframe", home_region_org=None, avatar_url="https://example.com/7.png"),
+    8: SimpleNamespace(id=8, f3_name="Patch <!here>", home_region_org=None, avatar_url=None),
+}
+
+
+def _attendance(attendance_type, *, slack_id=None, visitor=None):
+    slack_users = [SimpleNamespace(slack_id=slack_id, slack_team_id="T_TEST")] if slack_id else []
+    return MagicMock(attendance_type=attendance_type, slack_users=slack_users, user=VISITORS.get(visitor))
+
+
+def _opened_form_blocks(region_record, records, *, posted=True):
+    """The backblast form's blocks by id, opened for a workout with these attendance records."""
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[],
+        meta={},
+        backblast_ts=123.456 if posted else None,
+        pax_count=2 if posted else None,
+        backblast_rich=[region_record.backblast_moleskin_template] if posted else None,
+        backblast=None,
+    )
+    client = MagicMock()
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = lambda model, *_a, **_k: (
+            event_record if model is EventInstance else SimpleNamespace(id=10, event_types=[])
+        )
+        db_manager.find_records.return_value = records
+        build_backblast_form(
+            body={"user": {"id": "U_PAX"}, "trigger_id": "T"},
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=42,
+        )
+    view = (client.views_update.call_args or client.views_open.call_args).kwargs["view"]
+    return {block["block_id"]: block for block in view["blocks"] if block.get("block_id")}
+
+
+def _visitor_options(blocks):
+    options = blocks[actions.USER_OPTION_LOAD]["element"].get("initial_options", [])
+    return [(option["text"]["text"], option["value"]) for option in options]
+
+
+@pytest.mark.parametrize("posted", [True, False])
+def test_the_form_shows_the_role_of_leaders_with_no_account_here(region_record, posted):
+    blocks = _opened_form_blocks(
+        region_record,
+        [
+            _attendance(Attendance_Type.pax, slack_id="U_PAX"),
+            _attendance(Attendance_Type.q, visitor=7),
+            _attendance(Attendance_Type.co_q, visitor=8),
+        ],
+        posted=posted,
+    )
+
+    assert _visitor_options(blocks) == [("Mainframe (Q)", "q:7"), ("Patch <!here> (Co-Q)", "co_q:8")]
+    # Nobody else has to be named as the Q or as a PAX to save.
+    assert blocks[actions.BACKBLAST_Q]["optional"] is True
+    assert "Mainframe" in blocks[actions.BACKBLAST_Q]["hint"]["text"]
+    assert blocks[actions.BACKBLAST_PAX]["optional"] is True
+
+
+def test_the_q_stays_required_without_a_visiting_q(region_record):
+    blocks = _opened_form_blocks(
+        region_record,
+        [_attendance(Attendance_Type.q, slack_id="U_Q"), _attendance(Attendance_Type.pax, visitor=7)],
+    )
+
+    assert _visitor_options(blocks) == [("Mainframe", "7")]
+    assert blocks[actions.BACKBLAST_Q]["optional"] is False
+    assert "hint" not in blocks[actions.BACKBLAST_Q]
+    assert blocks[actions.BACKBLAST_PAX]["optional"] is False
+    # The next form opened starts from the unchanged original.
+    assert next(b for b in forms.BACKBLAST_FORM.blocks if b.action == actions.BACKBLAST_Q).optional is False
+
+
+def test_a_second_q_with_no_account_here_is_shown_as_a_co_q(region_record):
+    blocks = _opened_form_blocks(
+        region_record,
+        [_attendance(Attendance_Type.q, visitor=7), _attendance(Attendance_Type.q, slack_id="U_Q")],
+    )
+
+    assert blocks[actions.BACKBLAST_Q]["element"]["initial_user"] == "U_Q"
+    assert _visitor_options(blocks) == [("Mainframe (Co-Q)", "co_q:7")]
+
+
+def _with_visitors(submission_body, posting_context, options, *, q=None, pax=("U_PAX",)):
+    """Submit with these "PAX not in this Slack space" values, and `q` picked as the Q."""
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_Q][actions.BACKBLAST_Q]["selected_user"] = q
+    values[actions.BACKBLAST_PAX][actions.BACKBLAST_PAX]["selected_users"] = list(pax)
+    values[actions.USER_OPTION_LOAD] = {
+        actions.USER_OPTION_LOAD: {
+            "type": "multi_external_select",
+            "selected_options": [{"value": value} for value in options],
+        }
+    }
+    picked = {int(value.rpartition(":")[2]) for value in options}
+    posting_context.db_manager.find_records.side_effect = lambda model, filters, **kwargs: (
+        [user for user_id, user in VISITORS.items() if user_id in picked] if "joinedloads" in kwargs else []
+    )
+    posting_context.get_user.side_effect = lambda slack_id, *_a, **_k: SimpleNamespace(
+        user_id=ATTENDEE_IDS[slack_id], slack_id=slack_id, user_name=slack_id, avatar_url=None
+    )
+
+
+@pytest.mark.parametrize("edit, send", [(True, "Send now"), (False, "Send now"), (False, "Save and send later")])
+def test_leaders_with_no_account_here_keep_their_roles(submission_body, posting_context, region_record, edit, send):
+    _with_visitors(submission_body, posting_context, ["q:7", "co_q:8"])
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit, send=send)
+
+    assert saved["qUserId"] == 7
+    assert saved["coQUserIds"] == [8]
+    assert sorted(saved["paxUserIds"]) == [3, 7, 8]
+    assert saved["paxCount"] == 3
+    assert "\nQ: Mainframe , Patch <!here>\n" in saved["backblast"]
+
+
+def test_a_visiting_q_is_named_on_the_post_without_notifying_anyone(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["q:7", "co_q:8"])
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert "\n*Q*: Mainframe, Patch &lt;!here&gt;\n" in _posted_text(posting_context)
+    post = posting_context.client.chat_postMessage.call_args.kwargs
+    assert post["username"] == "Mainframe (via F3 Nation)"
+    assert post["icon_url"] == "https://example.com/7.png"
+
+
+def test_a_visiting_co_q_is_listed_after_the_local_ones(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["co_q:7"], q="U_Q")
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_COQ] = {
+        actions.BACKBLAST_COQ: {"type": "multi_users_select", "selected_users": ["U_COQ"]}
+    }
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert (saved["qUserId"], saved["coQUserIds"]) == (1, [2, 7])
+    assert "\n*Q*: <@U_Q>, <@U_COQ>, Mainframe\n" in _posted_text(posting_context)
+
+
+def test_picking_a_q_here_replaces_the_visiting_q_who_stays_a_pax(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["q:7"], q="U_Q")
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert (saved["qUserId"], saved["coQUserIds"]) == (1, [])
+    assert sorted(saved["paxUserIds"]) == [1, 3, 7]
+
+
+def test_a_leader_removed_and_searched_for_again_is_a_pax(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["7"], q="U_Q")
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert (saved["qUserId"], saved["coQUserIds"]) == (1, [])
+    assert 7 in saved["paxUserIds"]
+
+
+def test_a_visiting_q_can_be_the_only_attendee(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["q:7"], pax=())
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert (saved["qUserId"], saved["paxUserIds"], saved["paxCount"]) == (7, [7], 1)
+
+
+def test_a_visiting_q_whose_user_is_gone_stops_the_save(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["q:9"])
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True, saves=False)
+
+    posting_context.client.chat_update.assert_not_called()
+    assert "no Q" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
+
+
+@pytest.mark.parametrize("q, options, refused", [(None, ["7"], True), (None, ["q:7"], False), ("U_Q", ["7"], False)])
+def test_a_backblast_left_with_no_q_is_refused_in_the_form(
+    submission_body, posting_context, monkeypatch, q, options, refused
+):
+    import main
+
+    _with_visitors(submission_body, posting_context, options, q=q)
+    submission_body["type"] = "view_submission"
+    submission_body["view"]["callback_id"] = actions.BACKBLAST_EDIT_CALLBACK_ID
+    submission_body["team"] = {"id": "T_TEST"}
+    handler = MagicMock(__name__="handle_backblast_post")
+    monkeypatch.setitem(
+        main.MAIN_MAPPER["view_submission"], actions.BACKBLAST_EDIT_CALLBACK_ID, (handler, False, False)
+    )
+    monkeypatch.setattr(main, "get_region_record", MagicMock())
+    ack = MagicMock()
+
+    main.main_response(submission_body, MagicMock(), MagicMock(), ack, {})
+
+    if refused:
+        ack.assert_called_once_with(response_action="errors", errors={actions.BACKBLAST_Q: ANY})
+        handler.assert_not_called()
+    else:
+        ack.assert_called_once_with()
+        handler.assert_called_once()
