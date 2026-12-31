@@ -19,22 +19,23 @@ def postgres_schema():
 
 
 @pytest.mark.parametrize(
-    "region_id, event_id, is_active, removed",
+    "region_id, event_id, change, removed",
     [
-        (REGION_ID, 100, True, True),
-        (REGION_ID, 100, False, True),
-        (REGION_ID + 500, 100, True, False),
-        (REGION_ID, 101, True, False),
+        (REGION_ID, 100, None, True),
+        (REGION_ID, 100, f"UPDATE event_instances SET org_id = {REGION_ID}", True),
+        (REGION_ID, 100, "UPDATE event_instances SET is_active = false", True),
+        (REGION_ID + 500, 100, None, False),
+        (REGION_ID, 101, None, False),
     ],
-    ids=["in the region", "canceled", "in another region", "deleted"],
+    ids=["in the region", "owned by the region itself", "canceled", "in another region", "deleted"],
 )
 def test_only_a_workout_still_in_the_region_is_removed(
-    isolated_postgres, monkeypatch, region_id, event_id, is_active, removed
+    isolated_postgres, monkeypatch, region_id, event_id, change, removed
 ):
     seed_event(isolated_postgres, start_date=date(2026, 3, 7))
-    if not is_active:
+    if change:
         with isolated_postgres.begin() as connection:
-            connection.exec_driver_sql("UPDATE event_instances SET is_active = false")
+            connection.exec_driver_sql(change)
     dismiss, redraw = MagicMock(), MagicMock()
     monkeypatch.setattr(backblast, "dismiss_backblast", dismiss)
     monkeypatch.setattr(backblast, "build_missing_backblasts_form", redraw)

@@ -1045,7 +1045,7 @@ def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fa
     client.chat_postMessage.assert_called_once()
 
 
-def _remove_from_list(api, *, admin_id=1, client=None):
+def _remove_from_list(api, *, admin_id=1, site_q_ids=(), client=None):
     """User 1 of region 1 taps Remove from List on event 100. Returns the patched redraw of the list."""
     body = {
         "user": {"id": "U_ADMIN"},
@@ -1064,7 +1064,7 @@ def _remove_from_list(api, *, admin_id=1, client=None):
         patch("features.backblast.build_missing_backblasts_form", redraw),
         patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
         patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=admin_id),)]),
-        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.get_aoq_users", return_value=[SimpleNamespace(id=i) for i in site_q_ids]),
         patch("features.backblast.DbManager.find_first_record", return_value=event),
     ):
         try:
@@ -1098,6 +1098,18 @@ def test_remove_from_list_raises_and_leaves_the_list_when_the_save_fails():
 
     assert error.status_code == 500
     redraw.assert_not_called()
+
+
+def test_remove_from_list_saves_for_a_site_q_who_is_not_an_admin():
+    api = MagicMock()
+    api.post.return_value = {"eventInstanceId": 100, "kind": "removed_from_list"}
+
+    _, error = _remove_from_list(api, admin_id=2, site_q_ids=[1])
+
+    assert error is None
+    api.post.assert_called_once_with(
+        "/v1/event-instance/id/100/backblast-dismissal", json={"kind": "removed_from_list"}
+    )
 
 
 def test_remove_from_list_refuses_someone_who_lost_their_role_since_the_list_was_drawn():
