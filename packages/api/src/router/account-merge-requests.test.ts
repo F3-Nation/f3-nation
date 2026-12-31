@@ -459,6 +459,20 @@ describe("Slack", () => {
     ]);
   });
 
+  it("still checks an old email whose account was deleted", async () => {
+    const { id } = await create();
+    await db.delete(schema.users).where(eq(schema.users.id, ids.old));
+    await allowRefresh(id);
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(profile(address("old")));
+
+    await accountMerge.refreshSlack({ requestId: id });
+
+    expect(await emailRow(id)).toMatchObject({
+      oldUserId: null,
+      slackResult: [{ userName: "old.pax", status: "holds_email" }],
+    });
+  });
+
   it("refuses to refresh a closed request", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(profile(address("old")));
     const { id } = await create();

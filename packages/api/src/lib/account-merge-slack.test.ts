@@ -90,6 +90,7 @@ describe("checkSlack", () => {
       "clear",
     ],
     ["an email we may not read", { profile: {} }, "could_not_check"],
+    ["no profile we may read", {}, "could_not_check"],
   ])("handles a profile that has %s", async (_name, user, status) => {
     await addProfile({ userId });
     fetchMock.mockResolvedValue(member(user));
@@ -122,6 +123,13 @@ describe("checkSlack", () => {
     expect(await check()).toMatchObject([{ status: "check_failed" }]);
     fetchMock.mockResolvedValueOnce(new Response("<html>", { status: 502 }));
     expect(await check()).toMatchObject([{ status: "check_failed" }]);
+    // Neither a member nor an error: nothing to clear the profile by.
+    fetchMock.mockResolvedValueOnce(answer({ ok: true }));
+    expect(await check()).toMatchObject([{ status: "check_failed" }]);
+    expect(logger.logWarn).toHaveBeenLastCalledWith(
+      "api.account_merge.slack_check_failed",
+      { slackTeamId: tag, reason: "unknown_error" },
+    );
   });
 
   it.each([null, " "])("doesn't ask with the token %j", async (token) => {

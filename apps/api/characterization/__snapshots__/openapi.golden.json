@@ -3862,6 +3862,7 @@
                                                 "emergencyNotes",
                                                 "start_date_override",
                                                 "brought_by",
+                                                "battle_buddy",
                                                 "f3_name_origin",
                                                 "my_f3_why"
                                               ],
@@ -4900,6 +4901,7 @@
                                             "emergencyNotes",
                                             "start_date_override",
                                             "brought_by",
+                                            "battle_buddy",
                                             "f3_name_origin",
                                             "my_f3_why"
                                           ],
@@ -5920,6 +5922,7 @@
                                             "emergencyNotes",
                                             "start_date_override",
                                             "brought_by",
+                                            "battle_buddy",
                                             "f3_name_origin",
                                             "my_f3_why"
                                           ],
@@ -6940,6 +6943,7 @@
                                             "emergencyNotes",
                                             "start_date_override",
                                             "brought_by",
+                                            "battle_buddy",
                                             "f3_name_origin",
                                             "my_f3_why"
                                           ],
@@ -7981,6 +7985,7 @@
                                             "emergencyNotes",
                                             "start_date_override",
                                             "brought_by",
+                                            "battle_buddy",
                                             "f3_name_origin",
                                             "my_f3_why"
                                           ],
@@ -9028,6 +9033,7 @@
                                             "emergencyNotes",
                                             "start_date_override",
                                             "brought_by",
+                                            "battle_buddy",
                                             "f3_name_origin",
                                             "my_f3_why"
                                           ],
