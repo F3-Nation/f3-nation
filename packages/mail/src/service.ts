@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import type Mail from "nodemailer/lib/mailer";
+import type SMTPConnection from "nodemailer/lib/smtp-connection";
 import type SMTPTransport from "nodemailer/lib/smtp-transport";
 
 import { env } from "@acme/env";
@@ -139,7 +140,14 @@ export class MailService {
             })
             .catch((error: Error) => {
               sentInfo.push(error);
-              console.error("Email send failed:", error);
+              // The error itself holds the recipient's address.
+              const { code, responseCode, command } =
+                error as SMTPConnection.SMTPError;
+              console.error("Email send failed:", {
+                code,
+                responseCode,
+                command,
+              });
             });
         }),
       );

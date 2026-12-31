@@ -57,5 +57,8 @@ export type FeedbackInput = z.input<typeof FeedbackInputSchema>;
 export const FeedbackOutputSchema = z.object({
   reference: z.string().describe("The ticket's reference, e.g. #42"),
   url: z.url().optional().describe("Link to the ticket, when it has one"),
+  emailSent: z
+    .boolean()
+    .describe("Whether the confirmation email was sent to the sender"),
 });
 export type FeedbackOutput = z.infer<typeof FeedbackOutputSchema>;

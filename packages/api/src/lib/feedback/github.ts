@@ -4,8 +4,6 @@ import { ORPCError } from "@orpc/server";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
-import type { FeedbackType } from "@acme/validators/feedback";
-
 import { logError } from "../../logger";
 import { getAdminUserUrl } from "../admin-url";
 import type {
@@ -14,23 +12,22 @@ import type {
   FeedbackSubmitter,
   FeedbackTicket,
 } from "./destination";
-import { ticketNotCreated, ticketUnconfirmed } from "./destination";
+import {
+  FEEDBACK_TYPE_NAMES,
+  submitterIdOf,
+  ticketNotCreated,
+  ticketUnconfirmed,
+} from "./destination";
 import { removeContactDetails, toCodeBlock } from "./public-text";
 
 const API_URL = "https://api.github.com";
 
-// Covers both requests. A caller must wait longer than this for the API's
-// answer, or it never hears whether the ticket was created.
+// Covers both requests. A caller must wait longer than this, plus the time
+// allowed for the confirmation email, or it never hears whether the ticket was
+// created.
 const TIMEOUT_MS = 8_000;
 
 const MAX_TITLE_TEXT = 80;
-
-const TYPE_NAMES: Record<FeedbackType, string> = {
-  bug: "Bug",
-  idea: "Idea",
-  question: "Question",
-  other: "Other",
-};
 
 const APP_LABELS = new Map([
   ["map", "app: map"],
@@ -57,12 +54,6 @@ const describeSubmitter = (submitter: FeedbackSubmitter): string => {
   return url ? `[${name}](${url})` : name;
 };
 
-/** Says whose message was lost, without their name or email. */
-const submitterIdOf = (submitter: FeedbackSubmitter) =>
-  submitter.kind === "user"
-    ? { userId: submitter.userId }
-    : { apiKeyId: submitter.apiKeyId };
-
 /** What tells a rate limit from a missing permission in a refusal. */
 const refusalOf = ({ headers }: Response) => ({
   githubRequestId: headers.get("x-github-request-id"),
@@ -78,13 +69,13 @@ const titleOf = ({ type, message }: Feedback): string => {
     characters.length > MAX_TITLE_TEXT
       ? `${characters.slice(0, MAX_TITLE_TEXT - 1).join("")}…`
       : firstLine;
-  return `Feedback (${TYPE_NAMES[type]}): ${text}`;
+  return `Feedback (${FEEDBACK_TYPE_NAMES[type]}): ${text}`;
 };
 
 const bodyOf = (feedback: Feedback): string => {
   const { type, app, appVersion, page, browser, screen } = feedback;
   const details = [
-    `Type: ${TYPE_NAMES[type]}`,
+    `Type: ${FEEDBACK_TYPE_NAMES[type]}`,
     `App: ${appVersion ? `${app} ${appVersion}` : app}`,
     page && `Page: ${removeContactDetails(page)}`,
     browser && `Browser: ${removeContactDetails(browser)}`,

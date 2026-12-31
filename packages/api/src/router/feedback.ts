@@ -8,7 +8,12 @@ import {
 } from "@acme/validators/feedback";
 
 import { getFeedbackDestination } from "../feedback-config";
-import type { FeedbackSubmitter } from "../lib/feedback/destination";
+import { sendFeedbackConfirmation } from "../lib/feedback/confirmation";
+import type {
+  Feedback,
+  FeedbackSubmitter,
+  FeedbackTicket,
+} from "../lib/feedback/destination";
 import { ticketUnconfirmed } from "../lib/feedback/destination";
 import { logError } from "../logger";
 import type { Context } from "../shared";
@@ -88,7 +93,7 @@ export const feedbackRouter = {
       tags: ["feedback"],
       summary: "Send feedback",
       description:
-        "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email couldn't be sent, and the ticket exists all the same. In Staging only F3's test addresses get email. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
     })
     .output(FeedbackOutputSchema)
     .handler(async ({ context, input }) => {
@@ -105,13 +110,17 @@ export const feedbackRouter = {
       }
       await assertWithinLimit(submitter);
 
+      const feedback: Feedback = { ...details, submitter };
+      let ticket: FeedbackTicket;
       try {
-        return await destination.submit({ ...details, submitter });
+        ticket = await destination.submit(feedback);
       } catch (error) {
         if (error instanceof ORPCError) throw error;
         logError("api.feedback.submit_failed", { app: input.app }, error);
         // The failure may have come after the ticket was created.
         throw ticketUnconfirmed();
       }
+      const emailSent = await sendFeedbackConfirmation(feedback, ticket);
+      return { ...ticket, emailSent };
     }),
 };

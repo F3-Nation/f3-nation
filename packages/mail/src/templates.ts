@@ -2,6 +2,7 @@
  * Email template identifiers
  */
 export enum Templates {
+  feedbackConfirmation = "feedback-confirmation",
   feedbackForm = "feedback-form",
   mapChangeRequest = "map-change-request",
   regionInABox = "region-in-a-box",
@@ -25,6 +26,16 @@ export interface FeedbackFormData {
   email: string;
   subject: string;
   description: string;
+}
+
+/**
+ * Copy of their feedback emailed to the sender
+ */
+export interface FeedbackConfirmationData {
+  typeName: string;
+  message: string;
+  reference: string;
+  url?: string;
 }
 
 /**
@@ -52,6 +63,7 @@ export interface RegionInABoxData {
  * Template data types mapped by template
  */
 export interface TemplateType {
+  [Templates.feedbackConfirmation]: FeedbackConfirmationData;
   [Templates.feedbackForm]: FeedbackFormData;
   [Templates.mapChangeRequest]: MapChangeRequestData;
   [Templates.regionInABox]: RegionInABoxData;
@@ -79,6 +91,34 @@ const emailStyles = `
 export const templateRenderers: {
   [K in Templates]: (data: TemplateType[K]) => string;
 } = {
+  [Templates.feedbackConfirmation]: (data: FeedbackConfirmationData) => `<html>
+  <head><style>${emailStyles}</style></head>
+  <body>
+    <div class="container">
+      <div class="header">We got your feedback</div>
+      <div class="content">
+        <p>Thank you. F3 tech support has a ticket for it, with the reference
+          <span class="highlight">${escapeHtml(data.reference)}</span>.</p>
+
+        <div class="field-label">Type:</div>
+        <div class="field-value">${escapeHtml(data.typeName)}</div>
+
+        <div class="field-label">What you wrote:</div>
+        <div class="field-value" style="white-space: pre-wrap">${escapeHtml(data.message)}</div>
+${
+  data.url
+    ? `
+        <p><a href="${escapeHtml(data.url)}" class="action-button">View ticket</a></p>`
+    : ""
+}
+      </div>
+      <div class="footer">
+        This is an automated message from F3 Nation. Please do not reply to this email.
+      </div>
+    </div>
+  </body>
+</html>`,
+
   [Templates.feedbackForm]: (data: FeedbackFormData) => `<html>
   <head><style>${emailStyles}</style></head>
   <body>
