@@ -323,6 +323,68 @@ _SCHEMAS = (
     ),
     ExpectedSchema(
         "event_info",
+        "event_info.v2",
+        _columns(
+            ("id", "INTEGER"),
+            ("org_id", "INTEGER"),
+            ("location_id", "INTEGER"),
+            ("series_id", "INTEGER"),
+            ("highlight", "BOOLEAN"),
+            ("start_date", "DATE"),
+            ("end_date", "DATE"),
+            ("start_time", "VARCHAR"),
+            ("end_time", "VARCHAR"),
+            ("name", "VARCHAR"),
+            ("description", "VARCHAR"),
+            ("pax_count", "INTEGER"),
+            ("fng_count", "INTEGER"),
+            ("preblast", "VARCHAR"),
+            ("backblast", "VARCHAR"),
+            ("meta", "JSON"),
+            ("created", "TIMESTAMP"),
+            ("updated", "TIMESTAMP"),
+            ("series_name", "VARCHAR"),
+            ("series_description", "VARCHAR"),
+            ("ao_org_id", "INTEGER"),
+            ("ao_name", "VARCHAR"),
+            ("ao_description", "VARCHAR"),
+            ("ao_logo_url", "VARCHAR"),
+            ("ao_website", "VARCHAR"),
+            ("ao_meta", "JSON"),
+            ("region_org_id", "INTEGER"),
+            ("region_name", "VARCHAR"),
+            ("region_description", "VARCHAR"),
+            ("region_logo_url", "VARCHAR"),
+            ("region_website", "VARCHAR"),
+            ("region_meta", "JSON"),
+            ("area_org_id", "INTEGER"),
+            ("area_name", "VARCHAR"),
+            ("territory_org_id", "INTEGER"),
+            ("territory_name", "VARCHAR"),
+            ("sector_org_id", "INTEGER"),
+            ("sector_name", "VARCHAR"),
+            ("location_name", "VARCHAR"),
+            ("location_description", "VARCHAR"),
+            ("location_latitude", "DOUBLE"),
+            ("location_longitude", "DOUBLE"),
+            ("bootcamp_ind", "DOUBLE"),
+            ("run_ind", "DOUBLE"),
+            ("ruck_ind", "DOUBLE"),
+            ("first_f_ind", "DOUBLE"),
+            ("second_f_ind", "DOUBLE"),
+            ("third_f_ind", "DOUBLE"),
+            ("pre_workout_ind", "DOUBLE"),
+            ("off_the_books_ind", "DOUBLE"),
+            ("vq_ind", "DOUBLE"),
+            ("convergence_ind", "DOUBLE"),
+            ("all_types", "VARCHAR[]"),
+            ("all_tags", "VARCHAR[]"),
+            ("event_type_ids", "INTEGER[]"),
+            ("event_tag_ids", "INTEGER[]"),
+        ),
+    ),
+    ExpectedSchema(
+        "event_info",
         "event_info.v1",
         _columns(
             ("id", "INTEGER"),
@@ -474,6 +536,10 @@ _SCHEMAS = (
 
 SCHEMAS_BY_VERSION = MappingProxyType({(schema.dataset, schema.schema_version): schema for schema in _SCHEMAS})
 SCHEMAS_BY_NAME = MappingProxyType(
-    {schema.dataset: schema for schema in _SCHEMAS if schema.schema_version not in {"pv_pax.v2", "pv_events.v2"}}
+    {
+        schema.dataset: schema
+        for schema in _SCHEMAS
+        if schema.schema_version not in {"pv_pax.v2", "pv_events.v2", "event_info.v1"}
+    }
 )
 SCHEMA_REGISTRY = SCHEMAS_BY_NAME

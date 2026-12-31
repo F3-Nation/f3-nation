@@ -120,6 +120,41 @@ def test_preblast_selector_emits_unscheduled_event_confirmation(view_source):
     }
 
 
+def test_preblast_selector_shortens_a_long_event_button():
+    region = MagicMock(spec=SlackSettings)
+    region.org_id = 10
+    long_event = SimpleNamespace(
+        id=42,
+        start_date=date(2026, 10, 12),
+        org=SimpleNamespace(name="A" * 61),
+        event_types=[SimpleNamespace(name="Bootcamp")],
+    )
+    short_event = SimpleNamespace(
+        id=43,
+        start_date=date(2026, 10, 13),
+        org=SimpleNamespace(name="Test AO"),
+        event_types=[SimpleNamespace(name="Bootcamp"), SimpleNamespace(name="Ruck")],
+    )
+    client = MagicMock()
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.event_preblast.upcoming_qs_awaiting_preblast", return_value=[long_event, short_event]),
+    ):
+        build_event_preblast_select_form(
+            {"user": {"id": "U_TEST"}, actions.LOADING_ID: "V_PREBLAST"}, client, MagicMock(), {}, region
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    buttons = {
+        element["action_id"]: element["text"]["text"]
+        for block in view["blocks"]
+        for element in block.get("elements", [])
+    }
+    assert buttons[f"{actions.EVENT_PREBLAST_FILL_BUTTON}_42"] == "10/12 " + "A" * 61 + " Bootca…"
+    assert buttons[f"{actions.EVENT_PREBLAST_FILL_BUTTON}_43"] == "10/13 Test AO Bootcamp / Ruck"
+
+
 class PreblastViewsTest(unittest.TestCase):
     def setUp(self):
         self.service = PreblastService()
@@ -946,6 +981,50 @@ def test_hc_un_hc_button_hcs_a_non_q_non_attendee(cached_attendees):
     preblast_service.remove_hc.assert_not_called()
     thread_reply.assert_called_once()
     assert thread_reply.call_args.kwargs["is_hc"] is True
+
+
+@pytest.mark.parametrize("in_modal", [True, False])
+@pytest.mark.parametrize("saved_type", list(Attendance_Type))
+def test_an_hc_redraws_the_preblast_but_announces_only_a_saved_pax_record(current_preblast, saved_type, in_modal):
+    # Someone else can make the user the Q or a Co-Q after their roster was read; the API then keeps that role.
+    preblast_service = MagicMock()
+    preblast_service.add_hc.return_value = AttendanceData(
+        id=1, event_instance_id=42, user_id=8, attendance_type=saved_type
+    )
+    attendance_service = MagicMock()
+    attendance_service.get_planned_for_event_instance.return_value = []
+    body = _hc_un_hc_body()
+    if in_modal:
+        body["view"] = {"id": "V_TEST", "private_metadata": '{"event_instance_id":42,"preblast_ts":"1.0"}'}
+        body["actions"][0]["action_id"] = actions.EVENT_PREBLAST_HC
+    info = SimpleNamespace(
+        attendance_records=[],
+        preblast_blocks=[],
+        event_record=SimpleNamespace(meta={"preblast_post_channel_id": "C_PREBLAST"}, preblast_ts=1700000000.0001),
+    )
+    current_preblast.get_by_id.return_value = info.event_record
+    client = MagicMock()
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=8)),
+        patch("features.calendar.event_preblast._build_preblast_service", return_value=preblast_service),
+        patch("features.calendar.event_preblast._build_attendance_service", return_value=attendance_service),
+        patch("features.calendar.event_preblast.build_preblast_info", return_value=info),
+        patch("features.calendar.event_preblast.get_user_names", return_value=([], [])),
+        patch("features.calendar.event_preblast.get_preblast_channel", return_value="C_PREBLAST"),
+        patch("features.calendar.event_preblast.post_hc_thread_reply") as thread_reply,
+        patch("features.calendar.event_preblast.build_event_preblast_form"),
+    ):
+        handle_event_preblast_action(body, client, MagicMock(), {}, MagicMock())
+
+    client.chat_update.assert_called_once()
+    if saved_type == Attendance_Type.pax:
+        thread_reply.assert_called_once()
+        # Positional: client, logger, region record, then the channel, thread and member.
+        assert thread_reply.call_args.args[3:] == ("C_PREBLAST", "1700000000.000100", "U_ACTOR")
+        assert thread_reply.call_args.kwargs == {"is_hc": True, "event_instance_id": 42}
+    else:
+        thread_reply.assert_not_called()
 
 
 def test_in_modal_hc_is_made_on_behalf_of_the_slack_user():

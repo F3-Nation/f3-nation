@@ -2,16 +2,23 @@ import logging
 import os
 import sys
 
-from sqlalchemy import case, select, update
+from sqlalchemy import and_, select
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
-from f3_data_models.models import Attendance, EventInstance, Org, Org_x_SlackSpace, SlackSpace, SlackUser, User
+from f3_data_models.models import Org, Org_Type, Org_x_SlackSpace, SlackSpace, SlackUser, User
 from f3_data_models.utils import DbManager, get_session
 from slack_sdk.errors import SlackApiError
 
+from infrastructure.api_client.client import get_f3_api_client
 from utilities.constants import is_production_deployment
 from utilities.helper_functions import create_user, is_deactivated_slack_user, safe_get, slack_identity_error_context
 from utilities.slack_tokens.client import slack_client_for_team
+
+# The most users the API accepts in one backfill call.
+HOME_REGION_BATCH_SIZE = 500
+# The most fallback regions the API accepts for one user.
+HOME_REGION_MAX_FALLBACKS = 20
+HOME_REGION_TIMEOUT_SECONDS = 60
 
 
 def _log_sync_failure(team_id: str, error: Exception) -> None:
@@ -126,62 +133,102 @@ def update_slack_users(force=False):
         raise RuntimeError(f"Slack user sync failed for {len(failed_team_ids)} workspace(s)")
 
 
+def _users_without_home_region() -> list[dict]:
+    """
+    Every user with no home region, with the regions of their Slack workspaces as fallbacks.
+
+    The API stores the first usable one, so they are in order of preference: the Slack account
+    updated last, then the lowest account ID, then the lowest region ID.
+    """
+    query = (
+        select(User.id, Org.id)
+        .select_from(User)
+        .outerjoin(SlackUser, SlackUser.user_id == User.id)
+        .outerjoin(SlackSpace, SlackSpace.team_id == SlackUser.slack_team_id)
+        .outerjoin(Org_x_SlackSpace, Org_x_SlackSpace.slack_space_id == SlackSpace.id)
+        .outerjoin(Org, and_(Org.id == Org_x_SlackSpace.org_id, Org.org_type == Org_Type.region))
+        .where(User.home_region_id.is_(None))
+        .order_by(
+            User.id,
+            SlackUser.slack_updated.desc().nulls_last(),
+            SlackUser.id,
+            Org.id,
+        )
+    )
+    fallbacks: dict[int, list[int]] = {}
+    with get_session() as session:
+        for user_id, region_id in session.execute(query):
+            regions = fallbacks.setdefault(user_id, [])
+            if region_id is not None and region_id not in regions:
+                regions.append(region_id)
+    return [
+        {"userId": user_id, "fallbackRegionIds": regions[:HOME_REGION_MAX_FALLBACKS]}
+        for user_id, regions in fallbacks.items()
+    ]
+
+
 def update_home_regions():
-    users_without_home_region = DbManager.find_records(cls=User, filters=[User.home_region_id.is_(None)])
-    print(f"Found {len(users_without_home_region)} users without home region.")
-    # option 1: find the first event they attended and set that region as their home region
-    # option 2: find the org_id from their slack user associations
-    if users_without_home_region:
-        with get_session() as session:
-            first_event_subquery = (
-                select(
-                    case(
-                        (Org.org_type == "region", Org.id),
-                        else_=Org.parent_id,
-                    ).label("region_id")
-                )
-                .select_from(EventInstance)
-                .join(Attendance, Attendance.event_instance_id == EventInstance.id)
-                .join(Org, Org.id == EventInstance.org_id)
-                .filter(Attendance.user_id == User.id)
-                .order_by(EventInstance.start_date, EventInstance.start_time)
-                .limit(1)
-                .correlate(User)
+    """
+    Ask the API to give a home region to every user who has none.
+
+    The API picks the region from the user's attendance, else from the Slack fallbacks sent here.
+    A failed batch is logged and the rest still run; a ``RuntimeError`` afterward reports how many
+    failed. The next run sends every user who still has no home region.
+    """
+    users = _users_without_home_region()
+    if not users:
+        return
+
+    api_client = get_f3_api_client()
+    batches = [users[i : i + HOME_REGION_BATCH_SIZE] for i in range(0, len(users), HOME_REGION_BATCH_SIZE)]
+    assigned = ineligible_fallbacks = unauthorized_regions = failed = 0
+    for batch in batches:
+        try:
+            result = api_client.post(
+                "/v1/user/home-region/backfill",
+                json={"users": batch},
+                timeout_seconds=HOME_REGION_TIMEOUT_SECONDS,
             )
+            assigned += len(result["assigned"])
+            ineligible_fallbacks += len(result["ineligibleFallbackUserIds"])
+            unauthorized_regions += len(result["unauthorizedRegionUserIds"])
+        except Exception as error:
+            _log_home_region_failure(error, batch)
+            failed += 1
 
-            slack_space_subquery = (
-                select(Org_x_SlackSpace.org_id)
-                .join(SlackSpace, SlackSpace.id == Org_x_SlackSpace.slack_space_id)
-                .join(SlackUser, SlackUser.slack_team_id == SlackSpace.team_id)
-                .filter(SlackUser.user_id == User.id)
-                .limit(1)
-                .correlate(User)
-            )
-
-            update_query = (
-                update(User)
-                .where(User.id.in_([user.id for user in users_without_home_region]))
-                .values(
-                    {
-                        User.home_region_id: case(
-                            (first_event_subquery.exists(), first_event_subquery.scalar_subquery()),
-                            (slack_space_subquery.exists(), slack_space_subquery.scalar_subquery()),
-                            else_=User.home_region_id,
-                        )
-                    }
-                )
-            )
-            session.execute(update_query)
-            session.commit()
+    logging.getLogger(__name__).info(
+        "slack.home_region.refresh_summary candidates=%s assigned=%s ineligible_fallbacks=%s unauthorized_regions=%s",
+        len(users),
+        assigned,
+        ineligible_fallbacks,
+        unauthorized_regions,
+        extra={
+            "json_fields": {
+                "event": "slack.home_region.refresh_summary",
+                "candidates": len(users),
+                "assigned": assigned,
+                "ineligible_fallbacks": ineligible_fallbacks,
+                "unauthorized_regions": unauthorized_regions,
+            }
+        },
+    )
+    if failed:
+        raise RuntimeError(f"Home-region backfill failed for {failed} of {len(batches)} batches")
 
 
-def _log_home_region_failure(error: Exception) -> None:
-    """Log the exception type only: exception text can embed query data."""
-    error_type = type(error).__name__
+def _log_home_region_failure(error: Exception, batch: list[dict] | None = None) -> None:
+    """Log no exception text: it can embed query or response data."""
+    fields = {"event": "slack.home_region.refresh_failed", "error_type": type(error).__name__}
+    status = getattr(error, "status_code", None)
+    if status is not None:
+        fields["status"] = str(status)
+    if batch:
+        fields["first_user_id"] = batch[0]["userId"]
+        fields["last_user_id"] = batch[-1]["userId"]
     logging.getLogger(__name__).error(
         "slack.home_region.refresh_failed error_type=%s",
-        error_type,
-        extra={"json_fields": {"event": "slack.home_region.refresh_failed", "error_type": error_type}},
+        fields["error_type"],
+        extra={"json_fields": fields},
     )
 
 

@@ -40,7 +40,7 @@ variable "services" {
 }
 
 variable "project_iam_bindings" {
-  description = "The project's whole IAM policy, role => members, Google's service agents included. The module adds no project-level grant of its own."
+  description = "The project's whole IAM policy, role => members, including the roles that Google's service agents of the enabled APIs hold. The module adds no project-level grant of its own."
   type        = map(set(string))
 }
 
@@ -50,10 +50,22 @@ variable "extra_service_accounts" {
   default     = []
 }
 
+variable "alert_metrics" {
+  description = "Declare the log-based counters the production alert policies read (modules/log-metrics). Set in production stacks only: infra/monitoring alerts on production projects."
+  type        = bool
+  default     = false
+}
+
 variable "secrets" {
   description = "Every Secret Manager secret in the project, secret ID => members that may read it besides the runtime account. The runtime account may read the secrets env_secrets and retained_secrets name. Values are added outside tofu so they never reach state."
   type        = map(set(string))
   default     = {}
+}
+
+variable "buckets" {
+  description = "Names of every Cloud Storage bucket the project may hold. The plan warns while the project has any other. Checked while storage.googleapis.com or storage-api.googleapis.com is enabled."
+  type        = set(string)
+  default     = []
 }
 
 variable "env" {
@@ -80,6 +92,20 @@ variable "retained_secrets" {
   validation {
     condition     = alltrue([for id in var.retained_secrets : contains(keys(var.secrets), id)])
     error_message = "Every retained secret must be declared in secrets."
+  }
+}
+
+variable "deletable_secrets" {
+  description = "Secrets about to be removed, whose deletion protection is off so the apply that drops them from secrets can delete them. Each must be a key of secrets that env_secrets doesn't mount."
+  type        = set(string)
+  default     = []
+
+  validation {
+    condition = alltrue([
+      for id in var.deletable_secrets :
+      contains(keys(var.secrets), id) && !contains(values(var.env_secrets), id)
+    ])
+    error_message = "Every deletable secret must be declared in secrets and not mounted."
   }
 }
 

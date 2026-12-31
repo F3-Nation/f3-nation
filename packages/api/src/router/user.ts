@@ -1,13 +1,20 @@
-import { getTableColumns } from "drizzle-orm";
+import {
+  backfillHomeRegions,
+  HOME_REGION_BACKFILL_MAX_FALLBACKS,
+  HOME_REGION_BACKFILL_MAX_USERS,
+  HOME_REGION_SOURCES,
+} from "../lib/home-region-backfill";
 import { lockHomeRegion } from "../lib/lock-home-region";
 import { rejectStravaMetadata } from "../lib/user-metadata";
 import chunk from "lodash/chunk";
-import { and, eq, inArray, schema, sql } from "@acme/db";
+import { and, asc, eq, inArray, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ERRORS } from "@acme/shared/app/errors";
 import { isValidEmail, queryBooleanSchema } from "@acme/shared/app/functions";
 import {
+  Permission,
   ROLE_ORG_TYPES,
+  isServiceRole,
   roleAllowedOnOrgType,
 } from "@acme/shared/app/permissions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
@@ -22,12 +29,12 @@ import {
   checkHasRoleOnOrg,
 } from "../check-has-role-on-org";
 import { ACT_FOR_USERS_ROLE } from "../acting-user";
-import { STRAVA_CREDENTIALS_ROLE } from "../lib/strava-credentials";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { logDebug, logError, logInfo, logWarn } from "../logger";
 import {
+  apiUserColumns,
   buildSingleUserQuery,
   buildUserListQuery,
   checkUserPiiAccess,
@@ -42,8 +49,16 @@ import {
   userDetailOutputSchema,
   userListInputSchema,
   userListUserOutputSchema,
+  withTimestampWrites,
 } from "../lib/user";
-import { adminProcedure, editorProcedure } from "../shared";
+import type { ApiUserRow } from "../lib/user";
+import {
+  adminProcedure,
+  editorProcedure,
+  permissionProcedure,
+} from "../shared";
+
+const dbIdSchema = z.number().int().min(1).max(2147483647);
 
 const PII_FIELDS = new Set([
   "email",
@@ -396,7 +411,7 @@ export const userRouter = {
       const [existingUser] = input.id
         ? await ctx.db
             .select({
-              ...getTableColumns(schema.users),
+              ...apiUserColumns(),
               // Request-local row version detects intervening updates, even A → B → A.
               rowVersion: sql<string>`${schema.users}.xmin::text`,
             })
@@ -551,13 +566,12 @@ export const userRouter = {
           message: `The ${ACT_FOR_USERS_ROLE} role can only be given to an API key`,
         });
       }
-      if (
-        newRolesToInsert.some(
-          (role) => role.roleName === STRAVA_CREDENTIALS_ROLE,
-        )
-      ) {
+      const serviceRole = newRolesToInsert.find((role) =>
+        isServiceRole(role.roleName),
+      );
+      if (serviceRole) {
         throw new ORPCError("BAD_REQUEST", {
-          message: `The ${STRAVA_CREDENTIALS_ROLE} role can only be given to an API key`,
+          message: `The ${serviceRole.roleName} role can only be given to an API key`,
         });
       }
 
@@ -656,7 +670,7 @@ export const userRouter = {
 
       // The new address is unproven until its owner signs in with it.
       const saveSet = isEmailChange
-        ? { ...updateSet, emailVerified: null }
+        ? { ...updateSet, emailVerified: null, isEmailVerified: false }
         : updateSet;
 
       if (!input.id && !_email) {
@@ -677,19 +691,19 @@ export const userRouter = {
 
       logDebug("api.user.update_set", { updateFields: Object.keys(updateSet) });
 
-      let user: typeof schema.users.$inferSelect;
+      let user: ApiUserRow;
       try {
         user = await ctx.db.transaction(async (tx) => {
           const transactionDb = tx as unknown as AppDb;
           if (homeRegionChanged)
             await lockHomeRegion(transactionDb, newHomeRegionId);
-          let user: typeof schema.users.$inferSelect;
+          let user: ApiUserRow;
 
           if (input.id && !canEditProfile) {
             // Cannot edit profile data but can still manage roles.
             // Just fetch the existing user without modifying profile fields.
             const [existing] = await transactionDb
-              .select()
+              .select(apiUserColumns())
               .from(schema.users)
               .where(eq(schema.users.id, input.id));
             if (!existing) {
@@ -704,7 +718,7 @@ export const userRouter = {
                 sourceAdminCorrection && existingUser?.homeRegionId != null
                   ? await transactionDb
                       .update(schema.users)
-                      .set(saveSet)
+                      .set(withTimestampWrites(saveSet))
                       .where(
                         and(
                           eq(schema.users.id, existingUser.id),
@@ -715,15 +729,20 @@ export const userRouter = {
                           sql`${schema.users}.xmin::text = ${existingUser.rowVersion}`,
                         ),
                       )
-                      .returning()
+                      .returning(apiUserColumns())
                   : await transactionDb
                       .insert(schema.users)
-                      .values({ ...rest, email: normalizedEmail ?? "" })
+                      .values(
+                        withTimestampWrites({
+                          ...rest,
+                          email: normalizedEmail ?? "",
+                        }),
+                      )
                       .onConflictDoUpdate({
                         target: [schema.users.id],
-                        set: saveSet,
+                        set: withTimestampWrites(saveSet),
                       })
-                      .returning();
+                      .returning(apiUserColumns());
 
               const insertedUser = result[0];
               if (!insertedUser) {
@@ -852,6 +871,89 @@ export const userRouter = {
         ...shapeUserPii(user, hasPiiAccess),
         roles: updatedRoles,
       };
+    }),
+
+  backfillHomeRegions: permissionProcedure(Permission.EntitiesManage)
+    .input(
+      z.object({
+        users: z
+          .array(
+            z.object({
+              userId: dbIdSchema.describe("F3 user ID"),
+              fallbackRegionIds: z
+                .array(dbIdSchema)
+                .max(HOME_REGION_BACKFILL_MAX_FALLBACKS)
+                .optional()
+                .describe(
+                  "Regions to try, in order, when the user's attendance names none, for example the regions of their Slack workspaces",
+                ),
+            }),
+          )
+          .refine(
+            (users) =>
+              new Set(users.map(({ userId }) => userId)).size === users.length,
+            "Each user may be listed only once",
+          )
+          .describe(
+            `Users to give a home region, at most ${HOME_REGION_BACKFILL_MAX_USERS}`,
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/home-region/backfill",
+      tags: ["user"],
+      summary: "Fill in missing home regions",
+      description: `Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets the first of \`fallbackRegionIds\` that is an active region with active ancestors, and keeps no home region if none is. Only a region where the caller has the permission is given: a fallback elsewhere is passed over, and a user whose attendance names a region elsewhere is left unchanged. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than ${HOME_REGION_BACKFILL_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
+    })
+    .output(
+      z.object({
+        assigned: z
+          .array(
+            z.object({
+              userId: z.number().describe("F3 user ID"),
+              homeRegionId: z.number().describe("Home region now stored"),
+              source: z
+                .enum(HOME_REGION_SOURCES)
+                .describe(
+                  "Whether attendance or the fallback chose the region",
+                ),
+            }),
+          )
+          .describe("Users this request gave a home region"),
+        ineligibleFallbackUserIds: z
+          .array(z.number())
+          .describe(
+            "Users left without a home region because no fallback was usable: each is not an active region with active ancestors, is one the caller has no permission on, or moved in the org tree during the request",
+          ),
+        unauthorizedRegionUserIds: z
+          .array(z.number())
+          .describe(
+            "Users left without a home region because their attendance names a region the caller has no permission on, or one that moved in the org tree during the request",
+          ),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const [nation] = await ctx.db
+        .select({ id: schema.orgs.id })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.orgType, "nation"))
+        .orderBy(asc(schema.orgs.id))
+        .limit(1);
+      if (!nation) {
+        throw new ORPCError("INTERNAL_SERVER_ERROR", {
+          message: "F3 Nation is not set up",
+        });
+      }
+      await ctx.assertPermissionsOnOrg(nation.id);
+
+      if (input.users.length > HOME_REGION_BACKFILL_MAX_USERS) {
+        throw new ORPCError("PAYLOAD_TOO_LARGE", {
+          message: `At most ${HOME_REGION_BACKFILL_MAX_USERS} users per request`,
+        });
+      }
+
+      return backfillHomeRegions(ctx.db, input.users, ctx.session);
     }),
 
   delete: adminProcedure

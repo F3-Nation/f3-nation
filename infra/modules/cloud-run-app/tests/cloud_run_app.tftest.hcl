@@ -21,7 +21,7 @@ override_data {
 
 mock_provider "external" {
   mock_data "external" {
-    defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
+    defaults = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com", metrics = "" } }
   }
 }
 
@@ -136,6 +136,49 @@ run "secrets_are_deletion_protected" {
     condition     = alltrue([for s in google_secret_manager_secret.this : s.deletion_protection])
     error_message = "An older release's stack must fail to apply rather than delete a secret it lacks."
   }
+}
+
+run "lifts_protection_only_from_deletable_secrets" {
+  command = plan
+
+  variables {
+    deletable_secrets = ["unused-secret", "retained-secret"]
+  }
+
+  assert {
+    condition     = !google_secret_manager_secret.this["unused-secret"].deletion_protection && !google_secret_manager_secret.this["retained-secret"].deletion_protection
+    error_message = "A secret listed in deletable_secrets must be deletable by the apply that removes it."
+  }
+
+  assert {
+    condition     = google_secret_manager_secret.this["oauth-client-secret"].deletion_protection
+    error_message = "Secrets not listed in deletable_secrets must stay deletion-protected."
+  }
+
+  assert {
+    condition     = local.secret_readers["retained-secret"] == toset(["serviceAccount:runtime@p.iam.gserviceaccount.com"])
+    error_message = "A retained secret stays readable by the runtime account until it is removed, even once deletable."
+  }
+}
+
+run "rejects_a_deletable_secret_that_is_mounted" {
+  command = plan
+
+  variables {
+    deletable_secrets = ["oauth-client-secret"]
+  }
+
+  expect_failures = [var.deletable_secrets]
+}
+
+run "rejects_a_deletable_secret_that_isnt_declared" {
+  command = plan
+
+  variables {
+    deletable_secrets = ["missing-secret"]
+  }
+
+  expect_failures = [var.deletable_secrets]
 }
 
 run "a_placeholder_image_skips_the_release_lookup" {
@@ -255,4 +298,60 @@ run "rejects_a_liveness_timeout_longer_than_its_period" {
   }
 
   expect_failures = [var.liveness_probe]
+}
+
+run "declares_no_alert_metrics_by_default" {
+  command = plan
+
+  assert {
+    condition     = length(module.alert_metrics) == 0
+    error_message = "Only a production stack that asks for them declares the alert counters."
+  }
+}
+
+# The project's untracked-metric check fails this run unless the module
+# declares the counters it creates.
+run "declares_the_alert_metrics_when_asked" {
+  command = plan
+
+  override_data {
+    target = module.project.data.external.enabled_services
+    values = { result = { services = "iam.googleapis.com,logging.googleapis.com,run.googleapis.com,secretmanager.googleapis.com" } }
+  }
+
+  override_data {
+    target = module.project.data.external.log_metrics[0]
+    values = { result = { metrics = "app_error_count,cloudrun_platform_failure_count,error_pipeline_failure_count" } }
+  }
+
+  variables {
+    services      = ["iam.googleapis.com", "logging.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com"]
+    alert_metrics = true
+  }
+
+  assert {
+    condition     = length(module.alert_metrics) == 1 && module.alert_metrics[0].names == ["app_error_count", "cloudrun_platform_failure_count", "error_pipeline_failure_count"]
+    error_message = "A production stack that asks for the alert counters declares all three in its project."
+  }
+}
+
+# A bucket the project holds but buckets doesn't list fails this run through
+# the project module's untracked_buckets check, which is tested there.
+run "accepts_a_bucket_listed_in_buckets" {
+  command = plan
+
+  override_data {
+    target = module.project.data.external.enabled_services
+    values = { result = { services = "iam.googleapis.com,run.googleapis.com,secretmanager.googleapis.com,storage.googleapis.com" } }
+  }
+
+  override_data {
+    target = module.project.data.google_storage_buckets.live[0]
+    values = { buckets = [{ name = "app-uploads", labels = null, location = null, self_link = null, storage_class = null }] }
+  }
+
+  variables {
+    services = ["iam.googleapis.com", "run.googleapis.com", "secretmanager.googleapis.com", "storage.googleapis.com"]
+    buckets  = ["app-uploads"]
+  }
 }

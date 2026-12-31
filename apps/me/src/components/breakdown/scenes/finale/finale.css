@@ -1,0 +1,696 @@
+/*
+ * The finale: the card, the two ways out, and the last words.
+ *
+ * Everything ON the card is sized in multiples of --bb-finale-c (1% of the
+ * card's width, set in pixels by the scene), so it is the same card at any
+ * size. Everything that moves it (the deal, the flip, the sheen, the tilt)
+ * is on the wrappers around it.
+ */
+
+.bb-finale-scene {
+  /* The card's own quiet ink and rule, a touch stronger than the stage's */
+  --bb-finale-ink-3: rgba(246, 242, 234, 0.5);
+  --bb-finale-line: rgba(246, 242, 234, 0.16);
+  /* until the scene has measured the card */
+  --bb-finale-c: 3.4px;
+
+  align-items: stretch;
+
+  /* The fire the card is held up to */
+  .bb-finale-glow {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(
+        75% 46% at 50% 46%,
+        rgba(255, 122, 61, 0.2),
+        transparent 72%
+      ),
+      radial-gradient(
+        120% 50% at 50% 108%,
+        rgba(217, 72, 28, 0.22),
+        transparent 70%
+      );
+    pointer-events: none;
+    animation: bb-finale-breathe 5s 2.5s ease-in-out infinite alternate;
+  }
+
+  .bb-finale-head {
+    position: relative;
+    flex: none;
+  }
+
+  .bb-finale-head-title {
+    margin-top: 6px;
+    font-size: calc(var(--bb-u) * 8);
+  }
+
+  .bb-finale-slot {
+    position: relative;
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 14px 0;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Dealing it                                                        */
+  /* ---------------------------------------------------------------- */
+
+  .bb-finale-rig {
+    position: relative;
+    flex: none;
+    perspective: 1100px;
+  }
+
+  .bb-finale-tilt,
+  .bb-finale-float,
+  .bb-finale-deal,
+  .bb-finale-flip {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+  }
+
+  .bb-finale-tilt {
+    transition: transform 0.3s ease-out;
+  }
+
+  .bb-finale-float {
+    animation: bb-finale-float 9s 3s ease-in-out infinite;
+  }
+
+  .bb-finale-deal {
+    animation: bb-finale-deal 0.72s cubic-bezier(0.2, 1.2, 0.36, 1) both;
+  }
+
+  .bb-finale-flip {
+    animation: bb-finale-flip 0.7s 0.68s cubic-bezier(0.45, 0, 0.2, 1) both;
+  }
+
+  .bb-finale-back,
+  .bb-finale-front {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    border-radius: calc(var(--bb-finale-c) * 4.4);
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+    box-shadow:
+      0 0 0 1px rgba(255, 255, 255, 0.1),
+      0 calc(var(--bb-finale-c) * 6) calc(var(--bb-finale-c) * 16)
+        rgba(0, 0, 0, 0.6),
+      0 0 calc(var(--bb-finale-c) * 22) rgba(255, 122, 61, 0.2);
+  }
+
+  .bb-finale-back {
+    display: flex;
+    padding: calc(var(--bb-finale-c) * 4);
+    background: linear-gradient(155deg, #33160a 0%, #130c0b 55%, #07090d 100%);
+    transform: rotateY(180deg);
+  }
+
+  .bb-finale-back-frame {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(255, 122, 61, 0.5);
+    border-radius: calc(var(--bb-finale-c) * 2.4);
+    font-family: var(--bb-display);
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--bb-ember);
+  }
+
+  .bb-finale-back-year {
+    font-size: calc(var(--bb-finale-c) * 8);
+    letter-spacing: 0.3em;
+    margin-right: -0.3em;
+  }
+
+  .bb-finale-back-mark {
+    font-size: calc(var(--bb-finale-c) * 46);
+    line-height: 0.9;
+    color: transparent;
+    background: linear-gradient(
+      180deg,
+      var(--bb-ember-hot),
+      var(--bb-ember) 50%,
+      var(--bb-ember-deep)
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+  }
+
+  .bb-finale-back-name {
+    font-size: calc(var(--bb-finale-c) * 5);
+    letter-spacing: 0.22em;
+    margin-right: -0.22em;
+    color: var(--bb-ink-2);
+  }
+
+  /* The light that catches it: once as it lands, then now and again */
+  .bb-finale-sheen {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .bb-finale-sheen::before {
+    content: "";
+    position: absolute;
+    top: -30%;
+    left: 0;
+    width: 55%;
+    height: 160%;
+    background: linear-gradient(
+      100deg,
+      transparent 0%,
+      rgba(255, 240, 214, 0.05) 30%,
+      rgba(255, 240, 214, 0.34) 50%,
+      rgba(255, 240, 214, 0.05) 70%,
+      transparent 100%
+    );
+    transform: translateX(-130%) skewX(-14deg);
+    animation:
+      bb-finale-sheen 1s 1.3s cubic-bezier(0.4, 0, 0.2, 1) both,
+      bb-finale-sheen-again 8s 7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* The card                                                          */
+  /* ---------------------------------------------------------------- */
+
+  .bb-finale-card {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    margin: 0;
+    border-bottom: calc(var(--bb-finale-c) * 1.2) solid var(--bb-ember);
+    background: linear-gradient(180deg, #17110e 0%, #0c0d11 42%, #07090d 100%);
+    color: var(--bb-ink);
+    font-family: var(--bb-body);
+    text-align: left;
+  }
+
+  /* The sponsor's band across the top of a race bib */
+  .bb-finale-band {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: calc(var(--bb-finale-c) * 3);
+    height: calc(var(--bb-finale-c) * 11.5);
+    padding: 0 calc(var(--bb-finale-c) * 6);
+    background: linear-gradient(
+      180deg,
+      var(--bb-ember-hot) 0%,
+      var(--bb-ember) 58%,
+      var(--bb-ember-deep) 100%
+    );
+    color: var(--bb-ember-ink);
+    font-family: var(--bb-display);
+    font-weight: 700;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-finale-band-org {
+    font-size: calc(var(--bb-finale-c) * 7);
+    letter-spacing: 0.06em;
+  }
+
+  .bb-finale-band-title {
+    font-size: calc(var(--bb-finale-c) * 4);
+    letter-spacing: 0.15em;
+    /* the tracking after the last letter would pull it off the margin */
+    margin-right: -0.15em;
+  }
+
+  .bb-finale-body {
+    flex: 1 1 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: calc(var(--bb-finale-c) * 4) calc(var(--bb-finale-c) * 6)
+      calc(var(--bb-finale-c) * 3.6);
+  }
+
+  .bb-finale-kicker {
+    display: block;
+    color: var(--bb-finale-ink-3);
+    font-size: calc(var(--bb-finale-c) * 2.7);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-finale-who-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: calc(var(--bb-finale-c) * 5);
+  }
+
+  .bb-finale-tag {
+    padding: calc(var(--bb-finale-c) * 1) calc(var(--bb-finale-c) * 1.8);
+    border: 1px solid rgba(246, 242, 234, 0.4);
+    border-radius: calc(var(--bb-finale-c) * 1);
+    color: var(--bb-ink-2);
+    font-size: calc(var(--bb-finale-c) * 2.6);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-finale-tag--rookie {
+    border-color: var(--bb-gold);
+    color: var(--bb-gold);
+  }
+
+  .bb-finale-name {
+    margin: calc(var(--bb-finale-c) * 0.6) 0 0;
+    font-family: var(--bb-display);
+    font-weight: 700;
+    font-size: calc(var(--bb-finale-c) * 20);
+    line-height: 0.88;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-finale-name span {
+    display: inline-block;
+  }
+
+  .bb-finale-name--wrap {
+    white-space: normal;
+    text-wrap: balance;
+  }
+
+  .bb-finale-name--wrap span {
+    display: inline;
+  }
+
+  .bb-finale-meta {
+    display: flex;
+    /* --bb-finale-m shrinks the row's type when the names in it are long */
+    gap: calc(var(--bb-finale-c) * 5.5 * var(--bb-finale-m, 1));
+    margin-top: calc(var(--bb-finale-c) * 2.4);
+  }
+
+  .bb-finale-meta-item {
+    flex: none;
+    min-width: 0;
+  }
+
+  .bb-finale-meta--brief .bb-finale-meta-item--debut {
+    display: none;
+  }
+
+  .bb-finale-meta--squeezed .bb-finale-meta-item:first-child {
+    flex: 0 1 auto;
+  }
+
+  .bb-finale-meta-value {
+    display: block;
+    margin-top: calc(var(--bb-finale-c) * 1);
+    overflow: hidden;
+    font-family: var(--bb-display);
+    font-size: calc(var(--bb-finale-c) * 5.4 * var(--bb-finale-m, 1));
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: 0.02em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-finale-dot {
+    display: inline-block;
+    width: calc(var(--bb-finale-c) * 2.6);
+    height: calc(var(--bb-finale-c) * 2.6);
+    margin-right: calc(var(--bb-finale-c) * 1.6);
+    border-radius: 50%;
+    vertical-align: 0.04em;
+  }
+
+  /*
+   * The sunrise: the canvas draws the rays, his number sits in the sun.
+   * Whatever room the card has to spare goes above it and above the footer.
+   */
+  .bb-finale-sun {
+    position: relative;
+    flex: none;
+    height: calc(var(--bb-finale-c) * 49);
+    margin-top: auto;
+  }
+
+  .bb-finale-sun canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    display: block;
+    width: 100%;
+    height: calc(var(--bb-finale-c) * 44.6);
+  }
+
+  .bb-finale-posts {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--bb-finale-c) * 6.4);
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+
+  .bb-finale-posts b {
+    color: var(--bb-ember-hot);
+    font-family: var(--bb-display);
+    font-size: calc(var(--bb-finale-c) * 28);
+    font-weight: 700;
+    line-height: 0.8;
+    text-shadow: 0 0 calc(var(--bb-finale-c) * 7) rgba(255, 122, 61, 0.6);
+  }
+
+  .bb-finale-posts span {
+    margin-top: calc(var(--bb-finale-c) * 1.8);
+    /* the tracking after the last letter would push it off centre */
+    margin-right: -0.34em;
+    color: var(--bb-ink);
+    font-size: calc(var(--bb-finale-c) * 3);
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.34em;
+    text-transform: uppercase;
+  }
+
+  .bb-finale-posts--long b {
+    font-size: calc(var(--bb-finale-c) * 24.5);
+  }
+
+  .bb-finale-horizon {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    margin: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    color: var(--bb-finale-ink-3);
+    font-size: calc(var(--bb-finale-c) * 2.3);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-finale-stats {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: calc(var(--bb-finale-c) * 2) calc(var(--bb-finale-c) * 3);
+    margin: calc(var(--bb-finale-c) * 3.2) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .bb-finale-stats li {
+    grid-column: span 2;
+    min-width: 0;
+    padding-top: calc(var(--bb-finale-c) * 1.5);
+    border-top: 1px solid var(--bb-finale-line);
+  }
+
+  .bb-finale-stats b {
+    display: block;
+    font-family: var(--bb-display);
+    font-size: calc(var(--bb-finale-c) * 8.2);
+    font-weight: 700;
+    line-height: 0.9;
+    text-transform: uppercase;
+  }
+
+  .bb-finale-stats span {
+    display: block;
+    margin-top: calc(var(--bb-finale-c) * 0.8);
+    color: var(--bb-ink-2);
+    font-size: calc(var(--bb-finale-c) * 2.45);
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  /* Five: three over two */
+  .bb-finale-stats[data-n="5"] li:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+
+  /* Four: two by two, with room to be bigger */
+  .bb-finale-stats[data-n="4"] li {
+    grid-column: span 3;
+  }
+
+  .bb-finale-stats[data-n="4"] b {
+    font-size: calc(var(--bb-finale-c) * 10.5);
+  }
+
+  /* Three or fewer share one row */
+  .bb-finale-stats[data-n="3"],
+  .bb-finale-stats[data-n="2"],
+  .bb-finale-stats[data-n="1"] {
+    display: flex;
+  }
+
+  .bb-finale-stats[data-n="3"] li,
+  .bb-finale-stats[data-n="2"] li,
+  .bb-finale-stats[data-n="1"] li {
+    flex: 1 1 0;
+  }
+
+  .bb-finale-stats[data-n="3"] b,
+  .bb-finale-stats[data-n="2"] b,
+  .bb-finale-stats[data-n="1"] b {
+    font-size: calc(var(--bb-finale-c) * 11.5);
+  }
+
+  .bb-finale-foot {
+    display: flex;
+    justify-content: space-between;
+    margin: auto 0 0;
+    padding-top: calc(var(--bb-finale-c) * 3.6);
+    color: var(--bb-finale-ink-3);
+    font-size: calc(var(--bb-finale-c) * 2.2);
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  /* ---------------------------------------------------------------- */
+  /* Under the card                                                    */
+  /* ---------------------------------------------------------------- */
+
+  .bb-finale-toast {
+    position: absolute;
+    z-index: 4;
+    left: 0;
+    right: 0;
+    bottom: 14px;
+    display: flex;
+    justify-content: center;
+    margin: 0;
+    pointer-events: none;
+  }
+
+  .bb-finale-toast-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 16px 10px 12px;
+    border-radius: 999px;
+    background: #f6f2ea;
+    color: #14100c;
+    font-size: 14px;
+    font-weight: 700;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    animation: bb-pop 0.4s var(--bb-ease-spring) both;
+  }
+
+  .bb-finale-toast-chip svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    color: #2c9a52;
+  }
+
+  .bb-finale-toast-chip--bad svg {
+    color: #d9481c;
+  }
+
+  .bb-finale-foot-out {
+    position: relative;
+    flex: none;
+  }
+
+  .bb-finale-actions {
+    display: flex;
+    gap: 10px;
+  }
+
+  .bb-finale-actions .bb-button {
+    min-width: 0;
+    min-height: 54px;
+    padding: 0 12px;
+    font-size: calc(var(--bb-u) * 5.2);
+    white-space: nowrap;
+  }
+
+  .bb-finale-actions svg {
+    flex: none;
+    width: 1.05em;
+    height: 1.05em;
+  }
+
+  /* Share is the short word: the way out gets the room its words need */
+  .bb-finale-actions .bb-finale-share {
+    flex: none;
+    padding: 0 calc(var(--bb-u) * 5);
+  }
+
+  .bb-finale-out {
+    flex: 1 1 0;
+  }
+
+  .bb-finale-sign {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    gap: 2px 10px;
+    margin: 14px 0 0;
+  }
+
+  .bb-finale-sign-words {
+    font: 700 calc(var(--bb-u) * 6.6) / 1 var(--bb-display);
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .bb-finale-confetti {
+    position: absolute;
+    z-index: 5;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+}
+
+/* Not room for the card at full width: the heading gives up its place */
+.bb-finale-scene--tight {
+  .bb-finale-head-title {
+    display: none;
+  }
+
+  .bb-finale-slot {
+    margin: 10px 0 12px;
+  }
+
+  .bb-finale-sign {
+    margin-top: 10px;
+  }
+}
+
+@keyframes bb-finale-deal {
+  from {
+    opacity: 0;
+    transform: translate3d(8%, -62%, 0) rotate(15deg) scale(0.62);
+  }
+
+  35% {
+    opacity: 1;
+  }
+}
+
+@keyframes bb-finale-flip {
+  from {
+    transform: rotateY(180deg);
+  }
+
+  50% {
+    transform: rotateY(90deg) scale(1.07);
+  }
+
+  to {
+    transform: rotateY(0deg);
+  }
+}
+
+@keyframes bb-finale-float {
+  25% {
+    transform: translate3d(0, -5px, 0) rotate(-0.35deg);
+  }
+
+  75% {
+    transform: translate3d(0, 5px, 0) rotate(0.35deg);
+  }
+}
+
+@keyframes bb-finale-sheen {
+  from {
+    transform: translateX(-130%) skewX(-14deg);
+  }
+
+  to {
+    transform: translateX(320%) skewX(-14deg);
+  }
+}
+
+@keyframes bb-finale-sheen-again {
+  0% {
+    transform: translateX(-130%) skewX(-14deg);
+  }
+
+  14%,
+  100% {
+    transform: translateX(320%) skewX(-14deg);
+  }
+}
+
+@keyframes bb-finale-breathe {
+  to {
+    opacity: 0.6;
+  }
+}
+
+/*
+ * Less motion asked for: the card is simply there, face up. The stage
+ * already cuts every animation short; the light across the card and the
+ * lean toward the pointer go too.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .bb-finale-scene .bb-finale-sheen {
+    display: none;
+  }
+
+  .bb-finale-scene .bb-finale-tilt {
+    transition: none;
+  }
+}

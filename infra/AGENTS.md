@@ -15,8 +15,8 @@ These rules apply to files under `infra/` and to each app's stacks under
 - When a stack starts managing a GCP project, add the project to the
   [Projects in scope](README.md#projects-in-scope) table in the same change.
 - Set whole IAM policies (`*_iam_policy` with a `google_iam_policy` data
-  source) on resources the stack owns, and list Google's service agents in
-  them. Use `*_iam_member` only on a resource another stack or project owns.
+  source) on resources the stack owns, and list in them each project role the
+  service agent of an API the stack enables holds. Use `*_iam_member` only on a resource another stack or project owns.
 - Grant people access only through Google security groups, never `user:`
   members: an app's stacks grant `group:gcp.managers.<app>@f3nation.com`.
   Owners reach app projects through organization-level roles granted to
@@ -62,6 +62,13 @@ These rules apply to files under `infra/` and to each app's stacks under
   placeholder revision doesn't connect, and its first release; for a
   service the stack adopts, after creating the account alone with
   `-target=module.app.google_service_account.runtime`.
+- A production app stack sets `alert_metrics`, imports its project's
+  existing alert counters in `imports.tf`, and removes the project from
+  [`scripts/monitoring/setup-prod-alerts.sh`](../scripts/monitoring/setup-prod-alerts.sh)
+  in the same change. A new production project also goes into
+  `other_production_projects` in [`monitoring/main.tf`](monitoring/main.tf),
+  and, until it has its own stack, into `tofu_plan_watched_project` in
+  [`bootstrap/main.tf`](bootstrap/main.tf).
 - When an app stack stops mounting a secret (`env_secrets`), add it to the
   stack's `retained_secrets` in the same change, so earlier revisions that
   mount it can still start. Remove it from that list only with the secret

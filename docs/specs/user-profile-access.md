@@ -121,8 +121,9 @@ caller's own row (AC-10).
 
 - A user reading their own PII (`me.profile`) or removing their own roles and
   positions (`me.deleteRole`, `me.deletePosition`).
-- Assigning a home region to users who have none. Nation editors and admins
-  handle them.
+- Assigning a home region to users who have none. The scheduled
+  [home-region backfill](home-region-backfill.md) does it when attendance or a
+  Slack workspace names a region; nation editors and admins handle the rest.
 
 ## 7. Critical-path test cases
 

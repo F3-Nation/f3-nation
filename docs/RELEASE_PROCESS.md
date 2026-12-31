@@ -22,6 +22,8 @@ feature branch → PR → main
               deploy-me.yml / deploy-admin.yml
               / deploy-auth.yml / deploy-slackbot.yml fires on that tag
                          ↓
+         a reviewer approves the Staging deployment
+                         ↓
                 app is deployed to staging
                          ↓
                 Admin manually approves Action
@@ -72,11 +74,9 @@ If multiple PRs are merged to `main` before the Release Please PR is merged, Rel
 
 The PR is purely mechanical (version + changelog). Review the changelog entries to make sure they're accurate. When ready, merge it into `main`.
 
-When the release PR merges, [`release-please.yml`](../.github/workflows/release-please.yml) starts [`release-plan.yml`](../.github/workflows/release-plan.yml), which runs the [`release`](../.agents/skills/release/SKILL.md) skill unattended with Claude Code. It files the Staging release plan and, when the release ships an app, the Staging test plan, linked to each other. The plans can appear before the Staging deploys finish, so the release plan's first step checks that they succeeded. A run that ends without those plans, linked, fails and comments on the release PR with a link to it. Run **Release Plan** again from the Actions page: it plans only the latest merged release PR, never refiles a plan that release already has, and files a missing release plan or link. It doesn't file a test plan for a release plan that already exists; have an agent run the skill for that. After the Staging go/no-go, have an agent run the same skill for the Production release plan; nothing files that one automatically. The skill works only from a merged release PR, never an open one, which is only a running changelog.
+After the release PR merges, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. It drafts the Staging release plan and, when the release ships an app other than Homepage, the Staging test plan, and files them, linked to each other, once you approve the drafts. The Staging deploys wait for approval. For the apps the release plan covers, its deploy step gives that approval in the order the migration needs, then checks that Staging runs the release; Analytics is approved on the Actions page as [Deploy approvals](ANALYTICS_ETL_OPERATIONS.md#deploy-approvals) describes. Run the same skill for the Production release plan only after the release lead verifies [Staging readiness](../.agents/skills/release/plan-template.md#step-6-decide-whether-to-proceed-to-production) and posts a Go comment. The skill works only from a merged release PR: an open one is only a running changelog.
 
-Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. Each release plan gets one step per PR in the release whose section lists steps, or whose body predates the section and asks for some. A plan drafted interactively rebuilds those steps as checked commands in the plan itself. An unattended run, which nobody checks while it drafts, links the PR as one step for the Release lead to check against its diff.
-
-The workflow runs in the `release-plan` environment, which accepts runs from `main` alone. It authenticates to the Claude API with [workload identity federation](https://platform.claude.com/docs/en/manage-claude/workload-identity-federation): the job exchanges its GitHub OIDC token for a short-lived token that acts as a Claude Console service account, so the workflow reads no stored Claude credential. The federation rule is set up on the Console's [Workload identity](https://platform.claude.com/settings/workload-identity-federation) page and acts as a service account (the Console's Service accounts page) that is a member of the workflow's workspace. The rule, organization, service account and workspace IDs are the `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID`, `ANTHROPIC_SERVICE_ACCOUNT_ID` and `ANTHROPIC_WORKSPACE_ID` variables on the `release-plan` environment. The rule accepts only the subject `repo:F3-Nation/f3-nation:environment:release-plan`, so only a run in that environment, and therefore only from `main`, gets a token; renaming the repository or the environment means updating that subject in the Console. The service account belongs to a workspace with a spend limit that nothing else uses, so the limit caps only this workflow. When a run can't sign in, the Claude step fails and the run shows a warning; start from that step's log. If the token exchange reached the Console, the Authentication events tab on the Workload identity page also shows the rejected exchange and its reason. A failure before the exchange, such as a job that got no GitHub OIDC token, leaves no event there. What the run may do is set in [`release-plan.yml`](../.github/workflows/release-plan.yml): its `--allowedTools` list and each job's `permissions:`.
+Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. The release plan covers each PR in the release whose section lists steps, or whose body has no such section and asks for some, and rebuilds those steps as checked commands in the plan itself.
 
 ### 4. Release Please creates the tag
 
@@ -90,16 +90,22 @@ The tag triggers the corresponding deploy workflow:
 | ------------- | ---------------------------------------- | -------------------------------------------- |
 | `me@*`        | `.github/workflows/deploy-me.yml`        | `me-staging` → `me.f3nation.com`             |
 | `admin@*`     | `.github/workflows/deploy-admin.yml`     | `admin-staging` → `admin.f3nation.com`       |
-| `auth@*`      | `.github/workflows/deploy-auth.yml`      | `auth-staging` → `auth.f3nation.com`         |
+| `auth@*`      | `.github/workflows/deploy-auth.yml`      | `auth-staging` → `auth3.f3nation.com`        |
 | `slackbot@*`  | `.github/workflows/deploy-slackbot.yml`  | `slackbot-staging` → `slackbot-production`   |
 | `analytics@*` | `.github/workflows/deploy-analytics.yml` | `analytics-nonprod` → `analytics-production` |
 
 Each deploy workflow:
 
 1. Waits for CI checks to pass on the tagged commit
-2. Builds the Docker image and pushes to GCP Artifact Registry
-3. Deploys to the staging Cloud Run service
-4. Promotes the image and deploys to production
+2. Waits for a reviewer to approve the staging deployment
+3. Builds the Docker image, pushes it to GCP Artifact Registry and deploys it
+   to the staging Cloud Run service
+4. Waits for a reviewer to approve the production deployment, then promotes
+   the image and deploys to production
+
+Each app's staging and production environments require the same GitHub team,
+`deployment-reviewers-<app>`. A reviewer may approve a staging deployment
+they started, but not a production one.
 
 An app with OpenTofu stacks (`apps/<app>/infra/`) deploys each environment by
 applying its stack for the release, which sets the release's image and every
@@ -122,10 +128,7 @@ A manual re-deploy (**Run workflow** with an existing tag) builds the tag's
 commit with the workflow file from the branch chosen under **Use workflow
 from**. The build fails when that workflow names a Dockerfile the tag's commit
 doesn't have, so choose the tag itself there; each `*-production` environment
-accepts its app's release tags. `deploy-auth3.yml` is the exception: its
-`auth3@*` tags aren't release tags `auth-production` accepts, so it runs only
-from `main`, and it can re-deploy only an `auth3@*` tag whose commit has the
-Dockerfile the workflow on `main` names. A tag's own workflow runs its own
+accepts its app's release tags. The exception is `auth@` tags up to `auth@2.10.3`: their workflow file deploys the frozen auth2 service `f3-auth`, so never re-deploy or re-run them (see `apps/auth/README.md`). A tag's own workflow runs its own
 deploy jobs, so a tag cut before an app's deploy had `plan-prod` deploys
 production with no published change list to read or check.
 
@@ -143,8 +146,9 @@ For `slackbot@*`, the workflow runs two deploy tracks from one tag:
 2. Scripts Cloud Run Job deploy (`f3-slackbot-scripts` in `f3-slackbot-staging` and `f3-slackbot`)
 
 For `analytics@*`, the workflow deploys Cloud Run jobs in project `f3data`, in
-this order, each production step waiting for its own `analytics-production`
-approval:
+this order, each step waiting for its own approval of `analytics-nonprod` or
+`analytics-production` (see
+[Deploy approvals](ANALYTICS_ETL_OPERATIONS.md#deploy-approvals)):
 
 1. Publisher job: `analytics-etl-nonprod`, then `analytics-etl`
 2. Release cleanup job, with the publisher's image digest:
@@ -162,10 +166,10 @@ map's client and server source maps to PostHog while it builds the image, so
 production stack traces resolve to source. It reads the `POSTHOG_PROJECT_ID`
 variable and the `POSTHOG_PERSONAL_API_KEY` secret (a personal key scoped to
 error-tracking writes). Set the project ID as a repository or organization
-variable: `deploy-map.yml` evaluates it as a workflow input before the build
-job enters `map-staging`, so a variable set only on that environment arrives
-empty. The key can be a repository secret or a `map-staging` environment
-secret: the build job runs in that environment, and an environment secret of
+variable: `deploy-map.yml` evaluates it as a workflow input before the
+`deploy-staging` job enters `map-staging`, so a variable set only on that
+environment arrives empty. The key can be a repository secret or a
+`map-staging` environment secret: the image is built in that environment, and an environment secret of
 the same name takes precedence over the repository one.
 The key reaches `docker build` only as a BuildKit secret: it is never a build
 arg, an image layer or a Cloud Run setting. With both unset the build skips
@@ -182,8 +186,10 @@ configuration. First confirm that the revision's runtime account can still read
 every secret it mounts: a revision that can't starts no new instances. A release applies its own commit's stack, so a release older
 than the stacks can't be redeployed.
 
-The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes
-directly to GitHub Pages. Its emitted check names must stay distinct from the CI
+The [Homepage workflow](../.github/workflows/deploy-homepage.yml) builds the
+static site, then its `deploy` job waits for a required reviewer of the
+`github-pages` environment to approve it before publishing to GitHub Pages.
+Homepage has no staging site. Its emitted check names must stay distinct from the CI
 checks its gate waits on; see
 [Deploy pipeline (per app)](CI_PIPELINE.md#deploy-pipeline-per-app).
 
@@ -195,7 +201,7 @@ reusable workflows (`_deploy-cloudrun.yml`, `_deploy-cloudrun-job.yml`) put
 project, region, and Cloud Run service or job, with `cancel-in-progress: false`.
 So two tags for the same app (for example a release and a manual re-deploy of
 an older tag) can never deploy the same service at the same time, while
-unrelated services, and `f3-auth` and `f3-auth3`, still deploy in parallel.
+unrelated services still deploy in parallel.
 
 What this does not guarantee:
 
@@ -212,8 +218,8 @@ What this does not guarantee:
   deploy applies: a change list names actions and addresses, not values.
 - **Every queued run.** A group holds one running job and at most one pending
   job. A third run arriving while one is pending replaces it, and the replaced
-  run shows as cancelled. A production job waiting for approval may hold its
-  group until it is approved or rejected.
+  run shows as cancelled. A job waiting for approval, in Staging or
+  Production, may hold its group until it is approved or rejected.
 - **Matching jobs across groups.** Jobs that must run the same image sit in
   separate groups. The Analytics cleanup deploy checks the publisher job's
   digest just before updating, which leaves a short window in which another
@@ -223,12 +229,16 @@ What this does not guarantee:
 The workflow-level `concurrency` in each Cloud Run `deploy-*.yml` caller is
 still keyed by tag; it only stops the same tag from building twice at once.
 
-The [Homepage workflow](../.github/workflows/deploy-homepage.yml) is the
-exception: it has no reusable deploy job, and its workflow-level group is the
-fixed name `deploy-homepage` rather than one keyed by tag. Every release tag
-publishes the same GitHub Pages site, so all Homepage runs, for any tag,
-queue in one group with `cancel-in-progress: false`. The two limits above
-apply to it as well.
+The [Homepage workflow](../.github/workflows/deploy-homepage.yml) has no
+reusable deploy job. Every release tag publishes the same GitHub Pages site, so
+its `deploy` job, for any tag, sits in the one group `deploy-homepage` with
+`cancel-in-progress: false`; its build isn't serialized. The limits above apply
+to it as well: while one Homepage deploy waits for approval, the next tag's
+deploy waits behind it, and a still newer tag's deploy replaces that waiting
+one. Because only the deploy is serialized, an older tag's run can reach
+`deploy` after a newer tag has published: reject an older deploy that reaches
+approval after a newer release has published, unless it is an intentional
+rollback.
 
 #### Who can release and approve
 
@@ -237,7 +247,7 @@ deploy behind reviewed code and a second person:
 
 - **Release tags.** The `release-tags` tag ruleset limits who can create, move
   or delete release tags to the release automation and org admins;
-  [`scripts/release-protections.sh`](../scripts/release-protections.sh) sets
+  [`infra/github/repository.tf`](../infra/github/repository.tf) sets
   the exact pattern and bypass list. A writer can't tag an unreviewed commit
   and trigger a deploy workflow.
 - **Release PR branch.** The `release-branches` ruleset limits who can create,
@@ -253,22 +263,31 @@ deploy behind reviewed code and a second person:
   commit already on `main`, including a `workflow_dispatch` re-deploy. The
   gate runs before staging, so a tag cut from an unmerged branch can't deploy,
   even to staging.
-- **Production environments.** Each `*-production` environment accepts deploys
+- **Production environments.** Each `*-production` environment, and
+  Homepage's `github-pages`, accepts deploys
   only from its app's release tags (`api@*` for `api-production`) or `main`,
   where `workflow_dispatch` re-deploys run. Admins can't bypass it, and a
   required reviewer can't approve a deploy they started, so give each one at
-  least two reviewers.
+  least two people who can approve: two reviewers, or a reviewer team with at
+  least two members.
+- **Staging environments.** Each app's staging environment has the same
+  rules, except that a reviewer may approve a deploy they started, so every
+  Staging deploy waits for an approval too.
 
-The ruleset and environment settings live in GitHub.
+The rulesets, environments and reviewers are declared in
+[`infra/github`](../infra/github), so change them there and apply that stack.
 [`scripts/release-protections.sh`](../scripts/release-protections.sh) checks
-them and exits non-zero on drift; a repo admin runs it with `--apply` to set
-them, keeping each environment's reviewers. `--apply` can't move a secret, so
+these protections, and which environment holds the app key, and exits non-zero
+on drift. A repo admin can run it with `--apply` to restore them without
+OpenTofu, keeping each environment's reviewers. `--apply` can't move a secret, so
 an admin moves the app key into the `release-please` environment by hand. It
-also stops with an error, before touching the production environments, if the
+also stops with an error, before touching the production and staging environments, if the
 `release-please` environment has required reviewers or a wait timer; an admin
-removes them and re-runs it. When you add a production environment, add it to
-the script's `PROD_ENVIRONMENTS` list too; its test fails while the list and
-the deploy workflows' `prod_environment` inputs disagree.
+removes them and re-runs it. When you add a production or staging environment,
+add it to the script's `PROD_ENVIRONMENTS` or `STAGING_ENVIRONMENTS` list too;
+its test fails while those lists disagree with the deploy workflows'
+`prod_environment` and `staging_environment` inputs and the environment of
+Homepage's `deploy` job.
 
 ---
 
@@ -289,12 +308,11 @@ The changelogs live alongside each app's source and can be referenced during rel
 
 ## Configuration Files
 
-| File                                   | Purpose                                                                                             |
-| -------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `.github/workflows/release-please.yml` | Runs on push to `main`; creates/updates release PRs and tags                                        |
-| `.github/workflows/release-plan.yml`   | Started by `release-please.yml` when a release is cut; files the Staging test plan and release plan |
-| `release-please-config.json`           | Defines which packages are tracked, tag format, changelog sections                                  |
-| `.release-please-manifest.json`        | Tracks the last-released version of each app; updated automatically by Release Please               |
+| File                                   | Purpose                                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------------------- |
+| `.github/workflows/release-please.yml` | Runs on push to `main`; creates/updates release PRs and tags                          |
+| `release-please-config.json`           | Defines which packages are tracked, tag format, changelog sections                    |
+| `.release-please-manifest.json`        | Tracks the last-released version of each app; updated automatically by Release Please |
 
 **Do not manually edit `.release-please-manifest.json`.** Release Please owns this file.
 

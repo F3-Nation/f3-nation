@@ -14,9 +14,13 @@ import { mapLocationRouter } from "./location";
 
 const feedbackSchema = z.object({
   type: z.string().max(200),
-  subject: z.string().max(200),
+  subject: z.string().trim().min(1, { error: "Subject is required" }).max(200),
   email: z.string().max(320), // RFC 5321 max mailbox length
-  description: z.string().max(5000),
+  description: z
+    .string()
+    .trim()
+    .min(1, { error: "Description is required" })
+    .max(5000),
 });
 
 // submitFeedback sends a real email per call and is reachable by any

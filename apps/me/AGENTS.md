@@ -1,8 +1,10 @@
 <!-- BEGIN:nextjs-agent-rules -->
 
-# Next.js: ALWAYS read docs before coding
+## This is NOT the Next.js you know
 
-Before any Next.js work, find and read the relevant doc in `node_modules/next/dist/docs/`. Your training data is outdated — the docs are the source of truth.
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
 
@@ -12,14 +14,14 @@ Before any Next.js work, find and read the relevant doc in `node_modules/next/di
 
 ## Architecture Overview
 
-F3 Me is a Next.js 15 App Router application that provides self-service profile editing for F3 Nation users. It uses F3 SSO for authentication and proxies all data operations through the F3 Nation API.
+F3 Me is a Next.js App Router application that provides self-service profile editing for F3 Nation users. It uses F3 SSO for authentication and proxies all data operations through the F3 Nation API.
 
 ### Key Architectural Decisions
 
 1. **User-scoped OAuth tokens**: The app stores `access_token` and `refresh_token` in `httpOnly` cookies and calls the F3 API as the authenticated user.
 2. **No direct database access**: All data operations go through the F3 Nation API (`api.f3nation.com`). There is no database in this app.
 3. **Meta field merging**: The `meta` field in the user profile is a JSON string. When updating, parse existing meta, merge editable keys, preserve all unknown keys, and re-serialize.
-4. **Position removal safety**: When removing a user from a position, fetch the full org position list, remove only the user's ID, and PUT back the complete list to preserve other users.
+4. **Position and role removal**: The app calls `client.me.deletePosition` / `client.me.deleteRole` with the org and the ID to remove; it never reads or writes an org's full position list.
 
 ## File Structure
 
@@ -30,6 +32,9 @@ src/
 │   ├── page.tsx            — Landing page (redirects if authed)
 │   ├── globals.css         — Tailwind CSS + CSS variables
 │   ├── profile/page.tsx    — Profile editor (server component)
+│   ├── [year]/page.tsx     — Beatdown Breakdown for a year, e.g. /2026 (server component)
+│   ├── [year]/layout.tsx   — 404s an address that names no year, ahead of the loading screen
+│   ├── breakdown/page.tsx  — Forwards to the year worth showing today
 │   └── api/
 │       ├── auth/           — OAuth login/callback/me/logout routes
 │       └── profile/        — Profile CRUD (GET/PATCH, avatar, roles, positions)
@@ -39,16 +44,20 @@ src/
 │   ├── region-select.tsx   — Searchable region dropdown
 │   ├── role-list.tsx       — Role badges with remove buttons
 │   ├── position-list.tsx   — Position badges with remove buttons
+│   ├── breakdown/          — The Breakdown story: stage, shared motion helpers and
+│   │                         one folder per animated scene under scenes/ (client)
 │   ├── navbar.tsx          — Top navigation bar
 │   └── auth-card.tsx       — Sign-in card for landing page
 └── lib/
     ├── auth/
     │   ├── constants.ts    — Cookie names, TTLs
-    │   ├── oauth.ts        — AuthClient wrapper (@f3nation/sso)
-    │   ├── tokens.ts       — Access token parsing/expiry helpers
-    │   ├── server.ts       — getSessionUser(), requireAuth(), requireAccessToken()
+    │   ├── oauth.ts        — SSO adapter (createSsoAdapter from @f3nation/sso-next-old)
+    │   ├── server.ts       — getSessionUser(), checkSession(), requireAuth() (re-verify the access token)
     │   └── AuthProvider.tsx — Client-side auth context
     ├── api/client.ts       — Server-side F3 API client
+    ├── breakdown/story.ts  — Breakdown year parsing and defaults
+    ├── breakdown/view.ts   — The API's year laid out for the Breakdown's scenes
+    ├── breakdown/trophies.ts — The trophies a year earns, and how near the rest are
     ├── gcs.ts              — Google Cloud Storage upload helper
     └── types.ts            — TypeScript interfaces
 ```
@@ -62,10 +71,11 @@ src/
 ### Key Procedures
 
 - `client.me.profile()` — Load authenticated user's profile (user fields + roles + positions)
-- `client.me.regions()` — List active regions for the region picker
+- `client.me.regions()` — List every region; offer only those with `isHomeRegionEligible` as new choices
+- `client.me.breakdown({ year })` — The user's own year in review ([spec](../../docs/specs/me-breakdown-page.md))
 - `client.me.updateProfile(payload)` — Update user profile fields
-- `client.me.removeRole({ roleId })` — Remove a role from the user
-- `client.me.removePosition({ orgId, positionId })` — Remove a position from the user
+- `client.me.deleteRole({ orgId, roleId })` — Remove a role from the user
+- `client.me.deletePosition({ orgId, positionId })` — Remove a position from the user
 
 ## Authentication Flow
 
@@ -74,8 +84,8 @@ OAuth 2.0 Authorization Code + PKCE via `https://auth.f3nation.com`:
 1. `/api/auth/login` → Set CSRF + code_verifier cookies → Redirect to auth provider
 2. Auth provider authenticates user (email → 6-digit code)
 3. Redirect to `/api/auth/callback` → Validate CSRF → Exchange code for tokens → Fetch userinfo (to confirm email) → Store `access_token` + `refresh_token` cookies
-4. Middleware performs full RS256 + JWKS verification and refreshes the access token when needed using the refresh token.
-5. Server components decode claims locally from the already-verified JWT — no additional userinfo network call per render (`parseAccessTokenPayload` in `tokens.ts`, `getSessionUser()` / `requireAuth()` in `server.ts`).
+4. The proxy (`src/proxy.ts`) performs full RS256 + JWKS verification and refreshes the access token when needed using the refresh token.
+5. Server components verify the access token again with `verifyAccessToken` from `@f3nation/sso-next-old` (`getSessionUser()` / `requireAuth()` in `server.ts`, cached per request), so a request that bypasses the proxy still can't use a forged or expired token.
 
 ## Editable Fields
 

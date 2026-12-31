@@ -45,6 +45,44 @@ const makeMarker = (
 };
 
 describe("mergeUpcomingInstancesIntoMarkers", () => {
+  it("creates a dated pin when the only workout is monthly", () => {
+    const locationMarkers: SparseF3Marker[] = [];
+    mergeUpcomingInstancesIntoMarkers({
+      locationMarkers,
+      upcomingInstancesData: [
+        {
+          id: 23,
+          seriesId: 12,
+          locationId: 8,
+          name: "Ruck",
+          aoName: "Alpha",
+          aoLogo: null,
+          startDate: "2026-11-18",
+          startTime: "0530",
+          cadence: "Monthly · 3rd Wednesday",
+          lat: 35,
+          lon: -80,
+          fullAddress: null,
+          seriesException: null,
+          eventTypes: [],
+        },
+      ],
+    });
+    expect(locationMarkers).toMatchObject([
+      {
+        id: 8,
+        aoName: "Alpha",
+        events: [
+          {
+            id: -23,
+            startDate: "2026-11-18",
+            cadence: "Monthly · 3rd Wednesday",
+          },
+        ],
+      },
+    ]);
+  });
+
   it("marks a roving series instance with miscellaneous status when it has no series exception", () => {
     const locationMarkers: SparseF3Marker[] = [];
 

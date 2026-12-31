@@ -943,10 +943,19 @@ def test_text_and_rich_text_names_use_workspace_context():
     assert helper_functions.replace_user_channel_ids("Hello <@USHARED>", region, client, None) == "Hello Second Name"
     block = {
         "type": "rich_text",
-        "elements": [{"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]}],
+        "elements": [
+            {"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]},
+            {
+                "type": "rich_text_list",
+                "style": "bullet",
+                "elements": [{"type": "rich_text_section", "elements": [{"type": "user", "user_id": "USHARED"}]}],
+            },
+        ],
     }
     result = helper_functions.replace_rich_text_user_channel(block, region, None, None)
-    assert result["elements"][0]["elements"] == [{"type": "text", "text": "@Second Name"}]
+    named = [{"type": "text", "text": "@Second Name"}]
+    assert result["elements"][0]["elements"] == named
+    assert result["elements"][1]["elements"][0]["elements"] == named
     assert block["elements"][0]["elements"][0]["type"] == "user"
 
 
@@ -1072,6 +1081,43 @@ def test_replace_rich_text_user_channel_keeps_id_when_channel_lookup_fails():
 
     assert result["elements"][0]["elements"] == [{"type": "text", "text": "#CPRIVATE"}]
     assert block["elements"][0]["elements"][0]["type"] == "channel"
+
+
+def test_text_names_every_channel_mention_in_order_including_repeats():
+    client = MagicMock()
+    client.conversations_list.return_value = {"channels": [{"id": "CA", "name": "ao-a"}, {"id": "CB", "name": "ao-b"}]}
+
+    text = helper_functions.replace_user_channel_ids("<#CB> <#CA> <#CB>", SimpleNamespace(team_id="T"), client, None)
+
+    assert text == "ao-b ao-a ao-b"
+
+
+def test_rich_text_channels_are_named_with_one_list_request():
+    client = MagicMock()
+    client.conversations_list.return_value = {
+        "channels": [{"id": "C_A", "name": "ao-a"}, {"id": "C_B", "name": "ao-b"}]
+    }
+    client.conversations_info.return_value = {"channel": {}}
+
+    def section(*channel_ids):
+        return {"type": "rich_text_section", "elements": [{"type": "channel", "channel_id": i} for i in channel_ids]}
+
+    block = {
+        "type": "rich_text",
+        "elements": [
+            section("C_NAMELESS", "C_B", "C_NAMELESS"),
+            {"type": "rich_text_list", "style": "bullet", "elements": [section("C_A"), section("C_B")]},
+        ],
+    }
+
+    result = helper_functions.replace_rich_text_user_channel(block, SimpleNamespace(team_id="T"), client, None)
+
+    client.conversations_list.assert_called_once_with()
+    client.conversations_info.assert_called_once_with(channel="C_NAMELESS")
+    nameless, b, repeated = result["elements"][0]["elements"]
+    assert nameless == repeated == {"type": "text", "text": "#C_NAMELESS"}
+    assert b == {"type": "text", "text": "#ao-b"}
+    assert [s["elements"][0]["text"] for s in result["elements"][1]["elements"]] == ["#ao-a", "#ao-b"]
 
 
 @pytest.mark.parametrize("production", [False, True])
@@ -1819,3 +1865,45 @@ def test_map_refresh_warning_identifies_failed_event_without_request_details(mon
     reason = "HTTPError" if status else "ConnectionError"
     assert caplog.messages == [f"slack.map.revalidation_failed event_id=42 reason={reason} status={status}"]
     assert SENSITIVE_TEXT not in caplog.text
+
+
+def test_inactive_user_names_asks_only_for_the_given_users_who_are_not_active(monkeypatch):
+    find_records = MagicMock(
+        return_value=[SimpleNamespace(id=2, f3_name="Stored Two"), SimpleNamespace(id=1, f3_name="Stored One")]
+    )
+    monkeypatch.setattr(helper_functions.DbManager, "find_records", find_records)
+    users = [
+        SimpleNamespace(user_id=1, user_name="Synthetic One"),
+        SimpleNamespace(user_id=2, user_name=None),
+        SimpleNamespace(user_id=None, user_name="Unlinked"),
+    ]
+
+    assert helper_functions.inactive_user_names(users) == ["Stored Two", "Synthetic One"]
+
+    model, filters = find_records.call_args.args
+    assert model is helper_functions.User
+    assert [str(f.compile(compile_kwargs={"literal_binds": True})) for f in filters] == [
+        "users.id IN (1, 2)",
+        "users.status != 'active'",
+    ]
+
+
+def test_inactive_user_names_skips_the_lookup_without_linked_users(monkeypatch):
+    find_records = MagicMock()
+    monkeypatch.setattr(helper_functions.DbManager, "find_records", find_records)
+
+    assert helper_functions.inactive_user_names([SimpleNamespace(user_id=None, user_name="Unlinked")]) == []
+    find_records.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "names,limit,expected",
+    [
+        ([], 20, ""),
+        (["One", "Two", "Six"], 13, "One, Two, Six"),
+        (["One", "Two", "Six"], 12, "One, Two and 1 more"),
+        (["<A>", "Two"], 9, "&lt;A&gt; and 1 more"),
+    ],
+)
+def test_listed_names_names_as_many_as_fit_and_counts_the_rest(names, limit, expected):
+    assert helper_functions.listed_names(names, limit) == expected

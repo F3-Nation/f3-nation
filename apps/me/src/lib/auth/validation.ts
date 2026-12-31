@@ -1,4 +1,4 @@
-import { isSafeReturnPath, sanitizeReturnPath } from "@f3nation/sso-next";
+import { isSafeReturnPath, sanitizeReturnPath } from "@f3nation/sso-next-old";
 
 /**
  * Validate that a return-to path is safe (relative, no open-redirect).

@@ -1,5 +1,54 @@
 # Changelog
 
+## [2.8.1](https://github.com/F3-Nation/f3-nation/compare/me@2.8.0...me@2.8.1) (2026-12-29)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.5.0
+
+## [2.8.0](https://github.com/F3-Nation/f3-nation/compare/me@2.7.0...me@2.8.0) (2026-12-28)
+
+
+### Features
+
+* **ci,infra,release:** require a team approval before each Staging deploy ([#2336](https://github.com/F3-Nation/f3-nation/issues/2336)) ([7e95913](https://github.com/F3-Nation/f3-nation/commit/7e95913edec0ab7178c78fb069eceb8d787a5fd0))
+
+
+### Bug Fixes
+
+* **api,me,slackbot:** offer only eligible home regions ([#2415](https://github.com/F3-Nation/f3-nation/issues/2415)) ([bd876e3](https://github.com/F3-Nation/f3-nation/commit/bd876e3f27ca18e507a35c6007f55d6b84406d3f))
+* **auth,me,region-pages:** align app viewport colors and enable React strict mode ([#2247](https://github.com/F3-Nation/f3-nation/issues/2247)) ([5c9b483](https://github.com/F3-Nation/f3-nation/commit/5c9b483df0ee0603b41fd498307551eff05f1d24))
+* **me:** build the breakdown card year label with textContent ([#2328](https://github.com/F3-Nation/f3-nation/issues/2328)) ([#2353](https://github.com/F3-Nation/f3-nation/issues/2353)) ([afbb95d](https://github.com/F3-Nation/f3-nation/commit/afbb95d4bb2820dd7536c077a51ca459f8445cdc))
+* **me:** link email changes and profile merges to the PAX guide ([#2438](https://github.com/F3-Nation/f3-nation/issues/2438)) ([c3e2d76](https://github.com/F3-Nation/f3-nation/commit/c3e2d769a39178cf6b5f2a8e3b4546b98cba7844))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.4.0
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+
+## [2.7.0](https://github.com/F3-Nation/f3-nation/compare/me@2.6.2...me@2.7.0) (2026-12-23)
+
+
+### Features
+
+* **ci,infra,release:** show the Production stack plan before its deploy is approved ([#2260](https://github.com/F3-Nation/f3-nation/issues/2260)) ([c58aa9c](https://github.com/F3-Nation/f3-nation/commit/c58aa9c3253911cd22dffa3076b09d644cd59143))
+* **me:** add the Beatdown Breakdown at /&lt;year&gt; ([#2304](https://github.com/F3-Nation/f3-nation/issues/2304)) ([2f2fa34](https://github.com/F3-Nation/f3-nation/commit/2f2fa34169befa7a87305bccaad6e27da09188d1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.0
+    * @acme/ui bumped to 0.3.6
+
 ## [2.6.2](https://github.com/F3-Nation/f3-nation/compare/me@2.6.1...me@2.6.2) (2026-12-21)
 
 

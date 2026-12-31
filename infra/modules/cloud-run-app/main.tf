@@ -27,7 +27,17 @@ module "project" {
     [google_service_account.runtime.email, google_service_account.deploy.email],
     var.extra_service_accounts,
   )
-  secrets = keys(var.secrets)
+  secrets     = keys(var.secrets)
+  buckets     = var.buckets
+  log_metrics = flatten(module.alert_metrics[*].names)
+}
+
+# The counters the production alert policies in infra/monitoring read.
+module "alert_metrics" {
+  source = "../log-metrics"
+  count  = var.alert_metrics ? 1 : 0
+
+  project_id = module.project.project_id
 }
 
 resource "google_service_account" "runtime" {
@@ -119,8 +129,9 @@ resource "google_secret_manager_secret" "this" {
   project   = module.project.project_id
   secret_id = each.key
   # Applying an older release's stack that lacks this secret fails instead
-  # of deleting every stored value.
-  deletion_protection = true
+  # of deleting every stored value. deletable_secrets turns it off for a
+  # secret about to be removed.
+  deletion_protection = !contains(var.deletable_secrets, each.key)
 
   replication {
     auto {}

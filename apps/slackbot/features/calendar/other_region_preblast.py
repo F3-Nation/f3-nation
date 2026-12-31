@@ -33,6 +33,8 @@ from utilities.builders import update_submission_wait_view
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_event_region_id, is_event_open_to_other_regions
 from utilities.helper_functions import (
+    defuse_mention_codes,
+    defuse_typed_text,
     escape_mrkdwn,
     extract_state_values,
     fix_from_llm_tags,
@@ -73,7 +75,9 @@ def foreign_references_as_text(
     IDs don't resolve outside the workspace they came from, so user mentions in ``team_id``'s workspace become F3
     names ("a PAX" without one), and channel links and group mentions plain text naming ``place``, the workspace they
     came from as the reader sees it. ``@here``, ``@channel`` and ``@everyone`` become plain text, so they notify no one
-    in a channel of the other workspace.
+    in a channel of the other workspace. Every ``<`` in rich text, its link addresses and F3 names gets an invisible
+    character after it, so that a code such as ``<!channel>`` stays plain where the text is also posted outside its
+    blocks. Mrkdwn text keeps its mentions and codes; only its channel links change.
     """
     user_ids: set[str] = set()
     channel_text = f"a channel in {place}"
@@ -97,7 +101,7 @@ def foreign_references_as_text(
             [SlackUser.user_id == User.id, SlackUser.slack_id.in_(user_ids), SlackUser.slack_team_id == team_id],
         ):
             if user.f3_name:
-                names[slack_user.slack_id] = user.f3_name
+                names[slack_user.slack_id] = defuse_mention_codes(user.f3_name)
 
     def convert(node):
         if isinstance(node, list):
@@ -105,6 +109,8 @@ def foreign_references_as_text(
         if not isinstance(node, dict):
             return node
         kind = node.get("type")
+        if kind in ("text", "link"):
+            return {k: defuse_mention_codes(v) if k in ("text", "url") and v else v for k, v in node.items()}
         if kind == "user":
             return {"type": "text", "text": names.get(node.get("user_id"), "a PAX")}
         if kind == "channel":
@@ -286,10 +292,12 @@ def handle_other_region_preblast_edit(
         meta_updates = _upload_preblast_image(file_obj, event_instance_id, client, logger)
         image_upload_failed = meta_updates is None
 
+    # Defused as saved, not only as posted, since the day-before job and that region's own edits post the title too.
+    title = form_data.get(actions.EVENT_PREBLAST_TITLE)
     svc = _build_preblast_service()
     command = svc.build_update_command(
         event,
-        name=form_data.get(actions.EVENT_PREBLAST_TITLE),
+        name=defuse_typed_text(title) if title else None,
         preblast_rich=preblast_rich,
         preblast=preblast_plain,
         meta_updates=meta_updates,

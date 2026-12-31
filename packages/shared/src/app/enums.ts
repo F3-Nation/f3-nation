@@ -6,6 +6,7 @@ export const UserRole = [
   "password_reader",
   "act_for_users",
   "strava_credentials",
+  "achievement_awards",
 ] as const;
 export type UserRole = (typeof UserRole)[number];
 
@@ -114,14 +115,6 @@ export enum EventTypes {
   // Strength/Conditioning/Tabata/WIB // Bootcamp
   // Mobility/Stretch // Mobility
 }
-
-export const FeedbackType = [
-  "bug",
-  "feature request",
-  "feedback",
-  "other",
-] as const;
-export type FeedbackType = (typeof FeedbackType)[number];
 
 export const AchievementCadence = [
   "weekly",

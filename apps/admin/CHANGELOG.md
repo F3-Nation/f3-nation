@@ -1,5 +1,63 @@
 # Changelog
 
+## [2.16.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.2...admin@2.16.0) (2026-12-29)
+
+
+### Features
+
+* **db:** add Better Auth's tables and make users its user table ([#2347](https://github.com/F3-Nation/f3-nation/issues/2347)) ([59562a3](https://github.com/F3-Nation/f3-nation/commit/59562a333afc84dd3c7027dad75a724392bf5f03))
+
+
+### Performance Improvements
+
+* **api,db:** limit Map date lookups to non-weekly series ([#2511](https://github.com/F3-Nation/f3-nation/issues/2511)) ([680261d](https://github.com/F3-Nation/f3-nation/commit/680261d9347a2653bf185f1d7b36995e602a14e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.5.0
+    * @acme/validators bumped to 0.8.0
+
+## [2.15.2](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.1...admin@2.15.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **admin:** keep unsaved position edits across background reloads ([#2057](https://github.com/F3-Nation/f3-nation/issues/2057)) ([1135d08](https://github.com/F3-Nation/f3-nation/commit/1135d08c5dddcf4e21f341c6c935a4b18e26e591))
+* **api:** reject an invalid event instance date instead of returning a 500 ([#2413](https://github.com/F3-Nation/f3-nation/issues/2413)) ([a003eaf](https://github.com/F3-Nation/f3-nation/commit/a003eaf2e18ec1d936f70a7bf4efb10210a6ee40))
+* **api:** reset a cleared event instance name to the default ([#2220](https://github.com/F3-Nation/f3-nation/issues/2220)) ([60257f4](https://github.com/F3-Nation/f3-nation/commit/60257f40eafbc23157b3a174708c5421639301ab))
+* **api:** restrict Co-Q assignments to event leaders and org editors ([#2273](https://github.com/F3-Nation/f3-nation/issues/2273)) ([d65c5e9](https://github.com/F3-Nation/f3-nation/commit/d65c5e96662af06b5f45fe282a5f944f474cf2a2))
+* **ui,map:** keep long dropdown names inside their box ([#2398](https://github.com/F3-Nation/f3-nation/issues/2398)) ([92fc1ad](https://github.com/F3-Nation/f3-nation/commit/92fc1adbe3ebeabb2422a9481eecab115fb4bfcc))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.4.0
+    * @acme/shared bumped to 0.11.1
+    * @acme/ui bumped to 0.3.7
+    * @acme/validators bumped to 0.7.4
+
+## [2.15.1](https://github.com/F3-Nation/f3-nation/compare/admin@2.15.0...admin@2.15.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.3.0
+    * @acme/ui bumped to 0.3.6
+    * @acme/validators bumped to 0.7.3
+
 ## [2.15.0](https://github.com/F3-Nation/f3-nation/compare/admin@2.14.1...admin@2.15.0) (2026-12-21)
 
 

@@ -71,8 +71,24 @@ attendance while respecting Slack's presentation limits.
   leaves the previous message untouched. A post already gone from its recorded
   channel needs no edit. If the bot cannot verify or edit the old message,
   the submitter sees a warning and the old roster and buttons may remain visible.
-  The bot may join the workspace's configured public, unshared preblast channel
-  to verify a post. An AO channel alone does not grant permission to join.
+  If Slack denies history access because the bot is not a member, the bot may
+  join an active, public, unshared channel and retry verification once. The
+  channel must be the workspace's configured preblast channel or, in AO posting
+  mode, the workout's mapped AO channel. An unset mode with no configured
+  channel defaults to AO posting. For an AO join, the recorded previous
+  channel, requested destination and Slack-confirmed replacement channel must
+  match the AO mapping at posting and immediately before joining. When Home
+  loses a save race, its requested and Slack-confirmed copy channel and the
+  winner's recorded channel must match that same mapping. Editors who change
+  the AO mapping can therefore influence where the bot joins. A manual
+  destination alone is not enough.
+  If an edit or attendance refresh races with a repost, Slack must confirm
+  the edited timestamp and channel. Both the edited post and the winner
+  must have that channel recorded, and it must match the AO mapping.
+  Immediately before joining, the bot checks saved workspace settings
+  without a cache fallback. The original regional channel or AO posting
+  mode must still authorize the join. Missing or invalid settings block it.
+  The bot stays in the channel. A successful retry and edit show no warning.
   A failed Home redraw can replace only the post it tried to update. If another
   post won the race, Home retires its redundant copy and refreshes the winner.
   If Home cannot verify where to announce an HC, it warns the member privately.
@@ -86,15 +102,32 @@ attendance while respecting Slack's presentation limits.
   roster is stale THEN planned attendance determines the action. Qs and
   Co-Qs stay on the roster. An editor opened before a repost refreshes the
   saved post rather than restoring controls on the previous message.
+- **AC-16** — GIVEN a request to set `co_q` through `createPlanned` or
+  `updateAttendanceTypes` WHEN the caller lacks editor access THEN only an
+  existing Q or Co-Q on that event's matching roster (planned or actual)
+  may assign the role. They cannot replace another Q. `createPlanned` accepts
+  delegated leaders only within scope. `updateAttendanceTypes` rejects delegated
+  calls with `ACTING_USER_NOT_ALLOWED`. A missing event returns `NOT_FOUND`.
+  For an existing event, callers without assignment rights get `UNAUTHORIZED`
+  regardless of event activity. Authorized callers get `NOT_FOUND` for an
+  inactive event or a missing or inactive assignee. Rejections leave attendance
+  unchanged. The current roster determines leadership regardless of who made
+  the assignment.
+  HC, Un-HC and taking an open Q remain self-service.
+- **AC-17** — GIVEN an upcoming Q whose date, AO name and event types make a
+  button label longer than 75 characters WHEN the Q runs `/preblast` THEN the
+  picker opens and that button shows the first 74 characters and an ellipsis.
+  The button still opens the same event. `/backblast` does the same for past Qs.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                                            | Allowed                                                              | Explicitly denied                                  |
-| ------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------- |
-| Adjust planned Co-Qs (`attendance.adjustCoQs`)    | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
-| Replace Q and Co-Qs (`attendance.assignQAndCoQs`) | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs |
+| Action                                                      | Allowed                                                              | Explicitly denied                                                                            |
+| ----------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Adjust planned Co-Qs (`attendance.adjustCoQs`)              | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs                                           |
+| Replace Q and Co-Qs (`attendance.assignQAndCoQs`)           | Editors of the event's owning org, authorized before the transaction | Unauthenticated callers; editors of unrelated orgs                                           |
+| Set one Co-Q via `createPlanned` or `updateAttendanceTypes` | Event org editors; Qs and Co-Qs on the same event and roster         | Other members, including self-assignments; leaders replacing another Q without editor access |
 
-Under the event lock, both operations compare the event's current org with
+Under the event lock, the two bulk operations compare the event's current org with
 its initially authorized org. They do not re-read the caller's role grants.
 Slack membership alone does not grant event-editing rights.
 

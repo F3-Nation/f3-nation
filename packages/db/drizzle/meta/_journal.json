@@ -358,6 +358,34 @@
       "when": 1797860432168,
       "tag": "0050_preserve_moved_series_slot",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1798476687956,
+      "tag": "0051_user_preferences_and_reminder_deliveries",
+      "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798548244825,
+      "tag": "0052_identity_provider_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1798564249175,
+      "tag": "0053_public_series_date",
+      "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798635954393,
+      "tag": "0054_add_achievement_awards_role",
+      "breakpoints": true
     }
   ]
 }

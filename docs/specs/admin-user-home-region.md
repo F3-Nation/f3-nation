@@ -12,7 +12,7 @@ the correction event records who made the change.
 
 ## 2. Context & links
 
-- Apps affected: API, Admin, and Auth region selection.
+- Apps affected: API, and region selection in Admin, Auth, Me and Slack User Settings.
 - Server mutation: [user router](../../packages/api/src/router/user.ts).
 - A member's own save, from the Me site or the Slack profile form, applies
   the AC-4 destination rule too: [me router](../../packages/api/src/router/me/index.ts).
@@ -67,6 +67,12 @@ the correction event records who made the change.
   onboarding region list excludes inactive regions and regions beneath inactive
   ancestors so offered choices satisfy the same destination rule. Onboarding
   validates submitted regions against this rule before updating the profile.
+  Me and Slack User Settings offer only eligible destinations while displaying
+  the saved region even if it is no longer eligible. Slack members without a
+  saved region can submit unrelated edits without selecting one. A blank
+  picker leaves the stored region unchanged. The regions response
+  reports eligibility separately from the region’s own activity because an
+  inactive ancestor can disqualify an otherwise active region.
 - **AC-5** — GIVEN a permitted correction, WHEN the request also attempts an
   unauthorized role change, THEN the whole request is rejected. A successful
   correction does not create, transfer or remove roles implicitly and does not

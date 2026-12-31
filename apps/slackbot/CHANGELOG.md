@@ -2,6 +2,65 @@
 
 <!-- version list -->
 
+## [2.19.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.18.0...slackbot@2.19.0) (2026-12-29)
+
+
+### Features
+
+* **api,slackbot:** award achievements by hand through the API ([#2289](https://github.com/F3-Nation/f3-nation/issues/2289)) ([15cee00](https://github.com/F3-Nation/f3-nation/commit/15cee00ad84eca0971471c3aa77bd7a27313cd7a))
+
+
+### Bug Fixes
+
+* **api,slackbot:** reject an unknown or unavailable event tag on an event instance ([#2488](https://github.com/F3-Nation/f3-nation/issues/2488)) ([6982317](https://github.com/F3-Nation/f3-nation/commit/6982317e0853e5bfe77f097e1d4c5c94cbde3fbf))
+* **deps:** update python dependencies (non-major) ([#2449](https://github.com/F3-Nation/f3-nation/issues/2449)) ([8b65bb7](https://github.com/F3-Nation/f3-nation/commit/8b65bb75d64666bd8408a09cabf91c61725bcb27))
+* **slackbot:** disable PostHog local evaluation to stop the feature-flag warning ([#2491](https://github.com/F3-Nation/f3-nation/issues/2491)) ([#2497](https://github.com/F3-Nation/f3-nation/issues/2497)) ([d94f79d](https://github.com/F3-Nation/f3-nation/commit/d94f79d7f05d67045716ef668c6920217c7830e0))
+* **slackbot:** keep a location's map pin in place when it is edited ([#2520](https://github.com/F3-Nation/f3-nation/issues/2520)) ([252a381](https://github.com/F3-Nation/f3-nation/commit/252a3810cfc386d31f43e989a79cab2c3f06b649))
+* **slackbot:** keep backblast custom fields of the same type separate ([#2471](https://github.com/F3-Nation/f3-nation/issues/2471)) ([234e39b](https://github.com/F3-Nation/f3-nation/commit/234e39b68b6e63aedc950407660f4cdf02137a45))
+* **slackbot:** keep mentions in downrange backblast copies from notifying anyone ([#2506](https://github.com/F3-Nation/f3-nation/issues/2506)) ([c0cc413](https://github.com/F3-Nation/f3-nation/commit/c0cc413f2d5e0a3246b46bcbb4fba8485d44652b))
+* **slackbot:** keep whole numbers whole in decimal number inputs ([#2514](https://github.com/F3-Nation/f3-nation/issues/2514)) ([4bf6c33](https://github.com/F3-Nation/f3-nation/commit/4bf6c33f167d0b18f5866a9b63b593ae73c89526))
+
+## [2.18.0](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.17.2...slackbot@2.18.0) (2026-12-28)
+
+
+### Features
+
+* **api,slackbot:** backfill home regions through the API ([#2407](https://github.com/F3-Nation/f3-nation/issues/2407)) ([df8d090](https://github.com/F3-Nation/f3-nation/commit/df8d090928baae50d20ea06fc46a23c288c975b9))
+* **api,slackbot:** reassign PAXminer events through the API ([#2272](https://github.com/F3-Nation/f3-nation/issues/2272)) ([b3b2a18](https://github.com/F3-Nation/f3-nation/commit/b3b2a18dc6c42fa2015756988d4dd7241714320e))
+* **ci,infra,release:** require a team approval before each Staging deploy ([#2336](https://github.com/F3-Nation/f3-nation/issues/2336)) ([7e95913](https://github.com/F3-Nation/f3-nation/commit/7e95913edec0ab7178c78fb069eceb8d787a5fd0))
+* **slackbot:** let regions disable preblast reminders ([#2418](https://github.com/F3-Nation/f3-nation/issues/2418)) ([999f6f8](https://github.com/F3-Nation/f3-nation/commit/999f6f807889d1321f9b8731ff3c2e88450157c0))
+* **slackbot:** restrict manual awards to region admins ([#2383](https://github.com/F3-Nation/f3-nation/issues/2383)) ([667f365](https://github.com/F3-Nation/f3-nation/commit/667f3655b01210b072dd7392dadaf030d1f6a731))
+* **slackbot:** write another region's backblast from your own Slack ([#2184](https://github.com/F3-Nation/f3-nation/issues/2184)) ([120bd02](https://github.com/F3-Nation/f3-nation/commit/120bd0228be8d6108c02380a8fc135d92e75891b))
+
+
+### Bug Fixes
+
+* **api,me,slackbot:** offer only eligible home regions ([#2415](https://github.com/F3-Nation/f3-nation/issues/2415)) ([bd876e3](https://github.com/F3-Nation/f3-nation/commit/bd876e3f27ca18e507a35c6007f55d6b84406d3f))
+* **api:** reject an invalid event instance date instead of returning a 500 ([#2413](https://github.com/F3-Nation/f3-nation/issues/2413)) ([a003eaf](https://github.com/F3-Nation/f3-nation/commit/a003eaf2e18ec1d936f70a7bf4efb10210a6ee40))
+* **api:** reject an unknown event type on an event instance instead of returning a 500 ([#2440](https://github.com/F3-Nation/f3-nation/issues/2440)) ([02328fd](https://github.com/F3-Nation/f3-nation/commit/02328fdc6db961b69f2c81b4b764a7bf6b09bce2))
+* **api:** restrict Co-Q assignments to event leaders and org editors ([#2273](https://github.com/F3-Nation/f3-nation/issues/2273)) ([d65c5e9](https://github.com/F3-Nation/f3-nation/commit/d65c5e96662af06b5f45fe282a5f944f474cf2a2))
+* **map,api:** show the next date for non-weekly workouts ([#2416](https://github.com/F3-Nation/f3-nation/issues/2416)) ([923847e](https://github.com/F3-Nation/f3-nation/commit/923847e730b98448a72cec839f446e9cdf517569))
+* **slackbot,api:** keep an AO's contact details when it is edited in Slack ([#2419](https://github.com/F3-Nation/f3-nation/issues/2419)) ([3ea08a4](https://github.com/F3-Nation/f3-nation/commit/3ea08a44c4f49eff8bf6f5ffb2f98d4630e7e4b4))
+* **slackbot,api:** preserve the current AO and event types on backblast saves ([#2414](https://github.com/F3-Nation/f3-nation/issues/2414)) ([ca3cf82](https://github.com/F3-Nation/f3-nation/commit/ca3cf82911c7731b4e2075dd9e13d3d1454a806c))
+* **slackbot:** escape achievement text in Slack mrkdwn ([#2302](https://github.com/F3-Nation/f3-nation/issues/2302)) ([af86648](https://github.com/F3-Nation/f3-nation/commit/af866482e29902a8c1e36738f2a97783d71319a1))
+* **slackbot:** join mapped AO channels when preblast verification requires it ([#2254](https://github.com/F3-Nation/f3-nation/issues/2254)) ([cf3ae35](https://github.com/F3-Nation/f3-nation/commit/cf3ae35859c28046871580afd50546d3e258ab04))
+* **slackbot:** redraw the preblast after an HC from Nearby Special Events ([#2204](https://github.com/F3-Nation/f3-nation/issues/2204)) ([56c3727](https://github.com/F3-Nation/f3-nation/commit/56c3727153f2d3a0e8e693bc83d9924cee5e863b))
+* **slackbot:** rename loop variable shadowing sqlalchemy's text import ([#2454](https://github.com/F3-Nation/f3-nation/issues/2454)) ([b512513](https://github.com/F3-Nation/f3-nation/commit/b5125137eb8928f880cbd349316d807766fef7fd))
+* **slackbot:** save unchecked "Do not send auto-preblasts" when editing a series ([#2339](https://github.com/F3-Nation/f3-nation/issues/2339)) ([d86728f](https://github.com/F3-Nation/f3-nation/commit/d86728f074d1a77bc33725dfca4c1e8e32c81b86))
+* **slackbot:** send preblasts scheduled for midnight at midnight ([#2445](https://github.com/F3-Nation/f3-nation/issues/2445)) ([cf8764e](https://github.com/F3-Nation/f3-nation/commit/cf8764e2438623fd5ee8c19d8a468a8dd7d98c53)), refs [#2420](https://github.com/F3-Nation/f3-nation/issues/2420)
+
+## [2.17.2](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.17.1...slackbot@2.17.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+* **slackbot,api:** preserve concurrent event edits on backblast saves ([#2274](https://github.com/F3-Nation/f3-nation/issues/2274)) ([4169614](https://github.com/F3-Nation/f3-nation/commit/41696142598dc9f5d65f756bb2bd615079414292))
+* **slackbot:** ignore unknown keys in stored Slack settings instead of rejecting the region ([#2198](https://github.com/F3-Nation/f3-nation/issues/2198)) ([a41bbb2](https://github.com/F3-Nation/f3-nation/commit/a41bbb21720700d15d4792e5fcf357e8a79eee9d))
+* **slackbot:** offer the posts_at_ao metric in the achievement form ([#2253](https://github.com/F3-Nation/f3-nation/issues/2253)) ([a57b53a](https://github.com/F3-Nation/f3-nation/commit/a57b53a6d34888f509c17e64537b49634979062f))
+* **slackbot:** persist only bot_log_channel when setting up the bot log channel ([#2197](https://github.com/F3-Nation/f3-nation/issues/2197)) ([ade8459](https://github.com/F3-Nation/f3-nation/commit/ade84598570277e30d27c02c0ba2408d6ee5164b))
+
 ## [2.17.1](https://github.com/F3-Nation/f3-nation/compare/slackbot@2.17.0...slackbot@2.17.1) (2026-12-21)
 
 

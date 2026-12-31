@@ -42,7 +42,7 @@ import { db } from "@acme/db/client";
 import { API_KEY_SESSION_USER_ID, protectedProcedure } from "../../shared";
 import { meRouter } from "./index";
 
-const clientFor = (token?: string) =>
+const clientFor = (token?: string, client = "me-auth-test") =>
   createRouterClient(
     {
       me: meRouter,
@@ -55,7 +55,7 @@ const clientFor = (token?: string) =>
     {
       context: () => ({
         reqHeaders: new Headers({
-          client: "me-auth-test",
+          client,
           ...(token ? { authorization: `Bearer ${token}` } : {}),
         }),
       }),
@@ -71,6 +71,8 @@ describe("Personal operations authentication", () => {
   let roleId: number;
   let positionId: number;
   let userToken: string;
+  let missingUserToken: string;
+  let invalidSubjectToken: string;
   let expiredToken: string;
   let invalidSignatureToken: string;
   let idToken: string;
@@ -140,15 +142,23 @@ describe("Personal operations authentication", () => {
       tokenUse: string,
       expires: string,
       privateKey = pair.privateKey,
+      subject = String(userId),
     ) =>
       new SignJWT({ token_use: tokenUse, client_id: "f3-me-test" })
         .setProtectedHeader({ alg: "RS256" })
         .setIssuer("https://auth.example.test")
-        .setSubject(String(userId))
+        .setSubject(subject)
         .setIssuedAt()
         .setExpirationTime(expires)
         .sign(privateKey);
     userToken = await sign("access", "1h");
+    missingUserToken = await sign("access", "1h", pair.privateKey, "-1");
+    invalidSubjectToken = await sign(
+      "access",
+      "1h",
+      pair.privateKey,
+      "not-a-user",
+    );
     expiredToken = await sign("access", "-1h");
     idToken = await sign("id", "1h");
     invalidSignatureToken = await sign(
@@ -220,6 +230,8 @@ describe("Personal operations authentication", () => {
       client.me.deleteRole({ roleId, orgId }),
     deletePosition: (client: ReturnType<typeof clientFor>) =>
       client.me.deletePosition({ positionId, orgId }),
+    breakdown: (client: ReturnType<typeof clientFor>) =>
+      client.me.breakdown({ year: 2024 }),
   };
 
   it("resolves a key with a role from the database but denies personal access", async () => {
@@ -245,6 +257,28 @@ describe("Personal operations authentication", () => {
     // Lookup routes retain their existing policy.
     await expect(client.me.regions()).resolves.toHaveProperty("orgs");
     await expect(client.me.users({ userId })).resolves.toHaveProperty("users");
+  });
+
+  it("requires the client header for Slack's API key to read home region choices", async () => {
+    const { orgs } = await clientFor(
+      keys.admin,
+      "f3-nation-slack-bot",
+    ).me.regions();
+    expect(orgs.find((org) => org.id === orgId)).toMatchObject({
+      isActive: true,
+      isHomeRegionEligible: true,
+    });
+    await expect(clientFor(keys.admin, "").me.regions()).rejects.toMatchObject({
+      code: "UNAUTHORIZED",
+    });
+  });
+
+  it("does not expose home region choices for an invalid or missing user", async () => {
+    for (const token of [invalidSubjectToken, missingUserToken]) {
+      await expect(clientFor(token).me.regions()).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+    }
   });
 
   it("treats a key with no role as no credential on every me route", async () => {

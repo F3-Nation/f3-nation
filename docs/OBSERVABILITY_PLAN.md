@@ -418,7 +418,12 @@ comment naming this section.
 Why not silence them instead? Because then a pipeline outage — a blocked
 ingest host, an expired key, a PostHog incident — is indistinguishable from
 "no errors occurred", which is the exact failure mode error tracking exists to
-prevent. A console line is a weak signal, but it is the only one available
+prevent. In the browser reporters' capture catches (the map's
+`report-client-error.ts` and `captureException` in
+`packages/observability/src/browser.ts`), posthog-js catches its own errors in
+`captureException` and sends events later, in batches, so a blocked ingest host
+never reaches the catch. There the console line only shows a throw that escapes
+posthog-js. A console line is a weak signal, but it is the only one available
 from inside the reporter's own failure path.
 
 Why no ESLint exemption? There is no `no-console` rule in

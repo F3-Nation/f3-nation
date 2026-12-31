@@ -15,21 +15,27 @@ F3 Nation users need a way to manage their own profile information without requi
 - Control cross-region information sharing preferences
 - Remove themselves from roles and positions
 
+Open `/<year>` (for example `/2026`) for your Beatdown Breakdown, the story of
+your year told one scene at a time; `/breakdown` forwards to the year worth
+showing today. Signed-out visitors to `/<year>` see a title page and a Sign in
+link that returns to that year. Signed-in visitors see only their own
+attendance story. See [the spec](../../docs/specs/me-breakdown-page.md).
+
 ## Tech Stack
 
-| Layer         | Choice                                   |
-| ------------- | ---------------------------------------- |
-| Framework     | Next.js 15 (App Router)                  |
-| Styling       | TailwindCSS + shadcn/ui                  |
-| Auth          | F3 SSO (`@f3nation/sso`) + token cookies |
-| API Backend   | F3 Nation API (api.f3nation.com)         |
-| Image Storage | Google Cloud Storage                     |
-| Hosting       | GCP Cloud Run (via GitHub Actions)       |
-| Node          | Version in [`.nvmrc`](../../.nvmrc)      |
+| Layer         | Choice                                       |
+| ------------- | -------------------------------------------- |
+| Framework     | Next.js 15 (App Router)                      |
+| Styling       | TailwindCSS + shadcn/ui                      |
+| Auth          | F3 SSO (`@f3nation/sso-old`) + token cookies |
+| API Backend   | F3 Nation API (api.f3nation.com)             |
+| Image Storage | Google Cloud Storage                         |
+| Hosting       | GCP Cloud Run (via GitHub Actions)           |
+| Node          | Version in [`.nvmrc`](../../.nvmrc)          |
 
 ## Auth Architecture
 
-F3 Me uses [`@f3nation/sso`](../../packages/sso/README.md) for OAuth and OpenID Connect interactions with the F3 auth provider. The shared package is responsible for:
+F3 Me uses [`@f3nation/sso-old`](../../packages/sso-old/README.md) for OAuth and OpenID Connect interactions with the F3 auth provider. The shared package is responsible for:
 
 - Building the authorization URL
 - Exchanging the authorization code for tokens
@@ -40,24 +46,26 @@ F3 Me stores the OAuth access token and refresh token in `httpOnly` cookies and 
 
 Current auth flow:
 
-1. `/api/auth/login` delegates to `handleLoginRoute` from `@f3nation/sso-next`, which generates CSRF + PKCE values, stores short-lived OAuth cookies, and redirects to the auth server. The app owns the cookie names and `flowCookieMaxAge`.
-2. `/api/auth/callback` delegates to `handleCallbackRoute` from `@f3nation/sso-next`. The app supplies a custom adapter that wraps `@f3nation/sso` with structured logging, and owns cookie names/lifetimes, the error redirect target, and the `validateUser` hook.
-3. Middleware refreshes the access token when needed using the refresh token.
+1. `/api/auth/login` delegates to `handleLoginRoute` from `@f3nation/sso-next-old`, which generates CSRF + PKCE values, stores short-lived OAuth cookies, and redirects to the auth server. The app owns the cookie names and `flowCookieMaxAge`.
+2. `/api/auth/callback` delegates to `handleCallbackRoute` from `@f3nation/sso-next-old`. The app supplies a custom adapter that wraps `@f3nation/sso-old` with structured logging, and owns cookie names/lifetimes, the error redirect target, and the `validateUser` hook.
+3. `src/proxy.ts` refreshes the access token when needed using the refresh token.
 4. Server-side routes call the F3 API with `Authorization: Bearer <access_token>`.
-5. `/api/auth/logout` delegates to `handleLogoutRoute` from `@f3nation/sso-next`, which revokes the refresh token, clears all auth cookies, and returns `{ ok, redirectTo }` JSON so the client can navigate to the auth-server's post-logout endpoint.
+5. `/api/auth/logout` delegates to `handleLogoutRoute` from `@f3nation/sso-next-old`, which revokes the refresh token, clears all auth cookies, and returns `{ ok, redirectTo }` JSON so the client can navigate to the auth-server's post-logout endpoint.
 
-The `@f3nation/sso-next` adapter handles the shared protocol mechanics (PKCE, state validation, token exchange, cookie writes). The app owns all policy decisions: cookie names and lifetimes, redirect targets, role/user validation, and per-event logging.
+The `@f3nation/sso-next-old` adapter handles the shared protocol mechanics (PKCE, state validation, token exchange, cookie writes). The app owns all policy decisions: cookie names and lifetimes, redirect targets, role/user validation, and per-event logging.
 
 ## Project Structure
 
 ```text
 apps/me/
-├── middleware.ts                  # Auth route protection
 ├── src/
+│   ├── proxy.ts                  # Auth route protection and token refresh
 │   ├── app/
 │   │   ├── layout.tsx            # Root layout
 │   │   ├── page.tsx              # Landing page (sign-in)
 │   │   ├── profile/page.tsx      # Profile editor (protected)
+│   │   ├── [year]/               # Beatdown Breakdown for a year, e.g. /2026
+│   │   ├── breakdown/page.tsx    # Forwards to the year worth showing today
 │   │   └── api/
 │   │       ├── auth/             # SSO auth routes
 │   │       └── profile/          # Profile CRUD routes
@@ -66,10 +74,12 @@ apps/me/
 │   │   ├── avatar-upload.tsx     # File upload component
 │   │   ├── region-select.tsx     # Searchable region picker
 │   │   ├── role-list.tsx         # Removable role badges
+│   │   ├── breakdown/            # The Breakdown's stage and animated scenes
 │   │   └── position-list.tsx     # Removable position badges
 │   └── lib/
 │       ├── auth/                 # Auth utilities
 │       ├── api/client.ts         # F3 API client (server-side)
+│       ├── breakdown/            # The year laid out for the scenes, and its trophies
 │       ├── gcs.ts                # GCS upload helper
 │       └── types.ts              # TypeScript interfaces
 ├── __tests__/                    # Test suite
@@ -83,7 +93,6 @@ apps/me/
 - Node.js at the version in [`.nvmrc`](../../.nvmrc) (`nvm use` if you have nvm)
 - pnpm (managed by the monorepo root)
 - OAuth clients registered in the F3 auth provider (see [OAuth Client Registration](#oauth-client-registration) below)
-- Admin F3 API key with edit permissions
 
 ### Setup
 
@@ -149,13 +158,13 @@ f3-me uses **tag-based deployment** via GitHub Actions and GCP Cloud Run. This i
 
 1. You PR into `main` as usual — CI runs lint, typecheck, and tests
 2. When you're ready to deploy, you tag the commit on `main` with `me@X.Y.Z`
-3. GitHub Actions builds a Docker image **once**
-4. The image deploys to **staging** automatically
+3. A reviewer **approves** the staging deploy in GitHub Actions
+4. GitHub Actions builds a Docker image **once** and deploys it to **staging**
 5. You verify on staging, then go to GitHub Actions and **approve** the production deploy
 6. The **same image** (no rebuild) deploys to **production**
 
 ```text
-PR → main → tag me@1.2.3 → [CI passes] → build image → deploy staging + plan prod → [read the plan, approve] → deploy prod
+PR → main → tag me@1.2.3 → [CI passes] → plan prod, and [approve] → build image + deploy staging → [read the plan, approve] → deploy prod
 ```
 
 ### GCP Projects
@@ -200,9 +209,8 @@ Or from GitHub's web UI:
 
 Go to **Actions** → **Deploy f3-me** → click the running workflow. You'll see:
 
-- **ci-check** — waits for CI to pass on this commit
-- **build** — builds the Docker image and pushes to Artifact Registry
-- **deploy-staging** — deploys to staging Cloud Run
+- **ci-gate** — waits for CI to pass on this commit
+- **deploy-staging** — waits for a `deployment-reviewers-me` approval of `me-staging`, then builds the Docker image, pushes it to Artifact Registry and deploys to staging Cloud Run
 - **plan-prod** — plans the production stack and lists its changes in the run summary
 
 Once staging is done, verify at [staging.me.f3nation.com](https://staging.me.f3nation.com).
@@ -264,9 +272,9 @@ This requires access to the auth provider admin. The project owner handles this.
 
 ## Security Notes
 
-- `@f3nation/sso` is used for OAuth operations only; Next.js responses, redirects, and cookie/session handling remain app-owned.
+- `@f3nation/sso-old` is used for OAuth operations only; Next.js responses, redirects, and cookie/session handling remain app-owned.
 - The app stores `access_token` and `refresh_token` in `httpOnly` cookies and never exposes them to client-side JavaScript.
-- Middleware refreshes expired access tokens using the refresh token before protected requests continue.
+- `src/proxy.ts` refreshes expired access tokens using the refresh token before protected requests continue.
 - Profile updates are authorized using the authenticated user's OAuth access token; users can only edit their own profile.
 - File uploads are validated for type (jpeg/png/webp) and size (max 5MB).
 - `meta` field updates merge with existing data — unknown keys are preserved.

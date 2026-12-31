@@ -9,7 +9,8 @@ type_aggregate AS (
            SUM(CASE WHEN t.event_category = 'first_f' THEN 1 ELSE 0 END) AS first_f_ind,
            SUM(CASE WHEN t.event_category = 'second_f' THEN 1 ELSE 0 END) AS second_f_ind,
            SUM(CASE WHEN t.event_category = 'third_f' THEN 1 ELSE 0 END) AS third_f_ind,
-           LIST(t.name ORDER BY t.name) AS all_types
+           LIST(t.name ORDER BY t.name) AS all_types,
+           LIST(t.id ORDER BY t.id) AS event_type_ids
     FROM pg.public.event_instances_x_event_types x
     JOIN pg.public.event_types t ON t.id = x.event_type_id
     GROUP BY x.event_instance_id
@@ -20,7 +21,8 @@ tag_aggregate AS (
            SUM(CASE WHEN t.name = 'Off-The-Books' THEN 1 ELSE 0 END) AS off_the_books_ind,
            SUM(CASE WHEN t.name = 'VQ' THEN 1 ELSE 0 END) AS vq_ind,
            SUM(CASE WHEN t.name = 'Convergence' THEN 1 ELSE 0 END) AS convergence_ind,
-           LIST(t.name ORDER BY t.name) AS all_tags
+           LIST(t.name ORDER BY t.name) AS all_tags,
+           LIST(t.id ORDER BY t.id) AS event_tag_ids
     FROM pg.public.event_tags_x_event_instances x
     JOIN pg.public.event_tags t ON t.id = x.event_tag_id
     GROUP BY x.event_instance_id
@@ -46,7 +48,9 @@ SELECT ei.id, ei.org_id, ei.location_id, ei.series_id, ei.highlight,
        tc.bootcamp_ind, tc.run_ind, tc.ruck_ind, tc.first_f_ind,
        tc.second_f_ind, tc.third_f_ind,
        ta.pre_workout_ind, ta.off_the_books_ind, ta.vq_ind, ta.convergence_ind,
-       tc.all_types, ta.all_tags
+       tc.all_types, ta.all_tags,
+       COALESCE(tc.event_type_ids, []) AS event_type_ids,
+       COALESCE(ta.event_tag_ids, []) AS event_tag_ids
 FROM pg.public.event_instances ei
 LEFT JOIN pg.public.events e ON ei.series_id = e.id
 LEFT JOIN pg.public.orgs o0 ON ei.org_id = o0.id AND o0.org_type = 'ao'

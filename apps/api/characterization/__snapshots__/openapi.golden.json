@@ -24,7 +24,7 @@
       "name": "F3 Nation",
       "url": "https://f3nation.com"
     },
-    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public endpoints)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/position\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users | strava_credentials |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ | — |\n| Manage Strava connections (`strava.credentials`) | Store and refresh an F3 user's Strava connection. Only for an API key, and only on F3 Nation. | — | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region), `strava_credentials` (nation).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
+    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public endpoints)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/position\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users | strava_credentials | achievement_awards |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ | — | — |\n| Manage Strava connections (`strava.credentials`) | Store and refresh an F3 user's Strava connection. Only for an API key, and only on F3 Nation. | — | — | — | — | — | — | ✅ | — |\n| Award achievements in bulk (`achievements.award_bulk`) | Read the automatic achievement rules and save the awards users earned. Only for an API key, and only on F3 Nation. | — | — | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region), `strava_credentials` (nation), `achievement_awards` (nation).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key, except what a role only API keys can hold allows.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
     "title": "F3 Nation API",
     "version": "0.0.0-characterization"
   },
@@ -549,7 +549,6 @@
                   "aoLogo": {
                     "anyOf": [
                       {
-                        "format": "uri",
                         "type": "string"
                       },
                       {
@@ -558,13 +557,18 @@
                     ]
                   },
                   "aoName": {
-                    "minLength": 2,
-                    "type": "string"
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "aoWebsite": {
                     "anyOf": [
                       {
-                        "format": "uri",
                         "type": "string"
                       },
                       {
@@ -717,7 +721,6 @@
                   "locationAddress": {
                     "anyOf": [
                       {
-                        "minLength": 5,
                         "type": "string"
                       },
                       {
@@ -738,7 +741,6 @@
                   "locationCity": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -749,7 +751,6 @@
                   "locationCountry": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -768,15 +769,28 @@
                     ]
                   },
                   "locationLat": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationLng": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationState": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -787,7 +801,6 @@
                   "locationZip": {
                     "anyOf": [
                       {
-                        "minLength": 3,
                         "type": "string"
                       },
                       {
@@ -1432,7 +1445,6 @@
                   "locationAddress": {
                     "anyOf": [
                       {
-                        "minLength": 5,
                         "type": "string"
                       },
                       {
@@ -1453,7 +1465,6 @@
                   "locationCity": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1464,7 +1475,6 @@
                   "locationCountry": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1483,15 +1493,28 @@
                     ]
                   },
                   "locationLat": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationLng": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationState": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1502,7 +1525,6 @@
                   "locationZip": {
                     "anyOf": [
                       {
-                        "minLength": 3,
                         "type": "string"
                       },
                       {
@@ -2507,6 +2529,170 @@
         ]
       }
     },
+    "/v1/achievement/auto": {
+      "get": {
+        "description": "Every active nation-wide achievement that is awarded automatically, with its rule, ordered by name. Region achievements are left out. A rule is returned as stored, so an old one can lack a cadence, metric or threshold\n\n**Required permission:** Award achievements in bulk (`achievements.award_bulk`) on the org the request acts on.",
+        "operationId": "achievement.auto",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievements": {
+                      "description": "The automatic achievements",
+                      "items": {
+                        "properties": {
+                          "autoAward": {
+                            "description": "Whether the daily job awards it automatically",
+                            "type": "boolean"
+                          },
+                          "autoCadence": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "weekly",
+                                  "monthly",
+                                  "quarterly",
+                                  "yearly",
+                                  "lifetime"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                          },
+                          "autoFilters": {
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Event filters stored for the automatic award job"
+                          },
+                          "autoThreshold": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric value needed in one period to earn it"
+                          },
+                          "autoThresholdType": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                          },
+                          "created": {
+                            "description": "When the achievement was created",
+                            "type": "string"
+                          },
+                          "description": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Achievement description"
+                          },
+                          "id": {
+                            "description": "Achievement id",
+                            "type": "number"
+                          },
+                          "imageUrl": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "URL of the achievement's image"
+                          },
+                          "isActive": {
+                            "description": "False once the achievement is deleted",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "Achievement name",
+                            "type": "string"
+                          },
+                          "specificOrgId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Region the achievement belongs to; null for nation-wide"
+                          },
+                          "updated": {
+                            "description": "When the achievement was last changed",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "description",
+                          "imageUrl",
+                          "specificOrgId",
+                          "isActive",
+                          "autoAward",
+                          "autoCadence",
+                          "autoThresholdType",
+                          "autoThreshold",
+                          "created",
+                          "updated"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievements"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List automatic achievement rules",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "achievements.award_bulk"
+        ]
+      }
+    },
     "/v1/achievement/id/{id}": {
       "delete": {
         "description": "Soft delete: marks the achievement inactive and keeps the awards already given\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
@@ -2721,6 +2907,244 @@
         ],
         "x-required-permissions": [
           "entities.manage"
+        ]
+      }
+    },
+    "/v1/achievement/id/{id}/award": {
+      "post": {
+        "description": "Gives one achievement to a list of users for the period containing earnedOn, all or nothing. A user who already holds it for that period is reported in alreadyAwardedUserIds and doesn't fail the call. The award date stored is today in US Central time\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "achievement.award",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "earnedOn": {
+                    "description": "Date the achievement was earned (YYYY-MM-DD), 2000-01-01 or later, which sets the period",
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "orgId": {
+                    "description": "Active region giving the award; a region's own achievement can be awarded only by that region",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "userIds": {
+                    "description": "Active users to award, from any region; repeats are ignored",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 500,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "orgId",
+                  "userIds",
+                  "earnedOn"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievementId": {
+                      "description": "The achievement that was awarded",
+                      "type": "number"
+                    },
+                    "alreadyAwardedUserIds": {
+                      "description": "Users who already held the award for the period, left unchanged, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "awardPeriod": {
+                      "description": "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly, -1 for lifetime or with no cadence",
+                      "type": "number"
+                    },
+                    "awardYear": {
+                      "description": "Year the awards count toward: the ISO year for weekly, -1 for lifetime, otherwise the calendar year",
+                      "type": "number"
+                    },
+                    "awardedUserIds": {
+                      "description": "Users this call gave the award to, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievementId",
+                    "awardYear",
+                    "awardPeriod",
+                    "awardedUserIds",
+                    "alreadyAwardedUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Award an achievement by hand",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/achievement/id/{id}/award-bulk": {
+      "post": {
+        "description": "Gives one active, nation-wide, automatic achievement to the users the caller found had earned it in the period containing earnedOn. The API doesn't check that they met the threshold. A user who already holds it for that period is left unchanged, and a missing or inactive user is skipped, so repeating a call adds nothing. The award date stored is today in US Central time\n\n**Required permission:** Award achievements in bulk (`achievements.award_bulk`) on the org the request acts on.",
+        "operationId": "achievement.awardBulk",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "earnedOn": {
+                    "description": "A date inside the period it was earned in (YYYY-MM-DD), from 2000-01-01 to today in US Central time",
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Stored on each new award: auto for the scheduled job, backfill for past periods filled in later, so that whatever announces awards can leave them out",
+                    "enum": [
+                      "auto",
+                      "backfill"
+                    ],
+                    "type": "string"
+                  },
+                  "userIds": {
+                    "description": "Users who earned it; repeats are ignored",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 500,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "userIds",
+                  "earnedOn",
+                  "source"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievementId": {
+                      "description": "The achievement that was awarded",
+                      "type": "number"
+                    },
+                    "alreadyAwardedUserIds": {
+                      "description": "Users who already held the award for the period, left unchanged, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "awardPeriod": {
+                      "description": "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly, -1 for lifetime or with no cadence",
+                      "type": "number"
+                    },
+                    "awardYear": {
+                      "description": "Year the awards count toward: the ISO year for weekly, -1 for lifetime, otherwise the calendar year",
+                      "type": "number"
+                    },
+                    "awardedUserIds": {
+                      "description": "Users this call gave the award to, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "skippedUserIds": {
+                      "description": "Users not awarded because they don't exist or are inactive, in ascending order. An inactive user who already holds the award is listed only here",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievementId",
+                    "awardYear",
+                    "awardPeriod",
+                    "awardedUserIds",
+                    "alreadyAwardedUserIds",
+                    "skippedUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Save automatic awards",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "achievements.award_bulk"
         ]
       }
     },
@@ -3072,7 +3496,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }
@@ -3130,7 +3555,7 @@
         ]
       },
       "post": {
-        "description": "Generate a new API key for programmatic access. The key needs at least one role (editor or admin) on a specific organization, and the caller must be admin on every organization assigned. Public reads need no key.",
+        "description": "Generate a new API key for programmatic access. The key needs at least one role on a specific organization: editor, admin, or achievement_awards, which is accepted only on F3 Nation. The caller must be admin on every organization assigned. Public reads need no key.",
         "operationId": "apiKey.create",
         "parameters": [
           {
@@ -3176,7 +3601,8 @@
                         "roleName": {
                           "enum": [
                             "editor",
-                            "admin"
+                            "admin",
+                            "achievement_awards"
                           ],
                           "type": "string"
                         }
@@ -3308,6 +3734,147 @@
           }
         },
         "summary": "Create API key",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/achievement-awards": {
+      "post": {
+        "description": "Grant an API key the achievement awards role on F3 Nation. The key may then list the automatic achievement rules and save awards in bulk; the role allows nothing else. It cannot be granted on any other org, or to a person. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.grantAchievementAwards",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "orgId": {
+                    "description": "F3 Nation organization ID; no other organization is accepted",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "orgId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Let an API key award achievements in bulk",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/achievement-awards/{orgId}": {
+      "delete": {
+        "description": "Remove an API key's achievement awards role on F3 Nation. The key's next call to list the automatic rules or save awards is refused. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.revokeAchievementAwards",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "description": "F3 Nation organization ID; no other organization is accepted",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    },
+                    "removed": {
+                      "description": "False when the key held no such grant on the org",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId",
+                    "removed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop an API key awarding achievements in bulk",
         "tags": [
           "api-key"
         ]
@@ -3941,7 +4508,7 @@
     },
     "/v1/attendance": {
       "post": {
-        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one. With no type sent, the record is `pax`.",
+        "description": "Create a planned attendance record of the given type, or change the type of the user's existing one unless `keepExisting` is true, which leaves that record's type unchanged. An omitted type defaults to `pax`, so omitting it without `keepExisting` changes an existing Q or Co-Q to `pax`. Assigning `co_q` requires a Q or Co-Q on the event's planned roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.createPlanned",
         "parameters": [
           {
@@ -3964,6 +4531,10 @@
                   },
                   "eventInstanceId": {
                     "type": "number"
+                  },
+                  "keepExisting": {
+                    "description": "True keeps the type of a planned record the user already has",
+                    "type": "boolean"
                   },
                   "userId": {
                     "type": "number"
@@ -3989,6 +4560,15 @@
                       "description": "ID of the created or updated planned attendance record",
                       "type": "number"
                     },
+                    "attendanceType": {
+                      "description": "The capacity the user attends in: `pax` (attendee), `q` (leader), `co_q` (co-leader)",
+                      "enum": [
+                        "pax",
+                        "q",
+                        "co_q"
+                      ],
+                      "type": "string"
+                    },
                     "success": {
                       "description": "Always true; a failure throws an error",
                       "type": "boolean"
@@ -3996,7 +4576,8 @@
                   },
                   "required": [
                     "success",
-                    "attendanceId"
+                    "attendanceId",
+                    "attendanceType"
                   ],
                   "type": "object"
                 }
@@ -4642,7 +5223,7 @@
     },
     "/v1/attendance/{attendanceId}/types": {
       "patch": {
-        "description": "Set the type of an existing attendance record.",
+        "description": "Set the type of an existing attendance record. Assigning `co_q` requires a Q or Co-Q on the event's same planned or actual roster or an editor of the event's org. Only editors can replace another Q.",
         "operationId": "attendance.updateAttendanceTypes",
         "parameters": [
           {
@@ -6347,6 +6928,7 @@
                   "endDate": {
                     "anyOf": [
                       {
+                        "format": "date",
                         "type": "string"
                       },
                       {
@@ -6367,22 +6949,30 @@
                   "eventTagId": {
                     "anyOf": [
                       {
-                        "type": "number"
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
                       },
                       {
                         "type": "null"
                       }
-                    ]
+                    ],
+                    "description": "Event tag to associate. Null clears the association; omit the field to leave it untouched."
                   },
                   "eventTypeId": {
                     "description": "Deprecated: use `eventTypeIds`. A single event type id.",
-                    "type": "number"
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "type": "integer"
                   },
                   "eventTypeIds": {
-                    "description": "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+                    "description": "Event types to associate (at most 1000). An empty array clears the association; omit the field to leave it untouched.",
                     "items": {
-                      "type": "number"
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
                     },
+                    "maxItems": 1000,
                     "type": "array"
                   },
                   "fngCount": {
@@ -6436,6 +7026,7 @@
                     ]
                   },
                   "name": {
+                    "description": "Event instance name. On update, omit the field to keep the stored name. A blank name, or no name on create, sets the default, '<AO name> - <event type name>', from the first active event type sent, or from the stored active event type with the lowest id when an update leaves event types untouched. Without one, the event type name is 'Event'.",
                     "type": "string"
                   },
                   "orgId": {
@@ -6511,6 +7102,7 @@
                     ]
                   },
                   "startDate": {
+                    "format": "date",
                     "type": "string"
                   },
                   "startTime": {
@@ -6539,12 +7131,238 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {},
-                    {
-                      "not": {}
+                  "properties": {
+                    "backblast": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Backblast text"
+                    },
+                    "backblastRich": {
+                      "description": "Backblast as Slack rich text"
+                    },
+                    "backblastTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Backblast post timestamp"
+                    },
+                    "created": {
+                      "description": "When the instance was created",
+                      "type": "string"
+                    },
+                    "description": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Event instance description"
+                    },
+                    "email": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Contact email"
+                    },
+                    "endDate": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "End date"
+                    },
+                    "endTime": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "End time"
+                    },
+                    "fngCount": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Number of FNGs who attended"
+                    },
+                    "highlight": {
+                      "description": "Whether the instance is highlighted",
+                      "type": "boolean"
+                    },
+                    "id": {
+                      "description": "Event instance ID",
+                      "type": "number"
+                    },
+                    "isActive": {
+                      "description": "Whether the instance is active",
+                      "type": "boolean"
+                    },
+                    "isPrivate": {
+                      "description": "Whether the instance is private",
+                      "type": "boolean"
+                    },
+                    "locationId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Location ID"
+                    },
+                    "meta": {
+                      "description": "Additional metadata"
+                    },
+                    "name": {
+                      "description": "Event instance name",
+                      "type": "string"
+                    },
+                    "orgId": {
+                      "description": "Host organization ID",
+                      "type": "number"
+                    },
+                    "paxCount": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Number of PAX who attended"
+                    },
+                    "preblast": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Preblast text"
+                    },
+                    "preblastRich": {
+                      "description": "Preblast as Slack rich text"
+                    },
+                    "preblastTs": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Preblast post timestamp"
+                    },
+                    "seriesException": {
+                      "anyOf": [
+                        {
+                          "enum": [
+                            "closed",
+                            "different-time",
+                            "miscellaneous"
+                          ],
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "How the instance departs from its series"
+                    },
+                    "seriesId": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Series the instance belongs to"
+                    },
+                    "startDate": {
+                      "description": "Start date",
+                      "type": "string"
+                    },
+                    "startTime": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Start time"
+                    },
+                    "updated": {
+                      "description": "When the instance was last updated",
+                      "type": "string"
                     }
-                  ]
+                  },
+                  "required": [
+                    "id",
+                    "orgId",
+                    "locationId",
+                    "seriesId",
+                    "seriesException",
+                    "name",
+                    "description",
+                    "email",
+                    "isActive",
+                    "isPrivate",
+                    "highlight",
+                    "startDate",
+                    "endDate",
+                    "startTime",
+                    "endTime",
+                    "preblast",
+                    "preblastTs",
+                    "backblast",
+                    "backblastTs",
+                    "paxCount",
+                    "fngCount",
+                    "created",
+                    "updated"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -6608,13 +7426,19 @@
                     "type": "array"
                   },
                   "eventInstanceId": {
-                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `eventTypeId` is then required.",
+                    "description": "The event instance the backblast is for. Omit to create one (an unscheduled backblast); `orgId` and `eventTypeId` are then required.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
                   },
                   "eventTypeId": {
                     "description": "The event's event type. One the event already has keeps all of its types unless the save moves the event to another org; any other replaces them. Omit to leave them unchanged.",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "expectedOrgId": {
+                    "description": "For an existing event, refuse the save with a conflict if its current org differs. This does not request a move. Ignored on creation.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6667,7 +7491,7 @@
                     "type": "string"
                   },
                   "orgId": {
-                    "description": "The event's AO (or other org)",
+                    "description": "The event's AO (or other org). Required on creation. Omit to keep the current org.",
                     "maximum": 2147483647,
                     "minimum": 1,
                     "type": "integer"
@@ -6708,7 +7532,6 @@
                   }
                 },
                 "required": [
-                  "orgId",
                   "startDate",
                   "name",
                   "backblast",
@@ -7505,6 +8328,82 @@
           }
         },
         "summary": "Get past events where user is Q/Co-Q",
+        "tags": [
+          "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/reassign": {
+      "post": {
+        "description": "Moves the listed event instances to an AO and replaces each one's event types with the one sent, in one transaction: if any of them is refused, none changes. Every event instance must exist, the AO must be active, and the event type must be active and either nation-wide or from the AO's region. The caller must be an editor of the AO and of every org the event instances are in now. Nothing else on an event instance changes. Repeating a call has no further effect.",
+        "operationId": "eventInstance.reassign",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "aoId": {
+                    "description": "Org ID of the AO to move them to",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "eventInstanceIds": {
+                    "description": "The event instances to move, active or not (at most 1000). A repeated id counts once.",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 1000,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "eventTypeId": {
+                    "description": "The event type that replaces all of their current ones",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "eventInstanceIds",
+                  "aoId",
+                  "eventTypeId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reassignedCount": {
+                      "description": "How many event instances now have that AO and event type through this call",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "reassignedCount"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Reassign event instances to an AO",
         "tags": [
           "event-instance"
         ]
@@ -9706,6 +10605,32 @@
                             "name": {
                               "description": "Event name",
                               "type": "string"
+                            },
+                            "recurrenceInterval": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Weeks or months between occurrences; null means one"
+                            },
+                            "recurrencePattern": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "weekly",
+                                    "monthly"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "Series recurrence pattern; null means weekly"
                             },
                             "regions": {
                               "description": "Regions",
@@ -12703,7 +13628,7 @@
     },
     "/v1/map/location/location-workout": {
       "get": {
-        "description": "Retrieve detailed workout information for a specific location, including all events, associated organizations, and metadata",
+        "description": "Retrieve detailed workout information for a specific location, including weekly events, local dated series for editing, and organization details for dated occurrences",
         "operationId": "map.location.locationWorkout",
         "parameters": [
           {
@@ -12735,6 +13660,319 @@
                               "description": "Location creation date",
                               "type": "string"
                             },
+                            "datedChanges": {
+                              "description": "Public changes through 30 days out for non-weekly workouts shown here",
+                              "items": {
+                                "properties": {
+                                  "description": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Note specific to this date"
+                                  },
+                                  "endTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Local end time"
+                                  },
+                                  "id": {
+                                    "description": "Event instance ID",
+                                    "type": "number"
+                                  },
+                                  "locationId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Instance venue ID, if recorded"
+                                  },
+                                  "movedTo": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Destination address or fallback label for a moved meeting"
+                                  },
+                                  "seriesException": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "closed",
+                                          "different-time",
+                                          "miscellaneous"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Exception type, which can be absent for a move"
+                                  },
+                                  "seriesId": {
+                                    "description": "Parent series ID",
+                                    "type": "number"
+                                  },
+                                  "startDate": {
+                                    "description": "Meeting date (YYYY-MM-DD)",
+                                    "type": "string"
+                                  },
+                                  "startTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Local start time"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "seriesId",
+                                  "locationId",
+                                  "startDate",
+                                  "startTime",
+                                  "endTime",
+                                  "seriesException",
+                                  "description",
+                                  "movedTo"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "datedSeries": {
+                              "description": "Local non-weekly edit targets, not weekday slots",
+                              "items": {
+                                "properties": {
+                                  "aoId": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO org ID"
+                                  },
+                                  "aoLogo": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO logo URL"
+                                  },
+                                  "aoName": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO name"
+                                  },
+                                  "aoWebsite": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "AO website"
+                                  },
+                                  "dayOfWeek": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "monday",
+                                          "tuesday",
+                                          "wednesday",
+                                          "thursday",
+                                          "friday",
+                                          "saturday",
+                                          "sunday"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Day of week"
+                                  },
+                                  "description": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event description"
+                                  },
+                                  "endDate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Date the event stops recurring, or null when open-ended"
+                                  },
+                                  "endTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event end time"
+                                  },
+                                  "eventTypes": {
+                                    "description": "Event types",
+                                    "items": {
+                                      "properties": {
+                                        "id": {
+                                          "type": "number"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "name"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "id": {
+                                    "description": "Event ID",
+                                    "type": "number"
+                                  },
+                                  "indexWithinInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Which occurrence of the weekday in a month. 1 is the first, 0 is the last. Null means the first."
+                                  },
+                                  "name": {
+                                    "description": "Event name",
+                                    "type": "string"
+                                  },
+                                  "recurrenceInterval": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Weeks or months between occurrences. Null means 1."
+                                  },
+                                  "recurrencePattern": {
+                                    "anyOf": [
+                                      {
+                                        "enum": [
+                                          "weekly",
+                                          "monthly"
+                                        ],
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "How the series repeats. Null means every week."
+                                  },
+                                  "startDate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Date the event starts recurring"
+                                  },
+                                  "startTime": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "Event start time"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "description",
+                                  "dayOfWeek",
+                                  "startTime",
+                                  "endTime",
+                                  "startDate",
+                                  "endDate",
+                                  "recurrencePattern",
+                                  "recurrenceInterval",
+                                  "indexWithinInterval",
+                                  "eventTypes",
+                                  "aoId",
+                                  "aoLogo",
+                                  "aoWebsite",
+                                  "aoName"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
                             "description": {
                               "anyOf": [
                                 {
@@ -12747,7 +13985,7 @@
                               "description": "Location description"
                             },
                             "events": {
-                              "description": "Events at this location",
+                              "description": "Weekly schedules at this location",
                               "items": {
                                 "properties": {
                                   "aoId": {
@@ -13805,7 +15043,7 @@
     },
     "/v1/map/location/upcoming-instances": {
       "get": {
-        "description": "Returns event instances in the next 30 days that have a series exception (closed, different-time, miscellaneous), are standalone one-off events (no seriesId), or belong to a series but sit at a different location than their parent event (including a parent with no fixed location). Used for map pin status flagging.",
+        "description": "Returns the next public date of each non-weekly series, plus one-offs, weekly exceptions and weekly dates away from their usual location within 30 days.",
         "operationId": "map.location.upcomingInstances",
         "parameters": [
           {
@@ -13841,6 +15079,17 @@
                           }
                         ],
                         "description": "AO name"
+                      },
+                      "cadence": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Schedule label for a non-weekly series, null otherwise"
                       },
                       "description": {
                         "anyOf": [
@@ -13968,7 +15217,7 @@
                             "type": "null"
                           }
                         ],
-                        "description": "Location ID, null when the instance has no location"
+                        "description": "Map venue ID, using the home venue for non-weekly closures without a location; null if unavailable"
                       },
                       "locationState": {
                         "anyOf": [
@@ -13995,6 +15244,28 @@
                       "name": {
                         "description": "Instance name",
                         "type": "string"
+                      },
+                      "regionName": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Region hosting this occurrence"
+                      },
+                      "seriesDescription": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "Permanent meeting notes for a dated series"
                       },
                       "seriesException": {
                         "anyOf": [
@@ -14077,7 +15348,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Get upcoming event instance exceptions and one-off events",
+        "summary": "Get upcoming dated workouts and schedule changes",
         "tags": [
           "map.location"
         ]
@@ -14170,6 +15441,7 @@
                 "properties": {
                   "description": {
                     "maxLength": 5000,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "email": {
@@ -14178,6 +15450,7 @@
                   },
                   "subject": {
                     "maxLength": 200,
+                    "minLength": 1,
                     "type": "string"
                   },
                   "type": {
@@ -14227,6 +15500,679 @@
         "summary": "Submit feedback",
         "tags": [
           "feedback"
+        ]
+      }
+    },
+    "/v1/me/breakdown": {
+      "get": {
+        "description": "Return the authenticated user's own year in review: posts, Qs, where and with whom, worked out from actual attendance in a single call. Pass `through` to get the year as it stood on an earlier date, for a like-for-like comparison with another year. Needs a user session or an Auth access token: API keys are refused, including a key acting for a user.",
+        "operationId": "me.breakdown",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "year",
+            "required": true,
+            "schema": {
+              "description": "The calendar year to tell, from 2011 up to the current year (UTC).",
+              "maximum": 9007199254740991,
+              "minimum": 2011,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "through",
+            "required": false,
+            "schema": {
+              "description": "Tell the year as it stood at the end of this date (YYYY-MM-DD, within the year asked for) instead of as it stands today. A date later than today is treated as today.",
+              "format": "date",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "breakdown": {
+                      "description": "The authenticated user's Beatdown Breakdown for the year asked for.",
+                      "properties": {
+                        "complete": {
+                          "description": "Whether the whole year was counted because it is over (UTC); false when `through` stops at an earlier date. Backblasts saved or edited later can still change the numbers.",
+                          "type": "boolean"
+                        },
+                        "crew": {
+                          "description": "The men he posted with most at non-private workouts, most first; at most 16. Never includes contact details.",
+                          "items": {
+                            "properties": {
+                              "avatarUrl": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "His avatar."
+                              },
+                              "dates": {
+                                "description": "The date of each of those workouts as YYYY-MM-DD, oldest first: one entry per workout, so two on one day appear twice. Capped at the first 1,000, which `together` is not.",
+                                "items": {
+                                  "description": "A workout both attended, as YYYY-MM-DD.",
+                                  "type": "string"
+                                },
+                                "maxItems": 1000,
+                                "type": "array"
+                              },
+                              "f3Name": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "His F3 name."
+                              },
+                              "together": {
+                                "description": "Workouts in the year both attended, leaving out private ones and those of a private series.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "userId": {
+                                "description": "The other man's user id.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              }
+                            },
+                            "required": [
+                              "userId",
+                              "f3Name",
+                              "avatarUrl",
+                              "together",
+                              "dates"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 16,
+                          "type": "array"
+                        },
+                        "home": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "latitude": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "Latitude of the location most of his posts here met at; null when none had coordinates."
+                                },
+                                "led": {
+                                  "description": "His posts here in the year as the Q or a co-Q.",
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "longitude": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "That location's longitude."
+                                },
+                                "name": {
+                                  "description": "The org's name.",
+                                  "type": "string"
+                                },
+                                "orgId": {
+                                  "description": "The org he posted at: an AO, or a region.",
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "posts": {
+                                  "description": "His posts here in the year.",
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "regionId": {
+                                  "anyOf": [
+                                    {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "The region the org sits under, or is; null when it has none."
+                                },
+                                "regionName": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "That region's name."
+                                }
+                              },
+                              "required": [
+                                "orgId",
+                                "name",
+                                "regionId",
+                                "regionName",
+                                "posts",
+                                "led",
+                                "latitude",
+                                "longitude"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Where he posted most; null in a year with no posts."
+                        },
+                        "leading": {
+                          "description": "His year as a leader.",
+                          "properties": {
+                            "biggestPaxCount": {
+                              "anyOf": [
+                                {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "The largest recorded headcount at a workout he led in the year; null when none was recorded."
+                            },
+                            "count": {
+                              "description": "Posts in the year as Q or co-Q.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "firstEverDate": {
+                              "anyOf": [
+                                {
+                                  "description": "The first time he ever led, as YYYY-MM-DD.",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "The first time he led, as YYYY-MM-DD; null if he had not by the last date counted."
+                            },
+                            "firstThisYear": {
+                              "description": "Whether the first time he ever led was in this year.",
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "count",
+                            "firstEverDate",
+                            "firstThisYear",
+                            "biggestPaxCount"
+                          ],
+                          "type": "object"
+                        },
+                        "lifetime": {
+                          "description": "Where the year sits in all his time in F3.",
+                          "properties": {
+                            "firstPostAoName": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "The name of the org that first post was at."
+                            },
+                            "firstPostDate": {
+                              "anyOf": [
+                                {
+                                  "description": "His first post ever, as YYYY-MM-DD.",
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "His first post, as YYYY-MM-DD; null if he had none by the last date counted."
+                            },
+                            "isFirstYear": {
+                              "description": "Whether this is the year he started: the year of the start date on his profile, or of his first post when he has set none or it is still to come. False if he had not started by the last date counted.",
+                              "type": "boolean"
+                            },
+                            "postsThroughYear": {
+                              "description": "All his posts ever, up to the last date counted.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "yearsIn": {
+                              "description": "Which year of his this was, counted from the start date on his profile when he has set one and otherwise from his first post: 1 in the year he started, 0 in a year before it or if he had not started by the last date counted. A profile start date still to come on the last date counted is ignored.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "postsThroughYear",
+                            "firstPostDate",
+                            "firstPostAoName",
+                            "yearsIn",
+                            "isFirstYear"
+                          ],
+                          "type": "object"
+                        },
+                        "months": {
+                          "description": "His posts in each month, January first.",
+                          "items": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "maxItems": 12,
+                          "minItems": 12,
+                          "type": "array"
+                        },
+                        "places": {
+                          "description": "Where he posted, most posts first; at most 50.",
+                          "items": {
+                            "properties": {
+                              "latitude": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Latitude of the location most of his posts here met at; null when none had coordinates."
+                              },
+                              "led": {
+                                "description": "His posts here in the year as the Q or a co-Q.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "longitude": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "That location's longitude."
+                              },
+                              "name": {
+                                "description": "The org's name.",
+                                "type": "string"
+                              },
+                              "orgId": {
+                                "description": "The org he posted at: an AO, or a region.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "posts": {
+                                "description": "His posts here in the year.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "regionId": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "The region the org sits under, or is; null when it has none."
+                              },
+                              "regionName": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "That region's name."
+                              }
+                            },
+                            "required": [
+                              "orgId",
+                              "name",
+                              "regionId",
+                              "regionName",
+                              "posts",
+                              "led",
+                              "latitude",
+                              "longitude"
+                            ],
+                            "type": "object"
+                          },
+                          "maxItems": 50,
+                          "type": "array"
+                        },
+                        "postDates": {
+                          "description": "Every date he posted on, YYYY-MM-DD, oldest first, no repeats.",
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "posts": {
+                          "description": "Each of his posts in the year, oldest first, capped at 1,000. Totals count every post.",
+                          "items": {
+                            "properties": {
+                              "attendanceType": {
+                                "description": "Whether he attended, led, or co-led.",
+                                "enum": [
+                                  "pax",
+                                  "q",
+                                  "co_q"
+                                ],
+                                "type": "string"
+                              },
+                              "date": {
+                                "description": "The date of the workout, YYYY-MM-DD.",
+                                "type": "string"
+                              },
+                              "orgId": {
+                                "description": "The org the workout belongs to; described in places unless it falls past that list's cap.",
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "paxCount": {
+                                "anyOf": [
+                                  {
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "The headcount on the backblast, when one was recorded."
+                              },
+                              "startTime": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When it started, as HHMM in the workout's own local time; null when not recorded that way."
+                              },
+                              "title": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "What the workout was called; null when it had no name."
+                              }
+                            },
+                            "required": [
+                              "date",
+                              "orgId",
+                              "attendanceType",
+                              "paxCount",
+                              "startTime",
+                              "title"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "previousYear": {
+                          "description": "The year before, to set this one against.",
+                          "properties": {
+                            "posts": {
+                              "description": "His posts in the year before.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "posts"
+                          ],
+                          "type": "object"
+                        },
+                        "streak": {
+                          "description": "How steadily he posted.",
+                          "properties": {
+                            "bestWeekPosts": {
+                              "description": "The most posts in one week.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "longestWeeks": {
+                              "description": "His longest run of back-to-back Monday-to-Sunday weeks with a post.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "longestWeeks",
+                            "bestWeekPosts"
+                          ],
+                          "type": "object"
+                        },
+                        "throughDate": {
+                          "description": "The last date counted: the `through` date when one earlier than today was asked for, otherwise today (UTC), and never after December 31 of the year, as YYYY-MM-DD.",
+                          "type": "string"
+                        },
+                        "totals": {
+                          "description": "His headline numbers for the year.",
+                          "properties": {
+                            "aos": {
+                              "description": "Different orgs he posted at.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "coQs": {
+                              "description": "Of those, the ones he co-Q'd.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "daysPosted": {
+                              "description": "Different dates in the year he posted on.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "minutes": {
+                              "description": "Minutes he spent at those workouts: each one's recorded start to end time, or 60 where the times are missing, out of order or more than four hours apart.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "paxMet": {
+                              "description": "Different men who attended a non-private workout with him in the year.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "posts": {
+                              "description": "Workouts he attended in the year.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "qs": {
+                              "description": "Of those, the ones he was the Q of.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "regions": {
+                              "description": "Different regions those sit under.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "posts",
+                            "qs",
+                            "coQs",
+                            "daysPosted",
+                            "aos",
+                            "regions",
+                            "paxMet",
+                            "minutes"
+                          ],
+                          "type": "object"
+                        },
+                        "user": {
+                          "description": "The caller: a Breakdown is only ever his own.",
+                          "properties": {
+                            "avatarUrl": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "His avatar, when he has one."
+                            },
+                            "f3Name": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "His F3 name."
+                            },
+                            "id": {
+                              "description": "The caller's user id.",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "f3Name",
+                            "avatarUrl"
+                          ],
+                          "type": "object"
+                        },
+                        "weekdays": {
+                          "description": "His posts on each day of the week, Sunday first.",
+                          "items": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "maxItems": 7,
+                          "minItems": 7,
+                          "type": "array"
+                        },
+                        "year": {
+                          "description": "The year this is the story of.",
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "year",
+                        "complete",
+                        "throughDate",
+                        "user",
+                        "totals",
+                        "lifetime",
+                        "previousYear",
+                        "months",
+                        "weekdays",
+                        "postDates",
+                        "posts",
+                        "streak",
+                        "places",
+                        "home",
+                        "crew",
+                        "leading"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "breakdown"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get own Beatdown Breakdown",
+        "tags": [
+          "Me"
         ]
       }
     },
@@ -14293,6 +16239,125 @@
           }
         },
         "summary": "Remove own position assignment",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/v1/me/preferences": {
+      "get": {
+        "description": "Return the authenticated user's preferences, with the default for anything they never set. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+        "operationId": "me.preferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get own preferences",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/v1/me/preferences/{key}": {
+      "put": {
+        "description": "Save one preference of the authenticated user and return them all. Repeating it changes nothing. A value of the wrong shape returns BAD_REQUEST. Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+        "operationId": "me.setPreference",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "The preference to set",
+              "enum": [
+                "home_region_nudge"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "value": {
+                    "description": "Whether the person may be nudged about changing their home region",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "value"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Set one of your own preferences",
         "tags": [
           "Me"
         ]
@@ -14497,7 +16562,8 @@
                                   "password_manager",
                                   "password_reader",
                                   "act_for_users",
-                                  "strava_credentials"
+                                  "strava_credentials",
+                                  "achievement_awards"
                                 ],
                                 "type": "string"
                               }
@@ -14877,7 +16943,8 @@
                                   "password_manager",
                                   "password_reader",
                                   "act_for_users",
-                                  "strava_credentials"
+                                  "strava_credentials",
+                                  "achievement_awards"
                                 ],
                                 "type": "string"
                               }
@@ -14944,7 +17011,7 @@
     },
     "/v1/me/regions": {
       "get": {
-        "description": "Return all regions (active and inactive) for the region dropdown. Each region includes an isActive flag so the UI can restrict new selections to active ones.",
+        "description": "Return all regions so a saved choice stays visible. Offer only eligible regions for a new home region.",
         "operationId": "me.regions",
         "parameters": [
           {
@@ -14958,24 +17025,33 @@
                 "schema": {
                   "properties": {
                     "orgs": {
+                      "description": "Every region in name order, including ones not eligible as a new home region.",
                       "items": {
                         "properties": {
                           "id": {
+                            "description": "Region organization ID.",
                             "maximum": 9007199254740991,
                             "minimum": 1,
                             "type": "integer"
                           },
                           "isActive": {
+                            "description": "Whether the region itself is active.",
+                            "type": "boolean"
+                          },
+                          "isHomeRegionEligible": {
+                            "description": "Whether the region has a complete, active path to a root within the home region depth limit.",
                             "type": "boolean"
                           },
                           "name": {
+                            "description": "Region name.",
                             "type": "string"
                           }
                         },
                         "required": [
                           "id",
                           "name",
-                          "isActive"
+                          "isActive",
+                          "isHomeRegionEligible"
                         ],
                         "type": "object"
                       },
@@ -16139,11 +18215,6 @@
                 "required": [
                   "name",
                   "isActive",
-                  "website",
-                  "phone",
-                  "twitter",
-                  "facebook",
-                  "instagram",
                   "orgType"
                 ],
                 "type": "object"
@@ -19953,6 +22024,17 @@
                         "workouts": {
                           "items": {
                             "properties": {
+                              "cadence": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "How often it runs, e.g. \"Monthly · 3rd Wednesday\"; null when it runs every week"
+                              },
                               "city": {
                                 "anyOf": [
                                   {
@@ -20068,6 +22150,7 @@
                               "type",
                               "types",
                               "group",
+                              "cadence",
                               "notes",
                               "latitude",
                               "longitude",
@@ -20314,6 +22397,295 @@
         "summary": "List regions for the region directory",
         "tags": [
           "region-pages"
+        ]
+      }
+    },
+    "/v1/reminder/preferences/{userId}": {
+      "get": {
+        "description": "Return what a member chose about being contacted, with the default for anything they never set. Read it right before each message, so a choice saved while a job runs is honored. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.preferences",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "userId",
+            "required": true,
+            "schema": {
+              "description": "F3 user id of the member",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "preferences": {
+                      "properties": {
+                        "home_region_nudge": {
+                          "description": "Whether the person may be nudged about changing their home region",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "home_region_nudge"
+                      ],
+                      "type": "object"
+                    },
+                    "userId": {
+                      "description": "F3 user id of the member",
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "preferences"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Get a member's preferences",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/{reminder}/claim": {
+      "post": {
+        "description": "Work out who is due a reminder about a person, and record it as sent before returning them. Claim before sending: overlapping calls never return the same reminder twice, and a call whose response is lost loses that reminder instead of repeating it. Reminders fall due every `intervalDays` Central calendar days after the person was added. If several were missed, only the latest is claimed. Hand back claims that weren't delivered with `/v1/reminder/{reminder}/release`. `fng_followup` goes to the FNG's battle buddy and whoever brought him, at most 3 times, and can be claimed until 7 days after the last one falls due; an FNG without a battle buddy gets none. Returns CONFLICT, with nothing recorded, when another request holds the person's user record or reminders for too long, or when someone due the reminder is being deleted. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.claim",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "reminder",
+            "required": true,
+            "schema": {
+              "description": "Which reminder: `fng_followup` is about an FNG, to his contacts",
+              "enum": [
+                "fng_followup"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "intervalDays": {
+                    "description": "Days between reminders, as the person's region has it set",
+                    "maximum": 30,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "subjectId": {
+                    "description": "F3 user id of the person the reminder is about, such as the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "subjectId",
+                  "intervalDays"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reminder": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "claims": {
+                              "description": "Who to send this reminder to, one claim each",
+                              "items": {
+                                "properties": {
+                                  "id": {
+                                    "description": "The claim's id. Pass it back to release the claim",
+                                    "maximum": 9007199254740991,
+                                    "minimum": 1,
+                                    "type": "integer"
+                                  },
+                                  "userId": {
+                                    "description": "F3 user id of the person to remind",
+                                    "maximum": 9007199254740991,
+                                    "minimum": -9007199254740991,
+                                    "type": "integer"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "userId"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "daysSinceAdded": {
+                              "description": "Central calendar days since the person was added",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            },
+                            "isLast": {
+                              "description": "True if no reminder follows it",
+                              "type": "boolean"
+                            },
+                            "step": {
+                              "description": "Which reminder this is, counting from 1",
+                              "maximum": 9007199254740991,
+                              "minimum": -9007199254740991,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "step",
+                            "isLast",
+                            "daysSinceAdded",
+                            "claims"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "The reminder to send now, or null if there is none"
+                    }
+                  },
+                  "required": [
+                    "reminder"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Claim the reminder due now",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/reminder/{reminder}/release": {
+      "post": {
+        "description": "Undo claims whose message definitely wasn't delivered, so a later claim returns those people again. Don't release a claim whose message may have arrived. Repeating a release is safe: claiming again gives a new id, so an old release can't undo it. Returns CONFLICT, with nothing changed, when another request holds the person's user record for too long. Only an API key may call it, and never on behalf of a user. The org checked is the person's home region, or F3 Nation if they have none.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "reminder.release",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "reminder",
+            "required": true,
+            "schema": {
+              "description": "Which reminder: `fng_followup` is about an FNG, to his contacts",
+              "enum": [
+                "fng_followup"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "claimIds": {
+                    "description": "Ids of the claims whose message wasn't delivered",
+                    "items": {
+                      "maximum": 9007199254740991,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 100,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "subjectId": {
+                    "description": "F3 user id of the person the reminder is about, such as the FNG",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "subjectId",
+                  "claimIds"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "releasedClaimIds": {
+                      "description": "The claims this call released. One released earlier, or that isn't a claim of this reminder about this person, is left out",
+                      "items": {
+                        "maximum": 9007199254740991,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "releasedClaimIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Release claims that weren't delivered",
+        "tags": [
+          "reminder"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },
@@ -22491,7 +24863,6 @@
                       "aoLogo": {
                         "anyOf": [
                           {
-                            "format": "uri",
                             "type": "string"
                           },
                           {
@@ -22500,13 +24871,18 @@
                         ]
                       },
                       "aoName": {
-                        "minLength": 2,
-                        "type": "string"
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "aoWebsite": {
                         "anyOf": [
                           {
-                            "format": "uri",
                             "type": "string"
                           },
                           {
@@ -22659,7 +25035,6 @@
                       "locationAddress": {
                         "anyOf": [
                           {
-                            "minLength": 5,
                             "type": "string"
                           },
                           {
@@ -22680,7 +25055,6 @@
                       "locationCity": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -22691,7 +25065,6 @@
                       "locationCountry": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -22710,15 +25083,28 @@
                         ]
                       },
                       "locationLat": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationLng": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationState": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -22729,7 +25115,6 @@
                       "locationZip": {
                         "anyOf": [
                           {
-                            "minLength": 3,
                             "type": "string"
                           },
                           {
@@ -23523,7 +25908,6 @@
                       "locationAddress": {
                         "anyOf": [
                           {
-                            "minLength": 5,
                             "type": "string"
                           },
                           {
@@ -23544,7 +25928,6 @@
                       "locationCity": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -23555,7 +25938,6 @@
                       "locationCountry": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -23574,15 +25956,28 @@
                         ]
                       },
                       "locationLat": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationLng": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationState": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -23593,7 +25988,6 @@
                       "locationZip": {
                         "anyOf": [
                           {
-                            "minLength": 3,
                             "type": "string"
                           },
                           {
@@ -25538,7 +27932,8 @@
                   "password_manager",
                   "password_reader",
                   "act_for_users",
-                  "strava_credentials"
+                  "strava_credentials",
+                  "achievement_awards"
                 ],
                 "type": "string"
               },
@@ -25885,7 +28280,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }
@@ -26117,7 +28513,8 @@
                             "password_manager",
                             "password_reader",
                             "act_for_users",
-                            "strava_credentials"
+                            "strava_credentials",
+                            "achievement_awards"
                           ],
                           "type": "string"
                         }
@@ -26660,7 +29057,8 @@
                                       "password_manager",
                                       "password_reader",
                                       "act_for_users",
-                                      "strava_credentials"
+                                      "strava_credentials",
+                                      "achievement_awards"
                                     ],
                                     "type": "string"
                                   }
@@ -26963,7 +29361,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }
@@ -27016,6 +29415,130 @@
         "summary": "Search users by F3 name",
         "tags": [
           "user"
+        ]
+      }
+    },
+    "/v1/user/home-region/backfill": {
+      "post": {
+        "description": "Give a home region to each listed user who has none. The region is that of the user's earliest event, planned or attended: the event's own org when it is a region, else the nearest region above it, active or not. Events held above the region level are ignored. A user with no such event gets the first of `fallbackRegionIds` that is an active region with active ancestors, and keeps no home region if none is. Only a region where the caller has the permission is given: a fallback elsewhere is passed over, and a user whose attendance names a region elsewhere is left unchanged. Users who already have a home region, and unknown user IDs, are left unchanged. All of a request's changes are saved together or not at all. More than 500 users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "user.backfillHomeRegions",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "users": {
+                    "description": "Users to give a home region, at most 500",
+                    "items": {
+                      "properties": {
+                        "fallbackRegionIds": {
+                          "description": "Regions to try, in order, when the user's attendance names none, for example the regions of their Slack workspaces",
+                          "items": {
+                            "maximum": 2147483647,
+                            "minimum": 1,
+                            "type": "integer"
+                          },
+                          "maxItems": 20,
+                          "type": "array"
+                        },
+                        "userId": {
+                          "description": "F3 user ID",
+                          "maximum": 2147483647,
+                          "minimum": 1,
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "userId"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "users"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "assigned": {
+                      "description": "Users this request gave a home region",
+                      "items": {
+                        "properties": {
+                          "homeRegionId": {
+                            "description": "Home region now stored",
+                            "type": "number"
+                          },
+                          "source": {
+                            "description": "Whether attendance or the fallback chose the region",
+                            "enum": [
+                              "attendance",
+                              "fallback"
+                            ],
+                            "type": "string"
+                          },
+                          "userId": {
+                            "description": "F3 user ID",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "homeRegionId",
+                          "source"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "ineligibleFallbackUserIds": {
+                      "description": "Users left without a home region because no fallback was usable: each is not an active region with active ancestors, is one the caller has no permission on, or moved in the org tree during the request",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "unauthorizedRegionUserIds": {
+                      "description": "Users left without a home region because their attendance names a region the caller has no permission on, or one that moved in the org tree during the request",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "assigned",
+                    "ineligibleFallbackUserIds",
+                    "unauthorizedRegionUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Fill in missing home regions",
+        "tags": [
+          "user"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },
@@ -27303,7 +29826,8 @@
                                       "password_manager",
                                       "password_reader",
                                       "act_for_users",
-                                      "strava_credentials"
+                                      "strava_credentials",
+                                      "achievement_awards"
                                     ],
                                     "type": "string"
                                   }
@@ -27404,7 +29928,8 @@
                   "password_manager",
                   "password_reader",
                   "act_for_users",
-                  "strava_credentials"
+                  "strava_credentials",
+                  "achievement_awards"
                 ],
                 "type": "string"
               },
@@ -27751,7 +30276,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }

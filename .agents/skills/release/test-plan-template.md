@@ -3,23 +3,27 @@
   OPTIONAL block that does not apply, then delete all HTML comments.
 -->
 
-| App                         | Staging URL                          |
-| --------------------------- | ------------------------------------ |
-| Map                         | https://staging.map.f3nation.com     |
-| Admin                       | https://staging.admin.f3nation.com   |
-| Auth                        | https://staging.auth2.f3nation.com   |
-| API                         | https://staging.api.f3nation.com     |
-| Me                          | https://staging.me.f3nation.com      |
-| Region Pages                | https://staging.regions.f3nation.com |
-| Homepage (live, no Staging) | https://apps.f3nation.com            |
+| App          | Staging URL                          |
+| ------------ | ------------------------------------ |
+| Map          | https://staging.map.f3nation.com     |
+| Admin        | https://staging.admin.f3nation.com   |
+| Auth         | https://staging.auth3.f3nation.com   |
+| API          | https://staging.api.f3nation.com     |
+| Me           | https://staging.me.f3nation.com      |
+| Region Pages | https://staging.regions.f3nation.com |
 
 <!-- Keep only rows for apps in this release. -->
 
 **Need a test account?** Ask the Release lead by commenting here or in `#monorepo`; accounts are sent privately, never posted here.{{OPTIONAL: the roles a story needs}}
-**Found a problem?** Comment on this issue (or post in `#monorepo`) with the time, the app, and what you did.<!-- Added by an edit once the release plan is filed: " It blocks the go/no-go in #{{RELEASE_PLAN_ISSUE}}." scripts/check-filed-plans.sh finds the link by "go/no-go in #<n>"; change both together. -->
-<!-- OPTIONAL (when the release has a migration): -->
+**Found a problem?** Comment on this issue (or post in `#monorepo`) with the time, the app, and what you did.<!-- Added by an edit once the release plan is filed: " It blocks the go/no-go in #{{RELEASE_PLAN_ISSUE}}." -->
 
-**Start after the database migration:** begin only once the migration step in this release's release plan is checked off.
+<!-- OPTIONAL (Staging only, when Slackbot is in the release): -->
+
+**Slackbot after Staging has been idle:** the first interaction may time out while the service starts. Record the time and error, wait 10 seconds, and retry the same action once. For actions that change data, retry only after confirming nothing was saved or posted; if you're unsure, report it instead. Report both outcomes, even if the retry succeeds. Flag repeated failures for investigation.
+
+<!-- OPTIONAL (when an app with a Staging service is in the release, or the release has a migration): -->
+
+**Start after Staging is ready:** begin only once every step before the test step in this release's release plan is checked off.
 
 **Before you start a section,** comment its name here so two people don't take the same one. Can't tick the boxes? Comment which checks passed.
 

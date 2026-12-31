@@ -2,7 +2,10 @@ import { Z_INDEX } from "@acme/shared/app/constants";
 import { Dialog, DialogContent, DialogHeader } from "@acme/ui/dialog";
 
 import type { DataType, ModalType } from "~/utils/store/modal";
-import { useLocationWorkout } from "~/utils/hooks/use-location-workout";
+import {
+  editableSeries,
+  useLocationWorkout,
+} from "~/utils/hooks/use-location-workout";
 import { appStore } from "~/utils/store/app";
 import { closePanel, selectedItemStore } from "~/utils/store/selected-item";
 import {
@@ -18,7 +21,9 @@ export const resolveModalEventId = ({
   dataEventId,
   selectedEventId,
   events,
+  defaultEventId = events?.[0]?.id,
 }: {
+  defaultEventId?: number | null;
   dataEventId: unknown;
   selectedEventId: number | null;
   events: { id: number }[] | undefined;
@@ -26,7 +31,7 @@ export const resolveModalEventId = ({
   if (typeof dataEventId === "number") return dataEventId;
   if (selectedEventId != null && selectedEventId < 0) return selectedEventId;
   if (events?.some((e) => e.id === selectedEventId)) return selectedEventId;
-  return events?.[0]?.id ?? selectedEventId ?? null;
+  return defaultEventId ?? selectedEventId ?? null;
 };
 
 export const WorkoutDetailsModal = ({
@@ -45,24 +50,25 @@ export const WorkoutDetailsModal = ({
     enabled: locationId >= 0,
   });
   const location = results?.location;
-  const events = location?.events;
+  const events = editableSeries(location);
   const modalEventId = resolveModalEventId({
     dataEventId: data.eventId,
     selectedEventId,
     events,
+    defaultEventId:
+      location?.events[0]?.id ??
+      (location?.instanceOrgs[0] ? -location.instanceOrgs[0].instanceId : null),
   });
-  const modalAOIds = results?.location?.events.map((e) => e.aoId);
+  const modalAOIds = events?.map((e) => e.aoId);
 
   const editableEventId = useEditableEventId({
     selectedEventId: modalEventId,
-    events: location?.events,
+    events,
   });
 
   // Label the edit buttons with the event they actually act on, which for a
   // temporary change is the resolved parent series rather than the instance.
-  const selectedEvent = results?.location?.events.find(
-    (event) => event.id === editableEventId,
-  );
+  const selectedEvent = events?.find((event) => event.id === editableEventId);
   const eventName = selectedEvent?.name ?? "Workout";
   const aoName = results?.location?.parentName ?? "AO";
   const aoId = resolveAoId({
@@ -101,7 +107,7 @@ export const WorkoutDetailsModal = ({
               aoName={aoName}
               eventName={eventName}
               timeDisplay={timeDisplay}
-              eventCount={results?.location?.events.length ?? 0}
+              eventCount={events?.length ?? 0}
             />
           </div>
         )}

@@ -21,6 +21,18 @@
       "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
     },
     {
+      "path": "docs/specs/home-region-backfill.md",
+      "description": "Scheduled assignment of missing home regions: attendance first, then an eligible Slack fallback, nation-level permission, batch limit and all-or-nothing saves.",
+      "scope": [
+        "packages/api/src/router/user*",
+        "packages/api/src/lib/home-region-backfill.ts",
+        "packages/api/src/lib/lock-home-region.ts",
+        "apps/slackbot/scripts/update_slack_users.py",
+        "apps/slackbot/scripts/hourly_runner.py",
+        "apps/slackbot/tests/scripts/test_home_region_backfill_postgres.py"
+      ]
+    },
+    {
       "path": "docs/specs/admin-user-home-region.md",
       "description": "Source-admin home-region correction permissions, active destination validation, concurrency, confirmation and attribution; no member notifications.",
       "scope": [
@@ -85,6 +97,8 @@
         "packages/auth/**",
         "packages/sso/**",
         "packages/sso-next/**",
+        "packages/sso-old/**",
+        "packages/sso-next-old/**",
         "apps/*/src/proxy.ts",
         "packages/api/src/shared.ts"
       ]
@@ -130,14 +144,14 @@
       "scope": ["packages/db/**"]
     },
     {
-      "path": "packages/sso-next/AGENTS.md",
-      "description": "Conventions for packages/sso-next/.",
-      "scope": ["packages/sso-next/**"]
+      "path": "packages/sso-next-old/AGENTS.md",
+      "description": "Conventions for packages/sso-next-old/.",
+      "scope": ["packages/sso-next-old/**"]
     },
     {
-      "path": "packages/sso/AGENTS.md",
-      "description": "Conventions for packages/sso/.",
-      "scope": ["packages/sso/**"]
+      "path": "packages/sso-old/AGENTS.md",
+      "description": "Conventions for packages/sso-old/.",
+      "scope": ["packages/sso-old/**"]
     },
     {
       "path": "packages/ui/AGENTS.md",
@@ -145,9 +159,32 @@
       "scope": ["packages/ui/**"]
     },
     {
+      "path": "docs/specs/me-beatdown-breakdown.md",
+      "description": "Feature spec: a signed-in man's own year in review from actual attendance; what counts as a post, self-only access and what is shown of other men.",
+      "scope": [
+        "packages/api/src/router/me/**",
+        "packages/api/src/lib/breakdown*"
+      ]
+    },
+    {
+      "path": "docs/specs/me-breakdown-page.md",
+      "description": "Feature spec: the F3 Me page at /<year> that tells a signed-in man the story of his year from me.breakdown; which scenes show, navigation, empty and outage states.",
+      "scope": ["apps/me/**"]
+    },
+    {
       "path": "docs/specs/admin-position-org-level.md",
       "description": "Feature spec: Position organization levels, ownership preservation and edit authorization.",
       "scope": ["apps/admin/**", "packages/api/**"]
+    },
+    {
+      "path": "docs/specs/achievement-awards.md",
+      "description": "Feature spec: Achievement awards, by hand and from the award job. Award periods, repeat awards, who may award and what Slack announces.",
+      "scope": [
+        "packages/api/src/router/achievement*",
+        "packages/api/src/lib/achievement-period*",
+        "apps/slackbot/features/achievements.py",
+        "apps/slackbot/scripts/award_achievements.py"
+      ]
     },
     {
       "path": "docs/specs/admin-generic-org-management.md",
@@ -277,6 +314,16 @@
       "scope": ["apps/region-pages/**", "packages/api/**", "apps/api/**"]
     },
     {
+      "path": "docs/specs/reminders.md",
+      "description": "Feature spec: Reminder preferences and deliveries. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "packages/api/**",
+        "apps/api/**",
+        "packages/db/**",
+        "packages/db-python/**"
+      ]
+    },
+    {
       "path": "docs/specs/series-status-cascade.md",
       "description": "Feature spec: Series status cascade. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["packages/api/**"]
@@ -307,6 +354,11 @@
       "scope": ["apps/slackbot/**", "packages/api/src/router/attendance*"]
     },
     {
+      "path": "docs/specs/slack-preblast-reminders.md",
+      "description": "Feature spec: workspace opt-out and delivery of preblast reminder DMs to Qs.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
       "path": "docs/specs/slack-calendar-post-special-events.md",
       "description": "Feature spec: Slack calendar post special events. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
@@ -314,6 +366,11 @@
     {
       "path": "docs/specs/slack-f3versary-announcements.md",
       "description": "Feature spec: F3versary Announcements. Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-manual-achievement-access.md",
+      "description": "Feature spec: manual achievement access in Slack. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["apps/slackbot/**"]
     },
     {
@@ -349,6 +406,11 @@
       "path": "docs/specs/slack-home-region-nudges.md",
       "description": "Feature spec: Home-region nudge activity attribution and API-owned destination eligibility.",
       "scope": ["apps/slackbot/**"]
+    },
+    {
+      "path": "docs/specs/slack-paxminer-mapping.md",
+      "description": "Feature spec: Reassigning imported PAXminer events to an AO, all-or-nothing calls, partial results and RBAC to judge changed behavior against.",
+      "scope": ["apps/slackbot/**", "packages/api/**"]
     },
     {
       "path": "docs/specs/slackbot-workspace-identities.md",

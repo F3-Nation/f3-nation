@@ -1219,7 +1219,7 @@ export default function OrgMap({
                 aria-pressed={currentLevel === layer}
                 className={`org-wide:px-4 org-wide:py-2 org-wide:[@media(max-height:500px)]:py-1 shrink-0 rounded-sm border px-3 py-1.5 text-xs font-medium tracking-wide uppercase transition-all ${
                   currentLevel === layer
-                    ? "border-[#B70D06] bg-[#B70D06] text-[#1a1a1a]"
+                    ? "border-[#B70D06] bg-[#B70D06] text-[#f8f4ea]"
                     : "border-[#2c3648] bg-[#151a24] text-[#f8f4ea] hover:border-[#3b4a62] hover:bg-[#233046]"
                 }`}
               >

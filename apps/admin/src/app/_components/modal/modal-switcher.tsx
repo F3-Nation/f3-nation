@@ -1,7 +1,7 @@
 "use client";
 
 import type { DataType } from "~/utils/store/modal";
-import { ModalType, useOpenModal } from "~/utils/store/modal";
+import { closeModal, ModalType, useOpenModal } from "~/utils/store/modal";
 import AdminOrgEditModal from "./admin-org-edit-modal";
 import AdminApiKeysModal from "./admin-api-keys-modal";
 import AdminPositionsModal from "./admin-positions-modal";
@@ -15,9 +15,10 @@ import AdminRequestsModal from "./admin-requests-modal";
 import AdminUsersModal from "./admin-users-modal";
 import AdminWorkoutsModal from "./admin-workouts-modal";
 import DeleteModal from "./delete-modal";
-import { FullImageModal } from "./full-image-modal";
-import { QRCodeModal } from "./qr-code-modal";
-import SignInModal from "./sign-in-modal";
+import { AuthContent } from "~/app/auth/components/auth-components";
+import { FullImageModal } from "@acme/ui/full-image-modal";
+import { QRCodeModal } from "@acme/ui/qr-code-modal";
+import SignInModal from "@acme/ui/sign-in-modal";
 
 interface ModalRuntimeConfig {
   googleApiKey: string;
@@ -106,11 +107,27 @@ export const ModalSwitcher = ({
         <DeleteModal data={data as DataType[ModalType.DELETE_CONFIRMATION]} />
       );
     case ModalType.QR_CODE:
-      return <QRCodeModal data={data as DataType[ModalType.QR_CODE]} />;
+      return (
+        <QRCodeModal
+          closeModal={closeModal}
+          data={data as DataType[ModalType.QR_CODE]}
+        />
+      );
     case ModalType.FULL_IMAGE:
-      return <FullImageModal data={data as DataType[ModalType.FULL_IMAGE]} />;
-    case ModalType.SIGN_IN:
-      return <SignInModal data={data as DataType[ModalType.SIGN_IN]} />;
+      return (
+        <FullImageModal
+          closeModal={closeModal}
+          data={data as DataType[ModalType.FULL_IMAGE]}
+        />
+      );
+    case ModalType.SIGN_IN: {
+      const signIn = data as DataType[ModalType.SIGN_IN];
+      return (
+        <SignInModal closeModal={closeModal}>
+          <AuthContent callbackUrl={signIn.callbackUrl} withWrapper={false} />
+        </SignInModal>
+      );
+    }
     default:
       console.error(`Modal type ${type} not found`);
       return null;

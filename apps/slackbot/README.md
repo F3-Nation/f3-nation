@@ -227,9 +227,9 @@ acting user. See `docs/API_REFERENCE.md`.
 
 1. Push `slackbot@X.Y.Z` tag
 2. Workflow waits for CI checks on that commit (`build`, `lint`, `typecheck`, `format-check`, `test-coverage`)
-3. Builds and pushes staging images
-4. Deploys staging main service and staging scripts job
-5. Waits for production environment approval
+3. Waits for a `deployment-reviewers-slackbot` approval of `slackbot-staging` for the main service and the scripts job (one approval covers both when they wait at the same time)
+4. Builds and pushes each staging image and deploys the staging main service and staging scripts job
+5. Waits for a `deployment-reviewers-slackbot` approval of `slackbot-production`
 6. Promotes images and deploys production service and production job
 
 ### SMTP configuration and rollout prerequisite
@@ -357,11 +357,13 @@ linking when email becomes available; it does not create placeholder F3 accounts
 Direct-email Downrange invitations require a usable email address. FNG creation
 can proceed without linking its optional battle buddy when the actor is unlinked.
 
-The disposable PostgreSQL tests run with `SLACKBOT_POSTGRES_TESTS=1`. CI runs
-the suites listed in the `test-slackbot-postgres` job of
-[`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) independently of
-affected-workspace selection. The F3versary suite checks attendance
-eligibility and settings persistence against PostgreSQL.
+The disposable PostgreSQL tests carry the `postgres` marker, which
+`requires_postgres` in [`tests/postgres_fixture.py`](tests/postgres_fixture.py)
+applies. With Docker running, run them all with
+`SLACKBOT_POSTGRES_TESTS=1 uv run pytest -m postgres`. CI does the same in its
+`test-slackbot-postgres` job, independently of affected-workspace selection. The
+F3versary suite checks attendance eligibility and settings persistence against
+PostgreSQL.
 `SLACKBOT_POSTGRES_IMAGE` optionally overrides their pinned local PostgreSQL
 image; CI sets it to the same mirrored image the `test-suites` job uses for its
 database service. The fixture starts one container per pytest session, gives

@@ -21,10 +21,9 @@ from google.api_core.exceptions import NotFound, PreconditionFailed
 from google.cloud.storage import Client as StorageClient  # type: ignore[import-untyped]
 
 from .materializations import (
+    LEGACY_SCHEMA_VERSIONS_BY_PRODUCT,
     MATERIALIZATIONS_BY_NAME,
     MATERIALIZATIONS_BY_PRODUCT,
-    PAX_VAULT_LEGACY_NAMES,
-    PAX_VAULT_LEGACY_SCHEMA_VERSIONS,
     PRODUCT_NAMES,
     Materialization,
 )
@@ -437,16 +436,11 @@ class GcsPublisher:
             for name, definition in MATERIALIZATIONS_BY_NAME.items()
             if definition.product == self.product
         }
-        legacy = (
-            self.product == "pax-vault"
-            and allow_legacy
-            and set(datasets) == set(PAX_VAULT_LEGACY_NAMES)
-            and {name: entry.get("schemaVersion") for name, entry in datasets.items() if isinstance(entry, dict)}
-            == dict(PAX_VAULT_LEGACY_SCHEMA_VERSIONS)
-        )
         version_vector = {
             name: entry.get("schemaVersion") for name, entry in datasets.items() if isinstance(entry, dict)
         }
+        legacy_versions = LEGACY_SCHEMA_VERSIONS_BY_PRODUCT[self.product]
+        legacy = allow_legacy and set(datasets) == set(legacy_versions) and version_vector == legacy_versions
         if (
             release.get("releaseId") != run_id
             or release.get("contractVersion") != contract

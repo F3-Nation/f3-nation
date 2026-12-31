@@ -1,5 +1,92 @@
 # Changelog
 
+## [1.5.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.4.0...pkg-api@1.5.0) (2026-12-29)
+
+
+### Features
+
+* **api,slackbot:** award achievements by hand through the API ([#2289](https://github.com/F3-Nation/f3-nation/issues/2289)) ([15cee00](https://github.com/F3-Nation/f3-nation/commit/15cee00ad84eca0971471c3aa77bd7a27313cd7a))
+* **db:** add Better Auth's tables and make users its user table ([#2347](https://github.com/F3-Nation/f3-nation/issues/2347)) ([59562a3](https://github.com/F3-Nation/f3-nation/commit/59562a333afc84dd3c7027dad75a724392bf5f03))
+
+
+### Bug Fixes
+
+* **api,slackbot:** reject an unknown or unavailable event tag on an event instance ([#2488](https://github.com/F3-Nation/f3-nation/issues/2488)) ([6982317](https://github.com/F3-Nation/f3-nation/commit/6982317e0853e5bfe77f097e1d4c5c94cbde3fbf))
+* **validators,map:** let a workout be edited when its stored address is too short ([#2473](https://github.com/F3-Nation/f3-nation/issues/2473)) ([7ddbea3](https://github.com/F3-Nation/f3-nation/commit/7ddbea352dc991d912a8caf54acd895b0e88bd56))
+
+
+### Performance Improvements
+
+* **api,db:** limit Map date lookups to non-weekly series ([#2511](https://github.com/F3-Nation/f3-nation/issues/2511)) ([680261d](https://github.com/F3-Nation/f3-nation/commit/680261d9347a2653bf185f1d7b36995e602a14e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.8
+    * @acme/db bumped to 0.18.0
+    * @acme/validators bumped to 0.8.0
+
+## [1.4.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.3.0...pkg-api@1.4.0) (2026-12-28)
+
+
+### Features
+
+* **api,db:** tables and API endpoints for contact preferences and sent reminders ([#2405](https://github.com/F3-Nation/f3-nation/issues/2405)) ([56e686a](https://github.com/F3-Nation/f3-nation/commit/56e686a62ee582cc760263931c575b557d8e57c1))
+* **api,slackbot:** backfill home regions through the API ([#2407](https://github.com/F3-Nation/f3-nation/issues/2407)) ([df8d090](https://github.com/F3-Nation/f3-nation/commit/df8d090928baae50d20ea06fc46a23c288c975b9))
+* **api,slackbot:** reassign PAXminer events through the API ([#2272](https://github.com/F3-Nation/f3-nation/issues/2272)) ([b3b2a18](https://github.com/F3-Nation/f3-nation/commit/b3b2a18dc6c42fa2015756988d4dd7241714320e))
+* **slackbot:** restrict manual awards to region admins ([#2383](https://github.com/F3-Nation/f3-nation/issues/2383)) ([667f365](https://github.com/F3-Nation/f3-nation/commit/667f3655b01210b072dd7392dadaf030d1f6a731))
+
+
+### Bug Fixes
+
+* **api,me,slackbot:** offer only eligible home regions ([#2415](https://github.com/F3-Nation/f3-nation/issues/2415)) ([bd876e3](https://github.com/F3-Nation/f3-nation/commit/bd876e3f27ca18e507a35c6007f55d6b84406d3f))
+* **api:** ignore a start date still to come in me.breakdown and name its credentials ([#2323](https://github.com/F3-Nation/f3-nation/issues/2323)) ([822c680](https://github.com/F3-Nation/f3-nation/commit/822c6805874fc18ed69c0943ee4d2b8ccee78910))
+* **api:** reject an invalid event instance date instead of returning a 500 ([#2413](https://github.com/F3-Nation/f3-nation/issues/2413)) ([a003eaf](https://github.com/F3-Nation/f3-nation/commit/a003eaf2e18ec1d936f70a7bf4efb10210a6ee40))
+* **api:** reject an unknown event type on an event instance instead of returning a 500 ([#2440](https://github.com/F3-Nation/f3-nation/issues/2440)) ([02328fd](https://github.com/F3-Nation/f3-nation/commit/02328fdc6db961b69f2c81b4b764a7bf6b09bce2))
+* **api:** reset a cleared event instance name to the default ([#2220](https://github.com/F3-Nation/f3-nation/issues/2220)) ([60257f4](https://github.com/F3-Nation/f3-nation/commit/60257f40eafbc23157b3a174708c5421639301ab))
+* **api:** restrict Co-Q assignments to event leaders and org editors ([#2273](https://github.com/F3-Nation/f3-nation/issues/2273)) ([d65c5e9](https://github.com/F3-Nation/f3-nation/commit/d65c5e96662af06b5f45fe282a5f944f474cf2a2))
+* **map,api:** require a subject and description on the Help form ([#2397](https://github.com/F3-Nation/f3-nation/issues/2397)) ([3045434](https://github.com/F3-Nation/f3-nation/commit/30454346cf99f305183916e41b2eef5bcfc2c17f))
+* **map,api:** show the next date for non-weekly workouts ([#2416](https://github.com/F3-Nation/f3-nation/issues/2416)) ([923847e](https://github.com/F3-Nation/f3-nation/commit/923847e730b98448a72cec839f446e9cdf517569))
+* **region-pages,api:** show how often non-weekly workouts run ([#2360](https://github.com/F3-Nation/f3-nation/issues/2360)) ([038eb49](https://github.com/F3-Nation/f3-nation/commit/038eb492638151f732e251a586421123d3a7ee88))
+* **slackbot,api:** keep an AO's contact details when it is edited in Slack ([#2419](https://github.com/F3-Nation/f3-nation/issues/2419)) ([3ea08a4](https://github.com/F3-Nation/f3-nation/commit/3ea08a44c4f49eff8bf6f5ffb2f98d4630e7e4b4))
+* **slackbot,api:** preserve the current AO and event types on backblast saves ([#2414](https://github.com/F3-Nation/f3-nation/issues/2414)) ([ca3cf82](https://github.com/F3-Nation/f3-nation/commit/ca3cf82911c7731b4e2075dd9e13d3d1454a806c))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.7
+    * @acme/db bumped to 0.17.0
+    * @acme/shared bumped to 0.11.1
+    * @acme/validators bumped to 0.7.4
+
+## [1.3.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.2.0...pkg-api@1.3.0) (2026-12-23)
+
+
+### Features
+
+* **api:** add me.breakdown, a man's own year in review ([#2282](https://github.com/F3-Nation/f3-nation/issues/2282)) ([c275e3e](https://github.com/F3-Nation/f3-nation/commit/c275e3e9d14363eaaf2ed5a798d968fddc8b571c))
+* **homepage,api:** restore an AO from a Table link that names only the AO ([#2143](https://github.com/F3-Nation/f3-nation/issues/2143)) ([538735c](https://github.com/F3-Nation/f3-nation/commit/538735c9b92034a0fca23e2aaf5c62446994f4da))
+
+
+### Bug Fixes
+
+* **admin,slackbot:** confirm recurring workout end dates ([#2210](https://github.com/F3-Nation/f3-nation/issues/2210)) ([524e536](https://github.com/F3-Nation/f3-nation/commit/524e53647184522baa979434bd1bc855af7952d5))
+* **api,db:** preserve Q assignments when series end dates change ([#2213](https://github.com/F3-Nation/f3-nation/issues/2213)) ([46a0aae](https://github.com/F3-Nation/f3-nation/commit/46a0aae48854bcb28794531ae8140b4d57db45ca))
+* **slackbot,api:** preserve concurrent event edits on backblast saves ([#2274](https://github.com/F3-Nation/f3-nation/issues/2274)) ([4169614](https://github.com/F3-Nation/f3-nation/commit/41696142598dc9f5d65f756bb2bd615079414292))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/auth bumped to 0.3.6
+    * @acme/db bumped to 0.16.1
+    * @acme/validators bumped to 0.7.3
+
 ## [1.2.0](https://github.com/F3-Nation/f3-nation/compare/pkg-api@1.1.0...pkg-api@1.2.0) (2026-12-21)
 
 

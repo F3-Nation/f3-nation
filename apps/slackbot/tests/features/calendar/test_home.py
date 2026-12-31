@@ -192,6 +192,7 @@ def _calendar_event(
         series_exception=Series_Exception.closed if closed else None,
         highlight=highlight,
         preblast_rich={"blocks": []} if preblast else None,
+        backblast_ts=None,
     )
     return SimpleNamespace(
         event=event,
@@ -226,6 +227,9 @@ def _events_belong_to_the_handler_home_region(monkeypatch):
     attendance_service = MagicMock()
     attendance_service.return_value.get_planned_for_event_instance.return_value = []
     attendance_service.return_value.remove_hc.return_value = None
+    attendance_service.return_value.add_hc.return_value = AttendanceData(
+        id=9, event_instance_id=7, user_id=42, attendance_type=Attendance_Type.pax
+    )
     monkeypatch.setattr(home, "_build_attendance_service", attendance_service)
     # Saving a replacement preblast goes through the F3 API too.
     monkeypatch.setattr(home, "_build_preblast_service", MagicMock())
@@ -1158,6 +1162,31 @@ def test_an_hc_saved_despite_a_lost_response_refreshes_the_home_tab_and_preblast
     assert home.post_hc_thread_reply.call_args.kwargs["is_hc"] is True
 
 
+@pytest.mark.parametrize("other_region", [False, True])
+@pytest.mark.parametrize("hc_fails", [False, True])
+@pytest.mark.parametrize("new_type", [Attendance_Type.q, Attendance_Type.co_q])
+def test_an_hc_by_a_member_just_made_a_leader_redraws_without_announcing(monkeypatch, new_type, hc_fails, other_region):
+    _patch_home_event(monkeypatch, home, SimpleNamespace(event_record=SimpleNamespace(preblast_ts="1.0", meta={})))
+    update_own, update_other = MagicMock(), MagicMock()
+    monkeypatch.setattr(home, "_update_preblast_post", update_own)
+    monkeypatch.setattr(home, "update_other_region_preblast_post", update_other)
+    service = home._build_attendance_service.return_value
+    leader = AttendanceData(id=9, event_instance_id=7, user_id=42, attendance_type=new_type)
+    service.get_planned_for_event_instance.side_effect = [[], [leader]]
+    service.add_hc.return_value = leader
+    service.add_hc.side_effect = F3ApiError(0, "timeout") if hc_fails else None
+    if other_region:
+        monkeypatch.setattr(home, "get_event_region_id", lambda _event_id: 2)
+
+    home.handle_home_event(_home_event_body("HC"), MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    home.build_home_form.assert_called_once()
+    update, unused = (update_other, update_own) if other_region else (update_own, update_other)
+    update.assert_called_once()
+    assert None in update.call_args.args and True not in update.call_args.args
+    unused.assert_not_called()
+
+
 def test_home_hc_updates_preblast_post_from_attendance_dicts(monkeypatch):
     from features.calendar import get_preblast_action_blocks, home
     from utilities import constants
@@ -1302,6 +1331,34 @@ def test_other_regions_event_names_its_region_and_offers_no_admin_actions():
     section = _event_blocks(view)[1]
     assert section["text"]["text"] == "`0530` *The Forge* — Bootcamp\nBrook · Q: *Open!* · 3 HC"
     assert _menu(section) == ["Take Q", "HC", "View Preblast"]
+
+
+@pytest.mark.parametrize(
+    ("start_date", "user_q", "expected"),
+    [
+        (datetime.date(2026, 7, 1), True, ["Edit Preblast", "Edit Backblast"]),
+        (datetime.date(2026, 7, 2), True, ["Edit Preblast"]),
+        (datetime.date(2026, 7, 1), False, ["HC", "View Preblast"]),
+    ],
+    ids=["q_on_the_day", "q_before_the_day", "not_the_q"],
+)
+def test_another_regions_q_gets_edit_backblast_from_the_events_date_on(monkeypatch, start_date, user_q, expected):
+    monkeypatch.setattr(home, "current_date_cst", lambda: datetime.date(2026, 7, 1))
+    event = _calendar_event(7, start_date, planned_qs="Chip", user_q=user_q, region_id=200)
+
+    view, _ = _render([event], admin=True, regions=[BROOK])
+
+    assert _menu(_event_blocks(view)[1]) == expected
+
+
+def test_another_regions_posted_backblast_is_not_offered_for_editing(monkeypatch):
+    monkeypatch.setattr(home, "current_date_cst", lambda: datetime.date(2026, 7, 1))
+    event = _calendar_event(7, datetime.date(2026, 6, 30), planned_qs="Chip", user_q=True, region_id=200)
+    event.event.backblast_ts = 1700000000.0001
+
+    view, _ = _render([event], admin=True, regions=[BROOK])
+
+    assert _menu(_event_blocks(view)[1]) == ["Edit Preblast"]
 
 
 def test_region_level_events_belong_to_the_region_they_are_on():
@@ -1560,6 +1617,40 @@ def test_event_type_options_stop_at_slacks_limit():
     assert len(element["element"]["options"]) == 100
 
 
+def test_filters_shorten_every_long_name_and_keep_the_selection():
+    """Slack rejects the whole calendar when one option is over 75 characters, so Filters would do nothing."""
+    long_region = _region(200, "R" * 76, calendar_group_by_option="location")
+    body = _region_body(
+        {
+            actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"],
+            actions.CALENDAR_HOME_REGION_SEARCH: ["200"],
+            actions.CALENDAR_HOME_AO_FILTER: ["ao:10", "loc:50"],
+            actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["1"],
+        },
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+    records = {
+        Org: [SimpleNamespace(id=10, name="A" * 76, parent_id=25273)],
+        Location: [SimpleNamespace(id=50, org_id=200, name="L" * 76)],
+        EventType: [SimpleNamespace(id=1, name="T" * 76)],
+    }
+    nearby = [SimpleNamespace(org_id=300, name="N" * 76, distance_miles=6.9)]
+
+    view, _ = _render([], body, nearby=nearby, regions=[long_region, CEDAR], records=records)
+
+    elements = {b["block_id"]: b["element"] for b in view["blocks"] if b.get("block_id") and b.get("element")}
+
+    def shown(options: list[dict]) -> list[str]:
+        return [o["text"]["text"] for o in options]
+
+    places = elements[actions.CALENDAR_HOME_AO_FILTER]
+    assert [shown(g["options"]) for g in places["option_groups"]] == [["A" * 74 + "…"], ["L" * 74 + "…"]]
+    assert shown(places["initial_options"]) == ["A" * 74 + "…", "L" * 74 + "…"]
+    assert shown(elements[actions.CALENDAR_HOME_EVENT_TYPE_FILTER]["initial_options"]) == ["T" * 74 + "…"]
+    assert shown(elements[actions.CALENDAR_HOME_NEARBY_REGIONS]["initial_options"]) == ["N" * 67 + "… (7 mi)"]
+    assert shown(elements[actions.CALENDAR_HOME_REGION_SEARCH]["initial_options"]) == ["R" * 74 + "…"]
+
+
 def test_another_regions_take_q_option_follows_its_saved_settings(monkeypatch):
     # This instance's cache says Not allowed; the region has since saved Allowed through another instance.
     cached, saved = _brook_settings(downrange_allow_take_q=False), _brook_settings(downrange_allow_take_q=True)
@@ -1624,6 +1715,7 @@ def brook_event(monkeypatch):
     monkeypatch.setattr(home, "build_home_form", MagicMock())
     monkeypatch.setattr(home, "build_event_preblast_form", MagicMock())
     monkeypatch.setattr(home, "open_other_region_preblast_form", MagicMock())
+    monkeypatch.setattr(home, "open_other_region_backblast_form", MagicMock())
     monkeypatch.setattr(home, "get_preblast_channel", lambda settings, _info: f"C_{settings.team_id}")
     monkeypatch.setattr(home, "post_hc_thread_reply", MagicMock())
     state.preblast_info = SimpleNamespace(
@@ -1707,7 +1799,7 @@ def test_another_regions_hc_thread_mentions_the_user_when_they_are_in_that_works
     }
 
 
-@pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event", "Edit Backblast"])
+@pytest.mark.parametrize("action", ["Assign Q", "Close Event", "Reopen Event"])
 def test_admin_actions_on_another_regions_event_are_refused(brook_event, action):
     client = MagicMock()
 
@@ -1940,6 +2032,20 @@ def test_edit_preblast_on_another_regions_event_opens_the_form_its_q_can_submit(
 
     home.open_other_region_preblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
     home.build_event_preblast_form.assert_not_called()
+    client.views_push.assert_not_called()
+    assert _attendance_writes() == []
+
+
+def test_edit_backblast_on_another_regions_event_opens_the_form_its_q_can_submit(brook_event, monkeypatch):
+    monkeypatch.setattr(home, "build_backblast_form", MagicMock())
+    client = MagicMock()
+    region_record = SimpleNamespace(org_id=1, team_id="T_TEST")
+    body = _home_event_body("Edit Backblast")
+
+    home.handle_home_event(body, client, MagicMock(), {}, region_record)
+
+    home.open_other_region_backblast_form.assert_called_once_with(body, client, ANY, region_record, 7)
+    home.build_backblast_form.assert_not_called()
     client.views_push.assert_not_called()
     assert _attendance_writes() == []
 
@@ -2596,6 +2702,66 @@ def test_calendar_images_closed_before_the_special_events_load_is_not_an_error(m
     _images_then_failed_update(monkeypatch, "not_found")
 
 
+@pytest.mark.parametrize("case", ["confirmed", "missing", "different_request"])
+def test_home_joins_only_slack_confirmed_ao_after_repost(brook_event, monkeypatch, case):
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings={"team_id": "T_200"})),
+    )
+    client = MagicMock()
+    client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
+    client.chat_postMessage.return_value = {"ts": "1800000000.000100"}
+    if case == "different_request":
+        monkeypatch.setattr(home, "get_preblast_channel", lambda *_: "C_OTHER")
+    if case != "missing":
+        client.chat_postMessage.return_value["channel"] = "C_T_200"
+    brook_event.preblast_info.event_record.org_meta = {"slack_channel_id": "C_T_200"}
+    events = MagicMock()
+    events.get_by_id.return_value = SimpleNamespace(id=7, org_meta={"slack_channel_id": "C_T_200"})
+    monkeypatch.setattr("features.calendar.event_preblast._build_event_instance_service", lambda: events)
+    saved = home._build_preblast_service.return_value.persist_posted_preblast.return_value
+    saved.previous_preblast_channel = "C_T_200"
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": "C_T_200",
+            "is_channel": True,
+            "is_archived": False,
+            "is_private": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
+    }
+    client.conversations_history.side_effect = [
+        SlackApiError("Not a member", {"error": "not_in_channel"}),
+        {
+            "messages": [
+                {
+                    "ts": "1700000000.000100",
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+                }
+            ]
+        },
+    ]
+    home._update_preblast_post(
+        client,
+        MagicMock(),
+        _brook_settings(default_preblast_destination="ao_channel"),
+        brook_event.preblast_info,
+        7,
+        "U_ACTOR",
+        True,
+    )
+    if case == "confirmed":
+        client.conversations_join.assert_called_once_with(channel="C_T_200")
+        assert client.chat_update.call_args.kwargs["blocks"] == []
+        assert "C_T_200&ts=1800000000.000100" in client.chat_update.call_args.kwargs["text"]
+        client.chat_postEphemeral.assert_not_called()
+    else:
+        client.conversations_join.assert_not_called()
+        client.chat_update.assert_called_once()
+        assert "previous preblast" in client.chat_postEphemeral.call_args.kwargs["text"]
+
+
 def test_home_retires_verified_previous_post_after_transient_failure(brook_event):
     client = MagicMock()
     client.chat_update.side_effect = [RuntimeError("temporary"), {"ok": True}]
@@ -2675,6 +2841,76 @@ def test_home_fallback_lost_to_an_editor(brook_event, monkeypatch):
     assert repair.call_args.args[4:] == ("C_COPY", "1800000002.000300", fresh)
     assert client.chat_update.call_args.kwargs["channel"] == "C_NEW"
     assert home.post_hc_thread_reply.call_args.args[3:5] == ("C_NEW", "1800000000.000100")
+
+
+@pytest.mark.parametrize("case", ["confirmed", "missing_response", "missing_winner", "other_winner", "changed_ao"])
+def test_home_conflict_joins_only_for_confirmed_same_ao_copy(brook_event, monkeypatch, case):
+    monkeypatch.setattr(
+        "utilities.helper_functions.DbManager.find_first_record",
+        MagicMock(return_value=SimpleNamespace(settings={"team_id": "T_200"})),
+    )
+    client = MagicMock()
+    channel = "C_T_200"
+    client.chat_update.side_effect = [TimeoutError(), {}, {}]
+    client.chat_postMessage.return_value = {"ts": "1800000002.000300"}
+    if case != "missing_response":
+        client.chat_postMessage.return_value["channel"] = channel
+    brook_event.preblast_info.event_record.org_meta = {"slack_channel_id": channel}
+    home._build_preblast_service.return_value.persist_posted_preblast.side_effect = home.F3ApiError(409, "conflict")
+    winner = SimpleNamespace(
+        id=7,
+        preblast_ts=1800000000.0001,
+        meta={}
+        if case == "missing_winner"
+        else {"preblast_post_channel_id": "C_OTHER" if case == "other_winner" else channel},
+        org_meta={"slack_channel_id": "C_OTHER" if case == "changed_ao" else channel},
+    )
+    home._build_event_instance_service.return_value.get_by_id.return_value = winner
+    monkeypatch.setattr(
+        "features.calendar.event_preblast._build_event_instance_service", home._build_event_instance_service
+    )
+    brook_event.build_preblast_info.side_effect = lambda *args: SimpleNamespace(
+        event_record=winner, attendance_records=[], preblast_blocks=[]
+    )
+    client.conversations_info.return_value = {
+        "channel": {
+            "id": channel,
+            "is_channel": True,
+            "is_private": False,
+            "is_archived": False,
+            "is_shared": False,
+            "is_ext_shared": False,
+        }
+    }
+    client.conversations_history.side_effect = [
+        SlackApiError("Not a member", {"error": "not_in_channel"}),
+        {
+            "messages": [
+                {
+                    "ts": "1800000002.000300",
+                    "metadata": {"event_type": "preblast", "event_payload": {"event_instance_id": 7}},
+                }
+            ]
+        },
+    ]
+    home._update_preblast_post(
+        client,
+        MagicMock(),
+        _brook_settings(default_preblast_destination="ao_channel"),
+        brook_event.preblast_info,
+        7,
+        "U_ACTOR",
+        True,
+    )
+    if case == "confirmed":
+        client.conversations_join.assert_called_once_with(channel=channel)
+        copy = client.chat_update.call_args_list[1].kwargs
+        assert copy["ts"] == "1800000002.000300" and copy["blocks"] == []
+        assert "C_T_200&ts=1800000000.000100" in copy["text"]
+        client.chat_postEphemeral.assert_not_called()
+    else:
+        client.conversations_join.assert_not_called()
+        assert "previous preblast" in client.chat_postEphemeral.call_args.kwargs["text"]
 
 
 @pytest.fixture
