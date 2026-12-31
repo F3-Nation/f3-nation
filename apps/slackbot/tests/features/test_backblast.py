@@ -1045,8 +1045,8 @@ def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fa
     client.chat_postMessage.assert_called_once()
 
 
-def _remove_from_list(api):
-    """Tap Remove from List on event 100, returning the patched redraw of the list."""
+def _remove_from_list(api, *, admin_id=1, client=None):
+    """User 1 of region 1 taps Remove from List on event 100. Returns the patched redraw of the list."""
     body = {
         "user": {"id": "U_ADMIN"},
         "view": {"id": "V1"},
@@ -1058,13 +1058,18 @@ def _remove_from_list(api):
         ],
     }
     redraw = MagicMock()
+    event = SimpleNamespace(org_id=20, org=SimpleNamespace(parent_id=1))
     with (
         patch("features.backblast.get_f3_api_client", return_value=api),
         patch("features.backblast.build_missing_backblasts_form", redraw),
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=admin_id),)]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.DbManager.find_first_record", return_value=event),
     ):
         try:
             handle_missing_backblasts_overflow(
-                body, MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T123", org_id=1)
+                body, client or MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T123", org_id=1)
             )
         except F3ApiError as error:
             return redraw, error
@@ -1093,6 +1098,20 @@ def test_remove_from_list_raises_and_leaves_the_list_when_the_save_fails():
 
     assert error.status_code == 500
     redraw.assert_not_called()
+
+
+def test_remove_from_list_refuses_someone_who_lost_their_role_since_the_list_was_drawn():
+    api, client = MagicMock(), MagicMock()
+
+    redraw, error = _remove_from_list(api, admin_id=2, client=client)
+
+    assert error is None
+    api.post.assert_not_called()
+    redraw.assert_not_called()
+    assert client.chat_postMessage.call_args.kwargs == {
+        "channel": "U_ADMIN",
+        "text": "Only region admins and Site Qs can remove a workout from the Missing Backblasts list.",
+    }
 
 
 def test_missing_backblasts_form_shows_a_notice_under_the_header():

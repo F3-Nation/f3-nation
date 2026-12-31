@@ -124,9 +124,11 @@ user. The bot's key needs `entities.manage` on F3 Nation. See
 
 "Already Posted" on a backblast reminder and "Remove from List" on the Missing
 Backblasts list call `POST /v1/event-instance/id/{id}/backblast-dismissal`, also
-with no acting user. The bot's key needs `entities.manage` on F3 Nation. The bot
-doesn't check the workout's region or whether it is active first: it sends the
-id from the button or list entry it drew. See
+with no acting user. The bot's key needs `entities.manage` on F3 Nation. Neither
+requires the workout to be active. Before "Remove from List" saves, the bot
+checks again that the person is a region admin or Site Q and that the workout is
+in the workspace's region. "Already Posted" sends the id from its button
+unchecked, since only the person reminded gets that button. See
 [Missing-backblast dismissals](../../../docs/specs/missing-backblast-dismissals.md).
 
 ### Event instance dates, event types and event tag

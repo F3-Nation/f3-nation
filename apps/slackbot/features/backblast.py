@@ -314,6 +314,13 @@ def backblast_middleware(
         )
 
 
+def _is_region_admin_or_site_q(user_id: int, region_record: SlackSettings) -> bool:
+    """Whether the user is an admin of the region or a Site Q of any AO in it."""
+    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
+    aoq_users = get_aoq_users(region_record.org_id)
+    return any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
+
+
 def build_missing_backblasts_form(
     body: dict,
     client: WebClient,
@@ -326,10 +333,7 @@ def build_missing_backblasts_form(
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     user_id = get_user(slack_user_id, region_record, client, logger).user_id
 
-    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-    aoq_users = get_aoq_users(region_record.org_id)
-    user_is_admin = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
-    if not user_is_admin:
+    if not _is_region_admin_or_site_q(user_id, region_record):
         return
 
     from f3_data_models.models import Org_Type
@@ -445,6 +449,29 @@ def handle_missing_backblasts_overflow(
         return
 
     if action == "Remove from List":
+        # The list may have been drawn before the person lost their role or the workout moved to another region. The API
+        # can't tell: the bot's key reaches every region.
+        user_id = get_user(slack_user_id, region_record, client, logger).user_id
+        if not _is_region_admin_or_site_q(user_id, region_record):
+            client.chat_postMessage(
+                channel=slack_user_id,
+                text="Only region admins and Site Qs can remove a workout from the Missing Backblasts list.",
+            )
+            return
+        event = DbManager.find_first_record(
+            EventInstance, [EventInstance.id == event_instance_id], joinedloads=[EventInstance.org]
+        )
+        if not event or region_record.org_id not in (event.org_id, event.org.parent_id):
+            build_missing_backblasts_form(
+                body,
+                client,
+                logger,
+                context,
+                region_record,
+                update_view_id=view_id,
+                notice="That workout is no longer in this region, so nothing was removed.",
+            )
+            return
         dismiss_backblast(event_instance_id, "removed_from_list")
 
     elif action in ("Notify Q", "Notify Site Q"):

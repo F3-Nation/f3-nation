@@ -23,10 +23,10 @@ backblasts can respect them.
   [database schema](../../packages/db/drizzle/schema.ts), one row per workout and
   kind.
 
-| Kind                | Slack action                                      | What it stops                                                               |
-| ------------------- | ------------------------------------------------- | --------------------------------------------------------------------------- |
-| `already_posted`    | "Already Posted" on the reminder                  | The scheduled reminders, and the workout showing in the Q's list of past Qs |
-| `removed_from_list` | "Remove from List" on the Missing Backblasts list | The workout showing on that list, for the whole region                      |
+| Kind                | Slack action                                      | What it stops                                                                           |
+| ------------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `already_posted`    | "Already Posted" on the reminder                  | The scheduled reminders, and the workout showing in its Q's and Co-Qs' lists of past Qs |
+| `removed_from_list` | "Remove from List" on the Missing Backblasts list | The workout showing on that list, for the whole region                                  |
 
 `event_instances.meta` can still hold `backblast_reminder_dismissed` and
 `backblast_admin_dismissed`. Neither the bot nor the API reads them.
@@ -40,8 +40,9 @@ backblasts can respect them.
 ## 4. Acceptance criteria (testable, non-contradictory)
 
 - **AC-1** — GIVEN a workout dismissed as `already_posted` THEN its Q gets no
-  more scheduled reminders and it isn't offered in their list of past Qs, but it
-  stays on the Missing Backblasts list, where "Notify Q" can still message them.
+  more scheduled reminders and neither its Q nor its Co-Qs are offered it in
+  their lists of past Qs, but it stays on the Missing Backblasts list, where
+  "Notify Q" can still message them.
 - **AC-2** — GIVEN a workout dismissed as `removed_from_list` THEN it isn't on
   the Missing Backblasts list, but its Q is still reminded and still offered it.
 - **AC-3** — WHEN a dismissal is repeated THEN the call succeeds and the first
@@ -55,11 +56,11 @@ backblasts can respect them.
 
 ## 5. Roles & authorization (RBAC)
 
-| Action                             | Allowed                                                                                              | Explicitly denied                                                                      |
-| ---------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Record a dismissal through the API | A person or API key with `entities.manage` on the workout's org or an org above it                   | Everyone else, including editors of another region, and calls made on behalf of a user |
-| "Already Posted" in Slack          | Whoever got the reminder                                                                             | Anyone else, since only they get the button                                            |
-| "Remove from List" in Slack        | Region admins and Site Qs of the region's AOs, the only people the Missing Backblasts list opens for | Anyone else                                                                            |
+| Action                             | Allowed                                                                                              | Explicitly denied                                                                                |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Record a dismissal through the API | A person or API key with `entities.manage` on the workout's org or an org above it                   | Everyone else, including editors of another region, and calls made on behalf of a user           |
+| "Already Posted" in Slack          | Whoever got the reminder                                                                             | Anyone else, since only they get the button                                                      |
+| "Remove from List" in Slack        | Region admins and Site Qs of the region's AOs, the only people the Missing Backblasts list opens for | Anyone else, and anyone once the workout is in another region. Both are checked again on the tap |
 
 The bot calls the API with its own key and no acting user, and decides itself who
 in Slack may dismiss.
