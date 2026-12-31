@@ -6,7 +6,7 @@
   "scripts": {
     "build": "next build",
     "clean": "rm -rf .next .turbo node_modules",
-    "dev": "pnpm next dev -H 127.0.0.1 -p ${F3_AUTH_PORT:-3004}",
+    "dev": "pnpm next dev -H 127.0.0.1 -p ${F3_PROVIDER_PORT:-3008}",
     "format": "prettier --check . --ignore-path ../../.gitignore --ignore-path ../../.prettierignore",
     "lint": "eslint .",
     "start": "next start -H 127.0.0.1",

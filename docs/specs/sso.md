@@ -37,7 +37,7 @@ from Better Auth's defaults, and why, are listed under
 
 | Environment | Issuer                                        |
 | ----------- | --------------------------------------------- |
-| Local       | `http://localhost:3004/api/auth`              |
+| Local       | `http://localhost:3008/api/auth`              |
 | Staging     | `https://staging.auth3.f3nation.com/api/auth` |
 | Production  | `https://auth3.f3nation.com/api/auth`         |
 

@@ -10,25 +10,26 @@ load_local_ports
 echo "=== F3 Nation Dev Server Status ==="
 echo ""
 
-# name | port | package (pnpm -F <package> dev)
+# name | port | start command
 services=(
-    "Map|${F3_MAP_PORT:-3000}|f3-map"
-    "API|${F3_API_PORT:-3001}|f3-api"
-    "Admin|${F3_ADMIN_PORT:-3002}|f3-admin"
-    "Me|${F3_ME_PORT:-3003}|f3-me"
-    "Auth|${F3_AUTH_PORT:-3004}|f3-auth"
-    "Homepage|${F3_HOMEPAGE_PORT:-3005}|f3-homepage"
-    "Region pages|${F3_REGION_PAGES_PORT:-3006}|f3-region-pages"
-    "Slackbot|${F3_SLACKBOT_PORT:-3007}|f3-slackbot"
+    "Map|${F3_MAP_PORT:-3000}|pnpm -F f3-map dev"
+    "API|${F3_API_PORT:-3001}|pnpm -F f3-api dev"
+    "Admin|${F3_ADMIN_PORT:-3002}|pnpm -F f3-admin dev"
+    "Me|${F3_ME_PORT:-3003}|pnpm -F f3-me dev"
+    "Auth2 (Docker)|${F3_AUTH_PORT:-3004}|pnpm docker:up"
+    "Homepage|${F3_HOMEPAGE_PORT:-3005}|pnpm -F f3-homepage dev"
+    "Region pages|${F3_REGION_PAGES_PORT:-3006}|pnpm -F f3-region-pages dev"
+    "Slackbot|${F3_SLACKBOT_PORT:-3007}|pnpm -F f3-slackbot dev"
+    "Auth provider|${F3_PROVIDER_PORT:-3008}|pnpm -F f3-auth dev"
 )
 
 for entry in "${services[@]}"; do
-    IFS='|' read -r name port pkg <<< "$entry"
+    IFS='|' read -r name port start <<< "$entry"
     if nc -z localhost "$port" 2>/dev/null; then
         echo "✅ $name (port $port): RUNNING"
     else
         echo "❌ $name (port $port): NOT RUNNING"
-        echo "   Start with: pnpm -F $pkg dev  (or 'pnpm dev --include-py' to start all)"
+        echo "   Start with: $start  (or 'pnpm dev --include-py' to start all)"
     fi
 done
 

@@ -232,7 +232,7 @@ Build an inventory:
   Slack), check what's visible locally, such as logs or response codes. Re-run the PR's own
   tests for the rest.
 - **Sandbox needs:**
-  - Which apps to start. Sign-in to Admin or Me also needs `auth` and `api`.
+  - Which apps to start. Sign-in to Admin or Me also needs `api`; auth2, which it signs in through, runs in the Docker stack.
   - **Database build:** if the diff touches `packages/db/drizzle/`, use `setup --at-base`.
     That seeds the database at the PR's starting point, then applies the PR's migrations the
     way Staging and Prod will. Otherwise use plain `setup`.

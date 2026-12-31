@@ -345,6 +345,19 @@ async function mailedCode(email, pattern) {
 
 let signIns = 0;
 
+// auth2's container can still be starting when the first check runs.
+async function csrf(http, issuer) {
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await http
+      .get(`${issuer}/api/auth/csrf`)
+      .catch(() => null);
+    if (response?.ok()) return response;
+    if (attempt >= 60)
+      throw new Error(`no sign-in server answered at ${issuer}`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+}
+
 /** Signs `page` in to map, admin or me as a new user. Returns the user's email. */
 export async function signIn(page, app, { role, org } = {}) {
   // Each address gets one code at a time and few an hour, so every sign-in uses a new one.
@@ -352,11 +365,9 @@ export async function signIn(page, app, { role, org } = {}) {
   const email = addUser(`sandbox-${signIns}@f3nation.test`, { role, org });
   const http = page.context().request;
   serve(app);
-  if (app !== "map") serve("auth");
-  const issuer = url(app === "map" ? "map" : "auth");
-  const { csrfToken } = await (
-    await http.get(`${issuer}/api/auth/csrf`)
-  ).json();
+  // Admin and Me sign in through auth2, the frozen release Docker runs (docker-compose.yml).
+  const issuer = url(app === "map" ? "map" : "auth2");
+  const { csrfToken } = await (await csrf(http, issuer)).json();
 
   if (app === "map") {
     const sent = await http.post(`${issuer}/api/auth/signin/otp`, {

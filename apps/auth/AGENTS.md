@@ -26,7 +26,8 @@ The two most useful things to know up front:
 `apps/auth` is Better Auth with the `emailOTP`, `jwt` and `oauthProvider`
 plugins, configured in `src/lib/provider-options.ts` and mounted at
 `/api/auth`. The issuer is `<BETTER_AUTH_URL>/api/auth` (locally
-`http://localhost:3004/api/auth`). Apps redirect to
+`http://localhost:3008/api/auth`; port 3004 is the frozen auth2 release in
+Docker, which Admin and Me still use). Apps redirect to
 `/api/auth/oauth2/authorize`; a signed-out user is sent to `/sign-in`, a user
 who hasn't onboarded to `/onboarding`, and then back to the app with a code.
 
@@ -63,7 +64,7 @@ from the server's output.
 pnpm docker:up
 # Slotted checkout (`local:setup --slot N`)? Load its ports first: set -a; . ./.env; set +a
 MAILPIT="http://localhost:${F3_MAILPIT_UI_PORT:-8025}"
-AUTH="http://localhost:${F3_AUTH_PORT:-3004}"
+AUTH="http://localhost:${F3_PROVIDER_PORT:-3008}"
 pnpm -F f3-auth dev
 curl -sf "$MAILPIT"/api/v1/messages >/dev/null && echo "Mailpit is up"
 ```

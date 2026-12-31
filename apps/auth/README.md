@@ -22,8 +22,11 @@ who may do what and how it's verified is in the
 
 ```bash
 # From the monorepo root, after `pnpm local:setup` (Postgres, Mailpit, .env files)
-pnpm -F f3-auth dev        # http://localhost:3004
+pnpm -F f3-auth dev        # http://localhost:3008
 ```
+
+Port 3004 belongs to the frozen auth2 release, which `pnpm local:setup` runs
+in Docker because Admin, Me and the API still sign in through it.
 
 Sign-in codes go to Mailpit at `http://localhost:8025`. To drive sign-in from
 a script, follow the recipe in [`AGENTS.md`](AGENTS.md).
@@ -143,11 +146,19 @@ once first). `BETTER_AUTH_SECRET` encrypts the stored signing keys, so the
 script refuses to replace a stored value unless `ROTATE_BETTER_AUTH_SECRET=1`
 is set, and it keeps earlier versions for a rollback.
 
+Release order for an environment: run the script, then deploy the provider's
+release right away. The script also removes the variables only the old
+`f3-auth3` image read, so it leaves that image unable to start; that image
+can't run against the current database anyway, so nothing that still works
+is lost in between.
+
 Releases: `deploy-auth.yml` runs on tags matching `auth@*` and deploys Cloud
 Run service `f3-auth3` (image `f3-auth3`), served at
 `staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys
 `f3-auth`; see [auth2 is frozen](#auth2-is-frozen). The deploy attaches the
-Cloud SQL instance on every deploy (`--set-cloudsql-instances`).
+Cloud SQL instance on every deploy (`--set-cloudsql-instances`) and caps the
+service at 4 instances of 4 database connections each, within the connection
+budget in [ADR 0004](../../docs/adr/0004-retire-pgbouncer.md).
 
 `f3-auth3` reads the referenced secrets as `:latest`, which Cloud Run
 resolves only when an instance starts. After `f3-auth`'s own script rotates

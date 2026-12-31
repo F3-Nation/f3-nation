@@ -281,10 +281,11 @@ pnpm dev
 | API          | <http://localhost:3001>                                                                             |
 | Admin        | <http://localhost:3002>                                                                             |
 | Me           | <http://localhost:3003>                                                                             |
-| Auth         | <http://localhost:3004>                                                                             |
+| Auth2        | <http://localhost:3004> (the frozen auth2 release in Docker; Admin, Me and the API sign in here)    |
 | Homepage     | <http://localhost:3005>                                                                             |
 | Region pages | <http://localhost:3006>                                                                             |
 | Slackbot     | <http://localhost:3007> (health check; only with `pnpm dev --include-py` or `--filter f3-slackbot`) |
+| Auth         | <http://localhost:3008> (`apps/auth`, the new provider; no app uses it yet)                         |
 
 ---
 
@@ -369,7 +370,7 @@ A plain `cp` keeps the default ports, so in a slotted checkout the file would po
 | Directory            | Purpose                                                                                            |
 | -------------------- | -------------------------------------------------------------------------------------------------- |
 | `apps/api/.env`      | API app (Hono on port 3001)                                                                        |
-| `apps/auth/.env`     | Auth app (Next.js on port 3004)                                                                    |
+| `apps/auth/.env`     | Auth provider (Next.js on port 3008)                                                               |
 | `apps/map/.env`      | Map app (Next.js on port 3000)                                                                     |
 | `apps/admin/.env`    | Admin app (Next.js on port 3002)                                                                   |
 | `apps/me/.env`       | Me app (Next.js on port 3003)                                                                      |

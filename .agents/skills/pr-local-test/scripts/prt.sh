@@ -30,7 +30,8 @@ ROOT="${PRT_ROOT:-/tmp/pr-local-test}" # PRT_ROOT is a test hook
 SLOTS="$ROOT/slots"
 APPS="map api admin me auth homepage"
 # repo variable (scripts/lib/local-ports.sh) : state key : offset in the run's port block
-PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth:4 F3_HOMEPAGE_PORT:homepage:5 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
+# auth2 is the frozen auth2 release that docker-compose.yml runs; "auth" is apps/auth, the new provider.
+PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth2:4 F3_HOMEPAGE_PORT:homepage:5 F3_PROVIDER_PORT:auth:6 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
 RUN_DIR_RE="^$ROOT/pr[0-9]+-[0-9a-f]{4}\$"
 
 die() { echo "ERROR: $*" >&2; exit 1; }

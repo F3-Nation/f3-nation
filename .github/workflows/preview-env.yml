@@ -48,7 +48,8 @@ env:
   AR_REPO: cloud-run-builds
   RUNTIME_SA: preview-runtime@f3-nation-dev.iam.gserviceaccount.com
   # The auth2 release pr-<n>-auth runs (see the header). Its image is built
-  # from this tag once and reused by every preview.
+  # from this tag once and reused by every preview. docker-compose.yml's
+  # auth2 service builds the same tag for local dev; keep the two equal.
   AUTH2_PREVIEW_TAG: auth@2.10.3
   # Browser Maps key (referrer-locked, Maps JS + Places only). Google ignores
   # mid-hostname wildcards at enforcement time, so each job syncs the key's
