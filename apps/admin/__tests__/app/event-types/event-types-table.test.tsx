@@ -263,4 +263,18 @@ describe("EventTypesTable", () => {
     fireEvent.click(screen.getByRole("option", { name: "Inactive" }));
     expect(await screen.findByText("2 statuses selected")).toBeTruthy();
   });
+
+  it("clears the chosen organization on reset", async () => {
+    renderTable();
+    await screen.findByText("Bootcamp");
+
+    fireEvent.click(screen.getByText("Filter by org"));
+    fireEvent.click(
+      await screen.findByRole("option", { name: "Bravo Region" }),
+    );
+    expect(await screen.findByText("1 org selected")).toBeTruthy();
+
+    fireEvent.click(screen.getByTitle("Reset Filters"));
+    expect(await screen.findByText("Filter by org")).toBeTruthy();
+  });
 });
