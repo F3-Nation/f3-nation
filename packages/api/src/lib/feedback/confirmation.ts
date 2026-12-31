@@ -1,20 +1,11 @@
-import { env } from "@acme/env";
 import { mail, Templates } from "@acme/mail";
 
-import { logError, logWarn } from "../../logger";
+import { logError } from "../../logger";
 import type { Feedback, FeedbackTicket } from "./destination";
 import { FEEDBACK_TYPE_NAMES, submitterIdOf } from "./destination";
 
 // The sender is waiting for the answer, and the ticket already exists.
 const SEND_TIMEOUT_MS = 5_000;
-
-// Staging's accounts all have an address like this, which reaches a shared
-// group. Anything else there may belong to a real person.
-const STAGING_SINK_ADDRESS =
-  /^dev\.staging-email-sink\+[1-9]\d*@f3nation\.com$/i;
-
-const maySendTo = (address: string) =>
-  env.NEXT_PUBLIC_CHANNEL !== "staging" || STAGING_SINK_ADDRESS.test(address);
 
 type SendOutcome =
   | { sent: true }
@@ -89,10 +80,7 @@ export const sendFeedbackConfirmation = async (
     ...submitterIdOf(feedback.submitter),
   };
   const to = feedback.submitter.email;
-  if (!to || !maySendTo(to)) {
-    logWarn("api.feedback.confirmation_refused", ids);
-    return false;
-  }
+  if (!to) return false;
   const outcome = await send(to, feedback, ticket);
   if (outcome.sent) return true;
   const errors = outcome.reason === "send_failed" ? outcome.errors : [];

@@ -82,9 +82,10 @@ it is kept is up to the tool that holds it.
 - **AC-12** — GIVEN the email fails, or takes more than 5 seconds, WHEN the
   ticket exists THEN the submission still succeeds with `emailSent` false. A
   send that timed out may still arrive.
-- **AC-13** — GIVEN Staging WHEN the address isn't
+- **AC-13** — GIVEN Staging WHEN the account email or contact email isn't
   `dev.staging-email-sink+<n>@f3nation.com`, with `<n>` a whole number above 0,
-  THEN no email is sent to it and `emailSent` is false.
+  THEN the call fails with `BAD_REQUEST`, the error names that form, and no
+  ticket or email is created.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -122,6 +123,4 @@ resource, so there is no per-org check.
 - `api.feedback.confirmation_failed`: the ticket's `reference`, the
   submitter's `userId` or `apiKeyId`, `reason` (`timeout` or `send_failed`) and
   the mail server's codes.
-- `api.feedback.confirmation_refused`: an address the API doesn't email, with
-  the ticket's `reference` and the submitter's ID.
 - None holds the message, a name or an email address.

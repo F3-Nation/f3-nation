@@ -350,13 +350,6 @@ describe("feedback.submit", () => {
   });
 
   describe("the confirmation email", () => {
-    const sink = "dev.staging-email-sink+7@f3nation.com";
-
-    const sessionFor = (email: string | undefined): Session => ({
-      ...signedIn(),
-      email,
-    });
-
     const quietLog = () =>
       vi.spyOn(logger, "logError").mockImplementation(() => undefined);
 
@@ -458,10 +451,25 @@ describe("feedback.submit", () => {
         vi.useRealTimers();
       }
     });
+  });
 
-    it("sends in Staging to a sink address", async () => {
+  describe("in Staging", () => {
+    const sink = "dev.staging-email-sink+7@f3nation.com";
+    const refusal = {
+      code: "BAD_REQUEST",
+      message:
+        "Staging accepts only email addresses like dev.staging-email-sink+<number>@f3nation.com, where <number> is a whole number above 0",
+    };
+
+    beforeEach(() => {
       config.channel = "staging";
-      await mockAuthWithSession(sessionFor(sink));
+    });
+
+    const signInAs = (email: string | undefined) =>
+      mockAuthWithSession({ ...signedIn(), email });
+
+    it("takes feedback from a sink address and emails it", async () => {
+      await signInAs(sink);
 
       await expect(submit()).resolves.toMatchObject({ emailSent: true });
       expect(config.send).toHaveBeenCalledExactlyOnceWith(
@@ -471,6 +479,7 @@ describe("feedback.submit", () => {
     });
 
     it.each([
+      undefined,
       "slaw@f3nation.com",
       "dev.staging-email-sink@f3nation.com",
       "dev.staging-email-sink+0@f3nation.com",
@@ -478,23 +487,39 @@ describe("feedback.submit", () => {
       "dev.staging-email-sink+7@example.test",
       "x.dev.staging-email-sink+7@f3nation.com",
       "devxstaging-email-sink+7@f3nation.com",
-    ])("refuses %s in Staging", async (email) => {
-      const logWarn = vi
-        .spyOn(logger, "logWarn")
-        .mockImplementation(() => undefined);
-      config.channel = "staging";
-      const session = sessionFor(email);
-      await mockAuthWithSession(session);
+    ])(
+      "refuses a signed-in person whose address is %s, creating nothing",
+      async (email) => {
+        await signInAs(email);
 
-      await expect(submit()).resolves.toMatchObject({
-        reference: "#42",
-        emailSent: false,
+        await expect(submit()).rejects.toMatchObject(refusal);
+        expect(config.submit).not.toHaveBeenCalled();
+        expect(config.send).not.toHaveBeenCalled();
+      },
+    );
+
+    it("holds an API key's contact email to the same form", async () => {
+      await mockAuthWithSession(apiKey().session);
+
+      await expect(
+        submit({ contactEmail: "web@example.test" }),
+      ).rejects.toMatchObject(refusal);
+      expect(config.submit).not.toHaveBeenCalled();
+
+      await expect(submit({ contactEmail: sink })).resolves.toMatchObject({
+        emailSent: true,
       });
-      expect(config.send).not.toHaveBeenCalled();
-      expect(logWarn).toHaveBeenCalledExactlyOnceWith(
-        "api.feedback.confirmation_refused",
-        { reference: "#42", userId: session.id },
-      );
+    });
+
+    it("doesn't count refused attempts toward the limit", async () => {
+      const session = signedIn();
+      await mockAuthWithSession(session);
+      for (let i = 0; i < 10; i++) {
+        await expect(submit()).rejects.toMatchObject(refusal);
+      }
+
+      await mockAuthWithSession({ ...session, email: sink });
+      await expect(submit()).resolves.toMatchObject({ reference: "#42" });
     });
   });
 });

@@ -1,6 +1,7 @@
 import { MemoryRatelimiter } from "@orpc/experimental-ratelimit/memory";
 import { ORPCError } from "@orpc/server";
 
+import { env } from "@acme/env";
 import { Header } from "@acme/shared/common/enums";
 import {
   FeedbackInputSchema,
@@ -39,6 +40,20 @@ const assertNamesClient = (headers: Headers | null | undefined) => {
   if (headers?.get(Header.Client)) return;
   throw new ORPCError("BAD_REQUEST", {
     message: "Send a client header that names your app",
+  });
+};
+
+// Staging's accounts all have an address like this, which reaches a shared
+// group. Anything else there may belong to a real person.
+const STAGING_SINK_ADDRESS =
+  /^dev\.staging-email-sink\+[1-9]\d*@f3nation\.com$/i;
+
+const assertAllowedEmail = ({ email }: FeedbackSubmitter) => {
+  if (env.NEXT_PUBLIC_CHANNEL !== "staging") return;
+  if (email && STAGING_SINK_ADDRESS.test(email)) return;
+  throw new ORPCError("BAD_REQUEST", {
+    message:
+      "Staging accepts only email addresses like dev.staging-email-sink+<number>@f3nation.com, where <number> is a whole number above 0",
   });
 };
 
@@ -93,7 +108,7 @@ export const feedbackRouter = {
       tags: ["feedback"],
       summary: "Send feedback",
       description:
-        "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email couldn't be sent, and the ticket exists all the same. In Staging only F3's test addresses get email. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email couldn't be sent, and the ticket exists all the same. Staging refuses any sender whose address isn't one of F3's test addresses. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
     })
     .output(FeedbackOutputSchema)
     .handler(async ({ context, input }) => {
@@ -101,6 +116,7 @@ export const feedbackRouter = {
       const { contactEmail, ...details } = input;
       // protectedProcedure has already refused a caller with no session.
       const submitter = resolveSubmitter(context.session!, contactEmail);
+      assertAllowedEmail(submitter);
 
       const destination = getFeedbackDestination();
       if (!destination) {
