@@ -149,4 +149,5 @@ its channel.
 - `slack.q_lineups.send_failed_retrying` / `slack.q_lineups.send_failed`: a
   post Slack refused, before and after joining the channel.
 - `slack.q_lineups.record_ts_failed`: the lineup posted but its row
-  wasn't saved.
+  wasn't saved. Carries the team and org ids, and the message's channel and
+  Slack `ts`.

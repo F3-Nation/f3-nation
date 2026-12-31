@@ -2146,12 +2146,14 @@ def test_a_downrange_copy_names_a_region_called_after_a_mention_without_notifyin
 def test_an_edit_updates_the_downrange_copy_already_posted():
     client = MagicMock()
     record = MagicMock()
-    existing = SimpleNamespace(channel_id="C_DR", slack_ts="555.000")
+    # The region now uses C_DR, but the message is still where it was posted.
+    existing = SimpleNamespace(channel_id="C_OLD", slack_ts="555.000")
 
     _downrange([2], existing_post=existing, update_existing=True, record=record, clients={"T_DR": client})
 
     client.chat_postMessage.assert_not_called()
-    assert client.chat_update.call_args.kwargs["ts"] == "555.000"
+    update = client.chat_update.call_args.kwargs
+    assert (update["channel"], update["ts"]) == ("C_OLD", "555.000")
     record.assert_not_called()
 
 

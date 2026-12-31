@@ -51,10 +51,10 @@ def slack(isolated_postgres, monkeypatch):
     return clients
 
 
-def _cross_post(*, update_existing=False):
+def _cross_post(*, event_id=EVENT_ID, update_existing=False):
     backblast.cross_post_downrange(
         logging.getLogger("tests.cross_posts"),
-        event_instance_id=EVENT_ID,
+        event_instance_id=event_id,
         event_region_id=REGION_ID,
         region_name="Region",
         user_ids=list(DOWNRANGE),
@@ -130,6 +130,23 @@ def test_an_edit_posts_to_a_region_that_has_no_copy_yet(isolated_postgres, slack
 
     slack["T_FORTY"].chat_update.assert_not_called()
     assert _saved(isolated_postgres) == [BOTH_SAVED[0], (EVENT_ID, 40, "C_T_FORTY", "41.000100")]
+
+
+def test_an_edit_leaves_another_events_copies_alone(isolated_postgres, slack):
+    _cross_post()
+    seed_event(isolated_postgres, start_date=date(2026, 12, 3), event_id=101)
+    for key, team_id in DOWNRANGE.items():
+        slack[team_id].chat_postMessage.return_value = {"ts": f"{key}.000200"}
+
+    _cross_post(event_id=101, update_existing=True)
+
+    for client in slack.values():
+        client.chat_update.assert_not_called()
+    assert sorted(_saved(isolated_postgres)) == [
+        *BOTH_SAVED,
+        (101, 30, "C_T_THIRTY", "30.000200"),
+        (101, 40, "C_T_FORTY", "40.000200"),
+    ]
 
 
 def test_posting_again_replaces_the_saved_message(isolated_postgres, slack):

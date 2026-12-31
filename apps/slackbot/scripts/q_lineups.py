@@ -475,6 +475,8 @@ def send_q_lineup_message(
                     e,
                     team_id=slack_settings.team_id,
                     org_id=org.id,
+                    channel_id=channel_id,
+                    slack_ts=posted_ts,
                 )
     return True
 

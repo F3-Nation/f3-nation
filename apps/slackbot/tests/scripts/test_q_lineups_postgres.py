@@ -37,6 +37,8 @@ def slack(isolated_postgres, monkeypatch):
         connection.execute(
             text("""UPDATE orgs SET meta = '{"slack_channel_id": "C_AO"}'::jsonb WHERE id = :id"""), {"id": AO_ID}
         )
+        # A second workspace, so saving a lineup has to pick the right one.
+        connection.execute(text("INSERT INTO slack_spaces (id, team_id) VALUES (2, 'T_OTHER')"))
     client = MagicMock()
     client.chat_postMessage.return_value = {"ts": TS}
     monkeypatch.setattr(q_lineups, "slack_client_for_team", lambda _team_id, **_kwargs: client)
@@ -103,3 +105,4 @@ def test_a_lineup_that_cannot_be_saved_is_logged_and_not_posted_again(isolated_p
     slack.chat_postMessage.assert_called_once()
     (record,) = log_privacy.error_events(caplog, "slack.q_lineups.record_ts_failed", level=logging.ERROR)
     assert (record.json_fields["team_id"], record.json_fields["org_id"]) == (TEAM_ID, AO_ID)
+    assert (record.json_fields["channel_id"], record.json_fields["slack_ts"]) == ("C_AO", TS)

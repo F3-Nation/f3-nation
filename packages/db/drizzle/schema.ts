@@ -354,7 +354,7 @@ export const backblastCrossPosts = slackbotSchema.table(
   ],
 );
 
-/** Every Q lineup message posted, with the dates it covers, so the messages listing an event can be found. */
+/** A posted Q lineup message and the dates it covers. A message whose save failed has no row. */
 export const qLineupPosts = slackbotSchema.table(
   "q_lineup_posts",
   {
