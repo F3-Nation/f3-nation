@@ -117,10 +117,11 @@ def update_slack_users(force=False):
                             "slack.identity.member_skipped",
                             error,
                             team_id=slack_space.team_id,
+                            slack_user_id=user["id"],
                             status=str(error.status_code),
                         )
                         continue
-                    if slack_user.user_id is not None:  # with no email, the API was never called
+                    if slack_user.user_id is not None:  # None: no email, so no call, or the API refused it
                         consecutive_api_failures = 0
                     slack_user_dict[pair] = slack_user
                     if is_new_identity or slack_user.user_id is not None:

@@ -24,7 +24,14 @@ from utilities import constants
 from utilities.builders import update_submission_wait_view
 from utilities.constants import AlertLevel
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import error_stack, get_user, safe_convert, safe_get, usable_invite_link
+from utilities.helper_functions import (
+    UnlinkedSlackIdentityError,
+    error_stack,
+    get_user,
+    safe_convert,
+    safe_get,
+    usable_invite_link,
+)
 from utilities.sendmail import send_via_sendgrid
 from utilities.slack import actions
 from utilities.slack.orm import (
@@ -139,8 +146,10 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
     existing = safe_get(DbManager.find_records(User, filters=[User.email == email]), 0)
     if not existing:
         try:
-            buddy = get_user(safe_get(body, "user", "id"), region_record, client, logger, require_link=False)
-            buddy_user_id = safe_get(buddy, "user_id")
+            try:
+                buddy_user_id = get_user(safe_get(body, "user", "id"), region_record, client, logger).user_id
+            except UnlinkedSlackIdentityError:
+                buddy_user_id = None  # he can still add an FNG, who then gets no reminders
             saved = find_or_create_user(
                 {
                     "email": email,

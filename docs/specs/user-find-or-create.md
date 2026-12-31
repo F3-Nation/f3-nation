@@ -110,4 +110,5 @@ covers choosing any.
   refused, `slack.identity.member_skipped` one the sync left for the next run,
   and `slack.identity.link_failed` one who used a feature that needs no F3
   account while the API couldn't be used, by workspace and API status.
+  `slack.identity.member_skipped` also records the Slack member ID.
 - None of them hold names, emails, phone numbers or API response text.

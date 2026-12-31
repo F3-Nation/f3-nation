@@ -1304,34 +1304,32 @@ def test_member_with_a_refused_email_is_stored_unlinked(monkeypatch, caplog):
     assert "example.invalid" not in caplog.text
 
 
-def test_cached_member_failure_logs_the_api_status(monkeypatch, caplog):
+def test_cached_unlinked_member_sees_an_api_outage_when_the_link_is_needed(monkeypatch):
     cached = SimpleNamespace(slack_id="U_C", slack_team_id="T_C", user_id=None, is_bot=False, email=None)
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
     monkeypatch.setattr(helper_functions, "SLACK_USERS", {("T_C", "U_C"): cached})
     monkeypatch.setattr(helper_functions, "create_user", MagicMock(side_effect=F3ApiError(503, "down")))
     client = SimpleNamespace(users_info=lambda **_k: {"user": {"id": "U_C", "profile": {}}})
 
-    region = SimpleNamespace(org_id=1, team_id="T_C")
-    assert helper_functions.get_user("U_C", region, client, None, require_link=False) is cached
-    [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
-    assert record.json_fields["status"] == "503"
-
-    # An action that needs the F3 user must report the outage, not blame the member's email.
     with pytest.raises(F3ApiError):
-        helper_functions.get_user("U_C", region, client, None)
+        helper_functions.get_user("U_C", SimpleNamespace(org_id=1, team_id="T_C"), client, None)
 
 
-def test_api_failure_reaches_the_caller_and_stores_no_identity(monkeypatch):
+@pytest.mark.parametrize("production", [False, True])
+def test_api_failure_reaches_the_caller_and_stores_no_identity(monkeypatch, production):
     session = _use_fake_nonproduction_db(monkeypatch)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
 
     def fail(_user):
         raise F3ApiError(503, "down")
 
     monkeypatch.setattr(helper_functions, "find_or_create_user", fail)
+    member = {"id": "U_DOWN", "profile": {"email": "down@example.invalid", "display_name": "Down"}}
+    client = SimpleNamespace(users_info=lambda **_k: {"user": member})
     region = SimpleNamespace(org_id=9, team_id="T_DOWN")
 
     with pytest.raises(F3ApiError):
-        helper_functions.get_user("U_DOWN", region, None, None)
+        helper_functions.get_user("U_DOWN", region, client, None)
 
     assert session.database_slack_user is None
     assert session.lock_calls == []
@@ -1357,6 +1355,12 @@ def test_uncached_member_can_use_unlinked_features_while_the_api_is_down(monkeyp
     [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
     assert (record.json_fields["event"], record.json_fields["status"]) == ("slack.identity.link_failed", "503")
     assert "example.invalid" not in caplog.text
+
+    caplog.clear()
+    again = helper_functions.get_user("U_NEW", region, client, None, require_link=False)
+    assert (again.id, again.user_id) == (unlinked.id, None)
+    [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
+    assert (record.json_fields["event"], record.json_fields["status"]) == ("slack.identity.link_failed", "503")
 
     monkeypatch.setattr(helper_functions, "find_or_create_user", find_or_create_user)
     linked = helper_functions.get_user("U_NEW", region, client, None)

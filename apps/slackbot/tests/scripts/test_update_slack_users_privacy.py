@@ -390,6 +390,7 @@ def test_member_with_a_passing_conflict_does_not_stop_the_sync(monkeypatch, capl
     assert {k: v for k, v in conflict.items() if k != "error_stack"} == {
         "event": "slack.identity.member_skipped",
         "team_id": "T_FIRST",
+        "slack_user_id": "U_1",
         "status": "409",
         "error_type": "F3ApiError",
     }

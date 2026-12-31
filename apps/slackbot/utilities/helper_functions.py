@@ -421,8 +421,6 @@ def _resolve_user(
             if user and not (require_link and isinstance(error, F3ApiError)):
                 # Keep cached profiles available to display-only callers when refresh fails.
                 context = {**slack_identity_error_context(team_id, error), **_identity_database_error_context(error)}
-                if isinstance(error, F3ApiError):
-                    context["status"] = str(error.status_code)
                 level = logging.WARNING if isinstance(error, SlackApiError) else logging.ERROR
                 logging.getLogger(__name__).log(
                     level,

@@ -461,6 +461,19 @@ def test_failed_create_tells_the_submitter_what_to_do(monkeypatch, status, told)
     assert "john@example.com" not in str(logger.mock_calls)
 
 
+def test_api_failure_looking_up_the_buddy_creates_nothing(monkeypatch):
+    db, send, view = patch_db(monkeypatch)
+    fng.get_user.side_effect = F3ApiError(503, "down")
+
+    fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
+
+    # Without the link required, get_user would hide the outage and the FNG would be saved with no buddy.
+    assert fng.get_user.call_args.kwargs.get("require_link", True) is True
+    db.create.assert_not_called()
+    send.assert_not_called()
+    assert "Please submit the form again" in view.call_args.kwargs["text"]
+
+
 def test_retry_advice_promises_no_duplicate_only_where_the_email_is_stable(monkeypatch):
     db, _, view = patch_db(monkeypatch)
     monkeypatch.setenv("SLACKBOT_ENV", "staging")
