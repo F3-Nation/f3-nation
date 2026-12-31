@@ -2646,6 +2646,87 @@ def test_a_visiting_co_q_is_listed_after_the_local_ones(submission_body, posting
     assert "\n*Q*: <@U_Q>, <@U_COQ>, Mainframe\n" in _posted_text(posting_context)
 
 
+@pytest.mark.parametrize(
+    "listed, q, co_q, q_line, saved_q_line, q_id, co_q_ids, attendees",
+    [
+        ("co_q:7", "U_VISITOR", None, "*Q*: <@U_VISITOR>", "Q: U_VISITOR ", 7, [], [3, 7]),
+        ("co_q:7", "U_Q", "U_VISITOR", "*Q*: <@U_Q>, <@U_VISITOR>", "Q: U_Q , U_VISITOR", 1, [7], [1, 3, 7]),
+        ("q:7", None, "U_VISITOR", "*Q*: Mainframe", "Q: Mainframe ", 7, [], [3, 7]),
+        ("q:7", None, "U_COQ", "*Q*: Mainframe, <@U_COQ>", "Q: Mainframe , U_COQ", 7, [2], [2, 3, 7]),
+    ],
+    ids=["as_q", "as_co_q", "visiting_q_as_co_q", "someone_else_as_co_q"],
+)
+def test_a_visiting_leader_also_picked_as_a_leader_here_is_named_and_counted_once(
+    submission_body,
+    posting_context,
+    region_record,
+    monkeypatch,
+    listed,
+    q,
+    co_q,
+    q_line,
+    saved_q_line,
+    q_id,
+    co_q_ids,
+    attendees,
+):
+    monkeypatch.setitem(ATTENDEE_IDS, "U_VISITOR", 7)
+    _with_visitors(submission_body, posting_context, [listed], q=q)
+    submission_body["view"]["state"]["values"][actions.BACKBLAST_COQ] = {
+        actions.BACKBLAST_COQ: {"type": "multi_users_select", "selected_users": [co_q] if co_q else []}
+    }
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    posted = _posted_text(posting_context).splitlines()
+    assert q_line in posted
+    assert f"*COUNT*: {len(attendees)}" in posted
+    assert saved_q_line in saved["backblast"].splitlines()
+    assert saved["qUserId"] == q_id
+    assert saved["coQUserIds"] == co_q_ids
+    assert sorted(saved["paxUserIds"]) == attendees
+    assert saved["paxCount"] == len(attendees)
+
+
+@pytest.mark.parametrize(
+    "listed, q, q_line, q_id, co_q_ids, attendees",
+    [
+        ("q:7", None, "*Q*: Mainframe", 7, [], [7]),
+        ("co_q:7", "U_Q", "*Q*: <@U_Q>, Mainframe", 1, [7], [1, 7]),
+    ],
+    ids=["visiting_q", "visiting_co_q"],
+)
+def test_a_visiting_leader_also_picked_as_a_pax_here_keeps_their_role_and_counts_once(
+    submission_body, posting_context, region_record, monkeypatch, listed, q, q_line, q_id, co_q_ids, attendees
+):
+    monkeypatch.setitem(ATTENDEE_IDS, "U_VISITOR", 7)
+    _with_visitors(submission_body, posting_context, [listed], q=q, pax=("U_VISITOR",))
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert q_line in _posted_text(posting_context).splitlines()
+    assert saved["qUserId"] == q_id
+    assert saved["coQUserIds"] == co_q_ids
+    assert sorted(saved["paxUserIds"]) == attendees
+    assert saved["paxCount"] == len(attendees)
+
+
+def test_a_visitor_also_picked_as_a_pax_by_their_account_here_is_named_and_counted_once(
+    submission_body, posting_context, region_record, monkeypatch
+):
+    monkeypatch.setitem(ATTENDEE_IDS, "U_VISITOR", 7)
+    _with_visitors(submission_body, posting_context, ["7", "8"], q="U_Q", pax=("U_VISITOR",))
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    [pax_line] = [line for line in _posted_text(posting_context).splitlines() if line.startswith("*PAX*")]
+    [saved_pax_line] = [line for line in saved["backblast"].splitlines() if line.startswith("PAX:")]
+    assert "<@U_VISITOR>" in pax_line and "Mainframe" not in pax_line and "Patch" in pax_line
+    assert saved_pax_line.count("U_VISITOR") == 1 and "Mainframe" not in saved_pax_line and "Patch" in saved_pax_line
+    assert sorted(saved["paxUserIds"]) == [1, 7, 8]
+    assert saved["paxCount"] == 3
+
+
 def test_picking_a_q_here_replaces_the_visiting_q_who_stays_a_pax(submission_body, posting_context, region_record):
     _with_visitors(submission_body, posting_context, ["q:7"], q="U_Q")
 

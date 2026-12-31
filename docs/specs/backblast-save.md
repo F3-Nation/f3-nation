@@ -130,7 +130,8 @@ rules.
   role, and WHEN the form is submitted with them still listed, THEN they keep
   that role and the post names them. A Q from outside the workspace is listed as
   a Co-Q when the workout already has another Q. Someone removed from that field
-  and searched for again is a PAX.
+  and searched for again is a PAX. Someone listed there whose account in that
+  Slack is also picked is named and counted once, in the higher role.
 - **AC-12 — Slack, choosing the Q:** GIVEN a Q listed as in AC-11, WHEN the form
   opens, THEN "The Q" and "The PAX" may be left empty. WHEN someone is picked as
   the Q, THEN they replace the listed Q, who is saved as a PAX. WHEN no one is

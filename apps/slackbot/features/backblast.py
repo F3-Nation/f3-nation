@@ -1191,13 +1191,14 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     fngs_formatted = fngs
     fng_count = 0
     visitors: dict[int, SlackUser] = {}
+    picked_here = set(db_ids)
+    dr_pax_users = []
     if dr_pax:
         dr_pax_users = DbManager.find_records(
             User,
             [User.id.in_(dr_pax)],
             joinedloads=[User.home_region_org],
         )
-        dr_pax_names = []
         for u in dr_pax_users:
             visitors[u.id] = SlackUser(
                 user_id=u.id, slack_id=u.id, user_name=u.f3_name or "a PAX", avatar_url=u.avatar_url
@@ -1205,10 +1206,9 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             if u.id not in db_ids:
                 db_users.append(visitors[u.id])
                 db_ids.append(u.id)
-            if u.home_region_org:
-                dr_pax_names.append(f"{u.f3_name} ({u.home_region_org.name})")
-            else:
-                dr_pax_names.append(u.f3_name)
+        # A visitor can also have an account here. If it was picked too, they are already named and counted.
+        dr_pax_users = [u for u in dr_pax_users if u.id not in picked_here]
+    if dr_pax_users:
         dr_pax_names = [visitors[u.id].user_name for u in dr_pax_users]
         dr_pax_names = ", ".join(dr_pax_names)
         pax_full_list.append(dr_pax_names)
@@ -1240,10 +1240,14 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         # Every @ gets the word joiner, also in a web address, where `defuse_mentions` would leave it.
         return escape_mrkdwn(visitor.user_name).replace("@", "@\u2060")
 
-    local_co_qs: List[SlackUser] = [get_user(c, region_record, client, logger) for c in the_coq or []]
-    visiting_co_qs = [visitors[i] for i in visiting_co_q_ids if i in visitors]
-    the_coqs_users = [*local_co_qs, *visiting_co_qs]
-    co_q_labels = [*([get_pax(the_coq).strip()] if the_coq else []), *(visitor_label(v) for v in visiting_co_qs)]
+    co_q_users: dict[str, SlackUser] = {c: get_user(c, region_record, client, logger) for c in the_coq or []}
+    # A visiting leader can also have an account here. If it was picked too, name them once, in the higher role.
+    if not the_q:
+        co_q_users = {c: user for c, user in co_q_users.items() if user.user_id != q_user.user_id}
+    named_ids = {q_user.user_id, *(user.user_id for user in co_q_users.values())}
+    visiting_co_qs = [visitors[i] for i in visiting_co_q_ids if i in visitors and i not in named_ids]
+    the_coqs_users = [*co_q_users.values(), *visiting_co_qs]
+    co_q_labels = [*([get_pax(co_q_users).strip()] if co_q_users else []), *(visitor_label(v) for v in visiting_co_qs)]
     the_coqs_formatted = "".join(f", {label}" for label in co_q_labels)
     the_coqs_names = "".join(f", {user.user_name}" for user in the_coqs_users)
     q_formatted = f"<@{the_q}>" if the_q else visitor_label(q_user)
