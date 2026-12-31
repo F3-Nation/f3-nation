@@ -414,4 +414,48 @@ describe("BreakdownStory", () => {
     rect.mockRestore();
     vi.unstubAllGlobals();
   });
+  it("shows the selected year on the title page", () => {
+    render(<BreakdownStory breakdown={breakdown} currentYear={2026} />);
+
+    expect(screen.getByRole("combobox", { name: "Year" })).toHaveValue("2025");
+  });
+  it("does not advance the story when using the year dropdown", () => {
+    start();
+
+    const select = screen.getByRole("combobox", {
+      name: "Year",
+    });
+
+    tap(0.8, select);
+    swipe(-120, 0, select);
+
+    expect(step()).toBe(1);
+    expect(push).not.toHaveBeenCalled();
+  });
+  it("leaves keyboard interactions to the year dropdown", () => {
+    start();
+    press("Next");
+
+    const select = screen.getByRole("combobox", {
+      name: "Year",
+    });
+
+    fireEvent.keyDown(select, { key: "ArrowRight" });
+    fireEvent.keyDown(select, { key: "ArrowLeft" });
+    fireEvent.keyDown(select, { key: " " });
+    fireEvent.keyDown(select, { key: "Escape" });
+
+    expect(step()).toBe(2);
+    expect(push).not.toHaveBeenCalled();
+  });
+  it("navigates to another year without advancing the story", () => {
+    start();
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Year" }), {
+      target: { value: "2024" },
+    });
+
+    expect(push).toHaveBeenCalledWith("/2024");
+    expect(step()).toBe(1);
+  });
 });

@@ -353,6 +353,37 @@ describe("BreakdownPage", () => {
       err,
     );
   });
+
+  it("selects the year named in the address", async () => {
+    render(await renderPage("2024"));
+
+    expect(screen.getByRole("combobox", { name: "Year" })).toHaveValue("2024");
+
+    expect(getMyBreakdown).toHaveBeenCalledWith(2024);
+  });
+
+  it("keeps the year dropdown available when there are no posts", async () => {
+    const empty = yearFixture({ postsBefore: 0 });
+    empty.totals.posts = 0;
+    empty.lifetime.postsThroughYear = 0;
+
+    getMyBreakdown.mockResolvedValue(empty);
+
+    render(await renderPage("2025"));
+
+    expect(
+      screen.getByRole("heading", {
+        name: "No posts on record for 2025",
+      }),
+    ).toBeDefined();
+
+    const select = screen.getByRole("combobox", {
+      name: "Year",
+    });
+
+    expect(select).toHaveValue("2025");
+    expect(screen.getAllByRole("option")).toHaveLength(16);
+  });
 });
 
 describe("the Breakdown year layout", () => {
