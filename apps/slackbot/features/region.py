@@ -14,7 +14,7 @@ from infrastructure.api_client.refusal import describe_refusal
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_admin_users
-from utilities.helper_functions import get_user, inactive_user_names, safe_get, upload_files_to_storage
+from utilities.helper_functions import get_user, inactive_user_names, listed_names, safe_get, upload_files_to_storage
 from utilities.slack import actions, orm
 
 SAVE_FAILED = "Your changes weren't saved. Please try again."
@@ -129,7 +129,7 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
         send_error_response(
             body,
             client,
-            f"Your changes weren't saved: these members' F3 accounts are inactive: {', '.join(inactive_names)}. "
+            f"Your changes weren't saved: these members' F3 accounts are inactive: {listed_names(inactive_names)}. "
             "Remove them from Region Admins, or have them reactivate their account, then try again.",
         )
         return

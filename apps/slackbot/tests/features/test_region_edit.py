@@ -51,7 +51,7 @@ class RegionForm:
         monkeypatch.setattr(
             region,
             "inactive_user_names",
-            lambda users: [f"PAX {user.user_id}" for user in users if user.user_id in self.inactive_ids],
+            lambda users: [f"<!channel> {user.user_id}" for user in users if user.user_id in self.inactive_ids],
         )
 
     def submit(self, texts=None, logo=False):
@@ -151,7 +151,7 @@ def test_names_a_new_admin_with_an_inactive_account_and_saves_nothing(form):
     form.inactive_ids = {43}
     form.submit(logo=True)
     assert form.shown_error() == (
-        "Your changes weren't saved: these members' F3 accounts are inactive: PAX 43. "
+        "Your changes weren't saved: these members' F3 accounts are inactive: &lt;!channel&gt; 43. "
         "Remove them from Region Admins, or have them reactivate their account, then try again."
     )
     form.upload.assert_not_called()

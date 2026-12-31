@@ -55,8 +55,9 @@ checks apply and history names the person who made the change.
 - **AC-10** — If the API refuses the save because of the member's access or what
   they entered, the user is told why. If it refuses because the bot isn't set up
   to act for members, the user sees a general error.
-- **AC-11** — If the save collides with another change to the region or a new
-  admin, nothing is stored and the user is asked to try again.
+- **AC-11** — If the database cancels the save because of a deadlock or a refused
+  lock, nothing is stored and the user is asked to try again. Otherwise the
+  save waits for a change made at the same time and then checks the result.
 - **AC-12** — The API doesn't require a region to have an admin. The form does,
   because its admin field can't be left empty.
 
