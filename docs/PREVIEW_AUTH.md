@@ -59,6 +59,10 @@ for every session hop:
    `AUTH_TRUSTED_ISSUERS` to the auth preview's URL. Outside previews it can
    list more than one issuer; each token is checked against the JWKS of the
    allowlisted issuer its `iss` names (`packages/api/src/trusted-issuers.ts`).
+   A token whose `iss` is `AUTH_ISSUER` (`${AUTH_URL}/api/auth` in previews)
+   is instead checked by issuer and audience against the OpenID Connect
+   provider's discovery document, with `F3_API_AUDIENCE` set to the api
+   preview's URL (`packages/api/src/provider-issuer.ts`).
    Entries are bare origins, so an auth server must sign `iss` as its bare
    origin for its tokens to verify. The token's `client_id` must also be in
    `AUTH_TRUSTED_CLIENT_IDS` (`packages/api/src/trusted-client-ids.ts`), which

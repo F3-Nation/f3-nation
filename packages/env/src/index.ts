@@ -40,6 +40,13 @@ export const env = createEnv({
     // accepts. Only declared here; packages/api/src/trusted-client-ids.ts
     // parses it. Unset and empty both mean "accept no JWT".
     AUTH_TRUSTED_CLIENT_IDS: z.string().optional(),
+    // The OpenID Connect provider's issuer (`<origin>/api/auth`) and this
+    // API's resource identifier, whose access tokens packages/api accepts by
+    // issuer and audience. Only declared here; packages/api/src/provider-issuer.ts
+    // checks them, and throws at startup when only one is set. Both unset
+    // turns that path off.
+    AUTH_ISSUER: z.url().optional(),
+    F3_API_AUDIENCE: z.url().optional(),
     // Shared with the map and admin proxies, which send it with the browser's
     // IP so the API rate-limits each visitor separately. Unset, the API
     // ignores proxy-reported IPs and keys proxied traffic on the proxy's IP.

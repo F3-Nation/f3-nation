@@ -73,3 +73,36 @@ export async function signFixtureIdToken(opts: {
     .setExpirationTime(`${opts.expiresInSeconds ?? 3600}s`)
     .sign(key);
 }
+
+/** Mirrors the claim set the OpenID Connect provider puts in an access token
+ *  issued for the API (docs/specs/sso.md): no `token_use`, an `aud` naming
+ *  the API, and `azp`/`client_id` naming the client. */
+export async function signFixtureProviderToken(opts: {
+  sub: number | string;
+  audience?: string | string[];
+  issuer?: string;
+  expiresInSeconds?: number;
+  key?: CryptoKey;
+}): Promise<string> {
+  const key = opts.key ?? (await signingKey());
+  const issuer = opts.issuer ?? process.env.AUTH_ISSUER;
+  const audience = opts.audience ?? process.env.F3_API_AUDIENCE;
+  if (!issuer || !audience) {
+    throw new Error("AUTH_ISSUER and F3_API_AUDIENCE are not set");
+  }
+
+  return new SignJWT({
+    scope: "openid profile email",
+    azp: "characterization-provider-client",
+    client_id: "characterization-provider-client",
+    sid: "characterization-session",
+  })
+    .setProtectedHeader({ alg: "RS256", kid: FIXTURE_KID })
+    .setSubject(opts.sub.toString())
+    .setIssuer(issuer)
+    .setAudience(audience)
+    .setJti(crypto.randomUUID())
+    .setIssuedAt()
+    .setExpirationTime(`${opts.expiresInSeconds ?? 3600}s`)
+    .sign(key);
+}

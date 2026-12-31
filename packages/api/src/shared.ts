@@ -4,6 +4,8 @@ import { ORPCError, os } from "@orpc/server";
 import type { RequestHeadersPluginContext } from "@orpc/server/plugins";
 import { createRemoteJWKSet, decodeJwt, jwtVerify } from "jose";
 
+import { createAccessTokenVerifier, SsoError } from "@f3nation/sso";
+
 import type { Session } from "@acme/auth";
 import { getSessionFromHeaders } from "@acme/auth";
 import {
@@ -40,6 +42,7 @@ import { recordApiKeyUsage, statusFromError } from "./api-key-usage";
 import { toAuditSource } from "./audit-source";
 import { jwksFetchFailure } from "./jwks-failure";
 import { logError, logInfo, logWarn } from "./logger";
+import { providerIssuer } from "./provider-issuer";
 import { getProxiedClientIp } from "./proxied-client-ip";
 import { trustedClientIds } from "./trusted-client-ids";
 import { trustedIssuers } from "./trusted-issuers";
@@ -132,19 +135,32 @@ const RATE_LIMIT_MAX_REQUESTS = isDevelopment ? 10000 : 500;
 // app-server clock skew and cross-check inconsistencies.
 const DB_NOW = sql`timezone('utc'::text, now())`;
 
-// The auth servers whose access tokens are accepted: AUTH_TRUSTED_ISSUERS
-// (e.g. auth2 and auth3 during the Better Auth cutover). See
+// The OpenID Connect provider whose access tokens are accepted by issuer and
+// audience: AUTH_ISSUER and F3_API_AUDIENCE. See ./provider-issuer. The
+// verifier reads the provider's discovery document and keys on the first
+// token that names this issuer, so the API starts even while the provider
+// is unreachable.
+const provider = providerIssuer(
+  process.env.AUTH_ISSUER,
+  process.env.F3_API_AUDIENCE,
+);
+const providerVerifier = provider
+  ? createAccessTokenVerifier(provider)
+  : undefined;
+
+// The earlier auth servers whose access tokens are accepted:
+// AUTH_TRUSTED_ISSUERS (auth2 until it is retired). See
 // ./trusted-issuers. Read from process.env to avoid t3-env client/server
 // type mismatch.
 const authIssuers = trustedIssuers(process.env.AUTH_TRUSTED_ISSUERS);
-// An empty list rejects every bearer JWT, which in practice shows up only as
-// API-key 401s (e.g. a local apps/api/.env from before this variable), so
-// say so once at startup. A warning, not a throw: tests and API-key-only
-// setups run without it.
-if (authIssuers.length === 0) {
+// With no provider either, every bearer JWT is rejected, which in practice
+// shows up only as API-key 401s (e.g. a local apps/api/.env from before these
+// variables), so say so once at startup. A warning, not a throw: tests and
+// API-key-only setups run without it.
+if (authIssuers.length === 0 && !provider) {
   logWarn("api.auth.no_trusted_issuers", {
     message:
-      "AUTH_TRUSTED_ISSUERS is empty, so no bearer JWT will be accepted. Set it to the auth server origin(s), e.g. http://localhost:3004 locally.",
+      "AUTH_ISSUER and AUTH_TRUSTED_ISSUERS are both empty, so no bearer JWT will be accepted. Set AUTH_ISSUER and F3_API_AUDIENCE, e.g. http://localhost:3004/api/auth and http://localhost:3001 locally.",
   });
 }
 
@@ -154,7 +170,7 @@ const authClientIds = trustedClientIds(process.env.AUTH_TRUSTED_CLIENT_IDS);
 if (authIssuers.length > 0 && authClientIds.size === 0) {
   logWarn("api.auth.no_trusted_client_ids", {
     message:
-      "AUTH_TRUSTED_CLIENT_IDS is empty, so no bearer JWT will be accepted. Set it to the OAuth client ids of the apps that call the API with user tokens, e.g. f3-me-local,f3-admin-local locally.",
+      "AUTH_TRUSTED_CLIENT_IDS is empty, so no bearer JWT from an AUTH_TRUSTED_ISSUERS issuer will be accepted. Set it to the OAuth client ids of the apps that call the API with user tokens, e.g. f3-me-local,f3-admin-local locally.",
   });
 }
 
@@ -714,20 +730,19 @@ const getSession = async ({ context }: { context: BaseContext }) => {
 };
 
 /**
- * Resolve a session from an f3-nation-auth RS256 JWT access token.
- * Verifies the token signature via the remote JWKS of the trusted issuer it
- * names, then fetches the user's roles from roles_x_users_x_org.
- * Returns null if no issuer is configured, the token names an issuer that
- * isn't trusted, the token is invalid/expired, or it was issued to an OAuth
- * client that isn't in AUTH_TRUSTED_CLIENT_IDS.
+ * Resolve a session from an RS256 JWT access token, then fetch the user's
+ * roles from roles_x_users_x_org.
+ *
+ * The token's unverified `iss` only picks how it is verified: a token naming
+ * AUTH_ISSUER goes to the provider's verifier (getSessionFromProviderToken),
+ * and any other issuer must be in AUTH_TRUSTED_ISSUERS. Each path then
+ * requires that same issuer in the verified token. An issuer that is neither
+ * is rejected before any key set is fetched, so a token can't make this
+ * service fetch keys from a URL it chose.
  */
 async function getSessionFromJWT(token: string): Promise<Session | null> {
-  if (authJwksByIssuer.size === 0) return null;
+  if (!providerVerifier && authJwksByIssuer.size === 0) return null;
 
-  // The unverified `iss` only picks which pre-configured key set to verify
-  // against; jwtVerify below then requires that same issuer. An issuer that
-  // isn't on the list is rejected here, before any key set is fetched, so a
-  // token can't make this service fetch keys from a URL it chose.
   let claimedIssuer: unknown;
   try {
     claimedIssuer = decodeJwt(token).iss;
@@ -737,6 +752,54 @@ async function getSessionFromJWT(token: string): Promise<Session | null> {
   }
   // decodeJwt doesn't check claim types, so a non-string `iss` is possible.
   const issuer = typeof claimedIssuer === "string" ? claimedIssuer : undefined;
+  if (providerVerifier && issuer === provider?.issuer) {
+    return getSessionFromProviderToken(token, providerVerifier);
+  }
+  return getSessionFromTrustedIssuerToken(token, issuer);
+}
+
+/**
+ * The OpenID Connect provider's path. A token passes when its issuer, RS256
+ * signature (a key at the discovery document's `jwks_uri`), `exp` and `aud`
+ * (F3_API_AUDIENCE) are valid; see `createAccessTokenVerifier`. The provider
+ * gives a token with this `aud` only to clients linked to the API resource,
+ * so there is no client allowlist here, and an ID token is refused because
+ * its `aud` is a client id.
+ */
+async function getSessionFromProviderToken(
+  token: string,
+  verifier: ReturnType<typeof createAccessTokenVerifier>,
+): Promise<Session | null> {
+  let verified;
+  try {
+    verified = await verifier.verify(token);
+  } catch (err) {
+    // A refused or expired token is caller-caused and stays silent, as on
+    // the trusted-issuer path. Failing to read the provider's discovery
+    // document or keys fails every provider token, so it is reported.
+    if (err instanceof SsoError && err.code === "jwks_unavailable") {
+      logError(
+        "api.auth.jwks_unavailable",
+        { issuer: provider?.issuer, reason: err.message },
+        err,
+      );
+    }
+    return null;
+  }
+  return sessionForUser(verified.sub, verified.exp);
+}
+
+/**
+ * The AUTH_TRUSTED_ISSUERS path: verifies the signature against
+ * `<issuer>/.well-known/jwks.json` for the trusted issuer the token names,
+ * then requires `token_use: "access"` and a `client_id` in
+ * AUTH_TRUSTED_CLIENT_IDS. Returns null if the issuer isn't trusted, the
+ * token is invalid or expired, or either claim check fails.
+ */
+async function getSessionFromTrustedIssuerToken(
+  token: string,
+  issuer: string | undefined,
+): Promise<Session | null> {
   const authJwks = issuer ? authJwksByIssuer.get(issuer) : undefined;
   if (!issuer || !authJwks) {
     // A well-formed JWT from an issuer that isn't trusted. During an issuer
@@ -788,8 +851,20 @@ async function getSessionFromJWT(token: string): Promise<Session | null> {
     return null;
   }
 
-  const userId = Number(payload.sub);
-  if (!userId) return null;
+  return sessionForUser(payload.sub, payload.exp ?? 0);
+}
+
+/**
+ * The session for a verified access token's subject: the user's current
+ * email and F3 name and their roles, read from the database. Null when `sub`
+ * isn't a user id or names no user.
+ */
+async function sessionForUser(
+  sub: string | undefined,
+  exp: number,
+): Promise<Session | null> {
+  const userId = Number(sub);
+  if (!Number.isSafeInteger(userId) || userId <= 0) return null;
 
   // Look up the user to get their current email and f3Name
   const [user] = await db
@@ -824,6 +899,6 @@ async function getSessionFromJWT(token: string): Promise<Session | null> {
       name: user.f3Name ?? undefined,
       roles,
     },
-    expires: new Date((payload.exp ?? 0) * 1000).toISOString(),
+    expires: new Date(exp * 1000).toISOString(),
   };
 }

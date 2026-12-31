@@ -31,6 +31,7 @@
     "@acme/shared": "workspace:*",
     "@acme/validators": "workspace:*",
     "@f3nation/health": "workspace:*",
+    "@f3nation/sso": "workspace:*",
     "@orpc/experimental-ratelimit": "catalog:",
     "@orpc/openapi": "catalog:",
     "@orpc/server": "catalog:",
