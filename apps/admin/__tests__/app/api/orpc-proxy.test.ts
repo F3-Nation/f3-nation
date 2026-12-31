@@ -7,6 +7,9 @@ vi.mock("~/lib/auth/server", () => ({
   getAccessToken: vi.fn(() => Promise.resolve("admin-access-token")),
 }));
 
+const logWarn = vi.fn();
+vi.mock("~/lib/logging", () => ({ logWarn }));
+
 const fetchSpy = vi
   .fn<(url: URL, init: RequestInit) => Promise<Response>>()
   .mockResolvedValue(new Response("ok"));
@@ -18,6 +21,7 @@ describe("admin oRPC proxy route", () => {
   beforeEach(() => {
     vi.resetModules();
     fetchSpy.mockClear();
+    logWarn.mockClear();
     vi.stubEnv("F3_API_BASE_URL", "http://localhost:3001");
     // CI exports a mock secret; each test sets the one it needs.
     vi.stubEnv("PROXY_CLIENT_IP_SECRET", undefined);
@@ -111,6 +115,14 @@ describe("admin oRPC proxy route", () => {
 
     expect(response.status).toBe(403);
     expect(fetchSpy).not.toHaveBeenCalled();
+    expect(logWarn).toHaveBeenCalledExactlyOnceWith(
+      "admin.orpc_proxy.cross_site_refused",
+      {
+        method: "POST",
+        secFetchSite: headers["sec-fetch-site"] ?? null,
+        hasOrigin: "origin" in headers,
+      },
+    );
   });
 
   it.each<[string, Record<string, string>]>([

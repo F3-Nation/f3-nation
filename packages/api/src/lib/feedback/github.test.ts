@@ -207,6 +207,7 @@ describe("GitHubDestination", () => {
     ],
     ["near 35.2271, -80.8431", "near 35.2271, -80.8431"],
     ["near 37.7749295, -122.4194155", "near 37.7749295, -122.4194155"],
+    ["at (139.6917064, 35.6894875)", "at (139.6917064, 35.6894875)"],
   ])("cleans %j", async (message, cleaned) => {
     const { title, body } = await createdIssue({ message });
 

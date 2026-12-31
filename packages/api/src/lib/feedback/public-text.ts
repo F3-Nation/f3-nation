@@ -11,7 +11,7 @@ const EMAIL =
 const INTERNATIONAL_PHONE = /\+\d(?:[\d().\u2010-\u2015-]|[^\S\r\n]){6,18}\d/g;
 // Skips a longitude such as 122.4194155: no area code starts with 1.
 const NORTH_AMERICAN_PHONE =
-  /(?<!\d)(?!1\d{2}\.\d{7}(?!\d))(?:\+?1(?:[.\u2010-\u2015-]|[^\S\r\n])?)?\(?\d{3}\)?(?:[.\u2010-\u2015-]|[^\S\r\n]){0,3}\d{3}(?:[.\u2010-\u2015-]|[^\S\r\n]){0,3}\d{4}(?!\d)/g;
+  /(?<!\d)(?!\(?1\d{2}\.\d{7}(?!\d))(?:\+?1(?:[.\u2010-\u2015-]|[^\S\r\n])?)?\(?\d{3}\)?(?:[.\u2010-\u2015-]|[^\S\r\n]){0,3}\d{3}(?:[.\u2010-\u2015-]|[^\S\r\n]){0,3}\d{4}(?!\d)/g;
 
 // North American first: the international pattern has no fixed length, so it
 // would run on into a number that follows a +1 number.
