@@ -620,7 +620,7 @@ describe("series drift repair against Postgres", () => {
     }
   });
 
-  it("blocks a concurrent attendance insert until the repair transaction ends", async () => {
+  it("blocks concurrent attendance and series AO changes until the repair transaction ends", async () => {
     const preview = await findDrift(client, NO_OPTIONS);
     const writer = postgres(testDatabaseUrl, { max: 1 });
     try {
@@ -631,6 +631,13 @@ describe("series drift repair against Postgres", () => {
             writer.begin(async (tx) => {
               await tx`SET LOCAL lock_timeout = '150ms'`;
               await tx`INSERT INTO attendance (user_id,event_instance_id,is_planned) VALUES (${userId},${ids.r1},true)`;
+            }),
+          ).rejects.toMatchObject({ code: "55P03" });
+          await expect(
+            writer.begin(async (tx) => {
+              await tx`SET LOCAL lock_timeout = '150ms'`;
+              await tx`UPDATE events SET org_id = ${ao2} WHERE id = ${series.m}`;
+              throw new Error("Series AO was not locked");
             }),
           ).rejects.toMatchObject({ code: "55P03" });
           throw new Error("Rollback lock probe");

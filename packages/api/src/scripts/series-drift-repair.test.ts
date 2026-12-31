@@ -371,6 +371,18 @@ describe("samePlan", () => {
     ).toBe(false);
   });
 
+  it.each(["offSchedule", "deleted"] as const)(
+    "rejects a different date or AO for a %s deactivation",
+    (kind) => {
+      const row = { id: 3, targetAo: 10, seriesId: 1, startDate: "2027-01-04" };
+      const before = plan({ [kind]: [row] });
+      for (const change of [{ startDate: "2027-01-05" }, { targetAo: 11 }]) {
+        const after = plan({ [kind]: [{ ...row, ...change }] });
+        expect(samePlan(before, after)).toBe(false);
+      }
+    },
+  );
+
   it("differs when a change is added", () => {
     expect(
       samePlan(
