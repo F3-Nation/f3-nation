@@ -75,3 +75,17 @@ export async function getMyProfile() {
   });
   return result.user;
 }
+
+/**
+ * One person with their contact details, or `null` when there is none. For
+ * server components, which can't use `~/orpc/client`: its requests go to
+ * Admin's proxy without the browser's cookie.
+ */
+export async function getUserById(id: number) {
+  const client = await getApiClient();
+  const { user } = await client.user.byId(
+    { id, includePii: true },
+    { signal: AbortSignal.timeout(API_REQUEST_TIMEOUT_MS) },
+  );
+  return user;
+}
