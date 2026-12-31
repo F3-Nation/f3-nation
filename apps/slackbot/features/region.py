@@ -14,7 +14,7 @@ from infrastructure.api_client.refusal import describe_refusal
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_admin_users
-from utilities.helper_functions import get_user, safe_get, upload_files_to_storage
+from utilities.helper_functions import get_user, inactive_user_names, safe_get, upload_files_to_storage
 from utilities.slack import actions, orm
 
 SAVE_FAILED = "Your changes weren't saved. Please try again."
@@ -104,7 +104,7 @@ def _refusal_message(error: F3ApiError, logger: Logger) -> str | None:
         if not get_f3_api_client().acts_for_users:
             return None
         message = {"UNAUTHORIZED": NOT_REGION_ADMIN, "ACTING_USER_INVALID": INACTIVE_ACCOUNT}.get(code)
-    elif error.status_code != 400 and code != "NOT_FOUND":
+    elif error.status_code not in (400, 409) and code != "NOT_FOUND":
         message = None
     if message:
         logger.warning(f"slackbot.region.save_refused status={error.status_code} {summary}")
@@ -122,6 +122,17 @@ def handle_region_edit(body: dict, client: WebClient, logger: Logger, context: d
     # The others are managed in the admin portal.
     existing_admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
     shown_admin_user_ids = {u[1].user_id for u in existing_admin_users if safe_get(u[1], "user_id")}
+
+    # The API's refusal doesn't say who is inactive. It accepts current admins who are, so only new ones are checked.
+    inactive_names = inactive_user_names([u for u in admin_users if u.user_id not in shown_admin_user_ids])
+    if inactive_names:
+        send_error_response(
+            body,
+            client,
+            f"Your changes weren't saved: these members' F3 accounts are inactive: {', '.join(inactive_names)}. "
+            "Remove them from Region Admins, or have them reactivate their account, then try again.",
+        )
+        return
 
     file = safe_get(form_data, actions.REGION_LOGO, 0)
     if file:

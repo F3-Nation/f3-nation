@@ -26,7 +26,8 @@ checks apply and history names the person who made the change.
   Slack.
 - As an admin with no Slack account in the workspace, I keep my role when
   someone else saves the form.
-- As a nation admin, I can see in history who changed a region's admins.
+- As a maintainer who can read the database history tables, I can see who
+  changed a region's admins.
 
 ## 4. Acceptance criteria (testable, non-contradictory)
 
@@ -48,10 +49,15 @@ checks apply and history names the person who made the change.
   malformed one leaves them alone. The region's other metadata never changes.
 - **AC-8** — If the logo can't be uploaded, the rest is saved and the user is
   told the logo failed.
-- **AC-9** — A member whose F3 account isn't active can't be made an admin. One
-  who already is an admin doesn't block a save.
-- **AC-10** — If the API refuses the save, the user is told why.
-- **AC-11** — The API doesn't require a region to have an admin. The form does,
+- **AC-9** — A member whose F3 account isn't active can't be made an admin, and
+  the user is told who that is. One who already is an admin doesn't block a
+  save.
+- **AC-10** — If the API refuses the save because of the member's access or what
+  they entered, the user is told why. If it refuses because the bot isn't set up
+  to act for members, the user sees a general error.
+- **AC-11** — If the save collides with another change to the region or a new
+  admin, nothing is stored and the user is asked to try again.
+- **AC-12** — The API doesn't require a region to have an admin. The form does,
   because its admin field can't be left empty.
 
 ## 5. Roles & authorization (RBAC)
@@ -91,5 +97,6 @@ role. Without either, every save fails and nothing is stored.
   refused field names, never the submitted values.
 - `api.org.save_region_details_failed` (error) records the region id and the
   database error code.
-- When `F3_API_ACT_FOR_USERS` is off, the refusal reaches the bot's shared error
-  log as a setup fault instead of telling the member they aren't an admin.
+- When `F3_API_ACT_FOR_USERS` is off or the bot's key lacks the act-for-users
+  role, the refusal reaches the bot's shared error log as a setup fault instead
+  of telling the member they aren't an admin.

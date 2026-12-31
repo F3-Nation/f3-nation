@@ -1,4 +1,7 @@
-"""Submit the Edit Region form with raw Slack payloads; only Slack, storage and the API client are replaced."""
+"""Submit the Edit Region form with raw Slack payloads.
+
+Slack, storage, the API client and the admin, member and inactive-account lookups are fakes.
+"""
 
 import json
 from types import SimpleNamespace
@@ -32,6 +35,7 @@ class RegionForm:
         self.upload = MagicMock(return_value=([LOGO_URL], [], ["SYNTHETIC_LOGO"], []))
         self.send_error = MagicMock()
         self.logger = MagicMock()
+        self.inactive_ids = set()
         # User 44 is an admin the submitter unticked; user 99 has no Slack account in the workspace.
         self.admins = [
             (SimpleNamespace(id=41), SimpleNamespace(slack_id="U_ACTING", user_id=41)),
@@ -44,6 +48,11 @@ class RegionForm:
         monkeypatch.setattr(region, "send_error_response", self.send_error)
         monkeypatch.setattr(region, "get_admin_users", lambda org_id, slack_team_id: self.admins)
         monkeypatch.setattr(region, "get_user", lambda slack_id, *_: SimpleNamespace(user_id=F3_IDS[slack_id]))
+        monkeypatch.setattr(
+            region,
+            "inactive_user_names",
+            lambda users: [f"PAX {user.user_id}" for user in users if user.user_id in self.inactive_ids],
+        )
 
     def submit(self, texts=None, logo=False):
         values = {
@@ -138,6 +147,24 @@ def test_a_failed_logo_upload_still_saves_the_rest_and_tells_the_user(form):
     )
 
 
+def test_names_a_new_admin_with_an_inactive_account_and_saves_nothing(form):
+    form.inactive_ids = {43}
+    form.submit(logo=True)
+    assert form.shown_error() == (
+        "Your changes weren't saved: these members' F3 accounts are inactive: PAX 43. "
+        "Remove them from Region Admins, or have them reactivate their account, then try again."
+    )
+    form.upload.assert_not_called()
+    form.api.patch.assert_not_called()
+
+
+def test_a_current_admin_with_an_inactive_account_does_not_block_the_save(form):
+    form.inactive_ids = {42}
+    form.submit()
+    assert 42 in form.saved()["admins"]["adminUserIds"]
+    form.send_error.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("error", "expected"),
     [
@@ -147,6 +174,7 @@ def test_a_failed_logo_upload_still_saves_the_rest_and_tells_the_user(form):
         ),
         (_api_error(F3ApiError, 400, "BAD_REQUEST"), "API reason"),
         (_api_error(F3ApiNotFoundError, 404, "NOT_FOUND"), "API reason"),
+        (_api_error(F3ApiError, 409, "CONFLICT"), "API reason"),
         (_api_error(F3ApiAuthError, 401, "UNAUTHORIZED"), region.NOT_REGION_ADMIN),
         (_api_error(F3ApiAuthError, 401, "ACTING_USER_INVALID"), region.INACTIVE_ACCOUNT),
     ],
@@ -156,7 +184,11 @@ def test_a_refused_save_shows_only_the_reason(form, error, expected):
     form.upload.return_value = ([], [], ["SYNTHETIC_LOGO"], [])
     form.submit(logo=True)
     assert form.shown_error() == expected
-    assert "Synthetic" not in str(form.logger.warning.call_args)
+    form.logger.warning.assert_called_once()
+    logged = form.logger.warning.call_args.args[0]
+    assert logged.startswith(f"slackbot.region.save_refused status={error.status_code} code=")
+    assert "API reason" not in logged
+    assert "Synthetic" not in logged
 
 
 @pytest.mark.parametrize(

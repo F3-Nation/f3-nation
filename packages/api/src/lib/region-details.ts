@@ -251,11 +251,16 @@ export const saveRegionDetails = async (
     });
   } catch (error) {
     if (error instanceof ORPCError) throw error;
+    const code = getPgError(error)?.code;
+    // A member changing their home region locks these rows in the opposite order.
+    if (["40P01", "55P03"].includes(code ?? "")) {
+      throw new ORPCError("CONFLICT", {
+        message:
+          "The region or a chosen admin changed at the same time. Please try again.",
+      });
+    }
     // The raw error can carry the email being saved, so only its SQLSTATE is logged.
-    logError("api.org.save_region_details_failed", {
-      orgId: id,
-      code: getPgError(error)?.code,
-    });
+    logError("api.org.save_region_details_failed", { orgId: id, code });
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
       message: "Unable to save the region",
     });

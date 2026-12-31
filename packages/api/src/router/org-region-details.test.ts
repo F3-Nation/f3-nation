@@ -15,6 +15,8 @@ vi.mock("../lib/webhook-events", () => ({
   notifyMapDataChange: mockNotifyMapDataChange,
 }));
 
+vi.mock("../logger", { spy: true });
+
 import { randomUUID } from "node:crypto";
 import { asc, eq, schema, sql } from "@acme/db";
 import type { UserRole } from "@acme/shared/app/enums";
@@ -22,6 +24,7 @@ import { createRouterClient } from "@orpc/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { router } from "../index";
+import { logError } from "../logger";
 import {
   cleanup,
   createTestClient,
@@ -648,7 +651,7 @@ describe("org.saveRegionDetails", () => {
       const regionId = await createOrg();
       const admin = await createUserWithRole("admin", regionId);
       const added = await createUser();
-      const editorRoleId = await roleId("editor");
+      const adminRoleId = await roleId("admin");
       const client = await actingAs(admin);
 
       const outcome = await saveDuring(
@@ -666,15 +669,50 @@ describe("org.saveRegionDetails", () => {
         (tx) =>
           tx
             .insert(schema.rolesXUsersXOrg)
-            .values({ userId: added, roleId: editorRoleId, orgId: regionId }),
+            .values({ userId: added, roleId: adminRoleId, orgId: regionId }),
       );
 
       expect(outcome).toMatchObject({ status: "fulfilled" });
       expect(await storedRoles(regionId)).toEqual([
         `admin:${admin}`,
-        `editor:${added}`,
         `admin:${added}`,
       ]);
+    });
+
+    it("asks to try again when it loses a deadlock with the new admin changing their home region", async () => {
+      const regionId = await createOrg({ name: "Unchanged" });
+      const admin = await createUserWithRole("admin", regionId);
+      const added = await createUser();
+      const client = await actingAs(admin);
+
+      const outcome = await saveDuring(
+        (tx) =>
+          tx
+            .select({ id: schema.users.id })
+            .from(schema.users)
+            .where(eq(schema.users.id, added))
+            .for("update"),
+        () =>
+          client.org.saveRegionDetails({
+            id: regionId,
+            name: "Half saved",
+            admins: { managedUserIds: [added], adminUserIds: [added] },
+          }),
+        (tx) =>
+          tx
+            .select({ id: schema.orgs.id })
+            .from(schema.orgs)
+            .where(eq(schema.orgs.id, regionId))
+            .for("share"),
+      );
+
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { code: "CONFLICT" },
+      });
+      expect(logError).not.toHaveBeenCalled();
+      expect((await storedOrg(regionId)).name).toBe("Unchanged");
+      expect(await storedRoles(regionId)).toEqual([`admin:${admin}`]);
     });
 
     it.each([
@@ -732,5 +770,9 @@ describe("org.saveRegionDetails", () => {
     });
     expect((await storedOrg(regionId)).name).toBe("Unchanged");
     expect(mockNotifyMapDataChange).not.toHaveBeenCalled();
+    expect(logError).toHaveBeenCalledExactlyOnceWith(
+      "api.org.save_region_details_failed",
+      { orgId: regionId, code: "22021" },
+    );
   });
 });
