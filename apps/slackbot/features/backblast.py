@@ -624,8 +624,11 @@ def build_backblast_form(
             # Only the relationships the form reads, so the query joins no other tables.
             joinedloads=[Attendance.slack_users, Attendance.user],
         )
+        bot_slack_id, bot_id = installed_bot_ids(region_record.team_id)
         attendance_slack_dict = {
-            r: next((s.slack_id for s in (r.slack_users or []) if s.slack_team_id == region_record.team_id), None)
+            r: bot_slack_id
+            if bot_id is not None and r.user_id == bot_id
+            else next((s.slack_id for s in (r.slack_users or []) if s.slack_team_id == region_record.team_id), None)
             for r in attendance_records
         }
         q_list = [
@@ -638,7 +641,6 @@ def build_backblast_form(
             for r in attendance_records
             if r.attendance_type == Attendance_Type.co_q and attendance_slack_dict[r]
         ]
-        bot_slack_id, bot_id = installed_bot_ids(region_record.team_id)
         pax_records = [r for r in attendance_records if r.user_id != bot_id]
         attendance_non_slack_users = [r for r in pax_records if not attendance_slack_dict[r]]
         slack_pax_list = [attendance_slack_dict[r] for r in pax_records if attendance_slack_dict[r]]
@@ -1074,9 +1076,15 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     bot_slack_id, bot_id = installed_bot_ids(region_record.team_id)
     if not pax:
         picker = safe_get(body, "view", "state", "values", actions.BACKBLAST_PAX, actions.BACKBLAST_PAX)
-        if not bot_slack_id or the_q != bot_slack_id or "selected_users" not in (picker or {}):
+        if (
+            not bot_slack_id
+            or not the_q
+            or "selected_users" not in (picker or {})
+            or (the_q != bot_slack_id and get_user(the_q, region_record, client, logger).user_id != bot_id)
+        ):
             send_error_response(body=body, client=client, error="Select the PAX before submitting the backblast.")
             return
+        the_q = bot_slack_id
         pax = []
     all_pax = {the_q, *(the_coq or []), *pax}
     participants = {p: get_user(p, region_record, client, logger) for p in all_pax if p != bot_slack_id}

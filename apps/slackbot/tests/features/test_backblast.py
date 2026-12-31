@@ -863,10 +863,13 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(
     )
 
     def attendance(slack_id, attendance_type):
+        slack_users = [SimpleNamespace(slack_id=slack_id, slack_team_id=region_record.team_id)]
+        if app and app[1] == ATTENDEE_IDS[slack_id]:
+            slack_users.insert(0, SimpleNamespace(slack_id="U_ALIAS", slack_team_id=region_record.team_id))
         return MagicMock(
             user_id=ATTENDEE_IDS[slack_id],
             attendance_type=attendance_type,
-            slack_users=[SimpleNamespace(slack_id=slack_id, slack_team_id=region_record.team_id)],
+            slack_users=slack_users,
         )
 
     client = MagicMock()
@@ -2122,6 +2125,28 @@ def test_app_alone_counts_zero_even_when_picked_by_f3_id_and_guests_still_count(
     assert ("*COUNT*: 4" if guests else "*COUNT*: 0") in lines
     payload = posting_context.client.chat_postMessage.call_args.kwargs["metadata"]["event_payload"]
     assert payload[actions.USER_OPTION_LOAD] == (["6"] if guests else [])
+
+
+def test_empty_pax_with_a_q_alias_for_the_installed_app_saves_zero(
+    installed_bot, submission_body, posting_context, region_record
+):
+    installed_bot.return_value = ("U_APP", 1)
+    submission_body["user"]["id"] = "U_POSTER"
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_Q][actions.BACKBLAST_Q]["selected_user"] = "U_ALIAS"
+    values[actions.BACKBLAST_PAX][actions.BACKBLAST_PAX]["selected_users"] = []
+    posting_context.get_user.side_effect = lambda sid, *_: SimpleNamespace(
+        user_id=1 if sid in ("U_APP", "U_ALIAS") else 2, slack_id=sid, user_name=sid, avatar_url=None
+    )
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert fields["qUserId"] == 1
+    assert fields["paxUserIds"] == []
+    assert fields["paxCount"] == 0
+    lines = _posted_text(posting_context).splitlines()
+    assert "*Q*: <@U_APP>" in lines
+    assert "*COUNT*: 0" in lines
 
 
 @pytest.mark.parametrize("change_q", [True, False], ids=["human-q", "missing-pax-picker"])
