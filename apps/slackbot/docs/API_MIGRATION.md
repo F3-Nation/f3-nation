@@ -121,7 +121,9 @@ API ids are F3 ids, not Slack ids. Map a Slack user to an F3 user with
 Slack ids from the cached Slack users, filtered to the current workspace.
 `get_user` isn't read-only: when a Slack account has no linked F3 user, it asks
 the API to find or create one, in every environment, and stores the link. A
-linked account makes no API call.
+linked account makes no API call. An account with no email the API accepts has no
+F3 user, and `get_user` raises `UnlinkedSlackIdentityError` for it unless the
+caller passes `require_link=False`.
 
 A call a person makes in Slack can go to the API on their behalf, so the API
 checks their own permissions and history names them: pass their F3 id as

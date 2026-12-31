@@ -26,18 +26,19 @@ HOME_REGION_BATCH_SIZE = 500
 # The most fallback regions the API accepts for one user.
 HOME_REGION_MAX_FALLBACKS = 20
 HOME_REGION_TIMEOUT_SECONDS = 60
-# The API's answers about one member's own details. Any other failure would repeat for every member.
-MEMBER_REFUSED_STATUSES = (400, 409)
 
 
 def _log_sync_failure(team_id: str, error: Exception) -> None:
     """Log the exception type only: exception text can embed request data."""
     error_type = type(error).__name__
+    fields = {"event": "slack.identity.sync_failed", "team_id": team_id, "error_type": error_type}
+    if isinstance(error, F3ApiError):
+        fields["status"] = str(error.status_code)
     logging.getLogger(__name__).error(
         "slack.identity.sync_failed team_id=%s error_type=%s",
         team_id,
         error_type,
-        extra={"json_fields": {"event": "slack.identity.sync_failed", "team_id": team_id, "error_type": error_type}},
+        extra={"json_fields": fields},
     )
 
 
@@ -46,8 +47,8 @@ def update_slack_users(force=False):
     Update Slack users in the database with their latest information from Slack.
 
     A workspace that fails is logged and skipped so the rest still sync. A ``SlackApiError`` is
-    only logged, so a revoked or misconfigured workspace doesn't fail every run. A member whose
-    details the API refuses is logged and skipped for the same reason. Any other error
+    only logged, so a revoked or misconfigured workspace doesn't fail every run. A member the API
+    couldn't save because of a passing conflict is logged and left for the next run. Any other error
     is counted, and after the loop a ``RuntimeError`` reports how many workspaces failed, so the
     run is recorded as failed.
     """
@@ -98,11 +99,11 @@ def update_slack_users(force=False):
                     try:
                         slack_user = create_user(user, region_org_record.org_id, team_id=slack_space.team_id)
                     except F3ApiError as error:
-                        if error.status_code not in MEMBER_REFUSED_STATUSES:
-                            raise
+                        if error.status_code != 409:
+                            raise  # it would repeat for every member
                         log_error_event(
                             logging.getLogger(__name__),
-                            "slack.identity.member_refused",
+                            "slack.identity.member_conflict",
                             error,
                             team_id=slack_space.team_id,
                             status=str(error.status_code),

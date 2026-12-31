@@ -18,6 +18,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features.user import USER_FORM_BROUGHT_BY, USER_META_BROUGHT_BY
+from infrastructure.api_client.exceptions import F3ApiError
 from infrastructure.f3_users import find_or_create_user, staging_sink_email
 from utilities import constants
 from utilities.builders import update_submission_wait_view
@@ -166,10 +167,19 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
                         "event": "fng.create_user_failed",
                         "error_type": type(exc).__name__,
                         "error_stack": error_stack(exc),
+                        **({"status": str(exc.status_code)} if isinstance(exc, F3ApiError) else {}),
                     }
                 },
             )
-            done(AlertLevel.ERROR, "I couldn't create his F3 Nation profile, so nothing was sent. Please try again.")
+            message = "I couldn't create his F3 Nation profile, so nothing was sent. Please try again."
+            if isinstance(exc, F3ApiError) and exc.status_code == 400:
+                message = "F3 Nation didn't accept his details, so nothing was sent. Please check his email address."
+            elif isinstance(exc, F3ApiError) and not exc.refused:
+                message = (
+                    "I couldn't confirm his F3 Nation profile was saved, and no invite was sent. "
+                    "Please submit the form again; it won't create him twice."
+                )
+            done(AlertLevel.ERROR, message)
             return
 
     region = safe_get(DbManager.get(Org, region_record.org_id), "name") or region_record.workspace_name or "F3"

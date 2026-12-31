@@ -10,6 +10,8 @@ import { rejectStravaMetadata } from "./user-metadata";
 
 export const FIND_OR_CREATE_MAX_USERS = 500;
 
+const CHANGED_MESSAGE = "The users or their home regions changed. Try again.";
+
 export interface NewUser {
   email: string;
   f3Name?: string | null;
@@ -64,8 +66,11 @@ const saveUsers = async (
     const regions = await lockHomeRegions(db, [
       ...new Set(missing.flatMap(([, user]) => user.homeRegionId ?? [])),
     ]);
-    if ([...regions.values()].includes("missing"))
+    const states = new Set(regions.values());
+    if (states.has("missing"))
       throw new ORPCError("NOT_FOUND", { message: "Home region not found" });
+    if (states.has("changed"))
+      throw new ORPCError("CONFLICT", { message: CHANGED_MESSAGE });
 
     const inserted = await db
       .insert(schema.users)
@@ -133,11 +138,13 @@ export const findOrCreateUsers = async (
     if (error instanceof ORPCError) throw error;
     const code = getPgError(error)?.code;
     // Not the raw error: the queries bind names, emails and phone numbers.
-    logError("api.user.find_or_create_failed", { count: users.length, code });
+    logError("api.user.find_or_create_failed", {
+      count: users.length,
+      code,
+      errorClass: error instanceof Error ? error.name : "unknown",
+    });
     if (code === "40P01" || code === "55P03")
-      throw new ORPCError("CONFLICT", {
-        message: "The users or their home regions changed. Try again.",
-      });
+      throw new ORPCError("CONFLICT", { message: CHANGED_MESSAGE });
     throw new ORPCError("INTERNAL_SERVER_ERROR", {
       message: "Unable to save users",
     });

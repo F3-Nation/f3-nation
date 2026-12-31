@@ -379,19 +379,18 @@ def _events(caplog, event):
     return [r.json_fields for r in caplog.records if getattr(r, "json_fields", {}).get("event") == event]
 
 
-@pytest.mark.parametrize("status", [400, 409])
-def test_member_the_api_refuses_does_not_stop_the_sync(monkeypatch, caplog, status):
-    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", "U_1"): F3ApiError(status, "a@example.invalid")})
+def test_member_with_a_passing_conflict_does_not_stop_the_sync(monkeypatch, caplog):
+    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", "U_1"): F3ApiError(409, "a@example.invalid")})
     caplog.set_level("INFO")
 
     update_slack_users.update_slack_users()
 
     assert attempts == [(team, f"U_{i}") for team in ("T_FIRST", "T_SECOND") for i in range(3)]
-    [refused] = _events(caplog, "slack.identity.member_refused")
-    assert {k: v for k, v in refused.items() if k != "error_stack"} == {
-        "event": "slack.identity.member_refused",
+    [conflict] = _events(caplog, "slack.identity.member_conflict")
+    assert {k: v for k, v in conflict.items() if k != "error_stack"} == {
+        "event": "slack.identity.member_conflict",
         "team_id": "T_FIRST",
-        "status": str(status),
+        "status": "409",
         "error_type": "F3ApiError",
     }
     assert [summary["created"] for summary in _events(caplog, "slack.identity.sync_summary")] == [2, 3]
@@ -406,5 +405,6 @@ def test_api_failure_that_would_repeat_for_every_member_stops_the_workspace(monk
         update_slack_users.update_slack_users()
 
     assert attempts == [("T_FIRST", "U_0"), ("T_FIRST", "U_1"), *(("T_SECOND", f"U_{i}") for i in range(3))]
-    assert [failure["team_id"] for failure in _events(caplog, "slack.identity.sync_failed")] == ["T_FIRST"]
+    [failure] = _events(caplog, "slack.identity.sync_failed")
+    assert (failure["team_id"], failure["status"]) == ("T_FIRST", str(status))
     assert "example.invalid" not in caplog.text

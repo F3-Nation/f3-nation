@@ -1,7 +1,7 @@
 """Find or create F3 users through the F3 API.
 
-Both calls use the bot's own key and never name an acting user: the person
-being created isn't the one asking. The API matches people by email and never
+Both calls use the bot's own key and never name an acting user: the permission to
+create users is the bot's, and a first-time user has no F3 user to name yet. The API matches people by email and never
 changes someone who already exists.
 """
 

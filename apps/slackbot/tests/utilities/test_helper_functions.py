@@ -1242,6 +1242,80 @@ def test_import_skips_only_the_members_of_a_failed_batch(monkeypatch, caplog):
     assert "example.invalid" not in caplog.text
 
 
+def _refusing_client(monkeypatch, members, refused):
+    """Answer bulk calls as the API does: refuse the whole batch if any email in it is refused."""
+    calls, stored = [], []
+
+    def find_or_create_users(users):
+        emails = [user["email"] for user in users]
+        calls.append(len(emails))
+        if refused.intersection(emails):
+            raise F3ApiError(400, f"{emails} refused")
+        return [int(email.partition("@")[0]) for email in emails]
+
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    monkeypatch.setattr(helper_functions, "find_or_create_users", find_or_create_users)
+    monkeypatch.setattr(helper_functions.DbManager, "create_or_ignore", lambda _model, rows: stored.extend(rows))
+    monkeypatch.setattr(helper_functions, "update_local_slack_users", lambda: None)
+    return SimpleNamespace(users_list=lambda: {"members": members}), calls, stored
+
+
+def test_import_links_everyone_but_the_member_the_api_refuses(monkeypatch, caplog):
+    members = [
+        {
+            "id": f"U_{i}",
+            "profile": {
+                "email": f"{i}@example.invalid",
+                "display_name": f"Name {i}",
+                "real_name": "",
+                "image_192": None,
+            },
+        }
+        for i in range(8)
+    ]
+    client, calls, stored = _refusing_client(monkeypatch, members, {"5@example.invalid"})
+
+    helper_functions.populate_users(client, "T_IMPORT")
+
+    assert [(row.slack_id, row.user_id) for row in stored] == [(f"U_{i}", None if i == 5 else i) for i in range(8)]
+    assert calls == [8, 4, 4, 2, 1, 1, 2]
+    events = [r.json_fields for r in caplog.records if getattr(r, "json_fields", {}).get("event")]
+    assert [(e["event"], e["status"]) for e in events] == [("slack.identity.member_refused", "400")]
+    assert "example.invalid" not in caplog.text
+
+
+def test_member_with_a_refused_email_is_stored_unlinked(monkeypatch, caplog):
+    session = _use_fake_nonproduction_db(monkeypatch)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+
+    def refuse(_user):
+        raise F3ApiError(400, "odd@example.invalid refused")
+
+    monkeypatch.setattr(helper_functions, "find_or_create_user", refuse)
+
+    result = helper_functions.create_user(
+        {"id": "U_ODD", "profile": {"email": "odd@example.invalid", "display_name": "Odd"}}, team_id="T_ODD"
+    )
+
+    assert result.user_id is None and result.user_name == "Odd"
+    assert session.database_slack_user.slack_id == "U_ODD"
+    assert "slack.identity.member_refused" in caplog.text
+    assert "example.invalid" not in caplog.text
+
+
+def test_cached_member_failure_logs_the_api_status(monkeypatch, caplog):
+    cached = SimpleNamespace(slack_id="U_C", slack_team_id="T_C", user_id=None, is_bot=False, email=None)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    monkeypatch.setattr(helper_functions, "SLACK_USERS", {("T_C", "U_C"): cached})
+    monkeypatch.setattr(helper_functions, "create_user", MagicMock(side_effect=F3ApiError(503, "down")))
+    client = SimpleNamespace(users_info=lambda **_k: {"user": {"id": "U_C", "profile": {}}})
+
+    region = SimpleNamespace(org_id=1, team_id="T_C")
+    assert helper_functions.get_user("U_C", region, client, None, require_link=False) is cached
+    [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
+    assert record.json_fields["status"] == "503"
+
+
 def test_api_failure_reaches_the_caller_and_stores_no_identity(monkeypatch):
     session = _use_fake_nonproduction_db(monkeypatch)
 

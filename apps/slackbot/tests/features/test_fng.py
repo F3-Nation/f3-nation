@@ -9,6 +9,7 @@ from slack_sdk.errors import SlackApiError
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from features import fng
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities import constants
 from utilities.database.orm import SlackSettings
 
@@ -435,6 +436,29 @@ def test_dm_returns_who_got_it_and_can_target_some_contacts(monkeypatch):
 @pytest.mark.parametrize("days, expected", [(None, 3), (0, 0), (2, 2), (7, 7), (5, 3), (-1, 3)])
 def test_reminder_frequency_defaults_to_every_three_days_unless_a_listed_choice(days, expected):
     assert fng.fng_reminder_days(region_record(fng_reminder_days=days)) == expected
+
+
+@pytest.mark.parametrize(
+    "status, told",
+    [
+        (400, "check his email address"),
+        (409, "Please try again"),
+        (0, "won't create him twice"),
+        (503, "won't create him twice"),
+    ],
+)
+def test_failed_create_tells_the_submitter_what_to_do(monkeypatch, status, told):
+    db, send, view = patch_db(monkeypatch)
+    db.create.side_effect = F3ApiError(status, "john@example.com")
+    logger = MagicMock()
+
+    fng.handle_fng_form(submission(), MagicMock(), logger, {}, region_record())
+
+    send.assert_not_called()
+    text = view.call_args.kwargs["text"]
+    assert told in text and len(text) <= 200
+    assert logger.error.call_args.kwargs["extra"]["json_fields"]["status"] == str(status)
+    assert "john@example.com" not in str(logger.mock_calls)
 
 
 def test_unlinked_battle_buddy_does_not_block_fng_creation(monkeypatch):

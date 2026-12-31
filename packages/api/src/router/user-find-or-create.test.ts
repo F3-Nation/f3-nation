@@ -12,6 +12,8 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
+vi.mock("../logger", { spy: true });
+
 import { eq, inArray, schema, sql } from "@acme/db";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -26,6 +28,8 @@ import {
   uniqueId,
 } from "../__tests__/test-utils";
 import type { HierarchyOrgs, OrgTree } from "../__tests__/test-utils";
+
+import { logError } from "../logger";
 
 const MISSING_ID = 2147483647;
 
@@ -74,6 +78,22 @@ describe("finding or creating users", () => {
     return user!;
   };
 
+  /** Resolves once another backend waits for a lock `holder` has. */
+  const waitForBlockedBy = async (holder: Pick<typeof db, "execute">) => {
+    const [self] = await holder.execute<{ pid: number }>(
+      sql`SELECT pg_backend_pid() AS pid`,
+    );
+    await vi.waitFor(
+      async () =>
+        expect(
+          await db.execute(
+            sql`SELECT pid FROM pg_stat_activity WHERE ${self!.pid}::int = ANY(pg_blocking_pids(pid))`,
+          ),
+        ).toHaveLength(1),
+      { timeout: 5000 },
+    );
+  };
+
   /** Runs `start` while another transaction holds an uncommitted user with `email`. */
   const whileEmailIsBeingInserted = async <T>(
     email: string,
@@ -85,19 +105,8 @@ describe("finding or creating users", () => {
         .insert(schema.users)
         .values({ email, f3Name: "Winner" })
         .returning({ id: schema.users.id });
-      const [self] = await holder.execute<{ pid: number }>(
-        sql`SELECT pg_backend_pid() AS pid`,
-      );
       running = start();
-      await vi.waitFor(
-        async () => {
-          const waiting = await db.execute(
-            sql`SELECT pid FROM pg_stat_activity WHERE ${self!.pid}::int = ANY(pg_blocking_pids(pid))`,
-          );
-          expect(waiting).toHaveLength(1);
-        },
-        { timeout: 5000 },
-      );
+      await waitForBlockedBy(holder);
       return held!.id;
     });
     return { holderId, result: await running! };
@@ -111,6 +120,7 @@ describe("finding or creating users", () => {
   });
 
   afterEach(async () => {
+    vi.mocked(logError).mockClear();
     if (emails.length > 0) {
       const rows = await db
         .select({ id: schema.users.id })
@@ -187,6 +197,40 @@ describe("finding or creating users", () => {
 
       expect(result).toEqual({ userId: before.id, created: false });
       expect(await usersWith(email)).toEqual([before]);
+    });
+
+    it("finds a user whose stored email has capital letters", async () => {
+      const email = newEmail();
+      const before = await createExisting(email.toUpperCase());
+
+      expect(await findOrCreate({ email })).toEqual({
+        userId: before.id,
+        created: false,
+      });
+      expect(await usersWith(email)).toEqual([before]);
+    });
+
+    it("returns CONFLICT and stores nothing when the home region moves meanwhile", async () => {
+      const email = newEmail();
+      const newArea = await tree.create({
+        orgType: "area",
+        parentId: orgs.sector.id,
+      });
+      let outcome: Promise<unknown> | undefined;
+
+      await db.transaction(async (mover) => {
+        await mover
+          .update(schema.orgs)
+          .set({ parentId: newArea.id })
+          .where(eq(schema.orgs.id, orgs.region.id));
+        outcome = findOrCreate({ email, homeRegionId: orgs.region.id }).catch(
+          (error: unknown) => error,
+        );
+        await waitForBlockedBy(mover);
+      });
+
+      expect(await outcome).toMatchObject({ code: "CONFLICT" });
+      expect(await usersWith(email)).toEqual([]);
     });
 
     it("returns the user another transaction is creating with the same email", async () => {
@@ -415,22 +459,11 @@ describe("finding or creating users", () => {
 
       await db.transaction(async (holder) => {
         await holder.insert(schema.users).values({ email: second });
-        const [self] = await holder.execute<{ pid: number }>(
-          sql`SELECT pg_backend_pid() AS pid`,
-        );
         // Handled here so the rejection can't surface before it is asserted.
         outcome = findOrCreateMany([{ email: first }, { email: second }]).catch(
           (error: unknown) => error,
         );
-        await vi.waitFor(
-          async () =>
-            expect(
-              await db.execute(
-                sql`SELECT pid FROM pg_stat_activity WHERE ${self!.pid}::int = ANY(pg_blocking_pids(pid))`,
-              ),
-            ).toHaveLength(1),
-          { timeout: 5000 },
-        );
+        await waitForBlockedBy(holder);
         // Only the call may be cancelled as the deadlock's victim.
         await holder.execute(sql`SET LOCAL deadlock_timeout = '30s'`);
         await holder.insert(schema.users).values({ email: first });
@@ -439,6 +472,37 @@ describe("finding or creating users", () => {
       expect(await outcome).toMatchObject({ code: "CONFLICT" });
       expect(await usersWith(first)).toHaveLength(1);
       expect(await usersWith(second)).toHaveLength(1);
+    });
+
+    it("waits for overlapping emails in one order, whatever order they are sent in", async () => {
+      const id = uniqueId().toLowerCase();
+      const [first, second] = [`a-${id}@example.com`, `b-${id}@example.com`];
+      emails.push(first, second);
+      let running: ReturnType<typeof findOrCreateMany> | undefined;
+
+      const held = await db.transaction(async (holder) => {
+        const insert = async (email: string) => {
+          const [user] = await holder
+            .insert(schema.users)
+            .values({ email })
+            .returning({ id: schema.users.id });
+          return user!.id;
+        };
+        const firstId = await insert(first);
+        running = findOrCreateMany([{ email: second }, { email: first }]);
+        // The assertion below reports a rejection.
+        running.catch(() => undefined);
+        await waitForBlockedBy(holder);
+        // Deadlocks if the call has already inserted this email.
+        return { firstId, secondId: await insert(second) };
+      });
+
+      expect(await running!).toEqual({
+        users: [
+          { userId: held.secondId, created: false },
+          { userId: held.firstId, created: false },
+        ],
+      });
     });
 
     it("hides the details of an unexpected database failure", async () => {
@@ -454,6 +518,12 @@ describe("finding or creating users", () => {
       } finally {
         spy.mockRestore();
       }
+      expect(vi.mocked(logError).mock.calls).toEqual([
+        [
+          "api.user.find_or_create_failed",
+          { count: 1, code: undefined, errorClass: "Error" },
+        ],
+      ]);
       expect(await usersWith(email)).toEqual([]);
     });
 

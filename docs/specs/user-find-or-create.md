@@ -43,8 +43,9 @@ first time someone uses it, when it imports a workspace's members, and for
   user is stored and every call returns that user's ID.
 - **AC-4** — GIVEN a home region that is inactive, isn't a region, or has an
   inactive ancestor WHEN a user is created THEN they are stored with no home
-  region. A home region that doesn't exist returns `NOT_FOUND` and stores
-  nothing.
+  region. Creating a user with a home region that doesn't exist returns
+  `NOT_FOUND`, and with one that moves in the org tree during the call returns
+  `CONFLICT`; both store nothing. An existing user's call never checks it.
 - **AC-5** — An invalid email, or a top-level `strava_*` metadata key, returns
   `BAD_REQUEST` and stores nothing.
 - **AC-6** — The bulk call returns one result per entry in the order sent. All
@@ -56,10 +57,18 @@ first time someone uses it, when it imports a workspace's members, and for
   a profile, even if the user was added while the form was being handled.
 - **AC-8** — GIVEN a workspace import WHEN a batch of members can't be saved
   THEN the failure is logged, those members get no Slack identity, and the other
-  members are imported. The scheduled Slack user sync adds the missing members.
-- **AC-9** — GIVEN the scheduled sync WHEN the API refuses one member's details
-  THEN that member is logged and skipped. Any other API failure stops that
-  workspace, and the run is reported as failed.
+  members are imported. The scheduled Slack user sync adds the missing members
+  once the workspace is linked to a region.
+- **AC-9** — GIVEN a member whose details the API refuses, such as an email it
+  doesn't accept, WHEN they are imported, synced or first use the bot THEN the
+  refusal is logged and their Slack identity is stored without an F3 user. The
+  rest of their import batch is linked.
+- **AC-10** — GIVEN the scheduled sync WHEN saving a member returns `CONFLICT`
+  THEN that member is logged and left for the next run. An API failure other than
+  this or a refusal stops that workspace, and the run is reported as failed.
+- **AC-11** — GIVEN a failed `/fng` THEN no invite is sent, and the submitter is
+  told to check the details if the API refused them, or to submit again if the
+  profile may have been saved.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -83,7 +92,7 @@ covers choosing any.
 - [API tests](../../packages/api/src/router/user-find-or-create.test.ts) cover
   AC-1 to AC-6 and authorization against PostgreSQL, including a call that waits
   on another transaction's uncommitted user.
-- Bot tests cover AC-7 to AC-9 with the API faked:
+- Bot tests cover AC-7 to AC-11 with the API faked:
   [`/fng`](../../apps/slackbot/tests/features/test_fng.py),
   [import](../../apps/slackbot/tests/utilities/test_helper_functions.py) and
   [sync](../../apps/slackbot/tests/scripts/test_update_slack_users_privacy.py).
@@ -91,9 +100,10 @@ covers choosing any.
 ## 8. Observability
 
 - `api.user.find_or_create_failed` records an unexpected database failure by
-  user count and SQLSTATE.
+  user count, SQLSTATE and error class.
 - `slack.identity.import_failed` records each failed import batch by workspace,
   API status and member count.
-- `slack.identity.member_refused` records a member the sync skipped, by
-  workspace and API status.
+- `slack.identity.member_refused` records a member whose details the API
+  refused, and `slack.identity.member_conflict` one the sync left for the next
+  run, by workspace and API status.
 - None of them hold names, emails, phone numbers or API response text.

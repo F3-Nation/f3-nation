@@ -411,6 +411,8 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
             if user:
                 # Keep cached profiles available to display-only callers when refresh fails.
                 context = {**slack_identity_error_context(team_id, error), **_identity_database_error_context(error)}
+                if isinstance(error, F3ApiError):
+                    context["status"] = str(error.status_code)
                 level = logging.WARNING if isinstance(error, SlackApiError) else logging.ERROR
                 logging.getLogger(__name__).log(
                     level,
@@ -485,6 +487,16 @@ def _find_slack_identity(session: Session, team_id: str, slack_id: str) -> Slack
     ).first()
 
 
+def _log_member_refused(team_id: str, error: F3ApiError) -> None:
+    log_error_event(
+        logging.getLogger(__name__),
+        "slack.identity.member_refused",
+        error,
+        team_id=team_id,
+        status=str(error.status_code),
+    )
+
+
 def create_user(slack_user_info: dict, home_region_id: int | None = None, team_id: str | None = None) -> SlackUser:
     """Return the Slack account's identity in this workspace, linked to an F3 user when it can be.
 
@@ -531,8 +543,8 @@ def create_user(slack_user_info: dict, home_region_id: int | None = None, team_i
             "slack_updated": safe_convert(slack_user_info.get("updated"), int),
         }
     else:
-        # Derived from the account, so repeated requests find one user, and hashed because Staging's
-        # privacy checks treat a Slack ID in a name or an email as a leak.
+        # Derived from the account, so repeated requests find one user, and hashed so the shared users
+        # table doesn't hold the Slack ID.
         tag = pair_digest.hexdigest()
         email = staging_sink_email(f"slack-{tag[:12]}")
         user_name = f"F3 {tag[:6]}"
@@ -547,7 +559,15 @@ def create_user(slack_user_info: dict, home_region_id: int | None = None, team_i
 
     user_id = None
     if email:
-        user_id = find_or_create_user({"email": email, "f3Name": user_name, "homeRegionId": home_region_id})["userId"]
+        try:
+            user_id = find_or_create_user({"email": email, "f3Name": user_name, "homeRegionId": home_region_id})[
+                "userId"
+            ]
+        except F3ApiError as error:
+            if error.status_code != 400:
+                raise
+            # The API won't take this email, so the member stays unlinked, as one with no email does.
+            _log_member_refused(resolved_team_id, error)
 
     lock_key = int.from_bytes(pair_digest.digest()[:8], "big", signed=True)
     with session_scope() as session:
@@ -711,6 +731,45 @@ def get_region_record(team_id: str, body, context, client, logger) -> SlackSetti
     return region_record
 
 
+def _import_f3_users(members: list[dict], team_id: str, org_id: int | None) -> dict[str, int | None]:
+    """The F3 user id for each member's Slack ID: None if the API refuses the member, and absent if the call failed.
+
+    The API saves a batch whole or not at all, so a refused batch is halved until only the member at fault is left out.
+    """
+    try:
+        ids = find_or_create_users(
+            [
+                {
+                    "email": get_member_email(u["profile"]["email"]),
+                    "f3Name": u["profile"]["display_name"] or u["profile"]["real_name"],
+                    "avatarUrl": u["profile"].get("image_192"),
+                    "homeRegionId": org_id,
+                }
+                for u in members
+            ]
+        )
+    except F3ApiError as error:
+        if error.status_code != 400:
+            log_error_event(
+                logging.getLogger(__name__),
+                "slack.identity.import_failed",
+                error,
+                team_id=team_id,
+                status=str(error.status_code),
+                members=len(members),
+            )
+            return {}
+        if len(members) == 1:
+            _log_member_refused(team_id, error)
+            return {members[0]["id"]: None}
+        middle = len(members) // 2
+        return {
+            **_import_f3_users(members[:middle], team_id, org_id),
+            **_import_f3_users(members[middle:], team_id, org_id),
+        }
+    return dict(zip((u["id"] for u in members), ids, strict=True))
+
+
 def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
     if not constants.is_production_deployment():
         return
@@ -728,35 +787,11 @@ def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
         active_users.append(u)
 
     with_email = [u for u in active_users if get_member_email(u["profile"].get("email"))]
-    user_ids: dict[str, int] = {}
-    skipped: set[str] = set()
+    user_ids: dict[str, int | None] = {}
     for start in range(0, len(with_email), MAX_USERS_PER_CALL):
-        batch = with_email[start : start + MAX_USERS_PER_CALL]
-        try:
-            ids = find_or_create_users(
-                [
-                    {
-                        "email": get_member_email(u["profile"]["email"]),
-                        "f3Name": u["profile"]["display_name"] or u["profile"]["real_name"],
-                        "avatarUrl": u["profile"].get("image_192"),
-                        "homeRegionId": org_id,
-                    }
-                    for u in batch
-                ]
-            )
-        except F3ApiError as error:
-            # With no stored identity, the scheduled Slack user sync treats these members as new and adds them.
-            log_error_event(
-                logging.getLogger(__name__),
-                "slack.identity.import_failed",
-                error,
-                team_id=team_id,
-                status=str(error.status_code),
-                members=len(batch),
-            )
-            skipped.update(u["id"] for u in batch)
-            continue
-        user_ids.update(zip((u["id"] for u in batch), ids, strict=True))
+        user_ids.update(_import_f3_users(with_email[start : start + MAX_USERS_PER_CALL], team_id, org_id))
+    # With no stored identity, the scheduled Slack user sync treats a member as new and tries again.
+    failed = {u["id"] for u in with_email} - user_ids.keys()
 
     slack_user_list = [
         SlackUser(
@@ -772,7 +807,7 @@ def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
             slack_updated=safe_convert(safe_get(u, "updated"), int),
         )
         for u in active_users
-        if u["id"] not in skipped
+        if u["id"] not in failed
     ]
     DbManager.create_or_ignore(SlackUser, slack_user_list)
     update_local_slack_users()
