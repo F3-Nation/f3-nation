@@ -1027,6 +1027,36 @@ const deleteSignIns = async (tx: MergeTx, userIds: number[]) => {
     .where(inArray(authSchema.oauthRefreshTokens.userId, userIds));
 };
 
+/**
+ * Gives the kept account the clients the old accounts own in Better Auth's
+ * first registry. An owner there is a sign-in row, which the kept account may
+ * not have yet, so one is added, only when there is a client to own.
+ */
+const giveOwnedClients = async (
+  tx: MergeTx,
+  keptId: number,
+  clientIds: string[],
+) => {
+  if (clientIds.length === 0) return;
+  const { users } = schema;
+  const [kept] = await tx
+    .select({
+      name: sql<string>`COALESCE(${users.f3Name}, ${users.email}::text)`,
+      email: sql<string>`lower(${users.email}::text)`,
+    })
+    .from(users)
+    .where(eq(users.id, keptId));
+  if (kept)
+    await tx
+      .insert(authSchema.betterAuthUser)
+      .values({ id: String(keptId), ...kept })
+      .onConflictDoNothing({ target: authSchema.betterAuthUser.id });
+  await tx
+    .update(authSchema.betterAuthOauthClient)
+    .set({ userId: String(keptId) })
+    .where(inArray(authSchema.betterAuthOauthClient.id, clientIds));
+};
+
 /** Points other users' profiles at the kept account instead of an old one. */
 const moveMetaReferences = async (
   tx: MergeTx,
@@ -1240,10 +1270,22 @@ export const executeMerge = async (
     .update(betterAuthSchema.oauthClient)
     .set({ userId: keptId })
     .where(inArray(betterAuthSchema.oauthClient.userId, oldIds));
+  const ownedClients = await tx
+    .select({ id: authSchema.betterAuthOauthClient.id })
+    .from(authSchema.betterAuthOauthClient)
+    .where(
+      inArray(authSchema.betterAuthOauthClient.userId, oldIds.map(String)),
+    );
   await deleteSignIns(tx, oldIds);
   await moveMergeHistory(tx, keptId, oldIds);
   await moveMetaReferences(tx, keptId, oldIds);
   await checkResult(tx, plan);
+  // After the check: it can add a sign-in row the summary doesn't list.
+  await giveOwnedClients(
+    tx,
+    keptId,
+    ownedClients.map((client) => client.id),
+  );
 
   // Strava connections and the `identity` schema's sessions, accounts, tokens
   // and consents are deleted with the user, by their foreign keys.

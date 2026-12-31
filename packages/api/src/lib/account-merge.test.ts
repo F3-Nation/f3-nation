@@ -14,7 +14,7 @@ import type { AppDb } from "@acme/db/client";
 import { db } from "@acme/db/client";
 import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
 
-import type { MergeParams, MergeTx } from "./account-merge";
+import type { MergeAccountRef, MergeParams, MergeTx } from "./account-merge";
 import {
   executeMerge,
   planAttendance,
@@ -813,6 +813,44 @@ describe("executeMerge", () => {
       ).toEqual([{ userId: kept.userId }]);
     });
   });
+
+  it.each([true, false])(
+    "moves clients in the first registry (kept account has a sign-in: %s)",
+    async (hasSignIn) => {
+      await fixture(async (tx) => {
+        const { kept, first, params } = await addAccounts(tx);
+        const signIn = ({ userId, email }: MergeAccountRef) => ({
+          id: String(userId),
+          name: "Signed in",
+          email: email.toLowerCase(),
+        });
+        await tx
+          .insert(authSchema.betterAuthUser)
+          .values([signIn(first), ...(hasSignIn ? [signIn(kept)] : [])]);
+        const id = randomUUID();
+        await tx.insert(authSchema.betterAuthOauthClient).values({
+          id,
+          clientId: id,
+          redirectUris: ["https://example.test"],
+          userId: String(first.userId),
+        });
+
+        await executeMerge(tx, params);
+
+        const { betterAuthOauthClient: client, betterAuthUser: signIns } =
+          authSchema;
+        expect(
+          await tx
+            .select({ owner: client.userId, email: signIns.email })
+            .from(client)
+            .innerJoin(signIns, eq(signIns.id, client.userId))
+            .where(eq(client.id, id)),
+        ).toEqual([
+          { owner: String(kept.userId), email: kept.email.toLowerCase() },
+        ]);
+      });
+    },
+  );
 
   it("copies no profile field, and names those only an old account has", async () => {
     await fixture(async (tx) => {
