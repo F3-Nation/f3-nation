@@ -29,7 +29,9 @@ unless the retirement is lifted.
   [`packages/api/src/lib/account-merge-requests.ts`](../../packages/api/src/lib/account-merge-requests.ts),
   and the endpoints are in
   [`packages/api/src/router/account-merge.ts`](../../packages/api/src/router/account-merge.ts).
-  The page behind an email's "This wasn't me" link is
+  The requester's page is
+  [`apps/me/src/app/account-merge`](../../apps/me/src/app/account-merge/page.tsx),
+  and the page behind an email's "This wasn't me" link is
   [`apps/me/src/app/account-merge/decline`](../../apps/me/src/app/account-merge/decline/page.tsx).
 - How Slack identities link to F3 users:
   [Slack identities within a workspace](slackbot-workspace-identities.md).
@@ -188,6 +190,26 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   request stays open and can be merged again, and the call fails with an error.
   When the connection is lost while the merge commits, the error says that it
   may have finished, and the request's status tells which.
+
+### The page in Me
+
+- **AC-29** — GIVEN a signed-in user WHEN they open `/account-merge` in Me THEN
+  they can do every step there: list old emails, send and enter each code, see
+  what each Slack workspace still needs and check it again, merge, and cancel.
+  A request that is no longer open says how it ended, and a new one can be
+  started.
+- **AC-30** — GIVEN a proven old email WHEN the page shows the request THEN it
+  lists what moves and what is a duplicate, and warns that no profile field is
+  copied, naming each field that is lost.
+- **AC-31** — GIVEN an email that isn't proven, or a Slack profile that isn't
+  clear, THEN the Merge button is disabled and the page says why. Otherwise
+  merging takes a second confirmation that names the accounts it deletes.
+- **AC-32** — GIVEN a page on another site, or on another `*.f3nation.com`
+  host, WHEN it posts to Me's merge route with the user's cookies THEN the
+  route refuses it, because it accepts only `application/json`, which a
+  browser won't send there without a permission Me doesn't give.
+- **AC-33** — GIVEN a merge whose answer is lost WHEN the page asks again THEN
+  it shows how the request ended, and never reports a finished merge as failed.
 
 ### Retired emails
 

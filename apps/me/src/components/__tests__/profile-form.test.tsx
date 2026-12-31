@@ -57,12 +57,12 @@ describe("ProfileForm apps directory card", () => {
   });
 });
 
-it("directs email changes and profile merges to the PAX guide", () => {
+it("links to the guide for email changes and to the page that merges accounts", () => {
   render(<ProfileForm user={user} regions={[]} appsDirectoryUrl={null} />);
 
   expect(screen.getByDisplayValue(user.email)).toBeDisabled();
   const guide = screen.getByRole("link", {
-    name: "Change your email or merge F3 profiles",
+    name: "Change your email",
   });
   expect(guide).toHaveAttribute(
     "href",
@@ -70,4 +70,9 @@ it("directs email changes and profile merges to the PAX guide", () => {
   );
   expect(guide).toHaveAttribute("target", "_blank");
   expect(guide).toHaveAttribute("rel", "noopener noreferrer");
+  expect(
+    screen.getByRole("link", {
+      name: "Merge another F3 account into this one",
+    }),
+  ).toHaveAttribute("href", "/account-merge");
 });

@@ -14,6 +14,8 @@ F3 Nation users need a way to manage their own profile information without requi
 - Write their F3 name origin story and "why"
 - Control cross-region information sharing preferences
 - Remove themselves from roles and positions
+- Merge their other F3 accounts into the one they are signed in to, at
+  `/account-merge` ([spec](../../docs/specs/account-merge.md))
 
 Open `/<year>` (for example `/2026`) for your Beatdown Breakdown, the story of
 your year told one scene at a time; `/breakdown` forwards to the year worth

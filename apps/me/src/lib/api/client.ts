@@ -53,7 +53,10 @@ async function readBody(
 }
 
 /** A typed oRPC client pointed at F3_API_BASE_URL, signed in if given a token. */
-const createApiClient = (accessToken?: string): RouterClient<typeof router> => {
+const createApiClient = (
+  accessToken?: string,
+  timeoutMs = getApiTimeoutMs(),
+): RouterClient<typeof router> => {
   const link = new RPCLink({
     url: env.F3_API_BASE_URL,
     fetch: async (input, init) => {
@@ -67,7 +70,7 @@ const createApiClient = (accessToken?: string): RouterClient<typeof router> => {
           controller.abort(
             new DOMException("API did not respond", "TimeoutError"),
           ),
-        getApiTimeoutMs(),
+        timeoutMs,
       );
       const upstreamSignal = (init as RequestInit | undefined)?.signal;
       const onAbort = () => controller.abort(upstreamSignal?.reason);
@@ -152,12 +155,14 @@ const createApiClient = (accessToken?: string): RouterClient<typeof router> => {
  * in the cookies. The React cache() ensures at most one client is created per
  * server request.
  */
-const getApiClient = cache(async (): Promise<RouterClient<typeof router>> => {
-  const cookieStore = await cookies();
-  const accessToken = cookieStore.get(ACCESS_TOKEN_COOKIE_NAME)?.value;
-  if (!accessToken) throw new Error("Missing access token");
-  return createApiClient(accessToken);
-});
+const getApiClient = cache(
+  async (timeoutMs?: number): Promise<RouterClient<typeof router>> => {
+    const cookieStore = await cookies();
+    const accessToken = cookieStore.get(ACCESS_TOKEN_COOKIE_NAME)?.value;
+    if (!accessToken) throw new Error("Missing access token");
+    return createApiClient(accessToken, timeoutMs);
+  },
+);
 
 interface ApiErrorLike {
   code?: string;
@@ -282,6 +287,23 @@ export async function getUsers(options: {
     ...(options.searchTerm ? { searchTerm: options.searchTerm } : {}),
   });
   return result.users;
+}
+
+/**
+ * These calls wait for Slack, and a merge also moves years of attendance. Giving
+ * up early would show an error for a merge that then succeeds.
+ */
+const MERGE_TIMEOUT_MS = 60_000;
+
+/** The authenticated user's latest account merge request, or null. */
+export async function getMyMergeRequest() {
+  const client = await getApiClient();
+  return (await client.accountMerge.get()).request;
+}
+
+/** The authenticated user's own account merge endpoints. */
+export async function getMergeClient() {
+  return (await getApiClient(MERGE_TIMEOUT_MS)).accountMerge;
 }
 
 /** What a "This wasn't me" link is about. The token is the credential. */

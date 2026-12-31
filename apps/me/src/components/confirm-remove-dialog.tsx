@@ -16,6 +16,7 @@ interface ConfirmRemoveDialogProps {
   title: string;
   description: string;
   actionText: string;
+  cancelText?: string;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
 }
@@ -25,6 +26,7 @@ export function ConfirmRemoveDialog({
   title,
   description,
   actionText,
+  cancelText = "Cancel",
   onOpenChange,
   onConfirm,
 }: ConfirmRemoveDialogProps) {
@@ -33,10 +35,12 @@ export function ConfirmRemoveDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{description}</AlertDialogDescription>
+          <AlertDialogDescription className="[overflow-wrap:anywhere]">
+            {description}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel>{cancelText}</AlertDialogCancel>
           <AlertDialogAction
             className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             onClick={onConfirm}
