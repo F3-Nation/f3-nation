@@ -214,13 +214,11 @@ describe("Slack message authorization", () => {
   });
 
   describe("message content", () => {
-    /** A block whose value is `levels` arrays deep around one string. */
-    const nestedBlock = (levels: number) => ({
-      type: "section",
-      value: JSON.parse(
+    /** One string inside `levels` arrays. */
+    const nested = (levels: number) =>
+      JSON.parse(
         `${"[".repeat(levels)}"leaf"${"]".repeat(levels)}`,
-      ) as string[],
-    });
+      ) as string[];
     const postWith = (
       content: Partial<
         Parameters<
@@ -240,10 +238,14 @@ describe("Slack message authorization", () => {
     });
 
     it("sends blocks and metadata at the nesting limit unchanged", async () => {
-      const blocks = [nestedBlock(32)];
+      const blocks = [{ type: "section", value: nested(32) }];
       const metadata = {
         event_type: "preblast",
-        event_payload: { eventId: 7, tags: ["a", null, true] },
+        event_payload: {
+          eventId: 7,
+          tags: ["a", null, true],
+          deep: nested(32),
+        },
       };
 
       await postWith({ blocks, metadata });
@@ -254,7 +256,19 @@ describe("Slack message authorization", () => {
     });
 
     it.each([
-      ["blocks nested past the limit", { blocks: [nestedBlock(33)] }],
+      [
+        "blocks nested past the limit",
+        { blocks: [{ type: "section", value: nested(33) }] },
+      ],
+      [
+        "metadata nested past the limit",
+        {
+          metadata: {
+            event_type: "preblast",
+            event_payload: { deep: nested(33) },
+          },
+        },
+      ],
       [
         "a blank metadata event type",
         { metadata: { event_type: "  ", event_payload: {} } },

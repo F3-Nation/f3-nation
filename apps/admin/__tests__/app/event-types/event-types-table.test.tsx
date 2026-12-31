@@ -218,20 +218,30 @@ describe("EventTypesTable", () => {
   });
 
   it("narrows to the chosen organization and widens again when it is unchosen", async () => {
+    mocks.eventTypes.mockImplementation((input) => {
+      const { orgIds } = input as { orgIds: number[] };
+      const rows = [
+        { orgId: 21, row: eventType({ name: "Alpha Ruck" }) },
+        { orgId: 22, row: eventType({ id: 2, name: "Bravo Run" }) },
+      ]
+        .filter(({ orgId }) => orgIds.includes(orgId))
+        .map(({ row }) => row);
+      return Promise.resolve({ eventTypes: rows, totalCount: rows.length });
+    });
     renderTable();
-    await screen.findByText("Bootcamp");
+    await screen.findByText("Alpha Ruck");
+    expect(screen.getByText("Bravo Run")).toBeTruthy();
 
     fireEvent.click(screen.getByText("Filter by org"));
     fireEvent.click(
       await screen.findByRole("option", { name: "Bravo Region" }),
     );
-    await waitFor(() => expect(lastFilters()).toMatchObject({ orgIds: [22] }));
+    await waitFor(() => expect(screen.queryByText("Alpha Ruck")).toBeNull());
+    expect(await screen.findByText("Bravo Run")).toBeTruthy();
 
-    mocks.eventTypes.mockClear();
     fireEvent.click(screen.getByRole("option", { name: "Bravo Region" }));
-    expect(await screen.findByText("Filter by org")).toBeTruthy();
-    fireEvent.click(screen.getByRole("option", { name: "Alpha Region" }));
-    await waitFor(() => expect(lastFilters()).toMatchObject({ orgIds: [21] }));
+    await screen.findByText("Alpha Ruck");
+    expect(screen.getByText("Bravo Run")).toBeTruthy();
   });
 
   it("filters by status and restores the defaults on reset", async () => {
