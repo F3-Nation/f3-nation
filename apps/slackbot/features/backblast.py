@@ -286,22 +286,18 @@ def backblast_middleware(
             ),
         ]
 
-        admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-        aoq_users = get_aoq_users(region_record.org_id)
-        user_is_admin = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
-        if user_is_admin:
-            blocks.append(slack_orm.DividerBlock())
-            blocks.append(
-                slack_orm.ActionsBlock(
-                    elements=[
-                        slack_orm.ButtonElement(
-                            label=":mag: Missing Backblasts",
-                            action=actions.MISSING_BACKBLASTS_BUTTON,
-                            value="missing",
-                        )
-                    ]
-                )
+        blocks.append(slack_orm.DividerBlock())
+        blocks.append(
+            slack_orm.ActionsBlock(
+                elements=[
+                    slack_orm.ButtonElement(
+                        label=":mag: Missing Backblasts",
+                        action=actions.MISSING_BACKBLASTS_BUTTON,
+                        value="missing",
+                    )
+                ]
             )
+        )
 
         form = slack_orm.BlockView(blocks=blocks)
         form.update_modal(
@@ -311,6 +307,25 @@ def backblast_middleware(
             title_text="Select Backblast",
             submit_button_text="None",
         )
+
+
+def _is_region_admin_or_site_q(user_id: int, region_record: SlackSettings) -> bool:
+    """Whether the user is an admin of the region or a Site Q of any AO in it."""
+    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
+    aoq_users = get_aoq_users(region_record.org_id)
+    return any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
+
+
+def _missing_backblast_refusal(action: str, is_admin_or_site_q: bool, region_record: SlackSettings) -> str | None:
+    """Why the user may not take this row action on the Missing Backblasts list, or None if they may."""
+    if is_admin_or_site_q:
+        return None
+    if action == "Remove from List":
+        # Removing hides the workout for the whole region, and Slack offers no way to bring it back.
+        return "Only region admins and Site Qs can remove a workout from this list."
+    if action == "Edit Backblast" and region_record.editing_locked == 1:
+        return "Backblast editing is locked in this region, so only region admins and Site Qs can edit from this list."
+    return None
 
 
 def build_missing_backblasts_form(
@@ -325,11 +340,7 @@ def build_missing_backblasts_form(
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     user_id = get_user(slack_user_id, region_record, client, logger).user_id
 
-    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-    aoq_users = get_aoq_users(region_record.org_id)
-    user_is_admin = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
-    if not user_is_admin:
-        return
+    is_admin_or_site_q = _is_region_admin_or_site_q(user_id, region_record)
 
     from f3_data_models.models import Org_Type
 
@@ -386,7 +397,11 @@ def build_missing_backblasts_form(
                 f" | Q: {q_tag} | Site Q: {site_q_tag}"
             )
 
-            overflow_names = ["Edit Backblast", "Remove from List"]
+            overflow_names = [
+                name
+                for name in ("Edit Backblast", "Remove from List")
+                if _missing_backblast_refusal(name, is_admin_or_site_q, region_record) is None
+            ]
             if item.site_q_slack_ids:
                 overflow_names.append("Notify Site Q")
             if item.q_slack_ids:
@@ -395,10 +410,13 @@ def build_missing_backblasts_form(
             blocks.append(
                 slack_orm.SectionBlock(
                     label=label,
+                    # An OverflowElement with no options renders a "Default" option that does nothing.
                     element=slack_orm.OverflowElement(
                         action=f"{actions.MISSING_BACKBLASTS_EVENT}_{item.event.id}",
                         options=slack_orm.as_selector_options(overflow_names),
-                    ),
+                    )
+                    if overflow_names
+                    else None,
                 )
             )
     else:
@@ -439,7 +457,29 @@ def handle_missing_backblasts_overflow(
     view_id = safe_get(body, "view", "id")
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
 
+    if action in ("Edit Backblast", "Remove from List"):
+        # The list may have been drawn before the viewer lost their role or an admin locked editing.
+        user_id = get_user(slack_user_id, region_record, client, logger).user_id
+        is_admin_or_site_q = _is_region_admin_or_site_q(user_id, region_record)
+        refusal = _missing_backblast_refusal(action, is_admin_or_site_q, region_record)
+        if refusal:
+            build_missing_backblasts_form(
+                body, client, logger, context, region_record, update_view_id=view_id, notice=refusal
+            )
+            return
+
     if action == "Edit Backblast":
+        # Opened from this list, the form doesn't know the posted message, so saving it would post a second copy.
+        if not is_admin_or_site_q and DbManager.get(EventInstance, event_instance_id).backblast_ts:
+            form = copy.deepcopy(forms.ALREADY_POSTED_FORM)
+            form.update_modal(
+                client=client,
+                view_id=view_id,
+                title_text="Backblast",
+                callback_id=actions.ALREADY_POSTED,
+                submit_button_text="None",
+            )
+            return
         build_backblast_form(body, client, logger, context, region_record, event_instance_id=event_instance_id)
         return
 

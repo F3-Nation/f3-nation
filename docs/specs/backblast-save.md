@@ -133,11 +133,14 @@ Slack app calls as itself with its API key; who among Slack users may post or
 edit a backblast stays in the Slack app, as
 [ADR 0006](../adr/0006-first-party-app-acts-for-a-user.md) describes.
 
-| Action                    | Allowed                                                                                                              | Explicitly denied                                   |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Save a backblast          | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles |
-| Move the event to an org  | Editors of both the current and the destination org                                                                  | Editors of only one of them                         |
-| Edit a backblast in Slack | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else        |
+| Action                                                                                 | Allowed                                                                                                              | Explicitly denied                                                          |
+| -------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Save a backblast                                                                       | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles                        |
+| Move the event to an org                                                               | Editors of both the current and the destination org                                                                  | Editors of only one of them                                                |
+| Edit a backblast in Slack                                                              | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else                               |
+| Open the Missing Backblasts list in Slack, and remind a workout's Q or Site Q from it  | Anyone in the region's Slack workspace with an F3 user                                                               | None                                                                       |
+| Edit a backblast from the Missing Backblasts list                                      | Region admins and Site Qs. Anyone else only when the region doesn't lock editing and the backblast isn't posted yet  | When the region locks editing: everyone else, the workout's own Q included |
+| Remove a workout from the Missing Backblasts list, which hides it for the whole region | Region admins and Site Qs                                                                                            | Everyone else                                                              |
 
 ## 6. Out of scope / non-goals
 

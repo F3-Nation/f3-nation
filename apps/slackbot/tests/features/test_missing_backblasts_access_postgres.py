@@ -1,0 +1,273 @@
+"""Who can open the Missing Backblasts list, and which row actions they get.
+
+The handlers run against a database holding one missing backblast, and look the
+viewer's admin role or Site Q position up in it.
+"""
+
+from datetime import date, timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from f3_data_models import utils as data_model_utils
+from f3_data_models.models import Position, Position_x_Org_x_User, Role, Role_x_User_x_Org
+from sqlalchemy.orm import Session
+
+from features import backblast
+from tests import postgres_fixture
+from tests.attendance_type_db import (
+    AO_ID,
+    CO_Q_USER,
+    PAX_USER,
+    Q_USER,
+    REGION_ID,
+    SLACK_IDS,
+    TEAM_ID,
+    create_schema,
+    seed_event,
+)
+from utilities.database import special_queries
+from utilities.database.orm import SlackSettings
+from utilities.slack import actions
+
+pytestmark = postgres_fixture.requires_postgres
+isolated_postgres = postgres_fixture.isolated_postgres
+
+EVENT_ID = 100
+ROW_ACTION_ID = f"{actions.MISSING_BACKBLASTS_EVENT}_{EVENT_ID}"
+POSTED = {
+    "backblast_ts": 1700000000.0001,
+    "pax_count": 3,
+    "backblast_rich": [{"type": "rich_text", "elements": []}],
+}
+USER_BY_SLACK_ID = {slack_id: user_id for user_id, slack_id in SLACK_IDS.items()}
+
+
+@pytest.fixture
+def postgres_schema():
+    return create_schema
+
+
+@pytest.fixture
+def db(isolated_postgres, monkeypatch):
+    monkeypatch.setattr(special_queries, "get_session", data_model_utils.get_session)
+    monkeypatch.setattr(
+        backblast,
+        "get_user",
+        lambda slack_id, *args, **kwargs: SimpleNamespace(user_id=USER_BY_SLACK_ID[slack_id], slack_id=slack_id),
+    )
+    return isolated_postgres
+
+
+@pytest.fixture
+def region_record():
+    return SlackSettings(team_id=TEAM_ID, org_id=REGION_ID, editing_locked=0)
+
+
+def _seed_missing_backblast(engine, **event_fields) -> None:
+    seed_event(engine, event_id=EVENT_ID, start_date=date.today() - timedelta(days=1), **event_fields)
+
+
+def _view(client) -> dict:
+    client.views_update.assert_called_once()
+    return client.views_update.call_args.kwargs["view"]
+
+
+def _open_list(user_id: int, region_record) -> dict:
+    client = MagicMock()
+    body = {"user": {"id": SLACK_IDS[user_id]}, actions.LOADING_ID: "V1"}
+    backblast.build_missing_backblasts_form(body, client, MagicMock(), {}, region_record)
+    return _view(client)
+
+
+def test_a_pax_with_no_role_gets_the_missing_backblasts_button(db, region_record):
+    _seed_missing_backblast(db)
+    client = MagicMock()
+    body = {"user": {"id": SLACK_IDS[PAX_USER]}, actions.LOADING_ID: "V1"}
+
+    backblast.backblast_middleware(body, client, MagicMock(), {}, region_record)
+
+    buttons = [element["action_id"] for block in _view(client)["blocks"] for element in block.get("elements", [])]
+    assert actions.MISSING_BACKBLASTS_BUTTON in buttons
+
+
+def test_a_pax_with_no_role_can_open_the_list(db, region_record):
+    _seed_missing_backblast(db)
+
+    view = _open_list(PAX_USER, region_record)
+
+    assert view["callback_id"] == actions.MISSING_BACKBLASTS_CALLBACK_ID
+    rows = [block["accessory"]["action_id"] for block in view["blocks"] if "accessory" in block]
+    assert rows == [ROW_ACTION_ID]
+
+
+def _make_admin(engine, user_id: int) -> None:
+    with Session(engine) as session:
+        session.add(Role(id=1, name="admin"))
+        session.flush()
+        session.add(Role_x_User_x_Org(role_id=1, user_id=user_id, org_id=REGION_ID))
+        session.commit()
+
+
+def _make_site_q(engine, user_id: int) -> None:
+    with Session(engine) as session:
+        session.add(Position(id=1, name="Site Q"))
+        session.flush()
+        session.add(Position_x_Org_x_User(position_id=1, org_id=AO_ID, user_id=user_id))
+        session.commit()
+
+
+ROLES = {"admin": _make_admin, "site_q": _make_site_q}
+
+
+def _row(view: dict) -> dict:
+    (row,) = [block for block in view["blocks"] if "Q: " in block.get("text", {}).get("text", "")]
+    return row
+
+
+def _row_actions(view: dict) -> list[str]:
+    return [option["value"] for option in _row(view)["accessory"]["options"]]
+
+
+@pytest.mark.parametrize(
+    ("editing_locked", "expected"),
+    [(0, ["Edit Backblast", "Notify Q"]), (None, ["Edit Backblast", "Notify Q"]), (1, ["Notify Q"])],
+    ids=["unlocked", "never_set", "locked"],
+)
+def test_a_pax_is_offered_edit_only_when_the_region_leaves_editing_unlocked(
+    db, region_record, editing_locked, expected
+):
+    _seed_missing_backblast(db)
+    region_record.editing_locked = editing_locked
+
+    assert _row_actions(_open_list(PAX_USER, region_record)) == expected
+
+
+def test_a_pax_is_offered_notify_site_q(db, region_record):
+    _seed_missing_backblast(db)
+    _make_site_q(db, CO_Q_USER)
+
+    assert _row_actions(_open_list(PAX_USER, region_record)) == ["Edit Backblast", "Notify Site Q", "Notify Q"]
+
+
+@pytest.mark.parametrize("editing_locked", [0, 1], ids=["unlocked", "locked"])
+@pytest.mark.parametrize("role", ROLES)
+def test_an_admin_or_site_q_is_offered_every_action(db, region_record, role, editing_locked):
+    _seed_missing_backblast(db)
+    ROLES[role](db, PAX_USER)
+    region_record.editing_locked = editing_locked
+
+    offered = _row_actions(_open_list(PAX_USER, region_record))
+
+    assert [name for name in offered if name != "Notify Site Q"] == ["Edit Backblast", "Remove from List", "Notify Q"]
+
+
+def test_a_row_with_no_allowed_action_has_no_menu(db, region_record):
+    """The Slack form builder turns an empty menu into one "Default" option that does nothing."""
+    _seed_missing_backblast(db, leaders=False)
+    region_record.editing_locked = 1
+
+    assert "accessory" not in _row(_open_list(PAX_USER, region_record))
+
+
+def _tap(user_id: int, action: str, region_record) -> MagicMock:
+    client = MagicMock()
+    body = {
+        "user": {"id": SLACK_IDS[user_id]},
+        "view": {"id": "V1", "state": {"values": {}}, "blocks": []},
+        "actions": [{"action_id": ROW_ACTION_ID, "selected_option": {"value": action}}],
+    }
+    backblast.handle_missing_backblasts_overflow(body, client, MagicMock(), {}, region_record)
+    return client
+
+
+def _is_listed(region_record) -> bool:
+    missing = special_queries.missing_backblasts_query(region_org_id=REGION_ID, slack_team_id=TEAM_ID)
+    return EVENT_ID in [item.event.id for item in missing]
+
+
+def test_a_pax_cannot_remove_a_workout_from_the_list(db, region_record):
+    """A list drawn while the viewer had a role still offers the action after they lose it."""
+    _seed_missing_backblast(db)
+
+    view = _view(_tap(PAX_USER, "Remove from List", region_record))
+
+    assert _is_listed(region_record)
+    assert view["callback_id"] == actions.MISSING_BACKBLASTS_CALLBACK_ID
+    assert "Only region admins and Site Qs can remove" in view["blocks"][1]["text"]["text"]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_an_admin_or_site_q_can_remove_a_workout_from_the_list(db, region_record, role):
+    _seed_missing_backblast(db)
+    ROLES[role](db, PAX_USER)
+
+    view = _view(_tap(PAX_USER, "Remove from List", region_record))
+
+    assert not _is_listed(region_record)
+    assert "No missing backblasts" in view["blocks"][-1]["text"]["text"]
+
+
+def test_a_pax_can_open_the_backblast_form_when_editing_is_unlocked(db, region_record):
+    _seed_missing_backblast(db)
+
+    view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+    assert f'"event_instance_id": {EVENT_ID}' in view["private_metadata"]
+
+
+def test_a_pax_cannot_open_the_backblast_form_when_editing_is_locked(db, region_record):
+    """A list drawn before an admin locked editing still offers the action."""
+    _seed_missing_backblast(db)
+    region_record.editing_locked = 1
+
+    view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.MISSING_BACKBLASTS_CALLBACK_ID
+    assert "only region admins and Site Qs can edit" in view["blocks"][1]["text"]["text"]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_an_admin_or_site_q_can_open_the_backblast_form_when_editing_is_locked(db, region_record, role):
+    _seed_missing_backblast(db)
+    ROLES[role](db, PAX_USER)
+    region_record.editing_locked = 1
+
+    view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+
+
+def test_a_pax_is_told_when_the_backblast_was_posted_after_the_list_was_drawn(db, region_record):
+    """An edit from this list doesn't know the posted message, so saving it would post a second copy."""
+    _seed_missing_backblast(db, **POSTED)
+
+    view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.ALREADY_POSTED
+
+
+def test_an_admin_can_still_open_a_backblast_posted_after_the_list_was_drawn(db, region_record):
+    _seed_missing_backblast(db, **POSTED)
+    _make_admin(db, PAX_USER)
+
+    view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.BACKBLAST_EDIT_CALLBACK_ID
+
+
+@pytest.mark.parametrize(
+    ("action", "recipients"),
+    [("Notify Q", [Q_USER, CO_Q_USER]), ("Notify Site Q", [CO_Q_USER])],
+)
+def test_a_pax_can_send_reminders_when_editing_is_locked(db, region_record, action, recipients):
+    _seed_missing_backblast(db)
+    _make_site_q(db, CO_Q_USER)
+    region_record.editing_locked = 1
+
+    client = _tap(PAX_USER, action, region_record)
+
+    messages = [call.kwargs for call in client.chat_postMessage.call_args_list]
+    assert sorted(message["channel"] for message in messages) == [SLACK_IDS[user_id] for user_id in recipients]
+    assert all(f"<@{SLACK_IDS[PAX_USER]}>" in str(message["blocks"]) for message in messages)
