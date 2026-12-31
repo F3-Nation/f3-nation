@@ -10,6 +10,7 @@ import {
   schema,
   sql,
 } from "@acme/db";
+import type { AppDb } from "@acme/db/client";
 import { db } from "@acme/db/client";
 import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
 
@@ -18,6 +19,7 @@ import {
   executeMerge,
   planAttendance,
   planItems,
+  previewMerge,
   resolveMergeAccounts,
 } from "./account-merge";
 import { getPgError } from "./user";
@@ -571,6 +573,55 @@ describe("executeMerge", () => {
     });
   });
 
+  it("moves reminders about an old account, with one active copy of each", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      const buddy = (await addUser(tx, "Buddy")).userId;
+      const add = async (
+        subjectId: number,
+        recipientUserId: number,
+        step: number,
+        reminderKey = "fng_followup",
+      ) =>
+        one(
+          await tx
+            .insert(reminderDeliveries)
+            .values({ reminderKey, subjectId, recipientUserId, step })
+            .returning({ id: reminderDeliveries.id }),
+        ).id;
+      await add(first.userId, buddy, 1);
+      const keptFirst = await add(kept.userId, buddy, 1);
+      const moved = await add(first.userId, buddy, 2);
+      await add(second.userId, buddy, 2);
+      // Both the subject and the recipient are old accounts.
+      const both = await add(first.userId, second.userId, 3);
+      await add(second.userId, first.userId, 3);
+      // This kind isn't about a user, so its subject only looks like one.
+      const unrelated = await add(first.userId, buddy, 1, "merge_test");
+
+      await executeMerge(tx, params);
+
+      const rows = await tx
+        .select({
+          id: reminderDeliveries.id,
+          subjectId: reminderDeliveries.subjectId,
+          recipientUserId: reminderDeliveries.recipientUserId,
+        })
+        .from(reminderDeliveries)
+        .where(
+          inArray(reminderDeliveries.recipientUserId, [buddy, kept.userId]),
+        )
+        .orderBy(reminderDeliveries.id);
+      const about = { subjectId: kept.userId, recipientUserId: buddy };
+      expect(rows).toEqual([
+        { id: keptFirst, ...about },
+        { id: moved, ...about },
+        { id: both, ...about, recipientUserId: kept.userId },
+        { id: unrelated, ...about, subjectId: first.userId },
+      ]);
+    });
+  });
+
   it("moves API keys and Slack accounts", async () => {
     await fixture(async (tx) => {
       const { kept, first, params } = await addAccounts(tx);
@@ -934,6 +985,150 @@ describe("executeMerge", () => {
           .where(eq(schema.retiredEmails.retiredIntoUserId, kept.userId))
           .orderBy(schema.retiredEmails.email),
       ).toEqual([{ email: first.email }, { email: second.email }]);
+    });
+  });
+
+  it("never goes on to an account with the same email but padded", async () => {
+    await fixture(async (tx) => {
+      const { kept, first } = await addAccounts(tx);
+      const twin = await addUser(tx, "Twin");
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      await tx
+        .update(schema.users)
+        .set({ email: ` ${first.email} ` })
+        .where(eq(schema.users.id, twin.userId));
+      await tx.execute(sql`SET LOCAL session_replication_role = origin`);
+      const input = { keptEmail: kept.email, oldEmails: [first.email] };
+      const requestId = await addRequest(tx, kept.userId, {
+        status: "completed",
+      });
+      await executeMerge(tx, {
+        ...(await resolveMergeAccounts(tx, input)),
+        requestId,
+      });
+
+      // The same call again, as after a lost response.
+      await expect(resolveMergeAccounts(tx, input)).rejects.toMatchObject({
+        data: {
+          reason: "email_not_found",
+          emails: [first.email.toLowerCase()],
+        },
+      });
+      // Chosen just before the other merge finished.
+      expect(
+        await refusal(tx, {
+          kept,
+          olds: [{ userId: twin.userId, email: first.email }],
+        }),
+      ).toMatchObject({
+        code: "CONFLICT",
+        data: { reason: "account_changed" },
+      });
+
+      expect(
+        await tx
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(eq(schema.users.id, twin.userId)),
+      ).toHaveLength(1);
+      expect(
+        await tx
+          .select({ requestId: schema.retiredEmails.requestId })
+          .from(schema.retiredEmails)
+          .where(eq(schema.retiredEmails.email, first.email)),
+      ).toEqual([{ requestId }]);
+
+      await tx
+        .update(schema.retiredEmails)
+        .set({
+          liftedAt: "2026-01-01",
+          liftReason: "Wrong account",
+          liftedByUserId: kept.userId,
+        })
+        .where(eq(schema.retiredEmails.email, first.email));
+      expect(await resolveMergeAccounts(tx, input)).toMatchObject({
+        olds: [{ userId: twin.userId }],
+      });
+    });
+  });
+
+  it.each(["kept", "first"] as const)(
+    "refuses while a proven email of an open request now belongs to the %s account",
+    async (holder) => {
+      await fixture(async (tx) => {
+        const { params, ...accounts } = await addAccounts(tx);
+        const other = await addUser(tx, "Other");
+        const former = await addUser(tx, "Former");
+        const requestId = await addRequest(tx, other.userId);
+        await tx.insert(schema.accountMergeRequestEmails).values({
+          requestId,
+          oldUserId: former.userId,
+          oldEmail: accounts[holder].email.toUpperCase(),
+          status: "verified",
+          verifiedAt: "2026-01-01",
+        });
+        const refused = {
+          code: "CONFLICT",
+          data: { reason: "open_request", requestId },
+        };
+        expect(await refusal(tx, params)).toMatchObject(refused);
+        await expect(
+          previewMerge(tx as unknown as AppDb, params),
+        ).rejects.toMatchObject(refused);
+
+        const requests = schema.accountMergeRequests;
+        const setExpiry = (expiresAt: string) =>
+          tx
+            .update(requests)
+            .set({ expiresAt })
+            .where(eq(requests.id, requestId));
+        await setExpiry("2020-01-01");
+        expect(await refusal(tx, params)).toBeUndefined();
+      });
+    },
+  );
+
+  it("ignores an unproven email of an open request that now belongs to an account", async () => {
+    await fixture(async (tx) => {
+      const { params, first } = await addAccounts(tx);
+      const other = await addUser(tx, "Other");
+      const former = await addUser(tx, "Former");
+      await tx.insert(schema.accountMergeRequestEmails).values({
+        requestId: await addRequest(tx, other.userId),
+        oldUserId: former.userId,
+        oldEmail: first.email,
+      });
+      expect(await refusal(tx, params)).toBeUndefined();
+    });
+  });
+
+  it("names a battle buddy that only an old account keeps", async () => {
+    await fixture(async (tx) => {
+      const other = await addUser(tx, "Other");
+      const old = await addUser(tx, "Old", {
+        meta: { battle_buddy: other.userId },
+      });
+      const without = await addUser(tx, "Without");
+      const pointsAtOld = await addUser(tx, "Points-At-Old", {
+        meta: { battle_buddy: old.userId },
+      });
+      const withBuddy = await addUser(tx, "With-Buddy", {
+        meta: { battle_buddy: other.userId },
+      });
+      const lost = async (kept: MergeParams["kept"]) =>
+        (await previewMerge(tx as unknown as AppDb, { kept, olds: [old] }))
+          .oldAccounts[0]?.lostProfileFields;
+
+      expect(await lost(without)).toEqual(["battle_buddy"]);
+      expect(await lost(pointsAtOld)).toEqual(["battle_buddy"]);
+      expect(await lost(withBuddy)).toEqual([]);
+      const summary = await executeMerge(tx, {
+        kept: pointsAtOld,
+        olds: [old],
+      });
+      expect(summary.oldAccounts[0]?.lostProfileFields).toEqual([
+        "battle_buddy",
+      ]);
     });
   });
 

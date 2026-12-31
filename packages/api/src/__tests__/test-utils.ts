@@ -19,11 +19,12 @@ export * from "../testing";
 /**
  * Creates a test client for the router
  */
-export const createTestClient = () => {
+export const createTestClient = (headers: Record<string, string> = {}) => {
   return createRouterClient(router, {
     context: () => ({
       reqHeaders: new Headers({
         [Header.Client]: Client.ORPC,
+        ...headers,
       }),
     }),
   });
