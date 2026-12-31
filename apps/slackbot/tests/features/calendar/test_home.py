@@ -29,6 +29,7 @@ from features.calendar.home import (
 )
 from infrastructure.api_client.exceptions import F3ApiError
 from utilities.slack import actions, orm
+from utilities.slack_tokens.refresh import BotLookupError
 
 
 @pytest.mark.parametrize("unlinked_coq", [False, True])
@@ -1109,6 +1110,22 @@ def test_an_api_failure_reaches_the_user_and_leaves_the_home_tab_as_it_was(monke
     client.views_push.assert_not_called()
     home.build_home_form.assert_not_called()
     home.build_preblast_info.assert_not_called()
+
+
+def test_home_hc_reports_the_saved_change_when_the_app_lookup_fails(monkeypatch):
+    _patch_home_event(monkeypatch, home)
+    monkeypatch.setattr(home, "build_preblast_info", MagicMock(side_effect=BotLookupError))
+    client = MagicMock()
+
+    home.handle_home_event(_home_event_body("HC"), client, MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    home._build_attendance_service.return_value.add_hc.assert_called_once_with(7, 42, acting_user_id=42)
+    client.chat_update.assert_not_called()
+    home.post_hc_thread_reply.assert_not_called()
+    client.chat_postMessage.assert_called_once()
+    dm = client.chat_postMessage.call_args.kwargs
+    assert dm["channel"] == "U_ACTOR"
+    assert "change was saved" in dm["text"] and "preblast" in dm["text"] and "couldn't be updated" in dm["text"]
 
 
 def test_hc_signs_the_user_up_as_themself(monkeypatch):

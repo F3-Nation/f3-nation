@@ -840,16 +840,20 @@ def handle_event_preblast_edit(
         )
         repost = update_mode == "Repost preblast" if update_mode else False
 
-        send_preblast(
-            body,
-            client,
-            logger,
-            context,
-            region_record,
-            event_instance_id,
-            repost=repost,
-            warning=PREBLAST_IMAGE_UPLOAD_FAILED_TEXT if image_upload_failed else None,
-        )
+        warning = PREBLAST_IMAGE_UPLOAD_FAILED_TEXT if image_upload_failed else None
+        try:
+            send_preblast(
+                body, client, logger, context, region_record, event_instance_id, repost=repost, warning=warning
+            )
+        except BotLookupError as error:
+            update_submission_wait_view(
+                client=client,
+                title="Preblast not posted",
+                text=f"Preblast saved but not posted. {error} {warning or ''}".strip(),
+                level=constants.AlertLevel.ERROR,
+                logger=logger,
+                view_id=submission_view_id,
+            )
 
     elif image_upload_failed:
         update_submission_wait_view(
@@ -1229,22 +1233,9 @@ def send_preblast(
     same_workspace = post_settings.team_id == region_record.team_id
     # Attendance mentions resolve in the posting workspace; the submitter is looked up only in their own.
     submission_view_id = safe_get(body, "submission_view_id") or safe_get(body, "view", "id")
-    try:
-        preblast_info = build_preblast_info(
-            body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id
-        )
-    except BotLookupError as error:
-        if not submission_view_id:
-            raise
-        update_submission_wait_view(
-            client=client,
-            title="Preblast not posted",
-            text=f"{error} {warning or ''}".strip(),
-            level=constants.AlertLevel.ERROR,
-            logger=logger,
-            view_id=submission_view_id,
-        )
-        return
+    preblast_info = build_preblast_info(
+        body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id
+    )
     q_attendance = next(
         (r for r in preblast_info.attendance_records if r.get("attendance_type") == Attendance_Type.q),
         None,

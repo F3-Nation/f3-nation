@@ -33,6 +33,7 @@ from utilities.helper_functions import (
     safe_get,
 )
 from utilities.slack import actions, orm
+from utilities.slack_tokens.refresh import BotLookupError
 
 # ---------------------------------------------------------------------------
 # Action / callback ID constants (feature-local)
@@ -467,7 +468,17 @@ def handle_event_instance_add(
             event_preblast._build_attendance_service().take_q(record.id, q_user_id)
         except F3ApiError as error:
             raise EventCreatorNotQError(error) from error
-        event_preblast.send_preblast(body, client, logger, context, region_record, record.id)
+        try:
+            event_preblast.send_preblast(body, client, logger, context, region_record, record.id)
+        except BotLookupError:
+            send_error_response(
+                body=body,
+                client=client,
+                error=(
+                    "Your event was created, but its preblast was not posted. "
+                    "Don't create the event again. Open it on the calendar and post the preblast from there."
+                ),
+            )
 
 
 def build_event_instance_list_form(

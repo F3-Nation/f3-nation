@@ -91,6 +91,7 @@ from utilities.helper_functions import (
 )
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
+from utilities.slack_tokens.refresh import BotLookupError
 
 SLACK_MODAL_BLOCK_LIMIT = 100
 # Events requested per page. A page renders fewer when they and their date headers would pass the modal limit.
@@ -1455,7 +1456,13 @@ def handle_home_event(body: dict, client: WebClient, logger: Logger, context: di
         build_home_form(body, client, logger, context, region_record, update_view_id=view_id)
 
     if update_post:
-        preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
+        try:
+            preblast_info = build_preblast_info(body, client, logger, context, region_record, event_instance_id)
+        except BotLookupError:
+            send_error_response(
+                body=body, client=client, error="Your change was saved, but the preblast couldn't be updated."
+            )
+            return
         _update_preblast_post(
             client,
             logger,

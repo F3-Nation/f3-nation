@@ -6,7 +6,6 @@ from logging import Logger
 from typing import List, Optional
 
 from f3_data_models.models import (
-    Attendance,
     Attendance_Type,
     EventInstance,
     Location,
@@ -23,7 +22,12 @@ from sqlalchemy import or_
 
 from infrastructure.api_client.exceptions import F3ApiError
 from utilities.database.orm import SlackSettings
-from utilities.database.special_queries import get_event_region_id, open_to_other_regions, region_midpoints
+from utilities.database.special_queries import (
+    get_event_region_id,
+    nearby_attendance,
+    open_to_other_regions,
+    region_midpoints,
+)
 from utilities.helper_functions import (
     REGION_RECORDS,
     current_date_cst,
@@ -240,32 +244,18 @@ def get_nearby_special_events(
     region_orgs: List[Org] = DbManager.find_records(Org, [Org.id.in_(region_ids)])
     region_org_dict = {org.id: org for org in region_orgs}
 
-    # Batch-fetch all planned attendance for candidate events
-    event_ids = [event.id for event, _, _ in candidates]
-    attendances: List[Attendance] = DbManager.find_records(
-        Attendance,
-        filters=[
-            Attendance.event_instance_id.in_(event_ids),
-            Attendance.is_planned,
-        ],
-    )
-    hc_count_dict: dict = {}
-    user_attending_set: set = set()
-    for att in attendances:
-        hc_count_dict[att.event_instance_id] = hc_count_dict.get(att.event_instance_id, 0) + 1
-        if user_id and att.user_id == user_id:
-            user_attending_set.add(att.event_instance_id)
-
+    attendance = nearby_attendance([event.id for event, _, _ in candidates], user_id)
     rows = []
     for event, region_id, dist in candidates:
+        hc_count, attending = attendance.get(event.id, (0, False))
         rows.append(
             NearbyEventRow(
                 event=event,
                 ao_org=event.org,
                 region_org=region_org_dict.get(region_id),
                 distance_miles=dist,
-                hc_count=hc_count_dict.get(event.id, 0),
-                user_attending=event.id in user_attending_set,
+                hc_count=hc_count,
+                user_attending=attending,
             )
         )
     return rows

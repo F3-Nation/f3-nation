@@ -121,6 +121,7 @@ def carpool():
         with patch.object(event_preblast, "_build_preblast_service", return_value=service):
             yield SimpleNamespace(
                 event=event,
+                events=events.return_value,
                 roster=roster,
                 identity=identity,
                 accounts=accounts.return_value,
@@ -166,27 +167,34 @@ def test_preblast_keeps_a_lookalike_without_a_verified_installation(carpool, ide
     assert post["metadata"]["event_payload"]["attendees"] == [10, 11, 12, 13, 14]
 
 
-def test_failed_bot_lookup_stops_the_preblast_and_tells_the_submitter(carpool):
+@pytest.mark.parametrize("photo", [False, True])
+def test_failed_bot_lookup_reports_the_saved_edit_without_posting(carpool, photo):
     carpool.identity.side_effect = SQLAlchemyError("unavailable")
     client = MagicMock()
-
-    client.chat_postMessage.return_value = {"channel": "C_AO", "ts": "1761800000.000100"}
+    send = actions.EVENT_PREBLAST_SEND_OPTIONS
+    image = actions.EVENT_PREBLAST_IMAGE
+    values = {send: {send: {"type": "radio_buttons", "selected_option": {"value": "Send now"}}}}
+    if photo:
+        values[image] = {image: {"type": "file_input", "files": [{"id": "F1"}]}}
+    body = {
+        "user": {"id": "U11"},
+        "view": {"id": "V_WAIT", "private_metadata": '{"event_instance_id": 42}', "state": {"values": values}},
+    }
     with (
         patch.object(event_preblast, "get_user", return_value=carpool.accounts[1]),
-        patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
+        patch.object(event_preblast, "_upload_preblast_image", return_value=None),
     ):
-        event_preblast.send_preblast(
-            body={"user": {"id": "U11"}, "submission_view_id": "V_WAIT"},
-            client=client,
-            region_record=carpool.settings,
-            event_instance_id=EVENT_ID,
-        )
+        event_preblast.handle_event_preblast_edit(body, client, MagicMock(), {}, carpool.settings)
 
+    carpool.events.update_preblast_fields.assert_called_once()
     client.chat_postMessage.assert_not_called()
     client.chat_update.assert_not_called()
     result = client.views_update.call_args.kwargs
     assert result["view_id"] == "V_WAIT"
-    assert "try again" in result["view"].to_dict()["blocks"][0]["text"]["text"].lower()
+    text = result["view"].to_dict()["blocks"][0]["text"]["text"]
+    assert "Preblast saved" in text and "not posted" in text
+    assert "try again" in text.lower()
+    assert (event_preblast.PREBLAST_IMAGE_UPLOAD_FAILED_TEXT in text) is photo
 
 
 def test_failed_bot_lookup_reaches_the_automated_sender_without_opening_a_view(carpool):
@@ -198,6 +206,30 @@ def test_failed_bot_lookup_reaches_the_automated_sender_without_opening_a_view(c
 
     client.chat_postMessage.assert_not_called()
     client.views_update.assert_not_called()
+
+
+def test_hc_is_saved_but_not_announced_when_the_app_lookup_fails(carpool):
+    carpool.event.preblast_ts = 1761800000.0001
+    carpool.identity.side_effect = SQLAlchemyError("unavailable")
+    carpool.attendance.add_hc.return_value = carpool.roster.pop()
+    client = MagicMock()
+    body = {
+        "actions": [{"action_id": actions.EVENT_PREBLAST_HC_UN_HC}],
+        "user": {"id": "U14"},
+        "message": {"ts": "1761800000.000100", "metadata": {"event_payload": {"event_instance_id": EVENT_ID}}},
+    }
+    with (
+        patch.object(event_preblast, "get_user", return_value=carpool.accounts[-1]),
+        patch.object(event_preblast, "get_user_names", return_value=(["Rider"], [None])),
+    ):
+        event_preblast.handle_event_preblast_action(body, client, MagicMock(), {}, carpool.settings)
+
+    carpool.attendance.add_hc.assert_called_once_with(EVENT_ID, 14, acting_user_id=14)
+    carpool.identity.assert_called_once()
+    client.chat_update.assert_not_called()
+    notice = client.chat_postMessage.call_args.kwargs
+    assert notice["channel"] == "U14"
+    assert "HC was saved but not announced" in notice["text"]
 
 
 def test_hc_and_un_hc_redraw_keep_the_app_co_q_out_of_the_attendees(carpool):

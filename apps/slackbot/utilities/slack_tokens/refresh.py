@@ -26,7 +26,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError, SlackTokenRotationError
 from slack_sdk.oauth.installation_store import Bot
 from slack_sdk.oauth.token_rotation import TokenRotator
-from sqlalchemy import select, text
+from sqlalchemy import and_, select, text
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session, object_session
 
@@ -311,21 +311,33 @@ def save_bot_locked(
         return True
 
 
+def installed_bot_match():
+    """Join an installation to its linked F3 account in the same workspace."""
+    # Uninstall clears the token but leaves the bot user ID on the workspace.
+    return and_(
+        SlackUser.slack_id == SlackSpace.bot_user_id,
+        SlackUser.slack_team_id == SlackSpace.team_id,
+        SlackSpace.team_id != "",
+        SlackSpace.bot_token != "",
+        SlackSpace.bot_user_id != "",
+        SlackUser.user_id != 0,
+    )
+
+
 def installed_bot_ids(team_id: str | None) -> tuple[str | None, int | None]:
     """Return the installed app's Slack and F3 user IDs only when linked in this workspace."""
     if not team_id:
         return None, None
-    # Uninstall clears the token but leaves the bot user ID on the workspace.
     query = (
         select(SlackSpace.bot_user_id, SlackUser.user_id)
-        .join(SlackUser, SlackUser.slack_id == SlackSpace.bot_user_id)
-        .where(SlackSpace.team_id == team_id, SlackSpace.bot_token != "", SlackUser.slack_team_id == team_id)
+        .join(SlackUser, installed_bot_match())
+        .where(SlackSpace.team_id == team_id, SlackUser.slack_team_id == team_id)
     )
     try:
         with session_scope() as session:
             row = session.execute(query).one_or_none()
     except Exception as error:
-        _log(logging.WARNING, "slack.attendance.bot_lookup_failed", team_id, **_error_fields(error))
+        _log(logging.ERROR, "slack.attendance.bot_lookup_failed", team_id, **_error_fields(error))
         raise BotLookupError("Couldn't verify the F3 Nation app. Please try again.") from None
     if row and row[0] and row[1]:
         return row[0], row[1]

@@ -12,10 +12,12 @@ from unittest.mock import ANY, MagicMock
 import pytest
 
 from application.event_instance import EventInstanceData
+from features.calendar import event_preblast
 from features.calendar import other_region_preblast as orp
 from features.calendar.preblast_views import PreblastViews
 from utilities import helper_functions
 from utilities.slack import actions
+from utilities.slack_tokens.refresh import BotLookupError
 
 HOME_REGION = SimpleNamespace(org_id=1, team_id="T_HOME")
 
@@ -535,6 +537,22 @@ def test_a_preblast_saved_for_later_in_a_region_not_on_slack_is_simply_saved(sav
 
     assert _saved(saving)["name"] == "Coupon Carnage"
     assert saving.wait_view.call_args.kwargs["title"] == "Complete!"
+
+
+def test_failed_app_lookup_reports_the_preblast_saved_in_the_other_region(saving, monkeypatch):
+    monkeypatch.setattr(orp, "send_preblast", event_preblast.send_preblast)
+    lookup = MagicMock(side_effect=BotLookupError)
+    monkeypatch.setattr(event_preblast, "build_preblast_info", lookup)
+
+    orp.handle_other_region_preblast_edit(_submit_body(send="Send now"), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert _saved(saving)["name"] == "Coupon Carnage"
+    lookup.assert_called_once()
+    saving.target_client.chat_postMessage.assert_not_called()
+    saving.target_client.chat_update.assert_not_called()
+    assert (
+        "Preblast saved, but it couldn't be posted in that region's Slack" in saving.wait_view.call_args.kwargs["text"]
+    )
 
 
 def test_a_workspace_without_a_bot_saves_and_says_the_preblast_was_not_posted(saving):

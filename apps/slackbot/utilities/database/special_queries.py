@@ -13,6 +13,7 @@ from f3_data_models.models import (
     Location,
     Org,
     Org_Type,
+    Org_x_SlackSpace,
     Permission,
     Position,
     Position_x_Org_x_User,
@@ -20,6 +21,7 @@ from f3_data_models.models import (
     Role_x_Permission,
     Role_x_User_x_Org,
     Series_Exception,
+    SlackSpace,
     SlackUser,
     User,
 )
@@ -29,6 +31,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased, joinedload
 
 from utilities.constants import ALL_PERMISSIONS, LEADER_ATTENDANCE_TYPES, PERMISSIONS
+from utilities.slack_tokens.refresh import installed_bot_match
 
 
 @dataclass
@@ -43,13 +46,50 @@ class CalendarHomeQuery:
     hc_count: int = None
 
 
+def _calendar_attendance():
+    """Exclude only the host app from the HC count. Keep its row for leadership and viewer flags."""
+    apps = (
+        select(Org_x_SlackSpace.org_id, SlackUser.user_id)
+        .join(SlackSpace, SlackSpace.id == Org_x_SlackSpace.slack_space_id)
+        .join(SlackUser, installed_bot_match())
+        .distinct()
+        .subquery()
+    )
+    host_id = case((Org.org_type == Org_Type.ao, Org.parent_id), else_=Org.id)
+    return (
+        select(
+            Attendance.event_instance_id,
+            func.count(func.distinct(Attendance.user_id))
+            .filter(Attendance.is_planned, apps.c.user_id.is_(None))
+            .label("hc_count"),
+        )
+        .select_from(Attendance)
+        .join(EventInstance, EventInstance.id == Attendance.event_instance_id)
+        .join(Org, Org.id == EventInstance.org_id)
+        .outerjoin(apps, and_(apps.c.org_id == host_id, apps.c.user_id == Attendance.user_id))
+        .group_by(Attendance.event_instance_id)
+    )
+
+
+def nearby_attendance(event_ids: list[int], user_id: int | None) -> dict[int, tuple[int, bool]]:
+    """Planned headcount and the viewer's HC for each nearby event with planned attendance."""
+    summary = (
+        _calendar_attendance()
+        .add_columns(func.bool_or(Attendance.user_id == user_id).label("user_attending"))
+        .where(Attendance.event_instance_id.in_(event_ids), Attendance.is_planned)
+        .subquery()
+    )
+    with get_session() as session:
+        return {event_id: (count, attending) for event_id, count, attending in session.execute(select(summary))}
+
+
 def _home_attendance_summary(user_id: int, event_ids_stmt):
     """Per-event planned Qs, planned headcount and the viewer's HC / Q flags, for the event ids selected.
     `planned_qs` lists only Qs that have an F3 name, so it is NULL for an event whose Q has none; `has_planned_q` is 1
     when the event has any planned Q or Co-Q."""
     return (
-        select(
-            Attendance.event_instance_id,
+        _calendar_attendance()
+        .add_columns(
             func.string_agg(
                 case(
                     (
@@ -75,7 +115,6 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
                     else_=0,
                 )
             ).label("has_planned_q"),
-            func.count(func.distinct(case((Attendance.is_planned, Attendance.user_id), else_=None))).label("hc_count"),
             func.max(case((Attendance.user_id == user_id, 1), else_=0)).label("user_attending"),
             func.max(
                 case(
@@ -90,10 +129,8 @@ def _home_attendance_summary(user_id: int, event_ids_stmt):
                 )
             ).label("user_q"),
         )
-        .select_from(Attendance)
         .join(User, User.id == Attendance.user_id)
         .where(Attendance.event_instance_id.in_(event_ids_stmt))
-        .group_by(Attendance.event_instance_id)
         .subquery()
     )
 

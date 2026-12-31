@@ -2111,7 +2111,7 @@ def test_failed_bot_lookup_reports_the_cause_without_saving_or_posting(
     assert "try again" in notice["text"].lower()
     assert all(marker not in str(notice) for marker in log_privacy.SENSITIVE_MARKERS)
     log_privacy.assert_private(caplog, capsys)
-    (failure,) = log_privacy.error_events(caplog, "slack.attendance.bot_lookup_failed", logging.WARNING)
+    (failure,) = log_privacy.error_events(caplog, "slack.attendance.bot_lookup_failed", logging.ERROR)
     assert failure.json_fields["team_id"] == region_record.team_id
     assert failure.json_fields["error_type"] == "StatementError"
 

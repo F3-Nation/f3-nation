@@ -77,8 +77,10 @@ rules.
   highest type they were named with.
 - **AC-2a** — GIVEN either Slack backblast form,
   WHEN the host workspace's installed F3 Nation app has a verified F3 account
-  link in that workspace, THEN the app can be selected, shown and saved as Q
-  or Co-Q. PAX prefills, participant lists and `paxUserIds` exclude it even
+  link in that workspace, THEN both forms can show and save it as Q or Co-Q.
+  Only the host workspace's form lets the user select leaders. The other
+  region's form uses the event's planned leaders.
+  PAX prefills, participant lists and `paxUserIds` exclude it even
   when picked as PAX through another Slack ID. An uncertain match stays
   included. If the lookup fails, Slack tells the submitter to try again
   without posting or saving the backblast.

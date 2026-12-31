@@ -2,7 +2,23 @@ import datetime
 import json
 
 import pytest
-from f3_data_models.models import Base, Event, EventInstance, Location, Org, Org_Type, Series_Exception
+from f3_data_models.models import (
+    Attendance,
+    Attendance_Type,
+    Base,
+    Event,
+    EventInstance,
+    EventType,
+    EventType_x_EventInstance,
+    Location,
+    Org,
+    Org_Type,
+    Org_x_SlackSpace,
+    Series_Exception,
+    SlackSpace,
+    SlackUser,
+    User,
+)
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -152,6 +168,72 @@ def special_events(regions, isolated_postgres, monkeypatch):
                 )
             )
         session.commit()
+
+
+@pytest.fixture
+def carpool_events(special_events, isolated_postgres):
+    """The same five accounts attend two Home events and one in Brook. Only Home's app is their Q."""
+    with Session(isolated_postgres) as session:
+        session.add(EventType(id=1, name="Bootcamp", event_category="first_f"))
+        session.add(SlackSpace(id=1, team_id="T_HOME", bot_user_id="U_APP", bot_token="installed"))
+        session.add(SlackSpace(id=2, team_id="T_BROOK", bot_user_id="U_APP", bot_token=""))
+        for uid in range(1, 6):
+            session.add(User(id=uid, f3_name="App" if uid == 1 else f"Rider{uid}", email=f"{uid}@example.invalid"))
+        session.flush()
+        for space_id, region_id, team in [(1, HOME, "T_HOME"), (2, 200, "T_BROOK")]:
+            session.add(Org_x_SlackSpace(org_id=region_id, slack_space_id=space_id))
+            session.add(
+                SlackUser(
+                    slack_id="U_APP",
+                    slack_team_id=team,
+                    user_id=space_id,
+                    user_name="App",
+                    email=f"app{space_id}@example.invalid",
+                    is_admin=False,
+                    is_owner=False,
+                    is_bot=True,
+                )
+            )
+        for event_id in (1, 2, 3):
+            session.add(EventType_x_EventInstance(event_instance_id=event_id, event_type_id=1))
+            for uid in range(1, 6):
+                session.add(
+                    Attendance(
+                        event_instance_id=event_id,
+                        user_id=uid,
+                        is_planned=True,
+                        attendance_type=Attendance_Type.q if uid == 1 else Attendance_Type.pax,
+                    )
+                )
+        session.commit()
+
+
+def test_home_counts_only_exclude_the_host_app_and_keep_its_q_slot(carpool_events):
+    filters = [EventInstance.id.in_([1, 2, 3])]
+    for only_mine in (False, True):
+        rows = special_queries.home_schedule_query(1, filters, only_users_events=only_mine)
+        assert {row.event.id: row.hc_count for row in rows} == {1: 4, 2: 4, 3: 5}
+        assert all(row.planned_qs == "App" and row.user_q == 1 for row in rows)
+    assert special_queries.home_schedule_query(3, filters, open_q_only=True) == []
+
+
+def test_nearby_counts_only_exclude_the_host_app_and_keep_the_viewers_hc(carpool_events):
+    rows = nearby_events.get_nearby_special_events(200, 35.0, -80.0, max_miles=25, user_id=3)
+    carpools = {row.event.id: row for row in rows if row.event.id in (1, 2, 3)}
+    assert {key: row.hc_count for key, row in carpools.items()} == {1: 4, 2: 4, 3: 5}
+    assert all(row.user_attending for row in carpools.values())
+
+
+def test_calendar_keeps_the_q_if_only_another_workspace_links_that_slack_id(carpool_events, isolated_postgres):
+    with Session(isolated_postgres) as session:
+        session.get(SlackSpace, 2).bot_token = "installed"
+        session.query(SlackUser).filter_by(slack_team_id="T_BROOK").one().user_id = None
+        session.commit()
+
+    (event,) = special_queries.home_schedule_query(3, [EventInstance.id == 3])
+    assert event.hc_count == 5
+    rows = nearby_events.get_nearby_special_events(HOME, 35.0, -80.0, max_miles=25, user_id=None)
+    assert next(row for row in rows if row.event.id == 3).hc_count == 5
 
 
 def test_nearby_special_events_include_the_regions_own_events(special_events):

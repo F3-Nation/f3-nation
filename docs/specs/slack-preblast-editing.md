@@ -107,9 +107,16 @@ attendance while respecting Slack's presentation limits.
   including after HC or Un-HC, THEN the HC list, attendee IDs and count
   exclude that account. The app remains selectable and visible as Q or Co-Q
   and keeps its leadership role. Human leaders still count. Four people
-  and the app show four HCs, and the app alone shows zero. A lookup that finds
-  no verified link keeps the attendee. If the lookup fails, the bot leaves
-  the Slack post untouched and tells the submitter to try again.
+  and the app show four HCs, and the app alone shows zero. Calendar Home
+  and Nearby Special Events use the same rule for each event's host
+  workspace. The app still fills the Q slot. A lookup that finds no
+  verified link keeps the attendee.
+  If the lookup fails, the bot leaves the Slack post untouched. It tells
+  the editor the preblast was saved but could not be posted. For a new
+  one-off event, it tells the creator to post from the calendar without
+  creating the event again. After an HC, Un-HC or leadership change, the
+  change stays saved and the member is told the post could not be updated.
+  A failed redraw of another region's post is only logged.
 - **AC-16** — GIVEN a request to set `co_q` through `createPlanned` or
   `updateAttendanceTypes` WHEN the caller lacks editor access THEN only an
   existing Q or Co-Q on that event's matching roster (planned or actual)
