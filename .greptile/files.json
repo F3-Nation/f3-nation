@@ -70,7 +70,7 @@
     },
     {
       "path": "apps/AGENTS.md",
-      "description": "Shared conventions for the Next.js apps (admin, auth, homepage, map, me).",
+      "description": "Shared conventions for the Next.js apps (admin, homepage, identity, map, me).",
       "scope": [
         "apps/admin/**",
         "apps/identity/**",

@@ -4,9 +4,8 @@
  * - `jwt.char.test.ts` pins the fixture that imitates auth2's
  *   signAccessToken (the producer's own test, `__tests__/lib/jwt.test.ts` in the
  *   auth2 release, pins it to the same list).
- * - `provider-live.char.test.ts` pins a token a deployed sign-in server actually
- *   issued, so a cutover (auth2 -> auth3) cannot quietly change what every
- *   relying party reads.
+ * - `provider-live.char.test.ts` pins a token auth2 actually issued, so a
+ *   change there cannot quietly alter what every relying party reads.
  *
  * Changing a list here is a contract change for packages/sso-old, apps/api,
  * apps/admin and apps/me, not a test fix; call it out in the PR the same way

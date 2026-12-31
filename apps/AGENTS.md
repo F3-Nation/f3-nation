@@ -1,6 +1,6 @@
 # Next.js apps
 
-Shared rules for the Next.js apps (`map`, `admin`, `me`, `auth`, `homepage`,
+Shared rules for the Next.js apps (`map`, `admin`, `me`, `identity`, `homepage`,
 `region-pages`).
 Each app's own `AGENTS.md` adds app-specific notes and the reminder to check
 `node_modules/next/dist/docs/` before relying on a framework API. The non-Next

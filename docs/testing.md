@@ -228,7 +228,8 @@ which auth2 serves; `apps/identity`'s own contract is tested in
 `apps/identity/__tests__`.
 It is configured separately from `CHAR_TEST_TARGET`, and the whole file is
 skipped unless `CHAR_TEST_AUTH_ISSUER` is set, so default and CI runs skip it.
-Verify each relying party's cutover against it.
+It can't verify a move to `apps/identity`: that provider's access tokens don't carry
+`token_use` or `email`, which this contract requires.
 
 | Variable                                                      | Enables                                                                                      |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -238,7 +239,7 @@ Verify each relying party's cutover against it.
 | `CHAR_TEST_AUTH_PROVIDER_URL` (optional)                      | the relying parties' `AUTH_PROVIDER_URL` for the apps' call; defaults to the issuer's origin |
 
 `CHAR_TEST_AUTH_ISSUER` is the issuer exactly as tokens state it in `iss`: the
-origin for the hand-rolled server, `<origin>/api/auth2` for the Better Auth
+origin for the hand-rolled server, `<origin>/api/auth` for the Better Auth
 instance. A user token expires after an hour, so mint it just before the run.
 The file's header comment lists what it can't cover headlessly (the
 email-OTP sign-in itself, among others). Claim checks read the frozen lists in

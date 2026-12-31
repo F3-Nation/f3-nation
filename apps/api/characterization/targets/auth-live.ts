@@ -8,7 +8,7 @@
  * Env:
  *   CHAR_TEST_AUTH_ISSUER         the issuer URL exactly as tokens carry it
  *                                 in `iss` (e.g. https://auth2.example.com, or
- *                                 https://auth3.example.com/api/auth2 for the
+ *                                 https://auth3.example.com/api/auth for the
  *                                 Better Auth instance). Discovery is read
  *                                 from `<issuer>/.well-known/openid-configuration`.
  *   CHAR_TEST_AUTH_PROVIDER_URL   optional: the relying parties'

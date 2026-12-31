@@ -6,7 +6,7 @@ argument-hint: "[app] [prod|staging] [errors|warnings] [count] [timerange]"
 
 # Cloud Run Logs
 
-Query Cloud Run logs for any app in this monorepo. Defaults to **auth** on **staging** if no app is specified.
+Query Cloud Run logs for any app in this monorepo. Defaults to **auth** on **staging** if no app is specified. `auth` and `identity` name the same service.
 
 ## Registered Apps
 

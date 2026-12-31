@@ -303,8 +303,8 @@ violation is a `BAD_REQUEST`, not a 500.
   winner's cookies but does not prevent the revocation. See
   [`apps/identity/AGENTS.md`](../apps/identity/AGENTS.md).
 - **MFA / email codes in local dev** are captured by Mailpit — see
-  [`apps/identity/AGENTS.md`](../apps/identity/AGENTS.md). Don't disable verification to
-  make flows pass; drive them properly.
+  [Driving auth-bounded flows](../AGENTS.md#driving-auth-bounded-flows-in-local-dev).
+  Don't disable verification to make flows pass; drive them properly.
 
 ---
 

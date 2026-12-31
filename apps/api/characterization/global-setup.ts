@@ -126,7 +126,7 @@ export async function setup(): Promise<void> {
   const base = URL.parse(process.env.CHAR_TEST_BASE_URL ?? CHAR_BASE)?.origin;
   // The auth-provider live target (targets/auth-live.ts) is configured
   // separately; log it too so a stray value is just as visible. Keep the path,
-  // which tells a root issuer from Better Auth's /api/auth2, but not the rest.
+  // which tells a root issuer from Better Auth's /api/auth, but not the rest.
   const authIssuer = URL.parse(process.env.CHAR_TEST_AUTH_ISSUER ?? "");
   logInfo("characterization.setup.target_selected", {
     kind,

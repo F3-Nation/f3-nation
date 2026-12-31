@@ -69,7 +69,7 @@ import {
  *     real token to check without a client or a user token.
  *   - Known gap, not a test bug: the apps pass AUTH_PROVIDER_URL (the bare
  *     origin, which AuthClient also builds /api/oauth/* from) as the expected
- *     `iss`. Better Auth's issuer is `<origin>/api/auth2`, so against it the
+ *     `iss`. Better Auth's issuer is `<origin>/api/auth`, so against it the
  *     apps' call fails with issuer_mismatch until the apps or packages/sso-old
  *     take an explicit issuer. Like the JWKS location, this has to be fixed
  *     before the cutover, not here.
@@ -225,9 +225,8 @@ describe.runIf(authTarget)("sign-in provider contract (live)", () => {
     // read discovery: they build a JWKS URL themselves, each its own way.
     // A server whose discovery points elsewhere still breaks them unless that
     // URL serves the same keys. As of this writing the packages/sso-old case fails
-    // against the Better Auth instance (issuer <origin>/api/auth2): its keys
-    // are at /api/auth2/jwks, and <origin>/.well-known/jwks.json serves the
-    // hand-rolled server's key.
+    // against the Better Auth instance (issuer <origin>/api/auth): its keys
+    // are at /api/auth/jwks, not at <origin>/.well-known/jwks.json.
     it.each([
       // new URL("/.well-known/jwks.json", issuer): drops the issuer's path.
       ["packages/sso-old", () => ssoJwksUrl(live.issuer)],
