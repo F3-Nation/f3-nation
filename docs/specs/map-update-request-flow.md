@@ -75,6 +75,12 @@ accurate while regions retain control over their own data.
   An `edit_event` request doesn't apply the AO and location rules, including
   the one for missing lat/lng: its form doesn't show those values, and it
   records them only so a reviewer can see where the workout is.
+  A `move_event_to_different_ao` request doesn't apply the location rules
+  either: its form doesn't show the workout's current location. For each
+  location field, the API records the destination AO's value when it is
+  non-null and otherwise the submitted value. A blank submitted street, city,
+  state, ZIP or country is treated as missing. Fields the user edits keep
+  their rules.
 - **AC-6** — GIVEN a signed-in user with a session email WHEN a request modal
   opens THEN the "Your Email" field is prefilled with that email and disabled.
 

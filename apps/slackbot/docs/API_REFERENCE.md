@@ -105,7 +105,7 @@ Awarding an achievement sends the workspace's region as `orgId`, and the API
 refuses an achievement that region can't use. The API knows only the bot's key,
 so the bot checks that the person is a region admin and that the workspace still
 belongs to the region. See
-[Awarding an achievement by hand](../../../docs/specs/achievement-awards.md) and
+[Achievement awards](../../../docs/specs/achievement-awards.md) and
 [Manual achievement access in Slack](../../../docs/specs/slack-manual-achievement-access.md).
 
 Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
