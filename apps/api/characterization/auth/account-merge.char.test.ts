@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { db } from "@acme/api/testing";
+import { db, getOrCreateF3NationOrg } from "@acme/api/testing";
 import { eq, schema } from "@acme/db";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 
@@ -20,8 +20,20 @@ describe.runIf(target.inProcess)("the admin a merge is recorded with", () => {
   let tokenAdmin: FixtureUser;
   let kept: FixtureUser;
   let old: FixtureUser;
+  let nationName: string;
+
+  const renameNation = (name: string) =>
+    db
+      .update(schema.orgs)
+      .set({ name })
+      .where(eq(schema.orgs.id, F3_NATION_ORG_ID));
 
   beforeEach(async () => {
+    // A token's roles come from the database, and only an admin of an org with
+    // this name is a nation admin. The seed names it something else.
+    const nation = await getOrCreateF3NationOrg();
+    nationName = nation.name!;
+    await renameNation("F3 Nation");
     const roles = [{ roleName: "admin" as const }];
     cookieAdmin = await createFixtureUser({ roles });
     tokenAdmin = await createFixtureUser({ roles });
@@ -30,6 +42,7 @@ describe.runIf(target.inProcess)("the admin a merge is recorded with", () => {
   });
 
   afterEach(async () => {
+    await renameNation(nationName);
     await db
       .delete(schema.retiredEmails)
       .where(eq(schema.retiredEmails.email, old.email));
