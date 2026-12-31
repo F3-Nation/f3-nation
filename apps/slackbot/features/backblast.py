@@ -495,7 +495,7 @@ def handle_missing_backblasts_overflow(
         )
         if event_record.series_exception == Series_Exception.closed:
             # Closed after this list was drawn: there's no backblast to chase.
-            # Tell the admin and redraw without the row. A silent redraw looks like Notify Q did nothing.
+            # Tell whoever tapped and redraw without the row. A silent redraw looks like Notify Q did nothing.
             logger.warning(
                 f"slack.missing_backblasts.notify_skipped_closed event_id={event_instance_id} "
                 f"team_id={region_record.team_id} org_id={event_record.org_id}",
@@ -1050,6 +1050,17 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         event: EventInstance = DbManager.get(
             EventInstance, event_instance_id, joinedloads=[EventInstance.org, EventInstance.event_types]
         )
+        # Someone else can post while this form is open. Saving would replace their backblast and post a second copy.
+        if create_or_edit == "create" and event.backblast_ts:
+            send_error_response(
+                body=body,
+                client=client,
+                error=(
+                    "Your backblast was not posted: someone already posted one for this workout. "
+                    "To change it, use the edit button in the backblast post."
+                ),
+            )
+            return
         date = event.start_date
         event_type = event.event_types[0].id if event.event_types else None
         event_org = event.org

@@ -124,6 +124,17 @@ rules.
   [the other-regions spec](slack-calendar-home-other-regions.md) makes those in
   the title, untaggable PAX, FNGs and moleskine plain text when the Q wrote it
   from another region's Slack.
+- **AC-11 — Slack, Missing Backblasts list:** GIVEN the Missing Backblasts list,
+  WHEN a member opens it, THEN each workout offers only the actions section 5
+  allows them, and a workout with none has no menu. WHEN they tap Edit Backblast
+  or Remove from List after losing the right to it, THEN nothing changes and the
+  list redraws with the reason. WHEN someone who is neither a region admin nor a
+  Site Q taps Edit Backblast on a workout whose backblast was posted since the
+  list was drawn, THEN they are told to use the edit button in the post.
+- **AC-12 — Slack, already posted:** GIVEN a form opened for a workout with no
+  posted backblast, WHEN someone else's backblast is posted before the form is
+  submitted, THEN nothing is posted or saved and the submitter is told one is
+  already posted.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -138,7 +149,7 @@ edit a backblast stays in the Slack app, as
 | Save a backblast                                                                       | Editors of the event's org or an ancestor (the Slack app's key in its regions)                                       | Editors of other orgs; callers without editor roles                        |
 | Move the event to an org                                                               | Editors of both the current and the destination org                                                                  | Editors of only one of them                                                |
 | Edit a backblast in Slack                                                              | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else                               |
-| Open the Missing Backblasts list in Slack, and remind a workout's Q or Site Q from it  | Anyone in the region's Slack workspace with an F3 user                                                               | None                                                                       |
+| Open the Missing Backblasts list in Slack, and remind a workout's Q or Site Q from it  | Anyone in the region's Slack workspace with an F3 user                                                               | Slack users with no linked F3 user                                         |
 | Edit a backblast from the Missing Backblasts list                                      | Region admins and Site Qs. Anyone else only when the region doesn't lock editing and the backblast isn't posted yet  | When the region locks editing: everyone else, the workout's own Q included |
 | Remove a workout from the Missing Backblasts list, which hides it for the whole region | Region admins and Site Qs                                                                                            | Everyone else                                                              |
 

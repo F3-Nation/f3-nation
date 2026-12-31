@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from f3_data_models import utils as data_model_utils
-from f3_data_models.models import Position, Position_x_Org_x_User, Role, Role_x_User_x_Org
+from f3_data_models.models import EventInstance, Org, Org_Type, Position, Position_x_Org_x_User, Role, Role_x_User_x_Org
 from sqlalchemy.orm import Session
 
 from features import backblast
@@ -34,6 +34,8 @@ pytestmark = postgres_fixture.requires_postgres
 isolated_postgres = postgres_fixture.isolated_postgres
 
 EVENT_ID = 100
+OTHER_REGION_ID = 9001
+OTHER_AO_ID = 9002
 ROW_ACTION_ID = f"{actions.MISSING_BACKBLASTS_EVENT}_{EVENT_ID}"
 POSTED = {
     "backblast_ts": 1700000000.0001,
@@ -54,7 +56,9 @@ def db(isolated_postgres, monkeypatch):
     monkeypatch.setattr(
         backblast,
         "get_user",
-        lambda slack_id, *args, **kwargs: SimpleNamespace(user_id=USER_BY_SLACK_ID[slack_id], slack_id=slack_id),
+        lambda slack_id, *args, **kwargs: SimpleNamespace(
+            user_id=USER_BY_SLACK_ID[slack_id], slack_id=slack_id, user_name=slack_id, avatar_url=None
+        ),
     )
     return isolated_postgres
 
@@ -101,19 +105,19 @@ def test_a_pax_with_no_role_can_open_the_list(db, region_record):
     assert rows == [ROW_ACTION_ID]
 
 
-def _make_admin(engine, user_id: int) -> None:
+def _make_admin(engine, user_id: int, org_id: int = REGION_ID) -> None:
     with Session(engine) as session:
         session.add(Role(id=1, name="admin"))
         session.flush()
-        session.add(Role_x_User_x_Org(role_id=1, user_id=user_id, org_id=REGION_ID))
+        session.add(Role_x_User_x_Org(role_id=1, user_id=user_id, org_id=org_id))
         session.commit()
 
 
-def _make_site_q(engine, user_id: int) -> None:
+def _make_site_q(engine, user_id: int, org_id: int = AO_ID) -> None:
     with Session(engine) as session:
         session.add(Position(id=1, name="Site Q"))
         session.flush()
-        session.add(Position_x_Org_x_User(position_id=1, org_id=AO_ID, user_id=user_id))
+        session.add(Position_x_Org_x_User(position_id=1, org_id=org_id, user_id=user_id))
         session.commit()
 
 
@@ -197,6 +201,24 @@ def test_a_pax_cannot_remove_a_workout_from_the_list(db, region_record):
     assert "Only region admins and Site Qs can remove" in view["blocks"][1]["text"]["text"]
 
 
+@pytest.mark.parametrize(("role", "org_id"), [("admin", OTHER_REGION_ID), ("site_q", OTHER_AO_ID)])
+def test_a_role_in_another_region_does_not_allow_removal(db, region_record, role, org_id):
+    _seed_missing_backblast(db)
+    with Session(db) as session:
+        session.add(Org(id=OTHER_REGION_ID, name="Other Region", org_type=Org_Type.region, is_active=True))
+        session.flush()
+        session.add(
+            Org(id=OTHER_AO_ID, name="Other AO", org_type=Org_Type.ao, parent_id=OTHER_REGION_ID, is_active=True)
+        )
+        session.commit()
+    ROLES[role](db, PAX_USER, org_id)
+
+    view = _view(_tap(PAX_USER, "Remove from List", region_record))
+
+    assert _is_listed(region_record)
+    assert "Only region admins and Site Qs can remove" in view["blocks"][1]["text"]["text"]
+
+
 @pytest.mark.parametrize("role", ROLES)
 def test_an_admin_or_site_q_can_remove_a_workout_from_the_list(db, region_record, role):
     _seed_missing_backblast(db)
@@ -246,6 +268,45 @@ def test_a_pax_is_told_when_the_backblast_was_posted_after_the_list_was_drawn(db
     view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
 
     assert view["callback_id"] == actions.ALREADY_POSTED
+
+
+def test_a_backblast_posted_while_the_form_was_open_is_not_replaced(db, region_record, monkeypatch):
+    _seed_missing_backblast(db)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    with Session(db) as session:
+        event = session.get(EventInstance, EVENT_ID)
+        for field, value in POSTED.items():
+            setattr(event, field, value)
+        session.commit()
+    save = MagicMock()
+    monkeypatch.setattr(backblast, "save_backblast", save)
+    monkeypatch.setattr(backblast, "capture_backblast_weather", MagicMock(return_value=None))
+    client = MagicMock()
+    pax = SLACK_IDS[PAX_USER]
+    values = {
+        actions.BACKBLAST_TITLE: {"value": "Second Copy"},
+        actions.BACKBLAST_Q: {"selected_user": pax},
+        actions.BACKBLAST_PAX: {"selected_users": [pax]},
+        actions.BACKBLAST_MOLESKIN: {"rich_text_value": {"type": "rich_text", "elements": []}},
+    }
+    body = {
+        "user": {"id": pax},
+        "view": {
+            "id": "V1",
+            "callback_id": form["callback_id"],
+            "private_metadata": form["private_metadata"],
+            "blocks": form["blocks"],
+            "state": {"values": {action: {action: value} for action, value in values.items()}},
+        },
+    }
+
+    backblast.handle_backblast_post(body, client, MagicMock(), {}, region_record)
+
+    save.assert_not_called()
+    client.chat_postMessage.assert_called_once()
+    message = client.chat_postMessage.call_args.kwargs
+    assert message["channel"] == pax
+    assert "someone already posted one" in message["text"]
 
 
 def test_an_admin_can_still_open_a_backblast_posted_after_the_list_was_drawn(db, region_record):
