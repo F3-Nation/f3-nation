@@ -1,5 +1,6 @@
 "use client";
 
+import styles from "../banner.module.css";
 import { useEffect, useReducer, useState } from "react";
 import { Badge } from "@acme/ui/badge";
 
@@ -52,9 +53,9 @@ function pageCountOf(total: number): number {
   return Math.max(1, Math.ceil(total / PAGE_SIZE));
 }
 
-/** Everything in a view but its page: the rows a total counts. */
+/** Only the filters and sorting of the annual list identify its total. */
 function filterKey(view: ViewState): string {
-  return viewStateQuery({ ...view, page: 1 });
+  return viewStateQuery({ ...view, comparison: undefined, page: 1 });
 }
 
 /** A successful answer, with the filter that produced its total. */
@@ -70,7 +71,9 @@ export function LastReviewedPage() {
   // Until the URL is read (the prerender and first hydration), show the default
   // view but fetch nothing.
   const view = urlView ?? DEFAULT_VIEW;
-  const query = urlView ? viewStateQuery(urlView) : null;
+  const query = urlView
+    ? viewStateQuery({ ...urlView, comparison: undefined })
+    : null;
   const [revision, refreshList] = useReducer((n: number) => n + 1, 0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   // The deadline keeps the last good answer while another view loads or after
@@ -110,7 +113,7 @@ export function LastReviewedPage() {
       },
     );
     return () => controller.abort();
-    // `query` changes exactly when `urlView` does.
+    // Comparison controls do not change which annual rows the API returns.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, revision]);
 
@@ -184,49 +187,61 @@ export function LastReviewedPage() {
     setPicked(org);
     // Clearing the org also resets "Include sub-orgs", which is disabled
     // without one, so the next org picked starts with it on.
-    update(
-      org
-        ? { orgId: org.id }
-        : { orgId: null, includeDescendants: DEFAULT_VIEW.includeDescendants },
-    );
+    update({
+      orgId: org?.id ?? null,
+      includeDescendants: org ? view.includeDescendants : true,
+      comparison: view.comparison && { december: view.comparison.december },
+    });
   }
 
   const base = adminBaseUrl();
 
   return (
     <div className="space-y-4 sm:space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-[1.7rem] font-extrabold tracking-tight sm:text-4xl">
-            Annual data review
-          </h1>
-          {lastAnswer && (
-            <p className="mt-1 text-sm text-slate-600">
-              {lastAnswer.data.thresholdDate.slice(0, 4)} review cycle
-            </p>
-          )}
-        </div>
-        <div className="flex min-w-0 flex-wrap items-end justify-between gap-3 max-sm:w-full">
-          <OrgPicker selectedLabel={selectedLabel} onPick={pickOrg} />
-          <label className="flex items-center gap-2 self-end py-2.5 text-sm">
-            <input
-              type="checkbox"
-              checked={view.includeDescendants}
-              disabled={view.orgId == null}
-              onChange={(e) => update({ includeDescendants: e.target.checked })}
-            />
-            Include sub-orgs
-          </label>
-          <a
-            href="#records"
-            className="rounded-lg bg-red-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-red-800"
-          >
-            View records due <span aria-hidden="true">↓</span>
-          </a>
-        </div>
+      <div className={styles.banner}>
+        {lastAnswer && (
+          <p className="flex items-center gap-3 text-xs font-bold tracking-[.18em] uppercase before:h-1 before:w-9 before:bg-[#c8102e]">
+            {lastAnswer.data.thresholdDate.slice(0, 4)} review cycle
+          </p>
+        )}
+        <h1 className="text-[clamp(1.9rem,4vw,3.3rem)] leading-none font-extrabold tracking-tight uppercase">
+          Annual Map Review
+        </h1>
+        <p className="font-semibold">
+          Make sure every man can find his next workout.
+        </p>
+      </div>
+      <p className="text-sm leading-relaxed sm:text-base">
+        Track your region’s progress and see which AOs, locations, and workouts
+        still need review.{" "}
+        <a
+          className="font-bold text-[#c8102e] underline underline-offset-2"
+          href="https://help.f3nation.com/admin/annual-review/"
+        >
+          Learn how to update your region’s data
+        </a>
+        .
+      </p>
+      <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
+        <OrgPicker selectedLabel={selectedLabel} onPick={pickOrg} />
+        <label className="flex items-center gap-2 self-end py-2.5 text-sm">
+          <input
+            type="checkbox"
+            checked={view.includeDescendants}
+            disabled={view.orgId == null}
+            onChange={(e) => update({ includeDescendants: e.target.checked })}
+          />
+          Include sub-orgs
+        </label>
+        <a
+          href="#records"
+          className="rounded-full bg-[#c8102e] px-5 py-3 text-xs font-bold tracking-wide text-white uppercase hover:bg-red-800 sm:ml-auto"
+        >
+          View records due <span aria-hidden="true">↓</span>
+        </a>
       </div>
       {lastAnswer && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-l-4 border-red-200 border-l-red-600 bg-red-50 px-4 py-3 text-sm font-semibold text-red-800">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-l-4 border-red-200 border-l-[#c8102e] bg-white px-4 py-3 text-sm font-semibold text-[#c8102e]">
           <div className="flex items-center gap-3">
             <svg
               width="26"
@@ -264,8 +279,9 @@ export function LastReviewedPage() {
           cycle={lastAnswer?.data}
           refreshList={refreshList}
           key={`${orgId}:${view.includeDescendants}`}
-          orgId={orgId}
-          includeDescendants={view.includeDescendants}
+          view={view}
+          onPick={pickOrg}
+          onCompare={(comparison) => setView({ ...view, comparison })}
         />
       )}
       <section
@@ -335,7 +351,7 @@ export function LastReviewedPage() {
                   >
                     <a
                       href={adminHref(r, base)}
-                      className="font-semibold text-slate-900 underline-offset-2 hover:underline"
+                      className="font-semibold text-[#c8102e] underline-offset-2 hover:underline"
                     >
                       {r.name}
                     </a>

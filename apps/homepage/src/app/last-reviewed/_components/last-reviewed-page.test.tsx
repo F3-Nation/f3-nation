@@ -59,6 +59,7 @@ interface Routes {
   activity?: (url: URL) => unknown;
   progress?: (url: URL) => unknown;
   dueRows?: (url: URL) => DueAnswer | Promise<DueAnswer>;
+  events?: (url: URL) => unknown;
   orgSearch?: (url: URL) => unknown;
   orgById?: (url: URL) => unknown;
 }
@@ -75,7 +76,8 @@ function mockApi(routes: Routes) {
       body = (await routes.progress?.(url)) ?? emptyProgress;
     else if (url.pathname === "/v1/last-reviewed/activity")
       body = (await routes.activity?.(url)) ?? activity;
-    else if (url.pathname === "/v1/org") body = routes.orgSearch?.(url);
+    else if (url.pathname === "/v1/event") body = routes.events?.(url);
+    else if (url.pathname === "/v1/org") body = await routes.orgSearch?.(url);
     else if (url.pathname.startsWith("/v1/org/id/"))
       body = routes.orgById?.(url);
     const status = typeof body === "number" ? body : 200;
@@ -140,9 +142,17 @@ describe("LastReviewedPage heading", () => {
     mockApi({});
     render(<LastReviewedPage />);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(
-      "Annual data review",
+      "Annual Map Review",
     );
     expect(await screen.findByText("March 1, 2027")).toBeTruthy();
+    expect(
+      screen
+        .getByRole("link", { name: "Learn how to update your region’s data" })
+        .getAttribute("href"),
+    ).toBe("https://help.f3nation.com/admin/annual-review/");
+    expect(
+      screen.getByText("Make sure every man can find his next workout."),
+    ).toBeTruthy();
     expect(screen.getByText("2026 review cycle")).toBeTruthy();
     expect(
       screen.getByText(
@@ -624,7 +634,7 @@ describe("LastReviewedPage prerender", () => {
     setUrl("?org=5&sort=name&dir=desc&page=3");
     const { renderToString } = await import("react-dom/server");
     const html = renderToString(<LastReviewedPage />);
-    expect(html).toContain("Annual data review");
+    expect(html).toContain("Annual Map Review");
     expect(html).toContain("Whole nation");
     expect(html).not.toContain('aria-sort="descending"');
     expect(html).toContain('aria-sort="ascending"');
@@ -1211,4 +1221,318 @@ describe("Independent dashboard requests", () => {
     expect(screen.getByText("22.6%")).toBeTruthy();
     expect(captureException).not.toHaveBeenCalled();
   });
+});
+
+const tree = [
+  {
+    id: 1,
+    parentId: null,
+    name: "Nation",
+    orgType: "nation",
+    lastAnnualReview: null,
+  },
+  {
+    id: 2,
+    parentId: 1,
+    name: "Southwest",
+    orgType: "sector",
+    lastAnnualReview: null,
+  },
+  {
+    id: 3,
+    parentId: 2,
+    name: "Kansas",
+    orgType: "area",
+    lastAnnualReview: null,
+  },
+  {
+    id: 4,
+    parentId: 3,
+    name: "Lake",
+    orgType: "region",
+    lastAnnualReview: "2026-12-14",
+  },
+  {
+    id: 5,
+    parentId: 1,
+    name: "Park",
+    orgType: "region",
+    lastAnnualReview: null,
+  },
+  {
+    id: 6,
+    parentId: 1,
+    name: "Empty",
+    orgType: "sector",
+    lastAnnualReview: null,
+  },
+];
+const hierarchyPage = { orgs: tree, total: tree.length };
+function choose(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+it("loads Sectors on demand, keeps skipped records in totals and leaves annual rows unchanged", async () => {
+  const orgSearch = vi.fn(() => hierarchyPage);
+  const dueRows = vi.fn(() => dueResponse());
+  mockApi({ orgSearch, dueRows });
+  render(<LastReviewedPage />);
+  await flush();
+  expect(orgSearch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("By organization"));
+  expect(
+    (await screen.findByLabelText<HTMLSelectElement>("Group by")).value,
+  ).toBe("sector");
+  expect(
+    screen.getByText("1 of 2 region records meet the cutoff"),
+  ).toBeTruthy();
+  expect(
+    screen.getByText(/0 of 1 region records outside this level/),
+  ).toBeTruthy();
+  expect(screen.getByText("No eligible records")).toBeTruthy();
+  choose("Review cutoff", "dec");
+  expect(
+    screen.getByText("0 of 2 region records meet the cutoff"),
+  ).toBeTruthy();
+  expect(window.location.search).toBe("?view=org&since=dec");
+  expect(screen.getByText("March 1, 2027")).toBeTruthy();
+  expect(dueRows).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByText("Overview"));
+  expect(window.location.search).toBe("");
+});
+
+it("drills to the AO record and returns via actual parents with the comparison cutoff", async () => {
+  setUrl("?view=org&since=dec");
+  const ao = {
+    id: 7,
+    parentId: 4,
+    orgType: "ao",
+    name: "Track",
+    lastAnnualReview: "2026-12-15",
+  };
+  mockApi({
+    orgSearch: (url) =>
+      url.searchParams.get("orgTypes") === "ao"
+        ? { orgs: [ao], total: 1 }
+        : hierarchyPage,
+    orgById: () => ({ org: ao }),
+    events: () => ({
+      events: [
+        {
+          id: 99,
+          name: "Dawn",
+          isActive: true,
+          isPrivate: false,
+          locationName: "Field",
+        },
+      ],
+      totalCount: 1,
+    }),
+  });
+  render(<LastReviewedPage />);
+  const drill = async (name: RegExp) =>
+    fireEvent.click(await screen.findByRole("button", { name }));
+  await drill(/^Southwest/);
+  expect(await screen.findByText("Territories")).toBeTruthy();
+  expect(
+    screen.getByText("No active organizations at this level."),
+  ).toBeTruthy();
+  choose("Group by", "area");
+  await drill(/^Kansas/);
+  await drill(/^Lake/);
+  await drill(/^Track/);
+  expect(await screen.findByText("Dawn")).toBeTruthy();
+  expect(screen.getByText("Field")).toBeTruthy();
+  expect(screen.getByText("1 of 1 AO record meets the cutoff")).toBeTruthy();
+  expect(screen.getByText(/Last reviewed: December 15, 2026/)).toBeTruthy();
+  expect(window.location.search).toBe("?org=7&view=org&since=dec");
+  await drill(/^Kansas/);
+  expect(await screen.findByRole("button", { name: /^Lake/ })).toBeTruthy();
+  expect(window.location.search).toBe("?org=3&view=org&since=dec");
+  await drill(/^F3 Nation/);
+  expect(await screen.findByText("Sectors")).toBeTruthy();
+});
+
+it("sorts and searches all pages without narrowing totals", async () => {
+  setUrl("?view=org&group=region");
+  const orgs = [
+    ...tree,
+    ...Array.from({ length: 25 }, (_, i) => ({
+      ...tree[4],
+      id: i + 10,
+      name: "River " + i,
+    })),
+  ];
+  mockApi({ orgSearch: () => ({ orgs, total: orgs.length }) });
+  render(<LastReviewedPage />);
+  const list = await screen.findByRole("list", {
+    name: "Organization standings",
+  });
+  const first = () => within(list).getAllByRole("button")[0]?.textContent;
+  expect(first()).toContain("Lake");
+  fireEvent.click(screen.getByRole("button", { name: "Next comparisons" }));
+  expect(document.activeElement === screen.getByText("26–27 of 27")).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Previous comparisons" }));
+  choose("Sort standings", "lowest");
+  expect(first()).toContain("Park");
+  choose("Sort standings", "name");
+  expect(first()).toContain("Lake");
+  choose("Find by name or parent", "kansas");
+  expect(screen.getByText("1–1 of 1")).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Incomplete only"));
+  expect(screen.getByText("No matching organizations.")).toBeTruthy();
+  choose("Find by name or parent", "");
+  expect(screen.getByText("1–25 of 26")).toBeTruthy();
+  expect(
+    screen.getByText("1 of 27 region records meet the cutoff"),
+  ).toBeTruthy();
+  choose("Group by", "sector");
+  expect(screen.getByText("Southwest")).toBeTruthy();
+});
+
+it("withholds incomplete standings and recovers without blocking the dashboard", async () => {
+  setUrl("?org=2&subs=0&view=org");
+  const orgSearch = vi
+    .fn()
+    .mockReturnValueOnce({ ...hierarchyPage, total: 101 })
+    .mockReturnValue(hierarchyPage);
+  mockApi({ orgSearch, orgById: () => ({ org: tree[1] }) });
+  render(<LastReviewedPage />);
+  expect(await screen.findByText(/Enable “Include sub-orgs”/)).toBeTruthy();
+  expect(orgSearch).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("Include sub-orgs"));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(screen.queryByText(/records meet the cutoff/)).toBeNull();
+  expect(screen.getByText("Records edited per week")).toBeTruthy();
+  fireEvent.click(retry);
+  expect(await screen.findByText("Territories")).toBeTruthy();
+  expect(captureException).toHaveBeenCalledOnce();
+});
+it("ignores campaign parameters after rollover and defaults invalid groupings to the next level", async () => {
+  setUrl("?org=3&view=org&group=sector&since=dec");
+  const future = {
+    thresholdDate: "2027-01-01",
+    deactivationDate: "2028-03-01",
+  };
+  mockApi({
+    orgById: () => ({ org: tree[2] }),
+    orgSearch: () => hierarchyPage,
+    dueRows: () => dueResponse(future),
+    progress: () => ({ ...emptyProgress, ...future }),
+    activity: () => ({ ...activity, ...future }),
+  });
+  render(<LastReviewedPage />);
+  expect(await screen.findByText("2027 review cycle")).toBeTruthy();
+  expect(await screen.findByText("Regions")).toBeTruthy();
+  expect(screen.queryByLabelText("Review cutoff")).toBeNull();
+  expect(
+    screen.getByText("0 of 1 region record meets the cutoff"),
+  ).toBeTruthy();
+  expect(screen.getByText(/January 1, 2027 or later ·/)).toBeTruthy();
+});
+
+it("discards a late load and retries rate limits without reporting them", async () => {
+  setUrl("?view=org");
+  const late = deferred<typeof hierarchyPage>();
+  const orgSearch = vi
+    .fn()
+    .mockReturnValueOnce(late.promise)
+    .mockReturnValueOnce(429)
+    .mockReturnValue(hierarchyPage);
+  mockApi({ orgSearch });
+  render(<LastReviewedPage />);
+  await screen.findByText("Loading organizations…");
+  fireEvent.click(screen.getByText("By type"));
+  late.resolve(hierarchyPage);
+  await flush();
+  expect(screen.queryByLabelText("Group by")).toBeNull();
+  fireEvent.click(screen.getByText("By organization"));
+  fireEvent.click(await screen.findByText("Retry"));
+  expect(captureException).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByText("Refresh standings"));
+  expect(await screen.findByText("Sectors")).toBeTruthy();
+});
+
+it("loads all nationwide AOs, preserving the selected comparison on a repeat click", async () => {
+  setUrl("?view=org&group=ao&since=dec");
+  const ao = {
+    id: 7,
+    parentId: 4,
+    orgType: "ao",
+    name: "Track",
+    lastAnnualReview: null,
+  };
+  const orgSearch = vi.fn((url: URL) =>
+    url.searchParams.get("orgTypes") === "ao"
+      ? { orgs: [ao], total: 1 }
+      : hierarchyPage,
+  );
+  mockApi({
+    orgSearch,
+    orgById: () => ({ org: ao }),
+    events: () => ({ events: [], totalCount: 0 }),
+  });
+  render(<LastReviewedPage />);
+  const track = await screen.findByRole("button", { name: /^Track/ });
+  expect(track.textContent).toContain("Last reviewed: Never");
+  fireEvent.click(screen.getByText("By organization"));
+  expect(window.location.search).toBe("?view=org&group=ao&since=dec");
+  expect(orgSearch.mock.calls[1]?.[0].searchParams.has("parentOrgIds")).toBe(
+    false,
+  );
+  fireEvent.click(track);
+  expect(await screen.findByText("No active public workouts.")).toBeTruthy();
+  expect(screen.getByText(/Last reviewed: Never · Below cutoff/)).toBeTruthy();
+});
+
+it("shows workouts without locations without counting them", async () => {
+  setUrl("?org=10&view=org");
+  mockApi({
+    orgSearch: () => hierarchyPage,
+    orgById: () => ({
+      org: {
+        id: 10,
+        name: "Track",
+        orgType: "ao",
+        parentId: 4,
+        lastAnnualReview: null,
+      },
+    }),
+    events: () => ({
+      events: [
+        {
+          id: 11,
+          name: "Run",
+          isActive: true,
+          isPrivate: false,
+          dayOfWeek: "monday",
+          startTime: "0530",
+          locationName: null,
+        },
+      ],
+      totalCount: 1,
+    }),
+  });
+  render(<LastReviewedPage />);
+  expect(await screen.findByText("No location listed")).toBeTruthy();
+  expect(screen.getByText("monday 05:30")).toBeTruthy();
+  expect(screen.getByText("0 of 1 AO record meets the cutoff")).toBeTruthy();
+});
+
+it("returns to the first comparison page when the cutoff changes eligibility", async () => {
+  setUrl("?view=org&group=region&since=dec");
+  const orgs = Array.from({ length: 26 }, (_, i) => ({
+    id: i + 1,
+    name: "Group " + i,
+    orgType: "region",
+    parentId: null,
+    lastAnnualReview: i === 0 ? null : "2026-02-01",
+  }));
+  mockApi({ orgSearch: () => ({ orgs, total: 26 }) });
+  render(<LastReviewedPage />);
+  fireEvent.click(await screen.findByLabelText("Incomplete only"));
+  fireEvent.click(screen.getByLabelText("Next comparisons"));
+  expect(screen.getByText("26–26 of 26")).toBeTruthy();
+  choose("Review cutoff", "annual");
+  expect(screen.getByText("1–1 of 1")).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Group 0/ })).toBeTruthy();
 });

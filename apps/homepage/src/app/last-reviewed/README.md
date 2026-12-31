@@ -1,4 +1,4 @@
-# `/last-reviewed` — annual data review
+# `/last-reviewed` — Annual Map Review
 
 Shows progress toward the review deadline, weekly maintenance activity and
 changes made during review above the list of active records due. Anyone can
@@ -12,8 +12,7 @@ for what counts as due, who may do what, and the acceptance criteria.
 
 The homepage is a static export (`output: "export"`). This route's shell is
 prerendered, and the list is fetched in the browser on every visit, so it
-reflects current data without a redeploy. The view (org, sub-org toggle, sort and
-page) lives in the URL: `_lib/use-view-state.ts` reads it with
+reflects current data without a redeploy. The view (org, sub-org toggle, sort, page and comparison settings) lives in the URL: `_lib/use-view-state.ts` reads it with
 `useSyncExternalStore` and writes it with `history.replaceState`.
 
 ## Data
@@ -26,6 +25,12 @@ page) lives in the URL: `_lib/use-view-state.ts` reads it with
 - `GET /v1/org?searchTerm=…`: the org picker's search. Signed-out, it returns
   only active orgs in active branches, so only those can be picked.
 - `GET /v1/org/id/{id}`: the name of the org a shared link names
+
+By organization reads paged `GET /v1/org` results for the hierarchy and
+review dates. It requests AOs only for AO comparisons and uses
+`GET /v1/event?aoIds=…` for the selected AO’s public workout list.
+These pages are separate reads, not a single database snapshot. Refresh
+standings to reload them. The comparison cutoff never changes the annual list.
 
 The dashboard refreshes independently of the list so unavailable history
 does not block review. Both summaries follow the org and sub-org selection,
@@ -43,9 +48,11 @@ last-reviewed/
 ├── _components/
 │   ├── last-reviewed-page.tsx  # Heading, filters, table and paging
 │   ├── review-dashboard.tsx    # Progress, weekly activity and campaign figures
+│   ├── organization-progress.tsx # Comparison controls, rows and AO details
 │   └── org-picker.tsx          # Debounced org search, as a combobox
 └── _lib/
     ├── api.ts                  # Browser fetch helpers
+    ├── comparison.ts          # Parent paths and qualifying counts
     ├── display.ts              # Deadline, dates, type labels, admin links
     ├── types.ts                # Response shapes
     ├── url-state.ts            # Parse and write the URL's view

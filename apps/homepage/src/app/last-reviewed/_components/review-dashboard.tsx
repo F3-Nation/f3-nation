@@ -7,11 +7,12 @@ import type {
   ReviewActivity,
   ReviewCycle,
 } from "../_lib/types";
+import { OrganizationProgress } from "./organization-progress";
+import type { ComparisonProps } from "./organization-progress";
 import type { ViewState } from "../_lib/url-state";
-import { formatReviewDate } from "../_lib/display";
+import { completion, formatReviewDate } from "../_lib/display";
 import { ApiError, fetchProgress, fetchActivity } from "../_lib/api";
 
-type Scope = Pick<ViewState, "orgId" | "includeDescendants">;
 const card = "min-w-0 rounded-xl border bg-white p-4 sm:p-6";
 const heading = "text-lg font-bold tracking-tight";
 const caption = "text-sm text-slate-600";
@@ -36,39 +37,17 @@ function percent(n: number, total: number) {
   return total ? `${((100 * n) / total).toFixed(1)}%` : "—";
 }
 
-function completion(n: number, total: number) {
-  return total ? `${(Math.floor((1000 * n) / total) / 10).toFixed(1)}%` : "—";
-}
-
 function Progress({
   groups,
   asOf,
   filtered,
-}: ReviewProgress & { filtered: boolean }) {
-  const [byType, setByType] = useState(false);
+  byType,
+}: ReviewProgress & { filtered: boolean; byType: boolean }) {
   const total = groups.reduce((sum, g) => sum + g.total, 0);
   const qualifying = groups.reduce((sum, g) => sum + g.qualifying, 0);
   const complete = completion(qualifying, total);
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="progress" className={heading}>
-          Review progress
-        </h2>
-        <div className="flex rounded-lg bg-slate-100 p-1 text-xs font-semibold text-slate-600">
-          {["Overview", "By type"].map((mode, i) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={byType === (i === 1)}
-              onClick={() => setByType(i === 1)}
-              className="rounded-md px-2 py-1.5 aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow-sm"
-            >
-              {mode}
-            </button>
-          ))}
-        </div>
-      </div>
       <time className={caption} dateTime={asOf}>
         {timestamp.format(new Date(asOf))}
       </time>
@@ -94,7 +73,7 @@ function Progress({
                 </div>
                 <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200">
                   <div
-                    className="h-full bg-teal-700"
+                    className="h-full bg-black"
                     style={{ width: size ? ratio : 0 }}
                   />
                 </div>
@@ -108,7 +87,7 @@ function Progress({
             className="grid size-28 place-items-center rounded-full bg-slate-200 p-2.5 sm:size-44 sm:p-4"
             style={{
               backgroundImage: total
-                ? `conic-gradient(#087968 ${complete}, #e5eaf1 0)`
+                ? `conic-gradient(black ${complete}, #c8102e 0)`
                 : undefined,
             }}
           >
@@ -136,7 +115,7 @@ function Progress({
                 <dt>
                   {i < 2 && (
                     <span
-                      className={`mr-1.5 inline-block size-2.5 rounded-xs ${i === 0 ? "bg-teal-700" : "bg-slate-200"}`}
+                      className={`mr-1.5 inline-block size-2.5 rounded-xs ${i === 0 ? "bg-black" : "bg-[#c8102e]"}`}
                     />
                   )}
                   {label}
@@ -213,7 +192,7 @@ function Weekly({ weeks, asOf }: ReviewActivity) {
                 </strong>
                 <div
                   aria-hidden="true"
-                  className={`w-3/5 max-w-10 shrink-0 rounded-t-md ${i === 6 ? "bg-red-700" : "bg-slate-400"}`}
+                  className={`w-3/5 max-w-10 shrink-0 rounded-t-md ${i === 6 ? "bg-[#c8102e]" : "bg-neutral-400"}`}
                   style={{ height: percent(n ?? 0, max) }}
                 />
                 <time
@@ -291,7 +270,7 @@ function Campaign({
                   {i === 1 && (
                     <>
                       {" "}
-                      <span className="inline-block rounded-md bg-teal-50 px-1.5 py-1 align-middle text-xs text-teal-800">
+                      <span className="inline-block rounded-md bg-neutral-100 px-1.5 py-1 align-middle text-xs text-neutral-900">
                         {percent(campaign.withEdits, campaign.qualifying)}
                       </span>
                     </>
@@ -370,11 +349,18 @@ function matchesCycle(summary: ReviewCycle, cycle: ReviewCycle) {
 }
 
 export function ReviewDashboard({
-  orgId,
-  includeDescendants,
+  view,
+  onPick,
+  onCompare,
   cycle,
   refreshList,
-}: Scope & { cycle?: ReviewCycle; refreshList: () => void }) {
+}: Pick<ComparisonProps, "onPick" | "onCompare"> & {
+  view: ViewState;
+  cycle?: ReviewCycle;
+  refreshList: () => void;
+}) {
+  const { orgId, includeDescendants, comparison } = view;
+  const [byType, setByType] = useState(false);
   const [progressState, setProgress] = useState<Summary<ReviewProgress>>();
   const [activityState, setActivity] = useState<Summary<ReviewActivity>>();
   const totals = progressState?.data;
@@ -425,19 +411,52 @@ export function ReviewDashboard({
   }, [orgId, includeDescendants]);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <section aria-labelledby="progress" className={card}>
-        {progress && progressState?.stale && (
+      <section
+        aria-labelledby="progress"
+        className={comparison ? `${card} lg:col-span-2` : card}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="progress" className={heading}>
+            Review progress
+          </h2>
+          <div className="flex flex-wrap rounded-lg bg-slate-100 p-1 text-xs font-semibold text-slate-600">
+            {["Overview", "By type", "By organization"].map((mode, i) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={(comparison ? 2 : byType ? 1 : 0) === i}
+                onClick={() => {
+                  if (i === 2 && comparison) return;
+                  setByType(i === 1);
+                  onCompare(i === 2 ? { december: false } : undefined);
+                }}
+                className="rounded-md px-2 py-1.5 aria-pressed:bg-white aria-pressed:text-slate-950 aria-pressed:shadow-sm"
+              >
+                {mode}
+              </button>
+            ))}
+          </div>
+        </div>
+        {!comparison && progress && progressState?.stale && (
           <p role="status">
             Progress refresh failed. Showing the last available figures.
           </p>
         )}
-        {progress ? (
-          <Progress {...progress} filtered={orgId != null} />
+        {comparison && orgId != null && !includeDescendants ? (
+          <p>Enable “Include sub-orgs” to compare organizations.</p>
+        ) : comparison && reference ? (
+          <OrganizationProgress
+            key={String(comparison.group === "ao")}
+            scope={orgId}
+            comparison={comparison}
+            threshold={reference.thresholdDate}
+            onCompare={onCompare}
+            onPick={onPick}
+          />
+        ) : progress ? (
+          <Progress byType={byType} {...progress} filtered={orgId != null} />
         ) : (
           <>
-            <h2 id="progress" className={heading}>
-              Review progress
-            </h2>
             <p className={caption}>
               {progress === null
                 ? "Progress unavailable."
@@ -446,7 +465,10 @@ export function ReviewDashboard({
           </>
         )}
       </section>
-      <section aria-labelledby="weekly" className={card}>
+      <section
+        aria-labelledby="weekly"
+        className={comparison ? `${card} lg:col-span-2` : card}
+      >
         <h2 id="weekly" className={heading}>
           Records edited per week
         </h2>

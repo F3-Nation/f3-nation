@@ -1,8 +1,16 @@
 import type { SortDir, SortKey } from "./types";
 import { PAGE_SIZE, SORT_KEYS } from "./types";
 
+export const levels = ["sector", "territory", "area", "region", "ao"] as const;
+export type Level = (typeof levels)[number];
+export interface Comparison {
+  group?: Level;
+  december: boolean;
+}
+
 /** What the page shows, kept in the URL so a view can be shared. */
 export interface ViewState {
+  comparison?: Comparison;
   orgId: number | null;
   includeDescendants: boolean;
   sortBy: SortKey;
@@ -43,6 +51,13 @@ export function parseViewState(search: string): ViewState {
   const sort = params.get("sort");
   const dir = params.get("dir");
   return {
+    comparison:
+      params.get("view") === "org"
+        ? {
+            group: levels.find((type) => type === params.get("group")),
+            december: params.get("since") === "dec",
+          }
+        : undefined,
     orgId: positiveInt(params.get("org"), MAX_ORG_ID),
     includeDescendants:
       flag(params.get("subs")) ?? DEFAULT_VIEW.includeDescendants,
@@ -60,6 +75,11 @@ export function viewStateQuery(state: ViewState): string {
   if (state.sortBy !== DEFAULT_VIEW.sortBy) params.set("sort", state.sortBy);
   if (state.sortDir !== DEFAULT_VIEW.sortDir) params.set("dir", state.sortDir);
   if (state.page !== DEFAULT_VIEW.page) params.set("page", String(state.page));
+  if (state.comparison) {
+    params.set("view", "org");
+    if (state.comparison.group) params.set("group", state.comparison.group);
+    if (state.comparison.december) params.set("since", "dec");
+  }
   const query = params.toString();
   return query ? `?${query}` : "";
 }
