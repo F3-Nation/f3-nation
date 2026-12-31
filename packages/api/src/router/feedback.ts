@@ -55,7 +55,7 @@ const resolveSubmitter = (
   }
   if (contactEmail) {
     throw new ORPCError("BAD_REQUEST", {
-      message: "contactEmail is only for API keys; your account email is used",
+      message: "contactEmail is only for API keys; your account identifies you",
     });
   }
   return {

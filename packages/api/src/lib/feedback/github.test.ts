@@ -134,6 +134,10 @@ describe("GitHubDestination", () => {
     const { payload } = await jwtVerify(jwt, publicKey, { issuer: "123" });
     // GitHub refuses a token that lasts more than 10 minutes.
     expect(payload.exp! - payload.iat!).toBeLessThanOrEqual(600);
+    // Backdated, in case GitHub's clock is behind.
+    expect(payload.iat!).toBeLessThanOrEqual(
+      Math.floor(Date.now() / 1000) - 60,
+    );
     expect(sentBody(0)).toEqual({
       repositories: ["feedback-test"],
       permissions: { issues: "write" },
@@ -147,6 +151,17 @@ describe("GitHubDestination", () => {
     expect(sent).toContain("F3 user 41");
     expect(sent).not.toContain("Slaw Dog");
     expect(sent).not.toContain("slaw@example.test");
+  });
+
+  it("shows a plain id when Admin's address isn't known", async () => {
+    const saved = { ...mockEnv };
+    mockEnv.NEXT_PUBLIC_CHANNEL = "branch";
+    mockEnv.NEXT_PUBLIC_ADMIN_URL = "";
+    try {
+      expect((await createdIssue()).body).toContain("**From:** F3 user 41\n");
+    } finally {
+      Object.assign(mockEnv, saved);
+    }
   });
 
   it("shows an API key's id, and never its contact email", async () => {
@@ -196,6 +211,23 @@ describe("GitHubDestination", () => {
 
     expect(body).toContain(`\`\`\`text\n${cleaned}\n\`\`\``);
     expect(title).toBe(`Feedback (Bug): ${cleaned}`);
+  });
+
+  it.each([
+    ["+1 555-123-4567\n555-987-6543", "[phone removed]\n[phone removed]"],
+    ["+44 20 7946 0958\n555-987-6543", "[phone removed]\n[phone removed]"],
+    [
+      "+1 555-123-4567\n2 people saw 3 errors",
+      "[phone removed]\n2 people saw 3 errors",
+    ],
+    [
+      "+44 20 7946 0958\n2 people saw 3 errors",
+      "[phone removed]\n2 people saw 3 errors",
+    ],
+  ])("stops at the end of the number in %j", async (message, cleaned) => {
+    const { body } = await createdIssue({ message });
+
+    expect(body).toContain(`\`\`\`text\n${cleaned}\n\`\`\``);
   });
 
   it("removes contact details from the page and browser too", async () => {
@@ -312,7 +344,16 @@ describe("GitHubDestination", () => {
       "says nothing was created when GitHub refuses the issue with %i",
       async (status) => {
         failWith(ok, () =>
-          Promise.resolve(json(status, { message: "slaw@example.test" })),
+          Promise.resolve(
+            new Response(JSON.stringify({ message: "slaw@example.test" }), {
+              status,
+              headers: {
+                "x-github-request-id": "ABCD:1234",
+                "x-ratelimit-remaining": "0",
+                "retry-after": "60",
+              },
+            }),
+          ),
         );
 
         await expect(destination().submit(feedback)).rejects.toMatchObject({
@@ -321,10 +362,33 @@ describe("GitHubDestination", () => {
         expect(fetchMock).toHaveBeenCalledTimes(2);
         expect(logError).toHaveBeenCalledExactlyOnceWith(
           "api.feedback.github_failed",
-          { step: "issue", status },
+          {
+            step: "issue",
+            status,
+            githubRequestId: "ABCD:1234",
+            rateLimitRemaining: "0",
+            retryAfter: "60",
+            userId: 41,
+          },
         );
       },
     );
+
+    it("logs which API key's message was lost, and not its contact email", async () => {
+      failWith(ok, () => Promise.reject(new TypeError("reset")));
+
+      await expect(
+        destination().submit({
+          ...feedback,
+          submitter: { kind: "apiKey", apiKeyId: 9, email: "web@example.test" },
+        }),
+      ).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        "api.feedback.github_failed",
+        { step: "issue", status: undefined, apiKeyId: 9 },
+        expect.any(TypeError),
+      );
+    });
 
     it.each([
       ["a server error", () => Promise.resolve(json(502, {}))],

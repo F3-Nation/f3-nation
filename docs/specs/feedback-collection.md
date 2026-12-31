@@ -42,7 +42,7 @@ it is kept is up to the tool that holds it.
 - **AC-2** — GIVEN an API key WHEN it submits without a contact email THEN the
   call fails with `BAD_REQUEST` and no ticket is created. GIVEN a signed-in
   person WHEN they send a contact email THEN the same happens, because their
-  account's email is used.
+  account already identifies them.
 - **AC-3** — GIVEN a caller with no valid credential, an API key with no role
   that grants access, or an API key naming an acting user WHEN they submit THEN
   the call is refused and no ticket is created. A call with no `client` header
@@ -101,6 +101,9 @@ resource, so there is no per-org check.
 
 - Events/metrics emitted via `@acme/logger`:
   - `api.feedback.github_failed`: `step` (`sign_in` or `issue`) and GitHub's
-    `status`, when it answered.
+    `status`, when it answered. For `issue` it also holds the submitter's
+    `userId` or `apiKeyId`, and for an error answer `githubRequestId`,
+    `rateLimitRemaining` and `retryAfter`, which tell a rate limit from a
+    missing permission.
   - `api.feedback.submit_failed`: an unexpected failure in a destination.
 - Neither holds the message, a name or an email address.

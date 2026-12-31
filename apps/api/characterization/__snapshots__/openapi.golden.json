@@ -10762,7 +10762,7 @@
                     "type": "string"
                   },
                   "contactEmail": {
-                    "description": "The sender's email. Required with an API key, and refused from a signed-in person, whose account email is used. A public ticket never shows it, so support can't see it there.",
+                    "description": "The sender's email. Required with an API key, and refused from a signed-in person, who is identified by their account. A public ticket never holds it, so keep your own record if you need to reach the sender.",
                     "format": "email",
                     "maxLength": 320,
                     "type": "string"

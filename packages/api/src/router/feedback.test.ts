@@ -213,12 +213,38 @@ describe("feedback.submit", () => {
     }
   });
 
-  it("accepts submissions again once the hour has passed", async () => {
+  it("counts attempts that failed at the destination", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
-      for (let i = 0; i < 10; i++) await submit();
-      vi.setSystemTime(Date.now() + 60 * 60 * 1000 + 1);
+      config.submit.mockRejectedValue(new ORPCError("GATEWAY_TIMEOUT"));
+      for (let i = 0; i < 10; i++) {
+        await expect(submit()).rejects.toMatchObject({
+          code: "GATEWAY_TIMEOUT",
+        });
+      }
 
+      await expect(submit()).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+      });
+      expect(config.submit).toHaveBeenCalledTimes(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts submissions again only once the hour has passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.now();
+      for (let i = 0; i < 10; i++) await submit();
+
+      vi.setSystemTime(start + 59 * 60 * 1000);
+      await expect(submit()).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+        message: expect.stringContaining("Try again in 1 min") as string,
+      });
+
+      vi.setSystemTime(start + 60 * 60 * 1000 + 1);
       await expect(submit()).resolves.toMatchObject({ reference: "#42" });
     } finally {
       vi.useRealTimers();

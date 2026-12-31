@@ -57,6 +57,12 @@ const describeSubmitter = (submitter: FeedbackSubmitter): string => {
   return url ? `[${name}](${url})` : name;
 };
 
+/** Says whose message was lost, without their name or email. */
+const submitterIdOf = (submitter: FeedbackSubmitter) =>
+  submitter.kind === "user"
+    ? { userId: submitter.userId }
+    : { apiKeyId: submitter.apiKeyId };
+
 const titleOf = ({ type, message }: Feedback): string => {
   const [firstLine = ""] = removeContactDetails(message).split(/[\r\n]/);
   // By code point, so the cut can't leave half an emoji.
@@ -138,6 +144,7 @@ export class GitHubDestination implements FeedbackDestination {
     token: string,
     signal: AbortSignal,
   ): Promise<FeedbackTicket> {
+    const submitterId = submitterIdOf(feedback.submitter);
     let status: number | undefined;
     try {
       const response = await this.post(
@@ -155,9 +162,21 @@ export class GitHubDestination implements FeedbackDestination {
         const issue = issueSchema.parse(await response.json());
         return { reference: `#${issue.number}`, url: issue.html_url };
       }
-      logError("api.feedback.github_failed", { step: "issue", status });
+      // Never the response body: it can repeat what the person wrote.
+      logError("api.feedback.github_failed", {
+        step: "issue",
+        status,
+        githubRequestId: response.headers.get("x-github-request-id"),
+        rateLimitRemaining: response.headers.get("x-ratelimit-remaining"),
+        retryAfter: response.headers.get("retry-after"),
+        ...submitterId,
+      });
     } catch (error) {
-      logError("api.feedback.github_failed", { step: "issue", status }, error);
+      logError(
+        "api.feedback.github_failed",
+        { step: "issue", status, ...submitterId },
+        error,
+      );
     }
     // Only a redirect or a 4xx is a clear refusal. After a server error, a
     // timeout or an unreadable reply, the issue may exist.

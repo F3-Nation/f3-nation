@@ -7,15 +7,18 @@
 const EMAIL =
   /[\p{L}\p{M}\p{N}_.%+'-]{1,64}(?:@|%40)[\p{L}\p{M}\p{N}_-]{1,63}(?:\.[\p{L}\p{M}\p{N}_-]{1,63})+/giu;
 // \u2010-\u2015 are the hyphens and dashes phones and word processors insert.
-const INTERNATIONAL_PHONE = /\+\d[\d\s().\u2010-\u2015-]{6,18}\d/g;
+// Stops at a line break, so it can't take in digits that start the next line.
+const INTERNATIONAL_PHONE = /\+\d(?:[\d().\u2010-\u2015-]|[^\S\r\n]){6,18}\d/g;
 const NORTH_AMERICAN_PHONE =
-  /(?<!\d)(?:1[\s.-]?)?\(?\d{3}\)?[\s.\u2010-\u2015-]{0,3}\d{3}[\s.\u2010-\u2015-]{0,3}\d{4}(?!\d)/g;
+  /(?<!\d)(?:\+?1[\s.\u2010-\u2015-]?)?\(?\d{3}\)?[\s.\u2010-\u2015-]{0,3}\d{3}[\s.\u2010-\u2015-]{0,3}\d{4}(?!\d)/g;
 
+// North American first: the international pattern has no fixed length, so it
+// would run on into a number that follows a +1 number.
 export const removeContactDetails = (text: string): string =>
   text
     .replace(EMAIL, "[email removed]")
-    .replace(INTERNATIONAL_PHONE, "[phone removed]")
-    .replace(NORTH_AMERICAN_PHONE, "[phone removed]");
+    .replace(NORTH_AMERICAN_PHONE, "[phone removed]")
+    .replace(INTERNATIONAL_PHONE, "[phone removed]");
 
 /**
  * Breaks a line at the last space within 100 characters, because GitHub makes
