@@ -27,7 +27,7 @@ const LABEL = "ready for human review";
 const BOT_LOGINS = [
   "coderabbitai",
   "greptile-apps",
-  "qodo-free-for-open-source-projects",
+  "qodo-code-review",
 ];
 
 // GitHub reports a skipped job's conclusion as "skipped", and a job-level
