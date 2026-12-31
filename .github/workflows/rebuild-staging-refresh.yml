@@ -184,4 +184,6 @@ jobs:
           gcloud run jobs update "${JOB}" --project "${PROJECT}" --region "${REGION}" \
             --image "${IMAGE}"
           echo "### ${JOB} now runs ${IMAGE_BASE}:${TAG}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Image: ${IMAGE}. Running a refresh requires a separate decision." >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: ${IMAGE}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Running a refresh requires a separate decision." >> "$GITHUB_STEP_SUMMARY"

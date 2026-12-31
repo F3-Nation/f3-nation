@@ -13,6 +13,11 @@
 -- membership would be circular (tackle was a member of spuds). staging_refresh is new,
 -- so nobody should be a member of it; if that error appears, someone is.
 \set ON_ERROR_STOP on
+DO $$ BEGIN
+  IF current_database() <> 'f3_staging' THEN
+    RAISE EXCEPTION 'staging-login.sql runs only on f3_staging, not %', current_database();
+  END IF;
+END $$;
 \getenv pw STAGING_REFRESH_PW
 \getenv pwset STAGING_REFRESH_PW_SET
 

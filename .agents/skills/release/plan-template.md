@@ -28,7 +28,7 @@ Every command below is a block to copy, and every check prints `true` or `false`
 
 ## Stop rule
 
-If anything under **Stop if** happens, pause and post in `#monorepo` what happened. Approve no more deployments until you've decided what to do next; ask a codeowner there when you want a second opinion.
+Except for the Staging refresh follow-up in Step 5, if anything under **Stop if** happens, pause and post in `#monorepo` what happened. Approve no more deployments until you've decided what to do next; ask a codeowner there when you want a second opinion.
 
 ---
 
@@ -70,6 +70,25 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   ```
 
   - **Stop if:** the proxy exits or either line prints `false`.
+
+<!-- OPTIONAL (Production migration only): -->
+
+- [ ] **Check refresh access before making changes.** Start the Staging proxy in another terminal. Use your own read-only `staging` service for `f3_staging` at 127.0.0.1:5482. Owner: Release lead
+
+  ```bash
+  cloud-sql-proxy f3data:us-central1:f3data-nonprod --port 5482
+  ```
+
+  ```bash
+  gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 >/dev/null && echo "refresh job readable: true" || echo "refresh job readable: false"
+  if STAGING=$(psql "service=staging" -X -v ON_ERROR_STOP=1 -Atc "SELECT current_database() = 'f3_staging'") && [ "$STAGING" = t ]; then
+    echo "Staging login connects: true"
+  else
+    echo "Staging login connects: false"
+  fi
+  ```
+
+  - **Stop if:** either check is missing or false. Keep both proxies available through Step 5.
 
 <!-- OPTIONAL (Production only; one item per app in the release deployed by its stacks): -->
 
@@ -245,9 +264,11 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 <!-- OPTIONAL (Production migration only): -->
 
-- [ ] **Record the refresh image before migrating.** The migration can start an image rebuild automatically. Keep this terminal open. Save the baseline privately. Stop on `false`, missing evidence or any active execution in the Cloud Run executions list (the command checks only the latest). If setup deployed a tag, match the job deployment to its successful Cloud Build by timestamp and exact tagged image. Supply that build’s full pushed image digest when prompted, not the tag’s current target. Stop if the mapping is ambiguous. Never replace the baseline on retry. Owner: Release lead
+- [ ] **Record the refresh image before migrating.** The migration can start an image rebuild automatically. Run from the repository root. Keep the private, release-specific record in `.personal/` through rollback. A retry reuses it; if lost after migration, stop rather than recording the new image as the old one. Stop on `false`, missing evidence or any active execution in the Cloud Run executions list (the command checks only the latest). If setup deployed a tag, match the job deployment to its successful Cloud Build by timestamp and exact tagged image. Set `VERIFIED_IMAGE` below to that build’s full pushed image digest, not the tag’s current target. Stop if the mapping is ambiguous. Never replace the baseline on retry. Owner: Release lead
 
   ```bash
+  VERIFIED_IMAGE=paste-only-if-the-job-shows-a-tag
+  BASELINE=.personal/refresh-{{RELEASE_SHA}}.json
   refresh_state() {
     (set -o pipefail
       gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 --format=json |
@@ -262,27 +283,39 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
                      (.state | IN("EXECUTION_SUCCEEDED","EXECUTION_FAILED","EXECUTION_CANCELLED")))))'
     )
   }
-  record_baseline() {
-    BEFORE=$(refresh_state) || return 1
-    PREVIOUS_IMAGE=$(jq -r .image <<<"$BEFORE")
-    case "$PREVIOUS_IMAGE" in
-      *@sha256:*) ;;
-      *)
-        printf 'Deployed tag: %s. Paste verified build image@sha256 digest: ' "$PREVIOUS_IMAGE" >&2
-        repository=${PREVIOUS_IMAGE%:*}
-        read -r PREVIOUS_IMAGE || return 1
-        jq -en --arg image "$PREVIOUS_IMAGE" --arg repo "$repository" \
-          '($image | startswith($repo + "@sha256:")) and ($image | test("@sha256:[0-9a-f]{64}$"))' >/dev/null || return 1 ;;
-    esac
+  load_baseline() {
+    jq -ces 'select(length == 1) | .[0] |
+      select((.previous | test("^[^@]+@sha256:[0-9a-f]{64}$")) and
+             (.count | type == "number") and (.count == 0 or (.latest | type == "string")))' "$BASELINE"
   }
-  if record_baseline; then
+  record_baseline() (
+    umask 077
+    mkdir -p .personal || exit 1
+    if [ ! -e "$BASELINE" ]; then
+      state=$(refresh_state) || exit 1
+      image=$(jq -er .image <<<"$state") || exit 1
+      case "$image" in
+        *@sha256:*) previous=$image ;;
+        *)
+          printf 'Deployed tag: %s\n' "$image" >&2
+          previous=$VERIFIED_IMAGE
+          jq -en --arg image "$previous" --arg repo "${image%:*}" \
+            '($image | startswith($repo + "@sha256:")) and ($image | test("@sha256:[0-9a-f]{64}$"))' >/dev/null || exit 1 ;;
+      esac
+      set -C
+      jq -c --arg previous "$previous" '. + {previous: $previous}' <<<"$state" >"$BASELINE" || exit 1
+    fi
+    load_baseline
+  )
+  if saved=$(record_baseline); then
+    BEFORE=$saved
+    PREVIOUS_IMAGE=$(jq -r .previous <<<"$BEFORE")
     echo "baseline recorded: true"
-    printf '%s\n' "$PREVIOUS_IMAGE"
+    printf '%s\n' "$BEFORE"
   else
-    BEFORE=
     echo "baseline recorded: false"
+    echo "Check job access, active executions, verified digest and private baseline file."
   fi
-  printf '%s\n' "$BEFORE"
   ```
 
 <!-- OPTIONAL (only if a migration merges, moves or deletes rows): -->
@@ -348,13 +381,9 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 ### Step 5: Staging refresh follow-up
 
-{{REFRESH_RISKS}} Check effective access, not just the migration text. This step does not authorize a refresh.
+{{REFRESH_RISKS}} Check effective access, not just the migration text. This step does not authorize a refresh. A stop in this step holds the next Staging refresh, not this release: post it in `#monorepo` so nobody runs the refresh until it's fixed, and still return to your branch.
 
-- [ ] **Check both databases read-only.** Keep the Production proxy running. Start the Staging proxy in another terminal if needed. Use your own read-only `staging` service on 127.0.0.1:5482 for `f3_staging`. Owner: Release lead
-
-  ```bash
-  cloud-sql-proxy f3data:us-central1:f3data-nonprod --port 5482
-  ```
+- [ ] **Check both databases read-only.** Use the proxies and read-only services from Step 0. Restart any stopped proxy before checking. Owner: Release lead
 
   ```bash
   if REPORT=$(psql "service=prod" -X -qAt -v ON_ERROR_STOP=1 -c 'BEGIN READ ONLY' \
@@ -394,16 +423,37 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
     `rebuild started: false` means no run was created (the line after it says why); `run found: false` means it started but `gh` printed no link, so check the Actions page instead of starting another.
 
-- [ ] **Verify the image without running the job.** In the same terminal, repeat the pre-migration job lookup. Match the deployed digest to the successful build's pushed digest and verify the execution count and latest execution are unchanged. Stop on `false`, missing evidence or a mismatch. Retain the previous digest for image-only rollback as described in `docs/STAGING_REFRESH.md#check-refresh-access`. Running the refresh requires a separate decision. Owner: Release lead
+- [ ] **Verify the image without running the job.** From the repository root, set `EXPECTED_IMAGE` to the full image digest from the rebuild summary. The block reloads the private baseline, even in a new terminal. Match the deployed digest to the successful build's pushed digest and verify the execution count and latest execution are unchanged. Stop on `false`, missing evidence or a mismatch. Retain the previous digest for image-only rollback as described in `docs/STAGING_REFRESH.md#check-refresh-access`. Running the refresh requires a separate decision. Owner: Release lead
 
   ```bash
-  printf 'Paste the full image@sha256 digest from the successful rebuild summary: '
-  read -r EXPECTED_IMAGE
-  if AFTER=$(refresh_state) && [ -n "$BEFORE" ] &&
+  EXPECTED_IMAGE=paste-the-full-image-digest-from-the-rebuild-summary
+  BASELINE=.personal/refresh-{{RELEASE_SHA}}.json
+  refresh_state() {
+    (set -o pipefail
+      gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 --format=json |
+        jq -ce '{
+          image: .spec.template.spec.template.spec.containers[0].image,
+          count: .status.executionCount,
+          latest: .status.latestCreatedExecution.name,
+          state: .status.latestCreatedExecution.completionStatus
+        } | select((.image | test("^[^@]+(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_.-]+)$")) and
+                   (.count | type == "number") and
+                   (.count == 0 or ((.latest | type == "string") and
+                     (.state | IN("EXECUTION_SUCCEEDED","EXECUTION_FAILED","EXECUTION_CANCELLED")))))'
+    )
+  }
+  load_baseline() {
+    jq -ces 'select(length == 1) | .[0] |
+      select((.previous | test("^[^@]+@sha256:[0-9a-f]{64}$")) and
+             (.count | type == "number") and (.count == 0 or (.latest | type == "string")))' "$BASELINE"
+  }
+  AFTER=
+  if BEFORE=$(load_baseline) && PREVIOUS_IMAGE=$(jq -er .previous <<<"$BEFORE") && AFTER=$(refresh_state) &&
     jq -en --argjson before "$BEFORE" --argjson after "$AFTER" --arg image "$EXPECTED_IMAGE" \
       '($image | test("@sha256:[0-9a-f]{64}$")) and $after.image == $image and $after.count == $before.count and $after.latest == $before.latest' >/dev/null; then
     echo "image verified and no new execution: true"
   else
+    printf 'before:   %s\nafter:    %s\nexpected: %s\n' "${BEFORE:-missing}" "${AFTER:-lookup failed, or the latest execution is still active}" "$EXPECTED_IMAGE"
     echo "image verified and no new execution: false"
   fi
   ```

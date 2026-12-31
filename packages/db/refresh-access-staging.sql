@@ -44,6 +44,15 @@ SELECT 'staging_refresh', 'REVIEW LOGIN', NULL, NULL, NULL
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'staging_refresh' AND rolcanlogin
   AND (rolvaliduntil IS NULL OR rolvaliduntil > now()))
 UNION ALL
+SELECT rolname, 'REVIEW ROLE ATTRIBUTES', NULL, NULL, NULL
+FROM pg_roles WHERE rolname = 'staging_refresh'
+  AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
+UNION ALL
+SELECT r.rolname, 'REVIEW MEMBERSHIP', NULL, NULL, NULL
+FROM pg_roles r
+WHERE pg_has_role(to_regrole('staging_refresh')::oid, r.oid, 'MEMBER')
+  AND (r.rolname IN ('postgres', 'cloudsqlsuperuser', 'cloudsqladmin') OR starts_with(r.rolname, 'pg_'))
+UNION ALL
 SELECT quote_ident(nspname), 'REVIEW SCHEMA USAGE', pg_get_userbyid(nspowner), NULL, NULL
 FROM pg_namespace
 WHERE (nspname = 'drizzle' OR oid IN (SELECT oid FROM load_schemas)

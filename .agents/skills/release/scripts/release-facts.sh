@@ -16,7 +16,7 @@ set -euo pipefail
 RELEASE_TITLE='chore: release main'
 RELEASE_AUTHOR='app/f3-nation-release-please'
 # SQL can flag risks for review, not prove the login's effective access.
-REFRESH_ACCESS_PATTERN='CREATE[[:space:]]+(TABLE|SEQUENCE|SCHEMA)|OWNER[[:space:]]+TO|REVOKE|audit\.enable_tracking'
+REFRESH_ACCESS_PATTERN='CREATE[[:space:]]+(TABLE|SEQUENCE|SCHEMA|MATERIALIZED[[:space:]]+VIEW)|(^|[^[:alnum:]_])(small|big)?serial([^[:alnum:]_]|$)|AS[[:space:]]+IDENTITY|ROW[[:space:]]+LEVEL[[:space:]]+SECURITY|OWNER[[:space:]]+TO|REVOKE|audit\.enable_tracking'
 # Files whose change can mean a deployed env var or secret must change too.
 ENV_FILE_PATTERN='(^|/)\.env[^/]*\.example$|(^|/)env\.ts$|(^|/)cloud-run-env[^/]*\.sh$|(^|/)turbo\.json$'
 
@@ -115,7 +115,7 @@ while IFS= read -r file; do
   # Read the whole file before matching: grep -q stops at the first match, and
   # a large file piped into it would fail with SIGPIPE and read as no match.
   sql="$(git show "$release_sha:$file")" || die "can't read $file at $release_sha"
-  if grep -Eiq "$REFRESH_ACCESS_PATTERN" <<<"$sql"; then
+  if grep -Eiq "$REFRESH_ACCESS_PATTERN" <<<"${sql//$'\n'/ }"; then
     access_risk=true
   fi
   migrations_json="$(jq --arg file "$file" --argjson risk "$access_risk" \

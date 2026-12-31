@@ -1877,6 +1877,54 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
     await tx`GRANT USAGE ON SEQUENCE public."New Table_id_seq" TO staging_refresh`;
     await reviewOnly(prod, "REVIEW WRITE ACCESS");
     await tx`REVOKE USAGE ON SEQUENCE public."New Table_id_seq" FROM staging_refresh`;
+    await tx`GRANT DELETE ON public."New Table" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE DELETE ON public."New Table" FROM staging_refresh`;
+    await tx`GRANT TRUNCATE ON public."New Table" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE TRUNCATE ON public."New Table" FROM staging_refresh`;
+    await tx`GRANT CREATE ON SCHEMA public TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE CREATE ON SCHEMA public FROM staging_refresh`;
+    await tx.unsafe(`GRANT CREATE ON DATABASE ${LOAD_DB} TO staging_refresh`);
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx.unsafe(
+      `REVOKE CREATE ON DATABASE ${LOAD_DB} FROM staging_refresh`,
+    );
+    for (const schema of ["identity", "slackbot", "audit", "auth"]) {
+      if (schema !== "auth") await tx`CREATE SCHEMA ${tx(schema)}`;
+      const table = tx(`${schema}.probe`);
+      await tx`CREATE TABLE ${table} (id int)`;
+      if (schema !== "auth") {
+        const rows = await gaps();
+        check(
+          `Production checks ${schema} schema and table`,
+          rows.some(
+            (g) =>
+              g.object_name === schema && g.requirement === "USAGE ON SCHEMA",
+          ) &&
+            rows.some(
+              (g) =>
+                g.object_name === `${schema}.probe` &&
+                g.requirement === "SELECT ON TABLE",
+            ),
+          "missing schema and table grants",
+        );
+      }
+      if (schema !== "audit") {
+        check(
+          `Staging checks ${schema} ownership`,
+          (await tx.unsafe<Gap[]>(staging)).some(
+            (g) =>
+              g.object_name === `${schema}.probe` &&
+              g.requirement === "REVIEW OWNERSHIP",
+          ),
+          "unowned load table",
+        );
+      }
+      await tx`DROP TABLE ${table}`;
+      if (schema !== "auth") await tx`DROP SCHEMA ${tx(schema)}`;
+    }
     await tx.unsafe(gap.undo);
     check(
       "rollback preserves the table grant",
@@ -1970,6 +2018,15 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
       (await tx.unsafe(staging)).length === 0,
       "no repair",
     );
+    await tx`ALTER ROLE staging_refresh CREATEDB`;
+    await reviewOnly(staging, "REVIEW ROLE ATTRIBUTES");
+    await tx`ALTER ROLE staging_refresh NOCREATEDB`;
+    await tx`GRANT pg_read_all_data TO staging_refresh`;
+    await reviewOnly(staging, "REVIEW MEMBERSHIP");
+    await tx`REVOKE pg_read_all_data FROM staging_refresh`;
+    await tx`GRANT pg_read_all_data TO load_verify_owner`;
+    await reviewOnly(staging, "REVIEW MEMBERSHIP");
+    await tx`REVOKE pg_read_all_data FROM load_verify_owner`;
     await tx`REVOKE USAGE ON SCHEMA drizzle FROM staging_refresh`;
     await reviewOnly(staging, "REVIEW SCHEMA USAGE");
     await tx`GRANT USAGE ON SCHEMA drizzle TO staging_refresh`;

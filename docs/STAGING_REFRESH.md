@@ -252,7 +252,9 @@ it can also change IAM and the job. Never run a refresh to test a grant.
 2. Both queries must succeed. Zero rows on both means no grants to change.
    Production requires public, auth and drizzle. It checks schema USAGE and table and sequence SELECT, including
    history tables. Stop for elevated role attributes, memberships, database
-   CREATE or write access in the dump schemas. Staging checks database
+   CREATE or write access in the dump schemas. On Staging, stop for elevated
+   role attributes or membership in privileged or system roles. Ordinary
+   owner-role memberships are expected. Staging checks database
    CREATE, schema USAGE, access to the migration journal and inherited
    ownership across the load schemas and on external tables whose foreign
    keys the loader must drop. Recreating those constraints requires schema
@@ -277,8 +279,10 @@ it can also change IAM and the job. Never run a refresh to test a grant.
    with its existing secret inputs after checking every membership it would
    grant. Stop if the owner is excluded or the broader grants are not
    approved. Before running the script, save the login's existing role
-   memberships and database CREATE access. Run it with
-   `psql --single-transaction -v ON_ERROR_STOP=1 -f tooling/scripts/staging-refresh/staging-login.sql`
+   memberships and database CREATE access. Configure a separate
+   `staging-admin` service for the authorized administrator pointing to
+   `f3_staging` through the Staging proxy on 127.0.0.1:5482. Run
+   `psql "service=staging-admin" -X --single-transaction -v ON_ERROR_STOP=1 -f tooling/scripts/staging-refresh/staging-login.sql`
    on the verified Staging connection so a failed ownership check rolls
    back every grant. Save inverse statements only for access the script
    added. Recheck both reports. An ownership gap alone does not require

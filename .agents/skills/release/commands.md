@@ -64,7 +64,13 @@ stops the release before anything changes:
 - With a stacks-deployed app in a Production plan, its state bucket is
   readable (the stack check in Step 0 reads it).
 
+- For a Production migration, check that the release lead can describe the
+  refresh job (`gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 >/dev/null`).
+  The Step 0 refresh item includes this check; keep it there.
+
 The read-only `psql` login is checked in the next item, once the proxy is up.
+For a Production migration also check the lead's own read-only `staging`
+service through the Staging proxy on port 5482 before any changes.
 When the skill drafts the plan, it runs this block for the
 person asking and stops there unless every line prints `true`.
 
