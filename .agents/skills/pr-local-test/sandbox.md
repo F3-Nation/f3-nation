@@ -202,8 +202,10 @@ refuses everything else, and any run that didn't use the workflow on `main` at t
 
 ## What keeps this safe
 
-The pull request can take over the machine, so nothing there is worth taking. `sandbox.test.sh`
-fails when the workflow loses one of these:
+The pull request can take over the machine, so nothing there is worth taking. A rerun uses the
+workflow as it was when the run started, so changing a rule here doesn't change it for older runs,
+which GitHub lets people rerun for 30 days. `sandbox.test.sh` fails when the workflow loses one of
+these:
 
 - **No secret except the Maps test key.** PR code can read that key, so treat it as public: it
   belongs to its own Google Cloud project, and Google refuses requests past its daily caps. Set
