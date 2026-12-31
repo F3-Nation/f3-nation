@@ -147,6 +147,20 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+/** Answers each query with one row for every organization it asks for. */
+function answerByOrganization() {
+  mocks.eventTypes.mockImplementation((input) => {
+    const { orgIds } = input as { orgIds: number[] };
+    const rows = [
+      { orgId: 21, row: eventType({ name: "Alpha Ruck" }) },
+      { orgId: 22, row: eventType({ id: 2, name: "Bravo Run" }) },
+    ]
+      .filter(({ orgId }) => orgIds.includes(orgId))
+      .map(({ row }) => row);
+    return Promise.resolve({ eventTypes: rows, totalCount: rows.length });
+  });
+}
+
 describe("EventTypesTable", () => {
   it("waits for the caller's organizations, then lists their active event types", async () => {
     let finish: (value: unknown) => void = () => undefined;
@@ -218,16 +232,7 @@ describe("EventTypesTable", () => {
   });
 
   it("narrows to the chosen organization and widens again when it is unchosen", async () => {
-    mocks.eventTypes.mockImplementation((input) => {
-      const { orgIds } = input as { orgIds: number[] };
-      const rows = [
-        { orgId: 21, row: eventType({ name: "Alpha Ruck" }) },
-        { orgId: 22, row: eventType({ id: 2, name: "Bravo Run" }) },
-      ]
-        .filter(({ orgId }) => orgIds.includes(orgId))
-        .map(({ row }) => row);
-      return Promise.resolve({ eventTypes: rows, totalCount: rows.length });
-    });
+    answerByOrganization();
     renderTable();
     await screen.findByText("Alpha Ruck");
     expect(screen.getByText("Bravo Run")).toBeTruthy();
@@ -265,16 +270,20 @@ describe("EventTypesTable", () => {
   });
 
   it("clears the chosen organization on reset", async () => {
+    answerByOrganization();
     renderTable();
-    await screen.findByText("Bootcamp");
+    await screen.findByText("Alpha Ruck");
 
     fireEvent.click(screen.getByText("Filter by org"));
     fireEvent.click(
       await screen.findByRole("option", { name: "Bravo Region" }),
     );
     expect(await screen.findByText("1 org selected")).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText("Alpha Ruck")).toBeNull());
 
     fireEvent.click(screen.getByTitle("Reset Filters"));
     expect(await screen.findByText("Filter by org")).toBeTruthy();
+    await screen.findByText("Alpha Ruck");
+    expect(screen.getByText("Bravo Run")).toBeTruthy();
   });
 });
