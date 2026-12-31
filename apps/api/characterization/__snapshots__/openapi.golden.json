@@ -29250,7 +29250,7 @@
     },
     "/v1/user/find-or-create": {
       "post": {
-        "description": "Return the user with this email, creating them from the other fields if there is none. An existing user is never changed. Concurrent calls for one email create one user. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. An email merged into another account returns BAD_REQUEST. CONFLICT means another change got in the way and the call can be repeated. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "description": "Return the user with this email, creating them from the other fields if there is none. An existing user is never changed. Concurrent calls for one email create one user. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
         "operationId": "user.findOrCreate",
         "parameters": [
           {
@@ -29396,7 +29396,7 @@
     },
     "/v1/user/find-or-create/bulk": {
       "post": {
-        "description": "Return the user with each email, creating those that don't exist from their other fields. Existing users are never changed. All of a request's new users are saved together or not at all. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. An email merged into another account returns BAD_REQUEST. CONFLICT means another change got in the way and the call can be repeated. More than 500 users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "description": "Return the user with each email, creating those that don't exist from their other fields. Existing users are never changed. All of a request's new users are saved together or not at all. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. More than 500 users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
         "operationId": "user.findOrCreateMany",
         "parameters": [
           {
