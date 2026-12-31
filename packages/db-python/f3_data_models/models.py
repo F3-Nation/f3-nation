@@ -1218,6 +1218,30 @@ class SlackUser(Base):
     updated: Mapped[dt_update]
 
 
+class BackblastDismissal(Base):
+    """
+    A workout nobody should be asked for a backblast on, and why. A workout can have both kinds, and neither implies the
+    other.
+
+    Attributes:
+        event_instance_id (int): The workout.
+        kind (str): 'already_posted' when its Q said the backblast was already posted, so reminders stop.
+            'removed_from_list' when it was taken off the region's Missing Backblasts list.
+        created (datetime): The timestamp when the record was created.
+    """
+
+    __tablename__ = "backblast_dismissals"
+    __table_args__ = (
+        CheckConstraint("kind IN ('already_posted', 'removed_from_list')", name="backblast_dismissals_kind_check"),
+    )
+
+    event_instance_id: Mapped[int] = mapped_column(
+        ForeignKey("event_instances.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    created: Mapped[dt_create]
+
+
 # The unique index that allows one planned Q per event instance. A write that would give an event a second
 # planned Q fails with an IntegrityError naming it.
 PLANNED_Q_INDEX = "attendance_planned_q_event_instance_id_key"

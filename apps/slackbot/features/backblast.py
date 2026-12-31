@@ -444,10 +444,7 @@ def handle_missing_backblasts_overflow(
         return
 
     if action == "Remove from List":
-        event_record = DbManager.get(EventInstance, event_instance_id)
-        meta = (event_record.meta or {}).copy()
-        meta["backblast_admin_dismissed"] = True
-        DbManager.update_record(EventInstance, event_instance_id, fields={EventInstance.meta: meta})
+        dismiss_backblast(event_instance_id, "removed_from_list")
 
     elif action in ("Notify Q", "Notify Site Q"):
         event_record = DbManager.get(
@@ -886,6 +883,16 @@ def record_downrange_posts(event_instance_id: int, posts: list[dict]) -> None:
         event_instance_id,
         fields={EventInstance.meta: current.op("||", return_type=JSONB)(literal({"downrange_posts": posts}, JSONB))},
     )
+
+
+def dismiss_backblast(event_instance_id: int, kind: str) -> None:
+    """Record through the API that nobody should be asked for this event's backblast. `kind` is `already_posted` or
+    `removed_from_list`. Raises F3ApiError unless the API confirms the save. Repeating it is safe."""
+    saved = get_f3_api_client().post(
+        f"/v1/event-instance/id/{event_instance_id}/backblast-dismissal", json={"kind": kind}
+    )
+    if saved != {"eventInstanceId": event_instance_id, "kind": kind}:
+        raise F3ApiError(0, "Unexpected response from backblast dismissal")
 
 
 def save_backblast(fields: dict) -> dict:

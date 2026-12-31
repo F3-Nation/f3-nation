@@ -170,6 +170,37 @@ export const eventInstances = pgTable(
   ],
 );
 
+/**
+ * A workout nobody should be asked for a backblast on, and why. `already_posted`: its Q said the backblast was already
+ * posted, so reminders stop. `removed_from_list`: it was taken off the region's Missing Backblasts list. A workout can
+ * have both, and neither implies the other.
+ */
+export const backblastDismissals = pgTable(
+  "backblast_dismissals",
+  {
+    eventInstanceId: integer("event_instance_id").notNull(),
+    kind: text({ enum: ["already_posted", "removed_from_list"] }).notNull(),
+    created: timestamp({ mode: "string" })
+      .default(sql`timezone('utc'::text, now())`)
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "backblast_dismissals_pkey",
+      columns: [table.eventInstanceId, table.kind],
+    }),
+    foreignKey({
+      columns: [table.eventInstanceId],
+      foreignColumns: [eventInstances.id],
+      name: "backblast_dismissals_event_instance_id_fkey",
+    }).onDelete("cascade"),
+    check(
+      "backblast_dismissals_kind_check",
+      sql`${table.kind} IN ('already_posted', 'removed_from_list')`,
+    ),
+  ],
+);
+
 export const permissions = pgTable("permissions", {
   id: serial().primaryKey().notNull(),
   name: varchar().notNull(),

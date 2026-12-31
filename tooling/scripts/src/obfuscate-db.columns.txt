@@ -465,6 +465,9 @@ public.auth_verification_tokens.expires:timestamp without time zone
 public.auth_verification_tokens.identifier:character varying
 public.auth_verification_tokens.token:character varying
 public.auth_verification_tokens.updated:timestamp without time zone
+public.backblast_dismissals.created:timestamp without time zone
+public.backblast_dismissals.event_instance_id:integer
+public.backblast_dismissals.kind:text
 public.event_instances.backblast:character varying
 public.event_instances.backblast_rich:jsonb
 public.event_instances.backblast_ts:double precision

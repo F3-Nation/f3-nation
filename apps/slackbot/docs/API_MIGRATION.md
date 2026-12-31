@@ -27,9 +27,11 @@ to run against a local API are in [API_REFERENCE.md](API_REFERENCE.md).
   message was cross-posted) in the `meta` column of a shared row, that state
   moves to a bot-owned table, not to the API. A value a person entered about
   themselves or their region is F3 data and goes through the API. So are what
-  a member chose about being contacted and who was already reminded, because
-  any app that sends the same message must respect them
-  ([spec](../../../docs/specs/reminders.md)).
+  a member chose about being contacted, who was already reminded
+  ([spec](../../../docs/specs/reminders.md)) and which workouts nobody should
+  be asked for a backblast on
+  ([spec](../../../docs/specs/missing-backblast-dismissals.md)), because any
+  app that sends the same message must respect them.
 - **The rules move with the data.** When the bot decides something about F3
   data (whether it's valid, who's eligible, who's due a reminder), that
   decision moves into the API with tests. The bot keeps only rendering Slack

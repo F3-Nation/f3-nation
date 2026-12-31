@@ -1042,6 +1042,56 @@ def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fa
     client.chat_postMessage.assert_called_once()
 
 
+def _remove_from_list(api):
+    """Tap Remove from List on event 100, returning the patched redraw of the list."""
+    body = {
+        "user": {"id": "U_ADMIN"},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Remove from List"},
+            }
+        ],
+    }
+    redraw = MagicMock()
+    with (
+        patch("features.backblast.get_f3_api_client", return_value=api),
+        patch("features.backblast.build_missing_backblasts_form", redraw),
+    ):
+        try:
+            handle_missing_backblasts_overflow(
+                body, MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T123", org_id=1)
+            )
+        except F3ApiError as error:
+            return redraw, error
+    return redraw, None
+
+
+def test_remove_from_list_saves_the_dismissal_and_redraws_the_list():
+    api = MagicMock()
+    api.post.return_value = {"eventInstanceId": 100, "kind": "removed_from_list"}
+
+    redraw, error = _remove_from_list(api)
+
+    assert error is None
+    api.post.assert_called_once_with(
+        "/v1/event-instance/id/100/backblast-dismissal", json={"kind": "removed_from_list"}
+    )
+    assert redraw.call_args.kwargs["update_view_id"] == "V1"
+
+
+def test_remove_from_list_raises_and_leaves_the_list_when_the_save_fails():
+    """The error reaches the shared handler, which tells the admin."""
+    api = MagicMock()
+    api.post.side_effect = F3ApiError(500, "down")
+
+    redraw, error = _remove_from_list(api)
+
+    assert error.status_code == 500
+    redraw.assert_not_called()
+
+
 def test_missing_backblasts_form_shows_a_notice_under_the_header():
     """The notice is the only explanation the admin gets when the DM failed. Dropping the block fails this."""
     client = MagicMock()
