@@ -14,6 +14,7 @@ has two distinct Slack accounts there.
 
 - Apps affected: Slackbot and the shared PostgreSQL schema/Python models.
 - Identity creation and cache: [helper functions](../../apps/slackbot/utilities/helper_functions.py).
+- F3-user creation: [Finding or creating users by email](user-find-or-create.md).
 - Scheduled synchronization: [Slack-user updates](../../apps/slackbot/scripts/update_slack_users.py).
 - Scheduled queries: [preblast reminders](../../apps/slackbot/scripts/preblast_reminders.py)
   and [automatic preblasts](../../apps/slackbot/scripts/auto_preblast_send.py).
@@ -47,9 +48,11 @@ has two distinct Slack accounts there.
 - **AC-3** — GIVEN an existing linked pair WHEN creation repeats with changed or
   missing profile data THEN its established F3-user link and integration fields
   are preserved, without creating another F3 user first.
-- **AC-4** — GIVEN an unlinked identity WHEN it is resolved THEN linkage and any
-  new identity/user creation commit together while existing integration data is
-  retained. In production, a profile email or stored non-bot member email is
+- **AC-4** — GIVEN an unlinked identity WHEN it is resolved THEN the F3 API finds
+  or creates the F3 user, and afterwards the identity and its link commit
+  together while existing integration data is retained. If the link can't be
+  saved, the F3 user remains and the next resolution links that same user. A
+  linked identity is resolved without calling the API. In production, a profile email or stored non-bot member email is
   required to create or match an F3 user. Raw Slack IDs stored as email
   placeholders are not matching evidence. Without an email, the workspace
   identity remains unlinked, preserves its display profile, and creates no F3
@@ -116,7 +119,7 @@ has two distinct Slack accounts there.
 
 ## 5. Roles & authorization (RBAC)
 
-This feature adds no API endpoint or procedure tier and grants no permission.
+This feature grants no permission.
 Existing Slack interaction authorization and F3-user matching continue to apply.
 
 | Action                                              | Allowed                                                    | Explicitly denied                                                  |

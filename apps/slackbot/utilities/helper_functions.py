@@ -8,7 +8,6 @@ import os
 import re
 import threading
 import traceback
-import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -36,7 +35,15 @@ from slack_sdk.oauth.state_store import FileOAuthStateStore
 from slack_sdk.web import SlackResponse, WebClient
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.f3_users import (
+    MAX_USERS_PER_CALL,
+    find_or_create_user,
+    find_or_create_users,
+    staging_sink_email,
+)
 from utilities import constants, storage
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.database.orm import SlackSettings
@@ -470,7 +477,22 @@ def get_member_email(value) -> str | None:
     return value if local and separator and domain and not any(c.isspace() for c in value) else None
 
 
+def _find_slack_identity(session: Session, team_id: str, slack_id: str) -> SlackUser | None:
+    return session.scalars(
+        select(SlackUser)
+        .where(SlackUser.slack_id == slack_id, SlackUser.slack_team_id == team_id)
+        .order_by(SlackUser.slack_updated.desc().nulls_last(), SlackUser.id.asc())
+    ).first()
+
+
 def create_user(slack_user_info: dict, home_region_id: int | None = None, team_id: str | None = None) -> SlackUser:
+    """Return the Slack account's identity in this workspace, linked to an F3 user when it can be.
+
+    The API call that finds or creates the F3 user runs before the lock is taken, because a lock must not
+    be held across a network call. Two requests for one account can therefore both make it, so everything
+    sent has to identify the same person each time. If the link can't be saved afterwards, the next request
+    finds the same F3 user and links it.
+    """
     slack_id = safe_get(slack_user_info, "id")
     if not slack_id:
         raise ValueError("Slack user ID is required")
@@ -478,78 +500,74 @@ def create_user(slack_user_info: dict, home_region_id: int | None = None, team_i
     if not resolved_team_id:
         raise ValueError("Slack team ID is required")
 
+    with session_scope() as session:
+        stored = _find_slack_identity(session, resolved_team_id, slack_id)
+        if stored:
+            session.expunge(stored)
+    if stored and stored.user_id is not None:
+        SLACK_USERS[(resolved_team_id, slack_id)] = stored
+        return stored
+
     pair = json.dumps([resolved_team_id, slack_id], separators=(",", ":"))
-    lock_key = int.from_bytes(hashlib.sha256(pair.encode("utf-8")).digest()[:8], "big", signed=True)
+    pair_digest = hashlib.sha256(pair.encode("utf-8"))
+    production = constants.is_production_deployment()
+    email: str | None
+    if production:
+        email = get_member_email(safe_get(slack_user_info, "profile", "email"))
+        if not email and stored and not stored.is_bot:
+            email = get_member_email(stored.email)
+        user_name = (
+            safe_get(slack_user_info, "profile", "display_name")
+            or safe_get(slack_user_info, "profile", "real_name")
+            or slack_id
+        )
+        identity_fields = {
+            "email": email or slack_id.lower(),
+            "user_name": user_name,
+            "avatar_url": safe_get(slack_user_info, "profile", "image_192"),
+            "is_admin": safe_get(slack_user_info, "is_admin") or False,
+            "is_owner": safe_get(slack_user_info, "is_owner") or False,
+            "is_bot": safe_get(slack_user_info, "is_bot") or False,
+            "slack_updated": safe_convert(slack_user_info.get("updated"), int),
+        }
+    else:
+        # Derived from the account, so repeated requests find one user, and hashed because Staging's
+        # privacy checks treat a Slack ID in a name or an email as a leak.
+        tag = pair_digest.hexdigest()
+        email = staging_sink_email(f"slack-{tag[:12]}")
+        user_name = f"F3 {tag[:6]}"
+        identity_fields = {
+            "email": email,
+            "user_name": user_name,
+            "avatar_url": None,
+            "is_admin": False,
+            "is_owner": False,
+            "is_bot": False,
+        }
+
+    user_id = None
+    if email:
+        user_id = find_or_create_user({"email": email, "f3Name": user_name, "homeRegionId": home_region_id})["userId"]
+
+    lock_key = int.from_bytes(pair_digest.digest()[:8], "big", signed=True)
     with session_scope() as session:
         session.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": lock_key})
-        pair_query = (
-            select(SlackUser)
-            .where(SlackUser.slack_id == slack_id, SlackUser.slack_team_id == resolved_team_id)
-            .order_by(SlackUser.slack_updated.desc().nulls_last(), SlackUser.id.asc())
-        )
-        slack_user_record = session.scalars(pair_query).first()
-        if not slack_user_record or slack_user_record.user_id is None:
-            user_record = None
-            if not constants.is_production_deployment():
-                # The provisional address contains no Slack-supplied data and is
-                # finalized in the same transaction as the identity link.
-                provisional_email = f"dev.staging-email-sink+pending-{uuid.uuid4().hex}@f3nation.com"
-                user_record = User(email=provisional_email, f3_name="F3 pending", home_region_id=home_region_id)
-                session.add(user_record)
-                session.flush()
-                user_record.email = f"dev.staging-email-sink+{user_record.id}@f3nation.com"
-                user_record.f3_name = f"F3 {user_record.id}"
-                identity_fields = {
-                    "email": user_record.email,
-                    "user_name": user_record.f3_name,
-                    "avatar_url": None,
-                    "is_admin": False,
-                    "is_owner": False,
-                    "is_bot": False,
-                }
-            else:
-                email = get_member_email(safe_get(slack_user_info, "profile", "email"))
-                if not email and slack_user_record and not slack_user_record.is_bot:
-                    email = get_member_email(slack_user_record.email)
-                user_name = (
-                    safe_get(slack_user_info, "profile", "display_name")
-                    or safe_get(slack_user_info, "profile", "real_name")
-                    or slack_id
-                )
-                # Different workspace pairs can concurrently identify the same F3
-                # user; CIText uniqueness arbitrates before the following select.
-                if email:
-                    session.execute(
-                        insert(User)
-                        .values(email=email, f3_name=user_name, home_region_id=home_region_id)
-                        .on_conflict_do_nothing(index_elements=[User.email])
-                    )
-                    user_record = session.scalars(select(User).where(User.email == email)).one()
-                identity_fields = {
-                    "email": email or slack_id.lower(),
-                    "user_name": user_name,
-                    "avatar_url": safe_get(slack_user_info, "profile", "image_192"),
-                    "is_admin": safe_get(slack_user_info, "is_admin") or False,
-                    "is_owner": safe_get(slack_user_info, "is_owner") or False,
-                    "is_bot": safe_get(slack_user_info, "is_bot") or False,
-                    "slack_updated": safe_convert(slack_user_info.get("updated"), int),
-                }
-
-            if not slack_user_record:
-                session.execute(
-                    insert(SlackUser)
-                    .values(slack_id=slack_id, slack_team_id=resolved_team_id, **identity_fields)
-                    .on_conflict_do_nothing(index_elements=[SlackUser.slack_id, SlackUser.slack_team_id])
-                )
-                slack_user_record = session.scalars(pair_query).one()
-            if slack_user_record.user_id is None and user_record is not None:
-                slack_user_record.user_id = user_record.id
-                if not constants.is_production_deployment():
-                    for field in ("email", "user_name", "avatar_url"):
-                        setattr(slack_user_record, field, identity_fields[field])
-            session.flush()
-            if user_record is not None:
-                session.expunge(user_record)
+        slack_user_record = _find_slack_identity(session, resolved_team_id, slack_id)
+        if not slack_user_record:
+            session.execute(
+                insert(SlackUser)
+                .values(slack_id=slack_id, slack_team_id=resolved_team_id, **identity_fields)
+                .on_conflict_do_nothing(index_elements=[SlackUser.slack_id, SlackUser.slack_team_id])
+            )
+            slack_user_record = _find_slack_identity(session, resolved_team_id, slack_id)
+        if slack_user_record is None:
+            raise RuntimeError("Slack identity was not saved")
+        if slack_user_record.user_id is None and user_id is not None:
+            slack_user_record.user_id = user_id
+            if not production:
+                for field in ("email", "user_name", "avatar_url"):
+                    setattr(slack_user_record, field, identity_fields[field])
+        session.flush()
 
         # Detach before commit expires attributes; only a successful commit may
         # publish the resolved identity to the process-local cache.
@@ -709,25 +727,41 @@ def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
             continue
         active_users.append(u)
 
-    user_list = [
-        User(
-            f3_name=u["profile"]["display_name"] or u["profile"]["real_name"],
-            email=get_member_email(u["profile"].get("email")),
-            avatar_url=u["profile"].get("image_192"),
-            home_region_id=org_id,
-        )
-        for u in active_users
-        if get_member_email(u["profile"].get("email"))
-    ]
-    DbManager.create_or_ignore(User, user_list)
-
-    users_all: List[User] = DbManager.find_records(User, filters=[True])
-    users_dict = {u.email.lower(): u.id for u in users_all}
+    with_email = [u for u in active_users if get_member_email(u["profile"].get("email"))]
+    user_ids: dict[str, int] = {}
+    skipped: set[str] = set()
+    for start in range(0, len(with_email), MAX_USERS_PER_CALL):
+        batch = with_email[start : start + MAX_USERS_PER_CALL]
+        try:
+            ids = find_or_create_users(
+                [
+                    {
+                        "email": get_member_email(u["profile"]["email"]),
+                        "f3Name": u["profile"]["display_name"] or u["profile"]["real_name"],
+                        "avatarUrl": u["profile"].get("image_192"),
+                        "homeRegionId": org_id,
+                    }
+                    for u in batch
+                ]
+            )
+        except F3ApiError as error:
+            # With no stored identity, the scheduled Slack user sync treats these members as new and adds them.
+            log_error_event(
+                logging.getLogger(__name__),
+                "slack.identity.import_failed",
+                error,
+                team_id=team_id,
+                status=str(error.status_code),
+                members=len(batch),
+            )
+            skipped.update(u["id"] for u in batch)
+            continue
+        user_ids.update(zip((u["id"] for u in batch), ids, strict=True))
 
     slack_user_list = [
         SlackUser(
             slack_id=u["id"],
-            user_id=users_dict.get(get_member_email(u["profile"].get("email"))),
+            user_id=user_ids.get(u["id"]),
             user_name=u["profile"]["display_name"] or u["profile"]["real_name"],
             email=get_member_email(u["profile"].get("email")) or u["id"].lower(),
             avatar_url=u["profile"]["image_192"],
@@ -738,6 +772,7 @@ def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
             slack_updated=safe_convert(safe_get(u, "updated"), int),
         )
         for u in active_users
+        if u["id"] not in skipped
     ]
     DbManager.create_or_ignore(SlackUser, slack_user_list)
     update_local_slack_users()

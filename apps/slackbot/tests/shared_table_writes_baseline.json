@@ -2,7 +2,6 @@
   "features/backblast.py": 2,
   "features/connect.py": 1,
   "features/db_admin.py": 3,
-  "features/fng.py": 1,
   "features/region.py": 3,
   "scripts/award_achievements.py": 1,
   "scripts/backblast_reminders.py": 1,
@@ -10,5 +9,5 @@
   "scripts/home_region_nudge.py": 1,
   "scripts/q_lineups.py": 1,
   "utilities/database/special_queries.py": 2,
-  "utilities/helper_functions.py": 4
+  "utilities/helper_functions.py": 1
 }

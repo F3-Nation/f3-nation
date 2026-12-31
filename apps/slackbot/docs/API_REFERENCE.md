@@ -118,6 +118,13 @@ The scheduled home-region job calls `POST /v1/user/home-region/backfill` with
 no acting user. The bot's key needs `entities.manage` on F3 Nation. See
 [Home-region backfill](../../../docs/specs/home-region-backfill.md).
 
+The bot finds or creates F3 users with `POST /v1/user/find-or-create` and its
+`/bulk` form, with no acting user, even when a member submits `/fng`: the person
+being created isn't the caller. The key needs `entities.manage` on F3 Nation.
+The API never changes a user who already exists. Outside production the bot
+sends a staging sink address, because the API stores whatever email it is given.
+See [Finding or creating users by email](../../../docs/specs/user-find-or-create.md).
+
 ### Event instance dates, event types and event tag
 
 `POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real

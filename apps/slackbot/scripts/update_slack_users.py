@@ -10,8 +10,15 @@ from f3_data_models.utils import DbManager, get_session
 from slack_sdk.errors import SlackApiError
 
 from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities.constants import is_production_deployment
-from utilities.helper_functions import create_user, is_deactivated_slack_user, safe_get, slack_identity_error_context
+from utilities.helper_functions import (
+    create_user,
+    is_deactivated_slack_user,
+    log_error_event,
+    safe_get,
+    slack_identity_error_context,
+)
 from utilities.slack_tokens.client import slack_client_for_team
 
 # The most users the API accepts in one backfill call.
@@ -19,6 +26,8 @@ HOME_REGION_BATCH_SIZE = 500
 # The most fallback regions the API accepts for one user.
 HOME_REGION_MAX_FALLBACKS = 20
 HOME_REGION_TIMEOUT_SECONDS = 60
+# The API's answers about one member's own details. Any other failure would repeat for every member.
+MEMBER_REFUSED_STATUSES = (400, 409)
 
 
 def _log_sync_failure(team_id: str, error: Exception) -> None:
@@ -37,7 +46,8 @@ def update_slack_users(force=False):
     Update Slack users in the database with their latest information from Slack.
 
     A workspace that fails is logged and skipped so the rest still sync. A ``SlackApiError`` is
-    only logged, so a revoked or misconfigured workspace doesn't fail every run. Any other error
+    only logged, so a revoked or misconfigured workspace doesn't fail every run. A member whose
+    details the API refuses is logged and skipped for the same reason. Any other error
     is counted, and after the loop a ``RuntimeError`` reports how many workspaces failed, so the
     run is recorded as failed.
     """
@@ -85,7 +95,19 @@ def update_slack_users(force=False):
                 slack_user = slack_user_dict.get(pair)
                 if not safe_get(slack_user, "user_id"):
                     is_new_identity = slack_user is None
-                    slack_user = create_user(user, region_org_record.org_id, team_id=slack_space.team_id)
+                    try:
+                        slack_user = create_user(user, region_org_record.org_id, team_id=slack_space.team_id)
+                    except F3ApiError as error:
+                        if error.status_code not in MEMBER_REFUSED_STATUSES:
+                            raise
+                        log_error_event(
+                            logging.getLogger(__name__),
+                            "slack.identity.member_refused",
+                            error,
+                            team_id=slack_space.team_id,
+                            status=str(error.status_code),
+                        )
+                        continue
                     slack_user_dict[pair] = slack_user
                     if is_new_identity or slack_user.user_id is not None:
                         created += 1

@@ -18,6 +18,7 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features.user import USER_FORM_BROUGHT_BY, USER_META_BROUGHT_BY
+from infrastructure.f3_users import find_or_create_user, staging_sink_email
 from utilities import constants
 from utilities.builders import update_submission_wait_view
 from utilities.constants import AlertLevel
@@ -131,7 +132,7 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
 
     if not constants.is_production_deployment():
         # Like create_user: keep real contact details out of Staging/local and never email the real person.
-        email, phone = f"dev.staging-email-sink+fng-{uuid.uuid4().hex}@f3nation.com", None
+        email, phone = staging_sink_email(f"fng-{uuid.uuid4().hex}"), None
 
     # Create-only: an existing user (maybe from another region) is left exactly as he is.
     existing = safe_get(DbManager.find_records(User, filters=[User.email == email]), 0)
@@ -139,21 +140,23 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
         try:
             buddy = get_user(safe_get(body, "user", "id"), region_record, client, logger, require_link=False)
             buddy_user_id = safe_get(buddy, "user_id")
-            DbManager.create_record(
-                User(
-                    email=email,
-                    first_name=first_name,
-                    last_name=last_name,
-                    f3_name=f3_name,
-                    phone=phone,
-                    home_region_id=region_record.org_id,
-                    meta={
+            saved = find_or_create_user(
+                {
+                    "email": email,
+                    "firstName": first_name,
+                    "lastName": last_name,
+                    "f3Name": f3_name,
+                    "phone": phone,
+                    "homeRegionId": region_record.org_id,
+                    "meta": {
                         k: v
                         for k, v in {FNG_META_BATTLE_BUDDY: buddy_user_id, USER_META_BROUGHT_BY: brought_by}.items()
                         if v
                     },
-                )
+                }
             )
+            if not saved["created"]:  # someone else added him since the lookup
+                existing = safe_get(DbManager.find_records(User, filters=[User.email == email]), 0)
         except Exception as exc:
             logger.error(
                 "fng.create_user_failed error_type=%s",
