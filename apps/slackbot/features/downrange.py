@@ -492,8 +492,6 @@ def handle_region_select(body: dict, client: WebClient, logger: Logger, context:
         return
 
     selected_org_id = safe_convert(selected_option.get("value"), int)
-    # selected_option.text is {"type": "plain_text", "text": "Region Name", "emoji": True}
-    selected_org_name = safe_get(selected_option, "text", "text") or ""
     view_id = safe_get(body, "view", "id")
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
 
@@ -519,6 +517,8 @@ def handle_region_select(body: dict, client: WebClient, logger: Logger, context:
     # Look up target region
     target_team_id, target_settings = _get_target_region_info(selected_org_id, logger)
     org = DbManager.get(Org, selected_org_id)
+    # Not the option's text, which may be shortened.
+    selected_org_name = org.name
 
     # Rebuild the form with the selection preserved
     form = _build_form_base(selected_org_id=selected_org_id, selected_org_name=selected_org_name)

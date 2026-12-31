@@ -140,7 +140,7 @@ Read endpoints that serve public data, such as the map and the org chart, work w
 
 ${rolesAndPermissionsMarkdown()}
 
-A regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.
+A regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key, except what a role only API keys can hold allows.
 
 ## Best Practices
 

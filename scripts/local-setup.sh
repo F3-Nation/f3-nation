@@ -110,6 +110,12 @@ if ! docker info >/dev/null 2>&1; then
   echo "     Start Docker Desktop (or 'colima start') and re-run this script."
   exit 1
 fi
+# Older engines let other computers on the same network segment reach ports published on 127.0.0.1.
+docker_major="$(docker version --format '{{.Server.Version}}' 2>/dev/null | cut -d. -f1 || true)"
+if [[ "$docker_major" =~ ^[0-9]+$ ]] && [ "$docker_major" -lt 28 ]; then
+  echo "     WARNING: Docker Engine $docker_major is older than 28, so other computers on your network"
+  echo "     may be able to reach the local database and mail. Update Docker to close them."
+fi
 docker compose -f docker-compose.yml up -d
 
 # ── Step 3: Wait for Postgres ────────────────────────────────────────────────
