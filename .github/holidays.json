@@ -22,5 +22,6 @@
     "offset": 1
   },
   { "name": "Christmas", "month": 12, "day": 25, "observed": true },
-  { "name": "Christmas Eve", "month": 12, "day": 24, "observed": true }
+  { "name": "Christmas Eve", "month": 12, "day": 24, "observed": true },
+  { "name": "New Year's Eve", "month": 12, "day": 31, "observed": true }
 ]
