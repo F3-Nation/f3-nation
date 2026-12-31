@@ -4,7 +4,6 @@ import { z } from "zod";
 import { and, asc, eq, inArray, schema, sql } from "@acme/db";
 import { websiteUrlSchema } from "@acme/validators";
 
-import { actingUserRequired } from "../acting-user";
 import { logError } from "../logger";
 import type { Context } from "../shared";
 import { getPgError, isForeignKeyViolationError } from "./user";
@@ -44,7 +43,10 @@ export const regionDetailsInputSchema = z.object({
       "Region website, an http or https URL. Null or blank clears it; omit it to keep it.",
     ),
   email: z
-    .union([z.literal("").transform(() => null), z.email()])
+    .string()
+    .trim()
+    .transform((value) => value || null)
+    .pipe(z.email().nullable())
     .nullable()
     .optional()
     .describe(
@@ -137,6 +139,19 @@ const saveAdmins = async (
       );
   }
   if (toAdd.length > 0) {
+    // Only new admins are checked, so someone who became inactive while an
+    // admin doesn't block every later save.
+    const active = await tx
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(
+        and(inArray(schema.users.id, toAdd), eq(schema.users.status, "active")),
+      );
+    if (active.length < toAdd.length) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "One of the chosen admins doesn't have an active F3 account",
+      });
+    }
     // Other endpoints grant roles without this region's lock, so one of these
     // users may have become an admin since the list was read.
     await tx
@@ -168,9 +183,9 @@ export const saveRegionDetails = async (
   // This can give and take away the admin role, so a person must be asking.
   // An API key acting as itself has no one to name in history.
   if (ctx.session?.apiKey && !ctx.session.delegation) {
-    throw actingUserRequired(
-      "Region details can only be saved by or on behalf of a person",
-    );
+    throw new ORPCError("UNAUTHORIZED", {
+      message: "Region details can only be saved by or on behalf of a person",
+    });
   }
 
   try {
@@ -229,7 +244,7 @@ export const saveRegionDetails = async (
   } catch (error) {
     if (error instanceof ORPCError) throw error;
     if (isForeignKeyViolationError(error)) {
-      throw new ORPCError("BAD_REQUEST", {
+      throw new ORPCError("CONFLICT", {
         message: "One of the chosen admins no longer has an F3 account",
       });
     }

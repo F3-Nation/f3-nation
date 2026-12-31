@@ -32,8 +32,9 @@ checks apply and history names the person who made the change.
 
 - **AC-1** — A save stores the details and the admin list together. If any part
   is refused, neither changes.
-- **AC-2** — An admin the form showed who is unticked loses the admin role on
-  the region. A ticked member has it. Other roles, and roles on other orgs, stay
+- **AC-2** — An admin with a Slack account in the workspace who isn't ticked
+  when the form is saved loses the admin role on the region. A ticked member
+  has it. Other roles, and roles on other orgs, stay
   as they are.
 - **AC-3** — An admin with no Slack account in the workspace isn't on the form
   and keeps the role.
@@ -47,8 +48,10 @@ checks apply and history names the person who made the change.
   malformed one leaves them alone. The region's other metadata never changes.
 - **AC-8** — If the logo can't be uploaded, the rest is saved and the user is
   told the logo failed.
-- **AC-9** — If the API refuses the save, the user is told why.
-- **AC-10** — The API doesn't require a region to have an admin. The form does,
+- **AC-9** — A member whose F3 account isn't active can't be made an admin. One
+  who already is an admin doesn't block a save.
+- **AC-10** — If the API refuses the save, the user is told why.
+- **AC-11** — The API doesn't require a region to have an admin. The form does,
   because its admin field can't be left empty.
 
 ## 5. Roles & authorization (RBAC)
@@ -70,6 +73,9 @@ role. Without either, every save fails and nothing is stored.
 - Protecting the old logo when a save is refused. The logo is uploaded first,
   under a file name the saved logo URL may already point to, so it can be
   replaced even though the save stores nothing.
+- Noticing that the admins changed while the form was open. The save compares
+  the ticked members with the admins at that moment, so an admin added in the
+  meantime is removed, and a removed one who is still ticked is added back.
 - Creating a region and granting its first admin.
 
 ## 7. Critical-path test cases
@@ -84,6 +90,6 @@ role. Without either, every save fails and nothing is stored.
 - `slackbot.region.save_refused` (warning) records the status, error code and
   refused field names, never the submitted values.
 - `api.org.save_region_details_failed` (error) records the region id and the
-  database error code. A bot that isn't set up to act for users gets
-  `ACTING_USER_REQUIRED`, which reaches the bot's shared error log rather than
-  the refusal warning.
+  database error code.
+- When `F3_API_ACT_FOR_USERS` is off, the refusal reaches the bot's shared error
+  log as a setup fault instead of telling the member they aren't an admin.

@@ -1194,8 +1194,8 @@ export const orgRouter = {
       summary: "Save region details and admins",
       description:
         "Update a region's details and, with `admins`, who holds the admin role on it, in one transaction: either everything is saved or nothing is. " +
-        "Fields left out keep their stored value. An org that isn't a region, or a chosen admin who doesn't exist, returns BAD_REQUEST. " +
-        "The list may end up with no admin. Requires a person: accepts calls made on behalf of a user by an API key that may act for users, and refuses a key acting as itself with ACTING_USER_REQUIRED.",
+        "Fields left out keep their stored value. An org that isn't a region, or a new admin whose account doesn't exist or isn't active, returns BAD_REQUEST. " +
+        "The list may end up with no admin. Requires a person: accepts calls made on behalf of a user by an API key that may act for users, and refuses a key acting as itself.",
     })
     .output(
       z.object({

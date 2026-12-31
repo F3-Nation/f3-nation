@@ -22,13 +22,6 @@ export const actingUserNotAllowed = (message: string) =>
   new ORPCError("ACTING_USER_NOT_ALLOWED", { status: 401, message });
 
 /**
- * The procedure needs a person, and an API key called it as itself. Its own
- * code lets an app tell this setup fault from a person who lacks permission.
- */
-export const actingUserRequired = (message: string) =>
-  new ORPCError("ACTING_USER_REQUIRED", { status: 401, message });
-
-/**
  * Parses the acting-user header: one F3 user id, digits only. Anything else
  * is a malformed request.
  */

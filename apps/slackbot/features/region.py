@@ -100,8 +100,11 @@ def _refusal_message(error: F3ApiError, logger: Logger) -> str | None:
     """Why the API refused the save, or None for a fault that isn't about the member or what they typed."""
     message, summary, code = describe_refusal(error, REGION_FIELD_LABELS, SAVE_FAILED)
     if error.status_code == 401:
+        # Under the bot's own key the API refuses every member, so the refusal says nothing about this one.
+        if not get_f3_api_client().acts_for_users:
+            return None
         message = {"UNAUTHORIZED": NOT_REGION_ADMIN, "ACTING_USER_INVALID": INACTIVE_ACCOUNT}.get(code)
-    elif error.status_code != 400 and code != "NOT_FOUND":
+    elif error.status_code not in (400, 409) and code != "NOT_FOUND":
         message = None
     if message:
         logger.warning(f"slackbot.region.save_refused status={error.status_code} {summary}")

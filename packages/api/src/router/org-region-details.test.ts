@@ -24,6 +24,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { router } from "../index";
 import {
   cleanup,
+  createTestClient,
   db,
   getOrCreateF3NationOrg,
   getOrCreateRoles,
@@ -67,10 +68,12 @@ const createOrg = async (
   return org!.id;
 };
 
-const createUser = async (): Promise<number> => {
+const createUser = async (
+  status: "active" | "inactive" = "active",
+): Promise<number> => {
   const [user] = await db
     .insert(schema.users)
-    .values({ email: `region-details-${uniqueId()}@example.com` })
+    .values({ email: `region-details-${uniqueId()}@example.com`, status })
     .returning({ id: schema.users.id });
   createdUserIds.push(user!.id);
   return user!.id;
@@ -224,6 +227,26 @@ describe("org.saveRegionDetails", () => {
       expect((await storedOrg(regionId)).name).toBe("Saved from above");
     });
 
+    it("accepts a region admin who is signed in themself", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      const roles = [
+        { orgId: regionId, orgName: "Region", roleName: "admin" as const },
+      ];
+      await mockAuthWithSession({
+        id: admin,
+        email: "signed-in@example.com",
+        roles,
+        user: { id: String(admin), email: "signed-in@example.com", roles },
+        expires: new Date(Date.now() + 60000).toISOString(),
+      });
+      await createTestClient().org.saveRegionDetails({
+        id: regionId,
+        name: "Saved while signed in",
+      });
+      expect((await storedOrg(regionId)).name).toBe("Saved while signed in");
+    });
+
     it("refuses an editor of the region", async () => {
       const regionId = await createOrg();
       const editor = await createUserWithRole("editor", regionId);
@@ -242,7 +265,7 @@ describe("org.saveRegionDetails", () => {
         { role: "admin", orgId: nationId },
         { role: "act_for_users", orgId: nationId },
       ]);
-      await expectRefused(clientWith(key), regionId, "ACTING_USER_REQUIRED");
+      await expectRefused(clientWith(key), regionId, "UNAUTHORIZED");
     });
 
     it("refuses a region outside the key's delegation scope", async () => {
@@ -349,7 +372,7 @@ describe("org.saveRegionDetails", () => {
       id: regionId,
       description: " ",
       website: "",
-      email: "",
+      email: " ",
       twitter: null,
       facebook: null,
     });
@@ -448,6 +471,33 @@ describe("org.saveRegionDetails", () => {
       expect(mockNotifyMapDataChange).not.toHaveBeenCalled();
     });
 
+    it("refuses to add an inactive user but keeps one who is already an admin", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      const inactiveAdmin = await createUser("inactive");
+      await grant(inactiveAdmin, "admin", regionId);
+      const inactive = await createUser("inactive");
+      const client = await actingAs(admin);
+      const save = (ids: number[]) =>
+        client.org.saveRegionDetails({
+          id: regionId,
+          admins: { managedUserIds: ids, adminUserIds: ids },
+        });
+
+      await expect(
+        save([admin, inactiveAdmin, inactive]),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await storedRoles(regionId)).toEqual([
+        `admin:${admin}`,
+        `admin:${inactiveAdmin}`,
+      ]);
+      await save([admin, inactiveAdmin]);
+      expect(await storedRoles(regionId)).toEqual([
+        `admin:${admin}`,
+        `admin:${inactiveAdmin}`,
+      ]);
+    });
+
     it("refuses an admin outside the managed users", async () => {
       const regionId = await createOrg();
       const admin = await createUserWithRole("admin", regionId);
@@ -486,6 +536,19 @@ describe("org.saveRegionDetails", () => {
         `admin:${added}`,
       ]);
     });
+  });
+
+  it("trims the email and refuses one that isn't an address", async () => {
+    const regionId = await createOrg();
+    const client = await actingAs(await createUserWithRole("admin", regionId));
+    await client.org.saveRegionDetails({
+      id: regionId,
+      email: " region@example.com ",
+    });
+    await expect(
+      client.org.saveRegionDetails({ id: regionId, email: "region@" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await storedOrg(regionId)).email).toBe("region@example.com");
   });
 
   it("reports a database fault without its details", async () => {

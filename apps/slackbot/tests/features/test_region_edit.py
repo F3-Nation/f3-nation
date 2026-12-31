@@ -27,7 +27,7 @@ TEXT_VALUES = {
 
 class RegionForm:
     def __init__(self, monkeypatch):
-        self.api = MagicMock()
+        self.api = MagicMock(acts_for_users=True)
         self.api.patch.return_value = {"org": {"id": 7}, "adminUserIds": [41]}
         self.upload = MagicMock(return_value=([LOGO_URL], [], ["SYNTHETIC_LOGO"], []))
         self.send_error = MagicMock()
@@ -147,6 +147,7 @@ def test_a_failed_logo_upload_still_saves_the_rest_and_tells_the_user(form):
         ),
         (_api_error(F3ApiError, 400, "BAD_REQUEST"), "API reason"),
         (_api_error(F3ApiNotFoundError, 404, "NOT_FOUND"), "API reason"),
+        (_api_error(F3ApiError, 409, "CONFLICT"), "API reason"),
         (_api_error(F3ApiAuthError, 401, "UNAUTHORIZED"), region.NOT_REGION_ADMIN),
         (_api_error(F3ApiAuthError, 401, "ACTING_USER_INVALID"), region.INACTIVE_ACCOUNT),
     ],
@@ -162,7 +163,6 @@ def test_a_refused_save_shows_only_the_reason(form, error, expected):
 @pytest.mark.parametrize(
     "error",
     [
-        _api_error(F3ApiAuthError, 401, "ACTING_USER_REQUIRED"),
         _api_error(F3ApiAuthError, 401, "ACTING_USER_NOT_ALLOWED"),
         F3ApiNotFoundError(404, "no such route"),
         _api_error(F3ApiError, 500, "INTERNAL_SERVER_ERROR"),
@@ -172,6 +172,15 @@ def test_a_refused_save_shows_only_the_reason(form, error, expected):
 def test_a_fault_the_member_cannot_fix_reaches_the_shared_error_handler(form, error):
     form.api.patch.side_effect = error
     with pytest.raises(F3ApiError) as raised:
+        form.submit()
+    assert raised.value is error
+    form.send_error.assert_not_called()
+
+
+def test_a_bot_not_set_up_to_act_for_members_does_not_blame_the_member(form):
+    form.api.acts_for_users = False
+    error = form.api.patch.side_effect = _api_error(F3ApiAuthError, 401, "UNAUTHORIZED")
+    with pytest.raises(F3ApiAuthError) as raised:
         form.submit()
     assert raised.value is error
     form.send_error.assert_not_called()

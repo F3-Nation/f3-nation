@@ -157,9 +157,9 @@ the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-da
 
 Edit Region saves through `PATCH /v1/org/region/{id}` as the submitting member,
 in one call for the details and the admin list. The endpoint refuses the bot's
-key acting as itself with `ACTING_USER_REQUIRED`. `admins.managedUserIds` lists
-the admins the form showed plus the members chosen, and the API leaves every
-other admin alone. See
+key acting as itself. `admins.managedUserIds` lists the region's admins with a
+Slack account in the workspace, read when the form is submitted, plus the
+members chosen. The API leaves every other admin alone. See
 [Region settings in Slack](../../../docs/specs/slack-region-settings.md).
 
 ### AOs
