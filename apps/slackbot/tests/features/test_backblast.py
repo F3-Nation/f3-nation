@@ -1046,7 +1046,10 @@ def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fa
 
 
 def _remove_from_list(api, *, admin_id=1, site_q_ids=(), client=None):
-    """User 1 of region 1 taps Remove from List on event 100. Returns the patched redraw of the list."""
+    """User 1 of region 1 taps Remove from List on event 100.
+
+    Returns `(redraw, error)`: the patched redraw of the list, and the `F3ApiError` the handler raised, or `None`.
+    """
     body = {
         "user": {"id": "U_ADMIN"},
         "view": {"id": "V1"},
