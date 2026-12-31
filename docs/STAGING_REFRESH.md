@@ -255,7 +255,9 @@ it can also change IAM and the job. Never run a refresh to test a grant.
    CREATE or write access in the dump schemas. Staging checks database
    CREATE, schema USAGE, access to the migration journal and inherited
    ownership across the load schemas and on external tables whose foreign
-   keys the loader must drop. Compare ownership findings with the actual
+   keys the loader must drop. Recreating those constraints requires schema
+   USAGE and REFERENCES on every referenced column, not parent ownership.
+   Compare ownership findings with the actual
    load set: a preserved table may not need trigger changes. Stop for a
    missing, disabled or password-expired login, row security, column grants or ownership
    review. A table-level REVOKE can remove existing column privileges,
@@ -266,11 +268,20 @@ it can also change IAM and the job. Never run a refresh to test a grant.
    administrator to confirm the owner and approve the scope of any role
    membership. Review all rights that role conveys, not just this table.
    If the intended owner role is missing from the login, this is a confirmed
-   Staging provisioning gap. The administrator can review and apply the
+   Staging provisioning gap. For external referencing tables, do not use
+   the provisioning script: it does not verify them. Require a separately
+   reviewed repair that verifies the affected table before commit and
+   preserves prior access. Only for eligible owners of load tables that
+   the script verifies, the administrator can review and apply the
    Staging-only provisioning script (`tooling/scripts/staging-refresh/staging-login.sql`)
    with its existing secret inputs after checking every membership it would
    grant. Stop if the owner is excluded or the broader grants are not
-   approved. Recheck both reports. An ownership gap alone does not require
+   approved. Before running the script, save the login's existing role
+   memberships and database CREATE access. Run it with
+   `psql --single-transaction -v ON_ERROR_STOP=1 -f tooling/scripts/staging-refresh/staging-login.sql`
+   on the verified Staging connection so a failed ownership check rolls
+   back every grant. Save inverse statements only for access the script
+   added. Recheck both reports. An ownership gap alone does not require
    full setup or changes to IAM or the job.
 3. Save each gap, object owner (`grantor`), current role and prior ACL
    privately. Inspect schema, relation and database grants with `\dn+`,

@@ -1995,6 +1995,36 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
     await tx`ALTER TABLE outside_load.child OWNER TO load_verify_owner`;
     await reviewOnly(staging, "REVIEW SCHEMA USAGE");
     await tx`GRANT USAGE ON SCHEMA outside_load TO staging_refresh`;
+    await tx`CREATE SCHEMA reporting`;
+    await tx`CREATE TABLE reporting.parent (a int, b int, PRIMARY KEY (a,b))`;
+    await tx`CREATE TABLE public.extra (x int, y int, FOREIGN KEY (x,y) REFERENCES reporting.parent)`;
+    await tx`ALTER TABLE public.extra OWNER TO load_verify_owner`;
+    await tx`GRANT REFERENCES (a) ON reporting.parent TO staging_refresh`;
+    const outbound = await tx.unsafe<Gap[]>(staging);
+    check(
+      "outbound keys require parent schema access and every referenced column",
+      outbound.some(
+        (g) =>
+          g.object_name === "reporting" &&
+          g.requirement === "REVIEW SCHEMA USAGE",
+      ) &&
+        outbound.some(
+          (g) =>
+            g.object_name === "reporting.parent" &&
+            g.requirement === "REVIEW REFERENCES",
+        ),
+      "a partial column grant is insufficient",
+    );
+    await tx`GRANT USAGE ON SCHEMA reporting TO staging_refresh`;
+    await reviewOnly(staging, "REVIEW REFERENCES");
+    await tx`GRANT REFERENCES (b) ON reporting.parent TO staging_refresh`;
+    check(
+      "column REFERENCES suffices without parent ownership",
+      (await tx.unsafe(staging)).length === 0,
+      "all referenced columns",
+    );
+    await tx`REVOKE REFERENCES (a,b) ON reporting.parent FROM staging_refresh`;
+    await tx`GRANT REFERENCES ON reporting.parent TO staging_refresh`;
     await tx.unsafe(create.undo);
     const restored = await tx.unsafe<Gap[]>(staging);
     check(
