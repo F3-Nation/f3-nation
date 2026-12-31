@@ -15,11 +15,8 @@ set -euo pipefail
 
 RELEASE_TITLE='chore: release main'
 RELEASE_AUTHOR='app/f3-nation-release-please'
-# Migrations that can take away the Staging refresh login's access, so a
-# Production run needs the refresh's full setup again. The same list as
-# docs/STAGING_REFRESH.md ("Migrations that need the full setup") and
-# FULL_SETUP_NOTE in packages/db/src/migrate-remote.ts; change all three together.
-REFRESH_SETUP_PATTERN='CREATE[[:space:]]+TABLE|CREATE[[:space:]]+SCHEMA|OWNER[[:space:]]+TO|REVOKE|audit\.enable_tracking'
+# SQL can flag risks for review, not prove the login's effective access.
+REFRESH_ACCESS_PATTERN='CREATE[[:space:]]+(TABLE|SEQUENCE|SCHEMA)|OWNER[[:space:]]+TO|REVOKE|audit\.enable_tracking'
 # Files whose change can mean a deployed env var or secret must change too.
 ENV_FILE_PATTERN='(^|/)\.env[^/]*\.example$|(^|/)env\.ts$|(^|/)cloud-run-env[^/]*\.sh$|(^|/)turbo\.json$'
 
@@ -114,15 +111,15 @@ new_migrations="$(git diff --name-only --diff-filter=A "$previous_sha" "$release
 migrations_json='[]'
 while IFS= read -r file; do
   [ -n "$file" ] || continue
-  needs_setup=false
+  access_risk=false
   # Read the whole file before matching: grep -q stops at the first match, and
   # a large file piped into it would fail with SIGPIPE and read as no match.
   sql="$(git show "$release_sha:$file")" || die "can't read $file at $release_sha"
-  if grep -Eiq "$REFRESH_SETUP_PATTERN" <<<"$sql"; then
-    needs_setup=true
+  if grep -Eiq "$REFRESH_ACCESS_PATTERN" <<<"$sql"; then
+    access_risk=true
   fi
-  migrations_json="$(jq --arg file "$file" --argjson setup "$needs_setup" \
-    '. + [{file: $file, needs_refresh_setup: $setup}]' <<<"$migrations_json")"
+  migrations_json="$(jq --arg file "$file" --argjson risk "$access_risk" \
+    '. + [{file: $file, refresh_access_risk: $risk}]' <<<"$migrations_json")"
 done <<<"$new_migrations"
 
 env_files_json="$(git diff --name-only "$previous_sha" "$release_sha" \

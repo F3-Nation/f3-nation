@@ -146,13 +146,15 @@ one.
      quiet-window item and fill it as
      [Migrating under live traffic](commands.md#migrating-under-live-traffic)
      says.
-   - Production, when a migration has `needs_refresh_setup`: keep the
-     refresh re-grant item, the Refresh admin row and the "Rebuild the
-     Staging refresh image once more" item. With any other migration, keep
-     only the "Check the Staging refresh image rebuild" item:
-     `pnpm db:migrate:prod` starts that rebuild itself, and the item starts
-     one only when the migration couldn't. Without a migration, drop the
-     whole step.
+   - For every Production migration, keep the pre-migration image record
+     and the Staging refresh follow-up. Fill `{{REFRESH_RISKS}}` with the
+     files flagged by `refresh_access_risk` and what to inspect, or "No
+     obvious grant changes." SQL patterns cannot prove access. Keep both
+     read-only checks even for a backfill. Never infer missing grants,
+     name a credential holder, run setup or start a refresh. Check the
+     automatic image rebuild before suggesting another. Move "Return to
+     your branch" after the follow-up so the queries use the release checkout.
+     Drop the image record and follow-up for Staging or when there is no migration.
 
 6. **Settings the release needs.** For each file in `env_files_changed`,
    diff it between the two release commits and list every variable added,
@@ -216,7 +218,11 @@ one.
 9. **Check the drafts.**
    - Write each shell block to its own file, one file-tool call per block,
      then run `bash -n <file>` once per file.
-   - Run every read-only check block (a pre-check or a
+   - Check the refresh reports with the local fixtures in
+     `scripts/release-facts.test.sh` and `pnpm -F @acme/scripts obfuscate-db:verify`.
+     Do not substitute Staging for Production: their access requirements
+     differ. Leave the two live reports to the release operator.
+   - Run every other read-only check block (a pre-check or a
      migration check, through `psql "service=…"` with
      `default_transaction_read_only` on) as the person's own read-only
      login, against Staging (`service=staging`; for a Production plan, put
@@ -342,10 +348,10 @@ Production use the Production column.
 - **Commands:** every command and check follows [`commands.md`](commands.md).
 - **Risky steps only** get **Watch**, **Expected** and **Stop if** lines, one
   line each.
-- **People:** one person, the Release lead, runs every step except the
-  Staging refresh re-grant. The only other roles are a Deploy approver, for
-  a run the Release lead started or re-ran in an environment with
-  `prevent_self_review` on, and the Refresh admin. Name people only in the template's Who's
+- **People:** the Release lead coordinates the checks. Only a database
+  role authorized for the specific missing privilege may apply a reviewed
+  grant. A Deploy approver covers runs the Release lead started or re-ran
+  in an environment with `prevent_self_review` on. Name people only in the template's Who's
   who table, and never invent people or roles. For each released app whose
   environment in the plan's stage (Homepage has only `github-pages`, in
   Production) has `prevent_self_review` on, list its

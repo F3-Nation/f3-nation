@@ -1782,6 +1782,145 @@ async function verifySnapshotMode(
 
 const LOAD_DB = "f3_load_verify";
 
+async function verifyRefreshAccess(sql: postgres.Sql) {
+  const read = (stage: string) =>
+    readFileSync(
+      path.join(repoRoot, "packages/db", `refresh-access-${stage}.sql`),
+      "utf8",
+    );
+  const prod = read("prod");
+  const staging = read("staging");
+  interface Gap {
+    object_name: string;
+    grantor: string;
+    repair: string | null;
+    undo: string | null;
+  }
+  await sql.begin(async (tx) => {
+    await tx`CREATE ROLE staging_refresh NOLOGIN`;
+    await tx`CREATE TABLE public."New Table" (id serial)`;
+    await tx`GRANT SELECT ON TABLE public."New Table" TO staging_refresh`;
+    const gaps = () => tx.unsafe<Gap[]>(prod);
+    for (const query of [prod, staging]) {
+      check(
+        "a disabled refresh login blocks readiness",
+        (await tx.unsafe<Gap[]>(query)).some(
+          (g) =>
+            g.object_name === "staging_refresh" &&
+            g.repair === null &&
+            g.undo === null,
+        ),
+        "NOLOGIN requires separate review",
+      );
+    }
+    await tx`ALTER ROLE staging_refresh LOGIN`;
+    const [gap, ...others] = await gaps();
+    if (!gap?.repair || !gap.undo) throw new Error("Missing sequence repair");
+    check(
+      "only the missing sequence gets a reversible read grant",
+      !others.length &&
+        gap.object_name === 'public."New Table_id_seq"' &&
+        gap.repair ===
+          'GRANT SELECT ON SEQUENCE public."New Table_id_seq" TO staging_refresh;' &&
+        gap.undo ===
+          'REVOKE SELECT ON SEQUENCE public."New Table_id_seq" FROM staging_refresh;',
+      "table SELECT already present",
+    );
+    await tx.unsafe(gap.repair);
+    check(
+      "complete access needs no changes",
+      (await gaps()).length === 0,
+      "effective access",
+    );
+    await tx.unsafe(gap.undo);
+    check(
+      "rollback preserves the table grant",
+      JSON.stringify(await gaps()) === JSON.stringify([gap]),
+      "original gaps restored",
+    );
+    await tx`CREATE SCHEMA public_history`;
+    await tx`CREATE TABLE public_history.events (id int)`;
+    const history = await gaps();
+    check(
+      "history needs both schema and table access",
+      history.some(
+        (g) =>
+          g.repair ===
+          "GRANT USAGE ON SCHEMA public_history TO staging_refresh;",
+      ) &&
+        history.some(
+          (g) =>
+            g.repair ===
+            "GRANT SELECT ON TABLE public_history.events TO staging_refresh;",
+        ),
+      "schema-only dumps still lock history tables",
+    );
+    await tx`GRANT SELECT (id) ON public_history.events TO staging_refresh`;
+    check(
+      "a table revoke would also remove prior column access",
+      (await gaps()).some(
+        (g) =>
+          g.object_name === "public_history.events" &&
+          g.repair === null &&
+          g.undo === null,
+      ),
+      "column grant requires separate review",
+    );
+    await tx`REVOKE SELECT (id) ON public_history.events FROM staging_refresh`;
+    await tx`ALTER TABLE public_history.events ENABLE ROW LEVEL SECURITY`;
+    check(
+      "row security stops automatic grant advice",
+      (await gaps()).some(
+        (g) =>
+          g.object_name === "public_history.events" &&
+          g.repair === null &&
+          g.undo === null,
+      ),
+      "a read grant alone cannot authorize the dump",
+    );
+    await tx`SET LOCAL ROLE load_verify_other`;
+    const blocked = (await gaps()).find(
+      (g) => g.object_name === gap.object_name,
+    );
+    check(
+      "insufficient authority stops the repair",
+      blocked?.grantor === gap.grantor &&
+        blocked.repair === null &&
+        blocked.undo === null,
+      "owner identified without executable grants",
+    );
+    await tx`RESET ROLE`;
+    const missing = await tx.unsafe<Gap[]>(staging);
+    check(
+      "Staging needs CREATE and effective table ownership",
+      missing.length === 2 &&
+        missing.some((g) => g.object_name === LOAD_DB) &&
+        missing.some(
+          (g) => g.object_name === 'public."New Table"' && !g.repair,
+        ),
+      "ownership is not a table privilege",
+    );
+    const create = missing.find((g) => g.object_name === LOAD_DB);
+    if (!create?.repair || !create.undo)
+      throw new Error("Missing CREATE repair");
+    await tx.unsafe(create.repair);
+    await tx`ALTER TABLE public."New Table" OWNER TO load_verify_owner`;
+    await tx`GRANT load_verify_owner TO staging_refresh`;
+    check(
+      "Staging recognizes inherited ownership",
+      (await tx.unsafe(staging)).length === 0,
+      "no repair",
+    );
+    await tx.unsafe(create.undo);
+    const restored = await tx.unsafe<Gap[]>(staging);
+    check(
+      "undo removes only CREATE",
+      restored.length === 1 && restored[0]?.object_name === LOAD_DB,
+      "ownership remains",
+    );
+  });
+}
+
 /**
  * Staging's conditions in miniature: tables owned by a role that the job's
  * non-superuser login belongs to, an audit-style AFTER INSERT trigger with a
@@ -1948,6 +2087,14 @@ async function verifyLoadWithoutTriggers(): Promise<void> {
     for (const [what, setUp, undo, expected, fks] of refusals) {
       await su.unsafe(setUp);
       const message = await refusal(fks);
+      if (expected === "doesn't own lv.child") {
+        check(
+          "ownership refusal directs operators to access checks",
+          message.includes("docs/STAGING_REFRESH.md#check-refresh-access") &&
+            !message.includes("setup.sh"),
+          message,
+        );
+      }
       const kept = await state();
       const [fkLeft] = await su<{ n: number }[]>`
         SELECT count(*)::int AS n FROM pg_constraint
@@ -1962,6 +2109,7 @@ async function verifyLoadWithoutTriggers(): Promise<void> {
         `${message.slice(0, 160)}; rows ${kept.parent}/${kept.child}, FK ${fkLeft?.n === 1 ? "kept" : "dropped"}`,
       );
     }
+    await verifyRefreshAccess(su);
   } finally {
     await runner.end();
     await su.end();

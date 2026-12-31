@@ -16,9 +16,8 @@ name: Rebuild Staging refresh image
 # job, nothing else.
 #
 # Only the image changes: secrets, Cloud SQL, env vars, service account and
-# resources stay as setup.sh set them. A migration that can change the refresh
-# login's grants also needs an Owner to run the full setup.sh first
-# (docs/STAGING_REFRESH.md, "Migrations that need the full setup").
+# resources stay as setup.sh set them.
+# Check access separately (docs/STAGING_REFRESH.md#check-refresh-access).
 
 on:
   workflow_dispatch:
@@ -185,4 +184,4 @@ jobs:
           gcloud run jobs update "${JOB}" --project "${PROJECT}" --region "${REGION}" \
             --image "${IMAGE}"
           echo "### ${JOB} now runs ${IMAGE_BASE}:${TAG}" >> "$GITHUB_STEP_SUMMARY"
-          echo "Re-run the refresh or the developer snapshot (docs/STAGING_REFRESH.md)." >> "$GITHUB_STEP_SUMMARY"
+          echo "Image: ${IMAGE}. Running a refresh requires a separate decision." >> "$GITHUB_STEP_SUMMARY"

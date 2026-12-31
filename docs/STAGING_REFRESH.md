@@ -109,13 +109,13 @@ job rolled it back. Common reasons it stops:
 | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `migration gate: prod is at … but staging is at …`                         | Wait until prod and staging run the same release, then run it again.                                                                                                                            |
 | `… migration(s) this build's … _journal.json doesn't know`                 | The job's image is older than prod. Anyone with write access to the repo runs [Rebuild the image](#rebuild-the-image-after-a-prod-migration), then runs it again.                               |
-| `permission denied` from `pg_dump`                                         | A migration took away the refresh login's read access. An `f3data` Owner runs the full setup, then the rebuild ([Migrations that need the full setup](#migrations-that-need-the-full-setup)).   |
+| `permission denied` from `pg_dump`                                         | [Check refresh access](#check-refresh-access). Stop before retrying.                                                                                                                            |
 | `obfuscate-db failed` with `column(s) nobody has reviewed for PII`         | A migration added a column without classifying it. That needs a code change (see [Review gate](#review-gate)), then a new image.                                                                |
 | `copy and staging tables differ`                                           | Prod and staging have different columns on a table. Usually the same fix as the migration gate: wait for both to run the same release.                                                          |
 | `more than one staging API key is named …` / `owner isn't in prod's users` | Fix the key on staging (or the keep list in `staging-refresh.config.ts`) and run again.                                                                                                         |
 | `another staging refresh is running`                                       | Someone else started one. Wait for it.                                                                                                                                                          |
 | `staging already has schema refresh_keep`                                  | An earlier run's rollback didn't finish. See below.                                                                                                                                             |
-| `the job's login doesn't own …`                                            | A migration added a table owned by a role the job's login isn't in. Re-run `setup.sh` so `staging-login.sql` grants the new owner role, then run again.                                         |
+| `the job's login doesn't own …`                                            | [Check refresh access](#check-refresh-access). Stop before retrying.                                                                                                                            |
 | `system triggers are left on …`                                            | A `DEFERRABLE` unique/exclusion constraint leaves a system trigger the job can't disable. Make it `NOT DEFERRABLE` on staging, or have `dropFksAndTruncate` drop and re-add it, then run again. |
 | `trigger(s) not in the default enabled state`                              | Someone disabled a trigger on staging (or set it to `REPLICA` / `ALWAYS`). Set it back or drop it, then run again.                                                                              |
 
@@ -234,27 +234,66 @@ leaving the job's image as it was, if anything under `packages/db/drizzle` or
 `tooling/scripts` changes on main while it runs (a new migration, for instance).
 Run it again then.
 
-### Migrations that need the full setup
+### Check refresh access
 
-A migration can take away the refresh login's access, and only the full setup
-re-grants it (it needs the `spuds` passwords, so an `f3data` Owner runs it).
-That applies when a new `.sql` file:
+Check after every Production migration, even if the SQL looks harmless.
+Reserve full setup for initial provisioning or a confirmed configuration gap:
+it can also change IAM and the job. Never run a refresh to test a grant.
 
-- creates a table or schema (`CREATE TABLE`, `CREATE SCHEMA`),
-- changes an owner (`OWNER TO`),
-- revokes privileges (`REVOKE`), or
-- calls `audit.enable_tracking`.
+1. Use the [migration proxies](db-migrations.md#deploying-migrations) and
+   your own read-only services. Confirm the targets are `f3_prod` and
+   `f3_staging`, respectively. From the repository root:
 
-The same list is `FULL_SETUP_NOTE` in `packages/db/src/migrate-remote.ts` and
-`REFRESH_SETUP_PATTERN` in `.agents/skills/release/scripts/release-facts.sh`;
-change all three together.
+   ```bash
+   psql "service=prod" -X -v ON_ERROR_STOP=1 -c 'BEGIN READ ONLY' -f packages/db/refresh-access-prod.sql -c COMMIT
+   psql "service=staging" -X -v ON_ERROR_STOP=1 -c 'BEGIN READ ONLY' -f packages/db/refresh-access-staging.sql -c COMMIT
+   ```
 
-Then the Owner runs the full setup, and someone with write access starts the
-rebuild once more after it, even if `pnpm db:migrate:prod` already started
-one: the full setup also deploys an image from its own checkout, so the
-rebuild goes last.
-Running the full setup when it wasn't needed is harmless. Missing it shows up
-as `permission denied` from `pg_dump` or `the job's login doesn't own …`.
+2. Both queries must succeed. Zero rows on both means no grants to change.
+   Production checks schema USAGE and table and sequence SELECT, including
+   history tables. Staging checks database CREATE and inherited ownership
+   across the load schemas. Compare ownership findings with the actual
+   load set: a preserved table may not need trigger changes. Stop for a
+   missing or disabled login, row security, column grants or ownership
+   review. A table-level REVOKE can remove existing column privileges,
+   so a partial column grant requires a tailored rollback. Never grant owner
+   membership, transfer ownership or bypass row security as a shortcut.
+3. Save each gap, object owner (`grantor`), current role and prior ACL
+   privately. Inspect schema, relation and database grants with `\dn+`,
+   `\dp` and `\l+` in psql. A blank repair means the session cannot
+   perform the repair or a grant alone cannot fix it. Stop and report
+   the object and requirement to its owner. A cloud project role does
+   not confer database authority.
+4. For an approved privilege gap, have the owner or an existing role with
+   the exact grant option repeat the read-only query in that role. Review
+   each proposed `repair` and matching `undo` before any write. For example,
+   a missing table read produces `GRANT SELECT ON TABLE public.example TO staging_refresh;`
+   paired with `REVOKE SELECT ON TABLE public.example FROM staging_refresh;`.
+   Keep Production read-only for the refresh login. Do not grant writes,
+   sequence USAGE, audit execution, default privileges or blanket access.
+5. Apply only still-missing, approved statements through a reviewed database
+   script in `packages/db`, in a transaction on the verified target. Recheck
+   before committing; roll back on warnings, drift or remaining gaps. Save
+   only the pairs actually applied. Repeat both checks after commit. To undo,
+   use the same grantor and those inverses in reverse order after checking
+   for intervening changes. Stop on drift; compare ACLs and effective access
+   to the original record. Never revoke a pre-existing grant.
+
+**Image verification is independent.** Before migrating, record the image
+and execution history; repeat after the [rebuild](#rebuild-the-image-after-a-prod-migration):
+
+```bash
+gcloud run jobs describe f3-staging-refresh --project f3data --region us-central1 \
+  --format='yaml(spec.template.spec.template.spec.containers[0].image,status.executionCount,status.latestCreatedExecution)'
+```
+
+Keep the full previous `image@sha256:…` for rollback. Stop if missing or
+an execution is active. Confirm the deployed digest matches the workflow's
+push and neither execution count nor latest execution changed. If rollback
+is approved, a job administrator uses `gcloud run jobs update f3-staging-refresh --project f3data --region us-central1 --image "$PREVIOUS_IMAGE"`
+with the saved digest, then verifies it and the execution history again.
+An older image may not know the migration. Do not run the job without a
+separate decision.
 
 Row-level security is different: neither the full setup nor a policy fixes it.
 If a migration enables it (`ENABLE ROW LEVEL SECURITY`) on a table the refresh
@@ -735,15 +774,10 @@ does not delete production history or authorize sanitizing an existing deployed
 history dataset. New history tables and columns still require review through
 both coverage gates.
 
-After migration 0030, the refresh's production login needs reviewed read access
-to the history schema before the next refresh. Even a schema-only `pg_dump`
-locks history tables and requires SELECT. The provisioning SQL includes those
-read-only grants and no audit-helper EXECUTE grant; an operator must approve and
-apply the provisioning update. The refresh itself does not grant privileges.
-Every migration that calls `audit.enable_tracking`, including changing an
-existing table's capture options, requires an operator-approved reapplication
-of `prod-login.sql` before the next refresh: that helper revokes history-reader
-grants, overriding default privileges.
+Even a schema-only dump locks history tables and needs SELECT.
+`audit.enable_tracking` can revoke history-reader grants despite defaults,
+including when capture options change. [Check effective access](#check-refresh-access)
+rather than reapplying provisioning. The refresh needs no audit-helper EXECUTE.
 
 ### `slackbot` schema
 
@@ -937,7 +971,7 @@ obfuscate-db -- --update-column-snapshot`). **Reviewers:** a new line in
    the snapshot is a PII decision; check the column's handling, not just the
    line.
 4. **The run** refuses unless prod's migrations are all in the image's
-   journal (the image is rebuilt with the full `setup.sh` after each Production migration),
+   journal (rebuild the image after each Production migration),
    then refuses unless the verify-target suite passes 100% on the copy.
 
 What this does not cover: the gate checks that a column was _reviewed_, not

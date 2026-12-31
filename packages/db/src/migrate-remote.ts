@@ -105,18 +105,10 @@ const REBUILD_COMMAND = `gh ${REBUILD_ARGS.join(" ")}`;
 const REBUILD_RUNS_URL =
   "https://github.com/F3-Nation/f3-nation/actions/workflows/rebuild-staging-refresh.yml";
 
-/**
- * Migrations the rebuild alone doesn't cover: they need the full setup too.
- * The same list as docs/STAGING_REFRESH.md ("Migrations that need the full
- * setup") and REFRESH_SETUP_PATTERN in
- * .agents/skills/release/scripts/release-facts.sh; change all three together.
- */
-const FULL_SETUP_NOTE = [
-  "If a migration you just applied creates a table or schema, changes an owner,",
-  "revokes privileges or calls audit.enable_tracking, an f3data Owner also",
-  "runs the full tooling/scripts/staging-refresh/setup.sh (it re-grants the",
-  "job's logins), then the rebuild again (docs/STAGING_REFRESH.md, \"Migrations",
-  'that need the full setup").',
+const REFRESH_ACCESS_NOTE = [
+  "Check the refresh login's effective access on Production and Staging.",
+  "Review only missing grants: docs/STAGING_REFRESH.md#check-refresh-access.",
+  "The image rebuild does not run the refresh.",
 ];
 
 /**
@@ -132,7 +124,7 @@ export function afterMigrationSteps(target: RemoteEnvironment): string[] {
     "Next: rebuild the Staging refresh image so the refresh and the developer",
     "snapshot know this migration (anyone with write access to the repo):",
     `  ${REBUILD_COMMAND}`,
-    ...FULL_SETUP_NOTE,
+    ...REFRESH_ACCESS_NOTE,
   ];
 }
 
@@ -175,7 +167,7 @@ export function startRefreshRebuild(run: CommandRunner = runCommand): string[] {
       "snapshot know this migration. It runs in GitHub once CI on main is green",
       "(a few minutes). Check that it finishes green:",
       `  ${REBUILD_RUNS_URL}`,
-      ...FULL_SETUP_NOTE,
+      ...REFRESH_ACCESS_NOTE,
     ];
   }
   const errorCode =
@@ -194,7 +186,7 @@ export function startRefreshRebuild(run: CommandRunner = runCommand): string[] {
     "Start it yourself (anyone with write access to the repo), so the refresh",
     "and the developer snapshot know this migration:",
     `  ${REBUILD_COMMAND}`,
-    ...FULL_SETUP_NOTE,
+    ...REFRESH_ACCESS_NOTE,
   ];
 }
 

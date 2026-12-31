@@ -40,7 +40,7 @@ export async function dropFksAndTruncate(
     if (notOwned.length > 0) {
       throw new Refusal(
         `the job's login doesn't own ${notOwned.map((r) => r.t).join(", ")}, so the load can't disable their triggers. ` +
-          `Re-run tooling/scripts/staging-refresh/setup.sh (staging-login.sql grants the owner roles), then run again.`,
+          `Check Staging ownership in docs/STAGING_REFRESH.md#check-refresh-access. Stop for review before any retry.`,
       );
     }
     for (const fk of fks) {

@@ -124,7 +124,11 @@ step's **Expected** and **Stop if** lines name the output.
   `all_ok` column that is true only when every detail is as expected. A
   comment above the query names what to expect.
 - Put each query in the step that runs it, never in a section at the end.
-- Grant checks read the explicit grants (`aclexplode(relacl)` for objects,
+- Refresh readiness checks effective access on both databases: inherited
+  ownership counts on Staging. Keep the template's read-only file queries
+  and their per-object diagnostics. Record the image digest and execution
+  metadata before migration so the operator can verify the rebuild.
+- App grant checks read the explicit grants (`aclexplode(relacl)` for objects,
   `pg_default_acl` for what new objects will get) for the logins that use the
   object. Effective-privilege functions such as `has_table_privilege` answer
   through role membership, and app logins can belong to broad roles, so they

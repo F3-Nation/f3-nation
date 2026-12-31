@@ -132,11 +132,12 @@ echo 'UPDATE things SET id = 1;' >packages/db/drizzle/0002_backfill.sql
   echo 'CREATE TABLE big (id int);'
   printf -- '-- %s\n' "$(head -c 1100000 /dev/zero | tr '\0' x)"
 } >packages/db/drizzle/0003_big.sql
-# One per remaining part of the refresh-setup pattern, in mixed case.
+# One per remaining part of the refresh-access pattern, in mixed case.
 echo 'create schema audit2;' >packages/db/drizzle/0004_schema.sql
 echo 'ALTER TABLE things Owner To app;' >packages/db/drizzle/0005_owner.sql
 echo 'revoke SELECT ON things FROM ro;' >packages/db/drizzle/0006_revoke.sql
 echo "SELECT Audit.Enable_Tracking('things');" >packages/db/drizzle/0007_audit.sql
+echo "CREATE SEQUENCE things_seq;" >packages/db/drizzle/0008_sequence.sql
 db_change="$(commit "feat(db): add things (#3)")"
 # Its PR gets the fake gh's default body, whose section says None.
 mkdir -p docs
@@ -256,8 +257,8 @@ assert_eq "shipping apps include Homepage but not Analytics or packages" \
 assert_eq "tags on the release commit only" \
   '["admin@1.0.0","analytics@1.0.0","api@1.0.0","homepage@1.0.0","me@1.0.0","pkg-db@1.0.0","slackbot@1.0.0","tailwind-config@1.0.0"]' \
   "$(jq -c '.tags' <<<"$out")"
-assert_eq "migrations in order; each refresh-setup pattern matches in any case, a backfill doesn't" \
-  '[{"file":"packages/db/drizzle/0001_things.sql","needs_refresh_setup":true},{"file":"packages/db/drizzle/0002_backfill.sql","needs_refresh_setup":false},{"file":"packages/db/drizzle/0003_big.sql","needs_refresh_setup":true},{"file":"packages/db/drizzle/0004_schema.sql","needs_refresh_setup":true},{"file":"packages/db/drizzle/0005_owner.sql","needs_refresh_setup":true},{"file":"packages/db/drizzle/0006_revoke.sql","needs_refresh_setup":true},{"file":"packages/db/drizzle/0007_audit.sql","needs_refresh_setup":true}]' \
+assert_eq "migrations in order; each refresh-access pattern matches in any case, a backfill doesn't" \
+  '[{"file":"packages/db/drizzle/0001_things.sql","refresh_access_risk":true},{"file":"packages/db/drizzle/0002_backfill.sql","refresh_access_risk":false},{"file":"packages/db/drizzle/0003_big.sql","refresh_access_risk":true},{"file":"packages/db/drizzle/0004_schema.sql","refresh_access_risk":true},{"file":"packages/db/drizzle/0005_owner.sql","refresh_access_risk":true},{"file":"packages/db/drizzle/0006_revoke.sql","refresh_access_risk":true},{"file":"packages/db/drizzle/0007_audit.sql","refresh_access_risk":true},{"file":"packages/db/drizzle/0008_sequence.sql","refresh_access_risk":true}]' \
   "$(jq -c '.migrations' <<<"$out")"
 root_migrations="$(jq -c '.migrations' <<<"$out")"
 assert_eq "env-var files that changed" '["apps/api/.env.example"]' "$(jq -c '.env_files_changed' <<<"$out")"
@@ -362,6 +363,67 @@ jq --arg sha "$homepage_only" '.number = 15 | .mergeCommit.oid = $sha |
   .body = "<summary>homepage: 2.0.0</summary>"' "$FAKE_DIR/pr-4.json" >"$FAKE_DIR/pr-15.json"
 run_facts --pr 15 --no-fetch
 assert_eq "Homepage alone ships an app" '["homepage"]' "$(jq -c '.apps_shipping' <<<"$out")"
+
+# Step 5 is copied into Production plans. Its checks must not provision or run the job.
+follow_up="$(sed -n '/^### Step 5:/,/^### Step 6:/p' "$script_dir/../plan-template.md")"
+for stage in prod staging; do
+  assert_eq "$stage access query in the plan" 1 "$(grep -Fc "packages/db/refresh-access-$stage.sql" <<<"$follow_up")"
+done
+assert_eq "no setup or job execution in the follow-up" 0 \
+  "$(grep -Ec 'setup[.]sh|jobs (execute|run)|--execute-now|jobs:run' <<<"$follow_up")"
+
+# Run the template's read-only block without access to live clients.
+access_block="$(awk '/^  ```bash/ {block=""; next} /^  ```$/ {if (block ~ /refresh-access-prod.sql/) print block; next} {block=block $0 ORS}' <<<"$follow_up")"
+check_plan() {
+  local scenario="$1"
+  PATH="$tmp_dir/bin" SCENARIO="$scenario" "$BASH" -c '
+    psql() {
+      case "$*" in
+        *"BEGIN READ ONLY"*"f3_prod"*"refresh-access-prod.sql"*) ;;
+        *"BEGIN READ ONLY"*"f3_staging"*"refresh-access-staging.sql"*) echo t; return ;;
+        *) return 1 ;;
+      esac
+      case "$SCENARIO" in
+        complete) echo t ;;
+        missing) printf "t\\npublic.events|SELECT ON TABLE|owner|GRANT SELECT|REVOKE SELECT\\n" ;;
+        blocked) printf "t\\npublic.events|SELECT ON TABLE|owner||\\n" ;;
+        wrong) echo f ;;
+        error) return 1 ;;
+      esac
+    }
+    '"$access_block"
+}
+assert_eq "complete access skips changes" "prod access: true
+staging access: true" "$(check_plan complete)"
+for scenario in missing blocked wrong error; do
+  assert_eq "$scenario stops the plan" "prod access: false" "$(check_plan "$scenario" | head -1)"
+done
+
+# Run the image checks against job metadata, not a live project.
+template="$script_dir/../plan-template.md"
+baseline="$(sed -n '/^  refresh_state() {/,/^  ```$/p' "$template" | sed '$d')"
+compare="$(sed -n '/^  printf .Paste the full image/,/^  ```$/p' "$template" | sed '$d')"
+cat >"$tmp_dir/bin/gcloud" <<'GCLOUD'
+#!/usr/bin/env bash
+[ "$1 $2 $3" = "run jobs describe" ] || exit 1
+jq -n --arg image "$DIGEST" --argjson count "$COUNT" '{
+  spec:{template:{spec:{template:{spec:{containers:[{image:$image}]}}}}},
+  status:{executionCount:$count,latestCreatedExecution:{name:"prior",completionStatus:$ENV.EXECUTION_STATUS}}
+}'
+GCLOUD
+chmod +x "$tmp_dir/bin/gcloud"
+digest="example@sha256:$(printf '%064d' 1)"
+check_image() {
+  EXECUTION_STATUS="${3:-EXECUTION_SUCCEEDED}" DIGEST="$digest" "$BASH" -c "export COUNT=1
+$baseline
+export COUNT=$1
+$compare" <<<"$2" | tail -1
+}
+assert_eq "matching digest and no execution" true "$(check_image 1 "$digest" | awk '{print $NF}')"
+assert_eq "wrong image stops verification" false "$(check_image 1 wrong | awk '{print $NF}')"
+assert_eq "a new execution stops verification" false "$(check_image 2 "$digest" | awk '{print $NF}')"
+
+assert_eq "active job blocks verification" false "$(check_image 1 "$digest" EXECUTION_RUNNING | awk '{print $NF}')"
 
 if [ "$failures" -ne 0 ]; then
   echo "${failures} release-facts test(s) failed"

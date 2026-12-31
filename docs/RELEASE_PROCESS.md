@@ -76,6 +76,9 @@ The PR is purely mechanical (version + changelog). Review the changelog entries 
 
 After the release PR merges, have an agent run the [`release`](../.agents/skills/release/SKILL.md) skill. It drafts the Staging release plan and, when the release ships an app other than Homepage, the Staging test plan, and files them, linked to each other, once you approve the drafts. The Staging deploys wait for approval. For the apps the release plan covers, its deploy step gives that approval in the order the migration needs, then checks that Staging runs the release; Analytics is approved on the Actions page as [Deploy approvals](ANALYTICS_ETL_OPERATIONS.md#deploy-approvals) describes. Run the same skill for the Production release plan only after the release lead verifies [Staging readiness](../.agents/skills/release/plan-template.md#step-6-decide-whether-to-proceed-to-production) and posts a Go comment. The skill works only from a merged release PR: an open one is only a running changelog.
 
+For a Production migration, [record the refresh image and check access](STAGING_REFRESH.md#check-refresh-access).
+The migration can start an image rebuild, not a refresh. Running the job is a separate decision.
+
 Manual work a change needs when it ships goes in its PR's **Release steps** section, which the PR Release Steps check (`release-steps`) requires on every PR except Release Please's. The release plan covers each PR in the release whose section lists steps, or whose body has no such section and asks for some, and rebuilds those steps as checked commands in the plan itself.
 
 ### 4. Release Please creates the tag

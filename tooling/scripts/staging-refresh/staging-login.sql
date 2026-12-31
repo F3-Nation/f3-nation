@@ -4,9 +4,9 @@
 --
 -- The refresh truncates, loads, drops and re-adds FKs, and analyzes staging's tables,
 -- which takes their owners' rights: staging_refresh is made a member of every role
--- that owns a table, sequence or schema in public / auth / identity / slackbot / drizzle (on
--- 2026-10-07: tackle, dev_generic, app_auth). Re-run after a migration adds a schema
--- owned by a new role. Plus CREATE on the database for the refresh_keep* holding
+-- that owns a table, sequence or schema in public / auth / identity / slackbot / drizzle. Check ownership
+-- after migrations (docs/STAGING_REFRESH.md#check-refresh-access).
+-- CREATE on the database permits the refresh_keep* holding
 -- schemas staging-api-keys / staging-slack create.
 --
 -- Gotcha (2026-10-07): a GRANT fails with "role X is a member of role Y" when the

@@ -261,7 +261,8 @@ describe("afterMigrationSteps", () => {
     expect(text).toContain(
       "gh workflow run rebuild-staging-refresh.yml -R F3-Nation/f3-nation --ref main",
     );
-    expect(text).toContain("tooling/scripts/staging-refresh/setup.sh");
+    expect(text).toContain("docs/STAGING_REFRESH.md#check-refresh-access");
+    expect(text).not.toContain("setup.sh");
   });
 
   it("after staging, says nothing", () => {
@@ -303,7 +304,8 @@ describe("startRefreshRebuild", () => {
     expect(text).toContain(
       "https://github.com/F3-Nation/f3-nation/actions/workflows/rebuild-staging-refresh.yml",
     );
-    expect(text).toContain("tooling/scripts/staging-refresh/setup.sh");
+    expect(text).toContain("docs/STAGING_REFRESH.md#check-refresh-access");
+    expect(text).not.toContain("setup.sh");
     expect(text).not.toContain("Couldn't");
   });
 
