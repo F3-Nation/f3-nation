@@ -143,9 +143,9 @@ const PriorLocationValues = z.object({
 // Any text, with a blank one read as missing.
 const recordedText = optionalAddressField(z.string());
 
-// A workout's stored location, recorded on a request that doesn't change it.
-// The forms that send it don't show it, so a stored value that breaks a rule
-// must not block the request.
+// Location values a request carries for reference. Approving the request never
+// writes them to a location, and the forms that send them don't let anyone edit
+// them, so a value that breaks a rule must not block the request.
 const RecordedLocationValues = z.object({
   ...PriorLocationValues.shape,
   locationAddress: recordedText,
@@ -305,8 +305,8 @@ export const MoveEventToDifferentAOSchema = BaseSchema.extend({
     .positive("Target location ID is required")
     .optional(),
 })
-  // The workout's current location, sent as the fallback for a destination AO
-  // with no address of its own.
+  // Each value is recorded only when the destination AO's location has none for
+  // that field.
   .extend(RecordedLocationValues.shape);
 
 export type MoveEventToDifferentAOType = z.infer<

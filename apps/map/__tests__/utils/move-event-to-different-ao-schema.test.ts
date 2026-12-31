@@ -50,6 +50,20 @@ describe("MoveEventToDifferentAOSchema", () => {
     ).toMatchObject(stored);
   });
 
+  it.each([
+    "locationAddress",
+    "locationCity",
+    "locationState",
+    "locationZip",
+    "locationCountry",
+  ])("treats a blank %s as missing", (field) => {
+    const result = MoveEventToDifferentAOSchema.parse({
+      ...valid,
+      [field]: "",
+    });
+    expect(result[field as keyof typeof result]).toBeUndefined();
+  });
+
   it("accepts null for every stored location value", () => {
     const stored = {
       locationLat: null,
