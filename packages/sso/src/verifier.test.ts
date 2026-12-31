@@ -1,18 +1,18 @@
 import { generateKeyPair } from "jose";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SsoError } from "./errors.js";
+import { SsoError } from "./errors.ts";
 import type {
   MockProvider,
   MockProviderOptions,
-} from "./testing/mock-provider.js";
+} from "./testing/mock-provider.ts";
 import {
   API_AUDIENCE,
   CLIENT_ID,
   ISSUER,
   startMockProvider,
-} from "./testing/mock-provider.js";
-import { createAccessTokenVerifier } from "./verifier.js";
+} from "./testing/mock-provider.ts";
+import { createAccessTokenVerifier } from "./verifier.ts";
 
 let provider: MockProvider | undefined;
 

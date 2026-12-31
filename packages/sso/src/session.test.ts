@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { sealSession, unsealSession } from "./session.js";
+import { sealSession, unsealSession } from "./session.ts";
 
 const SECRET = "a-session-secret-that-is-32-bytes!";
 const OTHER = "another-session-secret-of-32-bytes";

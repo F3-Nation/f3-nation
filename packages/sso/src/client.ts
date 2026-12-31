@@ -1,8 +1,8 @@
 import * as oidc from "openid-client";
 
-import { SsoError } from "./errors.js";
-import { findCause, markingFetch, parseIssuer, Unreachable } from "./http.js";
-import { isSafeReturnPath } from "./return-path.js";
+import { SsoError } from "./errors.ts";
+import { findCause, markingFetch, parseIssuer, Unreachable } from "./http.ts";
+import { isSafeReturnPath } from "./return-path.ts";
 
 export interface SsoClientOptions {
   /** The provider's issuer, exactly as its discovery document states it. */
