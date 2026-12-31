@@ -32,6 +32,10 @@ export interface AccessTokenVerifier {
 // Allows for clock drift between the provider and this server.
 const CLOCK_TOLERANCE_SECONDS = 60;
 
+// How long the discovery request may take before it fails as
+// `jwks_unavailable`. Matches jose's default timeout for the JWKS request.
+const DISCOVERY_TIMEOUT_MS = 5000;
+
 // jose errors that mean the token itself is wrong rather than that its keys
 // couldn't be fetched.
 const KEY_REFUSALS = new Set([
@@ -77,6 +81,7 @@ export function createAccessTokenVerifier(
         {
           headers: { accept: "application/json" },
           redirect: "error",
+          signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
         },
       );
       if (!res.ok) throw new Error(`discovery answered ${res.status}`);

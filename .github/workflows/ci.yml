@@ -30,7 +30,7 @@ env:
   BETTER_AUTH_SECRET: ci-better-auth-secret-placeholder-32chars
   BETTER_AUTH_URL: http://localhost:3004
   F3_API_AUDIENCE: http://localhost:3001
-  AUTH_ISSUER: http://localhost:3004/api/auth
+  AUTH_ISSUER: http://localhost:3008/api/auth
   # Email (mocks)
   EMAIL_SERVER: smtp://user:pass@localhost:587
   EMAIL_FROM: ci@example.com

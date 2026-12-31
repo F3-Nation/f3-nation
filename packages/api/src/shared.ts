@@ -160,7 +160,7 @@ const authIssuers = trustedIssuers(process.env.AUTH_TRUSTED_ISSUERS);
 if (authIssuers.length === 0 && !provider) {
   logWarn("api.auth.no_trusted_issuers", {
     message:
-      "AUTH_ISSUER and AUTH_TRUSTED_ISSUERS are both empty, so no bearer JWT will be accepted. Set AUTH_ISSUER and F3_API_AUDIENCE, e.g. http://localhost:3004/api/auth and http://localhost:3001 locally.",
+      "AUTH_ISSUER and AUTH_TRUSTED_ISSUERS are both empty, so no bearer JWT will be accepted. Set AUTH_ISSUER and F3_API_AUDIENCE, e.g. http://localhost:3008/api/auth and http://localhost:3001 locally.",
   });
 }
 
@@ -867,7 +867,8 @@ async function getSessionFromTrustedIssuerToken(
 /**
  * The session for a verified access token's subject: the user's current
  * email and F3 name and their roles, read from the database. Null when `sub`
- * isn't a user id or names no user.
+ * isn't a user id, names no user, or names a user who isn't active, so a
+ * deactivated user's token stops working right away rather than at `exp`.
  */
 async function sessionForUser(
   sub: string | undefined,
@@ -882,12 +883,13 @@ async function sessionForUser(
       id: schema.users.id,
       email: schema.users.email,
       f3Name: schema.users.f3Name,
+      status: schema.users.status,
     })
     .from(schema.users)
     .where(eq(schema.users.id, userId))
     .limit(1);
 
-  if (!user) return null;
+  if (user?.status !== "active") return null;
 
   const userRoles = await getUserRoles(db, userId);
 

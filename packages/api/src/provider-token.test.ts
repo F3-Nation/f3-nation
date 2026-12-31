@@ -267,6 +267,49 @@ describe("provider access tokens (AUTH_ISSUER)", () => {
       });
     });
 
+    it("rejects a deactivated user's token on both token paths", async () => {
+      const [inactive] = await db
+        .insert(schema.users)
+        .values({
+          email: `${randomUUID()}@example.test`,
+          f3Name: "Deactivated",
+          status: "inactive",
+        })
+        .returning({ id: schema.users.id });
+      const sub = String(inactive!.id);
+      try {
+        await expect(call(await sign({ sub }))).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+        });
+        const auth2Token = await new SignJWT({
+          token_use: "access",
+          client_id: FIRST_PARTY,
+        })
+          .setProtectedHeader({ alg: "RS256", kid: KID })
+          .setIssuer(AUTH2)
+          .setSubject(sub)
+          .setExpirationTime("1h")
+          .sign(auth2Key);
+        await expect(call(auth2Token)).rejects.toMatchObject({
+          code: "UNAUTHORIZED",
+        });
+        // The same tokens pass once the user is active again, so the 401s
+        // above come from the status check and nothing else.
+        await db
+          .update(schema.users)
+          .set({ status: "active" })
+          .where(eq(schema.users.id, inactive!.id));
+        await expect(call(await sign({ sub }))).resolves.toMatchObject({
+          id: inactive!.id,
+        });
+        await expect(call(auth2Token)).resolves.toMatchObject({
+          id: inactive!.id,
+        });
+      } finally {
+        await db.delete(schema.users).where(eq(schema.users.id, inactive!.id));
+      }
+    });
+
     it("rejects a token that names another issuer, without asking the provider", async () => {
       for (const iss of [
         `${ISSUER}/`,
