@@ -45,7 +45,9 @@ it is kept is up to the tool that holds it.
   account's email is used.
 - **AC-3** — GIVEN a caller with no valid credential, an API key with no role
   that grants access, or an API key naming an acting user WHEN they submit THEN
-  the call is refused and no ticket is created.
+  the call is refused and no ticket is created. A call with no `client` header
+  is refused too, with `BAD_REQUEST` when the caller is signed in, so that
+  another site can't post a form as them.
 - **AC-4** — GIVEN a message that is blank or over 5,000 characters WHEN it is
   submitted THEN the call fails with `BAD_REQUEST` and no ticket is created.
 - **AC-5** — GIVEN a person or API key with 10 submissions in the last hour

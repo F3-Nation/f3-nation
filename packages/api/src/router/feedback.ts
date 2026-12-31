@@ -1,6 +1,7 @@
 import { MemoryRatelimiter } from "@orpc/experimental-ratelimit/memory";
 import { ORPCError } from "@orpc/server";
 
+import { Header } from "@acme/shared/common/enums";
 import {
   FeedbackInputSchema,
   FeedbackOutputSchema,
@@ -22,6 +23,18 @@ const limiter = new MemoryRatelimiter({
   maxRequests: 10,
   window: 60 * MINUTE_MS,
 });
+
+/**
+ * Stops another site from sending feedback as whoever is signed in. A browser
+ * attaches the session cookie to a form posted from a sibling subdomain, but it
+ * can't add this header to one, and CORS refuses a script that sends both.
+ */
+const assertNamesClient = (headers: Headers | null | undefined) => {
+  if (headers?.get(Header.Client)) return;
+  throw new ORPCError("BAD_REQUEST", {
+    message: "Send a client header that names your app",
+  });
+};
 
 const resolveSubmitter = (
   session: NonNullable<Context["session"]>,
@@ -78,6 +91,7 @@ export const feedbackRouter = {
     })
     .output(FeedbackOutputSchema)
     .handler(async ({ context, input }) => {
+      assertNamesClient(context.reqHeaders);
       const { contactEmail, ...details } = input;
       // protectedProcedure has already refused a caller with no session.
       const submitter = resolveSubmitter(context.session!, contactEmail);

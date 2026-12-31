@@ -45,13 +45,29 @@ describe("createFeedbackDestination", () => {
     ).toThrow(name);
   });
 
-  it("throws for a repository that isn't owner/name", () => {
+  it.each([
+    "https://github.com/F3-Nation/x",
+    "F3-Nation",
+    "./x",
+    "../x",
+    "F3-Nation/.",
+    "F3-Nation/..",
+  ])("throws for the repository %j, which isn't owner/name", (repository) => {
     expect(() =>
       createFeedbackDestination({
         ...github,
-        FEEDBACK_GITHUB_REPOSITORY: "https://github.com/F3-Nation/x",
+        FEEDBACK_GITHUB_REPOSITORY: repository,
       }),
     ).toThrow("FEEDBACK_GITHUB_REPOSITORY");
+  });
+
+  it("accepts a repository name that holds periods", () => {
+    expect(
+      createFeedbackDestination({
+        ...github,
+        FEEDBACK_GITHUB_REPOSITORY: "F3-Nation/.github",
+      }),
+    ).toBeInstanceOf(GitHubDestination);
   });
 
   it.each([

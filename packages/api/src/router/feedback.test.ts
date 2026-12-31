@@ -1,5 +1,5 @@
 import type { Session } from "@acme/auth";
-import { ORPCError } from "@orpc/server";
+import { createRouterClient, ORPCError } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const config = vi.hoisted(() => ({
@@ -13,6 +13,7 @@ vi.mock("../feedback-config", () => ({
 }));
 
 import { createTestClient, mockAuthWithSession } from "../__tests__/test-utils";
+import { router } from "../index";
 import * as logger from "../logger";
 
 let nextId = 500_000;
@@ -159,6 +160,20 @@ describe("feedback.submit", () => {
     await expect(submit()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     expect(config.submit).not.toHaveBeenCalled();
   });
+
+  it.each([undefined, ""])(
+    "refuses a signed-in person's call whose client header is %j",
+    async (client) => {
+      const reqHeaders = new Headers(client === undefined ? {} : { client });
+      const caller = createRouterClient(router, { context: { reqHeaders } });
+
+      await expect(caller.feedback.submit(input)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Send a client header that names your app",
+      });
+      expect(config.submit).not.toHaveBeenCalled();
+    },
+  );
 
   it.each([
     ["an empty message", { message: "" }],

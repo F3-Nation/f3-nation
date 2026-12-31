@@ -27,7 +27,8 @@ const createGitHubDestination = (values: FeedbackEnv): FeedbackDestination => {
     return value;
   };
   const repository = required("FEEDBACK_GITHUB_REPOSITORY");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) {
+  // A segment of only `.` or `..` would change the path of GitHub's URL.
+  if (!/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/.test(repository)) {
     throw new Error("FEEDBACK_GITHUB_REPOSITORY must be owner/name");
   }
   const appId = required("FEEDBACK_GITHUB_APP_ID");

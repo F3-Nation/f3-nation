@@ -23,8 +23,8 @@ const CHANNELS_WITHOUT_ADMIN: ReadonlySet<typeof env.NEXT_PUBLIC_CHANNEL> =
  *
  * Prefers `NEXT_PUBLIC_ADMIN_URL`, then falls back to the known admin host for
  * the deployment channel. When there is neither, this returns undefined and
- * logs an error, or only a warning when no admin URL is configured on local,
- * CI, or preview.
+ * logs an error, or only a warning when no admin URL is configured on a channel
+ * in `CHANNELS_WITHOUT_ADMIN`.
  */
 const getAdminBaseUrl = (): string | undefined => {
   const channel = env.NEXT_PUBLIC_CHANNEL;
