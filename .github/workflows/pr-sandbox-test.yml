@@ -50,7 +50,7 @@ concurrency:
 
 jobs:
   # A job of its own, because PR code must not get the permission it needs.
-  allos:
+  allow:
     # From main only, so a pull request can't change the workflow that tests it.
     # In a private repository every minute would be billed.
     if: >-
