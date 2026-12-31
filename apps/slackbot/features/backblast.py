@@ -50,6 +50,7 @@ from utilities.database.special_queries import (
 )
 from utilities.helper_functions import (
     REGION_RECORDS,
+    _parse_view_private_metadata,
     current_date_cst,
     defuse_mentions,
     escape_mrkdwn,
@@ -75,6 +76,7 @@ from utilities.slack_tokens.refresh import BotLookupError, installed_bot_ids
 from utilities.weather import weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
+PAX_REQUIRED_ERROR = "Select the PAX before submitting the backblast."
 # The free-text names a backblast form takes, kept so a saved draft reopens with them.
 META_FNGS = "backblast_fngs"
 META_UNTAGGABLE_PAX = "backblast_untaggable_pax"
@@ -570,7 +572,8 @@ def build_backblast_form(
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
     trigger_id = safe_get(body, "trigger_id")
-    backblast_metadata = safe_get(body, "message", "metadata", "event_payload") or {}
+    backblast_metadata = dict(safe_get(body, "message", "metadata", "event_payload") or {})
+    backblast_metadata.pop("placeholder_q", None)
     view_metadata = safe_convert(safe_get(body, "view", "private_metadata") or "{}", json.loads)
     action_id = safe_get(body, "actions", 0, "action_id") or ""
     # Raises when the Slack user has no F3 user, so the dispatcher tells them before the form opens.
@@ -649,6 +652,7 @@ def build_backblast_form(
             for block in backblast_form.blocks:
                 if block.action == actions.BACKBLAST_PAX:
                     block.optional = True
+                    backblast_metadata["placeholder_q"] = bot_slack_id
 
         if already_posted or event_record.backblast_rich or event_record.backblast:
             if event_record.backblast_rich and len(event_record.backblast_rich) > 0:
@@ -1017,6 +1021,19 @@ def _save_or_report(
         return None
 
 
+def backblast_pax_errors(body: dict) -> dict[str, str]:
+    """Keep the draft open when the Q changes. The save handler rechecks the installed app."""
+    values = safe_get(body, "view", "state", "values")
+    picker = safe_get(values, actions.BACKBLAST_PAX, actions.BACKBLAST_PAX)
+    if picker is None or picker.get("selected_users"):
+        return {}
+    placeholder_q = _parse_view_private_metadata(body).get("placeholder_q")
+    selected_q = safe_get(values, actions.BACKBLAST_Q, actions.BACKBLAST_Q, "selected_user")
+    if placeholder_q and selected_q == placeholder_q:
+        return {}
+    return {actions.BACKBLAST_PAX: PAX_REQUIRED_ERROR}
+
+
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
     create_or_edit = "create" if safe_get(body, "view", "callback_id") == actions.BACKBLAST_CALLBACK_ID else "edit"
     metadata = json.loads(safe_get(body, "view", "private_metadata") or "{}")
@@ -1096,7 +1113,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
             or "selected_users" not in (picker or {})
             or (the_q != bot_slack_id and get_user(the_q, region_record, client, logger).user_id != bot_id)
         ):
-            send_error_response(body=body, client=client, error="Select the PAX before submitting the backblast.")
+            send_error_response(body=body, client=client, error=PAX_REQUIRED_ERROR)
             return
         the_q = bot_slack_id
         pax = []

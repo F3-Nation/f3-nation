@@ -89,9 +89,11 @@ rules.
   The PAX Vault option has no effect on counting.
   In the host workspace, a form that opens with the verified app as Q and
   no Slack PAX preselected makes the PAX picker optional. An empty list or
-  null selection is valid only while the app is Q. A missing picker or an
-  empty selection with a human Q prompts the user to select PAX and leaves
-  the post and attendance unchanged.
+  null selection is valid only while the app is Q. If the user switches
+  to a human Q without selecting PAX, Slack shows an error on the picker
+  and keeps the form and its contents open for both posts and edits.
+  If the picker is missing, the bot asks the user to select PAX. In both
+  cases the post and attendance stay unchanged.
 - **AC-3 — Saving again:** GIVEN a saved backblast, WHEN it is saved again
   (edited, or saved to send later twice), THEN the actual attendance is the new
   list only.

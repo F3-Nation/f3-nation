@@ -836,20 +836,21 @@ def test_each_downrange_copy_is_recorded_without_writing_the_event(
 
 
 @pytest.mark.parametrize(
-    ("app", "q_only", "expected_pax"),
+    ("app", "roster", "expected_pax", "optional"),
     [
-        (None, False, ["U_PAX", "U_COQ", "U_Q"]),
-        (("U_Q", 1), False, ["U_PAX", "U_COQ"]),
-        (("U_COQ", 2), False, ["U_PAX", "U_Q"]),
-        (("U_PAX", 3), False, ["U_COQ", "U_Q"]),
-        (("U_Q", 1), True, []),
-        (("U_Q", None), True, ["U_Q"]),
-        (("U_PAX", 3), True, ["U_Q"]),
+        (None, "full", ["U_PAX", "U_COQ", "U_Q"], False),
+        (("U_Q", 1), "full", ["U_PAX", "U_COQ"], False),
+        (("U_COQ", 2), "full", ["U_PAX", "U_Q"], False),
+        (("U_PAX", 3), "full", ["U_COQ", "U_Q"], False),
+        (("U_Q", 1), "q-only", [], True),
+        (("U_Q", None), "q-only", ["U_Q"], False),
+        (("U_PAX", 3), "q-only", ["U_Q"], False),
+        (("U_COQ", 2), "empty", [], False),
     ],
 )
 @pytest.mark.parametrize("prior_count", [None, 0, 5])
 def test_backblast_form_prefills_q_and_co_q_from_attendance_type(
-    region_record, installed_bot, app, q_only, expected_pax, prior_count
+    region_record, installed_bot, app, roster, expected_pax, optional, prior_count
 ):
     installed_bot.return_value = app
     event_record = SimpleNamespace(
@@ -883,14 +884,20 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(
         db_manager.get.side_effect = lambda model, *_a, **_k: (
             event_record if model is EventInstance else SimpleNamespace(id=10, event_types=[])
         )
-        roster = [] if q_only else [attendance("U_PAX", Attendance_Type.pax), attendance("U_COQ", Attendance_Type.co_q)]
-        db_manager.find_records.return_value = [*roster, attendance("U_Q", Attendance_Type.q)]
+        records = []
+        if roster == "full":
+            records.extend([attendance("U_PAX", Attendance_Type.pax), attendance("U_COQ", Attendance_Type.co_q)])
+        if roster != "empty":
+            records.append(attendance("U_Q", Attendance_Type.q))
+        db_manager.find_records.return_value = records
 
         build_backblast_form(
             body={
                 "user": {"id": "U_PAX"},
                 "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
-                "message": {"metadata": {"event_payload": {actions.BACKBLAST_COUNT: prior_count}}},
+                "message": {
+                    "metadata": {"event_payload": {actions.BACKBLAST_COUNT: prior_count, "placeholder_q": "U_OLD"}}
+                },
             },
             client=client,
             logger=MagicMock(),
@@ -901,16 +908,20 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(
 
     view = (client.views_update.call_args or client.views_open.call_args).kwargs["view"]
     elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
-    assert elements[actions.BACKBLAST_Q].get("initial_user") == "U_Q"
-    assert elements[actions.BACKBLAST_COQ].get("initial_users") == (None if q_only else ["U_COQ"])
+    assert elements[actions.BACKBLAST_Q].get("initial_user") == (None if roster == "empty" else "U_Q")
+    assert elements[actions.BACKBLAST_COQ].get("initial_users") == (["U_COQ"] if roster == "full" else None)
     picker = next(block for block in view["blocks"] if block.get("block_id") == actions.BACKBLAST_PAX)
     assert picker["element"]["type"] == "multi_users_select"
     if expected_pax:
         assert elements[actions.BACKBLAST_PAX]["initial_users"] == expected_pax
-        assert picker["optional"] is False
     else:
         assert "initial_users" not in picker["element"]
-        assert picker["optional"] is True
+    assert picker["optional"] is optional
+    metadata = json.loads(view["private_metadata"])
+    if optional:
+        assert metadata["placeholder_q"] == "U_Q"
+    else:
+        assert "placeholder_q" not in metadata
     shared_picker = next(block for block in forms.BACKBLAST_FORM.blocks if block.action == actions.BACKBLAST_PAX)
     assert shared_picker.optional is False
     assert "initial_options" not in elements[actions.USER_OPTION_LOAD]
@@ -2196,6 +2207,46 @@ def test_empty_pax_with_a_q_alias_for_the_installed_app_saves_zero(
     lines = _posted_text(posting_context).splitlines()
     assert "*Q*: <@U_APP>" in lines
     assert "*COUNT*: 0" in lines
+
+
+@pytest.mark.parametrize("callback", [actions.BACKBLAST_CALLBACK_ID, actions.BACKBLAST_EDIT_CALLBACK_ID])
+@pytest.mark.parametrize("empty", [[], None])
+def test_changing_the_placeholder_q_keeps_the_backblast_open_until_pax_are_selected(
+    submission_body, installed_bot, callback, empty
+):
+    from main import main_response
+    from utilities.routing import VIEW_MAPPER
+
+    submission_body["type"] = "view_submission"
+    view = submission_body["view"]
+    view.update(callback_id=callback, private_metadata=json.dumps({"placeholder_q": "U_APP"}))
+    values = view["state"]["values"]
+    values[actions.BACKBLAST_PAX][actions.BACKBLAST_PAX]["selected_users"] = empty
+    ack = MagicMock()
+    handler = MagicMock(__name__="handle_backblast_post")
+    with (
+        patch.dict(VIEW_MAPPER, {callback: (handler, *VIEW_MAPPER[callback][1:])}),
+        patch("main.get_region_record") as region,
+    ):
+        main_response(submission_body, MagicMock(), MagicMock(), ack, {})
+        ack.assert_called_once_with(
+            response_action="errors", errors={actions.BACKBLAST_PAX: "Select the PAX before submitting the backblast."}
+        )
+        handler.assert_not_called()
+        region.assert_not_called()
+
+        ack.reset_mock()
+        values[actions.BACKBLAST_Q][actions.BACKBLAST_Q]["selected_user"] = "U_APP"
+        main_response(submission_body, MagicMock(), MagicMock(), ack, {})
+        ack.assert_called_once_with()
+        handler.assert_called_once()
+        installed_bot.assert_not_called()
+
+
+def test_backblast_pax_errors_only_targets_an_empty_picker(submission_body):
+    assert backblast.backblast_pax_errors(submission_body) == {}
+    del submission_body["view"]["state"]["values"][actions.BACKBLAST_PAX]
+    assert backblast.backblast_pax_errors(submission_body) == {}
 
 
 @pytest.mark.parametrize("change_q", [True, False], ids=["human-q", "missing-pax-picker"])

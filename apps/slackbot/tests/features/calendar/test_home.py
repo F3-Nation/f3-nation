@@ -1764,12 +1764,23 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
 
 
 @pytest.mark.parametrize(
-    ("action", "app_id"), [("HC", 43), ("Un-HC", 43), ("View Preblast", 43), ("View Preblast", None)]
+    ("action", "app_id", "has_host"),
+    [
+        ("HC", 43, True),
+        ("Un-HC", 43, True),
+        ("View Preblast", 43, True),
+        ("View Preblast", None, True),
+        pytest.param("View Preblast", 43, False, id="no-host-workspace"),
+    ],
 )
-def test_home_redraw_uses_the_posting_workspaces_app_for_the_preblast(action, app_id, brook_event, monkeypatch):
+def test_home_redraw_uses_the_posting_workspaces_app_for_the_preblast(
+    action, app_id, has_host, brook_event, monkeypatch
+):
     from application.event_instance import EventInstanceData
     from features.calendar import event_preblast
 
+    if not has_host:
+        brook_event.settings = None
     event = EventInstanceData(id=7, org_id=20, org_parent_id=200, preblast_ts=1700000000.0001, preblast="Ride")
     home._build_event_instance_service.return_value.get_by_id.return_value = event
     monkeypatch.setattr(home, "build_preblast_info", event_preblast.build_preblast_info)
@@ -1800,9 +1811,10 @@ def test_home_redraw_uses_the_posting_workspaces_app_for_the_preblast(action, ap
         lines = view["blocks"][0]["text"]["text"].splitlines()
         assert "slack_users.slack_team_id = 'T_TEST'" in _compiled_filters(mentions)
         assert "*Q:* <@UVIEW43>" in lines
-        assert ("*HC Count:* 4" if app_id is not None else "*HC Count:* 5") in lines
+        exclude_app = has_host and app_id is not None
+        assert ("*HC Count:* 4" if exclude_app else "*HC Count:* 5") in lines
         humans = "<@UVIEW44> <@UVIEW45> <@UVIEW46> <@UVIEW47>"
-        assert (f"*HCs:* {humans}" if app_id is not None else f"*HCs:* <@UVIEW43> {humans}") in lines
+        assert (f"*HCs:* {humans}" if exclude_app else f"*HCs:* <@UVIEW43> {humans}") in lines
         assert "submit" not in view
         assert _attendance_writes() == []
     else:
@@ -1813,6 +1825,9 @@ def test_home_redraw_uses_the_posting_workspaces_app_for_the_preblast(action, ap
         assert ("*HCs:* @Rider" if action == "HC" else "*HCs:* None") in lines
         assert sent["metadata"]["event_payload"]["qs"] == [43]
         assert sent["metadata"]["event_payload"]["attendees"] == ([42] if action == "HC" else [])
+    if not has_host:
+        query.assert_not_called()
+        return
     query.assert_called_once()
     lookup = query.call_args.args[0]
     assert set(lookup.selected_columns.keys()) == {"bot_user_id", "user_id"}
