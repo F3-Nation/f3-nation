@@ -25,9 +25,10 @@ const limiter = new MemoryRatelimiter({
 });
 
 /**
- * Stops another site from sending feedback as whoever is signed in. A browser
- * attaches the session cookie to a form posted from a sibling subdomain, but it
- * can't add this header to one, and CORS refuses a script that sends both.
+ * Stops a form that another site posts to this API from sending feedback as
+ * whoever is signed in. A browser attaches the session cookie to a form posted
+ * from a sibling subdomain, but it can't add this header to one, and CORS
+ * refuses a script that sends both.
  */
 const assertNamesClient = (headers: Headers | null | undefined) => {
   if (headers?.get(Header.Client)) return;
