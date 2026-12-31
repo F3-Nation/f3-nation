@@ -45,9 +45,10 @@ its channel.
     the rest keep following the region, even if the region's settings change
     while the form is open. It saves through the F3 API.
   - `orgs.meta.skip_monthly_summary: true` turns off the AO's monthly summary.
-  - After posting, the job merges `q_lineup_ts` (the message's Slack `ts`)
-    into the posted org's `meta` in SQL, so `meta` keys written by others in
-    the meantime are kept.
+  - Each new lineup message is a row in `slackbot.q_lineup_posts`: the AO or
+    region it was posted for, the workspace, the channel, the message's Slack
+    `ts`, the first and last dates it covers, and the send method. Redrawing a
+    message adds no row.
 
 ## 3. User stories
 
@@ -97,12 +98,11 @@ its channel.
   AO already had and those changed from what the form showed; WHEN they
   choose the region's settings and save, THEN `meta.q_lineup` is removed. In
   both cases every other `meta` key is kept.
-- **AC-11 — Saved `ts` keeps other changes:** GIVEN another `meta` key changed
-  after the job read the org, WHEN the lineup posts, THEN that change is kept
-  and `q_lineup_ts` is set.
-- **AC-12 — Posted once:** GIVEN Slack accepted the lineup, WHEN saving
-  `q_lineup_ts` fails, THEN the failure is logged and the lineup is not posted
-  again.
+- **AC-11 — Every post is saved:** GIVEN a lineup for one AO or for a region,
+  WHEN it posts, THEN `slackbot.q_lineup_posts` gains a row with its channel,
+  `ts` and dates, earlier lineups' rows stay, and the org's `meta` is unchanged.
+- **AC-12 — Posted once:** GIVEN Slack accepted the lineup, WHEN saving its row
+  fails, THEN the failure is logged and the lineup is not posted again.
 - **AC-13 — Monthly summary opt-out:** GIVEN an AO with
   `meta.skip_monthly_summary`, WHEN the monthly reports run (scheduled or for
   one region), THEN that AO's channel gets nothing and the region and other
@@ -148,5 +148,5 @@ its channel.
   The job goes on with the next one and reports the run as incomplete.
 - `slack.q_lineups.send_failed_retrying` / `slack.q_lineups.send_failed`: a
   post Slack refused, before and after joining the channel.
-- `slack.q_lineups.record_ts_failed`: the lineup posted but `q_lineup_ts`
+- `slack.q_lineups.record_ts_failed`: the lineup posted but its row
   wasn't saved.
