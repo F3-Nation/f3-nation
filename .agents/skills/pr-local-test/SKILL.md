@@ -293,7 +293,7 @@ Aim for zero 🙋 rows. List the test data each check needs; the agent creates a
    the app listens and prints its URL. `<S> info $RUN` shows every port and whether each server
    is up.
 3. **Sign-in and API keys:** follow `reference.md` → **Sign-in**. Always use this run's ports,
-   its Mailpit, and its cookie-jar folder `$RUN/jar/`, never the defaults in `apps/auth/AGENTS.md`.
+   its Mailpit, and its cookie-jar folder `$RUN/jar/`, never the defaults in `apps/identity/AGENTS.md`.
 4. **Test data:** create it through the app or API where possible, otherwise with
    `<S> psql $RUN` (it reads SQL from stdin). Prefix names with `PRTEST-<N>`. The database is
    this run's alone, so you may change or delete seed rows. If one blocked a check, say so in the

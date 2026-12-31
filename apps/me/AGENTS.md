@@ -139,7 +139,7 @@ changes to them follow [`infra/AGENTS.md`](../../infra/AGENTS.md).
 ### Auth proxy and sessions
 
 Auth proxy (`proxy.ts`) and session changes follow
-[`apps/auth/AGENTS.md` § Security rules](../auth/AGENTS.md#security-rules).
+[`apps/identity/AGENTS.md` § Security rules](../identity/AGENTS.md#security-rules).
 
 <!-- BEGIN:nextjs-agent-upgrade -->
 

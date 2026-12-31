@@ -5,8 +5,8 @@ set -euo pipefail
 # OpenID Connect provider.
 #
 # Usage:
-#   bash apps/auth/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3nation-identity-staging
-#   bash apps/auth/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3nation-identity
+#   bash apps/identity/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3nation-identity-staging
+#   bash apps/identity/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3nation-identity
 #
 # Each environment is a separate GCP project. Secret names are identical in both
 # projects — isolation comes from the project boundary.

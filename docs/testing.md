@@ -222,7 +222,7 @@ leaves it unset and skips those cases.
 ### The auth-provider live target
 
 `auth/provider-live.char.test.ts` points at the token **producer**, a deployed
-`apps/auth` (auth2 today, auth3 at the #876 cutover), rather than at apps/api.
+`apps/identity` (auth2 today, auth3 at the #876 cutover), rather than at apps/api.
 It is configured separately from `CHAR_TEST_TARGET`, and the whole file is
 skipped unless `CHAR_TEST_AUTH_ISSUER` is set, so default and CI runs skip it.
 Verify each relying party's cutover against it.
@@ -273,7 +273,7 @@ directory. Do not add a `coverage` block to `vitest.characterization.config.ts`.
 
 ## Driving auth-bounded flows
 
-Tests and QA flows that require sign-in go through `apps/auth`'s email-based MFA
+Tests and QA flows that require sign-in go through `apps/identity`'s email-based MFA
 against a local mail backend (no real inbox). See the
 [Testing Guidelines in AGENTS.md](../AGENTS.md) and
-[`apps/auth/AGENTS.md`](../apps/auth/AGENTS.md) for the full recipe.
+[`apps/identity/AGENTS.md`](../apps/identity/AGENTS.md) for the full recipe.

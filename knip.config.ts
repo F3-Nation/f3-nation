@@ -67,7 +67,7 @@ const config: KnipConfig = {
       // run only by the Dockerfile's smoke stage, which knip does not parse.
       entry: ["scripts/smoke.mjs"],
     },
-    "apps/auth": {
+    "apps/identity": {
       ignoreDependencies: tailwindLintDeps,
     },
     "apps/admin": {

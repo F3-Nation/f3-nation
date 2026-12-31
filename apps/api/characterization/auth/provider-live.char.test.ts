@@ -23,7 +23,7 @@ import {
 } from "./access-token-contract";
 
 /**
- * Live-mode coverage of the token PRODUCER: a deployed apps/auth (auth2
+ * Live-mode coverage of the token PRODUCER: a deployed apps/identity (auth2
  * today, auth3 at the #876 Phase 3 cutover), checked against the contract
  * every relying party depends on. Skipped unless CHAR_TEST_AUTH_ISSUER is set
  * (see ../targets/auth-live.ts for every env var); the default hono run and
@@ -53,7 +53,7 @@ import {
  *     mail. So a user token is never minted here: CHAR_TEST_AUTH_USER_TOKEN
  *     must come from a sign-in someone did (e.g. the access_token cookie an
  *     apps/me or apps/admin session holds). Locally the flow is drivable via
- *     apps/auth/AGENTS.md's Mailpit recipe.
+ *     apps/identity/AGENTS.md's Mailpit recipe.
  *   - client_credentials on the hand-rolled server (auth2's /api/oauth/*):
  *     it only implements authorization_code and refresh_token. With a
  *     client configured, the client-token cases fail when discovery does not
@@ -171,7 +171,7 @@ function expectContractClaims(
 const clientCredentials = authTarget?.clientCredentials;
 const userToken = authTarget?.userToken;
 
-describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
+describe.runIf(authTarget)("apps/identity provider contract (live)", () => {
   // runIf guarantees it; the narrowing is for the type checker.
   const live = authTarget!;
   const provider = useProvider(live);
@@ -335,7 +335,7 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
           grant_type: "client_credentials",
           client_id: client.clientId,
           client_secret: client.clientSecret,
-          // apps/auth registers its issuer as the one resource; without it
+          // apps/identity registers its issuer as the one resource; without it
           // Better Auth issues an opaque token instead of a JWT.
           resource: live.issuer,
         }).toString(),

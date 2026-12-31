@@ -4,7 +4,7 @@ import { exportJWK, generateKeyPair } from "jose";
 
 import { logInfo } from "../src/lib/logging";
 
-/** Must match the kid apps/auth/src/lib/jwt.ts stamps on real tokens. */
+/** Must match the kid auth2's src/lib/jwt.ts stamps on real tokens. */
 export const FIXTURE_KID = "f3-auth-1";
 
 /** The client_id signFixtureJwt signs; the API must trust it. */

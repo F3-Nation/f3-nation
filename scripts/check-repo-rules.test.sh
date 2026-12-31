@@ -88,8 +88,8 @@ expect "root lodash import fails" 1 "apps/web/src/a.ts" 'import { omit } from "l
 expect "per-function lodash import passes" 0 "apps/web/src/a.ts" 'import omit from "lodash/omit";'
 expect "error boundary error.message fails" 1 "apps/web/src/app/x/error.tsx" "return error.message;" "digest"
 expect "region-pages dangerouslySetInnerHTML fails" 1 "apps/region-pages/src/a.tsx" "<div dangerouslySetInnerHTML={x} />" "useSanitizedHtml"
-expect "Math.random in auth fails" 1 "apps/auth/src/code.ts" "const c = Math.random();" "randomInt"
-expect "Math.random in auth tests passes" 0 "apps/auth/src/code.test.ts" "const c = Math.random();"
+expect "Math.random in auth fails" 1 "apps/identity/src/code.ts" "const c = Math.random();" "randomInt"
+expect "Math.random in auth tests passes" 0 "apps/identity/src/code.test.ts" "const c = Math.random();"
 expect "z.coerce.boolean in packages/api fails" 1 "packages/api/src/r.ts" "z.coerce.boolean()" "queryBooleanSchema"
 expect "CLAUDE.local.md fails" 1 "CLAUDE.local.md" "# notes" "skip AGENTS.md"
 expect "engines.node off .nvmrc fails" 1 "package.json" '{"engines":{"node":"^24.0.0"}}' "engines.node"
@@ -258,11 +258,11 @@ expect "comment marker in a tagged dollar quote hides nothing" 1 "packages/db/dr
 expect "comment in a dollar-quoted body passes" 0 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\n-- no INDEX CONCURRENTLY here\nEND $$;'
 expect "escaped quote in an E string hides nothing" 1 "packages/db/drizzle/0002_y.sql" "SELECT E'\\'/*'; CREATE INDEX CONCURRENTLY i ON t (c);" "CONCURRENTLY"
 expect "CONCURRENTLY in an executed string fails" 1 "packages/db/drizzle/0002_y.sql" $'DO $$ BEGIN\nEXECUTE \'CREATE INDEX CONCURRENTLY i ON t (c)\';\nEND $$;' "0002_y.sql:2"
-expect "block comment line without a star passes" 0 "apps/auth/src/code.ts" $'/*\nMath.random is not used here\n*/\nexport {};'
+expect "block comment line without a star passes" 0 "apps/identity/src/code.ts" $'/*\nMath.random is not used here\n*/\nexport {};'
 expect "multi-line JSX comment passes" 0 "apps/region-pages/src/a.tsx" $'<div>\n  {/* Never use\n  dangerouslySetInnerHTML here. */}\n</div>'
-expect "code after a multi-line comment closes fails" 1 "apps/auth/src/code.ts" $'/* a\nb */ const c = Math.random();' "code.ts:2"
-expect "code on the line after a block comment fails" 1 "apps/auth/src/code.ts" $'/* a\nb */\nconst c = Math.random();' "code.ts:3"
-expect "code after a star line closes a comment fails" 1 "apps/auth/src/code.ts" $'const a = 1; /* a\n * b */ const c = Math.random();' "code.ts:2"
+expect "code after a multi-line comment closes fails" 1 "apps/identity/src/code.ts" $'/* a\nb */ const c = Math.random();' "code.ts:2"
+expect "code on the line after a block comment fails" 1 "apps/identity/src/code.ts" $'/* a\nb */\nconst c = Math.random();' "code.ts:3"
+expect "code after a star line closes a comment fails" 1 "apps/identity/src/code.ts" $'const a = 1; /* a\n * b */ const c = Math.random();' "code.ts:2"
 expect "comment marker in a template literal hides nothing" 1 "packages/api/src/r.ts" $'const text = `\n/*\n`;\nconst flag = z.coerce.boolean();' "r.ts:4"
 expect "escaped backtick doesn't end a template literal" 1 "packages/api/src/r.ts" $'const text = `a \\` b\n/*\n`;\nconst flag = z.coerce.boolean();' "r.ts:4"
 expect "comment after a template literal passes" 0 "packages/api/src/r.ts" $'const text = `\na\n`;\n/*\nz.coerce.boolean()\n*/'
@@ -272,7 +272,7 @@ expect "multi-line comment opened after code passes" 0 "packages/api/src/r.ts" $
 expect "trailing line comment passes" 0 "packages/api/src/r.ts" 'const a = 1; // not z.coerce.boolean()'
 expect "code in a template literal substitution fails" 1 "packages/api/src/r.ts" 'const a = `// ${z.coerce.boolean()}`;' "r.ts:1"
 expect "code after JSX text with a comment marker fails" 1 "apps/region-pages/src/a.tsx" $'const a = <p>\n/*\n</p>;\nconst b = <div dangerouslySetInnerHTML={x} />;' "a.tsx:4"
-expect "glob in a string hides nothing" 1 "apps/auth/src/code.ts" $'const g = "src/**/*.ts";\nconst c = Math.random();' "code.ts:2"
+expect "glob in a string hides nothing" 1 "apps/identity/src/code.ts" $'const g = "src/**/*.ts";\nconst c = Math.random();' "code.ts:2"
 expect "short node tag fails" 1 "apps/x/Dockerfile" "FROM node:24-alpine@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag 24 differs"
 expect "untagged node image fails" 1 "apps/x/Dockerfile" "FROM node@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "tag (none) differs"
 expect "untagged image with a digest fails" 1 "apps/x/Dockerfile" "FROM python@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" "name:version"

@@ -206,7 +206,7 @@ tables are deleted.
 
 ### 11. OpenTofu last
 
-Once auth2 and the legacy server are gone, `apps/auth/infra/{staging,production}`
+Once auth2 and the legacy server are gone, `apps/identity/infra/{staging,production}`
 adopts the provider's Cloud Run service the same way `apps/me/infra` does, and the hand-run
 `cloud-run-env*.sh` scripts are deleted.
 

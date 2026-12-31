@@ -1,8 +1,8 @@
 {
   "apps/api": "7.5.0",
   "apps/admin": "2.16.0",
-  "apps/auth": "2.12.0",
   "apps/homepage": "1.15.1",
+  "apps/identity": "0.0.0",
   "apps/map": "7.14.3",
   "apps/me": "2.8.1",
   "apps/region-pages": "0.3.5",

@@ -11,7 +11,7 @@ keep those pointer files thin. Per-app specifics belong in that app's
 
 Writing rules are scoped by directory: each area's own `AGENTS.md`
 (`apps/AGENTS.md` for the Next.js apps, `packages/api`, `packages/db`,
-`apps/auth`, `apps/slackbot`, `apps/analytics`, `.github`, …) applies to the
+`apps/identity`, `apps/slackbot`, `apps/analytics`, `.github`, …) applies to the
 files beneath it.
 
 Code-review rules live in [`REVIEW.md`](REVIEW.md): review priorities,
@@ -235,9 +235,9 @@ Rules for files under `.github/` live in [`.github/AGENTS.md`](.github/AGENTS.md
 
 ### Driving auth-bounded flows in local dev
 
-Apps that require sign-in (e.g. `apps/map`, `apps/me`) authenticate via `apps/auth`, which uses email-based MFA. **No real inbox is involved** — outbound mail is caught by Mailpit (default `http://localhost:8025`; in a slotted checkout use `F3_MAILPIT_UI_PORT` from the root `.env`; started by `pnpm docker:up`), and agents drive the full sign-in flow headlessly by reading the 6-digit code from its REST API.
+Apps that require sign-in (e.g. `apps/map`, `apps/me`) authenticate via `apps/identity`, which uses email-based MFA. **No real inbox is involved** — outbound mail is caught by Mailpit (default `http://localhost:8025`; in a slotted checkout use `F3_MAILPIT_UI_PORT` from the root `.env`; started by `pnpm docker:up`), and agents drive the full sign-in flow headlessly by reading the 6-digit code from its REST API.
 
-The full recipe lives in [`apps/auth/AGENTS.md`](apps/auth/AGENTS.md). Assistants that scan nested `AGENTS.md` files, Claude Code included, pick it up when they work under `apps/auth`.
+The full recipe lives in [`apps/identity/AGENTS.md`](apps/identity/AGENTS.md). Assistants that scan nested `AGENTS.md` files, Claude Code included, pick it up when they work under `apps/identity`.
 
 ## Commit Message Convention
 

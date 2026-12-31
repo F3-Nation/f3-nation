@@ -120,7 +120,7 @@ fixtures() {
   # Preview-only E2E auth fixtures (docs/PREVIEW_AUTH.md). Previews
   # have no SMTP, so the auth app's email-MFA send path can't work;
   # instead pre-provision deterministic MFA codes (the plainly-fake
-  # code 424242, stored as its SHA-256 like apps/auth does) for the
+  # code 424242, stored as its SHA-256 like auth2 does) for the
   # seeded dev users, and mark them onboarded so /api/oauth/authorize
   # doesn't bounce them to /onboarding. Codes are consume-once, so
   # seed a stack of 40 per user; the in-memory DB restores all of

@@ -1,5 +1,5 @@
 /**
- * Live target for the token PRODUCER (a deployed apps/auth: auth2 today,
+ * Live target for the token PRODUCER (a deployed apps/identity: auth2 today,
  * auth3 at cutover), the counterpart of live.ts, which targets the apps/api
  * consumer. It is configured independently of CHAR_TEST_TARGET because the
  * auth server is a different deployment with its own URL: everything that

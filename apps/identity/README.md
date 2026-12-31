@@ -125,18 +125,18 @@ tests mock the provider.
 ## Deployment
 
 Auth builds from the shared Next.js Dockerfile,
-[`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=auth`, and runs
+[`apps/Dockerfile.nextjs`](../Dockerfile.nextjs), with `APP=identity`, and runs
 on Cloud Run as the `identity` service in the `f3nation-identity-staging` and
 `f3nation-identity` projects.
 
 ```bash
 # Copy the example to one env file per environment and fill in the values
-cp apps/auth/.env.cloud-run.example apps/auth/.env.cloud-run.staging
-cp apps/auth/.env.cloud-run.example apps/auth/.env.cloud-run.prod
+cp apps/identity/.env.cloud-run.example apps/identity/.env.cloud-run.staging
+cp apps/identity/.env.cloud-run.example apps/identity/.env.cloud-run.prod
 
 # Push the provider's secret and env vars to the identity service
-bash apps/auth/scripts/cloud-run-env.sh --env staging
-bash apps/auth/scripts/cloud-run-env.sh --env prod
+bash apps/identity/scripts/cloud-run-env.sh --env staging
+bash apps/identity/scripts/cloud-run-env.sh --env prod
 ```
 
 The script pushes only `better-auth-secret`. `BETTER_AUTH_SECRET` encrypts the

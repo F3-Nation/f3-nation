@@ -66,7 +66,7 @@ services:
   # Admin, Me and the API still sign in through auth2, so this runs its frozen
   # release on F3_AUTH_PORT, built from the tag previews run
   # (AUTH2_PREVIEW_TAG in .github/workflows/preview-env.yml; keep the two the
-  # same). The first `up` builds it, which takes a few minutes. apps/auth, the
+  # same). The first `up` builds it, which takes a few minutes. apps/identity, the
   # new provider, runs separately on F3_PROVIDER_PORT.
   # Only creating a new account calls the API (host.docker.internal). On Linux
   # that address is the Docker bridge, which an API bound to 127.0.0.1 doesn't

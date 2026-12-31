@@ -731,7 +731,7 @@ jobs:
             dockerfile: apps/analytics/Dockerfile
           - app: api
             dockerfile: apps/api/Dockerfile
-          - app: auth
+          - app: identity
             dockerfile: apps/Dockerfile.nextjs
           - app: map
             dockerfile: apps/Dockerfile.nextjs

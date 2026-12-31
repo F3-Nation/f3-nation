@@ -1,10 +1,10 @@
 /**
  * The frozen access-token contract, shared by the two sides that pin it:
  *
- * - `jwt.char.test.ts` pins the fixture that imitates apps/auth's
- *   signAccessToken (and apps/auth/__tests__/lib/jwt.test.ts pins the real
- *   producer to the same list).
- * - `provider-live.char.test.ts` pins a token a deployed apps/auth actually
+ * - `jwt.char.test.ts` pins the fixture that imitates auth2's
+ *   signAccessToken (the producer's own test, `__tests__/lib/jwt.test.ts` in the
+ *   auth2 release, pins it to the same list).
+ * - `provider-live.char.test.ts` pins a token a deployed sign-in server actually
  *   issued, so a cutover (auth2 -> auth3) cannot quietly change what every
  *   relying party reads.
  *

@@ -9,6 +9,7 @@ export default {
         // apps
         "admin",
         "homepage",
+        "identity",
         "map",
         "me",
         "region-pages",

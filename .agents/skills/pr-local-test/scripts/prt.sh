@@ -28,10 +28,10 @@ set -euo pipefail
 
 ROOT="${PRT_ROOT:-/tmp/pr-local-test}" # PRT_ROOT is a test hook
 SLOTS="$ROOT/slots"
-APPS="map api admin me auth homepage"
+APPS="map api admin me identity homepage"
 # repo variable (scripts/lib/local-ports.sh) : state key : offset in the run's port block
-# auth2 is the frozen auth2 release that docker-compose.yml runs; "auth" is apps/auth, the new provider.
-PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth2:4 F3_HOMEPAGE_PORT:homepage:5 F3_PROVIDER_PORT:auth:6 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
+# auth2 is the frozen auth2 release that docker-compose.yml runs; "identity" is apps/identity, the new provider.
+PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth2:4 F3_HOMEPAGE_PORT:homepage:5 F3_PROVIDER_PORT:identity:6 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
 RUN_DIR_RE="^$ROOT/pr[0-9]+-[0-9a-f]{4}\$"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
@@ -600,9 +600,12 @@ cmd_serve() {
   case " $APPS " in *" $app "*) ;; *) die "unknown app '$app' (one of: $APPS)" ;; esac
   local dir="$WT/apps/$app" p pkg script cmd log pgid started
   p=$(port "$app")
-  # A checkout whose docker-compose.yml doesn't run auth2 is from before it moved to Docker:
-  # there apps/auth is auth2 itself and listens on F3_AUTH_PORT.
-  if [ "$app" = auth ] && ! docker_auth2; then p=$(port auth2); fi
+  # A checkout from before apps/identity existed has the sign-in app in apps/auth. When its
+  # docker-compose.yml doesn't run auth2 either, that app is auth2 itself and listens on F3_AUTH_PORT.
+  if [ "$app" = identity ] && [ ! -d "$dir" ]; then
+    dir="$WT/apps/auth"
+    if ! docker_auth2; then p=$(port auth2); fi
+  fi
   if [ "$(jq -r --arg a "$app" '[.servers[] | select(.app == $a)] | length' "$RUN_DIR/state.json")" != 0 ]; then
     $restart || die "$app already started; pass --restart"
     stop_or_die "$app"
