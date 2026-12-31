@@ -1154,8 +1154,10 @@ def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
 
 
 def plain_name(name: str) -> str:
-    """A name shown as plain text in mrkdwn: escaped, cut short when very long, and with any mention defused."""
-    return defuse_mentions(listed_name(name))
+    """A name shown as plain text in mrkdwn: escaped, cut short when very long, and with any mention defused.
+
+    Every @ gets the word joiner, also in a web address, where `defuse_mentions` would leave it."""
+    return listed_name(name).replace("@", "@\u2060")
 
 
 # Leaves room in a Slack section for the sentence around the names.

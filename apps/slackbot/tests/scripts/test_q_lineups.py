@@ -124,6 +124,7 @@ def test_lineup_shows_the_qs_name_literally():
         ("Ruck & Run", "Ruck &amp; Run"),
         ("<!channel>", "&lt;!channel&gt;"),
         ("@channel", "@\u2060channel"),
+        ("https://f3.example/@Dredd", "https://f3.example/@\u2060Dredd"),
         ("&" * 3000, "&amp;" * 200 + "…"),
     ],
 )

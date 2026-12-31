@@ -1570,7 +1570,7 @@ def build_preblast_info(
 
     # Build event details string
     event_type_display = " / ".join(map(plain_name, event.event_type_names)) if event.event_type_names else "TBD"
-    event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
+    event_tag_display = ", ".join(map(plain_name, event.event_tag_names)) if event.event_tag_names else None
 
     event_details = (
         f"*Preblast: {escape_mrkdwn(event.name or '')}*"
