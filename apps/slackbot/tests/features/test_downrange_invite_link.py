@@ -222,3 +222,41 @@ def test_region_select_keeps_only_the_url_from_a_typed_link(monkeypatch, typed, 
     )
 
     assert invite_link_element(client).get("initial_value") == prefilled
+
+
+def test_region_select_names_the_region_in_full_when_the_picker_shortened_it(monkeypatch):
+    full_name = "R" * 76
+    monkeypatch.setattr(
+        downrange,
+        "get_user",
+        MagicMock(return_value=SimpleNamespace(user_id=None, user_name="Pax", email=None)),
+    )
+    monkeypatch.setattr(
+        downrange, "_get_target_region_info", lambda *_a: ("T_TARGET", SlackSettings(team_id="T_TARGET"))
+    )
+    orgs = {
+        org_id: SimpleNamespace(name=name, website=None, email=None, twitter=None, facebook=None, instagram=None)
+        for org_id, name in ((7, "Home"), (8, full_name))
+    }
+    monkeypatch.setattr(downrange.DbManager, "get", lambda _cls, org_id, **_k: orgs[org_id])
+    client = MagicMock()
+
+    downrange.handle_region_select(
+        {
+            "user": {"id": "U_PAX"},
+            "actions": [{"selected_option": {"value": "8", "text": {"text": "R" * 74 + "…"}}}],
+            "view": {"id": "V_TEST", "private_metadata": "{}", "state": {"values": {}}},
+        },
+        client,
+        MagicMock(),
+        {},
+        SlackSettings(team_id="T1", org_id=7),
+    )
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    elements = [element for block in blocks for element in block.get("elements", [])]
+    picker = next(e for e in elements if e.get("action_id") == actions.DOWNRANGE_REGION_SELECT)
+    [payload] = [json.loads(e["value"]) for e in elements if "target_org_name" in e.get("value", "")]
+    assert any(f"*{full_name}* is on Slack!" in str(block) for block in blocks)
+    assert payload["target_org_name"] == full_name
+    assert picker["initial_option"]["text"]["text"] == "R" * 74 + "…"

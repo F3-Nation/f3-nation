@@ -472,6 +472,17 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
     VALUES (${ao.id}, true, false, current_date, 'Hex-Mention Beatdown',
       '{"note": "Thanks <@UABC12345> for the coffee."}')`;
 
+  // The Slack bot puts a word joiner (U+2060) after the "<" and "@" of a
+  // mention typed from another region, in an event's name as well as its meta.
+  // It can land in an address too, after a local part that ends in a symbol.
+  // Pasted text can already hold more than one.
+  await sql`
+    INSERT INTO event_instances (org_id, is_active, highlight, start_date,
+      name, meta)
+    VALUES (${ao.id}, true, false, current_date,
+      ${"Joiner-Mention Beatdown <\u2060@\u2060U0JOINNAME> <\u2060\u2060@\u2060\u2060W0JOINPIPE|Joe Joiner>"},
+      ${sql.json({ backblast_fngs: "<\u2060@\u2060U0JOINMETA|Jim Joiner>, joiner-@\u2060gmail.com, joiner-@gmail.com" })})`;
+
   // Phone numbers in a JSON meta field (not a prose column): SCRUB must fake
   // them, while a bare digit run (a Slack ts) stays as it is.
   await sql`
@@ -2577,6 +2588,25 @@ async function main(): Promise<void> {
       (pipeText.match(/<@Uf3[0-9a-f]{8,}>/g) ?? []).length === 2;
     check("piped/enterprise Slack mentions scrubbed", pipeOk, pipeText);
 
+    const [joinerRow] = await sql<{ name: string; fngs: string | null }[]>`
+      SELECT name, meta->>'backblast_fngs' AS fngs FROM event_instances
+      WHERE name LIKE 'Joiner-Mention Beatdown%' LIMIT 1`;
+    check(
+      "Slack mentions holding a word joiner scrubbed",
+      /^Joiner-Mention Beatdown <@Uf3[0-9a-f]{8,}> <@Uf3[0-9a-f]{8,}>$/.test(
+        joinerRow?.name ?? "",
+      ) && /^<@Uf3[0-9a-f]{8,}>, /.test(joinerRow?.fngs ?? ""),
+      JSON.stringify(joinerRow ?? "missing"),
+    );
+    const [, joinerEmail = "", plainEmail = ""] = (joinerRow?.fngs ?? "").split(
+      ", ",
+    );
+    check(
+      "email holding a word joiner gets the same fake as without it",
+      isSinkAddress(joinerEmail) && joinerEmail === plainEmail,
+      JSON.stringify(joinerRow?.fngs ?? "missing"),
+    );
+
     const [hexRow] = await sql<{ note: string | null }[]>`
       SELECT meta->>'note' AS note FROM event_instances
       WHERE name = 'Hex-Mention Beatdown' LIMIT 1`;
@@ -2927,6 +2957,39 @@ async function main(): Promise<void> {
       hexSuite.status !== 0
         ? "FAIL names public.event_instances.meta, value withheld"
         : "verify-target passed with <@UABC12345> in meta",
+    );
+
+    // The same id and an email with the Slack bot's word joiner inside them.
+    await sql`
+      UPDATE event_instances
+      SET meta = ${sql.json({ note: "Thanks <\u2060@\u2060\u2060UABC12345> and joiner-@\u2060\u2060gmail.com" })}
+      WHERE name = 'Hex-Mention Beatdown'`;
+    const joinerSuite = spawnSync(
+      "pnpm",
+      [
+        "-F",
+        "@acme/scripts",
+        "exec",
+        "tsx",
+        "src/obfuscate-db.verify-target.ts",
+      ],
+      { cwd: repoRoot, env: { ...process.env, ...childEnv }, stdio: "pipe" },
+    );
+    const joinerOut = `${joinerSuite.stdout.toString()}${joinerSuite.stderr.toString()}`;
+    await sql`
+      UPDATE event_instances SET meta = ${hexBefore?.meta ?? null}::jsonb
+      WHERE name = 'Hex-Mention Beatdown'`;
+    check(
+      "verify-target catches a Slack id and an email holding a word joiner",
+      joinerSuite.status !== 0 &&
+        /FAIL\s+Slack id sweep/.test(joinerOut) &&
+        /FAIL\s+email sweep/.test(joinerOut) &&
+        joinerOut.includes("public.event_instances.meta") &&
+        !joinerOut.includes("UABC12345") &&
+        !joinerOut.includes("joiner-"),
+      joinerSuite.status !== 0
+        ? "FAIL names public.event_instances.meta, values withheld"
+        : "verify-target passed with both in meta",
     );
 
     // And a real-looking phone number left in meta: FAIL naming the column,

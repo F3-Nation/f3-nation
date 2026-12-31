@@ -4,9 +4,11 @@ import { z } from "zod";
 import type { InferInsertModel } from "@acme/db";
 import { and, asc, eq, inArray, isNull, or, schema } from "@acme/db";
 import { AchievementCadence, EventCategory } from "@acme/shared/app/enums";
+import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { queryBooleanSchema } from "@acme/shared/app/functions";
 import { Permission } from "@acme/shared/app/permissions";
 
+import { actingUserNotAllowed } from "../acting-user";
 import { getDescendantOrgIds } from "../get-descendant-org-ids";
 import { getAwardPeriod } from "../lib/achievement-period";
 import type { Context } from "../shared";
@@ -386,7 +388,7 @@ const crupdateInputSchema = z.object({
   autoFilters: autoFiltersSchema.optional(),
 });
 
-/** Today's date (YYYY-MM-DD) in US Central time, the date stored on an award given by hand. */
+/** Today's date (YYYY-MM-DD) in US Central time, the date stored on a new award. */
 const todayCentral = () =>
   new Intl.DateTimeFormat("en-CA", {
     timeZone: "America/Chicago",
@@ -394,6 +396,13 @@ const todayCentral = () =>
     month: "2-digit",
     day: "2-digit",
   }).format(new Date());
+
+const earnedOnSchema = z.iso.date().refine((date) => date >= EARNED_ON_MIN, {
+  error: `Must be ${EARNED_ON_MIN} or later`,
+});
+
+/** Where a bulk award came from, stored in its `meta`. */
+const AWARD_SOURCES = ["auto", "backfill"] as const;
 
 const awardOutputSchema = z.object({
   achievementId: z.number().describe("The achievement that was awarded"),
@@ -415,6 +424,66 @@ const awardOutputSchema = z.object({
     .describe(
       "Users who already held the award for the period, left unchanged, in ascending order",
     ),
+});
+
+type Tx = Parameters<Parameters<Context["db"]["transaction"]>[0]>[0];
+
+/**
+ * The active users among `userIds`, locked until `tx` ends. Ascending, so two
+ * calls awarding the same users insert in the same order and can't deadlock on
+ * the award key.
+ */
+const lockActiveUserIds = async (
+  tx: Tx,
+  userIds: number[],
+): Promise<number[]> => {
+  const users = await tx
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(
+      and(inArray(schema.users.id, userIds), eq(schema.users.status, "active")),
+    )
+    .orderBy(asc(schema.users.id))
+    .for("share");
+  return users.map((user) => user.id);
+};
+
+/**
+ * Gives `award` to each user and returns those who got it; one who already
+ * holds it for the period keeps theirs unchanged and is left out.
+ */
+const insertAwards = async (
+  tx: Tx,
+  userIds: number[],
+  award: Omit<InferInsertModel<typeof schema.achievementsXUsers>, "userId">,
+): Promise<Set<number>> => {
+  if (userIds.length === 0) return new Set();
+  const inserted = await tx
+    .insert(schema.achievementsXUsers)
+    .values(userIds.map((userId) => ({ ...award, userId })))
+    .onConflictDoNothing()
+    .returning({ userId: schema.achievementsXUsers.userId });
+  return new Set(inserted.map((row) => row.userId));
+};
+
+/**
+ * The award job calls these as itself. A signed-in member and a call that
+ * names an acting user are refused, even if that person holds the role.
+ */
+const awardJobProcedure = permissionProcedure(
+  Permission.AchievementsAwardBulk,
+).use(({ context, next }) => {
+  if (context.session?.delegation) {
+    throw actingUserNotAllowed(
+      "Automatic award endpoints don't accept calls made on behalf of a user",
+    );
+  }
+  if (!context.session?.apiKey) {
+    throw new ORPCError("UNAUTHORIZED", {
+      message: "Only an API key can use the automatic award endpoints",
+    });
+  }
+  return next({ context });
 });
 
 export const achievementRouter = {
@@ -660,14 +729,9 @@ export const achievementRouter = {
           .describe(
             "Active users to award, from any region; repeats are ignored",
           ),
-        earnedOn: z.iso
-          .date()
-          .refine((date) => date >= EARNED_ON_MIN, {
-            error: `Must be ${EARNED_ON_MIN} or later`,
-          })
-          .describe(
-            `Date the achievement was earned (YYYY-MM-DD), ${EARNED_ON_MIN} or later, which sets the period`,
-          ),
+        earnedOn: earnedOnSchema.describe(
+          `Date the achievement was earned (YYYY-MM-DD), ${EARNED_ON_MIN} or later, which sets the period`,
+        ),
       }),
     )
     .route({
@@ -730,18 +794,7 @@ export const achievementRouter = {
           throw badRequest("This region can't award this achievement");
         }
 
-        const activeUsers = await tx
-          .select({ id: schema.users.id })
-          .from(schema.users)
-          .where(
-            and(
-              inArray(schema.users.id, userIds),
-              eq(schema.users.status, "active"),
-            ),
-          )
-          .orderBy(asc(schema.users.id))
-          .for("share");
-        const activeIds = new Set(activeUsers.map((user) => user.id));
+        const activeIds = new Set(await lockActiveUserIds(tx, userIds));
         const refused = userIds.filter((id) => !activeIds.has(id));
         if (refused.length > 0) {
           throw badRequest(
@@ -750,26 +803,146 @@ export const achievementRouter = {
         }
 
         const period = getAwardPeriod(achievement.autoCadence, input.earnedOn);
-        const dateAwarded = todayCentral();
-        const inserted = await tx
-          .insert(schema.achievementsXUsers)
-          .values(
-            userIds.map((userId) => ({
-              achievementId: input.id,
-              userId,
-              ...period,
-              dateAwarded,
-            })),
-          )
-          .onConflictDoNothing()
-          .returning({ userId: schema.achievementsXUsers.userId });
-        const awarded = new Set(inserted.map((row) => row.userId));
+        const awarded = await insertAwards(tx, userIds, {
+          achievementId: input.id,
+          ...period,
+          dateAwarded: todayCentral(),
+        });
 
         return {
           achievementId: input.id,
           ...period,
           awardedUserIds: userIds.filter((id) => awarded.has(id)),
           alreadyAwardedUserIds: userIds.filter((id) => !awarded.has(id)),
+        };
+      });
+    }),
+
+  auto: awardJobProcedure
+    .route({
+      method: "GET",
+      path: "/auto",
+      tags: ["achievement"],
+      summary: "List automatic achievement rules",
+      description:
+        "Every active nation-wide achievement that is awarded automatically, with its rule, ordered by name. Region achievements are left out. A rule is returned as stored, so an old one can lack a cadence, metric or threshold",
+    })
+    .output(
+      z.object({
+        achievements: z
+          .array(achievementOutputSchema)
+          .describe("The automatic achievements"),
+      }),
+    )
+    .handler(async ({ context: ctx }) => {
+      await ctx.assertPermissionsOnOrg(F3_NATION_ORG_ID);
+      const achievements = await ctx.db
+        .select(achievementColumns)
+        .from(schema.achievements)
+        .where(
+          and(
+            eq(schema.achievements.isActive, true),
+            eq(schema.achievements.autoAward, true),
+            isNull(schema.achievements.specificOrgId),
+          ),
+        )
+        .orderBy(asc(schema.achievements.name), asc(schema.achievements.id));
+      return { achievements };
+    }),
+
+  awardBulk: awardJobProcedure
+    .input(
+      z.object({
+        id: z.coerce.number().int().min(1).max(2147483647),
+        userIds: z
+          .array(idSchema)
+          .min(1)
+          .max(AWARD_USERS_MAX)
+          .describe("Users who earned it; repeats are ignored"),
+        earnedOn: earnedOnSchema.describe(
+          `A date inside the period it was earned in (YYYY-MM-DD), from ${EARNED_ON_MIN} to today in US Central time`,
+        ),
+        source: z
+          .enum(AWARD_SOURCES)
+          .describe(
+            "Stored on each new award: auto for the scheduled job, backfill for past periods filled in later, so that whatever announces awards can leave them out",
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/award-bulk",
+      tags: ["achievement"],
+      summary: "Save automatic awards",
+      description:
+        "Gives one active, nation-wide, automatic achievement to the users the caller found had earned it in the period containing earnedOn. The API doesn't check that they met the threshold. A user who already holds it for that period is left unchanged, and a missing or inactive user is skipped, so repeating a call adds nothing. The award date stored is today in US Central time",
+    })
+    .output(
+      awardOutputSchema.extend({
+        skippedUserIds: z
+          .array(z.number())
+          .describe(
+            "Users not awarded because they don't exist or are inactive, in ascending order. An inactive user who already holds the award is listed only here",
+          ),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      await ctx.assertPermissionsOnOrg(F3_NATION_ORG_ID);
+      if (input.earnedOn > todayCentral()) {
+        throw badRequest("The date earned can't be in the future");
+      }
+
+      // Ascending, the order skippedUserIds is returned in.
+      const requestedIds = [...new Set(input.userIds)].sort((a, b) => a - b);
+
+      // The achievement and users stay locked until the awards are written, so
+      // none can be deactivated or deleted after its check.
+      return ctx.db.transaction(async (tx) => {
+        const [achievement] = await tx
+          .select({
+            specificOrgId: schema.achievements.specificOrgId,
+            isActive: schema.achievements.isActive,
+            autoAward: schema.achievements.autoAward,
+            autoCadence: schema.achievements.autoCadence,
+          })
+          .from(schema.achievements)
+          .where(eq(schema.achievements.id, input.id))
+          .for("share");
+        if (!achievement) {
+          throw new ORPCError("NOT_FOUND", {
+            message: "Achievement not found",
+          });
+        }
+        if (
+          !achievement.isActive ||
+          !achievement.autoAward ||
+          achievement.specificOrgId !== null
+        ) {
+          throw badRequest(
+            "Only an active, nation-wide, automatic achievement can be awarded in bulk",
+          );
+        }
+        if (achievement.autoCadence === null) {
+          throw badRequest("This achievement has no award period");
+        }
+
+        const activeIds = await lockActiveUserIds(tx, requestedIds);
+        const active = new Set(activeIds);
+        const period = getAwardPeriod(achievement.autoCadence, input.earnedOn);
+        const awarded = await insertAwards(tx, activeIds, {
+          achievementId: input.id,
+          ...period,
+          // Read again: the locks may have been waited for past midnight.
+          dateAwarded: todayCentral(),
+          meta: { source: input.source },
+        });
+
+        return {
+          achievementId: input.id,
+          ...period,
+          awardedUserIds: activeIds.filter((id) => awarded.has(id)),
+          alreadyAwardedUserIds: activeIds.filter((id) => !awarded.has(id)),
+          skippedUserIds: requestedIds.filter((id) => !active.has(id)),
         };
       });
     }),

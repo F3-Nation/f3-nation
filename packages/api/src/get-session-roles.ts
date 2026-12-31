@@ -1,5 +1,6 @@
 import type { UserRole } from "@acme/shared/app/enums";
 import { eq, schema } from "@acme/db";
+import { isServiceRole } from "@acme/shared/app/permissions";
 
 import type { Context } from "./shared";
 
@@ -14,8 +15,8 @@ export interface SessionRole {
  * to the key. User sessions read their current roles from the database rather
  * than roles captured at sign-in.
  *
- * A key's strava_credentials grant is left out: it sits on F3 Nation and
- * authorizes only the Strava endpoints, so it must not make a region-scoped
+ * A key's service role grants are left out: they sit on F3 Nation and
+ * authorize only their own endpoints, so they must not make a region-scoped
  * key read as nation-wide.
  */
 export const getSessionRoles = async (ctx: Context): Promise<SessionRole[]> => {
@@ -23,7 +24,7 @@ export const getSessionRoles = async (ctx: Context): Promise<SessionRole[]> => {
   if (!session?.user) return [];
   if (session.apiKey) {
     return (session.roles ?? []).filter(
-      (role) => role.roleName !== "strava_credentials",
+      (role) => !isServiceRole(role.roleName),
     );
   }
 

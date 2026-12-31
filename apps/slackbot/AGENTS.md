@@ -105,8 +105,10 @@ HTTP.
   `timepicker` → `selected_time`. Keep the three state parsers
   (`extract_state_values`, `sdk_orm.py`, `orm.py`) in sync.
 - Respect Block Kit limits: 100 blocks per modal, 50 per message; section text
-  3,000 characters; option labels and button text 75; keep `text` fallback
-  ≤ 4,000 (Slack's recommended cap; it truncates at 40,000). For posted
+  3,000 characters; option labels and button text 75 (Slack accepts 150 for
+  radio button and checkbox options, but only the `utilities/slack/orm.py`
+  elements can send it: `slack_sdk`'s `Option` raises above 75); keep `text`
+  fallback ≤ 4,000 (Slack's recommended cap; it truncates at 40,000). For posted
   messages, fall back to plain `text` on `invalid_blocks`,
   `msg_blocks_too_long` or `msg_too_long`.
 - Never pass `None` to `set_initial_values` (omit the key), and deep-copy

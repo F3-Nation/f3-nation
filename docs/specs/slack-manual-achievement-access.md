@@ -56,7 +56,7 @@ If the bot cannot verify access, it refuses the request.
 
 Automatic qualification, existing awards and achievement setup. How awards are
 saved, and the period each one counts toward, are in
-[Awarding an achievement by hand](achievement-awards.md).
+[Achievement awards](achievement-awards.md).
 
 ## 7. Critical-path test cases
 

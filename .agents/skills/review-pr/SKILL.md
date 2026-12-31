@@ -136,8 +136,9 @@ Then check where the PR stands, which a resumed run needs:
 bash <watch> --repo <REPO> --pr <PR> --checkpoints
 ```
 
-It prints `inline_reviewed: <sha> <time>` (or `none`) for `ME`'s newest complete
-`pr-review-inline` run, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
+It prints `inline_reviewed: <sha> <time> <result>` (or `none`) for `ME`'s newest complete
+`pr-review-inline` run, whose result is `findings` when it posted comments, found review threads
+still unresolved, or the PR has an inline comment no older than it, and `clean` otherwise, and `local_tested: <sha> <verdict> <time> <needs>` (or `none`) for `ME`'s
 newest `pr-local-test` review. The verdict is `pass`, `fail` or `hold`; `needs` is `description`
 when the review's only ask is a description fix, otherwise `code`. `latest_test` is the same for the
 newest test by `ME` or any codeowner but the author, and ends with who posted it: it decides what
@@ -167,7 +168,7 @@ failed read as test-only, which would skip the review.
 A change under `.github/` (an Actions pin, a workflow) runs in CI, where the hands-on test can't
 exercise it, so it gets the full review like any other PR. Read this again in Step 5, and use
 it only when it names the head Step 5 read, since a later push can change the files. For a
-test-only Renovate PR, the run skips Steps 2 and 3 and the two inline-review rows of Step 5's
+test-only Renovate PR, the run skips Steps 2 and 3 and the three inline-review rows of Step 5's
 table: Greptile doesn't review Renovate PRs, and the inline review isn't run.
 
 On every Renovate PR, the run stops for the reviewer instead of waiting on open review threads,
@@ -201,18 +202,24 @@ one, with this brief and nothing from this session's reasoning:
 > this run has approved posting. Where the skill would ask the user, do this instead: the PR isn't
 > open → stop and report it; another reviewer is assigned → carry on if every such assignee is in
 > `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
-> report, the commit you reviewed, how many comments you posted, whether every lane was
-> reviewed, and any post that failed.
+> report, the commit you reviewed, how many comments you posted, how many of those are for a
+> resolved thread that wasn't fixed, whether every lane was reviewed and all existing feedback was
+> fetched, whether any review thread was unresolved or any inline comment arrived during the review, and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
-sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed (a
+sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed or a feedback fetch failed (a
 partial review isn't a checkpoint, and running it again blindly costs a whole review), when the
 sub-agent stopped for an assignee outside `CLEARED`, or when it reports any post that failed or
 was skipped, with those findings and why each failed. A finding that never reached the PR is
 one the author never sees, and GitHub keeps no record of it, so a later run can't tell it is
 missing. Otherwise run `--checkpoints` again: when `inline_reviewed` isn't the commit the
-sub-agent reviewed, the review didn't land and the next round would review the same commit
+sub-agent reviewed, or its time is no newer than before, the review didn't land and the next round would review the same commit
 again, so stop for the reviewer.
+
+One failed post isn't a reason to stop: the clean-review comment, refused with a 404 because the
+repository has Issues disabled. `--checkpoints` can't see that review, so for the rest of this run
+take `inline_reviewed` to be the commit the sub-agent reviewed, with the result `findings` when any
+thread was unresolved or an inline comment has been posted on the PR since, and `clean` otherwise.
 
 ## Step 4: Wait for the author's turn to end
 
@@ -263,18 +270,19 @@ author pushed after the wait checked their feedback: go back to
 [Step 4](#step-4-wait-for-the-authors-turn-to-end), so the new commit's feedback and bots are
 checked before anything reviews or tests it. Otherwise take the first row that holds:
 
-| Condition                                                                                                                    | Next                                                                                                        |
-| ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| No `inline_reviewed` commit                                                                                                  | [Step 3](#step-3-inline-review), a full review.                                                             |
-| `inline_reviewed` isn't the head                                                                                             | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end). |
-| `test_waived` names a codeowner (below)                                                                                      | [Finish](#finish): the PR is ready for a codeowner's hand review.                                           |
-| `latest_test` is the head, `pass`                                                                                            | [Finish](#finish): the PR is ready for a codeowner's hand review.                                           |
-| `latest_test` is the head, `fail`, `needs` is `description`, and the wait returned `released_by: edit` with that test's time | [Step 6](#step-6-hands-on-test): the wait returned because a person edited the description.                 |
-| `latest_test` is the head, `fail`                                                                                            | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`.                                |
-| Anything else                                                                                                                | [Step 6](#step-6-hands-on-test).                                                                            |
+| Condition                                                                                                                    | Next                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| No `inline_reviewed` commit                                                                                                  | [Step 3](#step-3-inline-review), a full review.                                                                                                     |
+| `inline_reviewed` isn't the head                                                                                             | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end).                                         |
+| `inline_reviewed` is the head, `findings`                                                                                    | [Step 3](#step-3-inline-review) with `--rereview`, then [Step 4](#step-4-wait-for-the-authors-turn-to-end): the threads were resolved with no push. |
+| `test_waived` names a codeowner (below)                                                                                      | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                   |
+| `latest_test` is the head, `pass`                                                                                            | [Finish](#finish): the PR is ready for a codeowner's hand review.                                                                                   |
+| `latest_test` is the head, `fail`, `needs` is `description`, and the wait returned `released_by: edit` with that test's time | [Step 6](#step-6-hands-on-test): the wait returned because a person edited the description.                                                         |
+| `latest_test` is the head, `fail`                                                                                            | [Step 4](#step-4-wait-for-the-authors-turn-to-end) with `--head-not <head>`.                                                                        |
+| Anything else                                                                                                                | [Step 6](#step-6-hands-on-test).                                                                                                                    |
 
 On a Renovate PR, [classify this head again](#renovate-prs) before applying the table. If it is
-test-only, skip the first two rows. If it needs a full review and the wait used `--no-bots`, repeat
+test-only, skip the first three rows. If it needs a full review and the wait used `--no-bots`, repeat
 [the wait](#step-4-wait-for-the-authors-turn-to-end) without `--no-bots` first, so the bots finish
 before the inline review.
 
@@ -283,8 +291,12 @@ counts the label while it is on the PR if a codeowner other than the author adde
 is no `latest_test` or the add came later.
 
 A re-review only ever runs here, when the author has resolved everything, so it reads their
-whole round of fixes at once instead of each push. When it posts no comments, the Step 4 wait
-after it returns at once. When three re-reviews in a row each post new
+whole round of fixes at once instead of each push. It also checks every resolved thread against
+the code, and comments again when a claimed fix is missing or a serious problem was closed without
+a sound reason. That check is why it also runs
+when nothing was pushed: resolving a thread proves nothing by itself, and with no new code the
+check is all it does. When it posts no comments, the
+Step 4 wait after it returns at once. When three re-reviews in a row each post new
 comments, stop for the reviewer: the PR may need a conversation rather than another round.
 
 ## Step 6: Hands-on test
@@ -353,7 +365,7 @@ Tell the reviewer, in plain language:
 
 - The PR link and its state: ready for their hand review, merged, closed, or stopped and why.
 - What the run did, step by step, with links: the inline review and each re-review (comments
-  posted), and each hands-on test (verdict, review, GitHub run, issues filed).
+  posted, and any resolved thread that wasn't fixed), and each hands-on test (verdict, review, GitHub run, issues filed).
 - What the test couldn't show and why, such as behavior on a real phone. The PR's code could have
   influenced the results, so name any risky part they should read themselves.
 - What is left to them: the final hand review and approval, and any decision a stop left open.
