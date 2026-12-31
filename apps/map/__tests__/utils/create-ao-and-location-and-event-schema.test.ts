@@ -43,16 +43,13 @@ describe("CreateAOAndLocationAndEventSchema – valid submissions", () => {
   });
 
   it("treats empty-string aoLogo/aoWebsite as omitted (preprocess)", () => {
-    const result = CreateAOAndLocationAndEventSchema.safeParse({
+    const result = CreateAOAndLocationAndEventSchema.parse({
       ...valid,
       aoLogo: "",
       aoWebsite: "",
     });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.aoLogo).toBeUndefined();
-      expect(result.data.aoWebsite).toBeUndefined();
-    }
+    expect(result.aoLogo).toBeUndefined();
+    expect(result.aoWebsite).toBeUndefined();
   });
 
   it("accepts null aoLogo and aoWebsite", () =>

@@ -63,6 +63,24 @@ _written by <model name>_
   steps.
 - When there are several viable fixes, list the preferred one first and say why.
 
+## A problem whose thread was resolved
+
+A `resolved-thread` finding (a problem an earlier thread raised that is still in the code) keeps
+the same shape. Its plain-language section opens with a link to that thread and what is still
+wrong, taken from the code:
+
+```markdown
+**🟠 Important** · resolved-thread
+
+[This earlier thread](<thread url>) was resolved, but the problem is still there: a failed sync is now logged, but the caller still gets a success.
+```
+
+State only what the code does. Most of these are a missed case or a fix that a later commit undid,
+so never suggest that the author did it on purpose. The agent section stands on its own, as always:
+it repeats what the earlier comment asked for that is still missing. When the review found the same
+problem on its own, name every source (`resolved-thread, failure-paths`), and link each earlier
+thread that raised it.
+
 ## Small findings
 
 A one-line nit still gets both sections, kept proportionate: the plain-language part is one
@@ -72,9 +90,9 @@ Never omit a section, so every comment has the same shape.
 ## Marker and signature
 
 - Just above the signature, on its own line, add the hidden marker `<!-- pr-review-inline -->`
-  (`<!-- pr-review-inline-incomplete -->` on an incomplete run: one that left a lane unreviewed
-  or dropped a finding it couldn't place on a diff line). GitHub doesn't
+  (`<!-- pr-review-inline-incomplete -->` on an incomplete run: one that left a lane unreviewed,
+  couldn't fetch the existing feedback, or dropped a finding it couldn't place on a diff line). GitHub doesn't
   render it; `--rereview` and triage tooling use it to find this skill's comments.
 - On an incomplete run, end the plain-language section with one line naming the unreviewed
-  lanes or saying how many findings couldn't be posted.
+  lanes or the feedback that couldn't be fetched, or saying how many findings couldn't be posted.
 - End with the repo's signature, exactly once, as the last line.

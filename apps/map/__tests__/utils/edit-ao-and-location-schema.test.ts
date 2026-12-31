@@ -47,16 +47,13 @@ describe("EditAOAndLocationSchema – valid submission", () => {
   });
 
   it("treats empty-string aoLogo/aoWebsite as omitted (preprocess)", () => {
-    const result = EditAOAndLocationSchema.safeParse({
+    const result = EditAOAndLocationSchema.parse({
       ...valid,
       aoLogo: "",
       aoWebsite: "",
     });
-    expect(result.success).toBe(true);
-    if (result.success) {
-      expect(result.data.aoLogo).toBeUndefined();
-      expect(result.data.aoWebsite).toBeUndefined();
-    }
+    expect(result.aoLogo).toBeUndefined();
+    expect(result.aoWebsite).toBeUndefined();
   });
 
   it("allows optional AO/location fields to be absent", () =>

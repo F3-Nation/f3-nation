@@ -16,7 +16,11 @@ Docker build-platform rule lives in root [`AGENTS.md`](../AGENTS.md#docker-build
   secrets, `id-token: write` or a write token, never check out or execute
   untrusted PR-head code (forks, arbitrary branches): no local actions,
   `pnpm` scripts or CLI source from the PR tree. Consume the PR as data, and
-  gate deploy **and** teardown jobs on the head repo being this repo.
+  gate deploy **and** teardown jobs on the head repo being this repo. The one
+  exception is `pr-sandbox-test.yml`, which runs PR code by design: its only
+  secret is a Google Maps test key treated as public, and
+  [`sandbox.md`](../.agents/skills/pr-local-test/sandbox.md#what-keeps-this-safe)
+  lists what it must never gain.
 - Minimize new third-party actions. Prefer a shell step, `gh`,
   `actions/github-script` or an action this repo already uses; a new one
   needs a reason in the PR and a maintained, widely used publisher, and is

@@ -23,11 +23,13 @@ to run against a local API are in [API_REFERENCE.md](API_REFERENCE.md).
   file, which lists the writes still to move and shrinks as each one moves
   to the API. It doesn't see a write made by changing an attribute on a
   loaded record and committing. When the
-  bot keeps its own Slack bookkeeping (a dismissed reminder, a posted
-  message's timestamp, where a message was cross-posted) in the `meta` column
-  of a shared row, that state moves to a bot-owned table, not to the API. A
-  value a person entered about themselves or their region is F3 data and
-  goes through the API.
+  bot keeps its own Slack bookkeeping (a posted message's timestamp, where a
+  message was cross-posted) in the `meta` column of a shared row, that state
+  moves to a bot-owned table, not to the API. A value a person entered about
+  themselves or their region is F3 data and goes through the API. So are what
+  a member chose about being contacted and who was already reminded, because
+  any app that sends the same message must respect them
+  ([spec](../../../docs/specs/reminders.md)).
 - **The rules move with the data.** When the bot decides something about F3
   data (whether it's valid, who's eligible, who's due a reminder), that
   decision moves into the API with tests. The bot keeps only rendering Slack
@@ -124,7 +126,7 @@ to the API, change `get_user` itself, not the handlers that call it.
 
 A call a person makes in Slack can go to the API on their behalf, so the API
 checks their own permissions and history names them: pass their F3 id as
-`acting_user_id` to the client's `post` or `patch`. Take it only from the
+`acting_user_id` to the client's `post`, `put` or `patch`. Take it only from the
 Slack account linked to the request's own `body["user"]["id"]`, never from
 typed text or `private_metadata`. That lookup is `get_user`, or, where creating
 an F3 user would be wrong (a button on a DM sent to an existing member), a
