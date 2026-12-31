@@ -1607,7 +1607,7 @@ export const eventInstanceRouter = {
       tags: ["event-instance"],
       summary: "Save a backblast",
       description:
-        "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+        "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its air temperature and `paxCount`.",
     })
     .output(
       z.object({

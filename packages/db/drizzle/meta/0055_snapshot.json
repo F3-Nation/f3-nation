@@ -1,5 +1,5 @@
 {
-  "id": "4bd62254-9255-44b6-a328-d1bea23f1b42",
+  "id": "3825eac6-ae98-4171-a003-b83f10e88d6b",
   "prevId": "5266847a-c3cd-48c3-a674-1f358ff82a5f",
   "version": "7",
   "dialect": "postgresql",
@@ -743,9 +743,9 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.backblast_dismissals": {
-      "name": "backblast_dismissals",
-      "schema": "",
+    "slackbot.backblast_cross_posts": {
+      "name": "backblast_cross_posts",
+      "schema": "slackbot",
       "columns": {
         "event_instance_id": {
           "name": "event_instance_id",
@@ -753,25 +753,60 @@
           "primaryKey": false,
           "notNull": true
         },
-        "kind": {
-          "name": "kind",
+        "slack_space_id": {
+          "name": "slack_space_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "channel_id": {
+          "name": "channel_id",
           "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "created": {
-          "name": "created",
-          "type": "timestamp",
+        "slack_ts": {
+          "name": "slack_ts",
+          "type": "varchar(32)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
-          "default": "timezone('utc'::text, now())"
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "idx_backblast_cross_posts_slack_space_id": {
+          "name": "idx_backblast_cross_posts_slack_space_id",
+          "columns": [
+            {
+              "expression": "slack_space_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
-        "backblast_dismissals_event_instance_id_fkey": {
-          "name": "backblast_dismissals_event_instance_id_fkey",
-          "tableFrom": "backblast_dismissals",
+        "backblast_cross_posts_event_instance_id_fkey": {
+          "name": "backblast_cross_posts_event_instance_id_fkey",
+          "tableFrom": "backblast_cross_posts",
           "tableTo": "event_instances",
           "columnsFrom": [
             "event_instance_id"
@@ -781,25 +816,33 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "backblast_cross_posts_slack_space_id_fkey": {
+          "name": "backblast_cross_posts_slack_space_id_fkey",
+          "tableFrom": "backblast_cross_posts",
+          "tableTo": "slack_spaces",
+          "columnsFrom": [
+            "slack_space_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
-        "backblast_dismissals_pkey": {
-          "name": "backblast_dismissals_pkey",
+        "backblast_cross_posts_pkey": {
+          "name": "backblast_cross_posts_pkey",
           "columns": [
             "event_instance_id",
-            "kind"
+            "slack_space_id"
           ]
         }
       },
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "backblast_dismissals_kind_check": {
-          "name": "backblast_dismissals_kind_check",
-          "value": "\"backblast_dismissals\".\"kind\" IN ('already_posted', 'removed_from_list')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "auth.better_auth_account": {
@@ -6749,6 +6792,142 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "slackbot.q_lineup_posts": {
+      "name": "q_lineup_posts",
+      "schema": "slackbot",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "serial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "org_id": {
+          "name": "org_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slack_space_id": {
+          "name": "slack_space_id",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "channel_id": {
+          "name": "channel_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slack_ts": {
+          "name": "slack_ts",
+          "type": "varchar(32)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "send_method": {
+          "name": "send_method",
+          "type": "varchar(16)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_q_lineup_posts_org_id_end_date": {
+          "name": "idx_q_lineup_posts_org_id_end_date",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "end_date",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "q_lineup_posts_org_id_fkey": {
+          "name": "q_lineup_posts_org_id_fkey",
+          "tableFrom": "q_lineup_posts",
+          "tableTo": "orgs",
+          "columnsFrom": [
+            "org_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "q_lineup_posts_slack_space_id_fkey": {
+          "name": "q_lineup_posts_slack_space_id_fkey",
+          "tableFrom": "q_lineup_posts",
+          "tableTo": "slack_spaces",
+          "columnsFrom": [
+            "slack_space_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "q_lineup_posts_message_key": {
+          "name": "q_lineup_posts_message_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "slack_space_id",
+            "channel_id",
+            "slack_ts"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "q_lineup_posts_send_method_check": {
+          "name": "q_lineup_posts_send_method_check",
+          "value": "\"slackbot\".\"q_lineup_posts\".\"send_method\" IN ('yes_per_ao', 'yes_for_all')"
+        },
+        "q_lineup_posts_date_range_check": {
+          "name": "q_lineup_posts_date_range_check",
+          "value": "\"slackbot\".\"q_lineup_posts\".\"start_date\" <= \"slackbot\".\"q_lineup_posts\".\"end_date\""
+        }
+      },
       "isRLSEnabled": false
     },
     "public.reminder_deliveries": {

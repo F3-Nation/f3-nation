@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
+    BackblastCrossPost,
     EventInstance,
     EventType,
     Location,
@@ -24,11 +25,11 @@ from f3_data_models.models import (
     SlackUser,
     User,
 )
-from f3_data_models.utils import DbManager
+from f3_data_models.utils import DbManager, session_scope
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
-from sqlalchemy import case, literal, or_
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import or_
+from sqlalchemy.dialects.postgresql import insert
 from sqlmodel import func
 
 from features import connect
@@ -869,20 +870,29 @@ def capture_backblast_weather(event_instance_id: int, location_id: int | None, l
     return safe_get(response, "weather")
 
 
-def record_downrange_posts(event_instance_id: int, posts: list[dict]) -> None:
-    """Set the event's `meta.downrange_posts` alone, in one statement.
-
-    The rest of `meta` is left as the database holds it, so a key stored after the
-    backblast's save (a weather reading) is never overwritten. A `meta` that isn't an
-    object starts as an empty one.
-    """
-    meta = EventInstance.meta
-    current = case((func.jsonb_typeof(meta) == "object", meta), else_=literal({}, JSONB))
-    DbManager.update_record(
-        EventInstance,
-        event_instance_id,
-        fields={EventInstance.meta: current.op("||", return_type=JSONB)(literal({"downrange_posts": posts}, JSONB))},
+def find_cross_post(event_instance_id: int, slack_space_id: int) -> BackblastCrossPost | None:
+    """The copy of the event's backblast posted in the workspace, if there is one."""
+    return DbManager.find_first_record(
+        BackblastCrossPost,
+        [
+            BackblastCrossPost.event_instance_id == event_instance_id,
+            BackblastCrossPost.slack_space_id == slack_space_id,
+        ],
     )
+
+
+def record_cross_post(event_instance_id: int, slack_space_id: int, channel_id: str, slack_ts: str) -> None:
+    """Save which message holds the workspace's copy of the event's backblast, replacing any earlier one."""
+    message = {"channel_id": channel_id, "slack_ts": slack_ts}
+    with session_scope() as session:
+        session.execute(
+            insert(BackblastCrossPost)
+            .values(event_instance_id=event_instance_id, slack_space_id=slack_space_id, **message)
+            .on_conflict_do_update(
+                index_elements=[BackblastCrossPost.event_instance_id, BackblastCrossPost.slack_space_id],
+                set_={**message, "updated_at": func.now()},
+            )
+        )
 
 
 def dismiss_backblast(event_instance_id: int, kind: str) -> None:
@@ -1560,7 +1570,6 @@ COUNT: {count}
         event_region_id=region_record.org_id,
         region_name=None,
         user_ids=[u.user_id for u in db_users if u.user_id],
-        existing_posts=safe_get(event.meta if event else {}, "downrange_posts") or [],
         update_existing=create_or_edit == "edit",
         title=escaped(title),
         image_alt_text=title,
@@ -1634,7 +1643,6 @@ def cross_post_downrange(
     event_region_id: int,
     region_name: str | None,
     user_ids: List[int],
-    existing_posts: List[dict],
     update_existing: bool,
     title: str,
     image_alt_text: str,
@@ -1653,7 +1661,7 @@ def cross_post_downrange(
     fallback_region_name: str | None = None,
 ) -> None:
     """Post a copy of a backblast in the downrange channel of each attendee's home region other than the event's, for
-    the regions that accept them, and record the posts in the event's `meta.downrange_posts`.
+    the regions that accept them, and save each one as a `BackblastCrossPost`.
 
     The names, `title`, `fngs_formatted`, `count` and `custom_fields` values go into mrkdwn, so a caller escapes them,
     except `fallback_region_name`, which is escaped here. `image_alt_text`, which describes each photo, and
@@ -1675,9 +1683,6 @@ def cross_post_downrange(
     for u in pax_user_records:
         if u.home_region_id and u.home_region_id != event_region_id:
             foreign_user_names[u.home_region_id].append(escape_mrkdwn(u.f3_name or "Unnamed"))
-
-    existing_by_team = {p["team_id"]: p for p in existing_posts}
-    new_dr_posts = list(existing_by_team.values())  # preserve existing; updated in-place below
 
     if region_name is None:
         region_org = DbManager.get(Org, event_region_id)
@@ -1763,16 +1768,16 @@ def cross_post_downrange(
             dr_client = slack_client_for_team(dr_slack_space.team_id)
             if dr_client is None:
                 continue
-            existing_post = existing_by_team.get(dr_slack_space.team_id)
+            existing_post = find_cross_post(event_instance_id, dr_slack_space.id) if update_existing else None
 
-            if update_existing and existing_post:
+            if existing_post:
                 _send_with_text_fallback(
                     dr_client.chat_update,
                     cross_blocks,
                     fallback_text,
                     logger,
-                    channel=existing_post["channel"],
-                    ts=existing_post["ts"],
+                    channel=existing_post.channel_id,
+                    ts=existing_post.slack_ts,
                     text=_shortened(cross_post_msg, 1500),
                     username=f"{poster_name} (via F3 Nation)",
                     icon_url=icon_url,
@@ -1788,22 +1793,22 @@ def cross_post_downrange(
                     username=f"{poster_name} (via F3 Nation)",
                     icon_url=icon_url,
                 )
-                new_post_entry = {
-                    "team_id": dr_slack_space.team_id,
-                    "channel": dr_settings.downrange_channel,
-                    "ts": dr_res["ts"],
-                }
-                idx = next((i for i, p in enumerate(new_dr_posts) if p["team_id"] == dr_slack_space.team_id), None)
-                if idx is not None:
-                    new_dr_posts[idx] = new_post_entry
-                else:
-                    new_dr_posts.append(new_post_entry)
+                try:
+                    record_cross_post(event_instance_id, dr_slack_space.id, dr_settings.downrange_channel, dr_res["ts"])
+                except Exception as e:
+                    # The copy is in the channel, but an edit can't find it and will post another.
+                    log_error_event(
+                        logger,
+                        "slack.backblast.record_cross_post_failed",
+                        e,
+                        team_id=dr_slack_space.team_id,
+                        event_id=event_instance_id,
+                        channel_id=dr_settings.downrange_channel,
+                        slack_ts=dr_res["ts"],
+                    )
         except Exception as e:
             logger.warning(f"Downrange cross-post failed for region {home_region_id}: {e}")
             time.sleep(1)
-
-    if new_dr_posts:
-        record_downrange_posts(event_instance_id, new_dr_posts)
 
 
 def handle_backblast_edit_button(
