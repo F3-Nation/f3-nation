@@ -26,6 +26,7 @@ import {
 import type { AppDb } from "@acme/db/client";
 import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
 
+import { REMINDER_KEYS } from "./reminders";
 import { getPgError } from "./user";
 
 const UNIQUE_VIOLATION_SQLSTATE = "23505";
@@ -916,12 +917,28 @@ const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
     .set({ userId: keptId })
     .where(inArray(preferences.userId, oldIds));
 
-  // Moved so that a reminder already sent to an old account isn't sent again.
+  // Moved so that a reminder already sent to an old account, or about it, isn't
+  // sent again. A key that isn't in REMINDER_KEYS can be about something else.
   const reminders = reminderDeliveries;
+  const isAboutOld = (row: typeof reminders) =>
+    and(
+      inArray(row.reminderKey, REMINDER_KEYS),
+      inArray(row.subjectId, oldIds),
+    );
+  const isToOld = (row: typeof reminders) =>
+    inArray(row.recipientUserId, oldIds);
+  const afterMerge = (row: typeof reminders) => ({
+    subject: sql`CASE WHEN ${isAboutOld(row)} THEN ${keptId}::int ELSE ${row.subjectId} END`,
+    recipient: sql`CASE WHEN ${isToOld(row)} THEN ${keptId}::int ELSE ${row.recipientUserId} END`,
+    // Rows the merge doesn't change come first, then the oldest.
+    rank: sql`((${isAboutOld(row)}) OR (${isToOld(row)}), ${row.id})`,
+  });
   const otherReminder = aliasedTable(reminders, "other");
+  const other = afterMerge(otherReminder);
+  const mine = afterMerge(reminders);
   await tx.delete(reminders).where(
     and(
-      inArray(reminders.recipientUserId, oldIds),
+      or(isAboutOld(reminders), isToOld(reminders)),
       isNull(reminders.releasedAt),
       exists(
         tx
@@ -930,13 +947,11 @@ const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
           .where(
             and(
               eq(otherReminder.reminderKey, reminders.reminderKey),
-              eq(otherReminder.subjectId, reminders.subjectId),
               eq(otherReminder.step, reminders.step),
               isNull(otherReminder.releasedAt),
-              winner(
-                otherReminder.recipientUserId,
-                sql`${otherReminder.id} < ${reminders.id}`,
-              ),
+              sql`${other.subject} = ${mine.subject}`,
+              sql`${other.recipient} = ${mine.recipient}`,
+              sql`${other.rank} < ${mine.rank}`,
             ),
           ),
       ),
@@ -944,8 +959,12 @@ const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
   );
   await tx
     .update(reminders)
+    .set({ subjectId: keptId })
+    .where(isAboutOld(reminders));
+  await tx
+    .update(reminders)
     .set({ recipientUserId: keptId })
-    .where(inArray(reminders.recipientUserId, oldIds));
+    .where(isToOld(reminders));
 };
 
 const applyAttendance = async (
@@ -1228,8 +1247,8 @@ export const executeMerge = async (
 
   // Strava connections and the `identity` schema's sessions, accounts, tokens
   // and consents are deleted with the user, by their foreign keys.
-  // A foreign key from a table this merge doesn't know about fails the delete
-  // here, which rolls the whole merge back.
+  // A foreign key this merge doesn't know about stops the delete, which rolls
+  // the whole merge back, unless the key cascades or sets null.
   await tx.delete(schema.users).where(inArray(schema.users.id, oldIds));
   await retireEmails(tx, params);
   return plan.summary;

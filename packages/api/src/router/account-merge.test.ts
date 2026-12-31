@@ -28,7 +28,7 @@ vi.mock("../lib/account-merge", async (importOriginal) => {
 // AC-28 of docs/specs/account-merge.md.
 const tag = `merge-${randomUUID()}`;
 const address = (name: string) => `${tag}-${name}@example.test`;
-const client = createTestClient();
+const client = createTestClient({ authorization: "Bearer test" });
 
 const addUser = async (name: string) => {
   const [user] = await db
@@ -713,6 +713,18 @@ describe("accountMerge.adminDirectMerge", () => {
         expect(await remainingUsers()).toEqual(everyone);
       },
     );
+
+    it("previews but doesn't merge on a session cookie alone", async () => {
+      const cookieOnly = createTestClient().accountMerge.adminDirectMerge;
+      expect(await cookieOnly(input)).toMatchObject({ committed: false });
+      await expect(
+        cookieOnly({ ...input, commit: true }),
+      ).rejects.toMatchObject({
+        ...refused,
+        message: expect.stringContaining("Authorization header") as string,
+      });
+      expect(await remainingUsers()).toEqual(everyone);
+    });
 
     it("refuses the owner of the accounts", async () => {
       await mockAuthWithSession(

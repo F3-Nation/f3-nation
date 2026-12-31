@@ -573,6 +573,55 @@ describe("executeMerge", () => {
     });
   });
 
+  it("moves reminders about an old account, with one active copy of each", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second, params } = await addAccounts(tx);
+      const buddy = (await addUser(tx, "Buddy")).userId;
+      const add = async (
+        subjectId: number,
+        recipientUserId: number,
+        step: number,
+        reminderKey = "fng_followup",
+      ) =>
+        one(
+          await tx
+            .insert(reminderDeliveries)
+            .values({ reminderKey, subjectId, recipientUserId, step })
+            .returning({ id: reminderDeliveries.id }),
+        ).id;
+      await add(first.userId, buddy, 1);
+      const keptFirst = await add(kept.userId, buddy, 1);
+      const moved = await add(first.userId, buddy, 2);
+      await add(second.userId, buddy, 2);
+      // Both the subject and the recipient are old accounts.
+      const both = await add(first.userId, second.userId, 3);
+      await add(second.userId, first.userId, 3);
+      // This kind isn't about a user, so its subject only looks like one.
+      const unrelated = await add(first.userId, buddy, 1, "merge_test");
+
+      await executeMerge(tx, params);
+
+      const rows = await tx
+        .select({
+          id: reminderDeliveries.id,
+          subjectId: reminderDeliveries.subjectId,
+          recipientUserId: reminderDeliveries.recipientUserId,
+        })
+        .from(reminderDeliveries)
+        .where(
+          inArray(reminderDeliveries.recipientUserId, [buddy, kept.userId]),
+        )
+        .orderBy(reminderDeliveries.id);
+      const about = { subjectId: kept.userId, recipientUserId: buddy };
+      expect(rows).toEqual([
+        { id: keptFirst, ...about },
+        { id: moved, ...about },
+        { id: both, ...about, recipientUserId: kept.userId },
+        { id: unrelated, ...about, subjectId: first.userId },
+      ]);
+    });
+  });
+
   it("moves API keys and Slack accounts", async () => {
     await fixture(async (tx) => {
       const { kept, first, params } = await addAccounts(tx);

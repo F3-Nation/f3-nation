@@ -102,7 +102,8 @@ unless the retirement is lifted.
   override, clearing a decline or lifting a retirement. The database requires
   an existing user ID, a non-blank reason and a timestamp when recording the
   action. Deleting the actor's account clears the ID but preserves the reason
-  and timestamp.
+  and timestamp. Merging it moves the ID to the kept account, because that is
+  the same person.
 - **AC-28** — GIVEN a nation admin WHEN they call the direct-merge endpoint
   with a kept email, one to five old emails and a reason THEN it returns the
   summary without changes, naming each profile field that would be lost, or,
@@ -115,6 +116,8 @@ unless the retirement is lifted.
   summary is refused for the same reasons. A retired email finds no account, so
   repeating a call that already merged changes nothing. The caller's role is read from the
   database on each call, so someone who has lost it since signing in is refused.
+  Committing also needs an access token in the `Authorization` header, so
+  another site can't trigger a merge with the admin's cookie.
 
 ## 5. Roles & authorization (RBAC)
 
