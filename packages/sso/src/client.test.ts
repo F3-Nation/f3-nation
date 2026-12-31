@@ -65,7 +65,7 @@ describe("createSsoClient options", () => {
   it("accepts an http issuer on localhost", () => {
     expect(() =>
       createSsoClient({
-        issuer: "http://localhost:3004/api/auth",
+        issuer: "http://localhost:3008/api/auth",
         clientId: CLIENT_ID,
         redirectUri: REDIRECT_URI,
         postLogoutRedirectUri: POST_LOGOUT_URI,

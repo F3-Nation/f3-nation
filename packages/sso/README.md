@@ -37,7 +37,7 @@ you pass here must match the registered ones exactly.
 | ----------- | --------------------------------------------- |
 | Production  | `https://auth3.f3nation.com/api/auth`         |
 | Staging     | `https://staging.auth3.f3nation.com/api/auth` |
-| Local       | `http://localhost:3004/api/auth`              |
+| Local       | `http://localhost:3008/api/auth`              |
 
 ```ts
 import {
