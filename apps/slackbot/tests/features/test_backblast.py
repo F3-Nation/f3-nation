@@ -31,6 +31,7 @@ from features.backblast import (
     save_backblast,
 )
 from infrastructure.api_client.exceptions import F3ApiError
+from tests import log_privacy
 from utilities import helper_functions
 from utilities.helper_functions import UnlinkedSlackIdentityError
 from utilities.slack import actions, forms
@@ -129,6 +130,7 @@ def posting_context():
         ) as get_user,
         patch("features.backblast.upload_files_to_storage") as upload_files,
         patch("features.backblast.post_bot_log"),
+        patch("features.backblast.record_cross_post"),
         patch("features.backblast.save_backblast", return_value={"eventInstanceId": 42, "meta": {}}) as save,
         patch("features.backblast.capture_backblast_weather", return_value=None) as capture_weather,
     ):
@@ -680,6 +682,7 @@ def _post_downrange_backblast(
     db_manager.find_first_record.side_effect = lambda *args, **kwargs: next(links)
 
     monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
+    monkeypatch.setattr("features.backblast.find_cross_post", lambda *_args: None)
     monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
     posting_context.save.return_value = {"eventInstanceId": 42, "meta": saved_meta or {}}
 
@@ -808,13 +811,13 @@ def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_menti
         assert call.kwargs["username"] == "Q & <!here> (via F3 Nation)"
 
 
-def test_downrange_posts_are_recorded_through_the_single_key_write(
+def test_each_downrange_copy_is_recorded_without_writing_the_event(
     region_record, submission_body, posting_context, monkeypatch
 ):
     downrange_client = MagicMock()
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
     record = MagicMock()
-    monkeypatch.setattr("features.backblast.record_downrange_posts", record)
+    monkeypatch.setattr("features.backblast.record_cross_post", record)
 
     _post_downrange_backblast(
         submission_body,
@@ -825,10 +828,10 @@ def test_downrange_posts_are_recorded_through_the_single_key_write(
         meta={},
     )
 
-    record.assert_called_once()
-    event_instance_id, posts = record.call_args.args
-    assert event_instance_id == 42
-    assert [post["team_id"] for post in posts] == ["T_FIRST", "T_SECOND"]
+    assert sorted(call.args for call in record.call_args_list) == [
+        (42, 1, "C_DR1", "999.000"),
+        (42, 2, "C_DR2", "999.000"),
+    ]
     posting_context.db_manager.update_record.assert_not_called()
 
 
@@ -1109,6 +1112,34 @@ def test_missing_backblasts_form_shows_a_notice_under_the_header():
     assert blocks[1]["text"]["text"] == ":warning: That event was closed, so no reminder was sent."
 
 
+def test_missing_backblasts_form_shortens_a_long_ao_name_in_the_filter():
+    """Slack rejects the whole window when one AO name is over 75 characters, so no backblast could be managed."""
+    client = MagicMock()
+    aos = [SimpleNamespace(id=7, name="A" * 76), SimpleNamespace(id=8, name="Short AO")]
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=1),)]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.DbManager.find_records", return_value=aos),
+        patch("features.backblast.missing_backblasts_query", return_value=[]),
+    ):
+        build_missing_backblasts_form(
+            {"user": {"id": "U_ADMIN"}},
+            client,
+            MagicMock(),
+            {},
+            SimpleNamespace(team_id="T123", org_id=1),
+            update_view_id="V1",
+        )
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    ao_filter = next(b for b in blocks if b.get("block_id") == actions.MISSING_BACKBLASTS_AO_FILTER)
+    assert [(o["text"]["text"], o["value"]) for o in ao_filter["element"]["options"]] == [
+        ("A" * 74 + "…", "7"),
+        ("Short AO", "8"),
+    ]
+
+
 CAPTURED_WEATHER = {
     "status": "captured",
     "source": "nws",
@@ -1273,13 +1304,13 @@ def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
     assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
-def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
+def test_gmi_uses_the_air_temperature(submission_body, posting_context, region_record):
     region_record.backblast_gloom_index_enabled = True
-    posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
+    posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 30.0, "feels_like_f": 19.0}
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
-    assert "GLOOM MISERY INDEX: 🥶 8\n" in fields["backblast"]
+    assert "GLOOM MISERY INDEX: 🥶 3\n" in fields["backblast"]
 
 
 @pytest.mark.parametrize("send", ["Send now", "Save and send later"])
@@ -2190,7 +2221,7 @@ def test_backblast_form_does_not_open_for_an_unlinked_member(region_record):
 def _downrange(
     user_ids,
     *,
-    existing_posts=(),
+    existing_post=None,
     update_existing=False,
     record=None,
     clients=None,
@@ -2201,6 +2232,7 @@ def _downrange(
     image_urls=(),
     moleskin_text="Great workout",
     custom_fields=None,
+    logger=None,
 ):
     """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100.
 
@@ -2223,7 +2255,8 @@ def _downrange(
     with (
         patch("features.backblast.DbManager") as db_manager,
         patch("features.backblast.slack_client_for_team", side_effect=lambda team_id: clients[team_id]),
-        patch("features.backblast.record_downrange_posts", record),
+        patch("features.backblast.find_cross_post", return_value=existing_post),
+        patch("features.backblast.record_cross_post", record),
     ):
         db_manager.find_records.return_value = users
         db_manager.find_first_record.side_effect = lambda _model, filters: SimpleNamespace(
@@ -2231,13 +2264,12 @@ def _downrange(
         )
         db_manager.get.side_effect = lambda model, record_id: org if model is Org else by_id[record_id]
         backblast.cross_post_downrange(
-            MagicMock(),
+            logger or MagicMock(),
             event_instance_id=42,
             event_region_id=10,
             region_name=region_name,
             fallback_region_name="Test Workspace",
             user_ids=user_ids,
-            existing_posts=list(existing_posts),
             update_existing=update_existing,
             title=title,
             image_alt_text=image_alt_text,
@@ -2274,7 +2306,7 @@ def test_downrange_copies_go_only_to_attendees_home_regions_other_than_the_event
     assert post["channel"] == "C_DR"
     assert "*REGION*: Home Region" in post["blocks"][0]["text"]["text"]
     assert "for PAX: User 2" in json.dumps(post["blocks"][-1])
-    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+    record.assert_called_once_with(42, 1, "C_DR", "999.000")
 
 
 def test_every_line_of_a_downrange_copy_starts_at_the_left_edge():
@@ -2327,13 +2359,28 @@ def test_a_downrange_copy_names_a_region_called_after_a_mention_without_notifyin
 def test_an_edit_updates_the_downrange_copy_already_posted():
     client = MagicMock()
     record = MagicMock()
-    existing = [{"team_id": "T_DR", "channel": "C_DR", "ts": "555.000"}]
+    # The region now uses C_DR, but the message is still where it was posted.
+    existing = SimpleNamespace(channel_id="C_OLD", slack_ts="555.000")
 
-    _downrange([2], existing_posts=existing, update_existing=True, record=record, clients={"T_DR": client})
+    _downrange([2], existing_post=existing, update_existing=True, record=record, clients={"T_DR": client})
 
     client.chat_postMessage.assert_not_called()
-    assert client.chat_update.call_args.kwargs["ts"] == "555.000"
-    record.assert_called_once_with(42, existing)
+    update = client.chat_update.call_args.kwargs
+    assert (update["channel"], update["ts"]) == ("C_OLD", "555.000")
+    record.assert_not_called()
+
+
+def test_a_copy_that_cannot_be_saved_is_logged(caplog):
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    record = MagicMock(side_effect=log_privacy.database_error())
+
+    _downrange([2], record=record, clients={"T_DR": client}, logger=logging.getLogger("tests.downrange"))
+
+    client.chat_postMessage.assert_called_once()
+    (logged,) = log_privacy.error_events(caplog, "slack.backblast.record_cross_post_failed")
+    assert (logged.json_fields["team_id"], logged.json_fields["event_id"]) == ("T_DR", 42)
+    assert (logged.json_fields["channel_id"], logged.json_fields["slack_ts"]) == ("C_DR", "999.000")
 
 
 def test_the_picker_lists_at_most_the_options_slack_allows(region_record):
@@ -2391,7 +2438,7 @@ def test_downrange_blocks_slack_rejects_are_sent_as_text():
     assert "blocks" not in retry and retry["text"].startswith(":airplane: *Downrange! Workout*")
     # Readers see only the text, so it carries the moleskine too.
     assert retry["text"].endswith("\n\nGreat workout")
-    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+    record.assert_called_once_with(42, 1, "C_DR", "999.000")
 
 
 def test_a_downrange_copy_sent_as_text_has_no_mentions():
@@ -2459,12 +2506,10 @@ def test_a_downrange_header_is_split_only_past_slacks_limit():
 
 def test_an_edited_downrange_copy_gets_a_split_header_and_a_shortened_preview():
     client = MagicMock()
-    post = {"team_id": "T_DR", "channel": "C_DR", "ts": "1.000"}
+    post = SimpleNamespace(channel_id="C_DR", slack_ts="1.000")
     title = f"https://example.com/{'x' * 1454}/@hereford {'y' * 3000}"
 
-    _downrange(
-        [2], record=MagicMock(), clients={"T_DR": client}, existing_posts=[post], update_existing=True, title=title
-    )
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, existing_post=post, update_existing=True, title=title)
 
     client.chat_postMessage.assert_not_called()
     sent = client.chat_update.call_args.kwargs
@@ -2551,13 +2596,10 @@ def test_the_regular_backblast_updates_downrange_copies_only_when_edited(
     cross_post = MagicMock()
     monkeypatch.setattr("features.backblast.cross_post_downrange", cross_post)
 
-    _post_scheduled_backblast(
-        submission_body, posting_context, region_record, edit=edit, meta={"downrange_posts": [{"team_id": "T"}]}
-    )
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit)
 
     kwargs = cross_post.call_args.kwargs
     assert kwargs["update_existing"] is update_existing
-    assert kwargs["existing_posts"] == [{"team_id": "T"}]
     # The region's name is looked up from its org, with the workspace's name as the fallback.
     assert kwargs["region_name"] is None
     assert kwargs["fallback_region_name"] == "Test Workspace"
@@ -2585,7 +2627,7 @@ def test_a_failed_destination_lookup_skips_only_that_region():
     with (
         patch("features.backblast.DbManager") as db_manager,
         patch("features.backblast.slack_client_for_team", return_value=client),
-        patch("features.backblast.record_downrange_posts", record),
+        patch("features.backblast.record_cross_post", record),
         patch("features.backblast.time.sleep"),
     ):
         db_manager.find_records.return_value = users
@@ -2597,7 +2639,6 @@ def test_a_failed_destination_lookup_skips_only_that_region():
             event_region_id=10,
             region_name="Home Region",
             user_ids=[2, 4],
-            existing_posts=[],
             update_existing=False,
             title="Workout",
             image_alt_text="Workout",
@@ -2617,7 +2658,7 @@ def test_a_failed_destination_lookup_skips_only_that_region():
 
     client.chat_postMessage.assert_called_once()
     assert "<!here>" not in client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
-    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+    record.assert_called_once_with(42, 1, "C_DR", "999.000")
 
 
 def test_downrange_copies_follow_the_regions_saved_settings_over_the_cache(monkeypatch):

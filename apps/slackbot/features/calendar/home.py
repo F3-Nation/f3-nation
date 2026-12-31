@@ -313,7 +313,8 @@ def _fill_filter_options(
             selected[actions.CALENDAR_HOME_REGION_SEARCH] = list(dict.fromkeys(searched + moved))
     _input(filter_inputs, actions.CALENDAR_HOME_NEARBY_REGIONS).element.options = _cap_options(
         orm.as_selector_options(
-            names=[f"{r.name} ({r.distance_miles:.0f} mi)" for r in nearby], values=[str(r.org_id) for r in nearby]
+            names=[orm.shorten_option_text(r.name, f" ({r.distance_miles:.0f} mi)") for r in nearby],
+            values=[str(r.org_id) for r in nearby],
         ),
         chosen(actions.CALENDAR_HOME_NEARBY_REGIONS),
     )

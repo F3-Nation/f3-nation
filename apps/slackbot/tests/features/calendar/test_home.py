@@ -1617,6 +1617,40 @@ def test_event_type_options_stop_at_slacks_limit():
     assert len(element["element"]["options"]) == 100
 
 
+def test_filters_shorten_every_long_name_and_keep_the_selection():
+    """Slack rejects the whole calendar when one option is over 75 characters, so Filters would do nothing."""
+    long_region = _region(200, "R" * 76, calendar_group_by_option="location")
+    body = _region_body(
+        {
+            actions.CALENDAR_HOME_NEARBY_REGIONS: ["300"],
+            actions.CALENDAR_HOME_REGION_SEARCH: ["200"],
+            actions.CALENDAR_HOME_AO_FILTER: ["ao:10", "loc:50"],
+            actions.CALENDAR_HOME_EVENT_TYPE_FILTER: ["1"],
+        },
+        action_id=actions.CALENDAR_HOME_AO_FILTER,
+    )
+    records = {
+        Org: [SimpleNamespace(id=10, name="A" * 76, parent_id=25273)],
+        Location: [SimpleNamespace(id=50, org_id=200, name="L" * 76)],
+        EventType: [SimpleNamespace(id=1, name="T" * 76)],
+    }
+    nearby = [SimpleNamespace(org_id=300, name="N" * 76, distance_miles=6.9)]
+
+    view, _ = _render([], body, nearby=nearby, regions=[long_region, CEDAR], records=records)
+
+    elements = {b["block_id"]: b["element"] for b in view["blocks"] if b.get("block_id") and b.get("element")}
+
+    def shown(options: list[dict]) -> list[str]:
+        return [o["text"]["text"] for o in options]
+
+    places = elements[actions.CALENDAR_HOME_AO_FILTER]
+    assert [shown(g["options"]) for g in places["option_groups"]] == [["A" * 74 + "…"], ["L" * 74 + "…"]]
+    assert shown(places["initial_options"]) == ["A" * 74 + "…", "L" * 74 + "…"]
+    assert shown(elements[actions.CALENDAR_HOME_EVENT_TYPE_FILTER]["initial_options"]) == ["T" * 74 + "…"]
+    assert shown(elements[actions.CALENDAR_HOME_NEARBY_REGIONS]["initial_options"]) == ["N" * 67 + "… (7 mi)"]
+    assert shown(elements[actions.CALENDAR_HOME_REGION_SEARCH]["initial_options"]) == ["R" * 74 + "…"]
+
+
 def test_another_regions_take_q_option_follows_its_saved_settings(monkeypatch):
     # This instance's cache says Not allowed; the region has since saved Allowed through another instance.
     cached, saved = _brook_settings(downrange_allow_take_q=False), _brook_settings(downrange_allow_take_q=True)

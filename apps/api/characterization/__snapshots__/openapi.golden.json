@@ -1445,7 +1445,6 @@
                   "locationAddress": {
                     "anyOf": [
                       {
-                        "minLength": 5,
                         "type": "string"
                       },
                       {
@@ -1466,7 +1465,6 @@
                   "locationCity": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1477,7 +1475,6 @@
                   "locationCountry": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1496,15 +1493,28 @@
                     ]
                   },
                   "locationLat": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationLng": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationState": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1515,7 +1525,6 @@
                   "locationZip": {
                     "anyOf": [
                       {
-                        "minLength": 3,
                         "type": "string"
                       },
                       {
@@ -7368,7 +7377,7 @@
     },
     "/v1/event-instance/backblast": {
       "post": {
-        "description": "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+        "description": "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its air temperature and `paxCount`.",
         "operationId": "eventInstance.saveBackblast",
         "parameters": [
           {
@@ -17247,283 +17256,6 @@
         ]
       }
     },
-    "/v1/oauth-client": {
-      "get": {
-        "description": "List every OAuth client registered against the Better Auth instance. Never returns client secrets. Requires F3 Nation admin role.",
-        "operationId": "oauthClient.list",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ClientHeader"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "clients": {
-                      "items": {
-                        "properties": {
-                          "clientId": {
-                            "type": "string"
-                          },
-                          "createdAt": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "disabled": {
-                            "anyOf": [
-                              {
-                                "type": "boolean"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "isPublic": {
-                            "type": "boolean"
-                          },
-                          "name": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "redirectUris": {
-                            "items": {
-                              "type": "string"
-                            },
-                            "type": "array"
-                          },
-                          "scopes": {
-                            "anyOf": [
-                              {
-                                "items": {
-                                  "type": "string"
-                                },
-                                "type": "array"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "updatedAt": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          }
-                        },
-                        "required": [
-                          "clientId",
-                          "name",
-                          "redirectUris",
-                          "scopes",
-                          "isPublic",
-                          "disabled",
-                          "createdAt",
-                          "updatedAt"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "clients"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "List OAuth clients",
-        "tags": [
-          "oauth-client"
-        ]
-      }
-    },
-    "/v1/oauth-client/{clientId}": {
-      "patch": {
-        "description": "Update an OAuth client's name, redirect URIs, scopes, or enabled state. At least one of those fields must be provided in addition to clientId. Never returns the client secret. Requires F3 Nation admin role.",
-        "operationId": "oauthClient.update",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ClientHeader"
-          },
-          {
-            "in": "path",
-            "name": "clientId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "disabled": {
-                    "description": "Enable/disable — the only supported way to deactivate a client. There is no delete: docs/AI_GUARDRAILS.md requires a soft delete when one exists.",
-                    "type": "boolean"
-                  },
-                  "name": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "redirectUris": {
-                    "items": {
-                      "format": "uri",
-                      "type": "string"
-                    },
-                    "minItems": 1,
-                    "type": "array"
-                  },
-                  "scopes": {
-                    "description": "Scopes the client may request. Each must be one of openid, profile, email, offline_access, and openid is required.",
-                    "items": {
-                      "enum": [
-                        "openid",
-                        "profile",
-                        "email",
-                        "offline_access"
-                      ],
-                      "type": "string"
-                    },
-                    "minItems": 1,
-                    "type": "array"
-                  }
-                },
-                "type": "object"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "client": {
-                      "properties": {
-                        "clientId": {
-                          "type": "string"
-                        },
-                        "createdAt": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "disabled": {
-                          "anyOf": [
-                            {
-                              "type": "boolean"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "isPublic": {
-                          "type": "boolean"
-                        },
-                        "name": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "redirectUris": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "scopes": {
-                          "anyOf": [
-                            {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "updatedAt": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "clientId",
-                        "name",
-                        "redirectUris",
-                        "scopes",
-                        "isPublic",
-                        "disabled",
-                        "createdAt",
-                        "updatedAt"
-                      ],
-                      "type": "object"
-                    }
-                  },
-                  "required": [
-                    "client"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "Update an OAuth client",
-        "tags": [
-          "oauth-client"
-        ]
-      }
-    },
     "/v1/org": {
       "get": {
         "description": "Get a paginated list of organizations (regions, areas, AOs, etc.) filtered by type, status, and other criteria. Supports searching, sorting, and pagination. Organizations are organized hierarchically.",
@@ -25899,7 +25631,6 @@
                       "locationAddress": {
                         "anyOf": [
                           {
-                            "minLength": 5,
                             "type": "string"
                           },
                           {
@@ -25920,7 +25651,6 @@
                       "locationCity": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -25931,7 +25661,6 @@
                       "locationCountry": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -25950,15 +25679,28 @@
                         ]
                       },
                       "locationLat": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationLng": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationState": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -25969,7 +25711,6 @@
                       "locationZip": {
                         "anyOf": [
                           {
-                            "minLength": 3,
                             "type": "string"
                           },
                           {

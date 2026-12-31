@@ -1252,3 +1252,19 @@ def test_individual_posts_use_write_time_settings_and_one_mention_per_account(ma
         "🏆 *Badge*\n\nEarned by <@U_VISITOR>!",
         "🏆 *Badge*\n\nEarned by <@U_SECOND>!",
     ]
+
+
+def test_tag_achievement_form_lists_an_achievement_without_a_description(manual_award):
+    bot = manual_award
+    bot.options.return_value = [
+        SimpleNamespace(name="Badge", id=5, description="Monthly award"),
+        SimpleNamespace(name="Plain", id=6, description=None),
+    ]
+    body = {"user_id": "U_ADMIN", actions.LOADING_ID: "V_LOADING"}
+    achievements.build_tag_achievement_form(body, bot.client, MagicMock(), {}, bot.region)
+
+    view = bot.client.views_update.call_args.kwargs["view"]
+    options = view["blocks"][0]["element"]["options"]
+    assert [(option["text"]["text"], option["value"]) for option in options] == [("Badge", "5"), ("Plain", "6")]
+    assert options[0]["description"]["text"] == "Monthly award"
+    assert "description" not in options[1]
