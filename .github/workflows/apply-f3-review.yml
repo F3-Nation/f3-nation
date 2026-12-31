@@ -21,6 +21,7 @@ jobs:
           git config user.email jacobhodgkins25@gmail.com
           git fetch --depth=200 https://github.com/F3-Nation/f3-nation.git main
           git merge --no-commit --no-ff 2e3d079d1c21e42b9cccf9289267869365de20ff || true
+          git checkout HEAD -- .github/workflows/pr-sandbox-test.yml
           echo 'H4sICAoeNmsAA2YzX2FwcGx5LnB5AJVUS0/cMBC++1dYvpCUNCuuqEFCLX1caFWk9rChljeZLBaJY3m8sAjx3zu2wy5BFNRR5MfE8/g+z7hz48Ct8le9XnE92NF5/oO2bFo7YMzyKuoyoazFBfaquV6NfoGN09bjolE9mFY5qQe1BiztncgZkpEtHahWetj6LGkclLhZZYyTOPEhCf96dvqpNlWS2tT4Tt467UG2sNqsZYM3ddZ2BVmv9WikbndLowYo+C3AdZ3X5iQJX/6pzeVhbUQRA4lpxjQ148b46qhgOdMdf0xCcG04HqfMlEbgF3foYTjbap+JZjRdrxvPB+WuwSHFHxQZ0Pci+ivoLTgCfHBw0ELH90hkIDt7DUnO359w9C7lgqoDmc7s+XNiWZMsLkXBhaSBjmdPHOV5wgF+4wzvRIp+v4v6IO+f+KVdiPtQUnqCMRYTfnYBb/Ifsz4fDaS0vbtLiyBtV/oxevkvHgqit4Vt9Vn1CAkRbBuwnn+/OHNudFwhh7DYh+rHtYwqCTdgfLb7Mf1cgytmOhHLuXx+i/s8ExGd0j20Ym4bA81VPYXtqxBIm3X5+/Tn+bfzL/MjO8zVHv3sQABfhWGvzulaqJRCwU6lZUb/asVGAPzjxa/JAKNFR7XfTt2J1J2WwEOWThShUfhRzmyZMMe+RQrt//EAeEBq/8dnIOzki90QHJELP3sOUieRWlDHm1Bz0cG8QKQ2Tb9pAeWOK6lMK6fMUSJY5ZQfHWb5sQj8TH4nfkKwtymKQGYEPaZM0/I4TmUsxiy5zy9LRz2nbZbzw4BAMP+UtTDk7C84MIWIXQUAAA==' | base64 -d | gzip -d > /tmp/f3_apply.py
           python3 /tmp/f3_apply.py
           ! grep -R '^<<<<<<<' apps/slackbot/scripts apps/slackbot/tests/scripts
