@@ -90,7 +90,7 @@ The tag triggers the corresponding deploy workflow:
 | ------------- | ---------------------------------------- | -------------------------------------------- |
 | `me@*`        | `.github/workflows/deploy-me.yml`        | `me-staging` → `me.f3nation.com`             |
 | `admin@*`     | `.github/workflows/deploy-admin.yml`     | `admin-staging` → `admin.f3nation.com`       |
-| `auth@*`      | `.github/workflows/deploy-auth.yml`      | `auth-staging` → `auth3.f3nation.com`        |
+| `identity@*`  | `.github/workflows/deploy-identity.yml`  | `auth-staging` → `auth3.f3nation.com`        |
 | `slackbot@*`  | `.github/workflows/deploy-slackbot.yml`  | `slackbot-staging` → `slackbot-production`   |
 | `analytics@*` | `.github/workflows/deploy-analytics.yml` | `analytics-nonprod` → `analytics-production` |
 

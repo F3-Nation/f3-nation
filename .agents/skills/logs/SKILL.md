@@ -14,7 +14,7 @@ See `apps.conf` for the full registry. Currently:
 
 | App    | Staging Project             | Prod Project        | Region        |
 | ------ | --------------------------- | ------------------- | ------------- |
-| `auth` | `f3-authentication-staging` | `f3-authentication` | `us-central1` |
+| `auth` | `f3nation-identity-staging` | `f3nation-identity` | `us-central1` |
 | `api`  | `f3-api-app-staging`        | `f3-api-app`        | `us-central1` |
 | `map`  | `pin-mastery`               | `pin-mastery`       | `us-central1` |
 

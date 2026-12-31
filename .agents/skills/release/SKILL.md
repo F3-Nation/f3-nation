@@ -68,7 +68,9 @@ one.
    It refuses an open or non-release PR and prints one JSON object; the steps
    below use its fields by name. If it fails, stop and report its message.
    An app ships when it appears in `apps_shipping`: tagged components with a
-   deploy workflow at `release_sha`, excluding Analytics. Homepage ships
+   deploy workflow at `release_sha`, excluding Analytics. The `identity`
+   component's code is in `apps/auth`; every other app's directory has its
+   component's name. Homepage ships
    too, but has no Staging, so the Staging test plan leaves it out.
    Read the PR body (the changelog) yourself:
    `gh pr view <number> --json body --jq .body`. Leave out version numbers.

@@ -126,9 +126,9 @@ locals {
       prevent_self_review = false
       can_admins_bypass   = false
       branches            = ["main"]
-      tags                = ["auth@*"]
+      tags                = ["identity@*"]
       variables = {
-        WIF_SA = "github-actions-deploy@f3-authentication-staging.iam.gserviceaccount.com"
+        WIF_SA = "github-actions-deploy@f3nation-identity-staging.iam.gserviceaccount.com"
       }
     }
     "auth-production" = {
@@ -136,9 +136,9 @@ locals {
       reviewer_teams    = ["deployment-reviewers-auth"]
       can_admins_bypass = false
       branches          = ["main"]
-      tags              = ["auth@*"]
+      tags              = ["identity@*"]
       variables = {
-        WIF_SA = "github-actions-deploy@f3-authentication.iam.gserviceaccount.com"
+        WIF_SA = "github-actions-deploy@f3nation-identity.iam.gserviceaccount.com"
       }
     }
     "map-staging" = {

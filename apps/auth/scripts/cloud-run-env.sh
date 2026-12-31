@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Push secrets and env vars to GCP Cloud Run for the f3-auth3 service, the
+# Push secrets and env vars to GCP Cloud Run for the identity service, the
 # OpenID Connect provider.
 #
 # Usage:
-#   bash apps/auth/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3-authentication-staging
-#   bash apps/auth/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3-authentication
+#   bash apps/auth/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3nation-identity-staging
+#   bash apps/auth/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3nation-identity
 #
 # Each environment is a separate GCP project. Secret names are identical in both
 # projects — isolation comes from the project boundary.
@@ -16,14 +16,15 @@ set -euo pipefail
 #   2. Updates the Cloud Run service to reference its secrets as env vars and
 #      removes the variables the provider no longer reads
 #
-# Because of (2), run it only once the provider's release is live in the
-# environment; the README's Deployment section has the order.
+# Run it before an environment's first release: the provider won't start
+# without these values. The README's Deployment section has the order.
 #
 # Requires:
 #   - gcloud CLI authenticated (`gcloud auth login`)
 #   - .env.cloud-run.prod / .env.cloud-run.staging populated from
 #     .env.cloud-run.example
-#   - the f3-auth3 service already deployed once (the final update needs it)
+#   - the identity service already created (the final update needs it; a placeholder
+#     image is enough)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/gcloud-env-vars.sh
@@ -33,11 +34,11 @@ source "$SCRIPT_DIR/lib/gcloud-env-vars.sh"
 # Environment → GCP project mapping
 # ---------------------------------------------------------------------------
 declare -A PROJECT_MAP=(
-  [staging]="f3-authentication-staging"
-  [prod]="f3-authentication"
+  [staging]="f3nation-identity-staging"
+  [prod]="f3nation-identity"
 )
 
-SERVICE_NAME="f3-auth3"
+SERVICE_NAME="identity"
 REGION="us-central1"
 
 # Secrets this service OWNS: pushed here. Only the provider reads
@@ -48,9 +49,8 @@ declare -A SECRET_MAP=(
   [BETTER_AUTH_SECRET]="better-auth-secret"
 )
 
-# Secrets this service only REFERENCES. The f3-auth service in the same
-# project reads the same secret ids, so this script never pushes a value for
-# them: pushing would rotate a secret another service depends on.
+# Secrets this service only REFERENCES. They are created by hand in the
+# project, and this script never pushes a value for them.
 declare -A REFERENCED_SECRET_MAP=(
   [DATABASE_HOST]="database-host"
   [DATABASE_USER]="database-user"
@@ -317,9 +317,8 @@ for var in "${!SECRET_MAP[@]}"; do
 done
 for var in "${!REFERENCED_SECRET_MAP[@]}"; do
   secret_id="${REFERENCED_SECRET_MAP[$var]}"
-  echo " [$var] Mapping to secret $secret_id (referenced, owned by f3-auth)"
-  # This service's runtime account may differ from f3-auth's, so grant it
-  # access without pushing a version.
+  echo " [$var] Mapping to secret $secret_id (referenced, set by hand)"
+  # Grant the runtime account access without pushing a version.
   gcloud secrets add-iam-policy-binding "$secret_id" \
     --project "$PROJECT" \
     --member "serviceAccount:${SA_EMAIL}" \

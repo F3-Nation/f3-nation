@@ -36,7 +36,7 @@
       "path": "apps/admin"
     },
     "apps/auth": {
-      "component": "auth",
+      "component": "identity",
       "changelog-path": "CHANGELOG.md",
       "path": "apps/auth"
     },

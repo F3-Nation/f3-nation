@@ -21,7 +21,7 @@ const SCRIPTS = [
     scriptPath: fileURLToPath(
       new URL("../../scripts/cloud-run-env.sh", import.meta.url),
     ),
-    serviceName: "f3-auth3",
+    serviceName: "identity",
     envFileName: (target: "prod" | "staging") => `.env.cloud-run.${target}`,
   },
 ] as const;
@@ -77,7 +77,7 @@ appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args) + "\\n");
 const command = args.slice(0, 3).join(" ");
 if (command === "run services describe") {
   if (process.env.FAKE_SERVICE_MISSING) {
-    process.stderr.write("ERROR: Cannot find service [f3-auth3]: not found\\n");
+    process.stderr.write("ERROR: Cannot find service [identity]: not found\\n");
     process.exit(1);
   }
   process.stdout.write("test-runtime@example.invalid\\n");
@@ -151,7 +151,7 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
       expect(update).toBeDefined();
       expect(update).toContain(config.serviceName);
       expect(update?.[update.indexOf("--project") + 1]).toBe(
-        target === "prod" ? "f3-authentication" : "f3-authentication-staging",
+        target === "prod" ? "f3nation-identity" : "f3nation-identity-staging",
       );
       expect(update?.[update.indexOf("--update-env-vars") + 1]).toContain(
         `F3_CHANNEL=${target}`,
