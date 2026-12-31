@@ -68,7 +68,7 @@ from utilities.helper_functions import (
     upload_files_to_storage,
 )
 from utilities.slack import actions, orm
-from utilities.slack_tokens.refresh import installed_bot_ids
+from utilities.slack_tokens.refresh import BotLookupError, installed_bot_ids
 
 DEFAULT_PREBLAST = {
     "type": "rich_text",
@@ -1228,9 +1228,23 @@ def send_preblast(
     # By workspace, not object: a cache miss hands back a second copy of the same workspace's settings.
     same_workspace = post_settings.team_id == region_record.team_id
     # Attendance mentions resolve in the posting workspace; the submitter is looked up only in their own.
-    preblast_info = build_preblast_info(
-        body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id
-    )
+    submission_view_id = safe_get(body, "submission_view_id") or safe_get(body, "view", "id")
+    try:
+        preblast_info = build_preblast_info(
+            body if same_workspace else None, post_client, logger, context, post_settings, event_instance_id
+        )
+    except BotLookupError as error:
+        if not submission_view_id:
+            raise
+        update_submission_wait_view(
+            client=client,
+            title="Preblast not posted",
+            text=f"{error} {warning or ''}".strip(),
+            level=constants.AlertLevel.ERROR,
+            logger=logger,
+            view_id=submission_view_id,
+        )
+        return
     q_attendance = next(
         (r for r in preblast_info.attendance_records if r.get("attendance_type") == Attendance_Type.q),
         None,
@@ -1431,7 +1445,6 @@ def send_preblast(
         title = "Photo not shown"
     else:
         title = "Complete!"
-    submission_view_id = safe_get(body, "submission_view_id") or safe_get(body, "view", "id")
     if submission_view_id:
         update_submission_wait_view(
             client=client,

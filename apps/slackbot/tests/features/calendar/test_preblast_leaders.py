@@ -18,6 +18,7 @@ from application.preblast import PostMode, PreblastPostDecision
 from application.preblast.service import PreblastService
 from features.calendar import event_preblast
 from utilities.slack import actions
+from utilities.slack_tokens.refresh import BotLookupError
 
 EVENT_ID = 42
 Q_USER, CO_Q_USER, PAX_USER = 10, 11, 12
@@ -148,14 +149,11 @@ def test_post_keeps_the_installed_q_out_of_the_hcs(carpool, app_only):
     assert actions.EVENT_PREBLAST_TAKE_Q not in str(post["blocks"])
 
 
-@pytest.mark.parametrize("identity", [None, ("U10", None), ("", 10), SQLAlchemyError("unavailable")])
+@pytest.mark.parametrize("identity", [None, ("U10", None), ("", 10)])
 def test_preblast_keeps_a_lookalike_without_a_verified_installation(carpool, identity):
     carpool.accounts[0].is_bot = True
     carpool.roster[0].f3_name = "F3 Nation"
-    if isinstance(identity, Exception):
-        carpool.identity.side_effect = identity
-    else:
-        carpool.identity.return_value = identity
+    carpool.identity.return_value = identity
     client = MagicMock()
     client.chat_postMessage.return_value = {"channel": "C_AO", "ts": "1761800000.000100"}
 
@@ -166,6 +164,40 @@ def test_preblast_keeps_a_lookalike_without_a_verified_installation(carpool, ide
     assert "*HC Count:* 5" in lines
     assert "*HCs:* <@U10> <@U11> <@U12> <@U13> <@U14>" in lines
     assert post["metadata"]["event_payload"]["attendees"] == [10, 11, 12, 13, 14]
+
+
+def test_failed_bot_lookup_stops_the_preblast_and_tells_the_submitter(carpool):
+    carpool.identity.side_effect = SQLAlchemyError("unavailable")
+    client = MagicMock()
+
+    client.chat_postMessage.return_value = {"channel": "C_AO", "ts": "1761800000.000100"}
+    with (
+        patch.object(event_preblast, "get_user", return_value=carpool.accounts[1]),
+        patch.object(event_preblast, "get_user_names", return_value=(["Q"], [None])),
+    ):
+        event_preblast.send_preblast(
+            body={"user": {"id": "U11"}, "submission_view_id": "V_WAIT"},
+            client=client,
+            region_record=carpool.settings,
+            event_instance_id=EVENT_ID,
+        )
+
+    client.chat_postMessage.assert_not_called()
+    client.chat_update.assert_not_called()
+    result = client.views_update.call_args.kwargs
+    assert result["view_id"] == "V_WAIT"
+    assert "try again" in result["view"].to_dict()["blocks"][0]["text"]["text"].lower()
+
+
+def test_failed_bot_lookup_reaches_the_automated_sender_without_opening_a_view(carpool):
+    carpool.identity.side_effect = SQLAlchemyError("unavailable")
+    client = MagicMock()
+
+    with pytest.raises(BotLookupError):
+        event_preblast.send_preblast(client=client, region_record=carpool.settings, event_instance_id=EVENT_ID)
+
+    client.chat_postMessage.assert_not_called()
+    client.views_update.assert_not_called()
 
 
 def test_hc_and_un_hc_redraw_keep_the_app_co_q_out_of_the_attendees(carpool):

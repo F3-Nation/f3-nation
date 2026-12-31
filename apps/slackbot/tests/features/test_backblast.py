@@ -2087,6 +2087,24 @@ def test_placeholder_q_stays_a_leader_only_in_the_post_and_api_save(
     assert sorted(copies.call_args.kwargs["user_ids"]) == [2, 3, 4, 5]
 
 
+def test_failed_bot_lookup_reports_the_cause_without_saving_or_posting(
+    installed_bot, submission_body, posting_context, region_record, caplog, capsys
+):
+    installed_bot.side_effect = log_privacy.database_error()
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, saves=False)
+
+    posting_context.client.chat_postMessage.assert_called_once()
+    notice = posting_context.client.chat_postMessage.call_args.kwargs
+    assert notice["channel"] == "U_TEST"
+    assert "try again" in notice["text"].lower()
+    assert all(marker not in str(notice) for marker in log_privacy.SENSITIVE_MARKERS)
+    log_privacy.assert_private(caplog, capsys)
+    (failure,) = log_privacy.error_events(caplog, "slack.attendance.bot_lookup_failed", logging.WARNING)
+    assert failure.json_fields["team_id"] == region_record.team_id
+    assert failure.json_fields["error_type"] == "StatementError"
+
+
 @pytest.mark.parametrize(
     ("identity", "participants", "mentions"),
     [

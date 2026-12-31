@@ -80,7 +80,9 @@ rules.
   link in that workspace, THEN the app can be selected, shown and saved as Q
   or Co-Q. PAX prefills, participant lists and `paxUserIds` exclude it even
   when picked as PAX through another Slack ID. An uncertain match stays
-  included. With a blank count, Slack displays and saves the same automatic
+  included. If the lookup fails, Slack tells the submitter to try again
+  without posting or saving the backblast.
+  With a blank count, Slack displays and saves the same automatic
   `paxCount`, counting human leaders, other PAX, untaggable guests and FNGs.
   Four people and the app count as four, and the app alone counts as zero.
   An explicit count, including zero, takes precedence on posts and edits.

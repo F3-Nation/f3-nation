@@ -43,6 +43,10 @@ ROTATED_SAVE_RETRIES = 2
 _LOCK_TIMEOUT_PGCODE = "55P03"
 
 
+class BotLookupError(Exception):
+    """The workspace lookup failed, so we cannot safely count attendees."""
+
+
 class TokenLockTimeout(Exception):
     """Another process held the workspace's token lock past `lock_timeout`."""
 
@@ -320,9 +324,9 @@ def installed_bot_ids(team_id: str | None) -> tuple[str | None, int | None]:
     try:
         with session_scope() as session:
             row = session.execute(query).one_or_none()
-    except Exception:
-        logger.warning("slack.attendance.bot_lookup_failed")
-        return None, None
+    except Exception as error:
+        _log(logging.WARNING, "slack.attendance.bot_lookup_failed", team_id, **_error_fields(error))
+        raise BotLookupError("Couldn't verify the F3 Nation app. Please try again.") from None
     if row and row[0] and row[1]:
         return row[0], row[1]
     return None, None

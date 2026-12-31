@@ -71,7 +71,7 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
-from utilities.slack_tokens.refresh import installed_bot_ids
+from utilities.slack_tokens.refresh import BotLookupError, installed_bot_ids
 from utilities.weather import weather_lines
 
 META_EXCLUDE_FROM_PAX_VAULT = "exclude_from_pax_vault"
@@ -1083,7 +1083,11 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     file_ids = safe_get(backblast_data, "file_ids") or []
     selected_options = safe_get(backblast_data, actions.BACKBLAST_OPTIONS) or []
 
-    bot_slack_id, bot_id = installed_bot_ids(region_record.team_id)
+    try:
+        bot_slack_id, bot_id = installed_bot_ids(region_record.team_id)
+    except BotLookupError as error:
+        send_error_response(body=body, client=client, error=f"Backblast not saved. {error}")
+        return
     if not pax:
         picker = safe_get(body, "view", "state", "values", actions.BACKBLAST_PAX, actions.BACKBLAST_PAX)
         if (

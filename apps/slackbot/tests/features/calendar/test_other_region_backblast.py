@@ -543,6 +543,19 @@ def test_a_refused_save_takes_the_post_down_in_that_region(brook, status, reason
     brook.bot_log.assert_not_called()
 
 
+def test_failed_bot_lookup_stops_a_visiting_q_before_saving_or_posting(brook):
+    brook.bot_query.side_effect = TimeoutError()
+    client = MagicMock()
+
+    orb.handle_other_region_backblast_post(_submit_body(), client, MagicMock(), {}, HOME_REGION)
+
+    brook.save.assert_not_called()
+    brook.target_client.chat_postMessage.assert_not_called()
+    title, text = _result(client)
+    assert title == "Backblast not saved"
+    assert "try again" in text.lower()
+
+
 def test_an_inactive_attendee_is_named_and_nothing_is_saved_or_posted(brook):
     brook.inactive = [SimpleNamespace(id=51, f3_name="Far Pax")]
     client = MagicMock()

@@ -63,7 +63,7 @@ from utilities.helper_functions import (
 from utilities.slack import actions, forms
 from utilities.slack import orm as slack_orm
 from utilities.slack_tokens.client import slack_client_for_team
-from utilities.slack_tokens.refresh import installed_bot_ids
+from utilities.slack_tokens.refresh import BotLookupError, installed_bot_ids
 from utilities.weather import weather_lines
 
 NOT_FOUND_TEXT = "This event no longer exists."
@@ -349,7 +349,11 @@ def handle_other_region_backblast_post(
     title = defuse_typed_text(form_data.get(actions.BACKBLAST_TITLE) or "")
     target_settings = get_target_settings(event_region_id, stored=True)
     team_id = getattr(target_settings, "team_id", None)
-    _, bot_id = installed_bot_ids(team_id)
+    try:
+        _, bot_id = installed_bot_ids(team_id)
+    except BotLookupError as error:
+        result("Backblast not saved", str(error), constants.AlertLevel.ERROR)
+        return
     leader_ids = [q_id, *co_q_ids]
     picked = [i for i in (safe_convert(v, int) for v in form_data.get(actions.USER_OPTION_LOAD) or []) if i]
     pax_ids = [i for i in dict.fromkeys(picked) if i not in leader_ids and i != bot_id]
