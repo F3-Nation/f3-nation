@@ -2579,6 +2579,15 @@ def test_a_second_q_with_no_account_here_is_shown_as_a_co_q(region_record):
     assert _visitor_options(blocks) == [("Mainframe (Co-Q)", "co_q:7")]
 
 
+def test_a_second_visiting_q_is_shown_as_a_co_q(region_record):
+    blocks = _opened_form_blocks(
+        region_record,
+        [_attendance(Attendance_Type.q, visitor=7), _attendance(Attendance_Type.q, visitor=8)],
+    )
+
+    assert _visitor_options(blocks) == [("Mainframe (Q)", "q:7"), ("Patch <!here> @here (Co-Q)", "co_q:8")]
+
+
 def _with_visitors(submission_body, posting_context, options, *, q=None, pax=("U_PAX",)):
     """Submit with these "PAX not in this Slack space" values, and `q` picked as the Q."""
     values = submission_body["view"]["state"]["values"]
@@ -2704,20 +2713,19 @@ def test_a_visiting_q_whose_user_is_gone_stops_the_save(submission_body, posting
     assert "no Q" in posting_context.client.chat_postMessage.call_args.kwargs["text"]
 
 
+@pytest.mark.parametrize("callback_id", [actions.BACKBLAST_CALLBACK_ID, actions.BACKBLAST_EDIT_CALLBACK_ID])
 @pytest.mark.parametrize("q, options, refused", [(None, ["7"], True), (None, ["q:7"], False), ("U_Q", ["7"], False)])
 def test_a_backblast_left_with_no_q_is_refused_in_the_form(
-    submission_body, posting_context, monkeypatch, q, options, refused
+    submission_body, posting_context, monkeypatch, callback_id, q, options, refused
 ):
     import main
 
     _with_visitors(submission_body, posting_context, options, q=q)
     submission_body["type"] = "view_submission"
-    submission_body["view"]["callback_id"] = actions.BACKBLAST_EDIT_CALLBACK_ID
+    submission_body["view"]["callback_id"] = callback_id
     submission_body["team"] = {"id": "T_TEST"}
     handler = MagicMock(__name__="handle_backblast_post")
-    monkeypatch.setitem(
-        main.MAIN_MAPPER["view_submission"], actions.BACKBLAST_EDIT_CALLBACK_ID, (handler, False, False)
-    )
+    monkeypatch.setitem(main.MAIN_MAPPER["view_submission"], callback_id, (handler, False, False))
     monkeypatch.setattr(main, "get_region_record", MagicMock())
     ack = MagicMock()
 
@@ -2729,3 +2737,22 @@ def test_a_backblast_left_with_no_q_is_refused_in_the_form(
     else:
         ack.assert_called_once_with()
         handler.assert_called_once()
+
+
+@pytest.mark.parametrize("user_id, opens", [("U_POSTER", True), ("U_OTHER", False)])
+def test_a_locked_backblast_with_no_q_on_its_post_opens_only_for_its_leaders(
+    monkeypatch, region_record, user_id, opens
+):
+    region_record.editing_locked = 1
+    monkeypatch.setattr(backblast.constants, "ALL_USERS_ARE_ADMINS", False)
+    monkeypatch.setattr(backblast, "get_user", MagicMock(return_value=SimpleNamespace(user_id=3)))
+    monkeypatch.setattr(backblast, "get_admin_users", MagicMock(return_value=[]))
+    monkeypatch.setattr(backblast, "get_aoq_users", MagicMock(return_value=[]))
+    build_form = MagicMock()
+    monkeypatch.setattr(backblast, "build_backblast_form", build_form)
+    payload = {actions.BACKBLAST_OP: "U_POSTER", actions.BACKBLAST_COQ: []}
+    body = {"user_id": user_id, "message": {"metadata": {"event_payload": payload}}, actions.LOADING_ID: "V1"}
+
+    backblast.handle_backblast_edit_button(body, MagicMock(), MagicMock(), {}, region_record)
+
+    assert build_form.called is opens

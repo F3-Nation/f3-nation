@@ -588,7 +588,8 @@ def _parse_visitors(values: List[str] | None) -> tuple[int | None, List[int], Li
 
 
 def missing_q_errors(body: dict) -> dict[str, str]:
-    """The error to show in the open form when it names no Q: Slack doesn't require one while a visiting Q is listed."""
+    """The error to show in the open form when it names no Q. A form that opened with a visiting Q leaves "The Q"
+    optional, so Slack accepts it empty even after that Q is removed from the list."""
     values = body["view"]["state"]["values"]
     if actions.BACKBLAST_Q not in values:
         return {}
@@ -1895,7 +1896,7 @@ def handle_backblast_edit_button(
     if region_record.editing_locked == 1:
         allow_edit: bool = (
             user_is_admin
-            or (user_id == backblast_data[actions.BACKBLAST_Q])
+            or (user_id == safe_get(backblast_data, actions.BACKBLAST_Q))
             or (user_id in (safe_get(backblast_data, actions.BACKBLAST_COQ) or []))
             or (user_id in backblast_data[actions.BACKBLAST_OP])
         )
