@@ -41,12 +41,15 @@ const config: KnipConfig = {
       // runner-temp directory copied there at CI time (outside the checkout,
       // deliberately — see build.mjs), so `./instrument.js` never exists as a
       // real repo file for knip's GitHub Actions plugin to resolve.
-      ignoreUnresolved: ["./instrument.js"],
+      // plan.mjs is the check script a sandbox run writes beside
+      // sandbox-checks.mjs.
+      ignoreUnresolved: ["./instrument.js", "./plan.mjs"],
       // knip parses neither scripts/lint.sh, which runs the check-* scripts,
       // nor .claude/settings.json, whose SessionStart hook runs
       // sync-agent-skills.mjs.
       entry: [
         ".claude/scripts/sync-agent-skills.mjs",
+        ".agents/skills/pr-local-test/scripts/sandbox-checks.mjs",
         "scripts/check-eslint-suppressions.mjs",
         "scripts/check-review-links.mjs",
         "scripts/check-skill-frontmatter.mjs",

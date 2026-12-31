@@ -96,8 +96,9 @@ local test, carry on, and list the commits in the final report.
 
 ## Phase 3: Mark ready
 
-**Every run:** with `--pr`, first run `bash scripts/gh-check.sh`. Then read the PR and note
-what it says:
+**Every run:** with `--pr`, first run the read check as Check 0 of `address-pr-comments`'
+[pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks) does, from `origin/main`:
+the current folder may be a checkout of someone else's PR. Then read the PR and note what it says:
 
 ```bash
 gh pr view <ref> --json number,url,author,state,isDraft,headRefName,baseRefName,headRefOid,headRepository,headRepositoryOwner
@@ -109,10 +110,10 @@ only after they pass the branch-name check in `address-pr-comments`'
 [pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks), which covers both
 branches.
 
-**Resuming with `--pr`:** stop unless the PR is open and its `author` is the signed-in `gh`
-account (`gh api user --jq .login`); someone else's PR goes through `address-pr-comments` on
-its own. Set up a worktree for its branch as `address-pr-comments` does in
-[Set Up the PR Worktree](../address-pr-comments/SKILL.md#step-2--set-up-the-pr-worktree).
+**Resuming with `--pr`:** stop unless the PR is open and Check 2 of `address-pr-comments`'
+[pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks) prints `yours`; any other
+PR goes through `address-pr-comments` on its own. Set up a worktree for its branch as
+`address-pr-comments` does in [Set Up the PR Worktree](../address-pr-comments/SKILL.md#step-2--set-up-the-pr-worktree).
 That worktree is `WT` from here on, whether it is new or reused. Note the local branch it has
 checked out as `LOCAL_BRANCH`, and whether this run created it.
 

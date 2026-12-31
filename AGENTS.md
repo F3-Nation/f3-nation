@@ -72,7 +72,7 @@ follow [`.agents/skills/deliver-issue/SKILL.md`](.agents/skills/deliver-issue/SK
 Approval at `implement-issue`'s publishing gate covers those pushes and replies, and
 resolving the threads `address-pr-comments` fully addressed, and nothing more: the skill
 never merges or force-pushes, and changes code only for comments from repository
-members, collaborators and installed apps.
+members, collaborators and the review apps `address-pr-comments` names.
 
 A skill listed in [`skills-lock.json`](skills-lock.json) is vendored from an
 upstream repository with the [`skills`](https://github.com/vercel-labs/skills)
@@ -102,21 +102,21 @@ its writing mode. When you review a PR, apply its review mode to every comment
 and markdown line the PR adds or changes; [`REVIEW.md`](REVIEW.md) makes that
 part of every review.
 
-To review a PR with inline comments, or to test the user's own PR hands-on in a
-local sandbox, follow
+To review a PR with inline comments, or to test one hands-on, follow
 [`.agents/skills/pr-review-inline/SKILL.md`](.agents/skills/pr-review-inline/SKILL.md)
 or
 [`.agents/skills/pr-local-test/SKILL.md`](.agents/skills/pr-local-test/SKILL.md).
-`pr-local-test` refuses a PR anyone else opened, because its code would run with
-the user's files and saved logins in reach: never test one another way.
+`pr-local-test` runs the user's own PR in a local sandbox and anyone else's on a
+throwaway GitHub machine. Never check out, install or run someone else's PR on
+the user's computer: its code would have their files and saved logins in reach.
 Who runs each of them, and when, is set by
 [`docs/PR_REVIEW_PROCESS.md`](docs/PR_REVIEW_PROCESS.md).
-To review someone else's PR in one unattended pass — wait for the review bots,
-review inline, wait while the author resolves every thread, and re-review —
-follow
+To run both on someone else's PR in one unattended pass — wait for the review
+bots, review inline, wait while the author resolves every thread, re-review and
+test, and test again after a failed test — follow
 [`.agents/skills/review-pr/SKILL.md`](.agents/skills/review-pr/SKILL.md).
-Starting it approves everything `pr-review-inline` posts; it never runs the PR's
-code, resolves threads, approves the PR or queues it for merging.
+Starting it approves everything those two skills post; it never resolves
+threads, approves the PR or queues it for merging.
 `pr-review-inline`'s reviewer prompts are bundled with it, so every assistant
 runs the same prompts, and its `--dry-run` option reviews your own draft PR
 without posting anything.
@@ -206,6 +206,7 @@ Rules for files under `.github/` live in [`.github/AGENTS.md`](.github/AGENTS.md
 - Exit non-zero on any real failure; `|| true` only for best-effort teardown. Never print secrets, DB URLs or row values.
 - Install an `EXIT` trap before claiming a resource, use `mktemp` (never fixed `/tmp` paths), check a flag's value exists before `shift 2`, and resolve user-supplied relative paths against the caller's directory (`$INIT_CWD`).
 - Local-dev scripts are slot-aware: derive ports and container names from `F3_*_PORT` / `F3_CONTAINER_PREFIX` (`scripts/lib/local-ports.sh`); never hard-code `f3-postgres` or `:5433`.
+- Anything that listens on a developer's computer binds to `127.0.0.1`: `next dev` and `next start` scripts pass `-H 127.0.0.1`, and Docker publishes `127.0.0.1:<port>:<port>`. The default for both is every network interface, which lets any device on the same Wi-Fi in.
 - Before loading an env file, clear inherited vars it's meant to supply: `dotenv` never overrides an exported var, and `source` leaves any var the file omits at its inherited value.
 - A new helper with branching logic ships a paired `*.test.sh` wired into `scripts/lint.sh` that fails (not skips) when a required tool is missing in CI. A hand-run, top-to-bottom operator script may skip tests if the PR says why.
 - Cloud Run env helpers (`apps/*/scripts/cloud-run-env*.sh`): pass unset optional vars to `--remove-env-vars` (`--update-env-vars` never removes keys), join values with gcloud's `^DELIM^` syntax and reject values containing the delimiter, validate the whole argument before pushing any secret or IAM binding, never rotate a secret another service shares, and require `F3_CHANNEL` / `NEXT_PUBLIC_CHANNEL` to equal `--env` before any cloud call.
@@ -281,7 +282,7 @@ changed, not by its scope** — is documented in
 
 These rules cover everything an AI assistant writes to GitHub — issues, pull requests, comments, and review replies:
 
-- **Pre-flight:** run `bash scripts/gh-check.sh` before reading through `gh`, and `bash scripts/gh-check.sh --require-write` before writing. It confirms `gh` is signed in and can reach the repository with the access needed; set `GH_REPO=<owner>/<name>` to check a repository other than the current checkout. If it fails, show the user its message and stop. A CI workflow that grants its agent access through job `permissions:` skips both checks: a failed `gh` call fails the run, and the write check tests push access, which a token limited to the writes it needs doesn't have.
+- **Pre-flight:** run `bash scripts/gh-check.sh` before reading through `gh`, and `bash scripts/gh-check.sh --require-write` before writing. It confirms `gh` is signed in and can reach the repository with the access needed; set `GH_REPO=<owner>/<name>` to check a repository other than the current checkout. If it fails, show the user its message and stop. In a checkout of someone else's PR, the PR may have changed the script, so run the one on `origin/main` instead: `check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh`, with `--require-write` at the end for the write check. A CI workflow that grants its agent access through job `permissions:` skips both checks: a failed `gh` call fails the run, and the write check tests push access, which a token limited to the writes it needs doesn't have.
 - **Signature:** end every issue body, PR body, and comment with `_written by <model_name>_`, exactly once, as its final line. Name the actual model or agent (`Claude Opus 5.5`, `Codex`), not a generic label like `AI`. A footer your tool adds on its own goes above it.
 - **Migration label:** When opening or updating a PR, check its full diff against the base branch. If any path under `packages/db/drizzle/` changed, add the `db:migrate` label with `gh pr edit <number> --repo <owner>/<name> --add-label db:migrate`, naming the repository the PR targets. If an update leaves no such path in the diff, remove the label with `gh pr edit <number> --repo <owner>/<name> --remove-label db:migrate`. The label flags Drizzle changes for release and migration coordination: the release may need a migration, and merging the PR may mean other open migration PRs must be updated. Labels need only triage access, so try this edit even when the `--require-write` pre-flight fails for lack of push access. If GitHub refuses it (common for a PR from a fork), carry on and tell the user to ask a maintainer to change the label. Every other write still stops on a failed pre-flight.
 - **Draft PRs:** open pull requests with `gh pr create --draft`; the author marks them ready for review. The hosted review apps skip drafts and start once a PR is marked ready, so work in progress doesn't use up their review runs.
