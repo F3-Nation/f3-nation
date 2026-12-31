@@ -1,0 +1,29 @@
+name: PR Impact Review
+
+# Fails while a PR carries the `impact review` label, which pr-review-inline adds
+# when a change needs a codeowner's decision and removes once they approve it
+# (.agents/skills/pr-review-inline/impact-review.md). There is nothing for the
+# author to fix.
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+  # A required check must also report on merge-queue commits, or the queue
+  # waits for it until it times out. A PR can't be queued while the check fails,
+  # so the job reports green there.
+  merge_group:
+    types: [checks_requested]
+
+permissions: {}
+
+jobs:
+  impact-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Gate the step, not the job, so a PR with no open review reports green.
+      - name: Waiting on the codeowners' decision
+        if: ${{ contains(github.event.pull_request.labels.*.name, 'impact review') }}
+        run: |
+          echo "::error title=Under impact review::The codeowners are deciding on this change. There is nothing for the author to fix; they will reply on the PR."
+          exit 1

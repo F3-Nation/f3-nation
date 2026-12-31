@@ -1618,35 +1618,32 @@ test("a legacy status or the force-push that brought the head gives its push tim
   assert.equal(run(forced("old"), 30, nudged).why, "push time unknown");
 });
 
-const holdThread = (days, body, who = "pax2", association) => ({
-  isResolved: false,
-  comments: { nodes: [comment(who, days, association, body)] },
-});
-const HOLD = "Needs a decision\n\n<!-- pr-review-inline:architecture-hold -->";
-
-test("an architecture hold is never the author's turn", () => {
-  const pr = basePr({ reviewThreads: { nodes: [holdThread(1, HOLD)] } });
-  const facts = summarize(pr, [], null);
-  assert.deepEqual(facts.reasons, []);
-  assert.equal(facts.holdSince, T0 + DAY);
-});
-
-test("a hold doesn't hide the author's other threads", () => {
-  const pr = basePr({
-    reviewThreads: { nodes: [holdThread(1, HOLD), thread("pax2", 2)] },
+test("an open impact review is flagged, and its check isn't the author's", () => {
+  const failed = (name) => ({
+    __typename: "CheckRun",
+    name,
+    conclusion: "FAILURE",
+    completedAt: at(1),
   });
-  const [reason] = summarize(pr, [], null).reasons;
-  assert.equal(reason.kind, "threads");
-  assert.equal(reason.count, 1);
+  const commits = pushedAt(0);
+  commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [
+    failed("impact-review"),
+  ];
+  const pr = basePr({
+    commits,
+    labels: { nodes: [{ name: "impact review" }] },
+  });
+  const facts = summarize(pr, ["impact-review"], null);
+  assert.equal(facts.impactOpen, true);
+  assert.deepEqual(facts.reasons, []);
 });
 
-test("a quoted or outsider's hold marker, or a resolved hold, holds nothing", () => {
-  for (const nodes of [
-    [holdThread(1, "> <!-- pr-review-inline:architecture-hold -->")],
-    [{ ...holdThread(1, HOLD), isResolved: true }],
-    [holdThread(1, HOLD, "drive-by", "NONE")],
-  ]) {
-    const facts = summarize(basePr({ reviewThreads: { nodes } }), [], null);
-    assert.equal(facts.holdSince, null);
-  }
+test("another failing required check is still the author's", () => {
+  const commits = pushedAt(0);
+  commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [
+    { __typename: "CheckRun", name: "ci", conclusion: "FAILURE" },
+  ];
+  const facts = summarize(basePr({ commits }), ["impact-review", "ci"], null);
+  assert.equal(facts.impactOpen, false);
+  assert.deepEqual(facts.reasons[0].names, ["ci"]);
 });

@@ -21,7 +21,7 @@ Conventions:
   conversation shows one review instead of a review per comment. The review's body only counts
   the findings; every finding lives in its inline comment. The one top-level comment is the
   short "no issues" note a clean review posts (Step 9). The
-  [architecture hold](architecture-hold.md) is separate: its thread posts before the review.
+  [impact review](impact-review.md) comments are separate from the findings.
 - **High-impact PRs wait for a person.** A PR that changes the architecture or a core behavior is
   held until a codeowner decides, however clean its code is (Step 4).
 - **Every comment serves two readers.** A plain-language explanation for a human who may not
@@ -122,7 +122,7 @@ account you post as (`gh api user --jq .login`):
 
 **The bots go first** (skip for `--dry-run`, `--rereview`, a draft, or your own PR). Run this
 review only once the AI review bots have finished and every thread they opened is resolved; the
-[architecture hold](architecture-hold.md) fires at that point. The bots are the `BOT_LOGINS` in
+[impact review](impact-review.md) fires at that point. The bots are the `BOT_LOGINS` in
 `git show refs/remotes/origin/main:.github/scripts/ready-for-human-review-label.cjs`. Check their
 reviews and the PR's review threads; when a bot is still working or one of its threads is open, say
 which, post nothing and stop, unless the user says to review anyway. A bot that hasn't posted
@@ -342,13 +342,12 @@ closed only when you confirm the code now does what the comment asked, or a late
 why it is intended and no one disputes it. Anything you can't confirm stays open. Step 9 reads
 this list, because the review can say nothing new about a problem it was told to skip.
 
-### Architecture hold
+### Impact review
 
 Now, with the bots' threads closed (Step 1) and before any reviewer runs, apply
-[`architecture-hold.md`](architecture-hold.md) to the PR: flag it when in doubt, hold it, raise the
-question in `#codeowners`, or record a decision made there. Starting this skill approves those
-posts. The review carries on either way: a hold never skips or shortens it. An open hold thread
-counts in `OPEN_EXISTING`, but never as covering a code finding in Step 8.
+[`impact-review.md`](impact-review.md) to the PR: flag it when in doubt, label it, ask in
+`#codeowners`, or pass a decision made there on to the PR. Starting this skill approves those
+posts. The review carries on either way: an open impact review never skips or shortens it.
 
 ### Check the threads already resolved
 
@@ -357,9 +356,6 @@ resolved, whether or not anything was fixed. So on every run, read each resolved
 the code at `HEAD_SHA`. The code is the evidence. A reply that says "Fixed in `<sha>`" is a claim
 to check, not an answer, and a later commit can undo a fix that was real when the reply was
 written. Look beyond the commented line: the fix may be in another file.
-
-[`architecture-hold.md`](architecture-hold.md) alone judges hold threads; leave them out of this
-check.
 
 Skip a thread only when someone other than the PR's author decided that the code can stay as it is:
 the account you post as resolved it, or a reviewer (`authorAssociation` of `OWNER`, `MEMBER` or
@@ -409,7 +405,7 @@ re-read the same few lines. It runs only when every one of these holds; when any
 review is full:
 
 - the PR isn't gated (Step 1);
-- the PR has no [architecture hold](architecture-hold.md), open or decided;
+- the PR has no [impact review](impact-review.md), open or decided;
 - at most 50 changed lines in at most 5 files, counted as Step 3 records them;
 - no changed file is agent instructions, and the diff touches no item on Step 3's safety
   checklist;
@@ -738,6 +734,14 @@ actually posted, and Step 9 dropped no finding, append one line, even when zero 
 
 Then give the user the final report in the conversation, in the order and with the sections
 [`report.md`](report.md) lists.
+
+## Waiting for an impact decision
+
+When the run ends with `impact review` on the PR, keep
+[waiting for the decision](impact-review.md#wait-for-a-decision) after giving the report, and
+answer on the PR when it comes, through any ❌ until it is approved. A run started by `review-pr`
+leaves the waiting to it. A session that can't keep waiting says so, and that running this skill
+again picks the decision up.
 
 ## Changing this skill
 

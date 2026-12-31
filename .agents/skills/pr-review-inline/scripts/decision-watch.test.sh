@@ -44,7 +44,7 @@ printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp_dir/bin/sleep"
 chmod +x "$tmp_dir/bin/claude" "$tmp_dir/bin/codex" "$tmp_dir/bin/sleep"
 
 url="https://x.slack.com/archives/C123/p1700000000000100"
-reply=$'reply\n  latest: 1700000002.000000'
+yes="REACTIONS check=yes x=no"
 reset() { rm -f "$FX"/answer.* "$FX/count" "$FX/args" "$FX/pwd"; }
 answer() { printf '%s\n' "$2" >"$FX/answer.$1"; }
 run() { PATH="$tmp_dir/bin:$PATH" bash "$watch" --agent "${agent:-claude}" --url "$url" "$@" 2>/dev/null; }
@@ -58,31 +58,37 @@ check() {
 }
 
 reset
-answer 1 "THREAD 1700000002.000000"
-check "a reply is reported through claude" "$reply" "$(run)"
-check "claude gets no built-in tool and only the thread read" 1 \
-  "$(grep -c -- '--tools  --allowedTools mcp__claude_ai_Slack__slack_read_thread,' "$FX/args")"
-check "the thread comes from the permalink" 1 "$(grep -c 'message_ts 1700000000.000100' "$FX/args")"
+answer 1 "$yes"
+check "a check mark approves, read through claude" approved "$(run)"
+check "claude gets no built-in tool and only the reaction read" 1 \
+  "$(grep -c -- '--tools  --allowedTools mcp__claude_ai_Slack__slack_get_reactions,' "$FX/args")"
+check "the message comes from the permalink" 1 "$(grep -c 'message_ts 1700000000.000100' "$FX/args")"
 check "the headless run starts outside the checkout" 1 "$(grep -c decision-watch "$FX/pwd")"
 
 reset
-answer 1 "THREAD 1700000002.000000"
-check "a reply is reported through codex" "$reply" "$(agent=codex run)"
+answer 1 "$yes"
+check "approval is read through codex" approved "$(agent=codex run)"
 check "codex runs read-only" 1 "$(grep -c -- 'exec --sandbox read-only' "$FX/args")"
 
 reset
-answer 1 "THREAD NONE"
-check "no reply waits until the timeout" timeout "$(run --timeout 1 --interval 1)"
+answer 1 "REACTIONS check=yes x=yes"
+check "an x outweighs a check mark" denied "$(run)"
 
 reset
-answer 1 "THREAD 1700000002.000000"
-check "a reply already seen doesn't count" timeout "$(run --after 1700000002.000000 --timeout 1)"
+answer 1 "REACTIONS check=no x=yes"
+answer 2 "$yes"
+check "after a denial is handled, the wait goes on to approval" approved "$(run --denied-seen)"
+check "it polled past the denial" 2 "$(cat "$FX/count")"
+
+reset
+answer 1 "REACTIONS check=no x=no"
+check "no reaction waits until the timeout" timeout "$(run --timeout 1 --interval 1)"
 
 reset
 answer 1 FAIL
-answer 2 "I could not tell"
-answer 3 "THREAD 1700000002.000000"
-check "a failed or unclear check is retried" "$reply" "$(run)"
+answer 2 "Looks approved to me"
+answer 3 "$yes"
+check "a failed or unclear check is retried" approved "$(run)"
 
 reset
 answer 1 FAIL
@@ -96,9 +102,9 @@ check "no Slack tool isn't retried" "unavailable 2 1" "${out%%$'\n'*} $? $(cat "
 
 url="https://x.slack.com/archives/C123/p1700000005000000?thread_ts=1700000000.000100&cid=C123"
 reset
-answer 1 "THREAD 1700000002.000000"
+answer 1 "$yes"
 run >/dev/null
-check "a reply's permalink watches its thread" 1 "$(grep -c 'message_ts 1700000000.000100' "$FX/args")"
+check "a reply's permalink is refused" 1 "$?"
 
 url="https://example.com/archives/C123/p1700000000000100"
 run >/dev/null
