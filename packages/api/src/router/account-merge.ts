@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { schema, sql, toAuditUserId } from "@acme/db";
 import { db } from "@acme/db/client";
+import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 
 import {
   AccountMergeRefusal,
@@ -27,6 +28,7 @@ import {
   sendMergeCode,
   verifyMergeCode,
 } from "../lib/account-merge-requests";
+import { getSessionRoles } from "../get-session-roles";
 import {
   checkSlack,
   refuseUncheckedSlack,
@@ -35,6 +37,7 @@ import {
 } from "../lib/account-merge-slack";
 import { getPgError } from "../lib/user";
 import { logError, logInfo } from "../logger";
+import type { Context } from "../shared";
 import {
   nationAdminProcedure,
   personalUserProcedure,
@@ -58,6 +61,23 @@ const emailSchema = z
   .min(1)
   .max(320)
   .refine(withoutNul, "Invalid character");
+
+/**
+ * A signed-in session can carry the roles its user had at sign-in. A merge
+ * deletes accounts for good, so it asks the database whether the caller is
+ * still a nation admin.
+ */
+const refuseFormerAdmin = async (ctx: Context) => {
+  const roles = await getSessionRoles(ctx);
+  if (
+    !roles.some(
+      (role) => role.orgId === F3_NATION_ORG_ID && role.roleName === "admin",
+    )
+  )
+    throw new ORPCError("UNAUTHORIZED", {
+      message: "This action requires F3 Nation admin privileges",
+    });
+};
 
 /** Stores who ran a direct merge and why, as a completed, overridden request. */
 const recordDirectMerge = async (
@@ -330,6 +350,8 @@ export const accountMergeRouter = {
         throw new ORPCError("UNAUTHORIZED", {
           message: "A merge is recorded with the person who ran it. Sign in.",
         });
+
+      await refuseFormerAdmin(ctx);
 
       const accounts = await resolveMergeAccounts(ctx.db, input);
       const ids = {

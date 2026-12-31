@@ -16,6 +16,7 @@ import {
   isNull,
   lte,
   ne,
+  notExists,
   notInArray,
   or,
   schema,
@@ -23,6 +24,10 @@ import {
 } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
+
+import { getPgError } from "./user";
+
+const UNIQUE_VIOLATION_SQLSTATE = "23505";
 
 export type MergeTx = Parameters<Parameters<AppDb["transaction"]>[0]>[0];
 
@@ -1041,6 +1046,47 @@ const moveMergeHistory = async (
     .where(inArray(retired.retiredIntoUserId, oldIds));
 };
 
+/**
+ * Gives an old account stored with a padded email the trimmed one before it is
+ * retired. The unique key then makes anyone registering that email wait for
+ * this merge, after which the retired-email trigger refuses them, or stops the
+ * merge if an account already has it. A trimmed email that is already retired
+ * can't be registered, and the trigger would refuse it here too.
+ */
+const claimTrimmedEmails = async (tx: MergeTx, oldIds: number[]) => {
+  const { users, retiredEmails } = schema;
+  const trimmed = sql`btrim(${users.email}::text)::citext`;
+  try {
+    await tx
+      .update(users)
+      .set({ email: trimmed })
+      .where(
+        and(
+          inArray(users.id, oldIds),
+          sql`${users.email}::text <> btrim(${users.email}::text)`,
+          notExists(
+            tx
+              .select({ one: sql`1` })
+              .from(retiredEmails)
+              .where(
+                and(
+                  eq(retiredEmails.email, trimmed),
+                  isNull(retiredEmails.liftedAt),
+                ),
+              ),
+          ),
+        ),
+      );
+  } catch (error) {
+    if (getPgError(error)?.code !== UNIQUE_VIOLATION_SQLSTATE) throw error;
+    throw refuseMerge(
+      "CONFLICT",
+      AccountMergeRefusal.accountChanged,
+      "Another account now has the email of one of these accounts.",
+    );
+  }
+};
+
 const retireEmails = async (
   tx: MergeTx,
   { kept, olds, requestId }: MergeParams,
@@ -1137,6 +1183,7 @@ export const executeMerge = async (
 
   const plan = await readMerge(tx, params, { lock: true });
   await refuseOpenRequests(tx, params);
+  await claimTrimmedEmails(tx, oldIds);
 
   await applyAttendance(tx, plan.attendance, keptId);
   await dedupeAndMove(tx, keptId, oldIds);

@@ -201,7 +201,8 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   and is refused while a Slack profile isn't clear (AC-14), while an old account
   has an open request of its own, while another open request has proven the old
   or the kept account's email, and when an old account is the admin's own. The
-  summary is refused for the same reasons.
+  summary is refused for the same reasons. The caller's role is read from the
+  database on each call, so someone who has lost it since signing in is refused.
 
 ## 5. Roles & authorization (RBAC)
 
