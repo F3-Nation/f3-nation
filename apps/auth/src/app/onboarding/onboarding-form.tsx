@@ -30,9 +30,12 @@ const EXPIRED_MESSAGE =
   "This sign-in took too long and expired. Go back to the F3 app you came from and sign in again. Your details are saved.";
 
 export function OnboardingForm({
+  accountId,
   initial,
   regions,
 }: {
+  /** The signed-in user the page was rendered for. */
+  accountId: string;
   initial: OnboardingProfile | null;
   regions: Region[];
 }) {
@@ -65,7 +68,7 @@ export function OnboardingForm({
     setError("");
     let navigating = false;
     try {
-      const saved = await saveOnboardingAction({
+      const saved = await saveOnboardingAction(accountId, {
         ...values,
         homeRegionId: regionId === "" ? null : regionId,
       });

@@ -50,8 +50,9 @@ from the server's output.
   the text body as `Your F3 sign-in code is 123456.` There is no magic link.
 - A code expires after 5 minutes and is refused after 3 wrong guesses. Each
   new send replaces the address's previous code.
-- One address is sent at most 5 codes an hour, from any IP; past that the send
-  answers 429 and sends nothing. Use a fresh address per QA run.
+- One address is sent at most 5 codes in any 60 minutes, from any IP; past
+  that the send answers 429 and sends nothing. Use a fresh address per QA run.
+- If the email can't be sent, the send answers 503 and doesn't count.
 - Codes are stored hashed, so the database can't tell you a code.
 
 ---
@@ -213,7 +214,8 @@ client is hostile.
   the other email-code routes are in `disabledPaths` in
   `src/lib/provider-options.ts`. A route that sends a code counts against
   the per-address send limit in `hooks.before`, which runs before the
-  endpoint's body, session and CSRF checks.
+  endpoint's body, session and CSRF checks: repeat the checks that would
+  refuse the request before taking a slot.
 - Compare secrets in constant time (`constantTimeEqual`, or `timingSafeEqual`
   behind a length check). Store OAuth client secrets and email OTP codes
   hashed, and show a generated secret once.

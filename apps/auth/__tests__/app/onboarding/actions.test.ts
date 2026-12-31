@@ -24,7 +24,7 @@ describe("saveOnboardingAction", () => {
 
   it("refuses without a session and saves nothing", async () => {
     getSession.mockResolvedValue(null);
-    expect(await saveOnboardingAction({ firstName: "Pat" })).toEqual({
+    expect(await saveOnboardingAction("42", { firstName: "Pat" })).toEqual({
       ok: false,
       error: "Your sign-in expired. Sign in again.",
     });
@@ -35,7 +35,21 @@ describe("saveOnboardingAction", () => {
     getSession.mockResolvedValue({ user: { id: "42" } });
     saveOnboarding.mockResolvedValue({ ok: true });
     const input = { firstName: "Pat", lastName: "Smith" };
-    expect(await saveOnboardingAction(input)).toEqual({ ok: true });
+    expect(await saveOnboardingAction("42", input)).toEqual({ ok: true });
     expect(saveOnboarding).toHaveBeenCalledWith("the-db", 42, input);
+  });
+
+  it("saves nothing when another account signed in after the form loaded", async () => {
+    getSession.mockResolvedValue({ user: { id: "43" } });
+    expect(
+      await saveOnboardingAction("42", {
+        firstName: "Pat",
+        emergencyContact: "Sam",
+      }),
+    ).toEqual({
+      ok: false,
+      error: "You signed in as someone else. Reload this page to continue.",
+    });
+    expect(saveOnboarding).not.toHaveBeenCalled();
   });
 });

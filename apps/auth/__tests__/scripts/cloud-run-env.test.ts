@@ -82,6 +82,20 @@ if (command === "run services describe") {
   }
   process.stdout.write("test-runtime@example.invalid\\n");
 }
+if (command === "secrets describe better-auth-secret") {
+  if (process.env.FAKE_SECRET_MISSING) {
+    process.stderr.write("ERROR: NOT_FOUND: Secret [better-auth-secret] not found\\n");
+    process.exit(1);
+  }
+  if (process.env.FAKE_DESCRIBE_FAILS) {
+    process.stderr.write("ERROR: UNAVAILABLE: The service is currently unavailable\\n");
+    process.exit(1);
+  }
+}
+if (command === "secrets create better-auth-secret" && process.env.FAKE_CREATE_CONFLICT) {
+  process.stderr.write("ERROR: ALREADY_EXISTS: Secret [better-auth-secret] already exists\\n");
+  process.exit(1);
+}
 if (command === "secrets versions list" && process.env.FAKE_STORED_SECRET) {
   process.stdout.write("1\\n");
 }
@@ -267,6 +281,36 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
     const commands = result.calls.map((args) => args.slice(0, 3).join(" "));
     expect(commands).not.toContain("secrets versions add");
     expect(commands).not.toContain("run services update");
+  });
+
+  it.each([
+    ["the lookup fails", { FAKE_DESCRIBE_FAILS: "1" }, "Could not look up"],
+    [
+      "someone else creates the secret first",
+      { FAKE_SECRET_MISSING: "1", FAKE_CREATE_CONFLICT: "1" },
+      "Could not create",
+    ],
+  ])(
+    "stops without adding a version when %s",
+    (_case, env: Record<string, string>, message) => {
+      const result = runScript(config, "staging", "staging", env);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      const commands = result.calls.map((args) => args.slice(0, 3).join(" "));
+      expect(commands).not.toContain("secrets versions add");
+      expect(commands).not.toContain("run services update");
+    },
+  );
+
+  it("creates a missing secret with its first version", () => {
+    const result = runScript(config, "staging", "staging", {
+      FAKE_SECRET_MISSING: "1",
+    });
+    expect(result.status).toBe(0);
+    const commands = result.calls.map((args) => args.slice(0, 3).join(" "));
+    expect(commands).toContain("secrets create better-auth-secret");
+    expect(commands).toContain("secrets versions add");
+    expect(commands).toContain("run services update");
   });
 
   it("adds a new version for a planned rotation and keeps the old ones", () => {
