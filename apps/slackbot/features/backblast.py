@@ -1138,8 +1138,9 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
                 dr_pax_names.append(u.f3_name)
         dr_pax_names = [u.f3_name for u in dr_pax_users]
         dr_pax_names = ", ".join(dr_pax_names)
-        # Anyone can set their own F3 name, so in the post it must not notify a channel or mention someone.
-        pax_full_list.append(", ".join(defuse_mentions(escape_mrkdwn(u.f3_name)) for u in dr_pax_users))
+        # Anyone can set their own F3 name, so in the post it must not notify a channel or mention someone. Every @ gets
+        # the word joiner, also in a web address, where `defuse_mentions` would leave it.
+        pax_full_list.append(", ".join(escape_mrkdwn(u.f3_name).replace("@", "@\u2060") for u in dr_pax_users))
         pax_names_list.append(dr_pax_names)
         auto_count += len(dr_pax_names.split(","))
     if non_slack_pax:
