@@ -317,6 +317,89 @@ export const f3versaryDeliveryPages = slackbotSchema.table(
   ],
 );
 
+/**
+ * The copy of an event's backblast posted in another workspace. An edited backblast updates that message instead of
+ * posting a second copy.
+ */
+export const backblastCrossPosts = slackbotSchema.table(
+  "backblast_cross_posts",
+  {
+    eventInstanceId: integer("event_instance_id").notNull(),
+    slackSpaceId: integer("slack_space_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    slackTs: varchar("slack_ts", { length: 32 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "backblast_cross_posts_pkey",
+      columns: [table.eventInstanceId, table.slackSpaceId],
+    }),
+    index("idx_backblast_cross_posts_slack_space_id").on(table.slackSpaceId),
+    foreignKey({
+      columns: [table.eventInstanceId],
+      foreignColumns: [eventInstances.id],
+      name: "backblast_cross_posts_event_instance_id_fkey",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.slackSpaceId],
+      foreignColumns: [slackSpaces.id],
+      name: "backblast_cross_posts_slack_space_id_fkey",
+    }).onDelete("cascade"),
+  ],
+);
+
+/** A posted Q lineup message and the dates it covers. A message whose save failed has no row. */
+export const qLineupPosts = slackbotSchema.table(
+  "q_lineup_posts",
+  {
+    id: serial().primaryKey().notNull(),
+    // The AO the lineup is for, or the region when one lineup covers all its AOs.
+    orgId: integer("org_id").notNull(),
+    slackSpaceId: integer("slack_space_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    slackTs: varchar("slack_ts", { length: 32 }).notNull(),
+    startDate: date("start_date").notNull(),
+    // Included in the lineup.
+    endDate: date("end_date").notNull(),
+    sendMethod: varchar("send_method", { length: 16 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique("q_lineup_posts_message_key").on(
+      table.slackSpaceId,
+      table.channelId,
+      table.slackTs,
+    ),
+    index("idx_q_lineup_posts_org_id_end_date").on(table.orgId, table.endDate),
+    foreignKey({
+      columns: [table.orgId],
+      foreignColumns: [orgs.id],
+      name: "q_lineup_posts_org_id_fkey",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.slackSpaceId],
+      foreignColumns: [slackSpaces.id],
+      name: "q_lineup_posts_slack_space_id_fkey",
+    }).onDelete("cascade"),
+    check(
+      "q_lineup_posts_send_method_check",
+      sql`${table.sendMethod} IN ('yes_per_ao', 'yes_for_all')`,
+    ),
+    check(
+      "q_lineup_posts_date_range_check",
+      sql`${table.startDate} <= ${table.endDate}`,
+    ),
+  ],
+);
+
 /** What each person chose. A key without a row has its default; the API lists the keys, their shapes and defaults. */
 export const userPreferences = pgTable(
   "user_preferences",

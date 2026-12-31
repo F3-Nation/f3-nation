@@ -197,12 +197,9 @@ describe("app", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    const parsed = healthResponseSchema.safeParse(await res.json());
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.service).toBe("f3-api");
-      expect(parsed.data.status).toBe("ok");
-    }
+    const payload = healthResponseSchema.parse(await res.json());
+    expect(payload.service).toBe("f3-api");
+    expect(payload.status).toBe("ok");
     await vi.advanceTimersByTimeAsync(3_000);
     expect(healthLogging.logWarn).not.toHaveBeenCalled();
   });
@@ -216,12 +213,9 @@ describe("app", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
-    const parsed = healthResponseSchema.safeParse(await res.json());
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.status).toBe("down");
-      expect(parsed.data.checks[0]?.id).toBe("health-endpoint");
-    }
+    const payload = healthResponseSchema.parse(await res.json());
+    expect(payload.status).toBe("down");
+    expect(payload.checks[0]?.id).toBe("health-endpoint");
   });
 
   it("serves /docs via the Scalar handler", async () => {

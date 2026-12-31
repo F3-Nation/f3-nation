@@ -15,7 +15,7 @@ import { requireEditorOnRescope } from "../require-editor-on-rescope";
 import type { Context } from "../shared";
 import { getPgError, isForeignKeyViolationError } from "./user";
 import { captureWeather } from "./weather/capture";
-import { feelsLikeF, gloomMiseryIndex } from "./weather/gmi";
+import { airTemperatureF, gloomMiseryIndex } from "./weather/gmi";
 
 /**
  * `meta` keys the API sets itself on a backblast save: the one-time weather
@@ -418,7 +418,10 @@ export async function saveBackblast(
       if (weather !== undefined && weather !== null) {
         meta[META_WEATHER] = weather;
       }
-      const gmi = gloomMiseryIndex(feelsLikeF(weather), input.paxCount ?? 0);
+      const gmi = gloomMiseryIndex(
+        airTemperatureF(weather),
+        input.paxCount ?? 0,
+      );
       if (gmi != null) meta[META_GLOOM_MISERY_INDEX] = gmi;
 
       let eventInstanceId: number;
