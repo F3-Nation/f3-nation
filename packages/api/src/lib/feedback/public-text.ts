@@ -1,0 +1,41 @@
+/**
+ * Makes text people typed safe to publish. Removing contact details is best
+ * effort: it catches common formats, not every way to write one.
+ */
+
+const EMAIL = /[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+/g;
+const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,18}\d/g;
+const NORTH_AMERICAN_PHONE =
+  /(?<!\d)(?:1[\s.-]?)?\(?\d{3}\)?[\s.-]{0,2}\d{3}[\s.-]?\d{4}(?!\d)/g;
+
+export const removeContactDetails = (text: string): string =>
+  text
+    .replace(EMAIL, "[email removed]")
+    .replace(INTERNATIONAL_PHONE, "[phone removed]")
+    .replace(NORTH_AMERICAN_PHONE, "[phone removed]");
+
+/**
+ * Breaks a line at the last space within 100 characters, because GitHub makes
+ * readers scroll a longer line in a code block. A longer word stays whole.
+ */
+const wrapLine = (line: string): string =>
+  line.replace(/(.{1,100})(?: |$)/g, "$1\n").replace(/\n$/, "");
+
+/**
+ * A Markdown code block that shows the text as plain text. Inside one, GitHub
+ * notifies no `@name`, links no `#123` and renders no image, link or HTML. The
+ * fence is longer than any run of backticks in the text, so the text can't
+ * close it.
+ */
+export const toCodeBlock = (text: string): string => {
+  const longestRun = Math.max(
+    0,
+    ...(text.match(/`+/g) ?? []).map((run) => run.length),
+  );
+  const fence = "`".repeat(Math.max(3, longestRun + 1));
+  const wrapped = text
+    .split(/\r\n|\r|\n/)
+    .map(wrapLine)
+    .join("\n");
+  return `${fence}text\n${wrapped}\n${fence}`;
+};

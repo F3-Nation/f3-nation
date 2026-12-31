@@ -64,6 +64,14 @@ curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/act-for-users/1" \
 
 No path that grants roles to people accepts this role.
 
+#### Sending feedback
+
+`POST /v1/feedback/submit` turns a message into a ticket for F3 tech support. A signed-in person sends it as themselves. An API key must also send a `contactEmail`, because a key isn't a person. The rules and error codes are in the [feedback spec](../../docs/specs/feedback-collection.md).
+
+`FEEDBACK_DESTINATION` chooses where tickets go: `github`, or `local`, a stand-in that creates nothing and that the API refuses to start with in production. Unset, the endpoint answers `SERVICE_UNAVAILABLE`. With `github`, the API creates issues as a GitHub App, whose only permission needs to be writing issues, and every `FEEDBACK_GITHUB_*` value in [`.env.example`](.env.example) is required.
+
+To add a destination, implement `FeedbackDestination` in [`packages/api/src/lib/feedback`](../../packages/api/src/lib/feedback/destination.ts) and choose it in [`feedback-config.ts`](../../packages/api/src/feedback-config.ts).
+
 #### Strava connections
 
 Storing and refreshing a member's Strava connection is a separate role, `strava_credentials`. It includes only the permission `strava.credentials`, so `admin` does not imply it. Only an F3 Nation admin, signed in with their own account, can grant or revoke it, and only on F3 Nation (org id 1). Nothing that grants roles to people accepts it. A signed-in session cannot call the endpoints, and neither can a request that names an acting user.

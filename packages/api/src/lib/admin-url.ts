@@ -19,19 +19,19 @@ const CHANNELS_WITHOUT_ADMIN: ReadonlySet<typeof env.NEXT_PUBLIC_CHANNEL> =
   new Set(["local", "ci", "branch"]);
 
 /**
- * Absolute URL of the admin app's requests page, for links in emails.
+ * Base URL of the admin app, with no trailing slash.
  *
  * Prefers `NEXT_PUBLIC_ADMIN_URL`, then falls back to the known admin host for
- * the deployment channel. A relative link is useless in an email, so when no
- * absolute URL can be built this returns the bare path and logs an error, or
- * only a warning when no admin URL is configured on local, CI, or preview.
+ * the deployment channel. When there is neither, this returns undefined and
+ * logs an error, or only a warning when no admin URL is configured on local,
+ * CI, or preview.
  */
-export const getAdminRequestsUrl = (): string => {
+const getAdminBaseUrl = (): string | undefined => {
   const channel = env.NEXT_PUBLIC_CHANNEL;
   const configured = env.NEXT_PUBLIC_ADMIN_URL?.trim().replace(/\/+$/, "");
 
   // URL.canParse alone accepts things like "localhost:3002" (scheme "localhost:").
-  // A query or fragment would swallow the appended "/requests" path.
+  // A query or fragment would swallow the path a caller appends.
   const isAbsolute =
     !!configured &&
     /^https?:\/\//i.test(configured) &&
@@ -49,6 +49,19 @@ export const getAdminRequestsUrl = (): string => {
       logError("api.admin_url.unresolved", { channel });
     }
   }
+  return baseUrl;
+};
 
-  return `${baseUrl ?? ""}/requests`;
+/**
+ * URL of the admin app's requests page, for links in emails. A relative link
+ * is useless in an email, so the bare path is only a last resort for when the
+ * admin host is unknown.
+ */
+export const getAdminRequestsUrl = (): string =>
+  `${getAdminBaseUrl() ?? ""}/requests`;
+
+/** URL of a person's page in the admin app, or undefined when the admin host is unknown. */
+export const getAdminUserUrl = (userId: number): string | undefined => {
+  const baseUrl = getAdminBaseUrl();
+  return baseUrl && `${baseUrl}/users/${userId}`;
 };

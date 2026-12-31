@@ -1,0 +1,258 @@
+import type { Session } from "@acme/auth";
+import { ORPCError } from "@orpc/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const config = vi.hoisted(() => ({
+  submit: vi.fn(),
+  isConfigured: true,
+}));
+
+vi.mock("../feedback-config", () => ({
+  getFeedbackDestination: () =>
+    config.isConfigured ? { submit: config.submit } : null,
+}));
+
+import { createTestClient, mockAuthWithSession } from "../__tests__/test-utils";
+import * as logger from "../logger";
+
+let nextId = 500_000;
+
+/** A new id each time, because the limiter counts per person for the whole run. */
+const signedIn = (): Session => {
+  const id = nextId++;
+  return {
+    id,
+    email: "slaw@example.test",
+    user: {
+      id: String(id),
+      email: "slaw@example.test",
+      name: "Slaw",
+      roles: [],
+    },
+    roles: [],
+    expires: new Date(Date.now() + 60_000).toISOString(),
+  };
+};
+
+const apiKey = (): { session: Session; keyId: number } => {
+  const keyId = nextId++;
+  const session = signedIn();
+  return {
+    keyId,
+    session: { ...session, id: -1, email: undefined, apiKey: { id: keyId } },
+  } as unknown as { session: Session; keyId: number };
+};
+
+const input = {
+  type: "bug" as const,
+  message: "The Tuesday workout is in the wrong place.",
+  app: "map",
+};
+
+const submit = (extra: Record<string, unknown> = {}) =>
+  createTestClient().feedback.submit({ ...input, ...extra });
+
+describe("feedback.submit", () => {
+  beforeEach(async () => {
+    config.isConfigured = true;
+    config.submit.mockReset();
+    config.submit.mockResolvedValue({
+      reference: "#42",
+      url: "https://tickets.example.test/42",
+    });
+    await mockAuthWithSession(signedIn());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("creates one ticket for a signed-in person and returns its reference", async () => {
+    const session = signedIn();
+    await mockAuthWithSession(session);
+
+    await expect(
+      submit({
+        message: "  The Tuesday workout is in the wrong place. \n",
+        page: "/workouts/12",
+        appVersion: "1.2.3",
+        browser: "Firefox",
+        screen: "390x844",
+      }),
+    ).resolves.toEqual({
+      reference: "#42",
+      url: "https://tickets.example.test/42",
+    });
+
+    expect(config.submit).toHaveBeenCalledExactlyOnceWith({
+      type: "bug",
+      message: "The Tuesday workout is in the wrong place.",
+      app: "map",
+      page: "/workouts/12",
+      appVersion: "1.2.3",
+      browser: "Firefox",
+      screen: "390x844",
+      submitter: {
+        kind: "user",
+        userId: session.id,
+        name: "Slaw",
+        email: "slaw@example.test",
+      },
+    });
+  });
+
+  it("returns only the reference when the ticket has no link", async () => {
+    config.submit.mockResolvedValue({ reference: "HD-7" });
+
+    await expect(submit()).resolves.toEqual({ reference: "HD-7" });
+  });
+
+  it.each([
+    ["a query string", "/map?email=slaw@example.test", "/map"],
+    ["a fragment", "/map#token=secret", "/map"],
+    ["both", "/map?a=1#b?c", "/map"],
+  ])("drops %s from the page", async (_, page, expected) => {
+    await submit({ page });
+
+    expect(config.submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ page: expected }),
+    );
+  });
+
+  it("submits for an API key that gives a contact email", async () => {
+    const { session, keyId } = apiKey();
+    await mockAuthWithSession(session);
+
+    await expect(
+      submit({ app: "f3-milwaukee", contactEmail: "web@example.test" }),
+    ).resolves.toMatchObject({ reference: "#42" });
+
+    expect(config.submit).toHaveBeenCalledExactlyOnceWith({
+      type: "bug",
+      message: "The Tuesday workout is in the wrong place.",
+      app: "f3-milwaukee",
+      submitter: {
+        kind: "apiKey",
+        apiKeyId: keyId,
+        email: "web@example.test",
+      },
+    });
+  });
+
+  it("refuses an API key that gives no contact email", async () => {
+    await mockAuthWithSession(apiKey().session);
+
+    await expect(submit()).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(config.submit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a contact email from a signed-in person", async () => {
+    await expect(
+      submit({ contactEmail: "other@example.test" }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(config.submit).not.toHaveBeenCalled();
+  });
+
+  it("refuses a signed-out caller", async () => {
+    await mockAuthWithSession(null);
+
+    await expect(submit()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(config.submit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an empty message", { message: "" }],
+    ["a blank message", { message: " \n " }],
+    ["a message over the limit", { message: "a".repeat(5001) }],
+    ["an unknown type", { type: "praise" }],
+    ["an app name with other characters", { app: "map\n- [ ] x" }],
+    ["a page that isn't a path", { page: "https://map.example.test/" }],
+    ["a malformed screen size", { screen: "wide" }],
+  ])("refuses %s", async (_, bad) => {
+    await expect(submit(bad)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(config.submit).not.toHaveBeenCalled();
+  });
+
+  it("accepts a message at the limit", async () => {
+    await expect(submit({ message: "a".repeat(5000) })).resolves.toMatchObject({
+      reference: "#42",
+    });
+  });
+
+  it("refuses the 11th submission in an hour from one person, and nobody else's", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (let i = 0; i < 10; i++) await submit();
+
+      await expect(submit()).rejects.toMatchObject({
+        code: "TOO_MANY_REQUESTS",
+      });
+      expect(config.submit).toHaveBeenCalledTimes(10);
+
+      const first = signedIn();
+      await mockAuthWithSession(first);
+      await expect(submit()).resolves.toMatchObject({ reference: "#42" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts submissions again once the hour has passed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      for (let i = 0; i < 10; i++) await submit();
+      vi.setSystemTime(Date.now() + 60 * 60 * 1000 + 1);
+
+      await expect(submit()).resolves.toMatchObject({ reference: "#42" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a person and an API key with the same id separately", async () => {
+    const session = signedIn();
+    await mockAuthWithSession(session);
+    for (let i = 0; i < 10; i++) await submit();
+
+    await mockAuthWithSession({
+      ...session,
+      id: -1,
+      apiKey: { id: session.id },
+    } as unknown as Session);
+    await expect(
+      submit({ contactEmail: "web@example.test" }),
+    ).resolves.toMatchObject({ reference: "#42" });
+  });
+
+  it("answers SERVICE_UNAVAILABLE when no destination is set", async () => {
+    config.isConfigured = false;
+
+    await expect(submit()).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+  });
+
+  it.each(["BAD_GATEWAY", "GATEWAY_TIMEOUT"] as const)(
+    "passes on the destination's %s",
+    async (code) => {
+      config.submit.mockRejectedValue(new ORPCError(code));
+
+      await expect(submit()).rejects.toMatchObject({ code });
+    },
+  );
+
+  it("reports an unexpected failure as unconfirmed and logs no message text", async () => {
+    const logError = vi
+      .spyOn(logger, "logError")
+      .mockImplementation(() => undefined);
+    const failure = new TypeError("boom");
+    config.submit.mockRejectedValue(failure);
+
+    await expect(submit()).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT" });
+    expect(logError).toHaveBeenCalledExactlyOnceWith(
+      "api.feedback.submit_failed",
+      { app: "map" },
+      failure,
+    );
+  });
+});

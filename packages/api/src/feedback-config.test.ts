@@ -1,0 +1,105 @@
+import { generateKeyPairSync } from "node:crypto";
+import { describe, expect, it } from "vitest";
+
+import { createFeedbackDestination } from "./feedback-config";
+import { GitHubDestination } from "./lib/feedback/github";
+import { LocalDestination } from "./lib/feedback/local";
+
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const github = {
+  FEEDBACK_DESTINATION: "github",
+  FEEDBACK_GITHUB_REPOSITORY: "F3-Nation/feedback-test",
+  FEEDBACK_GITHUB_APP_ID: "123",
+  FEEDBACK_GITHUB_INSTALLATION_ID: "456",
+  FEEDBACK_GITHUB_PRIVATE_KEY: privateKey
+    .export({
+      type: "pkcs1",
+      format: "pem",
+    })
+    .toString(),
+  NEXT_PUBLIC_CHANNEL: "prod",
+};
+
+describe("createFeedbackDestination", () => {
+  it.each([undefined, "", " "])("has none when the setting is %j", (value) => {
+    expect(
+      createFeedbackDestination({
+        FEEDBACK_DESTINATION: value,
+        NEXT_PUBLIC_CHANNEL: "prod",
+      }),
+    ).toBeNull();
+  });
+
+  it("uses GitHub, in production too", () => {
+    expect(createFeedbackDestination(github)).toBeInstanceOf(GitHubDestination);
+  });
+
+  it.each([
+    "FEEDBACK_GITHUB_REPOSITORY",
+    "FEEDBACK_GITHUB_APP_ID",
+    "FEEDBACK_GITHUB_INSTALLATION_ID",
+    "FEEDBACK_GITHUB_PRIVATE_KEY",
+  ])("throws, naming it, when GitHub is chosen without %s", (name) => {
+    expect(() =>
+      createFeedbackDestination({ ...github, [name]: undefined }),
+    ).toThrow(name);
+  });
+
+  it("throws for a repository that isn't owner/name", () => {
+    expect(() =>
+      createFeedbackDestination({
+        ...github,
+        FEEDBACK_GITHUB_REPOSITORY: "https://github.com/F3-Nation/x",
+      }),
+    ).toThrow("FEEDBACK_GITHUB_REPOSITORY");
+  });
+
+  it("throws for a private key it can't read, without repeating it", () => {
+    const create = () =>
+      createFeedbackDestination({
+        ...github,
+        FEEDBACK_GITHUB_PRIVATE_KEY: "hunter2",
+      });
+
+    expect(create).toThrow("FEEDBACK_GITHUB_PRIVATE_KEY");
+    expect(create).not.toThrow("hunter2");
+  });
+
+  it("throws for an unknown destination", () => {
+    expect(() =>
+      createFeedbackDestination({
+        FEEDBACK_DESTINATION: "gihub",
+        NEXT_PUBLIC_CHANNEL: "local",
+      }),
+    ).toThrow("FEEDBACK_DESTINATION");
+  });
+
+  it("uses the stand-in outside production, and it returns a reference", async () => {
+    const destination = createFeedbackDestination({
+      FEEDBACK_DESTINATION: "local",
+      NEXT_PUBLIC_CHANNEL: "local",
+    });
+
+    expect(destination).toBeInstanceOf(LocalDestination);
+    const ticket = await destination!.submit({
+      type: "bug",
+      message: "x",
+      app: "map",
+      submitter: { kind: "apiKey", apiKeyId: 1, email: "a@example.test" },
+    });
+    expect(ticket.reference).toMatch(/^LOCAL-[0-9a-f]{8}$/);
+    expect(ticket.url).toBeUndefined();
+  });
+
+  it.each(["prod", undefined])(
+    "throws for the stand-in on channel %j",
+    (channel) => {
+      expect(() =>
+        createFeedbackDestination({
+          FEEDBACK_DESTINATION: "local",
+          NEXT_PUBLIC_CHANNEL: channel,
+        }),
+      ).toThrow("FEEDBACK_DESTINATION");
+    },
+  );
+});

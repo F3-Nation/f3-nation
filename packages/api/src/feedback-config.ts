@@ -1,0 +1,71 @@
+import { env } from "@acme/env";
+
+import type { FeedbackDestination } from "./lib/feedback/destination";
+import { GitHubDestination } from "./lib/feedback/github";
+import { LocalDestination } from "./lib/feedback/local";
+
+type FeedbackEnv = Partial<
+  Record<
+    | "FEEDBACK_DESTINATION"
+    | "FEEDBACK_GITHUB_REPOSITORY"
+    | "FEEDBACK_GITHUB_APP_ID"
+    | "FEEDBACK_GITHUB_INSTALLATION_ID"
+    | "FEEDBACK_GITHUB_PRIVATE_KEY"
+    | "NEXT_PUBLIC_CHANNEL",
+    string
+  >
+>;
+
+const createGitHubDestination = (values: FeedbackEnv): FeedbackDestination => {
+  const required = (name: keyof FeedbackEnv): string => {
+    const value = values[name]?.trim();
+    if (!value) {
+      throw new Error(
+        `${name} is required when FEEDBACK_DESTINATION is github`,
+      );
+    }
+    return value;
+  };
+  const repository = required("FEEDBACK_GITHUB_REPOSITORY");
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) {
+    throw new Error("FEEDBACK_GITHUB_REPOSITORY must be owner/name");
+  }
+  const config = {
+    repository,
+    appId: required("FEEDBACK_GITHUB_APP_ID"),
+    installationId: required("FEEDBACK_GITHUB_INSTALLATION_ID"),
+    privateKey: required("FEEDBACK_GITHUB_PRIVATE_KEY"),
+  };
+  try {
+    return new GitHubDestination(config);
+  } catch {
+    throw new Error("FEEDBACK_GITHUB_PRIVATE_KEY is not a private key in PEM");
+  }
+};
+
+/**
+ * Where feedback goes, or null when FEEDBACK_DESTINATION is unset and feedback
+ * is off. Bad settings throw, so they fail the deploy at startup instead of
+ * losing people's feedback later.
+ */
+export const createFeedbackDestination = (
+  values: FeedbackEnv,
+): FeedbackDestination | null => {
+  const name = values.FEEDBACK_DESTINATION?.trim();
+  if (!name) return null;
+  if (name === "github") return createGitHubDestination(values);
+  if (name !== "local") {
+    throw new Error("FEEDBACK_DESTINATION must be github or local");
+  }
+  // The stand-in reports success and creates nothing. An unknown channel is
+  // treated as production.
+  if (!values.NEXT_PUBLIC_CHANNEL || values.NEXT_PUBLIC_CHANNEL === "prod") {
+    throw new Error("FEEDBACK_DESTINATION can't be local in production");
+  }
+  return new LocalDestination();
+};
+
+const destination = createFeedbackDestination(env);
+
+export const getFeedbackDestination = (): FeedbackDestination | null =>
+  destination;
