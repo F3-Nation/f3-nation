@@ -166,8 +166,9 @@ the first release in an environment goes in this order:
 2. **Deploy the release** and check `/api/health` and
    `/api/auth/.well-known/openid-configuration`.
 3. **Once it is live, run the script** with an env file that holds the same
-   `BETTER_AUTH_SECRET`, so the secret stays as it is and only the old
-   variables go. Running it before the deploy would leave the old image
+   `BETTER_AUTH_SECRET` (read it back with
+   `gcloud secrets versions access latest --secret better-auth-secret --project <project>`),
+   so the secret stays as it is and only the old variables go. Running it before the deploy would leave the old image
    unable to start.
 
 Releases: `deploy-auth.yml` runs on tags matching `auth@*` and deploys Cloud
