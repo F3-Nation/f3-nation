@@ -77,6 +77,10 @@ async function loadClient(env: {
 }) {
   vi.stubEnv("NEXT_PUBLIC_AUTH_URL", env.authUrl);
   vi.stubEnv("AUTH_TRUSTED_ISSUERS", env.list);
+  // The provider path is covered by provider-token.test.ts; keep it off here
+  // whatever the shell (CI sets both) exports.
+  vi.stubEnv("AUTH_ISSUER", undefined);
+  vi.stubEnv("F3_API_AUDIENCE", undefined);
   vi.stubEnv(
     "AUTH_TRUSTED_CLIENT_IDS",
     "clients" in env ? env.clients : FIRST_PARTY,
