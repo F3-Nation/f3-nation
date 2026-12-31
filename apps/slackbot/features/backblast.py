@@ -530,7 +530,7 @@ def handle_missing_backblasts_overflow(
             )
             return
         if event_record.pax_count is not None:
-            # Submitted after this list was drawn. A PAX count is what takes a workout off the list.
+            # Saved after this list was drawn, posted or not: the list leaves out both.
             build_missing_backblasts_form(
                 body,
                 client,
@@ -538,7 +538,7 @@ def handle_missing_backblasts_overflow(
                 context,
                 region_record,
                 update_view_id=view_id,
-                notice="That backblast is already in, so no reminder was sent.",
+                notice="That backblast is already saved, so no reminder was sent.",
             )
             return
         event_label = f"{event_record.org.name} on {event_record.start_date.strftime('%A, %B %d')}"
@@ -589,7 +589,7 @@ def handle_missing_backblasts_overflow(
             site_q_map = get_site_q_slack_ids_by_ao([event_record.org_id], region_record.team_id)
             target_slack_ids = site_q_map.get(event_record.org_id, [])
 
-        sent_count = 0
+        missed_slack_ids = []
         for target_id in target_slack_ids:
             try:
                 client.chat_postMessage(
@@ -597,8 +597,8 @@ def handle_missing_backblasts_overflow(
                     text=notify_text,
                     blocks=notify_blocks_rendered,
                 )
-                sent_count += 1
             except Exception as e:
+                missed_slack_ids.append(target_id)
                 log_error_event(
                     logger,
                     "slack.missing_backblasts.notify_failed",
@@ -610,10 +610,15 @@ def handle_missing_backblasts_overflow(
 
         if not target_slack_ids:
             notice = "There's no one in this Slack workspace to remind, so no reminder was sent."
-        elif sent_count == 0:
+        elif len(missed_slack_ids) == len(target_slack_ids):
             notice = "The reminder couldn't be sent. Try again, or message them directly."
-        elif sent_count < len(target_slack_ids):
-            notice = f"The reminder reached only {sent_count} of {len(target_slack_ids)} people."
+        elif missed_slack_ids:
+            sent_count = len(target_slack_ids) - len(missed_slack_ids)
+            missed_people = ", ".join(f"<@{slack_id}>" for slack_id in missed_slack_ids)
+            notice = (
+                f"The reminder reached only {sent_count} of {len(target_slack_ids)} people. "
+                f"It didn't reach {missed_people}, so message them directly."
+            )
 
     build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id, notice=notice)
 

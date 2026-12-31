@@ -344,7 +344,11 @@ def _notice(view: dict) -> str | None:
     ("unreachable", "expected"),
     [
         ([Q_USER, CO_Q_USER], "The reminder couldn't be sent. Try again, or message them directly."),
-        ([Q_USER], "The reminder reached only 1 of 2 people."),
+        (
+            [Q_USER],
+            "The reminder reached only 1 of 2 people. "
+            f"It didn't reach <@{SLACK_IDS[Q_USER]}>, so message them directly.",
+        ),
     ],
     ids=["all_failed", "some_failed"],
 )
@@ -385,7 +389,7 @@ def test_a_reminder_with_nobody_left_to_remind_says_so(db, region_record, action
 
 @pytest.mark.parametrize("pax_count", [0, 3])
 @pytest.mark.parametrize("action", ["Notify Q", "Notify Site Q"])
-def test_nobody_is_reminded_about_a_backblast_that_is_already_in(db, region_record, action, pax_count):
+def test_nobody_is_reminded_about_a_backblast_that_is_already_saved(db, region_record, action, pax_count):
     """A list drawn before the backblast was saved still offers the reminder."""
     _seed_missing_backblast(db, pax_count=pax_count)
     _make_site_q(db, CO_Q_USER)
@@ -393,4 +397,4 @@ def test_nobody_is_reminded_about_a_backblast_that_is_already_in(db, region_reco
     client = _tap(PAX_USER, action, region_record)
 
     client.chat_postMessage.assert_not_called()
-    assert _notice(_view(client)) == "That backblast is already in, so no reminder was sent."
+    assert _notice(_view(client)) == "That backblast is already saved, so no reminder was sent."

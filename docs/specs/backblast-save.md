@@ -136,10 +136,11 @@ rules.
   submitted, THEN nothing is posted or saved and the submitter is told one is
   already posted.
 - **AC-13 — Slack, reminders:** GIVEN the Missing Backblasts list, WHEN someone
-  taps Notify Q or Notify Site Q and the backblast is already in or the event is
-  closed, THEN nobody is reminded and they are told why. WHEN there is nobody in
-  the Slack workspace to remind, or Slack refuses any of the messages, THEN the
-  list says the reminder wasn't sent, or how many people it reached.
+  taps Notify Q or Notify Site Q and the backblast is already saved, posted or
+  not, or the event is closed, THEN nobody is reminded and they are told why.
+  WHEN there is nobody in the Slack workspace to remind, or Slack refuses any of
+  the messages, THEN the list says the reminder wasn't sent, or how many people
+  it reached and who it missed.
 
 ## 5. Roles & authorization (RBAC)
 
