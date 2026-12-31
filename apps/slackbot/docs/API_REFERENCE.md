@@ -46,7 +46,7 @@ and reads its configuration from the environment:
   header elsewhere with `ACTING_USER_NOT_ALLOWED`. The acting user is always the F3 user linked to the Slack user Slack
   authenticated on the request, never an id typed or read from view
   metadata. Personal endpoints such as `/v1/me/profile`, which the profile form
-  saves through, refuse the bot's key on its own: they work only with this on
+  saves through, and `/v1/me/preferences/{key}` refuse the bot's key on its own: they work only with this on
   and the key's act-for-users grant on F3 Nation. Lookups such as
   `/v1/me/regions` accept the bot's key without an acting user.
   User Settings offers only regions marked `isHomeRegionEligible` because an
@@ -124,6 +124,10 @@ being created isn't the caller. The key needs `entities.manage` on F3 Nation.
 The API never changes a user who already exists. Outside production the bot
 sends a staging sink address, because the API stores whatever email it is given.
 See [Finding or creating users by email](../../../docs/specs/user-find-or-create.md).
+
+The FNG reminder and home-region nudge jobs call `/v1/reminder/…` with no acting
+user. The bot's key needs `entities.manage` on F3 Nation. See
+[Reminder preferences and deliveries](../../../docs/specs/reminders.md).
 
 ### Event instance dates, event types and event tag
 

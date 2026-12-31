@@ -4,39 +4,44 @@ import html
 import logging
 import os
 import sys
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 
 import pytz
 from f3_data_models.models import Org_x_SlackSpace, SlackSpace, SlackUser, User
-from f3_data_models.utils import DbManager, session_scope
+from f3_data_models.utils import DbManager
 from slack_sdk import WebClient
-from sqlalchemy import cast, func, literal, text
-from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Session
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
 from features.fng import (
     FNG_META_BATTLE_BUDDY,
     dm_fng_contacts,
-    fng_contact_ids,
     fng_display_name,
     fng_reminder_days,
 )
+from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.api_client.refusal import is_api_not_found
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import error_stack, safe_get, usable_invite_link
 from utilities.slack_tokens.client import slack_client_for_team
 
 REMINDER_HOUR = 17  # US/Central, same as the home region nudge
+# These only limit which FNGs the job asks the API about. The API decides who is due, so they must cover its rules:
+# this many reminders, the last of which can be claimed until this many days after it falls due.
 MAX_REMINDERS = 3
-CATCH_UP_DAYS = 7  # a reminder that couldn't be delivered on its day, the last one included, is retried daily this long
-FNG_META_REMINDERS_SENT = "fng_reminders_sent"  # {contact's user id (str): reminders he has received}
-LOCK_TIMEOUT = "5s"  # how long a run waits for another writer's lock on the FNG's row
+CATCH_UP_DAYS = 7
+REMINDER_PATH = "/v1/reminder/fng_followup"
 
 logger = logging.getLogger(__name__)
 
 
 def send_fng_reminders(force: bool = False):
+    """DM the contacts of each FNG who is due a reminder and hasn't joined Slack.
+
+    A region or an FNG that fails is logged and the rest still go out. A ``RuntimeError`` afterward reports how many
+    failed so the hourly runner records the incomplete run.
+    """
     now = datetime.now(pytz.timezone("US/Central"))
     if not force and now.hour != REMINDER_HOUR:
         return
@@ -44,12 +49,15 @@ def send_fng_reminders(force: bool = False):
     spaces: list[tuple[SlackSpace, Org_x_SlackSpace]] = DbManager.find_join_records2(
         SlackSpace, Org_x_SlackSpace, filters=[True]
     )
-    sent = 0
+    sent = failed_regions = failed_fngs = 0
     for space, org_x_space in spaces:
         # One region's bad settings or outage must not cost every region after it its reminders.
         try:
-            sent += _remind_space(space, org_x_space, now)
+            space_sent, space_failed = _remind_space(space, org_x_space, now)
+            sent += space_sent
+            failed_fngs += space_failed
         except Exception as exc:
+            failed_regions += 1
             logger.error(
                 "fng.reminders_region_failed error_type=%s",
                 type(exc).__name__,
@@ -63,28 +71,34 @@ def send_fng_reminders(force: bool = False):
                 },
             )
     print(f"FNG reminders complete. Sent {sent} DMs.")
+    if failed_regions or failed_fngs:
+        raise RuntimeError(f"FNG reminders failed for {failed_regions} region(s) and {failed_fngs} FNG(s)")
 
 
-def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetime) -> int:
+def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetime) -> tuple[int, int]:
+    """Returns how many DMs were sent and how many FNGs failed."""
     settings = SlackSettings.from_stored(space.settings)
     interval = fng_reminder_days(settings)
     if not interval:
-        return 0
-    # Reminders are due on day N, 2N and 3N after /fng created him, plus the catch-up window for a failed one.
-    # Counted in Central calendar days, like `days` below, so the last catch-up day is whole whatever time he was
-    # created.
-    cutoff_day = now.date() - timedelta(days=interval * MAX_REMINDERS + CATCH_UP_DAYS)
-    central = pytz.timezone("US/Central")
-    cutoff = central.localize(datetime.combine(cutoff_day, time.min)).astimezone(pytz.utc).replace(tzinfo=None)
-    fngs = DbManager.find_records(User, filters=[User.home_region_id == org_x_space.org_id, User.created >= cutoff])
+        return 0, 0
+    # Whole days, from the last catch-up day to the day the first reminder falls due.
+    oldest = _central_day_start(now.date() - timedelta(days=interval * MAX_REMINDERS + CATCH_UP_DAYS))
+    newest = _central_day_start(now.date() - timedelta(days=interval - 1))
+    fngs = DbManager.find_records(
+        User,
+        filters=[User.home_region_id == org_x_space.org_id, User.created >= oldest, User.created < newest],
+    )
     client = slack_client_for_team(space.team_id)
     if client is None:
-        return 0
-    sent = 0
+        return 0, 0
+    sent = failed = 0
     for fng in fngs:
         try:
-            sent += _remind_fng(client, space, settings, interval, fng, now)
+            fng_sent, released = _remind_fng(client, space, settings, interval, fng)
+            sent += fng_sent
+            failed += not released
         except Exception as exc:
+            failed += 1
             logger.error(
                 "fng.reminder_failed error_type=%s",
                 type(exc).__name__,
@@ -94,68 +108,80 @@ def _remind_space(space: SlackSpace, org_x_space: Org_x_SlackSpace, now: datetim
                         "team_id": space.team_id,
                         "user_id": fng.id,
                         "error_type": type(exc).__name__,
+                        "status": getattr(exc, "status_code", None),
                         "error_stack": error_stack(exc),
                     }
                 },
             )
-    return sent
+    return sent, failed
 
 
-def save_reminders_sent(session: Session, user_id: int, received: dict[str, int]) -> None:
-    """Sets only the reminder counts in ``User.meta``, merging in the database, so the rest of ``meta`` is left as
-    stored. The key is replaced whole, so ``received`` must be read under the FNG's row lock (``_lock_fng``) in the
-    same transaction; otherwise an overlapping run's counts would be overwritten."""
-    session.query(User).filter(User.id == user_id).update(
-        {
-            # meta can be SQL NULL or JSON null (how the ORM stores None); either would turn the merge into NULL or
-            # an array.
-            User.meta: func.coalesce(func.nullif(User.meta, cast(literal("null"), JSONB)), literal({}, JSONB)).op("||")(
-                literal({FNG_META_REMINDERS_SENT: received}, JSONB)
-            )
-        },
-        synchronize_session=False,
-    )
+def _central_day_start(day: date) -> datetime:
+    """When a Central calendar day, which is how the API counts an FNG's age, starts: naive UTC, like User.created."""
+    start = pytz.timezone("US/Central").localize(datetime.combine(day, time.min))
+    return start.astimezone(pytz.utc).replace(tzinfo=None)
+
+
+def claim_reminder(fng_id: int, interval: int) -> dict | None:
+    """The reminder due now and who to send it to, or None. The API has already recorded it as sent to them, so an
+    overlapping or repeated run gets None, and one that dies before sending loses the reminder rather than repeating
+    it."""
+    try:
+        response = get_f3_api_client().post(
+            f"{REMINDER_PATH}/claim", json={"subjectId": fng_id, "intervalDays": interval}
+        )
+    except F3ApiError as error:
+        if is_api_not_found(error):
+            return None  # deleted since the job read him
+        raise
+    return response["reminder"]
+
+
+def release_claims(fng_id: int, claims: list[dict]) -> None:
+    """Hands back claims whose reminder wasn't delivered, so the next run retries them."""
+    if not claims:
+        return
+    try:
+        get_f3_api_client().post(
+            f"{REMINDER_PATH}/release", json={"subjectId": fng_id, "claimIds": [claim["id"] for claim in claims]}
+        )
+    except F3ApiError as error:
+        if not is_api_not_found(error):  # he was deleted, so there is nothing left to retry
+            raise
 
 
 def _remind_fng(
-    client: WebClient, space: SlackSpace, settings: SlackSettings, interval: int, fng: User, now: datetime
-) -> int:
+    client: WebClient, space: SlackSpace, settings: SlackSettings, interval: int, fng: User
+) -> tuple[int, bool]:
+    """Returns how many DMs were sent, and False if undelivered claims couldn't be released."""
     if not safe_get(fng.meta, FNG_META_BATTLE_BUDDY):
-        return 0
-    days = (now.date() - pytz.utc.localize(fng.created).astimezone(now.tzinfo).date()).days
-    # Comparing against the count each contact already received, not the exact day, means a rerun sends nothing, a
-    # missed or failed run catches up the next day (once, even if several were missed), and a contact whose DM
-    # failed is retried without repeating it to the one who got it.
-    due = min(days // interval, MAX_REMINDERS)
-    if not _contacts_behind(fng, due):
-        return 0
+        return 0, True
     if DbManager.find_first_record(
         SlackUser, filters=[SlackUser.user_id == fng.id, SlackUser.slack_team_id == space.team_id]
     ):
-        return 0  # he joined
-    # A forced run during the scheduled one, or a redelivered run, would otherwise read the same counts and DM
-    # everyone twice, so the counts are claimed under his row lock before sending. The lock is released before any
-    # Slack call; an overlapping run reads the claim and sends nothing. A run that dies mid-send loses that reminder
-    # rather than repeating it.
-    claim = _claim_reminder(settings, fng.id, days, due)
-    if claim is None:
-        return 0
-    previous, message = claim
+        return 0, True  # he joined
+    reminder = claim_reminder(fng.id, interval)
+    if reminder is None:
+        return 0, True
+    claims: list[dict] = reminder["claims"]
     delivered: list[int] = []
-    attempted: set[int] = set()
+    in_flight: int | None = None
     try:
+        # His name and contact details as they are now, not as they were when the job read the region's FNGs.
+        current = DbManager.find_first_record(User, filters=[User.id == fng.id])
+        if current is None:
+            return 0, True  # deleted since the claim
+        message = _reminder_text(settings, current, reminder["daysSinceAdded"], reminder["isLast"])
         # One contact at a time, so an error that escapes dm_fng_contacts leaves the earlier ones counted as sent.
-        for contact_id in previous:
-            attempted.add(contact_id)
-            delivered += dm_fng_contacts(client, space.team_id, fng, message, logger, contact_ids=[contact_id])
+        for claim in claims:
+            in_flight = claim["userId"]
+            delivered += dm_fng_contacts(client, space.team_id, fng, message, logger, contact_ids=[in_flight])
     except Exception:
-        # The contact in flight may have received it, so only those never attempted are handed back.
-        _safe_hand_back(space, fng.id, {user_id: n for user_id, n in previous.items() if user_id not in attempted}, due)
+        # The contact in flight may have received it, so his claim is kept.
+        _safe_release(space, fng.id, [claim for claim in claims if claim["userId"] not in [*delivered, in_flight]])
         raise
-    handed_back = _safe_hand_back(
-        space, fng.id, {user_id: n for user_id, n in previous.items() if user_id not in delivered}, due
-    )
-    if not delivered and handed_back:
+    released = _safe_release(space, fng.id, [claim for claim in claims if claim["userId"] not in delivered])
+    if not delivered and released:
         logger.warning(
             "fng.reminder_undeliverable",
             extra={
@@ -163,50 +189,19 @@ def _remind_fng(
                     "event": "fng.reminder_undeliverable",
                     "team_id": space.team_id,
                     "user_id": fng.id,
-                    "due": due,
+                    "due": reminder["step"],
                 }
             },
         )
-    return len(delivered)
+    return len(delivered), released
 
 
-def _contacts_behind(fng: User, due: int) -> list[int]:
-    received = safe_get(fng.meta, FNG_META_REMINDERS_SENT) or {}
-    return [user_id for user_id in fng_contact_ids(fng) if received.get(str(user_id), 0) < due]
-
-
-def _lock_fng(session: Session, user_id: int) -> User | None:
-    # Held only for a read and a write, so waiting is short; the timeout bounds a writer that holds it longer. When
-    # claiming, its error writes nothing, so he is retried in the next day's catch-up.
-    session.execute(text("SELECT set_config('lock_timeout', :timeout, true)"), {"timeout": LOCK_TIMEOUT})
-    return session.query(User).filter(User.id == user_id).with_for_update().one_or_none()
-
-
-def _claim_reminder(
-    settings: SlackSettings, user_id: int, days: int, due: int
-) -> tuple[dict[int, int | None], str] | None:
-    """Records ``due`` for every contact still behind. Returns their counts from before the claim and the reminder
-    text, or None if there is nothing to send."""
-    with session_scope() as session:
-        fng = _lock_fng(session, user_id)
-        if fng is None:
-            return None  # deleted since the job read him
-        behind = _contacts_behind(fng, due)
-        if not behind:
-            return None
-        received = safe_get(fng.meta, FNG_META_REMINDERS_SENT) or {}
-        save_reminders_sent(session, user_id, {**received, **{str(contact_id): due for contact_id in behind}})
-        return {contact_id: received.get(str(contact_id)) for contact_id in behind}, _reminder_text(
-            settings, fng, days, due
-        )
-
-
-def _safe_hand_back(space: SlackSpace, user_id: int, previous: dict[int, int | None], due: int) -> bool:
-    """Hands back the claim without letting a failure replace the send's own error. A failed hand-back leaves the
-    contacts counted as reminded and never retried, so it gets its own event with their pre-claim counts for a manual
-    repair, and returns False."""
+def _safe_release(space: SlackSpace, fng_id: int, claims: list[dict]) -> bool:
+    """Releases without letting a failure replace the send's own error. Contacts whose claims aren't released stay
+    counted as reminded and aren't retried, so a release that can't be confirmed gets its own event with the claims to
+    release by hand, and returns False."""
     try:
-        _hand_back(user_id, previous, due)
+        release_claims(fng_id, claims)
         return True
     except Exception as exc:
         logger.error(
@@ -216,10 +211,10 @@ def _safe_hand_back(space: SlackSpace, user_id: int, previous: dict[int, int | N
                 "json_fields": {
                     "event": "fng.reminder_hand_back_failed",
                     "team_id": space.team_id,
-                    "user_id": user_id,
-                    "due": due,
-                    "unreminded_contacts": {str(contact_id): count for contact_id, count in previous.items()},
+                    "user_id": fng_id,
+                    "claim_ids": [claim["id"] for claim in claims],
                     "error_type": type(exc).__name__,
+                    "status": getattr(exc, "status_code", None),
                     "error_stack": error_stack(exc),
                 }
             },
@@ -227,34 +222,14 @@ def _safe_hand_back(space: SlackSpace, user_id: int, previous: dict[int, int | N
         return False
 
 
-def _hand_back(user_id: int, previous: dict[int, int | None], due: int) -> None:
-    """Restores the pre-claim counts of contacts who didn't get the reminder, so the next run retries them. A count
-    that is no longer ``due`` was written by a later run and is kept."""
-    if not previous:
-        return
-    with session_scope() as session:
-        fng = _lock_fng(session, user_id)
-        if fng is None:
-            return
-        received = dict(safe_get(fng.meta, FNG_META_REMINDERS_SENT) or {})
-        for contact_id, count in previous.items():
-            if received.get(str(contact_id)) != due:
-                continue
-            if count is None:
-                del received[str(contact_id)]
-            else:
-                received[str(contact_id)] = count
-        save_reminders_sent(session, user_id, received)
-
-
-def _reminder_text(settings: SlackSettings, fng: User, days: int, due: int) -> str:
+def _reminder_text(settings: SlackSettings, fng: User, days: int, is_last: bool) -> str:
     contact = html.escape(" · ".join(filter(None, (fng.phone, fng.email))), quote=False)
     message = f"*{fng_display_name(fng)}* hasn't joined Slack with the email from /fng yet, {days} days later."
     message += f" A text or call from you might help: {contact}." if contact else " A text from you might help."
     invite_link = usable_invite_link(settings.downrange_invite_link)
     if invite_link:
         message += f" Here's the invite link to send him: {invite_link}"
-    if due == MAX_REMINDERS:
+    if is_last:
         message += " This is the last reminder."
     return message
 
