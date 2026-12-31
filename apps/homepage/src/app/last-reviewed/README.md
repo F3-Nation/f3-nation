@@ -12,7 +12,10 @@ for what counts as due, who may do what, and the acceptance criteria.
 
 The homepage is a static export (`output: "export"`). This route's shell is
 prerendered, and the list is fetched in the browser on every visit, so it
-reflects current data without a redeploy. The view (org, sub-org toggle, sort, page and comparison settings) lives in the URL: `_lib/use-view-state.ts` reads it with
+reflects current data without a redeploy. The URL preserves the org, sub-org toggle,
+annual list sort and page, comparison view, grouping and cutoff. Standings
+search, sort, incomplete filter and pagination stay local to the view.
+`_lib/use-view-state.ts` reads the URL with
 `useSyncExternalStore` and writes it with `history.replaceState`.
 
 ## Data

@@ -246,7 +246,7 @@ it("reads every public hierarchy page and refuses duplicate or missing rows", as
   for (const last of [
     answer([]),
     answer([{ id: 1 }]),
-    answer([{ id: 101 }], 102),
+    answer([{ id: 101 }, { id: 102 }], 102),
   ]) {
     mock.mockResolvedValueOnce(answer(orgs)).mockResolvedValueOnce(last);
     await expect(fetchReviewOrgs(["region"], signal)).rejects.toThrow(
@@ -345,4 +345,28 @@ it("fetches an AO directly, rejecting missing orgs or a broken parent chain", as
       "Incomplete",
     );
   }
+});
+
+it("loads AOs across the 50-parent request boundary without gaps or overlap", async () => {
+  const regions = Array.from({ length: 51 }, (_, i) => ({
+    id: i + 2,
+    parentId: 1,
+    orgType: "region",
+  }));
+  const sector = { id: 1, parentId: null, orgType: "sector" };
+  const ao = { id: 53, parentId: 52, orgType: "ao" };
+  const mock = mockFetch(200, { orgs: [ao], total: 1 });
+  mock
+    .mockResolvedValueOnce({
+      ok: true,
+      json: () => ({ orgs: [sector, ...regions], total: 52 }),
+    })
+    .mockResolvedValueOnce({ ok: true, json: () => ({ orgs: [], total: 0 }) });
+  const result = await loadComparison(1, true, new AbortController().signal);
+  expect(
+    mock.mock.calls
+      .slice(1)
+      .map(([url]) => new URL(String(url)).searchParams.getAll("parentOrgIds")),
+  ).toEqual([regions.slice(0, 50).map((region) => String(region.id)), ["52"]]);
+  expect(result.orgs).toContainEqual(ao);
 });

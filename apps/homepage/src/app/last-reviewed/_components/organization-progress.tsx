@@ -19,7 +19,7 @@ type Data = Awaited<ReturnType<typeof loadComparison>>;
 export function OrganizationProgress(props: ComparisonProps) {
   const { scope, comparison } = props;
   const needsAos = comparison.group === "ao";
-  const [data, setData] = useState<Data | null>();
+  const [data, setData] = useState<Data | "rejected" | "failed">();
   const [attempt, reload] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
@@ -29,9 +29,11 @@ export function OrganizationProgress(props: ComparisonProps) {
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
-        if (!(error instanceof ApiError && error.status === 429))
-          captureException(error);
-        setData(null);
+        const status = error instanceof ApiError ? error.status : null;
+        if (status !== 429) captureException(error);
+        const rejected =
+          status != null && status >= 400 && status < 500 && status !== 429;
+        setData(rejected ? "rejected" : "failed");
       },
     );
     return () => controller.abort();
@@ -40,7 +42,13 @@ export function OrganizationProgress(props: ComparisonProps) {
     setData(undefined);
     reload(attempt + 1);
   }
-  if (data === null)
+  if (data === "rejected")
+    return (
+      <p role="alert">
+        The API rejected this comparison. Check the selected organization.
+      </p>
+    );
+  if (data === "failed")
     return (
       <p role="alert">
         Could not load complete standings.{" "}

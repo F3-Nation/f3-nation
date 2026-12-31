@@ -1536,3 +1536,15 @@ it("returns to the first comparison page when the cutoff changes eligibility", a
   expect(screen.getByText("1–1 of 1")).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Group 0/ })).toBeTruthy();
 });
+
+it("reports a rejected comparison without suggesting a retry", async () => {
+  setUrl("?view=org");
+  mockApi({ orgSearch: () => 400 });
+  render(<LastReviewedPage />);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("The API rejected this comparison");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  expect(captureException).toHaveBeenCalledWith(
+    expect.objectContaining({ status: 400 }),
+  );
+});
