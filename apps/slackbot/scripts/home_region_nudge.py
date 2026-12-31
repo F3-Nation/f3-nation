@@ -8,7 +8,16 @@ from logging import Logger
 from typing import Optional
 
 import pytz
-from f3_data_models.models import Attendance, EventInstance, Org, Org_x_SlackSpace, SlackSpace, SlackUser, User
+from f3_data_models.models import (
+    Attendance,
+    EventInstance,
+    Org,
+    Org_x_SlackSpace,
+    SlackSpace,
+    SlackUser,
+    User,
+    User_Status,
+)
 from f3_data_models.utils import DbManager, get_session
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
@@ -20,9 +29,9 @@ from features.user import save_profile
 from infrastructure.api_client.client import get_f3_api_client
 from infrastructure.api_client.exceptions import F3ApiError
 from infrastructure.api_client.pagination import fetch_all_pages
-from infrastructure.api_client.refusal import describe_refusal
+from infrastructure.api_client.refusal import describe_refusal, is_api_not_found
 from utilities.builders import send_error_response
-from utilities.helper_functions import log_error_event, safe_get
+from utilities.helper_functions import UnlinkedSlackIdentityError, log_error_event, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
 
@@ -34,7 +43,7 @@ PCT_THRESHOLD_90 = float(os.getenv("HOME_REGION_NUDGE_PCT_90", "0.50"))
 MIN_POSTS_30 = int(os.getenv("HOME_REGION_NUDGE_MIN_30", "4"))
 MIN_POSTS_90 = int(os.getenv("HOME_REGION_NUDGE_MIN_90", "8"))
 
-USER_META_NUDGE_OPT_OUT = "home_region_nudge_opt_out"
+NUDGE_PREFERENCE = "home_region_nudge"
 
 MSG_TEMPLATE = (
     "Hey {f3_name}! Your home region is set to *{home_region_name}*, but it looks like you've been "
@@ -44,6 +53,30 @@ MSG_SWITCHED = "Done! Your home region has been switched to *{new_region_name}*.
 MSG_DISMISSED = "No problem! Your home region remains unchanged."
 MSG_OPT_OUT = "Got it! We won't send you reminders about this again."
 SWITCH_FAILED = "Your home region couldn't be switched."
+
+
+def wants_nudge(user_id: int) -> bool:
+    """Whether the member may be nudged. False for one deleted since the job read them."""
+    try:
+        response = get_f3_api_client().get(f"/v1/reminder/preferences/{user_id}")
+    except F3ApiError as error:
+        if is_api_not_found(error):
+            return False
+        raise
+    wants = safe_get(response, "preferences", NUDGE_PREFERENCE)
+    if not isinstance(wants, bool):
+        raise F3ApiError(0, "Unexpected response from preference read")
+    return wants
+
+
+def stop_nudges(user_id: int) -> None:
+    """Saves the member's "don't ask again" through the API, sent on their behalf."""
+    saved = get_f3_api_client().put(
+        f"/v1/me/preferences/{NUDGE_PREFERENCE}", json={"value": False}, acting_user_id=user_id
+    )
+    # Anything but the saved choice means it can't be confirmed.
+    if safe_get(saved, "preferences", NUDGE_PREFERENCE) is not False:
+        raise F3ApiError(0, "Unexpected response from preference save")
 
 
 def _build_dm_blocks(f3_name: str, home_region_name: str, other_region_name: str, new_region_id: int) -> list:
@@ -83,8 +116,9 @@ def send_home_region_nudges(force: bool = False):
     DM users who mostly post outside their home region, offering to switch it.
 
     A workspace with no installation is skipped. A workspace whose token lookup raises is logged
-    and recorded, the remaining users are still nudged, and a ``RuntimeError`` afterward reports
-    how many workspaces failed so the hourly runner records the incomplete run.
+    and recorded, and so is a member whose preferences can't be read, since they may have opted
+    out. The remaining users are still nudged, and a ``RuntimeError`` afterward reports how many
+    workspaces and members failed so the hourly runner records the incomplete run.
     """
     current_time = datetime.now(pytz.timezone("US/Central"))
     if not force and (current_time.day != NUDGE_DAY or current_time.hour != NUDGE_HOUR):
@@ -123,6 +157,8 @@ def send_home_region_nudges(force: bool = False):
                 Attendance.is_planned == False,  # noqa: E712
                 EventInstance.start_date >= cutoff_90,
                 User.home_region_id.isnot(None),
+                # The API refuses calls made as an inactive member, so they couldn't opt out.
+                User.status == User_Status.active,
             )
             .group_by(User.id, User.home_region_id, region_id_case)
             .all()
@@ -162,6 +198,7 @@ def send_home_region_nudges(force: bool = False):
     print(f"Found {len(user_rows)} users with recent activity. Checking qualification...")
     sent_count = 0
     failed_team_ids: set[str] = set()
+    unread_preferences = 0
 
     for user_id, activity_rows in user_rows.items():
         home_region_id = activity_rows[0].home_region_id
@@ -192,8 +229,6 @@ def send_home_region_nudges(force: bool = False):
         user_record = DbManager.get(User, user_id)
         if not user_record:
             continue
-        if safe_get(user_record.meta, USER_META_NUDGE_OPT_OUT):
-            continue
 
         team_id = org_to_team_id.get(home_region_id)
         if not team_id:
@@ -206,6 +241,21 @@ def send_home_region_nudges(force: bool = False):
         )
         if not slack_user:
             print(f"No Slack user found for user {user_id} in team {team_id}, skipping")
+            continue
+
+        try:
+            if not wants_nudge(user_id):
+                continue
+        except F3ApiError as e:
+            log_error_event(
+                logging.getLogger(__name__),
+                "slack.home_region_nudge.preference_failed",
+                e,
+                team_id=team_id,
+                user_id=user_id,
+                status=e.status_code,
+            )
+            unread_preferences += 1
             continue
 
         home_region_name = region_names.get(home_region_id, f"Region {home_region_id}")
@@ -245,8 +295,13 @@ def send_home_region_nudges(force: bool = False):
             )
 
     print(f"Home region nudge complete. Sent {sent_count} DMs.")
+    skipped = []
     if failed_team_ids:
-        raise RuntimeError(f"Home region nudges skipped for {len(failed_team_ids)} workspace(s)")
+        skipped.append(f"{len(failed_team_ids)} workspace(s)")
+    if unread_preferences:
+        skipped.append(f"{unread_preferences} member(s) whose preferences couldn't be read")
+    if skipped:
+        raise RuntimeError(f"Home region nudges skipped for {' and '.join(skipped)}")
 
 
 def _team_id_from_body(body: dict) -> Optional[str]:
@@ -278,8 +333,7 @@ def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, con
     new_region_id = int(body["actions"][0]["value"])
     user_record, _ = _get_user_from_body(body)
     if not user_record:
-        logger.error("Could not find user for home region switch action")
-        return
+        raise UnlinkedSlackIdentityError()
 
     region = DbManager.get(Org, new_region_id)
     region_name = region.name if region else f"Region {new_region_id}"
@@ -289,10 +343,9 @@ def handle_home_region_switch(body: dict, client: WebClient, logger: Logger, con
     except F3ApiError as error:
         if error.status_code not in (400, 404, 409):
             raise
-        message, summary, code = describe_refusal(error, {}, SWITCH_FAILED)
-        # Only the API's own NOT_FOUND is a refusal; any other 404 (wrong base URL, missing route) is a fault.
-        if error.status_code == 404 and code != "NOT_FOUND":
+        if error.status_code == 404 and not is_api_not_found(error):
             raise
+        message, summary, _ = describe_refusal(error, {}, SWITCH_FAILED)
         logger.warning(
             f"slackbot.home_region_nudge.switch_refused status={error.status_code} {summary} "
             f"team_id={_team_id_from_body(body)} user_id={user_record.id}"
@@ -335,15 +388,13 @@ def handle_home_region_dismiss(body: dict, client: WebClient, logger: Logger, co
 
 
 def handle_home_region_opt_out(body: dict, client: WebClient, logger: Logger, context: dict, region_record):
-    """Handle the 'No, don't ask again' button — set opt-out flag and update the DM."""
+    """Save the choice through the API as the member who tapped, then update the DM. If the save fails, the error
+    reaches the shared handler and the buttons stay, so the member can tap again."""
     user_record, _ = _get_user_from_body(body)
     if not user_record:
-        logger.error("Could not find user for home region opt-out action")
-        return
+        raise UnlinkedSlackIdentityError()
 
-    meta = user_record.meta or {}
-    meta[USER_META_NUDGE_OPT_OUT] = True
-    DbManager.update_record(User, user_record.id, {User.meta: meta})
+    stop_nudges(user_record.id)
 
     try:
         client.chat_update(
