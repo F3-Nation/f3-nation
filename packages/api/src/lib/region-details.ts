@@ -6,7 +6,7 @@ import { websiteUrlSchema } from "@acme/validators";
 
 import { logError } from "../logger";
 import type { Context } from "../shared";
-import { getPgError, isForeignKeyViolationError } from "./user";
+import { getPgError } from "./user";
 
 const MAX_ID = 2_147_483_647;
 
@@ -113,11 +113,7 @@ const regionAdminIds = async (tx: Tx, regionId: number, adminRoleId: number) =>
       .orderBy(asc(schema.rolesXUsersXOrg.userId))
   ).map(({ userId }) => userId);
 
-/**
- * Writes only the difference, so history shows who really gained or lost the
- * role. The caller must hold the region's row lock: a role grant's foreign key
- * locks that row too, so nobody else can add one between the read and the write.
- */
+/** Writes only the difference, so history shows who really gained or lost the role. */
 const saveAdmins = async (
   tx: Tx,
   regionId: number,
@@ -131,6 +127,26 @@ const saveAdmins = async (
     (id) => current.has(id) && !wanted.has(id),
   );
 
+  if (toAdd.length > 0) {
+    // Only new admins are checked, so someone who became inactive while an
+    // admin doesn't block every later save. The lock keeps their accounts
+    // active until this save commits. It is taken before writing any role
+    // because a user edit locks the user first and then changes their roles,
+    // and the opposite order could deadlock with it.
+    const active = await tx
+      .select({ id: schema.users.id })
+      .from(schema.users)
+      .where(
+        and(inArray(schema.users.id, toAdd), eq(schema.users.status, "active")),
+      )
+      .orderBy(asc(schema.users.id))
+      .for("share");
+    if (active.length < toAdd.length) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "One of the chosen admins doesn't have an active F3 account",
+      });
+    }
+  }
   if (toRemove.length > 0) {
     await tx
       .delete(schema.rolesXUsersXOrg)
@@ -143,26 +159,17 @@ const saveAdmins = async (
       );
   }
   if (toAdd.length > 0) {
-    // Only new admins are checked, so someone who became inactive while an
-    // admin doesn't block every later save.
-    const active = await tx
-      .select({ id: schema.users.id })
-      .from(schema.users)
-      .where(
-        and(inArray(schema.users.id, toAdd), eq(schema.users.status, "active")),
-      );
-    if (active.length < toAdd.length) {
-      throw new ORPCError("BAD_REQUEST", {
-        message: "One of the chosen admins doesn't have an active F3 account",
-      });
-    }
-    await tx.insert(schema.rolesXUsersXOrg).values(
-      toAdd.map((userId) => ({
-        userId,
-        orgId: regionId,
-        roleId: adminRoleId,
-      })),
-    );
+    // One of them may have been made an admin elsewhere since the list was read.
+    await tx
+      .insert(schema.rolesXUsersXOrg)
+      .values(
+        toAdd.map((userId) => ({
+          userId,
+          orgId: regionId,
+          roleId: adminRoleId,
+        })),
+      )
+      .onConflictDoNothing();
   }
 };
 
@@ -193,7 +200,9 @@ export const saveRegionDetails = async (
         .select({ orgType: schema.orgs.orgType })
         .from(schema.orgs)
         .where(eq(schema.orgs.id, id))
-        .for("update");
+        // Blocks other edits of the region but not role grants on it: waiting
+        // for those could deadlock with an edit of a user being made an admin.
+        .for("no key update");
       if (!region) {
         throw new ORPCError("NOT_FOUND", { message: "Region not found" });
       }
@@ -242,11 +251,6 @@ export const saveRegionDetails = async (
     });
   } catch (error) {
     if (error instanceof ORPCError) throw error;
-    if (isForeignKeyViolationError(error)) {
-      throw new ORPCError("CONFLICT", {
-        message: "One of the chosen admins no longer has an F3 account",
-      });
-    }
     // The raw error can carry the email being saved, so only its SQLSTATE is logged.
     logError("api.org.save_region_details_failed", {
       orgId: id,

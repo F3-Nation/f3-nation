@@ -104,7 +104,7 @@ def _refusal_message(error: F3ApiError, logger: Logger) -> str | None:
         if not get_f3_api_client().acts_for_users:
             return None
         message = {"UNAUTHORIZED": NOT_REGION_ADMIN, "ACTING_USER_INVALID": INACTIVE_ACCOUNT}.get(code)
-    elif error.status_code not in (400, 409) and code != "NOT_FOUND":
+    elif error.status_code != 400 and code != "NOT_FOUND":
         message = None
     if message:
         logger.warning(f"slackbot.region.save_refused status={error.status_code} {summary}")

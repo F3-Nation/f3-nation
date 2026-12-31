@@ -575,10 +575,14 @@ describe("org.saveRegionDetails", () => {
       return row!.waiting;
     };
 
-    /** Commits `change` only once `save` is blocked by it, then returns the save's outcome. */
+    /**
+     * Runs `next` and commits `change` only once `save` is blocked by it, then
+     * returns the save's outcome.
+     */
     const saveDuring = async <T>(
       change: (tx: Tx) => Promise<unknown>,
       save: () => Promise<T>,
+      next?: (tx: Tx) => Promise<unknown>,
     ) => {
       let outcome!: Promise<PromiseSettledResult<T>[]>;
       await db.transaction(async (tx) => {
@@ -588,6 +592,7 @@ describe("org.saveRegionDetails", () => {
           timeout: 3000,
           interval: 20,
         });
+        await next?.(tx);
       });
       return (await outcome)[0]!;
     };
@@ -639,25 +644,72 @@ describe("org.saveRegionDetails", () => {
       });
     });
 
-    it("reports a conflict when a new admin's account is deleted", async () => {
-      const regionId = await createOrg({ name: "Unchanged" });
+    it("doesn't deadlock with an edit that locks the new admin and then grants a role", async () => {
+      const regionId = await createOrg();
       const admin = await createUserWithRole("admin", regionId);
-      const deleted = await createUser();
+      const added = await createUser();
+      const editorRoleId = await roleId("editor");
       const client = await actingAs(admin);
 
       const outcome = await saveDuring(
-        (tx) => tx.delete(schema.users).where(eq(schema.users.id, deleted)),
+        (tx) =>
+          tx
+            .select({ id: schema.users.id })
+            .from(schema.users)
+            .where(eq(schema.users.id, added))
+            .for("update"),
+        () =>
+          client.org.saveRegionDetails({
+            id: regionId,
+            admins: { managedUserIds: [added], adminUserIds: [added] },
+          }),
+        (tx) =>
+          tx
+            .insert(schema.rolesXUsersXOrg)
+            .values({ userId: added, roleId: editorRoleId, orgId: regionId }),
+      );
+
+      expect(outcome).toMatchObject({ status: "fulfilled" });
+      expect(await storedRoles(regionId)).toEqual([
+        `admin:${admin}`,
+        `editor:${added}`,
+        `admin:${added}`,
+      ]);
+    });
+
+    it.each([
+      [
+        "deactivated",
+        (tx: Tx, id: number) =>
+          tx
+            .update(schema.users)
+            .set({ status: "inactive" })
+            .where(eq(schema.users.id, id)),
+      ],
+      [
+        "deleted",
+        (tx: Tx, id: number) =>
+          tx.delete(schema.users).where(eq(schema.users.id, id)),
+      ],
+    ])("saves nothing when a new admin's account is %s", async (_, change) => {
+      const regionId = await createOrg({ name: "Unchanged" });
+      const admin = await createUserWithRole("admin", regionId);
+      const added = await createUser();
+      const client = await actingAs(admin);
+
+      const outcome = await saveDuring(
+        (tx) => change(tx, added),
         () =>
           client.org.saveRegionDetails({
             id: regionId,
             name: "Half saved",
-            admins: { managedUserIds: [deleted], adminUserIds: [deleted] },
+            admins: { managedUserIds: [added], adminUserIds: [added] },
           }),
       );
 
       expect(outcome).toMatchObject({
         status: "rejected",
-        reason: { code: "CONFLICT" },
+        reason: { code: "BAD_REQUEST" },
       });
       expect((await storedOrg(regionId)).name).toBe("Unchanged");
       expect(await storedRoles(regionId)).toEqual([`admin:${admin}`]);

@@ -147,7 +147,6 @@ def test_a_failed_logo_upload_still_saves_the_rest_and_tells_the_user(form):
         ),
         (_api_error(F3ApiError, 400, "BAD_REQUEST"), "API reason"),
         (_api_error(F3ApiNotFoundError, 404, "NOT_FOUND"), "API reason"),
-        (_api_error(F3ApiError, 409, "CONFLICT"), "API reason"),
         (_api_error(F3ApiAuthError, 401, "UNAUTHORIZED"), region.NOT_REGION_ADMIN),
         (_api_error(F3ApiAuthError, 401, "ACTING_USER_INVALID"), region.INACTIVE_ACCOUNT),
     ],
