@@ -1,6 +1,10 @@
 # Host ports and container names can be overridden per checkout so several
 # worktrees can run side by side: `pnpm local:setup --slot N` writes them to the
 # root .env, which Compose reads automatically. Defaults are the values below.
+#
+# Every port is published on 127.0.0.1 only. These services have well-known
+# passwords or none, and a port published without an address is open to every
+# device on the same network.
 name: f3-local
 
 services:
@@ -13,7 +17,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-f3local}
       POSTGRES_DB: ${POSTGRES_DB:-f3nation}
     ports:
-      - "${F3_POSTGRES_PORT:-5433}:5432"
+      - "127.0.0.1:${F3_POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql
       - ./scripts/docker/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
@@ -28,11 +32,11 @@ services:
       retries: 10
 
   adminer:
-    image: adminer:6.3.1@sha256:f80d7046f15b716c3f04cd68a3572c649d26a6f1296784c038f4092bb6897ff7
+    image: adminer:6.3.2@sha256:9e38317aec122ba839744361d2d05d0ada789a2374973c78692473cb7b3785ae
     container_name: ${F3_CONTAINER_PREFIX:-f3}-adminer
     restart: unless-stopped
     ports:
-      - "${F3_ADMINER_PORT:-8080}:8080"
+      - "127.0.0.1:${F3_ADMINER_PORT:-8080}:8080"
     volumes:
       - ./scripts/docker/adminer-plugins.php:/var/www/html/index.php:ro
     depends_on:
@@ -44,7 +48,7 @@ services:
     container_name: ${F3_CONTAINER_PREFIX:-f3}-gcs
     restart: unless-stopped
     ports:
-      - "${F3_GCS_PORT:-9023}:9023"
+      - "127.0.0.1:${F3_GCS_PORT:-9023}:9023"
     volumes:
       - gcs_data:/data
     command: -scheme http -port 9023 -public-host localhost:${F3_GCS_PORT:-9023} -backend filesystem -filesystem-root /data
@@ -52,12 +56,61 @@ services:
   mailpit:
     # preview-env.yml reads this image (yq .services.mailpit.image) for the
     # api preview's SMTP sidecar; keep the service and key names.
-    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    image: axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721
     container_name: ${F3_CONTAINER_PREFIX:-f3}-mailpit
     restart: unless-stopped
     ports:
-      - "${F3_MAILPIT_SMTP_PORT:-1025}:1025" # SMTP — matches EMAIL_SERVER in the .env.example files
-      - "${F3_MAILPIT_UI_PORT:-8025}:8025" # Web UI (default http://localhost:8025) — read sent emails here
+      - "127.0.0.1:${F3_MAILPIT_SMTP_PORT:-1025}:1025" # SMTP — matches EMAIL_SERVER in the .env.example files
+      - "127.0.0.1:${F3_MAILPIT_UI_PORT:-8025}:8025" # Web UI (default http://localhost:8025) — read sent emails here
+
+  # Admin, Me and the API still sign in through auth2, so this runs its frozen
+  # release on F3_AUTH_PORT, built from the tag previews run
+  # (AUTH2_PREVIEW_TAG in .github/workflows/preview-env.yml; keep the two the
+  # same). The first `up` builds it, which takes a few minutes. apps/auth, the
+  # new provider, runs separately on F3_PROVIDER_PORT.
+  auth2:
+    build:
+      context: https://github.com/F3-Nation/f3-nation.git#auth@2.10.3
+      dockerfile: apps/Dockerfile.nextjs
+      args:
+        APP: auth
+    image: f3-local-auth2:2.10.3
+    container_name: ${F3_CONTAINER_PREFIX:-f3}-auth2
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${F3_AUTH_PORT:-3004}:8080"
+    environment:
+      DATABASE_HOST: postgres
+      DATABASE_PORT: "5432"
+      DATABASE_USER: ${POSTGRES_USER:-f3local}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-f3local}
+      DATABASE_NAME: ${POSTGRES_DB:-f3nation}
+      # The seeded editor key (LOCAL_API_KEYS in packages/db/src/local-seed-lib/data.ts).
+      API_KEY: local-api-key
+      AUTH_SECRET: local-dev-secret-at-least-32-chars-long
+      AUTH_TRUST_HOST: "true"
+      AUTH_URL: http://localhost:${F3_AUTH_PORT:-3004}
+      EMAIL_SERVER: smtp://mailpit:1025
+      EMAIL_FROM: noreply@f3nation.local
+      F3_CHANNEL: local
+      NEXT_PUBLIC_API_URL: http://host.docker.internal:${F3_API_PORT:-3001}
+      NEXT_PUBLIC_AUTH_URL: http://localhost:${F3_AUTH_PORT:-3004}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # A throwaway signing key made at each start, as previews do. A restart
+    # signs Admin and Me out.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        AUTH_JWT_PRIVATE_KEY="$$(node -e 'const { generateKeyPairSync } = require("node:crypto"); process.stdout.write(generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }))')"
+        export AUTH_JWT_PRIVATE_KEY
+        exec node server.js
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
 
 volumes:
   postgres_data:

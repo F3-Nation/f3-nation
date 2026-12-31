@@ -33,7 +33,9 @@ describe("sign out", () => {
     render(<SignOutButton />);
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(
-      screen.getByText("Every F3 app signs you out within an hour."),
+      screen.getByText(
+        "Web apps sign you out within an hour. Mobile apps stay signed in until you sign out in the app.",
+      ),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 

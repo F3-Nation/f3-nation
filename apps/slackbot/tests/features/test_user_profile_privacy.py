@@ -323,3 +323,13 @@ def test_save_profile_patches_the_members_own_profile_as_them(monkeypatch):
 
     assert result == {"user": {"id": 42}}
     api.patch.assert_called_once_with("/v1/me/profile", json={"f3Name": "Synthetic Test Pax"}, acting_user_id=42)
+
+
+def test_opt_out_without_a_region_does_not_clear_a_concurrent_assignment(submit):
+    values = _minimal_form_values()
+    values[user.USER_FORM_HOME_REGION][user.USER_FORM_HOME_REGION]["selected_option"] = None
+    result = submit.run(values)
+    member, fields = result.save.call_args.args
+    assert member == 42
+    assert fields["meta"][user.USER_EMERGENCY_INFO_SHARING] is False
+    assert "homeRegionId" not in fields

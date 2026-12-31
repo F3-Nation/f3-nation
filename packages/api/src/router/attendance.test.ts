@@ -964,6 +964,75 @@ describe("Attendance Router", () => {
       expect(result2.attendanceId).toBe(result1.attendanceId);
     });
 
+    it.each(["q", "co_q", "pax"] as const)(
+      "should keep an existing %s record when asked to keep existing",
+      async (existingType) => {
+        const { eventInstance, user } = (await plannedSignupFixture())!;
+        const existing = await createAttendanceOfType(
+          eventInstance.id,
+          user.id,
+          existingType,
+          true,
+        );
+
+        const result = await createTestClient().attendance.createPlanned({
+          eventInstanceId: eventInstance.id,
+          userId: user.id,
+          attendanceType: "pax",
+          keepExisting: true,
+        });
+
+        expect(result).toEqual({
+          success: true,
+          attendanceId: existing.id,
+          attendanceType: existingType,
+        });
+        expect(
+          await db
+            .select({ type: schema.attendance.attendanceType })
+            .from(schema.attendance)
+            .where(eq(schema.attendance.eventInstanceId, eventInstance.id)),
+        ).toEqual([{ type: existingType }]);
+      },
+    );
+
+    it("should create the record when asked to keep existing and there is none", async () => {
+      const { eventInstance, user } = (await plannedSignupFixture())!;
+
+      const result = await createTestClient().attendance.createPlanned({
+        eventInstanceId: eventInstance.id,
+        userId: user.id,
+        keepExisting: true,
+      });
+
+      expect(result.attendanceType).toBe("pax");
+      expect(
+        await db
+          .select({ type: schema.attendance.attendanceType })
+          .from(schema.attendance)
+          .where(eq(schema.attendance.eventInstanceId, eventInstance.id)),
+      ).toEqual([{ type: "pax" }]);
+    });
+
+    it("should change an existing type when not asked to keep it", async () => {
+      const { eventInstance, user } = (await plannedSignupFixture())!;
+      await createAttendanceOfType(eventInstance.id, user.id, "co_q", true);
+
+      const result = await createTestClient().attendance.createPlanned({
+        eventInstanceId: eventInstance.id,
+        userId: user.id,
+        attendanceType: "pax",
+      });
+
+      expect(result.attendanceType).toBe("pax");
+      expect(
+        await db
+          .select({ type: schema.attendance.attendanceType })
+          .from(schema.attendance)
+          .where(eq(schema.attendance.eventInstanceId, eventInstance.id)),
+      ).toEqual([{ type: "pax" }]);
+    });
+
     it("should let two concurrent identical sign-ups both succeed with one record", async () => {
       const { ao } = await createTestAO();
       if (!ao) return;

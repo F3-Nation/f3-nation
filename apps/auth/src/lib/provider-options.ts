@@ -19,7 +19,7 @@ import { jwt } from "better-auth/plugins/jwt";
 
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 
-import { betterAuthSchema, eq } from "@acme/db";
+import { betterAuthSchema, eq, lte, or, sql } from "@acme/db";
 
 type AuthDb = PostgresJsDatabase<Record<string, unknown>>;
 
@@ -28,11 +28,15 @@ export interface AuthOptionsInput {
   baseURL: string;
   secret: string;
   /**
-   * F3_API_AUDIENCE: the API's resource identifier. Env validation requires it
-   * at runtime; it is missing only while `next build` loads the routes with
-   * validation skipped, and the plugin can't start with an empty resource.
+   * F3_API_AUDIENCE: the API's resource identifier. Required, except while
+   * `next build` loads the routes with env validation skipped.
    */
   apiAudience: string | undefined;
+  /**
+   * True only during `next build`, which constructs the provider once
+   * without its environment. Then a missing apiAudience is allowed.
+   */
+  building?: boolean;
   /** Delivers an emailed sign-in code. */
   sendSignInCode: (email: string, code: string) => Promise<void>;
   /** Accept plain-http localhost redirect URIs (local development only). */
@@ -101,6 +105,9 @@ async function needsOnboarding(
 
 export function buildAuthOptions(input: AuthOptionsInput) {
   const { db } = input;
+  if (!input.apiAudience && !input.building) {
+    throw new Error("F3_API_AUDIENCE is not set");
+  }
 
   return {
     baseURL: input.baseURL,
@@ -127,7 +134,7 @@ export function buildAuthOptions(input: AuthOptionsInput) {
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === SEND_CODE_PATH) {
-          await countCodeSend(ctx);
+          await countCodeSend(db, ctx);
         } else if (AUTHORIZE_PATHS.has(ctx.path)) {
           await endInactiveUsersSession(ctx);
         }
@@ -171,6 +178,10 @@ export function buildAuthOptions(input: AuthOptionsInput) {
         resources: input.apiAudience ? [input.apiAudience] : [],
         // No machine-to-machine tokens: every token is issued for a person.
         grantTypes: ["authorization_code", "refresh_token"],
+        // OpenID Connect only: refuse an authorize request that doesn't ask
+        // for `openid`. Without this, a request with no scope is granted every
+        // scope the client is registered for, offline_access included.
+        requireOpenId: true,
         // Refuses tokens for a user who is not active, on every grant. A
         // native app's offline_access refresh token isn't tied to the session
         // that endInactiveUsersSession ends, and the plugin's refresh grant
@@ -202,38 +213,36 @@ type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 /**
  * Counts a code send against its address and refuses it with 429 once the
  * address has had CODE_SENDS_PER_ADDRESS codes in the window. Uses Better
- * Auth's own rate-limit table, keyed by address instead of IP and path.
+ * Auth's own rate-limit table, keyed by address instead of IP and path. One
+ * upsert claims the slot, so parallel sends can't both take the last one.
  */
-async function countCodeSend(ctx: HookContext) {
+async function countCodeSend(db: AuthDb, ctx: HookContext) {
   const body = ctx.body as { email?: unknown } | undefined;
   if (typeof body?.email !== "string") return;
   const key = `code-send:${body.email.trim().toLowerCase()}`;
-  const adapter = ctx.context.adapter;
   const now = Date.now();
-  const row = await adapter.findOne<{ count: number; lastRequest: number }>({
-    model: "rateLimit",
-    where: [{ field: "key", value: key }],
-  });
-  if (!row) {
-    await adapter.create({
-      model: "rateLimit",
-      data: { key, count: 1, lastRequest: now },
-    });
-    return;
-  }
-  const windowOpen = now - row.lastRequest < CODE_SEND_WINDOW_MS;
-  if (windowOpen && row.count >= CODE_SENDS_PER_ADDRESS) {
+  const table = betterAuthSchema.rateLimit;
+  const windowClosed = lte(table.lastRequest, now - CODE_SEND_WINDOW_MS);
+  const claimed = await db
+    .insert(table)
+    .values({ key, count: 1, lastRequest: now })
+    .onConflictDoUpdate({
+      target: table.key,
+      set: {
+        count: sql`CASE WHEN ${windowClosed} THEN 1 ELSE ${table.count} + 1 END`,
+        lastRequest: sql`CASE WHEN ${windowClosed} THEN ${now} ELSE ${table.lastRequest} END`,
+      },
+      setWhere: or(
+        windowClosed,
+        sql`${table.count} < ${CODE_SENDS_PER_ADDRESS}`,
+      ),
+    })
+    .returning({ count: table.count });
+  if (claimed.length === 0) {
     throw new APIError("TOO_MANY_REQUESTS", {
       message: "Too many codes sent to this address. Try again later.",
     });
   }
-  await adapter.update({
-    model: "rateLimit",
-    where: [{ field: "key", value: key }],
-    update: windowOpen
-      ? { count: row.count + 1 }
-      : { count: 1, lastRequest: now },
-  });
 }
 
 /**

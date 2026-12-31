@@ -140,6 +140,33 @@ const PriorLocationValues = z.object({
   locationDescription: z.string().nullish(),
 } satisfies PriorValuesShape<LocationFieldsType>);
 
+// Any text, with a blank one read as missing.
+const recordedText = optionalAddressField(z.string());
+
+// Location values a request carries for reference. Approving the request never
+// writes them to a location, and the forms that send them don't let anyone edit
+// them, so a value that breaks a rule must not block the request.
+const RecordedLocationValues = z.object({
+  ...PriorLocationValues.shape,
+  locationAddress: recordedText,
+  locationCity: recordedText,
+  locationState: recordedText,
+  locationZip: recordedText,
+  locationCountry: recordedText,
+} satisfies PriorValuesShape<LocationFieldsType>);
+
+// The AO and location of a workout being edited. The request doesn't change
+// them: they are recorded so Admin's review screen can show where the workout
+// is. The edit-workout form doesn't show them, so a stored value that breaks a
+// rule must not block the edit.
+const EditedEventContext = z.object({
+  ...PriorAOValues.shape,
+  ...RecordedLocationValues.shape,
+  aoName: recordedText,
+  aoLogo: recordedText,
+  aoWebsite: recordedText,
+} satisfies PriorValuesShape<AOFieldsType & LocationFieldsType>);
+
 // Base schema with common fields.
 export const BaseSchema = RequestInsertSchema.pick({
   requestType: true,
@@ -206,8 +233,7 @@ export const EditEventSchema = BaseSchema.extend({
   originalEventId: z.number().positive("Event ID is required"),
 })
   .extend(EventFields.partial().shape)
-  .extend(AOFields.partial().shape)
-  .extend(LocationFields.partial().shape)
+  .extend(EditedEventContext.shape)
   // Optional: `currentValues` carries the entity's prior values for the review
   // UI only (stripped before persistence). Optional so the admin normalizer no
   // longer has to fabricate an empty object just to satisfy the union. (#13)
@@ -278,7 +304,10 @@ export const MoveEventToDifferentAOSchema = BaseSchema.extend({
     .number()
     .positive("Target location ID is required")
     .optional(),
-}).extend(LocationFields.partial().shape);
+})
+  // Each value is recorded only when the destination AO's location has none for
+  // that field.
+  .extend(RecordedLocationValues.shape);
 
 export type MoveEventToDifferentAOType = z.infer<
   typeof MoveEventToDifferentAOSchema

@@ -12,7 +12,7 @@ import {
   updateRequests,
   users,
 } from "@acme/db/schema/schema";
-import { DayOfWeek, UserRole } from "@acme/shared/app/enums";
+import { DayOfWeek, EventCategory, UserRole } from "@acme/shared/app/enums";
 
 // USER SCHEMA
 // `created` and `updated` stay strings: the API returns them as Postgres
@@ -92,6 +92,10 @@ export const LocationSelectSchema = createSelectSchema(locations);
 
 // EVENT TYPE SCHEMA
 export const EventTypeInsertSchema = createInsertSchema(eventTypes, {
+  eventCategory: z.enum(EventCategory, {
+    error: ({ input }) =>
+      input == null || input === "" ? "Required" : "Invalid event category",
+  }),
   id: z.coerce.number().optional(),
   specificOrgId: z.coerce.number().nullish(),
   isActive: z.coerce.boolean().optional(),

@@ -83,18 +83,22 @@ the branch it created as `LOCAL_BRANCH`.
 
 Only with `--local-test`. Run [`pr-local-test`](../pr-local-test/SKILL.md) on the PR URL in a
 subagent with a fresh context, giving it the URL but not your reasoning, and tell it to return
-its results and draft review to you and never post them. Like `pr-review-inline`, it checks the
+its results and draft review to you and never post them. It checks the
 PR out in a worktree of its own: leave `WT` first (in Claude Code, `ExitWorktree` with
 `action: "keep"`) and return to it for the fixes.
 
 Fix what it found in one commit, re-run the checks the fixes touch and push. List any finding
 you didn't fix, with the reason, in the final report. This run is the author's self-check: it
-doesn't replace the local test a codeowner runs, so nothing about it is posted.
+doesn't replace a codeowner's review, so nothing about it is posted.
+
+If the subagent reports commits that need the user's approval, don't approve them: skip the
+local test, carry on, and list the commits in the final report.
 
 ## Phase 3: Mark ready
 
-**Every run:** with `--pr`, first run `bash scripts/gh-check.sh`. Then read the PR and note
-what it says:
+**Every run:** with `--pr`, first run the read check as Check 0 of `address-pr-comments`'
+[pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks) does, from `origin/main`:
+the current folder may be a checkout of someone else's PR. Then read the PR and note what it says:
 
 ```bash
 gh pr view <ref> --json number,url,author,state,isDraft,headRefName,baseRefName,headRefOid,headRepository,headRepositoryOwner
@@ -106,10 +110,10 @@ only after they pass the branch-name check in `address-pr-comments`'
 [pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks), which covers both
 branches.
 
-**Resuming with `--pr`:** stop unless the PR is open and its `author` is the signed-in `gh`
-account (`gh api user --jq .login`); someone else's PR goes through `address-pr-comments` on
-its own. Set up a worktree for its branch as `address-pr-comments` does in
-[Set Up the PR Worktree](../address-pr-comments/SKILL.md#step-2--set-up-the-pr-worktree).
+**Resuming with `--pr`:** stop unless the PR is open and Check 2 of `address-pr-comments`'
+[pre-flight](../address-pr-comments/SKILL.md#step-1--pre-flight-checks) prints `yours`; any other
+PR goes through `address-pr-comments` on its own. Set up a worktree for its branch as
+`address-pr-comments` does in [Set Up the PR Worktree](../address-pr-comments/SKILL.md#step-2--set-up-the-pr-worktree).
 That worktree is `WT` from here on, whether it is new or reused. Note the local branch it has
 checked out as `LOCAL_BRANCH`, and whether this run created it.
 

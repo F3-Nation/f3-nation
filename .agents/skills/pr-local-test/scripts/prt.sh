@@ -4,7 +4,7 @@
 # Bash 3.2 compatible (macOS default).
 # shellcheck disable=SC2016 # jq programs are single-quoted on purpose
 #
-#   bash prt.sh init <pr> [--keep]          create the sandbox (from inside the repo)
+#   bash prt.sh init <pr> [--keep] [--approved <sha>]  create the sandbox (from inside the repo)
 #   bash prt.sh setup <run-dir> [--at-base] install, local:setup (Docker, .env, migrate, seed)
 #   bash prt.sh serve <run-dir> <app> [dev|start] [--restart]
 #   bash prt.sh stop <run-dir> <app>
@@ -12,33 +12,103 @@
 #     (inherited settings the env files define are dropped; PRT_PASS="NAME ..." keeps chosen overrides)
 #   bash prt.sh psql <run-dir> [psql args]  psql into this run's database (stdin ok)
 #   bash prt.sh info <run-dir>              ports, URLs, server status
-#   bash prt.sh update <run-dir> [--scanned <sha>]  pull the PR's newest commits (keep-running)
+#   bash prt.sh update <run-dir> [--approved <sha>]  pull the PR's newest commits (keep-running)
 #   bash prt.sh down-db <run-dir>           delete this run's containers + data (then setup)
 #   bash prt.sh down <run-dir> [--keep-drafts]
 #   bash prt.sh list                        every run on this machine, with liveness
 #
-# When changing this script: never follow a symlink from the PR's checkout when
-# copying or writing files, and never let an inherited DATABASE_* setting reach
-# a run, which would point the sandbox at a remote database.
+# A PR's code runs here with the user's own files and logins in reach, so a sandbox is only ever
+# made for a PR the signed-in GitHub account opened, and commits made anywhere but this computer
+# wait for the user's approval.
+#
+# When changing this script: never add a way around the ownership check, never follow a
+# symlink from the PR's checkout when copying or writing files, and never let an inherited
+# DATABASE_* setting reach a run, which would point the sandbox at a remote database.
 set -euo pipefail
 
 ROOT="${PRT_ROOT:-/tmp/pr-local-test}" # PRT_ROOT is a test hook
 SLOTS="$ROOT/slots"
 APPS="map api admin me auth homepage"
 # repo variable (scripts/lib/local-ports.sh) : state key : offset in the run's port block
-PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth:4 F3_HOMEPAGE_PORT:homepage:5 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
+# auth2 is the frozen auth2 release that docker-compose.yml runs; "auth" is apps/auth, the new provider.
+PORTMAP="F3_MAP_PORT:map:0 F3_API_PORT:api:1 F3_ADMIN_PORT:admin:2 F3_ME_PORT:me:3 F3_AUTH_PORT:auth2:4 F3_HOMEPAGE_PORT:homepage:5 F3_PROVIDER_PORT:auth:6 F3_POSTGRES_PORT:postgres:10 F3_MAILPIT_SMTP_PORT:smtp:11 F3_MAILPIT_UI_PORT:mailpit:12 F3_GCS_PORT:gcs:13 F3_ADMINER_PORT:adminer:14"
 RUN_DIR_RE="^$ROOT/pr[0-9]+-[0-9a-f]{4}\$"
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# The SKILL.md Phase 2c rule: a fork, or an author outside the team, or an unknown author.
-is_gated() {
-  local cross="$1" assoc="$2"
-  case "$cross:$assoc" in
-    false:OWNER | false:MEMBER | false:COLLABORATOR) echo false ;;
-    *) echo true ;;
-  esac
+refuse_pr() {
+  echo "NOT_YOUR_PR=1"
+  echo "REASON=$1"
+  echo "Only your own pull requests run on this computer. Nothing was fetched or run."
+  exit 7
+}
+
+# Stops unless the PR in $1 (gh's JSON) was opened by the signed-in account, from this repository
+# or that account's own fork. Anything it can't read counts as someone else's.
+require_own_pr() {
+  local info="$1" me author head_owner
+  me=$(gh api user --jq .login 2>/dev/null) || me=""
+  [ -n "$me" ] || refuse_pr "couldn't read which GitHub account is signed in"
+  author=$(jq -r '.author.login // empty' <<<"$info")
+  [ "$author" = "$me" ] || refuse_pr "opened by ${author:-an unknown account}, and you're signed in as $me"
+  [ "$(jq -r .isCrossRepository <<<"$info")" != false ] || return 0
+  head_owner=$(jq -r '.headRepositoryOwner.login // empty' <<<"$info")
+  [ "$head_owner" = "$me" ] || refuse_pr "its branch is in a fork owned by ${head_owner:-an unknown account}"
+}
+
+# Commits this computer made, from Git's local logs of HEAD and the branches. A pushed commit's
+# author is only text its maker chose, while a fetch never logs a "commit". Rebased and
+# cherry-picked commits are left out: they can carry someone else's change, and the log doesn't
+# say whose. An amended commit counts only when the one it replaced does.
+local_commits() {
+  local dir
+  dir=$(git -C "$MAIN" rev-parse --path-format=absolute --git-common-dir) || return 1
+  { find "$dir/logs/HEAD" "$dir/logs/refs/heads" "$dir"/worktrees/*/logs/HEAD -type f -exec cat {} + 2>/dev/null || true; } \
+    | awk -F'\t' '
+        { split($1, f, " ") }
+        $2 ~ /^commit( \((initial|merge)\))?: / { made[f[2]] = 1 }
+        $2 ~ /^commit \(amend\): / && (f[1] in made) { made[f[2]] = 1 }
+        END { for (c in made) print c }'
+}
+
+# Prints each commit in head $1 that isn't in main ($2) or already tested ($3, optional), wasn't
+# made on this computer, and isn't a merge Git reproduces exactly from its two parents. Those
+# parents are listed on their own when they need it.
+unrecognized_commits() {
+  local head="$1" main="$2" tested="${3:-}" list made c p1 p2 more tree
+  list=$(git -C "$MAIN" rev-list --parents "$head" "^$main" ${tested:+"^$tested"}) || return 1
+  made=$(local_commits) || return 1
+  while read -r c p1 p2 more; do
+    [ -n "$c" ] || continue
+    ! grep -qxF "$c" <<<"$made" || continue
+    if [ -n "$p2" ] && [ -z "$more" ] && tree=$(git -C "$MAIN" merge-tree --write-tree "$p1" "$p2" 2>/dev/null); then
+      [ "${tree%%$'\n'*}" != "$(git -C "$MAIN" rev-parse "$c^{tree}")" ] || continue
+    fi
+    echo "$c"
+  done <<<"$list"
+}
+
+# Stops with NEEDS_APPROVAL unless every commit is recognized, or $4 is exactly the head $1. The
+# head's sha fixes its whole history, so approving it approves only the commits listed here.
+require_known_commits() {
+  local head="$1" main="$2" tested="$3" approved="$4" unknown
+  unknown=$(unrecognized_commits "$head" "$main" "$tested") \
+    || die "can't check who made this PR's commits; nothing from the PR was run"
+  [ -n "$unknown" ] && [ "$approved" != "$head" ] || return 0
+  echo "NEEDS_APPROVAL=$head"
+  echo "This repository has no record of these commits being made on this computer. Nothing from the PR was run."
+  # Names and subjects are the committer's text, so terminal control characters are dropped.
+  # shellcheck disable=SC2086 # one argument per sha
+  git -C "$MAIN" log --no-walk=unsorted --format='  %H %an: %s' $unknown | LC_ALL=C tr -d '\000-\011\013-\037\177'
+  exit 6
+}
+
+# A run made without the ownership check may hold someone else's code: it can be inspected and
+# removed, never run.
+require_own_run() {
+  [ "$(st '.own // false')" = true ] \
+    || die "this run doesn't record that the PR is yours, so nothing in it runs; remove it with: down $RUN_DIR"
 }
 
 # A run's state.json decides what load sources and down deletes, so the root must be ours alone.
@@ -48,21 +118,31 @@ check_root() {
   chmod 700 "$ROOT"
 }
 
+# Does anything answer at address $1, port $2?
+answers() { (exec 3<>"/dev/tcp/$1/$2") 2>/dev/null; }
+# Every listener, from `ss`, which leaves out the pid of another user's program. Fails without `ss`,
+# or when it fails, and then `lsof` is asked, which leaves out such a program altogether.
+all_listeners() { command -v ss >/dev/null 2>&1 && ss -ltnp 2>/dev/null; }
 listening() {
-  if command -v lsof >/dev/null 2>&1; then
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1
+  local all
+  if all=$(all_listeners); then
+    grep -qE "[:.]$1[[:space:]]" <<<"$all"
   else
-    ss -ltn 2>/dev/null | grep -qE "[:.]$1[[:space:]]"
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1 || answers 127.0.0.1 "$1" || answers ::1 "$1"
   fi
 }
 
 st() { jq -r "$1" "$RUN_DIR/state.json"; }
 
+# Each step is checked, because `set -e` is off inside a function called before `||`.
 st_set() {
   local tmp
-  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX")
-  jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp"
-  mv "$tmp" "$RUN_DIR/state.json"
+  tmp=$(mktemp "$RUN_DIR/.state.XXXXXX") || return 1
+  if jq "$@" "$RUN_DIR/state.json" | jq --arg t "$(now)" '.updated_at = $t' >"$tmp" && mv "$tmp" "$RUN_DIR/state.json"; then
+    return 0
+  fi
+  rm -f "$tmp"
+  return 1
 }
 
 # Variable names an env file declares, commented-out examples included: a template that only
@@ -94,9 +174,9 @@ isolate_env() {
   done
 }
 
-# Loads a run: its paths, its Node, and its ports (the worktree's root .env,
-# which Compose, local:setup and the apps' dev scripts all read).
-load() {
+# Reads a run's paths from its state, without evaluating anything in its worktree. Enough to
+# inspect or stop a run that may hold someone else's code.
+load_run() {
   RUN_DIR="${1:-}"
   RUN_DIR="${RUN_DIR%/}"
   [[ "$RUN_DIR" =~ $RUN_DIR_RE ]] || die "not a run dir: '$RUN_DIR'"
@@ -105,6 +185,15 @@ load() {
   WT=$(st .wt)
   MAIN=$(st .main)
   PROJECT=$(st .compose_project)
+  st_set '.'
+}
+
+# Loads a run in order to run its code: its paths, its Node, and its ports (the worktree's root
+# .env, which Compose, local:setup and the apps' dev scripts all read). Sourcing that file runs
+# whatever is in it, so the ownership check comes first.
+load() {
+  load_run "$1"
+  require_own_run
   PATH="$(st .path_prefix):$PATH"
   isolate_env
   local k pass="${PRT_PASS:-}" kept=""
@@ -118,16 +207,52 @@ load() {
   # shellcheck disable=SC2163 # kept holds quoted NAME=value words
   [ -z "$kept" ] || eval "export $kept"
   set +a
-  st_set '.'
 }
 
 port() { st ".ports.$1"; }
 
 pg_container() { docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter "label=com.docker.compose.service=postgres" | head -1; }
 
+# Did process group $1 start program $2? The program can be in a process group of its own, so this
+# follows its parents.
+started_by() {
+  local pid="$2" pgid ppid
+  while [ "${pid:-0}" -gt 1 ]; do
+    read -r pgid ppid < <(ps -o pgid=,ppid= -p "$pid" 2>/dev/null) || return 1
+    [ "$pgid" != "$1" ] || return 0
+    pid=$ppid
+  done
+  return 1
+}
+# Did process group $1 start everything that listens on port $2? Two programs can share a port, one
+# on IPv4 and one on IPv6, and `localhost` can reach either.
+group_listens() {
+  local pid pids all found
+  if all=$(all_listeners); then
+    found=$(grep -E "[:.]$2[[:space:]]" <<<"$all")
+    ! grep -qv 'pid=' <<<"$found" || return 1
+    pids=$(grep -oE 'pid=[0-9]+' <<<"$found" | cut -d= -f2)
+  else
+    # One line per socket, such as `tIPv4 n127.0.0.1:3000`, after a line with its program's pid.
+    found=$(lsof -nP -iTCP:"$2" -sTCP:LISTEN -Fptn 2>/dev/null | awk '/^p/; /^t/ { t = $0 } /^n/ { print t, $0 }')
+    # A listener missing from the snapshot may be hidden or newly started; ownership is unconfirmed.
+    ! answers 127.0.0.1 "$2" || grep -qE ' n(127\.0\.0\.1|\*):' <<<"$found" || return 1
+    ! answers ::1 "$2" || grep -qE '^tIPv6 n(\[::1\]|\*):' <<<"$found" || return 1
+    pids=$(sed -n 's/^p//p' <<<"$found")
+  fi
+  [ -n "$pids" ] || return 1
+  for pid in $pids; do started_by "$1" "$pid" || return 1; done
+}
 group_alive() { kill -0 -- "-$1" 2>/dev/null; }
 
 # --------------------------------------------------------------------------- init
+delete_refs() {
+  local r
+  for r in "$1" "$1-base" "$1-main"; do
+    git -C "$MAIN" update-ref -d "$r" || echo "WARN=couldn't delete $r" >&2
+  done
+}
+
 # Node for a commit: the exact version from its Dockerfiles, else its .nvmrc. Sets NODE_V,
 # NODE_NOTE, NODE_BIN and PNPM_DIR; prints the reason and returns 3 when it can't.
 resolve_node() {
@@ -168,13 +293,31 @@ resolve_node() {
 }
 
 cmd_init() {
-  local pr="${1:-}" keep=false a
-  [[ "$pr" =~ ^[0-9]+$ ]] || die "usage: init <pr-number> [--keep]"
+  local pr="${1:-}" keep=false approved="" a
+  [[ "$pr" =~ ^[0-9]+$ ]] || die "usage: init <pr-number> [--keep] [--approved <sha>]"
   shift
-  for a in "$@"; do case "$a" in --keep) keep=true ;; *) die "unknown flag $a" ;; esac; done
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --keep) keep=true; shift ;;
+      --approved) approved="${2:-}"; [ -n "$approved" ] || die "--approved needs the approved head's full sha"; shift 2 ;;
+      *) die "unknown flag $1" ;;
+    esac
+  done
 
   MAIN=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || die "run init from inside the repo"
   MAIN=$(dirname "$MAIN")
+  local info base_ref head_oid repo_url
+  info=$(cd "$MAIN" && gh pr view "$pr" --json state,headRefOid,baseRefName,isCrossRepository,url,author,headRepositoryOwner) \
+    || die "gh can't read PR #$pr"
+  require_own_pr "$info"
+  # gh and origin can name different repositories, as in a clone of a fork. The same number is
+  # another PR there, so fetch from the repository of the PR that was just checked.
+  repo_url=$(jq -r '.url // ""' <<<"$info")
+  [[ "$repo_url" == */pull/"$pr" ]] || die "gh returned an unexpected link for PR #$pr: '$repo_url'"
+  repo_url=${repo_url%/pull/*}
+  base_ref=$(jq -r .baseRefName <<<"$info")
+  head_oid=$(jq -r .headRefOid <<<"$info")
+
   local run_id ref k=0 slot="" base e ok
   # The run dir is the claim on run_id and its refs: plain mkdir fails on an existing run, so a
   # suffix collision retries instead of reusing (and later cleaning up) another run's directory.
@@ -188,7 +331,7 @@ cmd_init() {
   done
   [ -n "$RUN_DIR" ] || die "couldn't claim a run directory for PR #$pr; try again"
   ref="refs/pr-local-test/$run_id"
-  cleanup_refs() { git -C "$MAIN" update-ref -d "$ref" 2>/dev/null || true; git -C "$MAIN" update-ref -d "$ref-base" 2>/dev/null || true; }
+  cleanup_refs() { delete_refs "$ref"; }
   # An interrupt or set -e exit before state.json exists would otherwise leak the slot, run dir,
   # worktree and refs. Disarmed once the state is written.
   init_cleanup() {
@@ -201,22 +344,17 @@ cmd_init() {
   trap init_cleanup EXIT
   k=0
 
-  local info base_ref head_oid
-  info=$(cd "$MAIN" && gh pr view "$pr" --json state,headRefOid,baseRefName,isCrossRepository,url) || die "gh can't read PR #$pr"
-  base_ref=$(jq -r .baseRefName <<<"$info")
-  head_oid=$(jq -r .headRefOid <<<"$info")
-  local assoc gated
-  assoc=$(cd "$MAIN" && gh api "repos/{owner}/{repo}/pulls/$pr" --jq .author_association 2>/dev/null) || assoc=""
-  gated=$(is_gated "$(jq -r .isCrossRepository <<<"$info")" "$assoc")
-
-  git -C "$MAIN" fetch -q origin "+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" \
-    || git -C "$MAIN" fetch -q origin "+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" \
+  local refspecs=("+refs/pull/$pr/head:$ref" "+refs/heads/$base_ref:$ref-base" "+refs/heads/main:$ref-main")
+  git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
+    || git -C "$MAIN" fetch -q --no-tags "$repo_url" "${refspecs[@]}" \
     || die "fetch of PR #$pr failed"
-  local pr_sha base_sha merge_base head_note=""
+  local pr_sha base_sha merge_base
   pr_sha=$(git -C "$MAIN" rev-parse "$ref")
+  [ "$pr_sha" = "$head_oid" ] \
+    || die "PR #$pr changed while it was being read: GitHub reported $head_oid, then sent $pr_sha; run init again"
   base_sha=$(git -C "$MAIN" rev-parse "$ref-base")
   merge_base=$(git -C "$MAIN" merge-base "$pr_sha" "$base_sha")
-  [ "$pr_sha" = "$head_oid" ] || head_note="GitHub reports head $head_oid but fetch got $pr_sha (push in flight?)"
+  require_known_commits "$pr_sha" "$(git -C "$MAIN" rev-parse "$ref-main")" "" "$approved"
 
   # The sandbox relies on per-checkout ports (local:setup --slot support).
   if ! git -C "$MAIN" cat-file -e "$pr_sha:scripts/lib/local-ports.sh" 2>/dev/null; then
@@ -272,15 +410,15 @@ cmd_init() {
   jq -n \
     --arg run_id "$run_id" --argjson pr "$pr" --arg main "$MAIN" --arg wt "$RUN_DIR/wt" \
     --arg url "$(jq -r .url <<<"$info")" --arg pr_state "$(jq -r .state <<<"$info")" \
-    --argjson cross "$(jq .isCrossRepository <<<"$info")" --argjson gated "$gated" \
+    --argjson cross "$(jq .isCrossRepository <<<"$info")" \
     --arg pr_sha "$pr_sha" --arg base_ref "$base_ref" --arg base_sha "$base_sha" --arg merge_base "$merge_base" \
-    --arg head_note "$head_note" --argjson slot "$slot" --argjson ports "$ports" \
+    --argjson slot "$slot" --argjson ports "$ports" \
     --arg project "$project" --argjson keep "$keep" --arg node_v "$node_v" --arg node_note "$node_note" \
     --arg path_prefix "$node_bin:$pnpm_dir" --arg owner_pid "$owner_pid" --arg owner_cmd "$owner_cmd" \
-    --arg ref "$ref" --arg t "$(now)" \
-    '{run_id:$run_id, pr:$pr, url:$url, pr_state:$pr_state, cross_repo:$cross, gated:$gated, main:$main, wt:$wt,
+    --arg ref "$ref" --arg repo_url "$repo_url" --arg t "$(now)" \
+    '{run_id:$run_id, pr:$pr, url:$url, repo_url:$repo_url, pr_state:$pr_state, cross_repo:$cross, own:true, main:$main, wt:$wt,
       pr_sha:$pr_sha, tested_sha:$pr_sha, base_ref:$base_ref, base_sha:$base_sha, merge_base:$merge_base,
-      head_note:$head_note, git_ref:$ref, slot:$slot, ports:$ports,
+      git_ref:$ref, slot:$slot, ports:$ports,
       compose_project:$project, keep:$keep, node_version:$node_v, node_note:$node_note,
       path_prefix:$path_prefix, owner_pid:$owner_pid, owner_cmd:$owner_cmd,
       phase:"init", servers:[], db_mode:null, created_at:$t, updated_at:$t}' \
@@ -296,13 +434,15 @@ cmd_init() {
   echo "PORT_BLOCK=$base"
   echo "ACTIVE_RUNS=$active"
   echo "KEEP=$keep"
-  [ -z "$head_note" ] || echo "WARN=$head_note"
 }
 
 # --------------------------------------------------------------------------- setup
+# Lefthook's install script writes the hooks that every checkout of this repository shares, so they
+# would run this run's copy of Lefthook on the user's own commits. It skips that when CI is set,
+# unless LEFTHOOK is 1 or true.
 pnpm_install() {
   local sha; sha=$(git -C "$WT" rev-parse --short HEAD)
-  (cd "$WT" && pnpm install --frozen-lockfile) >"$RUN_DIR/logs/install-$sha.log" 2>&1 \
+  (cd "$WT" && env -u LEFTHOOK CI=true pnpm install --frozen-lockfile) >"$RUN_DIR/logs/install-$sha.log" 2>&1 \
     || { tail -30 "$RUN_DIR/logs/install-$sha.log"; die "pnpm install failed at $sha"; }
 }
 
@@ -408,6 +548,45 @@ cmd_setup() {
 }
 
 # --------------------------------------------------------------------------- servers
+# Prints start script $1 changed to listen on port $2, so a run never collides with another
+# checkout. `serve` listens on every network interface unless it is given an address, so it always
+# gets the loopback one.
+start_command() {
+  local cmd
+  if [[ "$1" =~ (^|[^[:alnum:]_.-])serve([^[:alnum:]_.-]|$) ]]; then
+    serve_command "$1" "$2"
+    return
+  fi
+  cmd=$(printf '%s' "$1" | sed -E "s/(^|[[:space:]])(-p|--port)([[:space:]]+|=)[^[:space:]]+/\\1\\2 $2/") || return 1
+  if [ "$cmd" = "$1" ] && [[ "$1" == *"next "* ]]; then cmd="$1 -p $2"; fi
+  printf '%s\n' "$cmd"
+}
+
+# Accepts only settings, a known launcher, `serve` and plain arguments. In any other script the
+# address could go to the wrong program, or a second server could be left without one. `pnpm serve`
+# and `pnpm with-env serve` are refused because each can run a package script, which may bring an
+# address of its own or drop this one. So is a version, as in `serve@14`: when its port is taken,
+# `serve` moves to another one, and some versions then listen everywhere.
+serve_command() {
+  local safe='[A-Za-z0-9_./:=@-]' port="$2" form cmd word args=() kept=""
+  form="^(([A-Za-z_][A-Za-z0-9_]*=$safe* +)*((npx|pnpm exec) +)?([A-Za-z0-9_./-]*/)?serve)(( +$safe+)*)\$"
+  [[ "$1" =~ $form ]] || return 1
+  cmd="${BASH_REMATCH[1]}"
+  read -ra args <<<"${BASH_REMATCH[6]}" || return 1
+  # It opens every address it is given, so all of them are left out before the run's one is added.
+  set -- ${args[@]+"${args[@]}"}
+  while [ $# -gt 0 ]; do
+    word="$1"; shift
+    case "$word" in
+      -l | --listen | -p | --port) [ $# -gt 0 ] && [[ "$1" != -* ]] || return 1; shift ;;
+      --listen=* | --port=* | -l=* | -p=*) ;;
+      --?* | -[A-Za-z] | [!-]*) kept="$kept $word" ;;
+      *) return 1 ;; # such as -sl, which is -s and -l in one
+    esac
+  done
+  printf '%s\n' "$cmd -l tcp://127.0.0.1:$port$kept"
+}
+
 cmd_serve() {
   load "$1"
   local app="${2:-}" mode="${3:-dev}" restart=false
@@ -419,7 +598,7 @@ cmd_serve() {
   p=$(port "$app")
   if [ "$(jq -r --arg a "$app" '[.servers[] | select(.app == $a)] | length' "$RUN_DIR/state.json")" != 0 ]; then
     $restart || die "$app already started; pass --restart"
-    stop_app "$app"
+    stop_or_die "$app"
   fi
   pkg=$(jq -r .name "$dir/package.json")
   script=$(jq -r --arg m "$mode" '.scripts[$m] // empty' "$dir/package.json")
@@ -432,57 +611,140 @@ cmd_serve() {
   else
     (cd "$WT" && pnpm --filter "$pkg" build) >"$RUN_DIR/logs/$app-build.log" 2>&1 \
       || { tail -30 "$RUN_DIR/logs/$app-build.log"; die "$app build failed"; }
-    # Some start scripts hard-code a port: rewrite the flag, or add one for `next start`.
-    cmd=$(printf '%s' "$script" | sed -E "s/(^|[[:space:]])(-p|--port|-l)([[:space:]]+|=)[^[:space:]]+/\1\2 $p/")
-    if [ "$cmd" = "$script" ] && printf '%s' "$script" | grep -q 'next '; then cmd="$script -p $p"; fi
+    cmd=$(start_command "$script" "$p") || die "couldn't set the port in $app's start script: $script"
+    # A build takes long enough for another program to take the port.
+    ! listening "$p" || die "port $p is already in use (lsof -nP -iTCP:$p -sTCP:LISTEN); not starting $app"
   fi
   export PRT_CMD="$cmd"
   pgid=$(cd "$dir" && PORT=$p bash -c 'set -m; nohup pnpm exec sh -c "$PRT_CMD" >"$0" 2>&1 </dev/null & echo $!' "$log")
   started=$(proc_start "$pgid")
   st_set --arg a "$app" --argjson port "$p" --arg m "$mode" --argjson g "$pgid" --arg s "$started" --arg l "$log" --arg c "$cmd" \
     '.servers += [{app:$a, port:$port, mode:$m, pgid:$g, started:$s, log:$l, command:$c}] | .phase = "testing"'
-  local i=0
+  local i limit="${PRT_START_SECONDS:-240}" # PRT_START_SECONDS is a test hook
+  local end=$((SECONDS + limit)) # the port checks take time too
   until listening "$p"; do
     group_alive "$pgid" || { tail -30 "$log"; die "$app exited before listening — see $log"; }
-    [ $i -lt 240 ] || { tail -30 "$log"; die "$app not listening on $p after 240s"; }
-    sleep 2; i=$((i + 2))
+    # It may be up on another port.
+    [ "$SECONDS" -lt "$end" ] || { stop_or_die "$app"; tail -30 "$log" || true; die "$app not listening on $p after ${limit}s, so it was stopped"; }
+    sleep 2
+  done
+  # Retry, because a listener can end between being listed and having its parents checked.
+  i=0
+  until group_listens "$pgid" "$p"; do
+    i=$((i + 1))
+    [ $i -lt 3 ] || { stop_or_die "$app"; die "couldn't confirm that $app is the only program on port $p, so it was stopped"; }
+    sleep 0.5
   done
   echo "SERVING $app ($mode) at http://localhost:$p  pgid=$pgid  log=$log"
 }
 
 proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
 
-# A saved group number can be reused by an unrelated job. Its leader was started by this run, so
-# a live leader must match the saved start time. A group outliving its leader can only be the
-# original one: the kernel doesn't reuse a pid that is still a process group id.
-group_is_ours() {
-  local g="$1" want="$2" have
-  have=$(proc_start "$g")
-  [ -z "$have" ] || { [ -n "$want" ] && [ "$have" = "$want" ]; }
+# Is `-<group>` or `<pid>` $1 still the one that started at $2? 0 yes, 1 no, 2 can't tell. A saved
+# number can be reused by an unrelated program, so its start time must match. A group outliving its
+# leader can only be the original one: the kernel doesn't reuse a pid that is still a process group id.
+same_target() {
+  local pid="${1#-}" want="$2" have
+  have=$(proc_start "$pid") || have=""
+  if [ -n "$have" ]; then
+    [ "$have" = "$want" ] || return 1
+  elif kill -0 -- "$pid" 2>/dev/null; then
+    return 2
+  else
+    case "$1" in -*) ;; *) return 1 ;; esac
+  fi
 }
 
-kill_group() {
-  local g="$1" started="${2:-}" i=0
-  group_alive "$g" || return 0
-  group_is_ours "$g" "$started" || { echo "SKIPPED process group $g: it no longer matches the process this run started" >&2; return 0; }
-  kill -TERM -- "-$g" 2>/dev/null || true
-  while group_alive "$g" && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
-  group_alive "$g" || return 0
-  kill -KILL -- "-$g" 2>/dev/null || true
-  i=0
-  while group_alive "$g" && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
-  ! group_alive "$g"
+# What group $1's programs started outside that group, as `pnpm exec` does: a `<pid>` and its start
+# time per line. Only parents that are all still running show that, so any other program in the same
+# groups is listed as `?<pid>`.
+started_outside() {
+  local table
+  table=$(ps -Ao pid=,ppid=,pgid=,lstart=) && [ -n "$table" ] || return 1
+  awk -v g="$1" '
+    function ours(p,  i) {
+      for (i = 0; i < NR && p > 1 && (p in group); i++) {
+        if (group[p] == g) return 1
+        p = parent[p]
+      }
+      return 0
+    }
+    {
+      pid = $1; parent[pid] = $2; group[pid] = $3
+      sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, ""); sub(/ +$/, ""); started[pid] = $0
+    }
+    END {
+      for (p in group) if (group[p] != g && ours(p)) { mine[p] = 1; joined[group[p]] = 1; print p "\t" started[p] }
+      for (p in group) if ((group[p] in joined) && !(p in mine)) print "?" p "\t" started[p]
+    }' <<<"$table"
+}
+# Stops `-<group>` or `<pid>` $1 if it still is the one that started at $2.
+stop_target() {
+  local signal i same
+  for signal in TERM KILL; do
+    kill -0 -- "$1" 2>/dev/null || return 0
+    # Checked before each signal: the number can be reused while the first one is waited on.
+    same=0
+    same_target "$1" "$2" || same=$?
+    [ "$same" != 1 ] || echo "SKIPPED $(target_name "$1"): it no longer matches the process this run started" >&2
+    [ "$same" = 0 ] || return 0
+    kill "-$signal" -- "$1" 2>/dev/null || true
+    i=0
+    while kill -0 -- "$1" 2>/dev/null && [ $i -lt 10 ]; do sleep 1; i=$((i + 1)); done
+  done
+}
+target_name() { case "$1" in -*) echo "process group ${1#-}" ;; *) echo "process $1" ;; esac; }
+left_running() {
+  local look="ps -o pid,ppid,pgid,command -p $1"
+  case "$1" in -*) look="pgrep -lg ${1#-}" ;; esac
+  echo "LEFT RUNNING $(target_name "$1"): couldn't stop it, or confirm that this run started it. To look at it: $look" >&2
 }
 
+# Stops app $1 and the programs that it verifiably started. LEFT is then whatever else may be this
+# run's and still runs. It is named, and stays in the app's record so a later stop names it again.
+# UNSAVED is $1 if the record couldn't be updated.
+LEFT="" UNSAVED=""
 stop_app() {
-  local app="$1" g started
-  while IFS=$'\t' read -r g started; do
-    [ -z "$g" ] || kill_group "$g" "$started" || die "$app (pgid $g) didn't exit"
-  done < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json")
-  st_set --arg a "$app" '.servers |= map(select(.app != $a))'
+  local app="$1" g started target found="" same=0
+  LEFT="" UNSAVED=""
+  IFS=$'\t' read -r g started < <(jq -r --arg a "$app" '.servers[] | select(.app == $a) | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json") || return 0
+  # Listed first: once a parent ends, nothing shows what it started.
+  if group_alive "$g"; then
+    same_target "-$g" "$started" || same=$?
+    if [ "$same" = 2 ] || { [ "$same" = 0 ] && ! found=$(started_outside "$g"); }; then
+      LEFT="-$g"
+      left_running "$LEFT"
+      return 0
+    fi
+  fi
+  found=$(printf '%s\n' "-$g"$'\t'"$started" "$found" "$(jq -r --arg a "$app" '.servers[] | select(.app == $a) | .left // empty' "$RUN_DIR/state.json")" \
+    | awk 'NF { key = $0; sub(/^\?/, "", key); if (!seen[key]++) print }')
+  while IFS=$'\t' read -r target started; do
+    case "$target" in "" | \?*) ;; *) stop_target "$target" "$started" ;; esac
+  done <<<"$found"
+  while IFS=$'\t' read -r target started; do
+    target="${target#\?}"
+    { [ -n "$target" ] && kill -0 -- "$target" 2>/dev/null; } || continue
+    same=0
+    same_target "$target" "$started" || same=$?
+    [ "$same" != 1 ] || continue
+    LEFT="$LEFT?$target"$'\t'"$started"$'\n'
+    left_running "$target"
+  done <<<"$found"
+  if [ -n "$LEFT" ]; then
+    st_set --arg a "$app" --arg l "$LEFT" '(.servers[] | select(.app == $a)).left = $l' || UNSAVED="$app"
+  else
+    st_set --arg a "$app" '.servers |= map(select(.app != $a))' || UNSAVED="$app"
+  fi
+  [ -z "$UNSAVED" ] || echo "NOT SAVED $app: couldn't record the result of stopping it" >&2
+}
+stop_or_die() {
+  stop_app "$1"
+  [ -z "$LEFT" ] || die "$1 may not have stopped completely; see what was left running above"
+  [ -z "$UNSAVED" ] || die "the run's state couldn't be updated"
 }
 
-cmd_stop() { load "$1"; stop_app "${2:?app}"; echo "STOPPED ${2}"; }
+cmd_stop() { load_run "$1"; stop_or_die "${2:?app}"; echo "STOPPED ${2}"; }
 
 # --------------------------------------------------------------------------- helpers
 cmd_exec() {
@@ -492,13 +754,15 @@ cmd_exec() {
 }
 
 cmd_psql() {
-  load "$1"; shift
+  load_run "$1"; shift
+  # The container comes from the run's own Compose file, so its psql may be someone else's program.
+  require_own_run
   local cid; cid=$(pg_container); [ -n "$cid" ] || die "Postgres isn't up; run setup"
   exec docker exec -i "$cid" psql -U f3local -d f3nation -v ON_ERROR_STOP=1 "$@"
 }
 
 cmd_info() {
-  load "$1"
+  load_run "$1"
   jq -r '"run \(.run_id)  PR #\(.pr)  phase=\(.phase)  keep=\(.keep)  tested=\(.tested_sha[0:9])  db=\(.db_mode)",
          "worktree \(.wt)",
          (.ports | to_entries[] | "  \(.key): \(.value)")' "$RUN_DIR/state.json"
@@ -537,40 +801,30 @@ refresh_env() {
 
 cmd_update() {
   load "$1"; shift
-  local scanned_sha="" a
+  local approved="" a
   while [ $# -gt 0 ]; do
     case "$1" in
-      --scanned) scanned_sha="${2:-}"; [ -n "$scanned_sha" ] || die "--scanned needs the scanned commit sha"; shift 2 ;;
+      --approved) approved="${2:-}"; [ -n "$approved" ] || die "--approved needs the approved head's full sha"; shift 2 ;;
       *) die "unknown flag $1" ;;
     esac
   done
-  local ref old new apps base_ref base_sha merge_base pending
+  local ref old new apps base_ref base_sha merge_base pending repo_url
+  repo_url=$(st '.repo_url // empty')
+  [ -n "$repo_url" ] || die "this run doesn't record the PR's repository; remove it with: down $RUN_DIR"
   ref=$(st .git_ref); old=$(st .tested_sha); base_ref=$(st .base_ref)
-  git -C "$MAIN" fetch -q origin "+refs/pull/$(st .pr)/head:$ref" "+refs/heads/$base_ref:$ref-base" || die "fetch failed"
+  git -C "$MAIN" fetch -q --no-tags "$repo_url" "+refs/pull/$(st .pr)/head:$ref" "+refs/heads/$base_ref:$ref-base" "+refs/heads/main:$ref-main" || die "fetch failed"
   new=$(git -C "$MAIN" rev-parse "$ref")
   # An unfinished update leaves the checkout and database somewhere past $old, so the head
   # matching $old no longer means there is nothing to do.
   pending=$(st '.update_pending // empty')
   if [ "$new" = "$old" ] && [ -z "$pending" ]; then echo "NO_NEW_COMMITS ($old)"; return 0; fi
-  # A gated PR's new commits run nothing until the agent has scanned exactly this commit, so a
-  # push between the scan and the install can't slip an unscanned revision in. Only an explicit
-  # false skips the scan; a run made before the field existed counts as gated.
-  local gated
-  gated=$(st .gated) || die "can't read whether this run is gated; nothing was changed"
-  if [ "$gated" != false ]; then
-    local scanned_oid=""
-    [ -z "$scanned_sha" ] || scanned_oid=$(git -C "$MAIN" rev-parse --verify -q "$scanned_sha^{commit}" 2>/dev/null || true)
-    if [ "$scanned_oid" != "$new" ]; then
-      echo "NEEDS_SCAN $old -> $new (scan git -C $WT diff $old $new, then run update --scanned $new)"
-      exit 6
-    fi
-  fi
+  require_known_commits "$new" "$(git -C "$MAIN" rev-parse "$ref-main")" "$old" "$approved"
   base_sha=$(git -C "$MAIN" rev-parse "$ref-base")
   merge_base=$(git -C "$MAIN" merge-base "$new" "$base_sha")
   # The new commit may need another Node; stop before touching the run if it isn't installed.
   resolve_node "$new" || exit 3
   apps=$(jq -r '[.servers[].app] | join(" ")' "$RUN_DIR/state.json")
-  for a in $apps; do stop_app "$a"; done
+  for a in $apps; do stop_or_die "$a"; done
   checkout_wt "$new"
   # The new commit's templates may name variables the run was loaded without.
   isolate_env
@@ -616,7 +870,7 @@ docker_cleanup() {
 }
 
 cmd_down_db() {
-  load "$1"
+  load_run "$1"
   docker info >/dev/null 2>&1 || die "Docker isn't running; start it, then run down-db again"
   docker_cleanup
   st_set '.db_mode = null'
@@ -633,21 +887,27 @@ cmd_down() {
   [ -f "$RUN_DIR/state.json" ] || { rm -rf "$RUN_DIR"; echo "REMOVED (no state)"; return 0; }
   WT=$(st .wt); MAIN=$(st .main); PROJECT=$(st .compose_project)
 
-  local g started pid p left="" pat
+  local app pid p ports left="" unstopped="" unsaved="" named="" pat
   pat="pr-local-test/$(st .run_id)/wt/"
-  while IFS=$'\t' read -r g started; do
-    [ -z "$g" ] || kill_group "$g" "$started" || true
-  done < <(jq -r '.servers[] | [.pgid, .started // ""] | @tsv' "$RUN_DIR/state.json")
-  # Safety net: anything still running from this run's worktree (path is unique).
-  for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
-    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -TERM "$pid" 2>/dev/null || true ;; esac
+  ports=$(jq -r '.servers[].port' "$RUN_DIR/state.json")
+  for app in $(jq -r '.servers[].app' "$RUN_DIR/state.json"); do
+    stop_app "$app"
+    [ -z "$LEFT" ] || { unstopped="$unstopped $app"; named="$named$LEFT"; }
+    unsaved="$unsaved$UNSAVED"
   done
+  # A program that names this run's checkout may be left over from the run, or may be the user's own
+  # editor, so it is named and never stopped.
   sleep 1
   for pid in $(pgrep -f "$pat" 2>/dev/null || true); do
-    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) kill -KILL "$pid" 2>/dev/null || true ;; esac
+    case "$(ps -o command= -p "$pid" 2>/dev/null)" in *"$pat"*) ;; *) continue ;; esac
+    ! grep -q "^?$pid"$'\t' <<<"$named" || continue
+    left_running "$pid"
+    case "$unstopped" in *" unidentified") ;; *) unstopped="$unstopped unidentified" ;; esac
   done
-  for p in $(jq -r '.servers[].port' "$RUN_DIR/state.json"); do listening "$p" && left="$left $p"; done
-  if [ -n "$left" ]; then
+  for p in $ports; do listening "$p" && left="$left $p"; done
+  if [ -n "$unstopped" ]; then
+    echo "SERVERS_LEFT$unstopped (cleanup is incomplete: name what was left running above to the user; still listening:${left:- none})"
+  elif [ -n "$left" ]; then
     echo "SERVERS_STOPPED (still listening:$left, not in this run's process groups; name them to the user)"
   else
     echo "SERVERS_STOPPED"
@@ -666,8 +926,7 @@ cmd_down() {
     git -C "$MAIN" worktree remove --force "$WT" 2>/dev/null || true
     git -C "$MAIN" worktree prune
     local ref; ref=$(st .git_ref)
-    git -C "$MAIN" update-ref -d "$ref" 2>/dev/null || true
-    git -C "$MAIN" update-ref -d "$ref-base" 2>/dev/null || true
+    delete_refs "$ref"
   fi
   rm -rf "$WT"
   echo "WORKTREE_REMOVED"
@@ -680,19 +939,20 @@ cmd_down() {
 
   # Keep the run listed so a second down can remove its containers and volumes.
   if ! $docker_ok; then
-    st_set '.servers = [] | .phase = "docker_pending"'
+    st_set '.phase = "docker_pending"'
     exit 1
   fi
 
   if $keep_drafts; then
     rm -rf "$RUN_DIR/logs" "$RUN_DIR/keys" "$RUN_DIR/jar"
-    st_set '.servers = [] | .phase = "torn_down"'
+    st_set '.phase = "torn_down"'
     echo "KEPT_DRAFTS=$RUN_DIR"
   else
     rm -rf "$RUN_DIR"
     rmdir "$SLOTS" "$ROOT" 2>/dev/null || true
     echo "RUN_DIR_REMOVED"
   fi
+  [ -z "$unstopped$unsaved" ]
 }
 
 # --------------------------------------------------------------------------- list

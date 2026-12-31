@@ -124,6 +124,14 @@ const EMPTY_TABLES = [
   "auth.oauth_access_tokens",
   "auth.oauth_refresh_tokens",
   "auth.email_mfa_codes",
+  "auth.better_auth_oauth_access_token",
+  "auth.better_auth_oauth_refresh_token",
+  "auth.better_auth_oauth_consent",
+  "auth.better_auth_oauth_client_assertion",
+  "auth.better_auth_session",
+  "auth.better_auth_account",
+  "auth.better_auth_verification",
+  "auth.better_auth_jwks",
   "identity.oauth_access_token",
   "identity.oauth_refresh_token",
   "identity.oauth_consent",
@@ -192,7 +200,7 @@ async function startDockerPostgres(): Promise<() => void> {
     "-e",
     `POSTGRES_DB=${DB_NAME}`,
     "-p",
-    `${PORT}:5432`,
+    `127.0.0.1:${PORT}:5432`,
     POSTGRES_IMAGE,
   ]);
   for (let i = 0; ; i++) {
@@ -464,6 +472,17 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
     VALUES (${ao.id}, true, false, current_date, 'Hex-Mention Beatdown',
       '{"note": "Thanks <@UABC12345> for the coffee."}')`;
 
+  // The Slack bot puts a word joiner (U+2060) after the "<" and "@" of a
+  // mention typed from another region, in an event's name as well as its meta.
+  // It can land in an address too, after a local part that ends in a symbol.
+  // Pasted text can already hold more than one.
+  await sql`
+    INSERT INTO event_instances (org_id, is_active, highlight, start_date,
+      name, meta)
+    VALUES (${ao.id}, true, false, current_date,
+      ${"Joiner-Mention Beatdown <\u2060@\u2060U0JOINNAME> <\u2060\u2060@\u2060\u2060W0JOINPIPE|Joe Joiner>"},
+      ${sql.json({ backblast_fngs: "<\u2060@\u2060U0JOINMETA|Jim Joiner>, joiner-@\u2060gmail.com, joiner-@gmail.com" })})`;
+
   // Phone numbers in a JSON meta field (not a prose column): SCRUB must fake
   // them, while a bare digit run (a Slack ts) stays as it is.
   await sql`
@@ -706,6 +725,20 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
     publicParentEventId,
   );
 
+  // Better Auth shadow row, 1:1 with the users row above. f3_user_id is a
+  // GENERATED ALWAYS column ((id)::integer) with an FK to users.id and a
+  // CHECK that id is a canonical positive integer, so it cannot be inserted
+  // and an "orphan" shadow row is not constructible -- every row here is
+  // reachable by migration 0025's email-sync trigger. That is exactly what
+  // makes this fixture worth planting: it proves the trigger and the
+  // obfuscator agree, and that name/image (which no trigger touches) are
+  // cleared by the script itself.
+  await sql`
+    INSERT INTO auth.better_auth_user (id, name, email, email_verified, image,
+      created_at, updated_at)
+    VALUES (${String(user.id)}, 'Jane Doe', 'jane@example.com', true,
+      'https://example.com/jane-shadow.jpg', now(), now())`;
+
   // An OpenID Connect provider OAuth client. Without this the contacts/metadata/secret
   // jobs run against 0 rows every time -- and `contacts` is a text[], the
   // only array column this script scrubs, so it is the least-like-anything-
@@ -722,6 +755,85 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
       'https://admin.f3nation.com/api/auth/backchannel',
       ARRAY['admin@example.com', 'ops@example.com'],
       '{"owner_email": "carl@aol.com"}')`;
+
+  // The earlier auth3 attempt's client table gets the same treatment, so it
+  // gets a client too.
+  await sql`
+    INSERT INTO auth.better_auth_oauth_client (id, client_id, client_secret,
+      name, redirect_uris, post_logout_redirect_uris, backchannel_logout_uri,
+      contacts, metadata)
+    VALUES ('synthetic-ba-client', 'synthetic-ba-client-id', 'ba-secret-value',
+      'Synthetic Better Auth Client',
+      ARRAY['https://example.com/ba-cb', 'https://map.f3nation.com/api/auth/callback'],
+      ARRAY['https://auth.f3nation.com/logged-out'],
+      'https://admin.f3nation.com/api/auth/backchannel',
+      ARRAY['ba.admin@example.com'],
+      '{"owner_email": "ba.owner@example.com"}')`;
+
+  // The resource tables are kept, so their free-form json has to be scrubbed.
+  // The email sweep fails if any of these addresses survives.
+  await sql`
+    INSERT INTO identity.oauth_resource (identifier, name, custom_claims, metadata)
+    VALUES ('https://synthetic-api.example.com', 'Synthetic API',
+      '{"contact": "claims.owner@example.com"}',
+      '{"owner_email": "resource.owner@example.com"}')`;
+  await sql`
+    INSERT INTO identity.oauth_client_resource (client_id, resource_id, metadata)
+    VALUES ('synthetic-client', 'https://synthetic-api.example.com',
+      '{"added_by": "link.owner@example.com"}')`;
+
+  // One row in each identity table the obfuscator empties, so the
+  // "<table> empty" checks fail if its truncation is dropped. Each row carries
+  // the kind of secret or PII the truncation exists for.
+  const [providerSession] = await sql<{ id: number }[]>`
+    INSERT INTO identity.session (expires_at, token, updated_at, ip_address,
+      user_agent, user_id)
+    VALUES (now() + interval '1 day', 'synthetic-session-token', now(),
+      '203.0.113.7', 'Synthetic Agent/1.0', ${user.id})
+    RETURNING id`;
+  if (!providerSession) throw new Error("Failed to plant identity.session");
+  const [providerRefresh] = await sql<{ id: number }[]>`
+    INSERT INTO identity.oauth_refresh_token (token, client_id, session_id,
+      user_id, expires_at, created_at, scopes)
+    VALUES ('synthetic-refresh-token', 'synthetic-client', ${providerSession.id},
+      ${user.id}, now() + interval '30 days', now(),
+      ARRAY['openid', 'offline_access'])
+    RETURNING id`;
+  if (!providerRefresh) {
+    throw new Error("Failed to plant identity.oauth_refresh_token");
+  }
+  await sql`
+    INSERT INTO identity.oauth_access_token (token, client_id, session_id,
+      user_id, refresh_id, expires_at, created_at, scopes)
+    VALUES ('synthetic-access-token', 'synthetic-client', ${providerSession.id},
+      ${user.id}, ${providerRefresh.id}, now() + interval '1 hour', now(),
+      ARRAY['openid'])`;
+  await sql`
+    INSERT INTO identity.oauth_consent (client_id, user_id, scopes, created_at,
+      updated_at)
+    VALUES ('synthetic-client', ${user.id}, ARRAY['openid', 'email'], now(),
+      now())`;
+  await sql`
+    INSERT INTO identity.oauth_client_assertion (expires_at)
+    VALUES (now() + interval '5 minutes')`;
+  await sql`
+    INSERT INTO identity.account (account_id, provider_id, user_id,
+      access_token, refresh_token, id_token, password, updated_at)
+    VALUES (${String(user.id)}, 'credential', ${user.id},
+      'synthetic-account-access', 'synthetic-account-refresh',
+      'synthetic-id-token', 'synthetic-password-hash', now())`;
+  await sql`
+    INSERT INTO identity.verification (identifier, value, expires_at)
+    VALUES ('sign-in-otp-jane@example.com', '123456',
+      now() + interval '10 minutes')`;
+  await sql`
+    INSERT INTO identity.jwks (public_key, private_key, created_at, alg)
+    VALUES ('{"kty":"RSA","n":"synthetic"}', 'synthetic-private-key', now(),
+      'RS256')`;
+  await sql`
+    INSERT INTO identity.rate_limit (key, count, last_request)
+    VALUES ('203.0.113.7/email-otp/send-verification-otp', 3,
+      ${Date.now()})`;
 
   // A legacy (NextAuth-era) client with prod URIs: redirect_uris is a JSON
   // array in a text column and allowed_origin is a bare origin, so both
@@ -1951,6 +2063,16 @@ async function main(): Promise<void> {
     const expectedDroppedLocations =
       (privateOnlyBefore?.n ?? 0) + planted.inheritedLocationIds.length;
 
+    for (const table of EMPTY_TABLES.filter((t) => t.startsWith("identity."))) {
+      const [row] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM ${sql(table)}`;
+      check(
+        `${table} planted before obfuscation`,
+        (row?.n ?? 0) > 0,
+        `${row?.n ?? "?"} rows`,
+      );
+    }
+
     const preCounts = new Map<string, number>();
     for (const table of KEPT_TABLES) {
       const [row] = await sql<{ n: number }[]>`
@@ -2063,7 +2185,7 @@ async function main(): Promise<void> {
       "email sweep",
       violations.length === 0,
       violations.length === 0
-        ? `0 non-obfuscated emails across ${columnsScanned} text/json columns (public + auth + slackbot)`
+        ? `0 non-obfuscated emails across ${columnsScanned} text/json columns (public + auth + identity + slackbot)`
         : `${violations.length} leaked: ${violations.slice(0, 5).join("; ")}`,
     );
 
@@ -2466,6 +2588,25 @@ async function main(): Promise<void> {
       (pipeText.match(/<@Uf3[0-9a-f]{8,}>/g) ?? []).length === 2;
     check("piped/enterprise Slack mentions scrubbed", pipeOk, pipeText);
 
+    const [joinerRow] = await sql<{ name: string; fngs: string | null }[]>`
+      SELECT name, meta->>'backblast_fngs' AS fngs FROM event_instances
+      WHERE name LIKE 'Joiner-Mention Beatdown%' LIMIT 1`;
+    check(
+      "Slack mentions holding a word joiner scrubbed",
+      /^Joiner-Mention Beatdown <@Uf3[0-9a-f]{8,}> <@Uf3[0-9a-f]{8,}>$/.test(
+        joinerRow?.name ?? "",
+      ) && /^<@Uf3[0-9a-f]{8,}>, /.test(joinerRow?.fngs ?? ""),
+      JSON.stringify(joinerRow ?? "missing"),
+    );
+    const [, joinerEmail = "", plainEmail = ""] = (joinerRow?.fngs ?? "").split(
+      ", ",
+    );
+    check(
+      "email holding a word joiner gets the same fake as without it",
+      isSinkAddress(joinerEmail) && joinerEmail === plainEmail,
+      JSON.stringify(joinerRow?.fngs ?? "missing"),
+    );
+
     const [hexRow] = await sql<{ note: string | null }[]>`
       SELECT meta->>'note' AS note FROM event_instances
       WHERE name = 'Hex-Mention Beatdown' LIMIT 1`;
@@ -2546,6 +2687,35 @@ async function main(): Promise<void> {
       phoneOnly?.description ?? "missing",
     );
 
+    const [shadow] = await sql<
+      { id: string; name: string; email: string; image: string | null }[]
+    >`
+      SELECT id, name, email, image FROM auth.better_auth_user
+      WHERE id = ${String(userId)} LIMIT 1`;
+    const shadowOk =
+      !!shadow &&
+      isSinkAddress(shadow.email) &&
+      !shadow.name.includes("Jane Doe") &&
+      shadow.image === null;
+    check(
+      "better_auth_user shadow row obfuscated (name/image by the script)",
+      shadowOk,
+      shadow ? `${shadow.email} / ${shadow.name} / ${shadow.image}` : "missing",
+    );
+
+    // The trigger and the obfuscator must agree, or a staging sign-in lands on
+    // a shadow row whose email no longer matches users.email and the user is
+    // locked out -- the exact failure migration 0025 exists to prevent.
+    const [triggerMatch] = await sql<{ matched: boolean }[]>`
+      SELECT (u.email = b.email) AS matched
+      FROM users u JOIN auth.better_auth_user b ON b.f3_user_id = u.id
+      WHERE u.id = ${userId} LIMIT 1`;
+    check(
+      "users.email and its better_auth_user shadow still agree",
+      triggerMatch?.matched === true,
+      String(triggerMatch?.matched),
+    );
+
     const [client] = await sql<
       {
         contacts: string[] | null;
@@ -2568,6 +2738,38 @@ async function main(): Promise<void> {
       clientOk,
       client
         ? `${(client.contacts ?? []).join(",")} | ${client.metadata} | secret ${secretRevoked(client.client_secret) ? "invalidated" : "INTACT"}`
+        : "missing",
+    );
+
+    const [baClient] = await sql<
+      {
+        contacts: string[] | null;
+        metadata: string | null;
+        client_secret: string | null;
+        redirect_uris: string[];
+        backchannel_logout_uri: string | null;
+      }[]
+    >`
+      SELECT contacts, metadata::text AS metadata, client_secret,
+        redirect_uris, backchannel_logout_uri
+      FROM auth.better_auth_oauth_client WHERE id = 'synthetic-ba-client'`;
+    check(
+      "better_auth_oauth_client contacts[]/metadata scrubbed, secret invalidated, URIs repointed",
+      !!baClient &&
+        (baClient.contacts ?? []).length === 1 &&
+        (baClient.contacts ?? []).every((c) => isSinkAddress(c)) &&
+        !!baClient.metadata &&
+        !baClient.metadata.includes("ba.owner@example.com") &&
+        secretRevoked(baClient.client_secret) &&
+        JSON.stringify(baClient.redirect_uris) ===
+          JSON.stringify([
+            "https://example.com/ba-cb",
+            "https://staging.map.f3nation.com/api/auth/callback",
+          ]) &&
+        baClient.backchannel_logout_uri ===
+          "https://staging.admin.f3nation.com/api/auth/backchannel",
+      baClient
+        ? `${(baClient.contacts ?? []).join(",")} | ${baClient.metadata} | secret ${secretRevoked(baClient.client_secret) ? "invalidated" : "INTACT"} | ${baClient.redirect_uris.join(",")}`
         : "missing",
     );
 
@@ -2755,6 +2957,39 @@ async function main(): Promise<void> {
       hexSuite.status !== 0
         ? "FAIL names public.event_instances.meta, value withheld"
         : "verify-target passed with <@UABC12345> in meta",
+    );
+
+    // The same id and an email with the Slack bot's word joiner inside them.
+    await sql`
+      UPDATE event_instances
+      SET meta = ${sql.json({ note: "Thanks <\u2060@\u2060\u2060UABC12345> and joiner-@\u2060\u2060gmail.com" })}
+      WHERE name = 'Hex-Mention Beatdown'`;
+    const joinerSuite = spawnSync(
+      "pnpm",
+      [
+        "-F",
+        "@acme/scripts",
+        "exec",
+        "tsx",
+        "src/obfuscate-db.verify-target.ts",
+      ],
+      { cwd: repoRoot, env: { ...process.env, ...childEnv }, stdio: "pipe" },
+    );
+    const joinerOut = `${joinerSuite.stdout.toString()}${joinerSuite.stderr.toString()}`;
+    await sql`
+      UPDATE event_instances SET meta = ${hexBefore?.meta ?? null}::jsonb
+      WHERE name = 'Hex-Mention Beatdown'`;
+    check(
+      "verify-target catches a Slack id and an email holding a word joiner",
+      joinerSuite.status !== 0 &&
+        /FAIL\s+Slack id sweep/.test(joinerOut) &&
+        /FAIL\s+email sweep/.test(joinerOut) &&
+        joinerOut.includes("public.event_instances.meta") &&
+        !joinerOut.includes("UABC12345") &&
+        !joinerOut.includes("joiner-"),
+      joinerSuite.status !== 0
+        ? "FAIL names public.event_instances.meta, values withheld"
+        : "verify-target passed with both in meta",
     );
 
     // And a real-looking phone number left in meta: FAIL naming the column,
@@ -3338,6 +3573,11 @@ async function main(): Promise<void> {
         RETURNING id`;
       if (!user) throw new Error(`Failed to plant ${fixture.label} user`);
       await sql`INSERT INTO user_strava_credentials (user_id, athlete_id, access_token, refresh_token, expires_at) VALUES (${user.id}, ${user.id}, 'synthetic-access', 'synthetic-refresh', 2000000000)`;
+      await sql`
+        INSERT INTO auth.better_auth_user (id, name, email, email_verified, image,
+          created_at, updated_at)
+        VALUES (${String(user.id)}, 'Preservation Fixture', ${fixture.email.toLowerCase()},
+          true, 'https://example.com/shadow-avatar.png', now(), now())`;
       const [request] = await sql<{ id: string }[]>`
         INSERT INTO update_requests (region_id, event_name, request_type, submitted_by,
           reviewed_by, event_contact_email, location_contact_email)
@@ -3473,6 +3713,35 @@ async function main(): Promise<void> {
         `--preserve-local-seed ${fixture.label} profile still scrubbed`,
         preserveRun.status === 0 && profileOk,
         `exit ${preserveRun.status}; phone faked: ${user?.phone_faked === true}, sensitive fields cleared: ${user?.sensitive_cleared === true}, metadata scrubbed: ${user?.meta_owner === expectedEmail && !!user.meta_contact && isSinkAddress(user.meta_contact)}`,
+      );
+      const [shadow] = await sql<
+        {
+          id: string;
+          f3_user_id: number;
+          email: string;
+          name: string;
+          image: string | null;
+        }[]
+      >`
+        SELECT id, f3_user_id, email, name, image
+        FROM auth.better_auth_user WHERE id = ${String(fixture.id)}`;
+      const shadowIdentityOk =
+        !!shadow &&
+        shadow.id === String(fixture.id) &&
+        shadow.f3_user_id === fixture.id &&
+        shadow.email ===
+          (fixture.preserve ? fixture.email.toLowerCase() : expectedEmail);
+      check(
+        `--preserve-local-seed ${fixture.label} login identity`,
+        preserveRun.status === 0 && shadowIdentityOk,
+        `exit ${preserveRun.status}; row ${shadow ? "present" : "missing"}, expected identity ${shadowIdentityOk ? "matched" : "NOT matched"}`,
+      );
+      const shadowProfileOk =
+        !!shadow && shadow.name === `F3 ${fixture.id}` && shadow.image === null;
+      check(
+        `--preserve-local-seed ${fixture.label} login profile scrubbed`,
+        preserveRun.status === 0 && shadowProfileOk,
+        `exit ${preserveRun.status}; row ${shadow ? "present" : "missing"}, expected profile ${shadowProfileOk ? "matched" : "NOT matched"}`,
       );
       const [request] = await sql<
         {

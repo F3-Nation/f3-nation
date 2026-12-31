@@ -48,7 +48,8 @@ env:
   AR_REPO: cloud-run-builds
   RUNTIME_SA: preview-runtime@f3-nation-dev.iam.gserviceaccount.com
   # The auth2 release pr-<n>-auth runs (see the header). Its image is built
-  # from this tag once and reused by every preview.
+  # from this tag once and reused by every preview. docker-compose.yml's
+  # auth2 service builds the same tag for local dev; keep the two equal.
   AUTH2_PREVIEW_TAG: auth@2.10.3
   # Browser Maps key (referrer-locked, Maps JS + Places only). Google ignores
   # mid-hostname wildcards at enforcement time, so each job syncs the key's
@@ -93,7 +94,7 @@ jobs:
       # repo/org WIF_PROVIDER used by the production deploy workflows, so the two
       # never collide.
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.PREVIEW_WIF_PROVIDER }}
           service_account: ${{ vars.PREVIEW_WIF_SA }}
@@ -490,7 +491,7 @@ jobs:
       id-token: write
     steps:
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.PREVIEW_WIF_PROVIDER }}
           service_account: ${{ vars.PREVIEW_WIF_SA }}
@@ -519,7 +520,7 @@ jobs:
       id-token: write
     steps:
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.PREVIEW_WIF_PROVIDER }}
           service_account: ${{ vars.PREVIEW_WIF_SA }}
@@ -565,7 +566,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Authenticate to GCP
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           workload_identity_provider: ${{ vars.PREVIEW_WIF_PROVIDER }}
           service_account: ${{ vars.PREVIEW_WIF_SA }}

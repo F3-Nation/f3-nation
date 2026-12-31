@@ -22,9 +22,11 @@
     "F3_HOMEPAGE_PORT",
     "F3_MAP_PORT",
     "F3_ME_PORT",
+    "F3_PROVIDER_PORT",
     "F3_REGION_PAGES_PORT",
     "F3_SLACKBOT_PORT",
     "INIT_CWD",
+    "NEXT_PHASE",
     "SNAPSHOT_CALLER_CWD"
   ],
   "globalEnv": [

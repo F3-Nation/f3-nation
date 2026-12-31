@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 import { orgAndAncestorsAreActive } from "@acme/api/org-activity";
-import { and, eq, sql } from "@acme/db";
+import { and, eq, exists, sql } from "@acme/db";
 import { orgs, users } from "@acme/db/schema/schema";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { CrupdateUserSchema } from "@acme/validators";
@@ -122,25 +122,23 @@ export async function saveOnboarding(
     };
   }
   const { homeRegionId, ...fields } = parsed.data;
-  if (homeRegionId != null) {
-    const [region] = await db
-      .select({ id: orgs.id })
-      .from(orgs)
-      .where(
-        and(
-          eq(orgs.id, homeRegionId),
-          eq(orgs.orgType, "region"),
-          orgAndAncestorsAreActive(orgs.id),
-        ),
-      );
-    if (!region) {
-      return {
-        ok: false,
-        error: "That region is no longer available. Choose another.",
-        field: "homeRegionId",
-      };
-    }
-  }
+  // Checked inside the update itself, so a region retired between reading
+  // the form and saving it is never stored.
+  const regionIsAvailable =
+    homeRegionId == null
+      ? undefined
+      : exists(
+          db
+            .select({ id: orgs.id })
+            .from(orgs)
+            .where(
+              and(
+                eq(orgs.id, homeRegionId),
+                eq(orgs.orgType, "region"),
+                orgAndAncestorsAreActive(orgs.id),
+              ),
+            ),
+        );
   const completedAt = new Date().toISOString();
   const updated = await db
     .update(users)
@@ -157,10 +155,26 @@ export async function saveOnboarding(
       ...(homeRegionId != null && { homeRegionId }),
       meta: sql`COALESCE(${users.meta}, '{}'::jsonb) || jsonb_build_object('onboarding_completed', ${completedAt}::text)`,
     })
-    .where(eq(users.id, userId))
+    // An inactive user's session ends at the next authorization; nothing of
+    // theirs is saved in the meantime.
+    .where(
+      and(eq(users.id, userId), eq(users.status, "active"), regionIsAvailable),
+    )
     .returning({ id: users.id });
-  if (updated.length === 0) {
+  if (updated.length > 0) return { ok: true };
+  const [user] = await db
+    .select({ status: users.status })
+    .from(users)
+    .where(eq(users.id, userId));
+  if (!user) {
     return { ok: false, error: "Your account wasn't found. Sign in again." };
   }
-  return { ok: true };
+  if (user.status !== "active") {
+    return { ok: false, error: "This account is inactive." };
+  }
+  return {
+    ok: false,
+    error: "That region is no longer available. Choose another.",
+    field: "homeRegionId",
+  };
 }

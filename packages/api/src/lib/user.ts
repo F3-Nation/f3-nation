@@ -72,10 +72,9 @@ export const shapeUserPii = <T extends Partial<UserSelectType>>(
 
 /**
  * A timestamp column as Postgres prints it (e.g. `2026-01-02 03:04:05.678901`),
- * which is what the API has always returned for `users.created` and
- * `users.updated`. Those columns are in Drizzle's Date mode because Better
- * Auth writes Date objects to them; selecting the raw value keeps the response
- * strings unchanged, microseconds included.
+ * the format API clients receive for `users.created` and `users.updated`.
+ * Drizzle reads those columns as Dates because Better Auth writes Date objects
+ * to them, and a Date would drop the microseconds and change the format.
  */
 export const storedTimestampText = (column: Column) => sql<string>`${column}`;
 
@@ -96,9 +95,8 @@ export const apiUserColumns = () => {
 };
 
 /**
- * Writes caller-supplied `created` / `updated` strings the way they were
- * always written: Postgres parses the text, as it did when the columns were in
- * Drizzle's string mode.
+ * Casts caller-supplied `created` / `updated` text in SQL, so Postgres parses
+ * and stores it while the Drizzle columns use Date mode.
  */
 export const withTimestampWrites = <
   T extends { created?: string; updated?: string },

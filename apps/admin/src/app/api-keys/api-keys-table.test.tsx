@@ -215,6 +215,7 @@ describe("ApiKeysTable", () => {
     password_reader: "Password Reader",
     act_for_users: "Acts for users",
     strava_credentials: "Strava credentials",
+    achievement_awards: "Achievement awards",
   } satisfies Record<UserRole, string>;
 
   it.each(UserRole)(

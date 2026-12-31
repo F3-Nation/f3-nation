@@ -1,6 +1,6 @@
 # F3 Auth -- OpenID Connect provider
 
-The OpenID Connect provider every F3 app signs in through. A person enters
+The OpenID Connect provider F3 apps sign in through. A person enters
 their email, types the 6-digit code they're sent, fills in onboarding the
 first time, and returns to the app that sent them. What the provider does,
 who may do what and how it's verified is in the
@@ -22,8 +22,11 @@ who may do what and how it's verified is in the
 
 ```bash
 # From the monorepo root, after `pnpm local:setup` (Postgres, Mailpit, .env files)
-pnpm -F f3-auth dev        # http://localhost:3004
+pnpm -F f3-auth dev        # http://localhost:3008
 ```
+
+Port 3004 belongs to the frozen auth2 release, which `pnpm local:setup` runs
+in Docker because Admin, Me and the API still sign in through it.
 
 Sign-in codes go to Mailpit at `http://localhost:8025`. To drive sign-in from
 a script, follow the recipe in [`AGENTS.md`](AGENTS.md).
@@ -99,8 +102,9 @@ Apps sign out by redirecting to the discovery document's
 
 ## OAuth clients
 
-Clients are registered by nation admins on the OAuth Clients page; the
-plugin's own client endpoints refuse every caller. A client that calls the
+Clients are registered as rows in `identity.oauth_client`, written with
+SQL by someone with database access: the plugin's own client endpoints
+refuse every caller, and there is no registration page. A client that calls the
 API must be linked to the `F3_API_AUDIENCE` resource
 (`identity.oauth_client_resource`), or its authorization requests get
 `invalid_target`. A web client is registered without `offline_access` in its
@@ -137,13 +141,42 @@ bash apps/auth/scripts/cloud-run-env.sh --env prod
 
 The script pushes only `better-auth-secret`. The service reads the database
 and email secrets that the `f3-auth` service in the same project owns, and
-the script never writes them.
+the script never writes them. The service must already exist (deploy it
+once first). `BETTER_AUTH_SECRET` encrypts the stored signing keys, so the
+script refuses to replace a stored value unless `ROTATE_BETTER_AUTH_SECRET=1`
+is set, and it keeps earlier versions for a rollback.
+
+The script also removes the variables only the old `f3-auth3` image read, so
+the first release in an environment goes in this order:
+
+1. **Before the release deploys, only add.** The provider refuses to start
+   without `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and `F3_API_AUDIENCE`, and
+   the deploy only swaps the image. Create `better-auth-secret` as a new
+   secret and let the service's runtime account read it
+   (`roles/secretmanager.secretAccessor`). Never add a version to or rotate
+   `auth-secret`: `f3-auth` reads it as `AUTH_SECRET`. Then add the values
+   without removing anything, so the running image keeps working:
+
+   ```bash
+   gcloud run services update f3-auth3 --project <project> --region us-central1 \
+     --update-env-vars BETTER_AUTH_URL=...,F3_API_AUDIENCE=...,EMAIL_FROM=...,F3_CHANNEL=... \
+     --update-secrets BETTER_AUTH_SECRET=better-auth-secret:latest
+   ```
+
+2. **Deploy the release** and check `/api/health` and
+   `/api/auth/.well-known/openid-configuration`.
+3. **Once it is live, run the script** with an env file that holds the same
+   `BETTER_AUTH_SECRET`, so the secret stays as it is and only the old
+   variables go. Running it before the deploy would leave the old image
+   unable to start.
 
 Releases: `deploy-auth.yml` runs on tags matching `auth@*` and deploys Cloud
 Run service `f3-auth3` (image `f3-auth3`), served at
 `staging.auth3.f3nation.com` and `auth3.f3nation.com`. It never deploys
 `f3-auth`; see [auth2 is frozen](#auth2-is-frozen). The deploy attaches the
-Cloud SQL instance on every deploy (`--set-cloudsql-instances`).
+Cloud SQL instance on every deploy (`--set-cloudsql-instances`) and caps the
+service at 4 instances of 4 database connections each, within the connection
+budget in [ADR 0004](../../docs/adr/0004-retire-pgbouncer.md).
 
 `f3-auth3` reads the referenced secrets as `:latest`, which Cloud Run
 resolves only when an instance starts. After `f3-auth`'s own script rotates

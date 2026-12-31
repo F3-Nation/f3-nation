@@ -24,7 +24,7 @@ import type { AppDb } from "@acme/db/client";
 import { db } from "@acme/db/client";
 import { env } from "@acme/env";
 import type { Permission } from "@acme/shared/app/permissions";
-import { roleHasPermission } from "@acme/shared/app/permissions";
+import { isServiceRole, roleHasPermission } from "@acme/shared/app/permissions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 import { getTrustedClientIp } from "@acme/shared/common/client-ip";
 import { isDevelopment } from "@acme/shared/common/constants";
@@ -410,7 +410,9 @@ export const adminProcedure = withSessionAndDb.use(({ context, next }) => {
  *
  * - The handler gets `context.assertPermissionsOnOrg(orgId)`, which throws
  *   `UNAUTHORIZED` unless the caller has every one of them on that org (or an
- *   ancestor). The handler must call it with the org it acts on.
+ *   ancestor). The handler must call it with the org it acts on. Inside a
+ *   transaction, pass the transaction too, so the check doesn't wait for a
+ *   second connection while this one holds locks.
  * - Before the handler runs, the caller must have each permission on at
  *   least one org. Without this, a handler that forgot the org check would be
  *   open to every signed-in caller; with it, only to callers who hold the
@@ -445,11 +447,14 @@ export const permissionProcedure = (
             message: `This action needs ${needed}: ${displayNames}`,
           });
         }
-        const assertPermissionsOnOrg = async (orgId: number) => {
+        const assertPermissionsOnOrg = async (
+          orgId: number,
+          executor: Pick<Context["db"], "execute"> = db,
+        ) => {
           if (
             !(await checkHasPermissionsOnOrg({
               session,
-              db,
+              db: executor,
               orgId,
               permissions,
             }))
@@ -684,21 +689,19 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     });
   }
 
-  // editor and admin authorize what their permissions allow. strava_credentials
-  // authorizes only the Strava endpoints. Any other role name on a key is ignored.
+  // editor and admin authorize what their permissions allow. A service role
+  // authorizes only its own endpoints. Any other role name on a key is ignored.
   const authorizing = grants.filter(
     (grant) => grant.roleName === "editor" || grant.roleName === "admin",
   );
-  const stravaGrants = grants.filter(
-    (grant) => grant.roleName === "strava_credentials",
-  );
-  const orgRoles = [...authorizing, ...stravaGrants];
+  const serviceGrants = grants.filter((grant) => isServiceRole(grant.roleName));
+  const orgRoles = [...authorizing, ...serviceGrants];
 
   // A key with none of those grants authorizes nothing, so it resolves to no
   // session and its caller is treated as anonymous. A session with `user` set
   // would pass `protectedProcedure` and see the fields reads hide from
-  // anonymous callers. A key that holds only strava_credentials keeps the
-  // role (so the Strava endpoints can see it) and leaves `user` unset.
+  // anonymous callers. A key that holds only service roles keeps them (so
+  // their endpoints can see them) and leaves `user` unset.
   if (orgRoles.length === 0) {
     logInfo("api.auth.api_key_without_roles", {
       apiKeyId: apiKeyRecord.apiKeyId,

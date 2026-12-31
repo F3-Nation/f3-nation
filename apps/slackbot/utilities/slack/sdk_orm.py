@@ -1,5 +1,6 @@
 import json
 import logging
+import math
 from typing import Any, Dict, List
 
 from slack_sdk.models.blocks import Block, ImageBlock, InputBlock, SectionBlock
@@ -11,6 +12,7 @@ from utilities import storage
 from utilities.constants import ENABLE_DEBUGGING
 from utilities.helper_functions import escape_mrkdwn, safe_get
 from utilities.slack import actions
+from utilities.slack.orm import shorten_option_text
 
 
 def as_selector_options(names: List[str], values: List[str] = None, descriptions: List[str] = None) -> List[Option]:
@@ -19,7 +21,7 @@ def as_selector_options(names: List[str], values: List[str] = None, descriptions
     for i, name in enumerate(names):
         value = values[i] if values else name
         description = descriptions[i] if descriptions else None
-        options.append(Option(text=name if len(name) <= 75 else name[:74] + "…", value=value, description=description))
+        options.append(Option(text=shorten_option_text(name), value=value, description=description))
     if not options:
         options.append(Option(text="No options available", value="none"))
     return options
@@ -30,6 +32,21 @@ def image_or_link_block(image_url: str, alt_text: str) -> Block:
     if storage.is_publicly_reachable(image_url):
         return ImageBlock(image_url=image_url, alt_text=alt_text)
     return SectionBlock(text=MarkdownTextObject(text=f"<{image_url}|{escape_mrkdwn(alt_text)}>"))
+
+
+def _format_coordinate(value: float) -> str:
+    """
+    Format a latitude or longitude as a prefill that Slack accepts, moving it by about a centimetre
+    at most unless it is within 0.0001 of zero.
+
+    Slack refuses the whole view when a number_input's initial_value has more than 14 significant
+    digits, or is nearer to zero than 0.0001 without being zero. A value that near to zero becomes
+    0.0001 or -0.0001 (a move of up to about 11 metres) and not 0, which marks a location as unmapped.
+    """
+    if value and abs(value) < 0.0001:
+        value = math.copysign(0.0001, value)
+    rounded = round(value, 7)
+    return str(int(rounded)) if float(rounded).is_integer() else str(rounded)
 
 
 class SdkBlockView:
@@ -76,7 +93,8 @@ class SdkBlockView:
                             except ValueError:
                                 values[block.block_id] = 0.0
                         if block.element.is_decimal_allowed:
-                            values[block.block_id] = round(values[block.block_id], 4)
+                            # Decimal fields must be coordinates: values are rounded to 7 places and kept off zero.
+                            values[block.block_id] = _format_coordinate(values[block.block_id])
                         else:
                             values[block.block_id] = int(values[block.block_id])
                         block.element.initial_value = str(values[block.block_id])
@@ -97,7 +115,10 @@ class SdkBlockView:
                         block.element.initial_option = selected_option
                 elif block.element.type == "external_select":
                     block.element.initial_option = {
-                        "text": {"type": "plain_text", "text": values[block.block_id].get("text", "")},
+                        "text": {
+                            "type": "plain_text",
+                            "text": shorten_option_text(values[block.block_id].get("text", "")),
+                        },
                         "value": values[block.block_id].get("value", ""),
                     }
                 elif block.element.type == "multi_external_select":
@@ -140,8 +161,6 @@ class SdkBlockView:
                 if hasattr(block.element, "options"):
                     option_list = options[block.block_id]
                     for option in option_list:
-                        if option.label is not None:
-                            option.label = option.label[:75]
                         if option.description:
                             option.description = option.description[:75]
                     block.element.options = option_list

@@ -42,12 +42,18 @@ for this run alone, so the user's default stays as it is.
 
 ### Apps with a UI (Map, Admin, Me)
 
-Follow the headless recipe in `apps/auth/AGENTS.md` (CSRF, then send a code, then read it from
-Mailpit, then the Credentials callback). Change these in it:
+Admin and Me sign in through auth2, the frozen release that the run's Docker stack serves on
+`<auth2 port>` (`F3_AUTH_PORT`); nothing needs starting for it. `signIn` in
+`scripts/sandbox-checks.mjs` is the flow: CSRF from auth2, `POST /api/verify-email?action=send`,
+the code from Mailpit, `POST /api/auth/callback/email-mfa`, then the app's
+`/api/auth/login?returnTo=/`. `apps/auth` (`auth`, on `F3_PROVIDER_PORT`) is the new provider;
+for a check of the provider itself, follow the headless recipe in `apps/auth/AGENTS.md`. Change
+these in either:
 
 | In the recipe                      | Use                                             |
 | ---------------------------------- | ----------------------------------------------- |
-| `localhost:3004` (auth)            | `localhost:<auth port>`                         |
+| `localhost:3004` (auth2)           | `localhost:<auth2 port>`                        |
+| `localhost:3008` (provider)        | `localhost:<auth port>`                         |
 | `localhost:3003`, `:3002`, `:3000` | this run's `me`, `admin`, `map` ports           |
 | `localhost:8025` (Mailpit)         | `localhost:<mailpit port>`                      |
 | `/tmp/jar`                         | `$RUN/jar/<label>` (one jar per signed-in user) |
@@ -71,11 +77,10 @@ SQL
 ```
 
 `<S> info $RUN` prints every port; `$RUN/wt/.env` holds the same values under the repo's names
-(`F3_AUTH_PORT`, `F3_MAILPIT_UI_PORT`, …), and `<S> exec` runs commands with them exported.
+(`F3_AUTH_PORT`, `F3_PROVIDER_PORT`, `F3_MAILPIT_UI_PORT`, …), and `<S> exec` runs commands with them exported.
 The Mailpit is this run's alone, so emptying it before each
 send (`curl -s -X DELETE http://localhost:<mailpit port>/api/v1/messages`) is safe and keeps
-"newest message" unambiguous. Admin and Me sign in through `auth`, so start `auth` and `api` as
-well.
+"newest message" unambiguous. Admin and Me sign in through auth2, so start `api` as well.
 
 ## Browser checks
 
@@ -118,9 +123,9 @@ Never use the user's own browser (e.g. Claude in Chrome): it holds their real si
   Phase 0) and `<S> list` shows no other run, delete the folder. Otherwise delete only your
   `<run-id>-*` files and tell the user the rest is there.
 - **Google Maps.** The Map needs a real `F3_GOOGLE_API_KEY`; `setup` copies it from the user's
-  `apps/map/.env` and `apps/admin/.env`. If it printed `MAPS_KEY=none`, the desktop Map page crashes with
-  `InvalidKeyMapError`. Then block `maps.googleapis.com` in the run's context and use a phone
-  viewport (390×844), where the workout panel opens as a drawer, and say so in the results.
+  `apps/map/.env` and `apps/admin/.env`. If it printed `MAPS_KEY=none`, the page
+  says "Google Maps isn't available right now" where the map would be. Then only the side panel can
+  be tested, at tablet and desktop size: every other control sits on the map. Say so in the results.
   Loading Google's map tiles with the user's key isn't "test traffic"; it's fine.
 
 ### `apps/api` directly
@@ -173,13 +178,9 @@ answers with a 308 redirect, which plain `curl` reports in place of the real res
 
 - Results say the apps are still up, with `<S> info` URLs.
 - **New commits:** `<S> update $RUN` fetches the PR's newest commits, stops the servers, moves
-  the worktree, reinstalls, and applies new migrations. For a gated PR it stops at
-  `NEEDS_SCAN <old> -> <new>` (exit code 6) before running anything: scan
-  `git -C "$RUN/wt" diff <old> <new>` with the `SKILL.md` Phase 2c checklist and put what you
-  find in the fresh results. Pass `--scanned` only after a complete scan of that exact commit:
-  if the diff can't be read or fully checked, or something looks built to do harm, stop as
-  Phase 2c says. Otherwise run `<S> update $RUN --scanned <new>` without asking the user.
-  If the PR moved again meanwhile, it prints `NEEDS_SCAN` for the newer head. If it prints
+  the worktree, reinstalls, and applies new migrations. If the PR gained commits
+  that this repository has no record of making here, it stops with `NEEDS_APPROVAL=<sha>` (exit
+  code 6) before running anything: follow `SKILL.md` Phase 1 → **Commits from elsewhere**. If it prints
   `EXISTING_MIGRATIONS_CHANGED`, rebuild the database: `<S> down-db $RUN`, then `setup` (with
   `--at-base` if 2a called for it). Then restart the servers you need, re-run the checks
   touched by the new diff (`git -C "$RUN/wt" diff <old> <new>`), re-run every `SKILL.md` Phase 2a

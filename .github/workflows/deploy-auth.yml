@@ -62,14 +62,16 @@ jobs:
       prod_environment: auth-production
       staging_url: https://staging.auth3.f3nation.com
       prod_url: https://auth3.f3nation.com
-      # No instance cap (--max-instances=default clears the 1 earlier deploys
-      # set): every limit the provider keeps (Better Auth's request rate
-      # limits with rateLimit.storage "database", sign-in code guesses and the
+      # Capped at 4 instances: each holds up to 4 database connections
+      # (apps/auth/src/lib/db.ts), and 16 keeps every service's total under
+      # ADR 0004's connection budget. More instances are safe for the limits:
+      # every one the provider keeps (Better Auth's request rate limits with
+      # rateLimit.storage "database", sign-in code guesses and the
       # per-address send limit) lives in the database, so a second instance
       # gives no caller a second budget.
       # auth reaches the database over the /cloudsql socket. --set (not --add)
       # keeps redeploys idempotent.
-      staging_flags: "--min-instances=1 --max-instances=default --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
-      prod_flags: "--min-instances=1 --max-instances=default --set-cloudsql-instances=f3data:us-central1:f3data"
+      staging_flags: "--min-instances=1 --max-instances=4 --set-cloudsql-instances=f3data:us-central1:f3data-nonprod"
+      prod_flags: "--min-instances=1 --max-instances=4 --set-cloudsql-instances=f3data:us-central1:f3data"
     secrets:
       posthog_key: ${{ secrets.POSTHOG_KEY }}

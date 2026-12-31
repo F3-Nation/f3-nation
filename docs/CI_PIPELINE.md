@@ -43,15 +43,13 @@ merge to main (ruleset "main": PR required, merge queue required, the nine
   └─ posthog-alerts.yml ·· apply alert-config changes; daily drift check files an issue
   │
 release-please.yml ····· accumulates merges into per-app release PRs
-  │  └─ release-plan.yml ·· when a release PR merges, files the Staging
-  │                         release plan, and test plan when an app ships
-  │                         (Claude Code)
   │
 tag push (e.g. map@1.2.3) → deploy-<app>.yml → _deploy-cloudrun.yml
        ├─ ci-gate ······· tag must be on main, then waits for the required
        │                  CI checks matched by check-regexp on its SHA
-       ├─ build ········· container image built once, pushed to Artifact Registry
-       ├─ deploy-staging  Cloud Run (staging project) [+ cache revalidate]
+       ├─ deploy-staging  after the staging approval: builds the image once,
+       │                  pushes it, deploys Cloud Run (staging project)
+       │                  [+ cache revalidate]
        ├─ plan-prod ····· apps with stacks only: publishes the prod plan's
        │                  change list before the prod approval
        └─ deploy-prod ··· needs staging success; Cloud Run (prod project)
@@ -179,6 +177,7 @@ checked-out merge tree.
 | —   | `pr-release-steps.yml` | PR description check (`release-steps`): a Release steps section that says None or lists steps                                                                                                                                                                                                                                                                                                                                                                                      | Manual release steps written where the release plan would miss them                                           | ✅ (separate workflow)          |
 | —   | `infra.yml`            | `check`: `tofu fmt -check`, then `tofu validate` in each `infra/` and `apps/*/infra/` directory with a `.tf` file and `tofu test` where it has tests, with no credentials (PRs, and pushes to `main`, touching them or `infra.yml`)                                                                                                                                                                                                                                                | OpenTofu syntax, formatting and module-test regressions                                                       | ❌ advisory (path-filtered)     |
 | —   | `posthog-alerts.yml`   | Push to `main` changing `scripts/posthog/alerts.config.json` or `alerts.mjs`, and `workflow_dispatch` from `main`: `plan` then `apply`, skipping only when `main`'s tip has a newer `alerts.config.json` or `alerts.mjs` than the run (the log warns which file). An unrelated commit on `main` still applies. Daily `plan --check` on its own concurrency group opens or updates a GitHub issue on failure. Environment `posthog-production`. No `pull_request` or `merge_group`. | A re-run writing an older PostHog alert config, and live settings that no longer match the committed config   | ❌ advisory (path-filtered)     |
+| —   | `pr-sandbox-test.yml`  | Started by hand from `main` for one pull request and commit: installs and starts the PR's apps on a throwaway machine and runs a reviewer's check script against them ([how it works](../.agents/skills/pr-local-test/sandbox.md)). Holds no login and can't write to `main`'s cache                                                                                                                                                                                               | Bugs a reviewer would otherwise have to look for by running someone else's code on their own computer         | ❌ started by hand              |
 
 Local equivalents before pushing: `pnpm format`, `pnpm lint`, `pnpm typecheck`,
 `pnpm build`, `pnpm test` (see [`AGENTS.md`](../AGENTS.md#build-test-and-development-commands)).
@@ -189,10 +188,10 @@ as the slowest one:
 
 - `test-suites` runs `pnpm test` and then both API characterization legs
   against its `postgres:18` service.
-- `test-slackbot-postgres` always runs the Slackbot PostgreSQL suites, the
-  test files its pytest step names in `.github/workflows/ci.yml`, with
-  `SLACKBOT_POSTGRES_TESTS=1`, independently of affected-workspace selection.
-  A new PostgreSQL-backed test file runs in CI only once it is added there.
+- `test-slackbot-postgres` always runs every Slackbot test marked `postgres`,
+  with `SLACKBOT_POSTGRES_TESTS=1`, independently of affected-workspace
+  selection. A test that uses the shared database fixture without the marker
+  fails collection, so it can't be left out unnoticed.
   Its `SLACKBOT_POSTGRES_IMAGE` override selects the same pinned GHCR mirror as
   the `test-suites` service. The fixture starts one container per pytest
   session and gives each test its own database, created before the test and
@@ -230,26 +229,31 @@ that app's thin `deploy-<app>.yml` caller into the shared
    on the required checks keep their own copies; see
    [workflow conventions](../.github/AGENTS.md#workflow-conventions) for
    keeping them in step.
-2. **`build`** — the deploy image is built once and pushed to Artifact
-   Registry.
-3. **`deploy-staging`** — Cloud Run in the staging project; optional
-   post-deploy cache revalidation.
-4. **`plan-prod`** — only for an app deployed by its OpenTofu stacks: plans
+2. **`deploy-staging`** — waits for a reviewer of the app's staging
+   environment, then builds the deploy image once, pushes it to Artifact
+   Registry and deploys it to Cloud Run in the staging project; optional
+   post-deploy cache revalidation. The build is part of this job because the
+   staging deploy account trusts only jobs in that environment, and each job
+   in an environment with reviewers waits for its own approval.
+3. **`plan-prod`** — only for an app deployed by its OpenTofu stacks: plans
    the production stack with no approval and publishes its change list in the
    run summary
    ([`infra/README.md` § App stacks and releases](../infra/README.md#app-stacks-and-releases)).
-5. **`deploy-prod`** — requires staging success (and `plan-prod`'s, for an app
+4. **`deploy-prod`** — requires staging success (and `plan-prod`'s, for an app
    with stacks), then Cloud Run in the prod project.
 
 Deploy gates match emitted check-run names across workflows on the tagged
 commit. Keep those names distinct from the CI checks matched by `check-regexp`,
 so a skipped deploy check cannot replace a successful CI result and block the
 gate. Reusable-workflow jobs include the caller in their check names, such as
-`deploy / build`, so their `build` job IDs do not collide with CI's `build`.
+`deploy / deploy-staging`, so a reusable job ID never collides with a CI check
+of the same name.
 
 The [Homepage workflow](../.github/workflows/deploy-homepage.yml) publishes to
-GitHub Pages through `ci-check` → `build-homepage` → `deploy`. Its top-level
-build check is named `build-homepage` to stay distinct from CI's `build`.
+GitHub Pages through `ci-check` → `build-homepage` → `deploy`. Only `deploy`
+runs in the `github-pages` environment, so a release waits for a required
+reviewer to approve it before anything is published. Its top-level build check
+is named `build-homepage` to stay distinct from CI's `build`.
 
 ## Observations
 
@@ -274,8 +278,8 @@ build check is named `build-homepage` to stay distinct from CI's `build`.
   deploy workflow passes `app:`.
 - `docker-build` is **not** in the `main` ruleset's
   required checks — an image-only breakage can merge. `docker-cache-refresh`
-  reports it on the push to `main`, and the deploy `build` job fails on it at
-  release time (staging-refresh has no deploy build; only the manually run
+  reports it on the push to `main`, and the deploy's `deploy-staging` job
+  fails on it at release time, after the staging approval (staging-refresh has no deploy build; only the manually run
   `rebuild-staging-refresh.yml` workflow builds it).
 - The `slackbot-scripts` entry builds
   [`apps/slackbot/scripts/Dockerfile`](../apps/slackbot/scripts/Dockerfile)

@@ -98,6 +98,11 @@ must not leave the user indefinitely on a loading view.
   they are listed latest start time first, events with no start time last, then
   by AO name, with the event id breaking any remaining tie so pages never
   overlap.
+- **AC-16** — GIVEN an AO, location, event type or region name longer than 75
+  characters WHEN the filter inputs render or a region search matches it THEN its
+  option shows the first 74 characters and an ellipsis, a selected option stays
+  selected, and the calendar opens. A nearby region's name is cut sooner, so its
+  distance still shows. Option values are unchanged.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -141,6 +146,7 @@ follow [`slack-calendar-home-other-regions.md`](slack-calendar-home-other-region
    AO name (AC-15).
 8. Show more, Back to start, a refresh from the same view and one from a
    stacked modal each land on the right page (AC-13).
+9. Every filter shortens a 76-character name and keeps its selection (AC-16).
 
 ## 8. Observability
 

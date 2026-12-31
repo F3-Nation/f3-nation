@@ -96,7 +96,8 @@ SET session_replication_role = DEFAULT;
 DO $$
 DECLARE
   schemas text[] := ARRAY[
-    'public', 'auth', 'slackbot', 'audit', 'public_history', 'drizzle'
+    'public', 'auth', 'identity', 'slackbot', 'codex', 'audit', 'public_history',
+    'drizzle'
   ];
   n bigint;
   r record;
