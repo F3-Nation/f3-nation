@@ -62,6 +62,6 @@ WORKDIR $APP_HOME
 RUN python -m playwright install chromium && \
     chown slackbot:slackbot "$APP_HOME"
 
-# Jobs write debug CSVs and report images to the working directory, so the non-root user owns it; the rest of /app stays root-owned.
+# Jobs write files such as report images to the working directory, so the non-root user owns it; the rest of /app stays root-owned.
 USER slackbot
 CMD ["python", "-m", "scripts.hourly_runner"]

@@ -26,10 +26,6 @@ from scripts import calendar_images
 from scripts.calendar_images import _calendar_time_sort_key, _normalize_label_value, _prepare_calendar_labels
 from tests import log_privacy
 
-# Captured before the fixture replaces it with a no-op, for tests that need real pandas writes.
-REAL_TO_CSV = pd.DataFrame.to_csv
-
-
 def v1_filename(region_id=1, week="current", timestamp="20260930T100000000000Z", fingerprint="a" * 64):
     return f"{region_id}-{week}-v1-{timestamp}-{fingerprint}-abcdefghij.png"
 
@@ -299,7 +295,6 @@ def calendar_generation(monkeypatch):
     monkeypatch.setattr(calendar_images, "DB_SCHEMA", "f3_staging")
     monkeypatch.setattr(calendar_images, "update_local_region_records", lambda: None)
     monkeypatch.setattr(calendar_images.storage.os, "remove", lambda path: None)
-    monkeypatch.setattr(pd.DataFrame, "to_csv", lambda *args, **kwargs: None)
     # An empty query still exposes its selected columns.
     event_row("Schema AO", now)
     return run, event_row, settings, session
@@ -1129,8 +1124,6 @@ def test_region_names_with_path_characters_render_without_debug_files(
 ):
     run, row, settings, _ = calendar_generation
     monkeypatch.chdir(tmp_path)
-    # Keep the real pandas writer so a parent-directory error would fail this test again.
-    monkeypatch.setattr(pd.DataFrame, "to_csv", REAL_TO_CSV)
     now = datetime(2026, 9, 30, 10)
 
     exports = run([row("AO", now, region_name=region_name)], now, region_name=region_name)
