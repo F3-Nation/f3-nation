@@ -110,7 +110,9 @@ region decides whether PAX from other regions may take its Qs this way.
   event WHEN the action completes THEN the attendance is recorded, the
   calendar redraws, and when that region is on Slack and the event has a
   preblast post, the post is updated in that region's workspace through that
-  workspace's bot. An Un-HC from a member who has become the event's Q or a
+  workspace's bot. The redraw uses the host workspace for the
+  [preblast HC list and count](slack-preblast-editing.md#4-acceptance-criteria).
+  An Un-HC from a member who has become the event's Q or a
   Co-Q since the menu was drawn changes nothing and updates no post; the
   calendar only redraws.
 - **AC-12** — GIVEN an HC or Un-HC on another region's event WHEN that region
@@ -122,7 +124,9 @@ region decides whether PAX from other regions may take its Qs this way.
   the preblast opens read-only in the member's workspace with a note that the
   event is in another region. A preblast not yet written shows the event
   region's template. Mentions and channel links written in that region's Slack
-  show as F3 names and plain text.
+  show as F3 names and plain text. Q and HC mentions use the viewer's
+  workspace. The [HC list and count](slack-preblast-editing.md#4-acceptance-criteria)
+  use the event's workspace to identify the app.
 - **AC-13a** — GIVEN Edit Preblast on another region's event, or that event
   chosen from the member's `/preblast` menu, WHEN the member is its Q or Co-Q
   THEN an editable preblast form opens in the member's workspace with its
@@ -174,15 +178,19 @@ region decides whether PAX from other regions may take its Qs this way.
   choice to send it now or save it to send later. It has no Q, Co-Q, Slack
   user, AO, location, event type, custom field or email inputs. The PAX picker
   starts with the event's planned HCs, or with the saved attendees once a
-  backblast is saved, and a saved backblast's FNGs and untaggable PAX fill
-  their inputs again. The moleskine starts from the saved backblast, or else
+  backblast is saved. It leaves out the planned leaders and the verified
+  F3 Nation app in the event's workspace. The saved count, FNGs and
+  untaggable PAX fill their inputs again without adjusting the stored total.
+  The moleskine starts from the saved backblast, or else
   the event region's template, with mentions and channel links shown as F3
   names and plain text as AC-13a describes. When that region is not on Slack
   or has no channel for the backblast, the form says it will be saved but not
   posted.
 - **AC-13h** — GIVEN the form of AC-13g WHEN submitted THEN the backblast is
   saved with the event's planned Q as its Q (the member when there is none),
-  its other planned Qs as Co-Qs and the picked PAX. The event's AO, location,
+  its other planned Qs as Co-Qs and the picked PAX. The participant list and
+  count follow [the Slack backblast rule](backblast-save.md#4-acceptance-criteria)
+  using the event region's workspace. The event's AO, location,
   event type, stored weather reading and other stored `meta` stay as they
   were, except the PAX Vault option, which follows the form, and the Gloom
   Misery Index, which the API works out again from the new count. Mentions in

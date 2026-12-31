@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Iterator, Optional, Tuple
 
-from f3_data_models.models import SlackSpace
+from f3_data_models.models import SlackSpace, SlackUser
 from f3_data_models.utils import session_scope
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError, SlackTokenRotationError
@@ -305,6 +305,27 @@ def save_bot_locked(
         # Commit here, not when `_locked` exits, so a failed commit is sanitized and logged too.
         _flush(session, team_id, "save_bot_locked", commit=True)
         return True
+
+
+def installed_bot_ids(team_id: str | None) -> tuple[str | None, int | None]:
+    """Return the installed app's Slack and F3 user IDs only when linked in this workspace."""
+    if not team_id:
+        return None, None
+    # Uninstall clears the token but leaves the bot user ID on the workspace.
+    query = (
+        select(SlackSpace.bot_user_id, SlackUser.user_id)
+        .join(SlackUser, SlackUser.slack_id == SlackSpace.bot_user_id)
+        .where(SlackSpace.team_id == team_id, SlackSpace.bot_token != "", SlackUser.slack_team_id == team_id)
+    )
+    try:
+        with session_scope() as session:
+            row = session.execute(query).one_or_none()
+    except Exception:
+        logger.warning("slack.attendance.bot_lookup_failed")
+        return None, None
+    if row and row[0] and row[1]:
+        return row[0], row[1]
+    return None, None
 
 
 def load_bot(team_id: str) -> Optional[Bot]:

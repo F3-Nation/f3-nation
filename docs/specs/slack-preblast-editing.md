@@ -102,6 +102,13 @@ attendance while respecting Slack's presentation limits.
   roster is stale THEN planned attendance determines the action. Qs and
   Co-Qs stay on the roster. An editor opened before a repost refreshes the
   saved post rather than restoring controls on the previous message.
+- **AC-15a** — GIVEN the host workspace's installed F3 Nation app has a
+  linked F3 account in that workspace WHEN a preblast is posted or redrawn,
+  including after HC or Un-HC, THEN the HC list, attendee IDs and count
+  exclude that account. The app remains selectable and visible as Q or Co-Q
+  and keeps its leadership role. Human leaders still count. Four people
+  and the app show four HCs, and the app alone shows zero. If the bot cannot
+  verify the link, it keeps the attendee.
 - **AC-16** — GIVEN a request to set `co_q` through `createPlanned` or
   `updateAttendanceTypes` WHEN the caller lacks editor access THEN only an
   existing Q or Co-Q on that event's matching roster (planned or actual)

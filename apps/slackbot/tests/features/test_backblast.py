@@ -47,6 +47,14 @@ def isolated_backblast_forms():
 
 
 @pytest.fixture(autouse=True)
+def installed_bot():
+    with patch("utilities.slack_tokens.refresh.session_scope") as sessions:
+        identity = sessions.return_value.__enter__.return_value.execute.return_value.one_or_none
+        identity.return_value = None
+        yield identity
+
+
+@pytest.fixture(autouse=True)
 def own_region_events():
     """Every event these tests open belongs to the workspace's own region (10)."""
     with patch("features.backblast.get_event_region_id", return_value=10) as lookup:
@@ -824,7 +832,23 @@ def test_downrange_posts_are_recorded_through_the_single_key_write(
     posting_context.db_manager.update_record.assert_not_called()
 
 
-def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
+@pytest.mark.parametrize(
+    ("app", "q_only", "expected_pax"),
+    [
+        (None, False, ["U_PAX", "U_COQ", "U_Q"]),
+        (("U_Q", 1), False, ["U_PAX", "U_COQ"]),
+        (("U_COQ", 2), False, ["U_PAX", "U_Q"]),
+        (("U_PAX", 3), False, ["U_COQ", "U_Q"]),
+        (("U_Q", 1), True, []),
+        (("U_Q", None), True, ["U_Q"]),
+        (("U_PAX", 3), True, ["U_Q"]),
+    ],
+)
+@pytest.mark.parametrize("prior_count", [None, 0, 5])
+def test_backblast_form_prefills_q_and_co_q_from_attendance_type(
+    region_record, installed_bot, app, q_only, expected_pax, prior_count
+):
+    installed_bot.return_value = app
     event_record = SimpleNamespace(
         id=42,
         name="Workout",
@@ -833,13 +857,14 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
         event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
         meta={},
         backblast_ts=None,
-        pax_count=None,
+        pax_count=prior_count,
         backblast_rich=None,
         backblast=None,
     )
 
     def attendance(slack_id, attendance_type):
         return MagicMock(
+            user_id=ATTENDEE_IDS[slack_id],
             attendance_type=attendance_type,
             slack_users=[SimpleNamespace(slack_id=slack_id, slack_team_id=region_record.team_id)],
         )
@@ -852,14 +877,15 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
         db_manager.get.side_effect = lambda model, *_a, **_k: (
             event_record if model is EventInstance else SimpleNamespace(id=10, event_types=[])
         )
-        db_manager.find_records.return_value = [
-            attendance("U_PAX", Attendance_Type.pax),
-            attendance("U_COQ", Attendance_Type.co_q),
-            attendance("U_Q", Attendance_Type.q),
-        ]
+        roster = [] if q_only else [attendance("U_PAX", Attendance_Type.pax), attendance("U_COQ", Attendance_Type.co_q)]
+        db_manager.find_records.return_value = [*roster, attendance("U_Q", Attendance_Type.q)]
 
         build_backblast_form(
-            body={"user": {"id": "U_PAX"}, "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}]},
+            body={
+                "user": {"id": "U_PAX"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "message": {"metadata": {"event_payload": {actions.BACKBLAST_COUNT: prior_count}}},
+            },
             client=client,
             logger=MagicMock(),
             context={},
@@ -870,7 +896,19 @@ def test_backblast_form_prefills_q_and_co_q_from_attendance_type(region_record):
     view = (client.views_update.call_args or client.views_open.call_args).kwargs["view"]
     elements = {block["block_id"]: block.get("element", {}) for block in view["blocks"] if block.get("block_id")}
     assert elements[actions.BACKBLAST_Q].get("initial_user") == "U_Q"
-    assert elements[actions.BACKBLAST_COQ].get("initial_users") == ["U_COQ"]
+    assert elements[actions.BACKBLAST_COQ].get("initial_users") == (None if q_only else ["U_COQ"])
+    picker = next(block for block in view["blocks"] if block.get("block_id") == actions.BACKBLAST_PAX)
+    assert picker["element"]["type"] == "multi_users_select"
+    if expected_pax:
+        assert elements[actions.BACKBLAST_PAX]["initial_users"] == expected_pax
+        assert picker["optional"] is False
+    else:
+        assert "initial_users" not in picker["element"]
+        assert picker["optional"] is True
+    shared_picker = next(block for block in forms.BACKBLAST_FORM.blocks if block.action == actions.BACKBLAST_PAX)
+    assert shared_picker.optional is False
+    assert "initial_options" not in elements[actions.USER_OPTION_LOAD]
+    assert elements[actions.BACKBLAST_COUNT].get("initial_value") == (None if prior_count is None else str(prior_count))
 
 
 @pytest.mark.parametrize("action_id", [actions.BACKBLAST_FILL_SELECT, f"{actions.BACKBLAST_FILL_BUTTON}_42"])
@@ -1954,6 +1992,156 @@ def test_backblast_sends_the_q_co_qs_and_every_attendee(submission_body, posting
     assert fields["qUserId"] == 1
     assert fields["coQUserIds"] == [2]
     assert sorted(fields["paxUserIds"]) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("include_alias", [False, True])
+@pytest.mark.parametrize(
+    ("edit", "exclude", "typed", "expected"),
+    [(False, True, None, 4), (True, False, "", 4), (True, True, "0", 0), (True, False, 0, 0), (False, False, "9", 9)],
+)
+def test_placeholder_q_stays_a_leader_only_in_the_post_and_api_save(
+    submission_body, posting_context, region_record, installed_bot, edit, exclude, typed, expected, include_alias
+):
+    installed_bot.return_value = ("U_Q", 1)
+    _with_q_co_q_and_pax(submission_body, posting_context)
+    ids = {**ATTENDEE_IDS, "U_FOUR": 4, "U_FIVE": 5}
+    if include_alias:
+        ids["U_ALIAS"] = 1
+    posting_context.get_user.side_effect = lambda sid, *_: SimpleNamespace(
+        user_id=ids[sid], slack_id=sid, user_name=sid, avatar_url=None
+    )
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_PAX][actions.BACKBLAST_PAX]["selected_users"] = list(ids)
+    values[actions.BACKBLAST_COUNT] = {actions.BACKBLAST_COUNT: {"type": "number_input", "value": typed}}
+    vault = "exclude_from_pax_vault"
+    values[actions.BACKBLAST_OPTIONS] = {
+        actions.BACKBLAST_OPTIONS: {"type": "checkboxes", "selected_options": [{"value": vault}] if exclude else []}
+    }
+    posting_context.client.chat_postMessage.side_effect = lambda **kw: {
+        "channel": kw["channel"],
+        "ts": "123.456",
+        "message": {"blocks": kw["blocks"]},
+    }
+    posting_context.save.side_effect = save_backblast
+    with patch.object(backblast, "get_f3_api_client") as api, patch.object(backblast, "cross_post_downrange") as copies:
+        api.return_value.post.return_value = {"eventInstanceId": 42, "meta": {}}
+        _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit, meta={vault: True})
+
+    api.return_value.post.assert_called_once()
+    call = api.return_value.post.call_args
+    assert call.args == ("/v1/event-instance/backblast",)
+    fields = call.kwargs["json"]
+    assert fields["paxCount"] == expected
+    assert fields["qUserId"] == 1
+    assert fields["coQUserIds"] == [2]
+    assert sorted(fields["paxUserIds"]) == [2, 3, 4, 5]
+    assert vault in fields["formMetaKeys"]
+    assert fields["meta"] == ({vault: True} if exclude else {})
+    header = _posted_text(posting_context)
+    assert fields["backblastRich"][0]["text"]["text"] == header
+    assert "*Q*: <@U_Q>, <@U_COQ>" in header
+    assert "*PAX*: <@U_COQ> <@U_PAX> <@U_FOUR> <@U_FIVE>" in [line.rstrip() for line in header.splitlines()]
+    assert "<@U_ALIAS>" not in header
+    assert f"*COUNT*: {expected}" in header.splitlines()
+    assert f"COUNT: {expected}" in fields["backblast"].splitlines()
+    assert sorted(re.search(r"^PAX: (.*)$", fields["backblast"], re.M)[1].split(", ")) == [
+        "U_COQ",
+        "U_FIVE",
+        "U_FOUR",
+        "U_PAX",
+    ]
+    assert sorted(copies.call_args.kwargs["user_ids"]) == [2, 3, 4, 5]
+
+
+@pytest.mark.parametrize(
+    ("identity", "participants", "mentions"),
+    [
+        (("U_COQ", 2), [1, 3], "<@U_Q> <@U_PAX>"),
+        (("U_PAX", 3), [1, 2], "<@U_Q> <@U_COQ>"),
+        (("U_PAX", None), [1, 2, 3], "<@U_Q> <@U_COQ> <@U_PAX>"),
+    ],
+)
+def test_draft_keeps_the_leaders_and_skips_only_the_linked_app(
+    installed_bot, submission_body, posting_context, region_record, identity, participants, mentions
+):
+    installed_bot.return_value = identity
+    _with_q_co_q_and_pax(submission_body, posting_context)
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, send="Save and send later")
+
+    assert fields["qUserId"] == 1
+    assert fields["coQUserIds"] == [2]
+    assert sorted(fields["paxUserIds"]) == participants
+    assert fields["paxCount"] == len(participants)
+    header = fields["backblastRich"][0]["text"]["text"]
+    assert "*Q*: <@U_Q>, <@U_COQ>" in header
+    assert f"*PAX*: {mentions}" in [line.rstrip() for line in header.splitlines()]
+    if identity == ("U_PAX", 3):
+        assert "U_PAX" not in [call.args[0] for call in posting_context.get_user.call_args_list]
+
+
+@pytest.mark.parametrize(("guests", "slack_pax"), [(False, ["U_TEST"]), (True, ["U_TEST"]), (False, []), (False, None)])
+def test_app_alone_counts_zero_even_when_picked_by_f3_id_and_guests_still_count(
+    installed_bot, submission_body, posting_context, region_record, guests, slack_pax
+):
+    installed_bot.return_value = ("U_TEST", 1)
+    submission_body["user"]["id"] = "U_POSTER"
+    values = submission_body["view"]["state"]["values"]
+    values[actions.BACKBLAST_PAX][actions.BACKBLAST_PAX]["selected_users"] = slack_pax
+    selected = [{"value": "1"}] if slack_pax else []
+    if guests:
+        selected.append({"value": "6"})
+        values[actions.BACKBLAST_NONSLACK_PAX] = {
+            actions.BACKBLAST_NONSLACK_PAX: {"type": "plain_text_input", "value": "One, Two"}
+        }
+        values[actions.BACKBLAST_FNGS] = {actions.BACKBLAST_FNGS: {"type": "plain_text_input", "value": "Newbie"}}
+    values[actions.USER_OPTION_LOAD] = {
+        actions.USER_OPTION_LOAD: {"type": "multi_external_select", "selected_options": selected}
+    }
+
+    def users(model, filters, **kwargs):
+        if model is not User or len(filters) > 1:
+            return []
+        names = {1: "Test PAX", 6: "Visitor"}
+        return [SimpleNamespace(id=i, f3_name=names[i], home_region_org=None) for i in filters[0].right.value]
+
+    posting_context.db_manager.find_records.side_effect = users
+    with patch.object(backblast, "cross_post_downrange"):
+        fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
+
+    assert fields["paxCount"] == (4 if guests else 0)
+    assert fields["fngCount"] == (1 if guests else 0)
+    assert fields["qUserId"] == 1
+    assert fields["paxUserIds"] == ([6] if guests else [])
+    names = "Visitor, One, Two, Newbie" if guests else ""
+    assert f"PAX: {names}" in fields["backblast"].splitlines()
+    assert ("COUNT: 4" if guests else "COUNT: 0") in fields["backblast"].splitlines()
+    lines = _posted_text(posting_context).splitlines()
+    assert "*Q*: <@U_TEST>" in lines
+    assert f"*PAX*: {names}" in lines
+    assert ("*COUNT*: 4" if guests else "*COUNT*: 0") in lines
+    payload = posting_context.client.chat_postMessage.call_args.kwargs["metadata"]["event_payload"]
+    assert payload[actions.USER_OPTION_LOAD] == (["6"] if guests else [])
+
+
+@pytest.mark.parametrize("change_q", [True, False], ids=["human-q", "missing-pax-picker"])
+def test_empty_pax_cannot_replace_attendance_after_changing_q_or_losing_the_picker(
+    installed_bot, submission_body, posting_context, region_record, change_q
+):
+    installed_bot.return_value = ("U_APP", 2)
+    values = submission_body["view"]["state"]["values"]
+    if change_q:
+        values[actions.BACKBLAST_PAX][actions.BACKBLAST_PAX]["selected_users"] = []
+    else:
+        values[actions.BACKBLAST_Q][actions.BACKBLAST_Q]["selected_user"] = "U_APP"
+        del values[actions.BACKBLAST_PAX]
+
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True, saves=False)
+
+    posting_context.client.chat_update.assert_not_called()
+    posting_context.client.chat_postMessage.assert_called_once_with(
+        channel="U_TEST", text="Select the PAX before submitting the backblast.", blocks=ANY
+    )
 
 
 def test_backblast_form_does_not_open_for_an_unlinked_member(region_record):

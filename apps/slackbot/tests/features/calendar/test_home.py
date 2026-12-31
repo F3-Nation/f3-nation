@@ -1729,6 +1729,66 @@ def test_hc_on_another_regions_event_updates_its_preblast_and_names_the_user_the
     assert reply.kwargs == {"is_hc": True, "event_instance_id": 7, "user_label": "Pickle &lt;!here&gt;"}
 
 
+@pytest.mark.parametrize(
+    ("action", "app_id"), [("HC", 43), ("Un-HC", 43), ("View Preblast", 43), ("View Preblast", None)]
+)
+def test_home_redraw_uses_the_posting_workspaces_app_for_the_preblast(action, app_id, brook_event, monkeypatch):
+    from application.event_instance import EventInstanceData
+    from features.calendar import event_preblast
+
+    event = EventInstanceData(id=7, org_id=20, org_parent_id=200, preblast_ts=1700000000.0001, preblast="Ride")
+    home._build_event_instance_service.return_value.get_by_id.return_value = event
+    monkeypatch.setattr(home, "build_preblast_info", event_preblast.build_preblast_info)
+    monkeypatch.setattr(event_preblast, "_build_event_instance_service", home._build_event_instance_service)
+    client = MagicMock()
+    roster = [AttendanceData(id=1, event_instance_id=7, user_id=43, attendance_type=Attendance_Type.q)]
+    accounts = [SimpleNamespace(user_id=43, slack_id="UAPP")]
+    if action == "HC":
+        roster.append(AttendanceData(id=2, event_instance_id=7, user_id=42, f3_name="Rider"))
+    elif action == "View Preblast":
+        client.views_push.return_value = {"ok": True, "view": {"id": "V_PREBLAST"}}
+        roster.extend(AttendanceData(id=i, event_instance_id=7, user_id=i) for i in range(44, 48))
+        accounts = [SimpleNamespace(user_id=i, slack_id=f"UVIEW{i}") for i in range(43, 48)]
+    with (
+        patch.object(event_preblast, "_build_attendance_service") as attendance,
+        patch("f3_data_models.utils.DbManager.find_records", return_value=accounts) as mentions,
+        patch("utilities.slack_tokens.refresh.session_scope") as sessions,
+    ):
+        attendance.return_value.get_planned_for_event_instance.return_value = roster
+        query = sessions.return_value.__enter__.return_value.execute
+        query.return_value.one_or_none.return_value = ("UAPP", app_id)
+        home.handle_home_event(
+            _home_event_body(action), client, MagicMock(), {}, SimpleNamespace(org_id=1, team_id="T_TEST")
+        )
+
+    if action == "View Preblast":
+        view = client.views_update.call_args.kwargs["view"]
+        lines = view["blocks"][0]["text"]["text"].splitlines()
+        assert "slack_users.slack_team_id = 'T_TEST'" in _compiled_filters(mentions)
+        assert "*Q:* <@UVIEW43>" in lines
+        assert ("*HC Count:* 4" if app_id is not None else "*HC Count:* 5") in lines
+        humans = "<@UVIEW44> <@UVIEW45> <@UVIEW46> <@UVIEW47>"
+        assert (f"*HCs:* {humans}" if app_id is not None else f"*HCs:* <@UVIEW43> {humans}") in lines
+        assert "submit" not in view
+        assert _attendance_writes() == []
+    else:
+        sent = brook_event.target_client.chat_update.call_args.kwargs
+        lines = sent["blocks"][0]["text"]["text"].splitlines()
+        assert "*Q:* <@UAPP>" in lines
+        assert ("*HC Count:* 1" if action == "HC" else "*HC Count:* 0") in lines
+        assert ("*HCs:* @Rider" if action == "HC" else "*HCs:* None") in lines
+        assert sent["metadata"]["event_payload"]["qs"] == [43]
+        assert sent["metadata"]["event_payload"]["attendees"] == ([42] if action == "HC" else [])
+    query.assert_called_once()
+    lookup = query.call_args.args[0]
+    assert set(lookup.selected_columns.keys()) == {"bot_user_id", "user_id"}
+    sql = str(lookup.compile(compile_kwargs={"literal_binds": True}))
+    assert "slack_spaces.team_id = 'T_200'" in sql
+    assert "slack_users.slack_team_id = 'T_200'" in sql
+    assert "slack_users.slack_id = slack_spaces.bot_user_id" in sql
+    assert "slack_spaces.bot_token != ''" in sql
+
+
 def test_an_hc_on_another_regions_event_saved_despite_a_lost_response_updates_its_preblast(brook_event):
     _hc_saved_but_its_response_lost()
 

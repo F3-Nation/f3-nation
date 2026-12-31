@@ -75,6 +75,21 @@ rules.
 - **AC-2 — Attendance types:** GIVEN a Q, Co-Qs and PAX that overlap, WHEN the
   backblast is saved, THEN each person has one actual attendance record of the
   highest type they were named with.
+- **AC-2a** — GIVEN either Slack backblast form,
+  WHEN the host workspace's installed F3 Nation app has a verified F3 account
+  link in that workspace, THEN the app can be selected, shown and saved as Q
+  or Co-Q. PAX prefills, participant lists and `paxUserIds` exclude it even
+  when picked as PAX through another Slack ID. An uncertain match stays
+  included. With a blank count, Slack displays and saves the same automatic
+  `paxCount`, counting human leaders, other PAX, untaggable guests and FNGs.
+  Four people and the app count as four, and the app alone counts as zero.
+  An explicit count, including zero, takes precedence on posts and edits.
+  The PAX Vault option has no effect on counting.
+  In the host workspace, a form that opens with the verified app as Q and
+  no Slack PAX preselected makes the PAX picker optional. An empty list or
+  null selection is valid only while the app is Q. A missing picker or an
+  empty selection with a human Q prompts the user to select PAX and leaves
+  the post and attendance unchanged.
 - **AC-3 — Saving again:** GIVEN a saved backblast, WHEN it is saved again
   (edited, or saved to send later twice), THEN the actual attendance is the new
   list only.

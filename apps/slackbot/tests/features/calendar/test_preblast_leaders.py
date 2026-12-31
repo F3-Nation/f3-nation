@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from f3_data_models.models import Attendance_Type
+from sqlalchemy.exc import SQLAlchemyError
 
 from application.attendance import AttendanceData
 from application.event_instance import EventInstanceData
@@ -89,6 +90,119 @@ def test_send_preblast_posts_as_the_q_and_records_the_leaders(members, qs, sent_
     assert names.call_args.args[0] == [sent_as]
     assert buttons.call_args.kwargs["has_q"] is bool(qs)
     assert client.chat_postMessage.call_args.kwargs["metadata"]["event_payload"]["qs"] == qs
+
+
+@pytest.fixture
+def carpool():
+    event = _info([]).event_record
+    event.meta = {"preblast_channel_id": "C_AO", "exclude_from_pax_vault": True}
+    with (
+        patch.object(event_preblast, "_build_event_instance_service") as events,
+        patch.object(event_preblast, "_build_attendance_service") as attendance,
+        patch("f3_data_models.utils.DbManager.find_records") as accounts,
+        patch("utilities.slack_tokens.refresh.session_scope") as sessions,
+        patch.object(event_preblast, "post_bot_log"),
+    ):
+        events.return_value.get_by_id.return_value = event
+        events.return_value.persist_posted_preblast.return_value.previous_preblast_ts = None
+        service = PreblastService(events.return_value, attendance.return_value)
+        roster = [
+            AttendanceData(id=10, event_instance_id=EVENT_ID, user_id=10, attendance_type=Attendance_Type.q),
+            AttendanceData(id=11, event_instance_id=EVENT_ID, user_id=11, attendance_type=Attendance_Type.co_q),
+            *(AttendanceData(id=i, event_instance_id=EVENT_ID, user_id=i) for i in (12, 13, 14)),
+        ]
+        attendance.return_value.get_planned_for_event_instance.return_value = roster
+        accounts.return_value = [
+            SimpleNamespace(user_id=i, slack_id=f"U{i}", slack_team_id="T1") for i in range(10, 15)
+        ]
+        identity = sessions.return_value.__enter__.return_value.execute.return_value.one_or_none
+        identity.return_value = ("U10", 10)
+        with patch.object(event_preblast, "_build_preblast_service", return_value=service):
+            yield SimpleNamespace(
+                event=event,
+                roster=roster,
+                identity=identity,
+                accounts=accounts.return_value,
+                attendance=attendance.return_value,
+                settings=SimpleNamespace(team_id="T1", org_id=10, preblast_moleskin_template=None),
+            )
+
+
+@pytest.mark.parametrize("app_only", [False, True])
+def test_post_keeps_the_installed_q_out_of_the_hcs(carpool, app_only):
+    if app_only:
+        del carpool.roster[1:]
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_AO", "ts": "1761800000.000100"}
+
+    event_preblast.send_preblast(client=client, region_record=carpool.settings, event_instance_id=EVENT_ID)
+
+    post = client.chat_postMessage.call_args.kwargs
+    lines = post["blocks"][0]["text"]["text"].splitlines()
+    assert ("*Q:* <@U10>" if app_only else "*Q:* <@U10> <@U11>") in lines
+    assert ("*HC Count:* 0" if app_only else "*HC Count:* 4") in lines
+    assert ("*HCs:* None" if app_only else "*HCs:* <@U11> <@U12> <@U13> <@U14>") in lines
+    payload = post["metadata"]["event_payload"]
+    assert payload["qs"] == ([10] if app_only else [10, 11])
+    assert payload["attendees"] == ([] if app_only else [11, 12, 13, 14])
+    assert actions.EVENT_PREBLAST_TAKE_Q not in str(post["blocks"])
+
+
+@pytest.mark.parametrize("identity", [None, ("U10", None), ("", 10), SQLAlchemyError("unavailable")])
+def test_preblast_keeps_a_lookalike_without_a_verified_installation(carpool, identity):
+    carpool.accounts[0].is_bot = True
+    carpool.roster[0].f3_name = "F3 Nation"
+    if isinstance(identity, Exception):
+        carpool.identity.side_effect = identity
+    else:
+        carpool.identity.return_value = identity
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_AO", "ts": "1761800000.000100"}
+
+    event_preblast.send_preblast(client=client, region_record=carpool.settings, event_instance_id=EVENT_ID)
+
+    post = client.chat_postMessage.call_args.kwargs
+    lines = post["blocks"][0]["text"]["text"].splitlines()
+    assert "*HC Count:* 5" in lines
+    assert "*HCs:* <@U10> <@U11> <@U12> <@U13> <@U14>" in lines
+    assert post["metadata"]["event_payload"]["attendees"] == [10, 11, 12, 13, 14]
+
+
+def test_hc_and_un_hc_redraw_keep_the_app_co_q_out_of_the_attendees(carpool):
+    carpool.event.preblast_ts = 1761800000.0001
+    carpool.identity.return_value = ("U11", 11)
+    joining = carpool.roster.pop()
+
+    def add_hc(*args, **kwargs):
+        carpool.roster.append(joining)
+        return joining
+
+    carpool.attendance.add_hc.side_effect = add_hc
+    carpool.attendance.remove_hc.side_effect = lambda *_: carpool.roster.remove(joining)
+    client = MagicMock()
+    body = {
+        "actions": [{"action_id": actions.EVENT_PREBLAST_HC_UN_HC}],
+        "user": {"id": "U14"},
+        "message": {"ts": "1761800000.000100", "metadata": {"event_payload": {"event_instance_id": EVENT_ID}}},
+    }
+    with (
+        patch.object(event_preblast, "get_user", return_value=carpool.accounts[-1]),
+        patch.object(event_preblast, "get_user_names", return_value=(["Rider"], [None])),
+        patch.object(event_preblast, "post_hc_thread_reply"),
+    ):
+        for attendees, mentions in [
+            ([10, 12, 13, 14], "<@U10> <@U12> <@U13> <@U14>"),
+            ([10, 12, 13], "<@U10> <@U12> <@U13>"),
+        ]:
+            event_preblast.handle_event_preblast_action(body, client, MagicMock(), {}, carpool.settings)
+
+            update = client.chat_update.call_args.kwargs
+            lines = update["blocks"][0]["text"]["text"].splitlines()
+            assert "*Q:* <@U10> <@U11>" in lines
+            assert f"*HC Count:* {len(attendees)}" in lines
+            assert f"*HCs:* {mentions}" in lines
+            assert update["metadata"]["event_payload"]["qs"] == [10, 11]
+            assert update["metadata"]["event_payload"]["attendees"] == attendees
 
 
 @pytest.mark.parametrize(("members", "qs"), [(WITH_LEADERS, [CO_Q_USER, Q_USER]), (PAX_ONLY, [])])
