@@ -26,6 +26,7 @@ from scripts import calendar_images
 from scripts.calendar_images import _calendar_time_sort_key, _normalize_label_value, _prepare_calendar_labels
 from tests import log_privacy
 
+
 def v1_filename(region_id=1, week="current", timestamp="20260930T100000000000Z", fingerprint="a" * 64):
     return f"{region_id}-{week}-v1-{timestamp}-{fingerprint}-abcdefghij.png"
 
