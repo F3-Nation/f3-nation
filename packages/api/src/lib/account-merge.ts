@@ -1034,26 +1034,19 @@ const deleteSignIns = async (tx: MergeTx, userIds: number[]) => {
  */
 const giveOwnedClients = async (
   tx: MergeTx,
-  keptId: number,
+  kept: MergeAccountRef,
   clientIds: string[],
 ) => {
   if (clientIds.length === 0) return;
-  const { users } = schema;
-  const [kept] = await tx
-    .select({
-      name: sql<string>`COALESCE(${users.f3Name}, ${users.email}::text)`,
-      email: sql<string>`lower(${users.email}::text)`,
-    })
-    .from(users)
-    .where(eq(users.id, keptId));
-  if (kept)
-    await tx
-      .insert(authSchema.betterAuthUser)
-      .values({ id: String(keptId), ...kept })
-      .onConflictDoNothing({ target: authSchema.betterAuthUser.id });
+  const id = String(kept.userId);
+  const email = comparableEmail(kept.email);
+  await tx
+    .insert(authSchema.betterAuthUser)
+    .values({ id, name: email, email })
+    .onConflictDoNothing({ target: authSchema.betterAuthUser.id });
   await tx
     .update(authSchema.betterAuthOauthClient)
-    .set({ userId: String(keptId) })
+    .set({ userId: id })
     .where(inArray(authSchema.betterAuthOauthClient.id, clientIds));
 };
 
@@ -1283,7 +1276,7 @@ export const executeMerge = async (
   // After the check: it can add a sign-in row the summary doesn't list.
   await giveOwnedClients(
     tx,
-    keptId,
+    params.kept,
     ownedClients.map((client) => client.id),
   );
 
