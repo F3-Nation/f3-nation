@@ -37,8 +37,10 @@ declare -A PROJECT_MAP=(
 SERVICE_NAME="f3-auth3"
 REGION="us-central1"
 
-# Secrets this service OWNS: pushed here (created, updated on change, old
-# versions destroyed). Only the provider reads BETTER_AUTH_SECRET.
+# Secrets this service OWNS: pushed here. Only the provider reads
+# BETTER_AUTH_SECRET. It encrypts the stored signing keys, so an existing value
+# is never replaced unless ROTATE_BETTER_AUTH_SECRET=1 is set, and earlier
+# versions are kept for a rollback.
 declare -A SECRET_MAP=(
   [BETTER_AUTH_SECRET]="better-auth-secret"
 )
@@ -203,18 +205,13 @@ push_secret() {
     return 0
   fi
 
-  echo " [$var] Updating secret."
-  echo -n "$value" | gcloud secrets versions add "$secret_id" --project "$project" --data-file=-
+  if [[ -n "$existing" && "${ROTATE_BETTER_AUTH_SECRET:-}" != "1" ]]; then
+    echo " [$var] ERROR: $secret_id already holds a different value. Replacing it makes the stored signing keys unreadable; set ROTATE_BETTER_AUTH_SECRET=1 only for a planned rotation." >&2
+    exit 1
+  fi
 
-  # Delete all previous versions (keep only the one we just created)
-  latest="$(gcloud secrets versions list "$secret_id" --project "$project" \
-    --filter="state=ENABLED" --sort-by="~createTime" --limit=1 --format='value(name)' 2>/dev/null)"
-  while IFS= read -r ver; do
-    [[ -z "$ver" || "$ver" == "$latest" ]] && continue
-    echo " [$var] Destroying old version: $ver"
-    gcloud secrets versions destroy "$ver" --secret="$secret_id" --project "$project" --quiet 2>/dev/null || true
-  done < <(gcloud secrets versions list "$secret_id" --project "$project" \
-    --filter="state!=DESTROYED" --format='value(name)' 2>/dev/null)
+  echo " [$var] Adding a new version. Earlier versions are kept for a rollback."
+  echo -n "$value" | gcloud secrets versions add "$secret_id" --project "$project" --data-file=-
 }
 
 # ---------------------------------------------------------------------------
@@ -253,11 +250,10 @@ done
 # (see lib/gcloud-env-vars.sh).
 ENV_VARS_ARG="$(join_env_vars "|" "${UPDATE_ARGS[@]}")"
 
-# Get the Cloud Run service account to grant secret access. If the service
-# doesn't exist yet, fall back to the Compute Engine default service account,
-# which is what Cloud Run uses when none is configured. The final
-# `gcloud run services update` still requires the service to exist, so deploy
-# it once first.
+# Get the Cloud Run service account to grant secret access. A service with no
+# account of its own runs as the Compute Engine default account. The service
+# must already exist: the final `gcloud run services update` needs it, so the
+# script stops before granting anything when it doesn't.
 echo ""
 echo "Preparing Cloud Run service account email for granting secret permissions."
 
@@ -268,8 +264,9 @@ if SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
   --format='value(spec.template.spec.serviceAccountName)' 2>"$SA_LOOKUP_ERR")"; then
   :
 elif grep -qi 'not found' "$SA_LOOKUP_ERR"; then
-  # Genuinely first-time setup -- fall through to the default-SA branch below.
-  SA_EMAIL=""
+  rm -f "$SA_LOOKUP_ERR"
+  echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Deploy it once first; nothing was changed." >&2
+  exit 1
 else
   # Some other failure (permissions, API outage, ...). Don't silently treat
   # this the same as "doesn't exist yet": that would grant the broad
@@ -284,7 +281,7 @@ fi
 rm -f "$SA_LOOKUP_ERR"
 
 if [[ -z "$SA_EMAIL" ]]; then
-  echo "Service $SERVICE_NAME not found in project $PROJECT. Defaulting to default Compute Engine service account."
+  echo "Service $SERVICE_NAME has no service account of its own. Using the default Compute Engine service account."
   PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
   SA_EMAIL="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
 fi
@@ -296,7 +293,9 @@ for var in "${!SECRET_MAP[@]}"; do
   push_secret "$var" "${SECRET_MAP[$var]}" "${!var:-}" "$PROJECT" "$SA_EMAIL" &
   PIDS+=($!)
 done
-for pid in "${PIDS[@]}"; do wait "$pid"; done
+for pid in "${PIDS[@]}"; do
+  wait "$pid" || { echo "ERROR: a secret push failed (see above); the service was not updated." >&2; exit 1; }
+done
 
 
 # ---------------------------------------------------------------------------

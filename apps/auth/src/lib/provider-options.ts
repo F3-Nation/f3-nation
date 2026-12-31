@@ -19,7 +19,7 @@ import { jwt } from "better-auth/plugins/jwt";
 
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 
-import { betterAuthSchema, eq } from "@acme/db";
+import { betterAuthSchema, eq, lte, or, sql } from "@acme/db";
 
 type AuthDb = PostgresJsDatabase<Record<string, unknown>>;
 
@@ -134,7 +134,7 @@ export function buildAuthOptions(input: AuthOptionsInput) {
     hooks: {
       before: createAuthMiddleware(async (ctx) => {
         if (ctx.path === SEND_CODE_PATH) {
-          await countCodeSend(ctx);
+          await countCodeSend(db, ctx);
         } else if (AUTHORIZE_PATHS.has(ctx.path)) {
           await endInactiveUsersSession(ctx);
         }
@@ -213,38 +213,36 @@ type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
 /**
  * Counts a code send against its address and refuses it with 429 once the
  * address has had CODE_SENDS_PER_ADDRESS codes in the window. Uses Better
- * Auth's own rate-limit table, keyed by address instead of IP and path.
+ * Auth's own rate-limit table, keyed by address instead of IP and path. One
+ * upsert claims the slot, so parallel sends can't both take the last one.
  */
-async function countCodeSend(ctx: HookContext) {
+async function countCodeSend(db: AuthDb, ctx: HookContext) {
   const body = ctx.body as { email?: unknown } | undefined;
   if (typeof body?.email !== "string") return;
   const key = `code-send:${body.email.trim().toLowerCase()}`;
-  const adapter = ctx.context.adapter;
   const now = Date.now();
-  const row = await adapter.findOne<{ count: number; lastRequest: number }>({
-    model: "rateLimit",
-    where: [{ field: "key", value: key }],
-  });
-  if (!row) {
-    await adapter.create({
-      model: "rateLimit",
-      data: { key, count: 1, lastRequest: now },
-    });
-    return;
-  }
-  const windowOpen = now - row.lastRequest < CODE_SEND_WINDOW_MS;
-  if (windowOpen && row.count >= CODE_SENDS_PER_ADDRESS) {
+  const table = betterAuthSchema.rateLimit;
+  const windowClosed = lte(table.lastRequest, now - CODE_SEND_WINDOW_MS);
+  const claimed = await db
+    .insert(table)
+    .values({ key, count: 1, lastRequest: now })
+    .onConflictDoUpdate({
+      target: table.key,
+      set: {
+        count: sql`CASE WHEN ${windowClosed} THEN 1 ELSE ${table.count} + 1 END`,
+        lastRequest: sql`CASE WHEN ${windowClosed} THEN ${now} ELSE ${table.lastRequest} END`,
+      },
+      setWhere: or(
+        windowClosed,
+        sql`${table.count} < ${CODE_SENDS_PER_ADDRESS}`,
+      ),
+    })
+    .returning({ count: table.count });
+  if (claimed.length === 0) {
     throw new APIError("TOO_MANY_REQUESTS", {
       message: "Too many codes sent to this address. Try again later.",
     });
   }
-  await adapter.update({
-    model: "rateLimit",
-    where: [{ field: "key", value: key }],
-    update: windowOpen
-      ? { count: row.count + 1 }
-      : { count: 1, lastRequest: now },
-  });
 }
 
 /**

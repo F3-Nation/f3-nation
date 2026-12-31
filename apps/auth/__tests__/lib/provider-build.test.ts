@@ -28,3 +28,28 @@ describe("a missing API audience", () => {
     expect(withoutAudience()).toThrow("F3_API_AUDIENCE is not set");
   });
 });
+
+describe("localhost redirect URIs", () => {
+  const insecureRedirects = (allowLocalhostRedirects: boolean) => {
+    const plugin = buildAuthOptions({
+      db: drizzle.mock(),
+      baseURL: "http://localhost:3004",
+      secret: "build-time-secret-at-least-32-characters",
+      apiAudience: "https://api.example",
+      sendSignInCode: () => Promise.resolve(),
+      allowLocalhostRedirects,
+    }).plugins.find((p) => p.id === "oauth-provider");
+    return (
+      plugin as
+        | { options?: { allowInsecureRedirectUri?: (url: URL) => boolean } }
+        | undefined
+    )?.options?.allowInsecureRedirectUri;
+  };
+
+  it("allows plain-http localhost only in local development", () => {
+    const allow = insecureRedirects(true);
+    expect(allow?.(new URL("http://localhost:3000/callback"))).toBe(true);
+    expect(allow?.(new URL("http://example.com/callback"))).toBe(false);
+    expect(insecureRedirects(false)).toBeUndefined();
+  });
+});

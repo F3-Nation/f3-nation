@@ -1,6 +1,6 @@
 # F3 Auth -- OpenID Connect provider
 
-The OpenID Connect provider every F3 app signs in through. A person enters
+The OpenID Connect provider F3 apps sign in through. A person enters
 their email, types the 6-digit code they're sent, fills in onboarding the
 first time, and returns to the app that sent them. What the provider does,
 who may do what and how it's verified is in the
@@ -99,8 +99,9 @@ Apps sign out by redirecting to the discovery document's
 
 ## OAuth clients
 
-Clients are registered by nation admins on the OAuth Clients page; the
-plugin's own client endpoints refuse every caller. A client that calls the
+Clients are registered as rows in `identity.oauth_client`, written with
+SQL by someone with database access: the plugin's own client endpoints
+refuse every caller, and there is no registration page. A client that calls the
 API must be linked to the `F3_API_AUDIENCE` resource
 (`identity.oauth_client_resource`), or its authorization requests get
 `invalid_target`. A web client is registered without `offline_access` in its
@@ -137,7 +138,10 @@ bash apps/auth/scripts/cloud-run-env.sh --env prod
 
 The script pushes only `better-auth-secret`. The service reads the database
 and email secrets that the `f3-auth` service in the same project owns, and
-the script never writes them.
+the script never writes them. The service must already exist (deploy it
+once first). `BETTER_AUTH_SECRET` encrypts the stored signing keys, so the
+script refuses to replace a stored value unless `ROTATE_BETTER_AUTH_SECRET=1`
+is set, and it keeps earlier versions for a rollback.
 
 Releases: `deploy-auth.yml` runs on tags matching `auth@*` and deploys Cloud
 Run service `f3-auth3` (image `f3-auth3`), served at

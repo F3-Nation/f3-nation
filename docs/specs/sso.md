@@ -205,8 +205,9 @@ the one already on the row.
   returns to that URI; GIVEN an unregistered URI THEN the browser is not sent
   there.
 - **AC-21** — GIVEN a signed-in user WHEN they call `/api/auth/update-user`,
-  `/api/auth/token` or any email-code route other than sending a sign-in code
-  THEN the provider answers 404, and `/api/auth/get-session` carries no
+  `/api/auth/token`, `/api/auth/email-otp/request-password-reset`,
+  `/api/auth/forget-password/email-otp` or
+  `/api/auth/email-otp/request-email-change` THEN the provider answers 404, and `/api/auth/get-session` carries no
   `set-auth-jwt` header.
 - **AC-22** — GIVEN any client WHEN it asks for the `client_credentials`
   grant THEN the provider answers `unsupported_grant_type`, and discovery

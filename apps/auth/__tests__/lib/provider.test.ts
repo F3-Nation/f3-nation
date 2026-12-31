@@ -283,6 +283,22 @@ describe("authorization code flow", () => {
     });
   });
 
+  it("prefills what the user already saved", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    await saveOnboarding(provider.db, userId, {
+      firstName: "Pat",
+      lastName: "Smith",
+      f3Name: "Hambone",
+    });
+    expect(await readOnboardingProfile(provider.db, userId)).toMatchObject({
+      f3Name: "Hambone",
+      firstName: "Pat",
+      lastName: "Smith",
+    });
+  });
+
   it("reads the profile to prefill and lists only active regions", async () => {
     const email = newEmail();
     await provider.signIn(email);
@@ -441,6 +457,28 @@ describe("authorization code flow", () => {
         homeRegionId: closed!.id,
       }),
     ).toMatchObject({ ok: false, field: "homeRegionId" });
+  });
+
+  it("saves nothing for an inactive user", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    await provider.db
+      .update(users)
+      .set({ status: "inactive" })
+      .where(eq(users.id, userId));
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Changed",
+        lastName: "Smith",
+      }),
+    ).toEqual({ ok: false, error: "This account is inactive." });
+    const [row] = await provider.db
+      .select({ firstName: users.firstName, meta: users.meta })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row!.firstName).not.toBe("Changed");
+    expect(row!.meta?.onboarding_completed).toBeUndefined();
   });
 
   it("sends an onboarded user straight back, even with no F3 name or region", async () => {
@@ -757,6 +795,20 @@ describe("sign-in codes", () => {
       .innerJoin(users, eq(users.id, providerSession.userId))
       .where(eq(users.email, email));
     expect(session?.ipAddress).toBe("203.0.113.77");
+  });
+
+  it("sends exactly the allowed number of codes when requests arrive at once", async () => {
+    const email = newEmail();
+    const results = await Promise.all(
+      Array.from({ length: CODE_SENDS_PER_ADDRESS + 3 }, (_, i) =>
+        provider.sendCode(email, `198.51.100.${i + 1}`),
+      ),
+    );
+    const statuses = results.map((res) => res.status).sort();
+    expect(statuses.filter((status) => status === 200)).toHaveLength(
+      CODE_SENDS_PER_ADDRESS,
+    );
+    expect(statuses.filter((status) => status === 429)).toHaveLength(3);
   });
 
   it("starts a new window once the old one has passed", async () => {

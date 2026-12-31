@@ -74,8 +74,16 @@ function runScript(
       `import { appendFileSync } from "node:fs";
 const args = process.argv.slice(2);
 appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args) + "\\n");
-if (args.slice(0, 3).join(" ") === "run services describe") {
+const command = args.slice(0, 3).join(" ");
+if (command === "run services describe") {
+  if (process.env.FAKE_SERVICE_MISSING) {
+    process.stderr.write("ERROR: Cannot find service [f3-auth3]: not found\\n");
+    process.exit(1);
+  }
   process.stdout.write("test-runtime@example.invalid\\n");
+}
+if (command === "secrets versions access" && process.env.FAKE_STORED_SECRET) {
+  process.stdout.write(process.env.FAKE_STORED_SECRET);
 }
 `,
     );
@@ -207,6 +215,50 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("at least 32 characters");
     expect(result.calls).toEqual([]);
+  });
+
+  it("stops before granting anything when the service doesn't exist", () => {
+    const result = runScript(config, "staging", "staging", {
+      FAKE_SERVICE_MISSING: "1",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("does not exist");
+    const writes = result.calls.filter(
+      (args) =>
+        args[0] === "secrets" ||
+        args.slice(0, 3).join(" ") === "run services update",
+    );
+    expect(writes).toEqual([]);
+  });
+
+  it("refuses to replace a stored BETTER_AUTH_SECRET and destroys no version", () => {
+    const result = runScript(config, "staging", "staging", {
+      FAKE_STORED_SECRET: "a-different-secret-already-in-secret-manager",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("ROTATE_BETTER_AUTH_SECRET=1");
+    const changes = result.calls.filter((args) =>
+      ["secrets versions add", "secrets versions destroy"].includes(
+        args.slice(0, 3).join(" "),
+      ),
+    );
+    expect(changes).toEqual([]);
+    expect(
+      result.calls.some(
+        (args) => args.slice(0, 3).join(" ") === "run services update",
+      ),
+    ).toBe(false);
+  });
+
+  it("adds a new version for a planned rotation and keeps the old ones", () => {
+    const result = runScript(config, "staging", "staging", {
+      FAKE_STORED_SECRET: "a-different-secret-already-in-secret-manager",
+      ROTATE_BETTER_AUTH_SECRET: "1",
+    });
+    expect(result.status).toBe(0);
+    const commands = result.calls.map((args) => args.slice(0, 3).join(" "));
+    expect(commands).toContain("secrets versions add");
+    expect(commands).not.toContain("secrets versions destroy");
   });
 
   it("pushes only its own secret and removes variables it no longer reads", () => {

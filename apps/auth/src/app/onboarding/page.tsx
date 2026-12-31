@@ -11,8 +11,9 @@ export const metadata: Metadata = { title: "Welcome | F3 Nation" };
 export const dynamic = "force-dynamic";
 
 /**
- * Shown only inside an authorization request, for a signed-in user whose
- * `users.meta` has no `onboarding_completed` timestamp.
+ * The provider sends a signed-in user here during an authorization request
+ * while `users.meta` has no `onboarding_completed` timestamp. The page itself
+ * checks only for a session, so anyone signed in can open it directly.
  */
 export default async function OnboardingPage() {
   const session = await auth.api.getSession({ headers: await headers() });
