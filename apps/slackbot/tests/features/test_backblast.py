@@ -230,6 +230,43 @@ def test_backblast_selector_emits_unscheduled_event_confirmation(region_record):
     }
 
 
+def test_backblast_selector_shortens_a_long_event_button(region_record):
+    region_record.migration_date = "2020-01-01"
+    long_event = SimpleNamespace(
+        id=42,
+        start_date=datetime.date(2026, 10, 5),
+        org=SimpleNamespace(name="A" * 61),
+        event_types=[SimpleNamespace(name="Bootcamp")],
+    )
+    short_event = SimpleNamespace(
+        id=43,
+        start_date=datetime.date(2026, 10, 4),
+        org=SimpleNamespace(name="Test AO"),
+        event_types=[SimpleNamespace(name="Bootcamp"), SimpleNamespace(name="Ruck")],
+    )
+    client = MagicMock()
+
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.past_qs_awaiting_backblast", return_value=[long_event, short_event]),
+        patch("features.backblast.current_date_cst", return_value=datetime.date(2026, 10, 6)),
+        patch("features.backblast.get_admin_users", return_value=[]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+    ):
+        backblast_middleware(
+            {"user": {"id": "U_TEST"}, actions.LOADING_ID: "V_BACKBLAST"}, client, MagicMock(), {}, region_record
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    buttons = {
+        element["action_id"]: element["text"]["text"]
+        for block in view["blocks"]
+        for element in block.get("elements", [])
+    }
+    assert buttons[f"{actions.BACKBLAST_FILL_BUTTON}_42"] == "10/05 " + "A" * 61 + " Bootca…"
+    assert buttons[f"{actions.BACKBLAST_FILL_BUTTON}_43"] == "10/04 Test AO Bootcamp / Ruck"
+
+
 @pytest.mark.parametrize("update_view_id", [None, "V_BACKBLAST"])
 @pytest.mark.parametrize("regional_type_active", [True, False])
 def test_new_unscheduled_backblast_offers_only_active_event_types(region_record, update_view_id, regional_type_active):
@@ -1029,6 +1066,34 @@ def test_missing_backblasts_form_shows_a_notice_under_the_header():
     assert blocks[0]["type"] == "header"
     assert blocks[1]["type"] == "section"
     assert blocks[1]["text"]["text"] == ":warning: That event was closed, so no reminder was sent."
+
+
+def test_missing_backblasts_form_shortens_a_long_ao_name_in_the_filter():
+    """Slack rejects the whole window when one AO name is over 75 characters, so no backblast could be managed."""
+    client = MagicMock()
+    aos = [SimpleNamespace(id=7, name="A" * 76), SimpleNamespace(id=8, name="Short AO")]
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=1),)]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.DbManager.find_records", return_value=aos),
+        patch("features.backblast.missing_backblasts_query", return_value=[]),
+    ):
+        build_missing_backblasts_form(
+            {"user": {"id": "U_ADMIN"}},
+            client,
+            MagicMock(),
+            {},
+            SimpleNamespace(team_id="T123", org_id=1),
+            update_view_id="V1",
+        )
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    ao_filter = next(b for b in blocks if b.get("block_id") == actions.MISSING_BACKBLASTS_AO_FILTER)
+    assert [(o["text"]["text"], o["value"]) for o in ao_filter["element"]["options"]] == [
+        ("A" * 74 + "…", "7"),
+        ("Short AO", "8"),
+    ]
 
 
 CAPTURED_WEATHER = {

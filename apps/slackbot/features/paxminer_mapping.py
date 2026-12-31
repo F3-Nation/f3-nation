@@ -20,6 +20,7 @@ from infrastructure.api_client.refusal import describe_refusal
 from utilities.builders import send_error_response
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import escape_mrkdwn, safe_convert, safe_get
+from utilities.slack.orm import shorten_option_text
 from utilities.slack.sdk_orm import SdkBlockView
 
 # Action IDs
@@ -104,7 +105,11 @@ def build_paxminer_mapping_form(
         )
 
         org_record = DbManager.get(Org, (initial_org or region_record.org_id), joinedloads=[Org.event_types])
-        event_type_options = [Option(label=et.name, value=str(et.id)) for et in org_record.event_types if et.is_active]
+        event_type_options = [
+            Option(label=shorten_option_text(et.name), value=str(et.id))
+            for et in org_record.event_types
+            if et.is_active
+        ]
         initial_region = {"text": org_record.name, "value": str(org_record.id)}
         current_mapping_text = get_paxminer_mapping_text(initial_channel)
         ao_records: List[Org] = DbManager.find_records(
@@ -130,7 +135,7 @@ def build_paxminer_mapping_form(
         else:
             form.set_options(
                 {
-                    PAXMINER_AO: [Option(label=ao.name, value=str(ao.id)) for ao in ao_records],
+                    PAXMINER_AO: [Option(label=shorten_option_text(ao.name), value=str(ao.id)) for ao in ao_records],
                     PAXMINER_EVENT_TYPE: event_type_options,
                 }
             )

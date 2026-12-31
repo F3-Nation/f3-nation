@@ -559,7 +559,7 @@ Auth builds from the shared Next.js Dockerfile, [`apps/Dockerfile.nextjs`](../Do
 docker build -f apps/Dockerfile.nextjs --build-arg APP=auth -t f3-auth .
 
 # Run (Cloud Run injects $PORT; locally default is 8080)
-docker run -p 8080:8080 --env-file .env f3-auth
+docker run -p 127.0.0.1:8080:8080 --env-file .env f3-auth
 ```
 
 ### GitHub Actions (`.github/workflows/deploy-auth.yml`)

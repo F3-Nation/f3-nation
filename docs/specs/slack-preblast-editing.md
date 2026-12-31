@@ -114,7 +114,11 @@ attendance while respecting Slack's presentation limits.
   unchanged. The current roster determines leadership regardless of who made
   the assignment.
   HC, Un-HC and taking an open Q remain self-service.
-- **AC-17** — GIVEN a missing or invalid 24-hour `HHMM` start time WHEN the full
+- **AC-17** — GIVEN an upcoming Q whose date, AO name and event types make a
+  button label longer than 75 characters WHEN the Q runs `/preblast` THEN the
+  picker opens and that button shows the first 74 characters and an ellipsis.
+  The button still opens the same event. `/backblast` does the same for past Qs.
+- **AC-18** — GIVEN a missing or invalid 24-hour `HHMM` start time WHEN the full
   preblast form opens THEN the Start Time picker is empty and the editor must
   select a time before saving. A valid stored start time is preselected.
 

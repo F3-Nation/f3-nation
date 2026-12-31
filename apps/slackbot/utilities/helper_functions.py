@@ -1113,7 +1113,7 @@ _COMMON_DOMAIN = (
     r"(?<![^\s(])(?:[A-Za-z0-9][A-Za-z0-9-]*\.)*[A-Za-z0-9][A-Za-z0-9-]+\.(?:com|org|net|edu|gov|io|co|us|be|me|tv|app)"
 )
 _LINK_OR_MENTION_AT = re.compile(
-    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&amp;(?!@)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&(?!(?:amp;)?@|lt;|gt;)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
     rf"|{_COMMON_DOMAIN}/(?:[A-Za-z0-9_.-]+/)*(?!{_NOTIFIES_CHANNEL})@(?=\w)"
     r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
     r"|@(?=\w)"
@@ -1129,6 +1129,22 @@ def defuse_mentions(text: str) -> str:
     address typed without `https://` or `www.`, unless it follows a slash on a common domain such as `.com`. Any other
     `@name` in a URL or right after one is left alone, so in rare cases it can still mention that one person."""
     return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
+
+
+def defuse_mention_codes(text: str) -> str:
+    """Keep codes such as `<!channel>`, `<!subteam^S…>` and `<@U…>` in typed text from going live where the text is
+    posted without `escape_mrkdwn`. Slack shows the code as text once an invisible word joiner follows its `<`.
+
+    Every `<` gets one, whatever follows it, because text removed or joined later can put a code together."""
+    return re.sub("<(?!\u2060)", "<\u2060", text)
+
+
+def defuse_typed_text(text: str) -> str:
+    """Keep what a person typed in a plain text field from mentioning anyone, as typed or as a code, except an `@name`
+    in or right after a URL, which `defuse_mentions` leaves alone.
+
+    For typed text only: it also stops links written as `<https://…|label>`, which the bot's own messages use."""
+    return defuse_mentions(defuse_mention_codes(text))
 
 
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.

@@ -135,6 +135,21 @@ class PositionViewsBuildSltModalTest(unittest.TestCase):
         # first block is the level selector
         self.assertEqual(form.blocks[0].action, "slt-level-select")
 
+    def test_build_slt_modal_shortens_a_long_ao_name_and_keeps_it_selected(self):
+        form = PositionViews.build_slt_modal(
+            position_assignments=[],
+            aos=[self._make_ao(id=20, name="A" * 76)],
+            org_id=20,
+            region_org_id=10,
+            user_id_to_slack_id={},
+        )
+
+        element = form.blocks[0].as_form_field()["element"]
+        self.assertEqual(
+            [(o["text"]["text"], o["value"]) for o in element["options"]], [("Region", "0"), ("A" * 74 + "…", "20")]
+        )
+        self.assertEqual(element["initial_option"], element["options"][1])
+
     def test_build_slt_modal_maps_user_ids_to_slack_ids(self):
         user = UserAssignmentData(user_id=42, f3_name="Dredd")
         position = _make_position_with_users(id=1, users=[user])
