@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import logging
@@ -1093,9 +1094,12 @@ def test_production_populate_generates_only_eligible_workspace_pairs(monkeypatch
         lambda *_a, **_k: [SimpleNamespace(id=73, email="Member@EXAMPLE.invalid")],
     )
     monkeypatch.setattr(helper_functions, "update_local_slack_users", lambda: None)
+    session = _ProductionSession()
+    monkeypatch.setattr(helper_functions, "session_scope", lambda: session)
     helper_functions.populate_users(client, "T_ACTIVE")
-    assert [model for model, _ in batches] == [helper_functions.User, helper_functions.SlackUser]
-    identities = batches[1][1]
+    assert [row["email"] for row in session.user_inserts] == ["member@example.invalid"] * 2
+    assert [model for model, _ in batches] == [helper_functions.SlackUser]
+    identities = batches[0][1]
     assert {(row.slack_team_id, row.slack_id, row.user_id) for row in identities} == {
         ("T_ACTIVE", "U_IMPORT", 73),
         ("T_ACTIVE", "U_BOT", 73),
@@ -1146,6 +1150,9 @@ class _ProductionSession(_FakeSession):
         super().__init__(existing)
         self.database_user = user
         self.user_inserts = []
+
+    def begin_nested(self):
+        return contextlib.nullcontext()
 
     def execute(self, statement, parameters=None):
         if getattr(statement, "is_insert", False) and statement.table.name == "users":
@@ -1205,9 +1212,11 @@ def test_production_populate_keeps_no_email_member_unlinked(monkeypatch):
         helper_functions.DbManager, "find_records", lambda *_a, **_k: [SimpleNamespace(id=74, email="U_NOEMAIL")]
     )
     monkeypatch.setattr(helper_functions, "update_local_slack_users", lambda: None)
+    session = _ProductionSession()
+    monkeypatch.setattr(helper_functions, "session_scope", lambda: session)
     helper_functions.populate_users(SimpleNamespace(users_list=lambda: {"members": [member]}), "T_ACTIVE")
-    assert batches[0] == []
-    assert {(row.slack_team_id, row.slack_id, row.user_id) for row in batches[1]} == {("T_ACTIVE", "U_NOEMAIL", None)}
+    assert session.user_inserts == []
+    assert {(row.slack_team_id, row.slack_id, row.user_id) for row in batches[0]} == {("T_ACTIVE", "U_NOEMAIL", None)}
 
 
 @pytest.mark.parametrize("cached_email", [None, "U_NOEMAIL", "u_noemail"])

@@ -51,7 +51,8 @@ has two distinct Slack accounts there.
   new identity/user creation commit together while existing integration data is
   retained. In production, a profile email or stored non-bot member email is
   required to create or match an F3 user. Raw Slack IDs stored as email
-  placeholders are not matching evidence. Without an email, the workspace
+  placeholders are not matching evidence. A
+  [retired email](./account-merge.md) counts as no email. Without an email, the workspace
   identity remains unlinked, preserves its display profile, and creates no F3
   user. A later email can link that same identity. Established links remain
   unchanged. Nonproduction resolution preserves synthetic profile handling.

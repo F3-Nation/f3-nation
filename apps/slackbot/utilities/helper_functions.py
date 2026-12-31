@@ -36,6 +36,8 @@ from slack_sdk.oauth.state_store import FileOAuthStateStore
 from slack_sdk.web import SlackResponse, WebClient
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.orm import Session
 
 from utilities import constants, storage
 from utilities.constants import LOCAL_DEVELOPMENT
@@ -360,7 +362,8 @@ class UnlinkedSlackIdentityError(ValueError):
     def __init__(self):
         super().__init__(
             "An F3 account link could not be verified for a Slack member in this action. "
-            "Check that the app can read the member's email, then try again."
+            "Check that the app can read the member's email, and that the email wasn't merged into "
+            "another F3 account, then try again."
         )
 
 
@@ -470,6 +473,35 @@ def get_member_email(value) -> str | None:
     return value if local and separator and domain and not any(c.isspace() for c in value) else None
 
 
+def is_retired_email_error(error: Exception) -> bool:
+    """Whether the database refused the write because the email was merged into another account."""
+    return getattr(getattr(error, "orig", None), "pgcode", None) == constants.RETIRED_EMAIL_SQLSTATE
+
+
+def _insert_member_user(session: Session, team_id: str, slack_id: str, values: Dict[str, Any]) -> bool:
+    """
+    Create a Slack member's F3 user, unless one has the email. Returns False for a retired email,
+    whose member stays unlinked like one without an email.
+    """
+    try:
+        # A savepoint, so a refused insert doesn't abort the caller's transaction.
+        with session.begin_nested():
+            session.execute(insert(User).values(values).on_conflict_do_nothing(index_elements=[User.email]))
+        return True
+    except DBAPIError as error:
+        if not is_retired_email_error(error):
+            raise
+    event = "slack.identity.retired_email_skipped"
+    logging.getLogger(__name__).info(
+        "%s team_id=%s slack_id=%s",
+        event,
+        team_id,
+        slack_id,
+        extra={"json_fields": {"event": event, "team_id": team_id, "slack_id": slack_id}},
+    )
+    return False
+
+
 def create_user(slack_user_info: dict, home_region_id: int | None = None, team_id: str | None = None) -> SlackUser:
     slack_id = safe_get(slack_user_info, "id")
     if not slack_id:
@@ -518,12 +550,12 @@ def create_user(slack_user_info: dict, home_region_id: int | None = None, team_i
                 )
                 # Different workspace pairs can concurrently identify the same F3
                 # user; CIText uniqueness arbitrates before the following select.
-                if email:
-                    session.execute(
-                        insert(User)
-                        .values(email=email, f3_name=user_name, home_region_id=home_region_id)
-                        .on_conflict_do_nothing(index_elements=[User.email])
-                    )
+                if email and _insert_member_user(
+                    session,
+                    resolved_team_id,
+                    slack_id,
+                    {"email": email, "f3_name": user_name, "home_region_id": home_region_id},
+                ):
                     user_record = session.scalars(select(User).where(User.email == email)).one()
                 identity_fields = {
                     "email": email or slack_id.lower(),
@@ -709,17 +741,17 @@ def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
             continue
         active_users.append(u)
 
-    user_list = [
-        User(
-            f3_name=u["profile"]["display_name"] or u["profile"]["real_name"],
-            email=get_member_email(u["profile"].get("email")),
-            avatar_url=u["profile"].get("image_192"),
-            home_region_id=org_id,
-        )
-        for u in active_users
-        if get_member_email(u["profile"].get("email"))
-    ]
-    DbManager.create_or_ignore(User, user_list)
+    with session_scope() as session:
+        for u in active_users:
+            email = get_member_email(u["profile"].get("email"))
+            if email:
+                values = {
+                    "f3_name": u["profile"]["display_name"] or u["profile"]["real_name"],
+                    "email": email,
+                    "avatar_url": u["profile"].get("image_192"),
+                    "home_region_id": org_id,
+                }
+                _insert_member_user(session, team_id, u["id"], values)
 
     users_all: List[User] = DbManager.find_records(User, filters=[True])
     users_dict = {u.email.lower(): u.id for u in users_all}

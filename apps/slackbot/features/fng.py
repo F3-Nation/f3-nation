@@ -22,7 +22,14 @@ from utilities import constants
 from utilities.builders import update_submission_wait_view
 from utilities.constants import AlertLevel
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import error_stack, get_user, safe_convert, safe_get, usable_invite_link
+from utilities.helper_functions import (
+    error_stack,
+    get_user,
+    is_retired_email_error,
+    safe_convert,
+    safe_get,
+    usable_invite_link,
+)
 from utilities.sendmail import send_via_sendgrid
 from utilities.slack import actions
 from utilities.slack.orm import (
@@ -166,7 +173,12 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
                     }
                 },
             )
-            done(AlertLevel.ERROR, "I couldn't create his F3 Nation profile, so nothing was sent. Please try again.")
+            done(
+                AlertLevel.ERROR,
+                "That email was merged into another F3 Nation account, so nothing was sent. Use the email he has now."
+                if is_retired_email_error(exc)
+                else "I couldn't create his F3 Nation profile, so nothing was sent. Please try again.",
+            )
             return
 
     region = safe_get(DbManager.get(Org, region_record.org_id), "name") or region_record.workspace_name or "F3"
