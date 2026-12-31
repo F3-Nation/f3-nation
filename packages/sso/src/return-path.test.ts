@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { isSafeReturnPath } from "./return-path.js";
+import { isSafeReturnPath } from "./return-path.ts";
 
 describe("isSafeReturnPath", () => {
   it.each(["/", "/events", "/events?id=1&x=%2F#top", "/a/b/../c"])(

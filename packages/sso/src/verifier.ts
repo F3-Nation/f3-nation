@@ -1,8 +1,8 @@
 import type { JWTVerifyGetKey } from "jose";
 import { createRemoteJWKSet, customFetch, errors, jwtVerify } from "jose";
 
-import { SsoError } from "./errors.js";
-import { parseIssuer } from "./http.js";
+import { SsoError } from "./errors.ts";
+import { parseIssuer } from "./http.ts";
 
 export interface AccessTokenVerifierOptions {
   /** The provider's issuer, exactly as its tokens' `iss` states it. */

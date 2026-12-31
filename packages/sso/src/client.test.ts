@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { SsoClientOptions } from "./client.js";
-import { createSsoClient } from "./client.js";
-import { SsoError } from "./errors.js";
+import type { SsoClientOptions } from "./client.ts";
+import { createSsoClient } from "./client.ts";
+import { SsoError } from "./errors.ts";
 import type {
   MockProvider,
   MockProviderOptions,
-} from "./testing/mock-provider.js";
+} from "./testing/mock-provider.ts";
 import {
   API_AUDIENCE,
   CLIENT_ID,
@@ -14,7 +14,7 @@ import {
   POST_LOGOUT_URI,
   REDIRECT_URI,
   startMockProvider,
-} from "./testing/mock-provider.js";
+} from "./testing/mock-provider.ts";
 
 let provider: MockProvider | undefined;
 

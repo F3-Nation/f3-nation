@@ -8,18 +8,18 @@ export {
   type SsoRefresh,
   type SsoTokens,
   type SsoUser,
-} from "./client.js";
+} from "./client.ts";
 export {
   SsoError,
   type OidcErrorCode,
   type SsoClientErrorCode,
   type SsoErrorCode,
-} from "./errors.js";
-export { isSafeReturnPath } from "./return-path.js";
-export { sealSession, unsealSession, type SealOptions } from "./session.js";
+} from "./errors.ts";
+export { isSafeReturnPath } from "./return-path.ts";
+export { sealSession, unsealSession, type SealOptions } from "./session.ts";
 export {
   createAccessTokenVerifier,
   type AccessTokenVerifier,
   type AccessTokenVerifierOptions,
   type VerifiedAccessToken,
-} from "./verifier.js";
+} from "./verifier.ts";
