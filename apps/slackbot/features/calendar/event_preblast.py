@@ -1458,6 +1458,44 @@ def _attendance_list(mentions: list[str], limit: int) -> str:
     return shown
 
 
+def _preblast_details(event: EventInstanceData, channel_links: bool, limit: int | None = None) -> str:
+    def field(value: str) -> str:
+        if limit and len(value) > limit:
+            value = value[: limit - 1] + "…"
+        return escape_mrkdwn(value)
+
+    org_meta = event.org_meta or (event.meta or {}).get("org_meta") or {}
+    if org_meta.get("slack_channel_id"):
+        location_display = (
+            f"<#{org_meta['slack_channel_id']}>"
+            if channel_links
+            else field(event.org_name or "a channel in that region's Slack")
+        )
+    else:
+        location_display = field(event.org_name or "Unknown AO")
+    if event.location_name:
+        loc_name = field(event.location_name)
+        if event.location_latitude and event.location_longitude:
+            location_display += (
+                f" - <https://www.google.com/maps/search/?api=1&"
+                f"query={event.location_latitude},{event.location_longitude}|{loc_name}>"
+            )
+        elif location_display:
+            location_display += f" - {loc_name}"
+
+    event_type_display = " / ".join(event.event_type_names) if event.event_type_names else "TBD"
+    event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
+
+    return (
+        f"*Preblast: {field(event.name or '')}*"
+        f"\n*Date:* {event.start_date.strftime('%A, %B %d') if event.start_date else 'TBD'}"
+        f"\n*Time:* {field(event.start_time or 'TBD')}"
+        f"\n*Where:* {location_display}"
+        f"\n*Event Type:* {field(event_type_display)}"
+        + (f"\n*Event Tag:* {field(event_tag_display)}" if event_tag_display else "")
+    )
+
+
 def build_preblast_info(
     body: dict = None,
     client: WebClient = None,
@@ -1465,6 +1503,7 @@ def build_preblast_info(
     context: dict = None,
     region_record: SlackSettings = None,
     event_instance_id: int = None,
+    channel_links: bool = True,
 ) -> PreblastInfo:
     """Build preblast info using API services instead of DbManager."""
     logger = logger or logging.getLogger(__name__)
@@ -1561,44 +1600,18 @@ def build_preblast_info(
     hc_mentions = [_format_attendance_user(att, attendance_slack_dict) for att in attendance_data]
     hc_count = len({att.user_id for att in attendance_data})
 
-    # Build location display with channel link and maps link
-    location_display = ""
-    org_meta = event.org_meta or (event.meta or {}).get("org_meta") or {}
-    if org_meta.get("slack_channel_id"):
-        location_display += f"<#{org_meta['slack_channel_id']}>"
-    elif event.org_name:
-        location_display += event.org_name
-    else:
-        location_display += "Unknown AO"
-    if event.location_name:
-        loc_name = event.location_name
-        if event.location_latitude and event.location_longitude:
-            location_display += (
-                f" - <https://www.google.com/maps/search/?api=1&"
-                f"query={event.location_latitude},{event.location_longitude}|{loc_name}>"
-            )
-        elif location_display:
-            location_display += f" - {loc_name}"
-
-    # Build event details string
-    event_type_display = " / ".join(event.event_type_names) if event.event_type_names else "TBD"
-    event_tag_display = ", ".join(event.event_tag_names) if event.event_tag_names else None
-
-    event_details = (
-        f"*Preblast: {escape_mrkdwn(event.name or '')}*"
-        f"\n*Date:* {event.start_date.strftime('%A, %B %d') if event.start_date else 'TBD'}"
-        f"\n*Time:* {event.start_time or 'TBD'}"
-        f"\n*Where:* {location_display or 'TBD'}"
-        f"\n*Event Type:* {event_type_display}" + (f"\n*Event Tag:* {event_tag_display}" if event_tag_display else "")
-    )
     q_header = "\n*Q:* "
     hc_header = f"\n*HC Count:* {hc_count}\n*HCs:* "
     q_min = min(len(" ".join(q_mentions)), len(f"{len(q_mentions)} more")) if q_mentions else len("Open!")
     hc_min = min(len(" ".join(hc_mentions)), len(f"{len(hc_mentions)} more")) if hc_mentions else len("None")
     available = 3000 - len(q_header) - len(hc_header)
     details_limit = available - q_min - hc_min
+    event_details = _preblast_details(event, channel_links)
     if len(event_details) > details_limit:
-        event_details = event_details[: details_limit - 1] + "…"
+        event_details = _preblast_details(event, channel_links, limit=200)
+        # An ampersand expands to five characters in mrkdwn.
+        if len(event_details) > details_limit:
+            event_details = _preblast_details(event, channel_links, limit=90)
     available -= len(event_details)
     q_list = _attendance_list(q_mentions, available - hc_min) if q_mentions else "Open!"
     hc_list = _attendance_list(hc_mentions, available - len(q_list)) if hc_mentions else "None"

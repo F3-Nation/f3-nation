@@ -1544,7 +1544,9 @@ def _handle_other_region_event(
             target_settings = get_target_settings(event_region_id)
             view_settings = copy.copy(region_record)
             view_settings.preblast_moleskin_template = getattr(target_settings, "preblast_moleskin_template", None)
-            preblast_info = build_preblast_info(None, client, logger, context, view_settings, event_instance_id)
+            preblast_info = build_preblast_info(
+                None, client, logger, context, view_settings, event_instance_id, channel_links=False
+            )
             preblast_blocks = foreign_references_as_text(
                 preblast_info.preblast_blocks,
                 getattr(target_settings, "team_id", None),

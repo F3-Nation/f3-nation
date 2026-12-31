@@ -114,6 +114,15 @@ attendance while respecting Slack's presentation limits.
   unchanged. The current roster determines leadership regardless of who made
   the assignment.
   HC, Un-HC and taking an open Q remain self-service.
+- **AC-17** — GIVEN a preblast with a long summary or roster WHEN Slackbot
+  builds the section THEN it fits within 3,000 characters. For viewers in
+  another region, Slackbot counts the AO name or fallback text in place of
+  the channel link. It shortens long fields with an ellipsis only when the
+  details leave too little room for the shortest form of both lists. The date,
+  time, place and complete map link remain visible. The Q list gets space
+  first, reserving room for the HC list. Each list shows whole names followed
+  by "and N more" if names are omitted, or "N more" if none fit. The HC count,
+  buttons and saved attendance stay unchanged.
 
 ## 5. Roles & authorization (RBAC)
 
