@@ -1281,6 +1281,7 @@ def test_import_links_everyone_but_the_member_the_api_refuses(monkeypatch, caplo
     assert calls == [8, 4, 4, 2, 1, 1, 2]
     events = [r.json_fields for r in caplog.records if getattr(r, "json_fields", {}).get("event")]
     assert [(e["event"], e["status"]) for e in events] == [("slack.identity.member_refused", "400")]
+    assert [r.levelno for r in caplog.records if hasattr(r, "json_fields")] == [logging.WARNING]
     assert "example.invalid" not in caplog.text
 
 
@@ -1314,6 +1315,10 @@ def test_cached_member_failure_logs_the_api_status(monkeypatch, caplog):
     assert helper_functions.get_user("U_C", region, client, None, require_link=False) is cached
     [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
     assert record.json_fields["status"] == "503"
+
+    # An action that needs the F3 user must report the outage, not blame the member's email.
+    with pytest.raises(F3ApiError):
+        helper_functions.get_user("U_C", region, client, None)
 
 
 def test_api_failure_reaches_the_caller_and_stores_no_identity(monkeypatch):

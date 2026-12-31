@@ -374,13 +374,15 @@ class UnlinkedSlackIdentityError(ValueError):
 def get_user(
     slack_user_id: str, region_record: SlackSettings, client: WebClient, logger: Logger, *, require_link: bool = True
 ) -> SlackUser:
-    user = _resolve_user(slack_user_id, region_record, client, logger)
+    user = _resolve_user(slack_user_id, region_record, client, logger, require_link)
     if require_link and safe_get(user, "user_id") is None:
         raise UnlinkedSlackIdentityError()
     return user
 
 
-def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebClient, logger: Logger) -> SlackUser:
+def _resolve_user(
+    slack_user_id: str, region_record: SlackSettings, client: WebClient, logger: Logger, require_link: bool
+) -> SlackUser:
     if not slack_user_id:
         raise ValueError("Slack user ID is required")
     team_id = safe_get(region_record, "team_id")
@@ -408,7 +410,8 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
                 profile["email"] = safe_get(user, "email")
             slack_user_record = create_user(user_info["user"], region_record.org_id, team_id=team_id)
         except Exception as error:
-            if user:
+            # A caller that needs the link must see an API outage as one, not as a member with no usable email.
+            if user and not (require_link and isinstance(error, F3ApiError)):
                 # Keep cached profiles available to display-only callers when refresh fails.
                 context = {**slack_identity_error_context(team_id, error), **_identity_database_error_context(error)}
                 if isinstance(error, F3ApiError):
@@ -488,11 +491,13 @@ def _find_slack_identity(session: Session, team_id: str, slack_id: str) -> Slack
 
 
 def _log_member_refused(team_id: str, error: F3ApiError) -> None:
+    """Log at WARNING: every later lookup of the member logs it again until their email changes."""
     log_error_event(
         logging.getLogger(__name__),
         "slack.identity.member_refused",
         error,
         team_id=team_id,
+        level=logging.WARNING,
         status=str(error.status_code),
     )
 
