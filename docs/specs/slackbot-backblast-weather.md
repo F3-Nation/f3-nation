@@ -8,9 +8,10 @@ For a scheduled event, the Slack app asks the F3 API for the weather at the
 workout's location and start time before it posts or saves the backblast:
 temperature, a short description of conditions, and precipitation. The API's
 capture stores the reading on its own, before the save; the backblast save
-keeps that reading. The Slack app adds a weather line to the backblast. When the "feels like"
-temperature is below freezing, it also works out the **Gloom Misery Index
-(GMI)**: the whole degrees °F that it felt below 32, plus the number of PAX. A region can choose to show the GMI
+keeps that reading. The Slack app adds a weather line to the backblast. When the air
+temperature is 32°F or below, it also works out the **Gloom Misery Index
+(GMI)**: the whole degrees °F below 32, plus the number of PAX. F3 defines the
+GMI on the actual temperature, so the "feels like" temperature never counts. A region can choose to show the GMI
 on its own line, labeled with its full name. Both are stored on the event instance so they can be reported on later. Weather is looked
 up once per event, so later edits reuse the stored reading.
 
@@ -113,15 +114,16 @@ such as a blocked or rate-limited client (4xx), are logged as warnings.
   plain-text `event_instances.backblast` copy. When the lines would push
   the post past Slack's 3,000-character section limit, the Slack post leaves
   them out; the reading is still stored and in the plain-text copy.
-- **AC-8 — GMI:** GIVEN a captured feels-like temperature that rounds to below
-  32°F, WHEN the backblast is saved, THEN `meta.gloom_misery_index` is
-  `(32 − feels-like temperature) + PAX count`, and with the setting at "Yes,
+- **AC-8 — GMI:** GIVEN a captured air temperature that rounds to 32°F
+  or below, WHEN the backblast is saved, THEN `meta.gloom_misery_index` is
+  `(32 − air temperature rounded to whole degrees) + PAX count`, and with the setting at "Yes,
   with the Gloom Misery Index", a `GLOOM MISERY INDEX: 🥶 <n>` line follows the
-  weather line. The line shows the number alone, without how it was worked out. At a feels-like of 32°F or above, neither is stored or shown,
-  even when the air temperature is below freezing.
-- **AC-9 — GMI follows the count:** GIVEN a stored reading below freezing, WHEN
+  weather line. The line shows the number alone, without how it was worked out. At a rounded 32°F the GMI is the PAX count.
+  When the rounded air temperature is above 32°F, neither is stored or shown,
+  even when it feels colder.
+- **AC-9 — GMI follows the count:** GIVEN a stored air temperature that rounds to 32°F or below, WHEN
   an edit changes the PAX count, THEN the GMI is recomputed from the stored
-  feels-like temperature and the new count, without a new weather request.
+  air temperature and the new count, without a new weather request.
 - **AC-10 — Setting:** "Add weather to backblasts?" in Backblast & Preblast
   Settings offers "Yes, with the Gloom Misery Index", "Yes, without the Gloom
   Misery Index" and "No". GIVEN a region that has never saved the GMI choice,
