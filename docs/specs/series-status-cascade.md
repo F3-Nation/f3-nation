@@ -84,8 +84,9 @@ hard-deleting or regenerating instances.
   drifted from the series, and keeps its own value for every field the edit
   didn't change. Start and end time count as one field: when either changes,
   both are written, so a drifted date can't end before it starts. The [drift repair](../../packages/api/src/scripts/series-drift-repair.ts)
-  can reconcile unchanged fields and event types on unprotected dates. It
-  never moves an existing workout to another AO.
+  can reconcile unchanged fields and event types on unprotected dates. Without
+  `--skip-event-types` it replaces an unprotected date's own event types, which
+  AC-14 otherwise keeps. It never moves an existing workout to another AO.
 - **AC-13** — GIVEN the same edit THEN whichever of `isPrivate`, `orgId`,
   `highlight` and `meta` it writes go to every instance dated today or later,
   exception or not; a series made private hides every date.
@@ -143,7 +144,13 @@ hard-deleting or regenerating instances.
   planned or actual attendance (including Q and Co-Q), positive PAX or FNG
   counts, or a preblast or backblast (including rich content or a timestamp).
   This applies to inactive series and broad scans too. Report one reason per
-  held workout by series, even when nothing can be written.
+  held workout and group counts by series, reason and withheld action, even
+  when nothing can be written.
+- If a series needs new dates and an off-schedule workout must stay active,
+  skip both the new dates and all off-schedule deactivations for that series.
+  Flag the reschedule for manual review so a replacement cannot overlap a
+  protected workout. When no dates are being added, an earlier end date can
+  still deactivate unprotected workouts.
 - A moved workout occupies both its scheduled and actual dates. Do not
   regenerate a reserved date, even when the workout moved into the past.
 - Apply locks the affected series and workouts before checking the plan again.
@@ -212,8 +219,8 @@ A failed transaction leaves no repair writes. After a commit, identify the
 affected workouts in both `public_history.event_instances` and
 `public_history.event_instances_x_event_types`. Filter by the
 `series-drift-repair` source and the run's `changed_at` transaction timestamp.
-A type-only change may appear only in link history. Compare the prior and current rows and event
-type links with a pre-run backup. Review later edits and new activity before
+A type-only change may appear only in link history. Compare each history row's `old_row` and `new_row`
+with the workout's current values and event type links. Review later edits and new activity before
 restoring only the affected fields, cutoff markers and links in a separately
 approved transaction. Do not delete generated workouts with activity or
 reactivate a whole series to undo individual changes. Verify the resulting

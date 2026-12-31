@@ -116,6 +116,11 @@ interface DateChange {
 }
 
 interface HeldDate {
+  action:
+    | "update"
+    | "off-schedule deactivation"
+    | "deleted-workout deactivation"
+    | "reschedule";
   id: number;
   seriesId: number;
   reason:
@@ -195,14 +200,20 @@ export function formatSummary(plan: RepairPlan, verb: string): string {
     (s) => `  series ${s.seriesId}: ${kindCounts(s)}`,
   );
   const holds = new Map<number, Map<string, number>>();
-  for (const { seriesId, reason } of plan.held) {
+  const blocked = new Set<number>();
+  for (const { seriesId, reason, action } of plan.held) {
+    if (action === "reschedule") blocked.add(seriesId);
+    const label = `${reason} (${action})`;
     const counts = holds.get(seriesId) ?? new Map<string, number>();
-    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
     holds.set(seriesId, counts);
   }
   for (const [seriesId, counts] of holds) {
     const reasons = Array.from(counts, ([reason, n]) => `${reason} ${n}`);
     lines.push(`  series ${seriesId} held: ${reasons.join(", ")}`);
+  }
+  for (const id of blocked) {
+    lines.push(`  series ${id}: reschedule skipped; review manually`);
   }
   if (!summaries.length) return lines.join("\n");
   const totals = emptyCounts();
@@ -392,6 +403,9 @@ async function scheduledSeries(
  *   are created, up to the series' latest date, or for four years from a
  *   start that comes after it.
  *
+ * A moved workout's original date counts as having a row: it is never created
+ * and never counted as missing, so the move isn't undone by a duplicate.
+ *
  * Otherwise the dates up to the latest one are left alone: an admin can move
  * one date to another day without an exception, and a gap may be a date
  * someone deleted.
@@ -512,7 +526,7 @@ export async function findDrift(
     (d) => d.id,
   );
   if (ids.length) {
-    plan.held = await sql<HeldDate[]>`
+    const holds = await sql<Omit<HeldDate, "action">[]>`
       SELECT * FROM (
         SELECT ei.id, ei.series_id AS "seriesId",
           CASE
@@ -532,9 +546,26 @@ export async function findDrift(
         WHERE ei.id = ANY(${ids}::int[])
       ) candidates WHERE reason IS NOT NULL ORDER BY id
     `;
+    const creating = new Set(plan.missing.map((d) => d.seriesId));
+    const offSchedule = new Set(plan.offSchedule.map((d) => d.id));
+    const deletedIds = new Set(plan.deleted.map((d) => d.id));
+    const blocked = new Set<number>();
+    plan.held = holds.map((d) => {
+      if (deletedIds.has(d.id))
+        return { ...d, action: "deleted-workout deactivation" };
+      if (!offSchedule.has(d.id)) return { ...d, action: "update" };
+      if (!creating.has(d.seriesId))
+        return { ...d, action: "off-schedule deactivation" };
+      // Keeping an old workout while adding its replacement would leave both active.
+      blocked.add(d.seriesId);
+      return { ...d, action: "reschedule" };
+    });
     const held = new Set(plan.held.map((d) => d.id));
+    plan.missing = plan.missing.filter((d) => !blocked.has(d.seriesId));
     plan.drifted = plan.drifted.filter((d) => !held.has(d.id));
-    plan.offSchedule = plan.offSchedule.filter((d) => !held.has(d.id));
+    plan.offSchedule = plan.offSchedule.filter(
+      (d) => !held.has(d.id) && !blocked.has(d.seriesId),
+    );
     plan.deleted = plan.deleted.filter((d) => !held.has(d.id));
   }
   return plan;
@@ -549,7 +580,9 @@ const planKeys = (plan: RepairPlan) =>
       (d) =>
         `drift:${d.id}:${d.seriesId}:${d.startDate}:${d.sourceAo}:${d.targetAo}:${FIELDS.map((f) => Number(d[f])).join("")}`,
     ),
-    ...plan.held.map((d) => `held:${d.id}:${d.seriesId}:${d.reason}`),
+    ...plan.held.map(
+      (d) => `held:${d.id}:${d.seriesId}:${d.reason}:${d.action}`,
+    ),
     ...plan.missing.map(
       (m) => `missing:${m.seriesId}:${m.startDate}:${m.targetAo}`,
     ),
@@ -579,9 +612,11 @@ function expectCount(what: string, expected: number, actual: number) {
 
 /**
  * Makes exactly the changes the dry run showed, inside the caller's
- * transaction. It first locks the series in scope and their future dates,
- * then plans again; if the plan isn't the same, it throws so the caller's
- * transaction rolls back rather than write a change nobody reviewed.
+ * transaction. It first locks each series with a planned change and that
+ * series' workouts dated, or holding a reserved date, from today on. Series
+ * with only held workouts aren't locked. Then it plans again; if the plan
+ * isn't the same, it throws so the caller's transaction rolls back rather
+ * than write a change nobody reviewed.
  */
 async function repairDrift(
   tx: postgres.TransactionSql,

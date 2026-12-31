@@ -5,13 +5,14 @@
 import type { DayOfWeek } from "@acme/shared/app/enums";
 import { and, asc, eq, inArray, schema, sql } from "@acme/db";
 import postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { DriftOptions, RepairPlan } from "../scripts/series-drift-repair";
 import {
   AUDIT_SOURCE,
   connectionDeps,
   findDrift,
+  formatSummary,
   NO_OPTIONS,
   runRepair,
 } from "../scripts/series-drift-repair";
@@ -406,6 +407,7 @@ describe("series drift repair against Postgres", () => {
     expect(plan.held).toContainEqual({
       id: ids.b,
       seriesId: series.s,
+      action: "update",
       reason: "exception",
     });
     expect(driftedIds(plan)).toEqual(sorted([ids.a, ids.g]));
@@ -594,7 +596,12 @@ describe("series drift repair against Postgres", () => {
     try {
       const plan = await mine({ skipAo: true });
       expect(plan.held).toEqual([
-        { id: ids.g, seriesId: series.g, reason: "different AO" },
+        {
+          id: ids.g,
+          seriesId: series.g,
+          action: "update",
+          reason: "different AO",
+        },
       ]);
       expect(driftedIds(plan)).not.toContain(ids.g);
     } finally {
@@ -617,6 +624,50 @@ describe("series drift repair against Postgres", () => {
       });
     } finally {
       await client`UPDATE event_instances SET preblast=NULL WHERE id=${ids.g}`;
+    }
+  });
+
+  it("rechecks a Q signup committed while the repair waits for the workout lock", async () => {
+    const preview = await findDrift(client, NO_OPTIONS);
+    const writer = postgres(testDatabaseUrl, { max: 1 });
+    const observer = postgres(testDatabaseUrl, { max: 1 });
+
+    let result: Promise<unknown> | undefined;
+    try {
+      const [repairSession] = await client<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      await writer.begin(async (tx) => {
+        await tx`INSERT INTO attendance (user_id,event_instance_id,is_planned,attendance_type)
+          VALUES (${userId},${ids.r1},true,'q')`;
+        const [signup] = await tx<
+          { pid: number }[]
+        >`SELECT pg_backend_pid() AS pid`;
+        result = connectionDeps(client)
+          .inTransaction(async (repair) => {
+            await repair(NO_OPTIONS, preview);
+            throw new Error("Accepted a stale preview");
+          })
+          .catch((error: unknown) => error);
+        await vi.waitFor(
+          async () => {
+            const waiting = await observer`SELECT 1 FROM pg_stat_activity
+            WHERE pid = ${repairSession!.pid} AND wait_event_type = 'Lock'
+              AND ${signup!.pid} = ANY(pg_blocking_pids(pid))`;
+            expect(waiting).toHaveLength(1);
+          },
+          { timeout: 3000 },
+        );
+      });
+      expect(await result).toHaveProperty(
+        "message",
+        expect.stringMatching(/differ from the dry run/),
+      );
+      expect((await read(ids.r1))?.isActive).toBe(true);
+    } finally {
+      await result;
+      await Promise.all([writer.end(), observer.end()]);
+      await client`DELETE FROM attendance WHERE user_id=${userId} AND event_instance_id=${ids.r1}`;
     }
   });
 
@@ -736,6 +787,27 @@ describe("series drift repair against Postgres", () => {
   });
 
   it("writes the planned changes and records the audit source", async () => {
+    const weekly = {
+      dayOfWeek: weekday(1),
+      startDate: day(-27),
+      endDate: day(15),
+    };
+    const withQ = await insertSeries(ao1, weekly);
+    const changedHost = await insertSeries(ao2, weekly);
+    const blocked = [withQ, changedHost];
+    for (const id of blocked) {
+      await approve({ eventId: id });
+      for (const offset of [0, 7, 14]) {
+        await insertDate(id, { startDate: day(offset) });
+      }
+    }
+    const originals = await Promise.all(blocked.map(datesOf));
+    await db.insert(schema.attendance).values({
+      eventInstanceId: originals[0]![0]!.id,
+      userId,
+      isPlanned: true,
+      attendanceType: "q",
+    });
     const mixed = await insertSeries(ao1, { endDate: day(21) });
     await approve({ eventId: mixed });
     const recorded = await insertDate(mixed, {
@@ -835,6 +907,35 @@ describe("series drift repair against Postgres", () => {
       Promise.all(protectedDates.map(({ id }) => read(id)));
     const original = await snapshot();
     const preview = await findDrift(client, NO_OPTIONS);
+    expect(preview.held.filter((d) => d.seriesId === withQ)).toEqual([
+      {
+        id: originals[0]![0]!.id,
+        seriesId: withQ,
+        action: "reschedule",
+        reason: "Q or Co-Q",
+      },
+    ]);
+    expect(preview.held.filter((d) => d.seriesId === changedHost)).toEqual(
+      originals[1]!.map(({ id }) => ({
+        id,
+        seriesId: changedHost,
+        action: "reschedule",
+        reason: "different AO",
+      })),
+    );
+    expect(
+      preview.held.find((d) => d.id === protectedDates[0]!.id)?.action,
+    ).toBe("off-schedule deactivation");
+    expect(
+      preview.held.find((d) => d.id === protectedDates[1]!.id)?.action,
+    ).toBe("deleted-workout deactivation");
+    for (const id of blocked) {
+      expect(preview.missing.filter((d) => d.seriesId === id)).toEqual([]);
+      expect(preview.offSchedule.filter((d) => d.seriesId === id)).toEqual([]);
+      expect(formatSummary(preview, "would change")).toContain(
+        `series ${id}: reschedule skipped; review manually`,
+      );
+    }
     expect(preview.offSchedule.filter((d) => d.seriesId === mixed)).toEqual([]);
     expect(preview.missing.filter((d) => d.seriesId === mixed)).toEqual([]);
     for (const { id, reason } of protectedDates) {
@@ -865,6 +966,7 @@ describe("series drift repair against Postgres", () => {
     );
     expect(outcome).toBe("applied");
     expect(await snapshot()).toEqual(original);
+    expect(await Promise.all(blocked.map(datesOf))).toEqual(originals);
     expect(await datesOf(mixed)).toEqual(mixedBefore);
     expect((await datesOf(movedSeries)).map((d) => d.startDate)).toEqual([
       day(-1),

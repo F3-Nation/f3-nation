@@ -38,6 +38,10 @@ The following rules apply only to unprotected workouts in active series:
   left alone: an admin can move one date to another day without an
   exception, and a gap may be a date someone deleted.
 
+If a series needs new dates but an off-schedule workout is protected, the
+repair skips both parts of the reschedule. Review the series manually before
+adding replacements. The hold counts show the reason and the action skipped.
+
 For an inactive series, only unprotected active future dates are deactivated
 (deleted-workout dates). Past dates and inactive dates are never changed, and
 privacy, highlight, meta and existing dates' event tags aren't checked.
@@ -63,8 +67,9 @@ read the per-kind counts before writing:
   schedule. It does not skip inactive-series cleanup.
 
 `--apply` builds a fresh preview, asks you to type the database name, then
-makes the listed changes in one transaction. It locks the series and their future dates,
-plans again, and rolls back if the plan changed. Audit history records the
+makes the listed changes in one transaction. It locks each series with a
+planned change and that series' workouts with an upcoming date or reserved
+slot, plans again, and rolls back if the plan changed. Audit history records the
 writes with source `series-drift-repair`. Pressing Ctrl+D at the prompt stops
 without writing.
 
@@ -75,5 +80,5 @@ database name, series ids and counts.
 ### Undoing a repair
 
 For a committed repair, follow the [scoped rollback procedure](../../../docs/specs/series-status-cascade.md#repair-rollback).
-Replaying the earliest repair of every date would undo later edits and
-could restore workouts that were deliberately canceled.
+Don't restore every repaired date to its oldest values in audit history: that
+would undo later edits and could restore workouts that were deliberately canceled.

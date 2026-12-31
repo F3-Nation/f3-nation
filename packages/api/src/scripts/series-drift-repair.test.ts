@@ -337,6 +337,29 @@ describe("scheduleChanges", () => {
     expect(offSchedule.map(({ id }) => id)).toEqual([2, 4]);
   });
 
+  it("fills a postponed series' unreserved dates, and changes nothing once all are reserved", () => {
+    const postponed = {
+      ...monday,
+      startDate: "2027-03-01",
+      endDate: "2027-03-15",
+      dates: [row(1, "2027-01-04")],
+    };
+    const partly = scheduleChanges(
+      { ...postponed, reserved: ["2027-03-01", "2027-03-08"] },
+      "2027-01-04",
+    );
+    expect(partly.missing.map(({ startDate }) => startDate)).toEqual([
+      "2027-03-15",
+    ]);
+    expect(partly.offSchedule.map(({ id }) => id)).toEqual([1]);
+    expect(
+      scheduleChanges(
+        { ...postponed, reserved: ["2027-03-01", "2027-03-08", "2027-03-15"] },
+        "2027-01-04",
+      ),
+    ).toEqual({ missing: [], offSchedule: [] });
+  });
+
   it("generates four years from a start after the latest date", () => {
     const { missing, offSchedule } = scheduleChanges(
       {
@@ -400,6 +423,27 @@ describe("samePlan", () => {
         base,
         plan({ ...base, drifted: [date(1, 1, { time: true, name: true })] }),
       ),
+    ).toBe(false);
+  });
+
+  it("differs when a drifted date and its series moved to another AO", () => {
+    const moved = date(1, 1, { time: true, sourceAo: 11, targetAo: 11 });
+    expect(samePlan(base, plan({ ...base, drifted: [moved] }))).toBe(false);
+  });
+
+  it("compares the hold reason and withheld action independently", () => {
+    const hold = {
+      id: 5,
+      seriesId: 1,
+      action: "update",
+      reason: "blast",
+    } as const;
+    const before = plan({ held: [hold] });
+    expect(
+      samePlan(before, plan({ held: [{ ...hold, reason: "attendance" }] })),
+    ).toBe(false);
+    expect(
+      samePlan(before, plan({ held: [{ ...hold, action: "reschedule" }] })),
     ).toBe(false);
   });
 
@@ -533,21 +577,34 @@ describe("runRepair", () => {
   it("reports holds by series and reason without prompting for a holds-only plan", async () => {
     const held = plan({
       held: [
-        { id: 100, seriesId: 5, reason: "attendance" },
-        { id: 101, seriesId: 5, reason: "attendance" },
-        { id: 102, seriesId: 5, reason: "blast" },
+        { id: 100, seriesId: 5, action: "update", reason: "attendance" },
+        { id: 101, seriesId: 5, action: "update", reason: "attendance" },
+        {
+          id: 102,
+          seriesId: 5,
+          action: "off-schedule deactivation",
+          reason: "blast",
+        },
+        {
+          id: 103,
+          seriesId: 5,
+          action: "deleted-workout deactivation",
+          reason: "attendance",
+        },
       ],
     });
     const { deps, output } = makeDeps({
       findDrift: () => Promise.resolve(held),
     });
     expect(await runRepair({ ...defaults, apply: true }, deps)).toBe("nothing");
-    expect(output.join("\n")).toContain("series 5 held: attendance 2, blast 1");
+    expect(output.join("\n")).toContain(
+      "series 5 held: attendance (update) 2, blast (off-schedule deactivation) 1, attendance (deleted-workout deactivation) 1",
+    );
     expect(output.join("\n")).not.toContain("100");
     expect(deps.confirm).not.toHaveBeenCalled();
     expect(deps.inTransaction).not.toHaveBeenCalled();
     expect(formatSummary({ ...planned, held: held.held }, "changed")).toContain(
-      "series 5 held: attendance 2, blast 1",
+      "series 5 held: attendance (update) 2, blast (off-schedule deactivation) 1, attendance (deleted-workout deactivation) 1",
     );
   });
 
