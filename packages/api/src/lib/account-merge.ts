@@ -19,12 +19,14 @@ import {
   notExists,
   notInArray,
   or,
+  RETIRED_EMAIL_SQLSTATE,
   schema,
   sql,
 } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
 
+import { REMINDER_KEYS } from "./reminders";
 import { getPgError } from "./user";
 
 const UNIQUE_VIOLATION_SQLSTATE = "23505";
@@ -41,6 +43,7 @@ export const AccountMergeRefusal = {
   openRequest: "open_request",
   ownAccount: "own_account",
   slackNotClear: "slack_not_clear",
+  stillReferenced: "still_referenced",
 } as const;
 type AccountMergeRefusal =
   (typeof AccountMergeRefusal)[keyof typeof AccountMergeRefusal];
@@ -95,6 +98,7 @@ const PROFILE_FIELDS = [
 const META_PROFILE_FIELDS = [
   "start_date_override",
   "brought_by",
+  "battle_buddy",
   "f3_name_origin",
   "my_f3_why",
 ] as const;
@@ -334,13 +338,33 @@ export const resolveMergeAccounts = async (
   const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
 
   // An account stored with a padded email is used only when no account has the
-  // email itself. This can't use the index on `email`, so it runs on a miss.
+  // email itself, and the email isn't retired: after a merge of the account that
+  // had it, the same call must not go on to delete the padded one too. This
+  // can't use the index on `email`, so it runs on a miss.
   const missing = emails.filter((email) => !byEmail.has(email));
   if (missing.length > 0) {
     const padded = await db
       .select({ userId: schema.users.id, email: schema.users.email })
       .from(schema.users)
-      .where(inArray(sql`lower(btrim(${schema.users.email}::text))`, missing))
+      .where(
+        and(
+          inArray(sql`lower(btrim(${schema.users.email}::text))`, missing),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(schema.retiredEmails)
+              .where(
+                and(
+                  eq(
+                    schema.retiredEmails.email,
+                    sql`btrim(${schema.users.email}::text)::citext`,
+                  ),
+                  isNull(schema.retiredEmails.liftedAt),
+                ),
+              ),
+          ),
+        ),
+      )
       .orderBy(asc(schema.users.id));
     for (const user of padded) {
       const email = comparableEmail(user.email);
@@ -602,7 +626,7 @@ const lostProfileFields = (old: User, kept: User, oldIds: number[]) => [
       hasValue(old.meta?.[field]) &&
       (!hasValue(kept.meta?.[field]) ||
         // The merge clears a reference from the kept account to itself.
-        (field === "brought_by" &&
+        ((META_USER_REFERENCES as readonly string[]).includes(field) &&
           oldIds.includes(Number(kept.meta?.[field])))),
   ),
 ];
@@ -692,7 +716,8 @@ export const emailIsProven = () => {
  * Refuses a merge that would pull an account out from under someone's open
  * request: an old account that is the kept account or a proven old account of
  * one, or a kept account that another request has proven and is about to
- * delete.
+ * delete. A proven email counts for whoever has it now, because it can move to
+ * another account while the request is open.
  */
 const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
   const requests = schema.accountMergeRequests;
@@ -712,7 +737,15 @@ const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
         or(
           inArray(requests.keptUserId, oldIds),
           and(
-            inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+            or(
+              inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+              inArray(
+                emails.oldEmail,
+                [params.kept, ...params.olds].map((account) =>
+                  withoutPadding(account.email),
+                ),
+              ),
+            ),
             emailIsProven(),
           ),
         ),
@@ -885,12 +918,28 @@ const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
     .set({ userId: keptId })
     .where(inArray(preferences.userId, oldIds));
 
-  // Moved so that a reminder already sent to an old account isn't sent again.
+  // Moved so that a reminder already sent to an old account, or about it, isn't
+  // sent again. A key that isn't in REMINDER_KEYS can be about something else.
   const reminders = reminderDeliveries;
+  const isAboutOld = (row: typeof reminders) =>
+    and(
+      inArray(row.reminderKey, REMINDER_KEYS),
+      inArray(row.subjectId, oldIds),
+    );
+  const isToOld = (row: typeof reminders) =>
+    inArray(row.recipientUserId, oldIds);
+  const afterMerge = (row: typeof reminders) => ({
+    subject: sql`CASE WHEN ${isAboutOld(row)} THEN ${keptId}::int ELSE ${row.subjectId} END`,
+    recipient: sql`CASE WHEN ${isToOld(row)} THEN ${keptId}::int ELSE ${row.recipientUserId} END`,
+    // Rows the merge doesn't change come first, then the oldest.
+    rank: sql`((${isAboutOld(row)}) OR (${isToOld(row)}), ${row.id})`,
+  });
   const otherReminder = aliasedTable(reminders, "other");
+  const other = afterMerge(otherReminder);
+  const mine = afterMerge(reminders);
   await tx.delete(reminders).where(
     and(
-      inArray(reminders.recipientUserId, oldIds),
+      or(isAboutOld(reminders), isToOld(reminders)),
       isNull(reminders.releasedAt),
       exists(
         tx
@@ -899,13 +948,11 @@ const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
           .where(
             and(
               eq(otherReminder.reminderKey, reminders.reminderKey),
-              eq(otherReminder.subjectId, reminders.subjectId),
               eq(otherReminder.step, reminders.step),
               isNull(otherReminder.releasedAt),
-              winner(
-                otherReminder.recipientUserId,
-                sql`${otherReminder.id} < ${reminders.id}`,
-              ),
+              sql`${other.subject} = ${mine.subject}`,
+              sql`${other.recipient} = ${mine.recipient}`,
+              sql`${other.rank} < ${mine.rank}`,
             ),
           ),
       ),
@@ -913,8 +960,12 @@ const dedupeAndMove = async (tx: MergeTx, keptId: number, oldIds: number[]) => {
   );
   await tx
     .update(reminders)
+    .set({ subjectId: keptId })
+    .where(isAboutOld(reminders));
+  await tx
+    .update(reminders)
     .set({ recipientUserId: keptId })
-    .where(inArray(reminders.recipientUserId, oldIds));
+    .where(isToOld(reminders));
 };
 
 const applyAttendance = async (
@@ -1050,39 +1101,29 @@ const moveMergeHistory = async (
  * Gives an old account stored with a padded email the trimmed one before it is
  * retired. The unique key then makes anyone registering that email wait for
  * this merge, after which the retired-email trigger refuses them, or stops the
- * merge if an account already has it. A trimmed email that is already retired
- * can't be registered, and the trigger would refuse it here too.
+ * merge if an account already has it. The trigger also stops a merge whose
+ * padded email was retired since the account was chosen.
  */
 const claimTrimmedEmails = async (tx: MergeTx, oldIds: number[]) => {
-  const { users, retiredEmails } = schema;
-  const trimmed = sql`btrim(${users.email}::text)::citext`;
+  const { users } = schema;
   try {
     await tx
       .update(users)
-      .set({ email: trimmed })
+      .set({ email: sql`btrim(${users.email}::text)::citext` })
       .where(
         and(
           inArray(users.id, oldIds),
           sql`${users.email}::text <> btrim(${users.email}::text)`,
-          notExists(
-            tx
-              .select({ one: sql`1` })
-              .from(retiredEmails)
-              .where(
-                and(
-                  eq(retiredEmails.email, trimmed),
-                  isNull(retiredEmails.liftedAt),
-                ),
-              ),
-          ),
         ),
       );
   } catch (error) {
-    if (getPgError(error)?.code !== UNIQUE_VIOLATION_SQLSTATE) throw error;
+    const code = getPgError(error)?.code;
+    if (code !== UNIQUE_VIOLATION_SQLSTATE && code !== RETIRED_EMAIL_SQLSTATE)
+      throw error;
     throw refuseMerge(
       "CONFLICT",
       AccountMergeRefusal.accountChanged,
-      "Another account now has the email of one of these accounts.",
+      "Another account now has the email of one of these accounts, or it was merged away.",
     );
   }
 };
@@ -1207,8 +1248,8 @@ export const executeMerge = async (
 
   // Strava connections and the `identity` schema's sessions, accounts, tokens
   // and consents are deleted with the user, by their foreign keys.
-  // A foreign key from a table this merge doesn't know about fails the delete
-  // here, which rolls the whole merge back.
+  // A foreign key this merge doesn't know about stops the delete, which rolls
+  // the whole merge back, unless the key cascades or sets null.
   await tx.delete(schema.users).where(inArray(schema.users.id, oldIds));
   await retireEmails(tx, params);
   return plan.summary;

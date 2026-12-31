@@ -191,7 +191,8 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   override, clearing a decline or lifting a retirement. The database requires
   an existing user ID, a non-blank reason and a timestamp when recording the
   action. Deleting the actor's account clears the ID but preserves the reason
-  and timestamp.
+  and timestamp. Merging it moves the ID to the kept account, because that is
+  the same person.
 - **AC-28** — GIVEN a nation admin WHEN they call the direct-merge endpoint
   with a kept email, one to five old emails and a reason THEN it returns the
   summary without changes, naming each profile field that would be lost, or,
@@ -201,8 +202,11 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   and is refused while a Slack profile isn't clear (AC-14), while an old account
   has an open request of its own, while another open request has proven the old
   or the kept account's email, and when an old account is the admin's own. The
-  summary is refused for the same reasons. The caller's role is read from the
+  summary is refused for the same reasons. A retired email finds no account, so
+  repeating a call that already merged changes nothing. The caller's role is read from the
   database on each call, so someone who has lost it since signing in is refused.
+  Committing also needs an access token in the `Authorization` header, so
+  another site can't trigger a merge with the admin's cookie.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -250,5 +254,6 @@ SQL, so no app can bypass it.
 - `api.account_merge.slack_check_failed` carries the workspace's Slack team ID
   and why Slack gave no answer. `api.account_merge.slack_check_errored` means
   the check at creation didn't run.
-- `api.account_merge.completed` and `api.account_merge.failed` carry user and
-  request IDs, never emails. A failure adds the Postgres code and constraint.
+- `api.account_merge.completed` and `api.account_merge.failed` carry account and
+  admin IDs, never emails. Completion adds the request ID. Failure adds the
+  error name and, when there is one, the Postgres code and constraint.
