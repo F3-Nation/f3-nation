@@ -1028,6 +1028,27 @@ const deleteSignIns = async (tx: MergeTx, userIds: number[]) => {
 };
 
 /**
+ * The clients the old accounts own in Better Auth's first registry. Locking the
+ * sign-in rows makes a new client wait, because its foreign key needs them.
+ * Locking the clients waits for one that is being given to someone else, which
+ * then isn't returned.
+ */
+const lockOwnedClients = async (tx: MergeTx, oldIds: number[]) => {
+  await tx
+    .select({ id: authSchema.betterAuthUser.id })
+    .from(authSchema.betterAuthUser)
+    .where(inArray(authSchema.betterAuthUser.f3UserId, oldIds))
+    .orderBy(asc(authSchema.betterAuthUser.id))
+    .for("update");
+  return tx
+    .select({ id: authSchema.betterAuthOauthClient.id })
+    .from(authSchema.betterAuthOauthClient)
+    .where(inArray(authSchema.betterAuthOauthClient.userId, oldIds.map(String)))
+    .orderBy(asc(authSchema.betterAuthOauthClient.id))
+    .for("update");
+};
+
+/**
  * Gives the kept account the clients the old accounts own in Better Auth's
  * first registry. An owner there is a sign-in row, which the kept account may
  * not have yet, so one is added, only when there is a client to own.
@@ -1263,12 +1284,7 @@ export const executeMerge = async (
     .update(betterAuthSchema.oauthClient)
     .set({ userId: keptId })
     .where(inArray(betterAuthSchema.oauthClient.userId, oldIds));
-  const ownedClients = await tx
-    .select({ id: authSchema.betterAuthOauthClient.id })
-    .from(authSchema.betterAuthOauthClient)
-    .where(
-      inArray(authSchema.betterAuthOauthClient.userId, oldIds.map(String)),
-    );
+  const ownedClients = await lockOwnedClients(tx, oldIds);
   await deleteSignIns(tx, oldIds);
   await moveMergeHistory(tx, keptId, oldIds);
   await moveMetaReferences(tx, keptId, oldIds);
