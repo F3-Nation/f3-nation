@@ -206,6 +206,7 @@ describe("GitHubDestination", () => {
       "starts 0530 on 2026-12-30, id 1234567",
     ],
     ["near 35.2271, -80.8431", "near 35.2271, -80.8431"],
+    ["near 37.7749295, -122.4194155", "near 37.7749295, -122.4194155"],
   ])("cleans %j", async (message, cleaned) => {
     const { title, body } = await createdIssue({ message });
 
@@ -224,6 +225,10 @@ describe("GitHubDestination", () => {
       "+44 20 7946 0958\n2 people saw 3 errors",
       "[phone removed]\n2 people saw 3 errors",
     ],
+    ["+1 555-123-4567 555-987-6543", "[phone removed] [phone removed]"],
+    ["+1 555-123-4567 2 people", "[phone removed] 2 people"],
+    ["100\n200\n3000", "100\n200\n3000"],
+    ["+44 7700 900 123\n4567 people", "[phone removed]\n4567 people"],
   ])("stops at the end of the number in %j", async (message, cleaned) => {
     const { body } = await createdIssue({ message });
 
@@ -327,7 +332,16 @@ describe("GitHubDestination", () => {
       ],
       ["sends no token", 201, () => Promise.resolve(json(201, {}))],
     ])("says nothing was created when sign-in %s", async (_, status, token) => {
-      failWith(token, () => Promise.resolve(issueResponse()));
+      failWith(
+        async () => {
+          const response = await token();
+          response.headers.set("x-github-request-id", "ABCD:1234");
+          response.headers.set("x-ratelimit-remaining", "0");
+          response.headers.set("retry-after", "60");
+          return response;
+        },
+        () => Promise.resolve(issueResponse()),
+      );
 
       await expect(destination().submit(feedback)).rejects.toMatchObject({
         code: "BAD_GATEWAY",
@@ -336,7 +350,19 @@ describe("GitHubDestination", () => {
       expect(logError).toHaveBeenCalledTimes(1);
       expect(logError.mock.calls[0]?.slice(0, 2)).toEqual([
         "api.feedback.github_failed",
-        { step: "sign_in", status },
+        {
+          step: "sign_in",
+          status,
+          userId: 41,
+          // Only a reply that refuses carries these into the log.
+          ...(status === 401 || status === 500
+            ? {
+                githubRequestId: "ABCD:1234",
+                rateLimitRemaining: "0",
+                retryAfter: "60",
+              }
+            : {}),
+        },
       ]);
     });
 

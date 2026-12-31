@@ -6,6 +6,7 @@ import { setProxiedClientIp } from "@acme/shared/common/client-ip";
 import { Client, Header } from "@acme/shared/common/enums";
 
 import { env } from "~/env";
+import { getAdminOrigin } from "~/lib/admin-origin";
 import { getAccessToken } from "~/lib/auth/server";
 
 const PROXY_PREFIX = "/api/orpc";
@@ -44,7 +45,28 @@ function getForwardedHeaders(
   return headers;
 }
 
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Whether the browser says a write came from somewhere else. This proxy acts
+ * with the signed-in person's token, and a browser attaches their cookie to a
+ * form posted from a sibling subdomain. Page script can't set either header.
+ */
+function isCrossSiteWrite(request: NextRequest): boolean {
+  if (READ_METHODS.has(request.method.toUpperCase())) return false;
+  const site = request.headers.get("sec-fetch-site");
+  if (site) return site !== "same-origin";
+  // Browsers that don't send Sec-Fetch-Site still send Origin on a write.
+  return (
+    request.headers.get("origin") !== new URL(getAdminOrigin(request)).origin
+  );
+}
+
 async function proxyRequest(request: NextRequest) {
+  if (isCrossSiteWrite(request)) {
+    return NextResponse.json({ error: "cross_site_request" }, { status: 403 });
+  }
+
   const accessToken = await getAccessToken();
   if (!accessToken) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });

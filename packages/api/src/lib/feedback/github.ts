@@ -63,9 +63,16 @@ const submitterIdOf = (submitter: FeedbackSubmitter) =>
     ? { userId: submitter.userId }
     : { apiKeyId: submitter.apiKeyId };
 
+/** What tells a rate limit from a missing permission in a refusal. */
+const refusalOf = ({ headers }: Response) => ({
+  githubRequestId: headers.get("x-github-request-id"),
+  rateLimitRemaining: headers.get("x-ratelimit-remaining"),
+  retryAfter: headers.get("retry-after"),
+});
+
 const titleOf = ({ type, message }: Feedback): string => {
   const [firstLine = ""] = removeContactDetails(message).split(/[\r\n]/);
-  // By code point, so the cut can't leave half an emoji.
+  // By code point, so the cut can't split a surrogate pair into a broken character.
   const characters = Array.from(firstLine);
   const text =
     characters.length > MAX_TITLE_TEXT
@@ -109,12 +116,16 @@ export class GitHubDestination implements FeedbackDestination {
 
   async submit(feedback: Feedback): Promise<FeedbackTicket> {
     const signal = AbortSignal.timeout(TIMEOUT_MS);
-    const token = await this.signIn(signal);
-    return this.createIssue(feedback, token, signal);
+    const submitterId = submitterIdOf(feedback.submitter);
+    const token = await this.signIn(submitterId, signal);
+    return this.createIssue(feedback, submitterId, token, signal);
   }
 
   /** Nothing has been created yet, so every failure here is a definite one. */
-  private async signIn(signal: AbortSignal): Promise<string> {
+  private async signIn(
+    submitterId: ReturnType<typeof submitterIdOf>,
+    signal: AbortSignal,
+  ): Promise<string> {
     let status: number | undefined;
     try {
       const response = await this.post(
@@ -128,11 +139,16 @@ export class GitHubDestination implements FeedbackDestination {
       );
       status = response.status;
       if (response.ok) return tokenSchema.parse(await response.json()).token;
-      logError("api.feedback.github_failed", { step: "sign_in", status });
+      logError("api.feedback.github_failed", {
+        step: "sign_in",
+        status,
+        ...refusalOf(response),
+        ...submitterId,
+      });
     } catch (error) {
       logError(
         "api.feedback.github_failed",
-        { step: "sign_in", status },
+        { step: "sign_in", status, ...submitterId },
         error,
       );
     }
@@ -141,10 +157,10 @@ export class GitHubDestination implements FeedbackDestination {
 
   private async createIssue(
     feedback: Feedback,
+    submitterId: ReturnType<typeof submitterIdOf>,
     token: string,
     signal: AbortSignal,
   ): Promise<FeedbackTicket> {
-    const submitterId = submitterIdOf(feedback.submitter);
     let status: number | undefined;
     try {
       const response = await this.post(
@@ -166,9 +182,7 @@ export class GitHubDestination implements FeedbackDestination {
       logError("api.feedback.github_failed", {
         step: "issue",
         status,
-        githubRequestId: response.headers.get("x-github-request-id"),
-        rateLimitRemaining: response.headers.get("x-ratelimit-remaining"),
-        retryAfter: response.headers.get("retry-after"),
+        ...refusalOf(response),
         ...submitterId,
       });
     } catch (error) {

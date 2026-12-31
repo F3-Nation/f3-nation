@@ -79,4 +79,57 @@ describe("admin oRPC proxy route", () => {
     expect(forwardedHeaders().has("x-f3-client-ip")).toBe(false);
     expect(forwardedHeaders().has("x-f3-proxy-secret")).toBe(false);
   });
+
+  const write = async (headers: Record<string, string>, method = "POST") => {
+    vi.stubEnv("F3_ADMIN_BASE_URL", "https://admin.example.test/");
+    const route = await import("~/app/api/orpc/[[...rest]]/route");
+    return route.POST(
+      new NextRequest("http://localhost:3002/api/orpc/v1/feedback/submit", {
+        method,
+        headers,
+        body: "{}",
+      }),
+    );
+  };
+
+  it.each<[string, Record<string, string>]>([
+    ["a sibling site", { "sec-fetch-site": "same-site" }],
+    ["another site", { "sec-fetch-site": "cross-site" }],
+    ["outside any page", { "sec-fetch-site": "none" }],
+    [
+      "a sibling site claiming Admin's origin",
+      {
+        "sec-fetch-site": "same-site",
+        origin: "https://admin.example.test",
+      },
+    ],
+    ["another origin", { origin: "https://map.example.test" }],
+    ["an opaque origin", { origin: "null" }],
+    ["no stated origin", {}],
+  ])("refuses a write from %s", async (_, headers) => {
+    const response = await write(headers);
+
+    expect(response.status).toBe(403);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ["Sec-Fetch-Site", { "sec-fetch-site": "same-origin" }],
+    ["Origin", { origin: "https://admin.example.test" }],
+  ])("forwards Admin's own write, told by %s", async (_, headers) => {
+    const response = await write(headers);
+
+    expect(response.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["PUT", "PATCH", "DELETE"])(
+    "refuses a cross-site %s too",
+    async (method) => {
+      const response = await write({ "sec-fetch-site": "same-site" }, method);
+
+      expect(response.status).toBe(403);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    },
+  );
 });

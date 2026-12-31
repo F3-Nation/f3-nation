@@ -9,8 +9,9 @@ const EMAIL =
 // \u2010-\u2015 are the hyphens and dashes phones and word processors insert.
 // Stops at a line break, so it can't take in digits that start the next line.
 const INTERNATIONAL_PHONE = /\+\d(?:[\d().\u2010-\u2015-]|[^\S\r\n]){6,18}\d/g;
+// Skips a longitude such as 122.4194155: no area code starts with 1.
 const NORTH_AMERICAN_PHONE =
-  /(?<!\d)(?:\+?1[\s.\u2010-\u2015-]?)?\(?\d{3}\)?[\s.\u2010-\u2015-]{0,3}\d{3}[\s.\u2010-\u2015-]{0,3}\d{4}(?!\d)/g;
+  /(?<!\d)(?!1\d{2}\.\d{7}(?!\d))(?:\+?1(?:[.\u2010-\u2015-]|[^\S\r\n])?)?\(?\d{3}\)?(?:[.\u2010-\u2015-]|[^\S\r\n]){0,3}\d{3}(?:[.\u2010-\u2015-]|[^\S\r\n]){0,3}\d{4}(?!\d)/g;
 
 // North American first: the international pattern has no fixed length, so it
 // would run on into a number that follows a +1 number.

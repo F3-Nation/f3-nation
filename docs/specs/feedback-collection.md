@@ -47,7 +47,8 @@ it is kept is up to the tool that holds it.
   that grants access, or an API key naming an acting user WHEN they submit THEN
   the call is refused and no ticket is created. A call with no `client` header
   is refused too, with `BAD_REQUEST` when the caller is signed in, so that
-  another site can't post a form to the API as them.
+  another site can't post a form to the API as them. Admin's proxy, which adds
+  that header, refuses a write that didn't come from Admin.
 - **AC-4** — GIVEN a message that is blank or over 5,000 characters WHEN it is
   submitted THEN the call fails with `BAD_REQUEST` and no ticket is created.
 - **AC-5** — GIVEN a person or API key with 10 submissions in the last hour
@@ -101,9 +102,8 @@ resource, so there is no per-org check.
 
 - Events/metrics emitted via `@acme/logger`:
   - `api.feedback.github_failed`: `step` (`sign_in` or `issue`) and GitHub's
-    `status`, when it answered. For `issue` it also holds the submitter's
-    `userId` or `apiKeyId`, and for an error answer `githubRequestId`,
-    `rateLimitRemaining` and `retryAfter`, which tell a rate limit from a
-    missing permission.
+    `status`, when it answered, and the submitter's `userId` or `apiKeyId`. For
+    an error answer it also holds `githubRequestId`, `rateLimitRemaining` and
+    `retryAfter`, which tell a rate limit from a missing permission.
   - `api.feedback.submit_failed`: an unexpected failure in a destination.
 - Neither holds the message, a name or an email address.
