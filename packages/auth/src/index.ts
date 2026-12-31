@@ -1,6 +1,10 @@
 import { Auth, createActionURL } from "@auth/core";
+import { eq } from "drizzle-orm";
 import NextAuth from "next-auth";
 import type { Session } from "next-auth";
+
+import { db } from "@acme/db/client";
+import { users } from "@acme/db/schema/schema";
 
 import { authConfig } from "./config";
 import { logWarn } from "./logger";
@@ -9,12 +13,30 @@ export type { Session } from "next-auth";
 export const { handlers, auth, signIn, signOut } = NextAuth(authConfig);
 
 /**
+ * The cookie is a signed token with no row behind it, so deleting an account
+ * doesn't end its sessions by itself. A Development Mode cookie names no real
+ * user, so it is accepted as it is. A failed lookup throws: treating it as a
+ * missing user would sign people out whenever the database is unreachable.
+ */
+const accountStillExists = async (session: Session) => {
+  if (session.devMode === true) return true;
+  const userId = Number(session.id);
+  if (!Number.isInteger(userId) || userId <= 0) return false;
+  const [user] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  return user !== undefined;
+};
+
+/**
  * Framework-agnostic cookie-session resolution for callers outside a Next.js
  * request scope (e.g. apps/api, which cannot use the no-arg `auth()` once it
  * leaves Next). Ports next-auth's own private `getSession`/`parseSessionResponse`
  * (headers() -> synthetic Request -> `Auth()` against this same authConfig) so
- * the resolved session is guaranteed identical in shape to `auth()`'s — pinned
- * by apps/api/characterization/auth/session-parity.char.test.ts.
+ * the resolved session has the same shape as `auth()`'s. Unlike `auth()`, it
+ * resolves to null once the account has been deleted or merged away.
  *
  * Must be defined after `NextAuth(authConfig)` above: that call runs
  * `setEnvDefaults` on `authConfig` (fills in `secret`/`basePath`/`trustHost`
@@ -84,5 +106,6 @@ export async function getSessionFromHeaders(
   // an invalid session cookie) -- intentionally dropped. This function is
   // only used as an oRPC middleware authorization gate, which has no
   // Response object of its own to carry Set-Cookie back to the client.
-  return (await response.json()) as Session | null;
+  const session = (await response.json()) as Session | null;
+  return session && (await accountStillExists(session)) ? session : null;
 }

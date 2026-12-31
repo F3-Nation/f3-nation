@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import { sessionCookie } from "../fixtures/cookies";
+import { createFixtureUser } from "../fixtures/users";
 import { req, target } from "../transport";
 import { expectAuthorized, expectUnauthorized } from "./verdict";
 
 /**
  * Cookie-session resolution and the bearer/Client-header rules. `/v1/api-key` is
- * adminProcedure; a nation-admin cookie authorizes it (roles ride on the token,
- * so no DB is touched — see cookies.ts).
+ * adminProcedure; a nation-admin cookie authorizes it (roles ride on the token —
+ * see cookies.ts — and only the user's existence is read from the database).
  */
 
 const IP = (n: number) => `10.68.0.${n}`;
@@ -23,6 +24,37 @@ describe.runIf(target.inProcess)("session and header rules", () => {
         req("/v1/api-key", { headers: { "x-forwarded-for": IP(1), cookie } }),
       ),
     );
+  });
+
+  it("refuses a cookie once its account is deleted, and only that one", async () => {
+    const [deleted, other] = await Promise.all([
+      createFixtureUser(),
+      createFixtureUser(),
+    ]);
+    const call = async (id: number, devMode?: boolean) =>
+      target.invoke(
+        req("/v1/api-key", {
+          headers: {
+            "x-forwarded-for": IP(8),
+            cookie: await sessionCookie({
+              id: String(id),
+              roles: ADMIN_COOKIE_ROLES,
+              devMode,
+            }),
+          },
+        }),
+      );
+    try {
+      await expectAuthorized(await call(deleted.userId));
+      await deleted.cleanup();
+      await expectUnauthorized(await call(deleted.userId), "Unauthorized");
+      await expectAuthorized(await call(other.userId));
+      // Development Mode signs in as a user who doesn't have to exist.
+      await expectAuthorized(await call(deleted.userId, true));
+    } finally {
+      await deleted.cleanup();
+      await other.cleanup();
+    }
   });
 
   it.each(["https, https", "   "])(
