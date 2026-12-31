@@ -29,7 +29,7 @@
       "name": "auth",
       "runtimeExecutable": "pnpm",
       "runtimeArgs": ["--filter", "f3-auth", "dev"],
-      "port": 3004
+      "port": 3008
     },
     {
       "name": "homepage",

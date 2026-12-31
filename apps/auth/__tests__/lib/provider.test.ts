@@ -44,25 +44,29 @@ afterAll(async () => {
   await provider.close();
 });
 
+/** A parameter given as undefined is left out of the request. */
 function authorize(
   cookie: string,
-  params: Record<string, string> = {},
+  params: Record<string, string | undefined> = {},
   challenge = pkce().challenge,
 ) {
-  return provider.request(
-    authorizeUrl({
-      response_type: "code",
-      client_id: clientId,
-      redirect_uri: REDIRECT_URI,
-      scope: "openid profile email",
-      state: "state-1",
-      code_challenge: challenge,
-      code_challenge_method: "S256",
-      resource: API_AUDIENCE,
-      ...params,
-    }),
-    { cookie },
+  const merged: Record<string, string | undefined> = {
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: REDIRECT_URI,
+    scope: "openid profile email",
+    state: "state-1",
+    code_challenge: challenge,
+    code_challenge_method: "S256",
+    resource: API_AUDIENCE,
+    ...params,
+  };
+  const query = Object.fromEntries(
+    Object.entries(merged).filter(
+      (entry): entry is [string, string] => entry[1] !== undefined,
+    ),
   );
+  return provider.request(authorizeUrl(query), { cookie });
 }
 
 /** The signed authorization query the provider put on a page redirect. */
@@ -279,6 +283,22 @@ describe("authorization code flow", () => {
     });
   });
 
+  it("prefills what the user already saved", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    await saveOnboarding(provider.db, userId, {
+      firstName: "Pat",
+      lastName: "Smith",
+      f3Name: "Hambone",
+    });
+    expect(await readOnboardingProfile(provider.db, userId)).toMatchObject({
+      f3Name: "Hambone",
+      firstName: "Pat",
+      lastName: "Smith",
+    });
+  });
+
   it("reads the profile to prefill and lists only active regions", async () => {
     const email = newEmail();
     await provider.signIn(email);
@@ -340,6 +360,28 @@ describe("authorization code flow", () => {
       .where(eq(users.id, userId));
     expect(row!.homeRegionId).toBeNull();
     expect(row!.meta?.onboarding_completed).toBeUndefined();
+  });
+
+  it("keeps the user's other meta keys", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    await provider.db
+      .update(users)
+      .set({ meta: { home_region_nudge_opt_out: true } })
+      .where(eq(users.id, userId));
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Pat",
+        lastName: "Smith",
+      }),
+    ).toEqual({ ok: true });
+    const [row] = await provider.db
+      .select({ meta: users.meta })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row!.meta?.home_region_nudge_opt_out).toBe(true);
+    expect(row!.meta?.onboarding_completed).toEqual(expect.any(String));
   });
 
   it("keeps an existing home region when the field is left empty", async () => {
@@ -417,6 +459,28 @@ describe("authorization code flow", () => {
     ).toMatchObject({ ok: false, field: "homeRegionId" });
   });
 
+  it("saves nothing for an inactive user", async () => {
+    const email = newEmail();
+    await provider.signIn(email);
+    const userId = await userIdFor(email);
+    await provider.db
+      .update(users)
+      .set({ status: "inactive" })
+      .where(eq(users.id, userId));
+    expect(
+      await saveOnboarding(provider.db, userId, {
+        firstName: "Changed",
+        lastName: "Smith",
+      }),
+    ).toEqual({ ok: false, error: "This account is inactive." });
+    const [row] = await provider.db
+      .select({ firstName: users.firstName, meta: users.meta })
+      .from(users)
+      .where(eq(users.id, userId));
+    expect(row!.firstName).not.toBe("Changed");
+    expect(row!.meta?.onboarding_completed).toBeUndefined();
+  });
+
   it("sends an onboarded user straight back, even with no F3 name or region", async () => {
     const { cookie } = await onboardedUser();
     const params = await redirectedCode(await authorize(cookie));
@@ -443,6 +507,29 @@ describe("authorization code flow", () => {
     expect(params.get("error")).toBe("invalid_scope");
     expect(params.get("code")).toBeNull();
   });
+
+  it.each([
+    ["no scope", undefined],
+    ["scopes without openid", "profile email offline_access"],
+  ])(
+    "refuses a request with %s, so a client registered for offline_access never gets it unasked",
+    async (_case, scope) => {
+      const native = await provider.registerClient({
+        applicationType: "native",
+        grantTypes: ["authorization_code", "refresh_token"],
+        scopes: ["openid", "profile", "email", "offline_access"],
+      });
+      const { cookie } = await onboardedUser();
+      const res = await authorize(cookie, {
+        client_id: native.clientId,
+        scope,
+      });
+      const params = await redirectedCode(res);
+      expect(params.get("error")).toBe("invalid_scope");
+      expect(params.get("state")).toBe("state-1");
+      expect(params.get("code")).toBeNull();
+    },
+  );
 
   it("issues a refresh token to a native client only with offline_access", async () => {
     const native = await provider.registerClient({
@@ -708,6 +795,20 @@ describe("sign-in codes", () => {
       .innerJoin(users, eq(users.id, providerSession.userId))
       .where(eq(users.email, email));
     expect(session?.ipAddress).toBe("203.0.113.77");
+  });
+
+  it("sends exactly the allowed number of codes when requests arrive at once", async () => {
+    const email = newEmail();
+    const results = await Promise.all(
+      Array.from({ length: CODE_SENDS_PER_ADDRESS + 3 }, (_, i) =>
+        provider.sendCode(email, `198.51.100.${i + 1}`),
+      ),
+    );
+    const statuses = results.map((res) => res.status).sort();
+    expect(statuses.filter((status) => status === 200)).toHaveLength(
+      CODE_SENDS_PER_ADDRESS,
+    );
+    expect(statuses.filter((status) => status === 429)).toHaveLength(3);
   });
 
   it("starts a new window once the old one has passed", async () => {

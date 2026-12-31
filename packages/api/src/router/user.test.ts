@@ -38,7 +38,7 @@ vi.mock("../logger", async (importOriginal) => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { and, betterAuthSchema, eq, schema, sql } from "@acme/db";
+import { and, authSchema, betterAuthSchema, eq, schema, sql } from "@acme/db";
 import { db } from "@acme/db/client";
 import type { UserRole } from "@acme/shared/app/enums";
 import { ERRORS } from "@acme/shared/app/errors";
@@ -2209,6 +2209,12 @@ describe("User Router", () => {
           expiresAt: new Date(Date.now() + 60_000),
           userId: testUser.id,
         });
+        // So must a linked better_auth_user row
+        await db.insert(authSchema.betterAuthUser).values({
+          id: String(testUser.id),
+          name: "DeleteTest",
+          email: testUser.email,
+        });
 
         // Delete the user
         await client.user.delete({
@@ -2236,11 +2242,20 @@ describe("User Router", () => {
           .from(betterAuthSchema.session)
           .where(eq(betterAuthSchema.session.userId, testUser.id));
         expect(sessions).toHaveLength(0);
+
+        const authUsers = await db
+          .select()
+          .from(authSchema.betterAuthUser)
+          .where(eq(authSchema.betterAuthUser.id, String(testUser.id)));
+        expect(authUsers).toHaveLength(0);
       } finally {
         // No-ops when the delete succeeded; removes leftovers when it did not.
         await db
           .delete(betterAuthSchema.session)
           .where(eq(betterAuthSchema.session.userId, testUser.id));
+        await db
+          .delete(authSchema.betterAuthUser)
+          .where(eq(authSchema.betterAuthUser.id, String(testUser.id)));
         await cleanup.user(testUser.id);
       }
     });

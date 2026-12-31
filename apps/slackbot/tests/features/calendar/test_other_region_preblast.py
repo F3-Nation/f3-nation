@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import sys
 from datetime import date
 
@@ -13,6 +14,7 @@ import pytest
 from application.event_instance import EventInstanceData
 from features.calendar import other_region_preblast as orp
 from features.calendar.preblast_views import PreblastViews
+from utilities import helper_functions
 from utilities.slack import actions
 
 HOME_REGION = SimpleNamespace(org_id=1, team_id="T_HOME")
@@ -364,11 +366,9 @@ WRITTEN = {
 }
 
 
-def _submit_body(*, send=None, update_mode=None, files=None, rich=WRITTEN) -> dict:
+def _submit_body(*, send=None, update_mode=None, files=None, rich=WRITTEN, title="Coupon Carnage") -> dict:
     values = {
-        actions.EVENT_PREBLAST_TITLE: {
-            actions.EVENT_PREBLAST_TITLE: {"type": "plain_text_input", "value": "Coupon Carnage"}
-        },
+        actions.EVENT_PREBLAST_TITLE: {actions.EVENT_PREBLAST_TITLE: {"type": "plain_text_input", "value": title}},
         actions.EVENT_PREBLAST_MOLESKINE_EDIT: {
             actions.EVENT_PREBLAST_MOLESKINE_EDIT: {"type": "rich_text_input", "rich_text_value": rich}
         },
@@ -454,6 +454,38 @@ def test_saving_stores_the_preblast_with_mentions_as_text_and_posts_it_through_t
         "post_settings": saving.settings,
         "poster_label": "Moneyball",
     }
+
+
+@pytest.mark.parametrize("send", ["Send now", "Send a day before the event"])
+@pytest.mark.parametrize("typed", ["channel", "here", "everyone", "pickle"])
+def test_a_typed_mention_in_the_title_is_saved_so_that_no_later_post_can_make_it_live(saving, send, typed):
+    body = _submit_body(send=send, title=f"Coupons @{typed} & more")
+
+    orp.handle_other_region_preblast_edit(body, MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert _saved(saving)["name"] == f"Coupons @\u2060{typed} & more"
+
+
+def test_a_typed_mention_code_is_saved_so_that_no_later_post_can_make_it_live(saving):
+    written = {
+        "type": "rich_text",
+        "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Hi <!here>"}]}],
+    }
+
+    orp.handle_other_region_preblast_edit(
+        _submit_body(title="Hills <!channel>", rich=written), MagicMock(), MagicMock(), {}, HOME_REGION
+    )
+
+    saved = _saved(saving)
+    assert saved["name"] == "Hills <\u2060!channel>"
+    assert saved["preblast_rich"]["elements"][0]["elements"] == [{"type": "text", "text": "Hi <\u2060!here>"}]
+    assert saved["preblast"].strip() == "Hi <\u2060!here>"
+
+
+def test_a_blank_title_leaves_the_events_title_alone(saving):
+    orp.handle_other_region_preblast_edit(_submit_body(title=None), MagicMock(), MagicMock(), {}, HOME_REGION)
+
+    assert _saved(saving)["name"] is None
 
 
 @pytest.mark.parametrize(("update_mode", "repost"), [("Update preblast", False), ("Repost preblast", True)])
@@ -988,3 +1020,46 @@ def test_taking_off_the_q_confirms_even_when_a_later_region_lookup_fails(removin
     removing.preblast_service.remove_q.assert_called_once_with(7, 42)
     removing.update_post.assert_called_once()
     assert "off the Q" in json.dumps(client.views_update.call_args.kwargs["view"])
+
+
+def test_a_region_can_still_mention_its_own_channel_in_its_own_title(monkeypatch):
+    from features.calendar import event_preblast
+
+    event_service = MagicMock()
+    event_service.get_by_id.return_value = _event(name="Coupons @channel", preblast="Bring one.")
+    attendance_service = MagicMock()
+    attendance_service.get_planned_for_event_instance.return_value = []
+    monkeypatch.setattr(event_preblast, "_build_event_instance_service", lambda: event_service)
+    monkeypatch.setattr(event_preblast, "_build_attendance_service", lambda: attendance_service)
+
+    info = event_preblast.build_preblast_info(None, MagicMock(), MagicMock(), {}, _brook_settings(), 7)
+
+    assert info.preblast_blocks[0]["text"]["text"].startswith("*Preblast: Coupons @channel*")
+
+
+@pytest.mark.parametrize(
+    "nodes",
+    [
+        [{"type": "text", "text": "<!channel>"}],
+        [{"type": "text", "text": "<", "style": {"bold": True}}, {"type": "text", "text": "!channel>"}],
+        [{"type": "text", "text": "Hi <"}, {"type": "text", "text": "@U_SOMEONE>", "style": {"italic": True}}],
+        [{"type": "text", "text": "<{}!channel>"}],
+        [{"type": "text", "text": "<{"}, {"type": "text", "text": "}!channel>", "style": {"bold": True}}],
+        [{"type": "link", "url": "https://example.com/<!channel>"}],
+        [{"type": "user", "user_id": "U_TAGGED"}],
+    ],
+)
+def test_no_mention_code_survives_in_the_text_that_region_later_posts(monkeypatch, nodes):
+    tagged = SimpleNamespace(slack_id="U_TAGGED"), SimpleNamespace(f3_name="<!channel>")
+    monkeypatch.setattr(orp.DbManager, "find_join_records2", lambda *a, **k: [tagged])
+    monkeypatch.setattr(helper_functions, "get_user_names", lambda ids, *a, **k: ["Pickle" for _ in ids])
+    monkeypatch.setattr(helper_functions, "get_channel_names", lambda ids, *a, **k: ["social" for _ in ids])
+    block = {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": nodes}]}
+
+    converted = orp.foreign_references_as_text([block], "T_HERE", None)[0]
+    posted = helper_functions.replace_user_channel_ids(
+        helper_functions.parse_rich_block(converted), SimpleNamespace(team_id="T_THERE"), MagicMock(), MagicMock()
+    )
+
+    assert posted.replace("\u2060", "") != posted
+    assert not re.search("<[!@]", posted)

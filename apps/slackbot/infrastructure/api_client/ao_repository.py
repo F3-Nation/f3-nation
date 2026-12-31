@@ -97,7 +97,10 @@ class ApiAoRepository:
         clear_description: bool = False,
         meta_updates: dict | None = None,
     ) -> None:
-        """Update an existing AO (crupdate POST — all required fields must be sent).
+        """Update an existing AO (crupdate POST).
+
+        The AO's website, phone and social links are left out because this method can't change them; the
+        API keeps their stored values.
 
         The API replaces ``meta`` whole, so changing any key re-sends the AO's current ``meta`` with
         ``slack_channel_id`` and ``meta_updates`` applied; a ``meta_updates`` key set to None is removed.
@@ -108,11 +111,6 @@ class ApiAoRepository:
             "orgType": "ao",
             "parentId": parent_id,
             "isActive": True,
-            "website": "",
-            "twitter": "",
-            "facebook": "",
-            "instagram": "",
-            "phone": "",
         }
         if slack_channel_id is not None or meta_updates:
             current = self.get_by_id(ao_id)

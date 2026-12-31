@@ -263,6 +263,42 @@ class LocationHandlersTest(unittest.TestCase):
         self.assertEqual(call_kwargs["name"], "Edited Park")
         self.assertEqual(call_kwargs["org_id"], region_record.org_id)
 
+    @patch("features.calendar.location.trigger_map_revalidation")
+    @patch("features.calendar.location._build_location_service")
+    def test_saving_an_untouched_edit_form_keeps_the_pin_in_place(self, mock_build_service, _mock_revalidate):
+        centimetre = 1e-7  # degrees
+        cases = [
+            # (stored latitude, stored longitude, latitude shown, longitude shown, furthest the pin may move)
+            (35.2270502, -80.8431498, "35.2270502", "-80.8431498", 0),
+            (35.22705021234567, -122.41941551234567, "35.2270502", "-122.4194155", centimetre),
+            (35.0, -90.0, "35", "-90", 0),
+            (51.4779, 0.0001278, "51.4779", "0.0001278", 0),
+            # Slack refuses a non-zero value nearer to zero than 0.0001, and a saved 0 would count as unmapped.
+            (51.4779, 0.00003, "51.4779", "0.0001", 0.0001),
+            (51.4779, -0.00003, "51.4779", "-0.0001", 0.0001),
+            (51.4779, 0.00000001, "51.4779", "0.0001", 0.0001),
+            (0.0, 0.0, "0", "0", 0),
+        ]
+        for latitude, longitude, shown_latitude, shown_longitude, tolerance in cases:
+            with self.subTest(latitude=latitude, longitude=longitude):
+                service = mock_build_service.return_value
+                service.reset_mock()
+                location = _make_location(id=7, latitude=latitude, longitude=longitude)
+                form = LocationViews.build_edit_modal(location)
+                state = {
+                    block.block_id: {block.block_id: {"type": block.element.type, "value": block.element.initial_value}}
+                    for block in form.blocks
+                }
+                self.assertEqual(state[_LOCATION_LAT][_LOCATION_LAT]["value"], shown_latitude)
+                self.assertEqual(state[_LOCATION_LON][_LOCATION_LON]["value"], shown_longitude)
+
+                body = {"view": {"private_metadata": '{"location_id": 7}', "state": {"values": state}}}
+                handle_location_add(body, MagicMock(), MagicMock(), MagicMock(), MagicMock(org_id=10))
+
+                saved = service.update_location.call_args[1]
+                self.assertLessEqual(abs(saved["latitude"] - latitude), tolerance)
+                self.assertLessEqual(abs(saved["longitude"] - longitude), tolerance)
+
     # ------------------------------------------------------------------
     # handle_location_edit_delete
     # ------------------------------------------------------------------

@@ -13,8 +13,6 @@ from typing import Dict, List
 import pytz
 import requests
 from f3_data_models.models import (
-    Attendance,
-    Attendance_Type,
     EventInstance,
     Org,
     Series_Exception,
@@ -26,12 +24,12 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.models.metadata import Metadata
 from sqlalchemy import cast, func, or_, update
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.exc import IntegrityError
 
+from infrastructure.api_client import get_api_attendance_repository
+from infrastructure.api_client.exceptions import F3ApiError
 from scripts.preblast_reminders import PreblastItem, PreblastList
 from utilities import storage
 from utilities.database.orm import SlackSettings
-from utilities.database.planned_q import is_second_planned_q
 from utilities.helper_functions import (
     current_date_cst,
     escape_mrkdwn,
@@ -513,13 +511,8 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
     preblast_info = PreblastList()
     preblast_info.pull_data(filters=[EventInstance.id == event_instance_id])
     event_info: PreblastItem = safe_get(preblast_info.items, 0)
-    # Check if a user is already signed up for the event
-    attendance_record = DbManager.find_records(
-        Attendance,
-        filters=[Attendance.event_instance_id == event_instance_id, Attendance.user_id == user_id],
-    )
-    # Set only after the write succeeds. The losing side of the one-planned-Q race raises
-    # IntegrityError, and telling that member "You're signed up as Q" is wrong.
+    # Set only after the write succeeds: a member the API refuses because someone else took the Q first must not
+    # be told "You're signed up as Q".
     signed_up = False
     if event_info.q_user_id is not None:
         client.chat_postEphemeral(
@@ -529,25 +522,11 @@ def handle_lineup_signup(body: dict, client: WebClient, logger: Logger, context:
         )
     else:
         try:
-            if attendance_record:
-                if attendance_record[0].attendance_type != Attendance_Type.q:
-                    DbManager.update_record(
-                        Attendance, attendance_record[0].id, fields={Attendance.attendance_type: Attendance_Type.q}
-                    )
-                    signed_up = True
-            else:
-                DbManager.create_record(
-                    Attendance(
-                        event_instance_id=event_instance_id,
-                        user_id=user_id,
-                        attendance_type=Attendance_Type.q,
-                        is_planned=True,
-                    )
-                )
-                signed_up = True
-        except IntegrityError as error:
+            get_api_attendance_repository().take_q(event_instance_id, user_id)
+            signed_up = True
+        except F3ApiError as error:
             # Someone else's Q was saved after the check above.
-            if not is_second_planned_q(error):
+            if error.status_code != 409:
                 raise
             client.chat_postEphemeral(
                 user=slack_user_id,

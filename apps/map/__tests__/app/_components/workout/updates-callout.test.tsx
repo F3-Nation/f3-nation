@@ -146,3 +146,18 @@ describe("UpdatesCallout", () => {
     expect(swatches.some((c) => c.includes("gray"))).toBe(true);
   });
 });
+
+it("labels a dated note by cadence rather than as a special event", () => {
+  render(
+    <UpdatesCallout
+      instances={[
+        instance({
+          seriesException: null,
+          cadence: "Monthly · 3rd Wednesday",
+          description: "Bring a ruck",
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getByText("Monthly · 3rd Wednesday")).toBeTruthy();
+});

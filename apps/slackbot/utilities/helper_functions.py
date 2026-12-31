@@ -27,6 +27,7 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
+    User_Status,
 )
 from f3_data_models.utils import DbManager, session_scope
 from slack_bolt.oauth.oauth_settings import OAuthSettings
@@ -240,10 +241,16 @@ def get_channel_names(
     logger: Logger,
     client: WebClient,
 ):
-    names = []
+    names = _channel_names_by_id(array_of_channel_ids, client)
+    return [names[channel_id] for channel_id in array_of_channel_ids if channel_id in names]
+
+
+def _channel_names_by_id(channel_ids: List[str], client: WebClient) -> Dict[str, str]:
+    """The name of each channel, leaving out any that Slack gives no name for."""
+    names = {}
     channel_records = client.conversations_list().get("channels")
 
-    for channel_id in array_of_channel_ids:
+    for channel_id in dict.fromkeys(channel_ids):
         channel = [u for u in channel_records if u.get("id") == channel_id]
         if channel:
             channel_name = channel[0].get("name")
@@ -251,7 +258,7 @@ def get_channel_names(
             channel_info_dict = client.conversations_info(channel=channel_id)
             channel_name = safe_get(channel_info_dict, "channel", "name") or None
         if channel_name:
-            names.append(channel_name)
+            names[channel_id] = channel_name
 
     return names
 
@@ -416,6 +423,18 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
         return slack_user_record
     else:
         return user
+
+
+def inactive_user_names(users: List[SlackUser]) -> List[str]:
+    """The names of the users whose F3 accounts are inactive, which the API refuses."""
+    names = {user.user_id: user.user_name for user in users if user.user_id}
+    if not names:
+        return []
+    inactive = DbManager.find_records(
+        User,
+        [User.id.in_(list(names)), User.status != User_Status.active],
+    )
+    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
 
 
 def _parse_view_private_metadata(body: dict) -> dict:
@@ -588,6 +607,12 @@ def parse_stored_settings(slack_space: SlackSpace | None, team_id: str) -> Slack
         event, extra={"json_fields": {"event": event, "team_id": team_id, "error_type": error_type}}
     )
     return None
+
+
+def get_stored_workspace_settings(team_id: str) -> SlackSettings | None:
+    """Read workspace settings without falling back to cached or starter settings."""
+    space = DbManager.find_first_record(SlackSpace, filters=[SlackSpace.team_id == team_id])
+    return parse_stored_settings(space, team_id)
 
 
 def get_region_record(team_id: str, body, context, client, logger) -> SlackSettings:
@@ -823,13 +848,13 @@ def parse_rich_block(
 
     for element in safe_get(block, "elements") or []:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                msg += process_text_element(text, element)
+            for text_element in element["elements"]:
+                msg += process_text_element(text_element, element)
         elif element["type"] == "rich_text_list":
             for list_num, item in enumerate(element["elements"]):
                 line_msg = ""
-                for text in item["elements"]:
-                    line_msg += process_text_element(text, item)
+                for text_element in item["elements"]:
+                    line_msg += process_text_element(text_element, item)
                 line_start = f"{list_num + 1}. " if element["style"] == "ordered" else "- "  # TODO: handle nested lists
                 msg += f"{line_start}{line_msg}\n"
     return msg
@@ -894,21 +919,39 @@ def replace_rich_text_user_channel(
     if not new_block or new_block.get("type") != "rich_text":
         return new_block
 
-    for element in safe_get(new_block, "elements") or []:
-        if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                if text["type"] == "user":
-                    user_name = get_user_names(
-                        [text["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
-                    )[0]
-                    text["text"] = f"@{user_name}"
-                    text["type"] = "text"
-                    del text["user_id"]
-                elif text["type"] == "channel":
-                    channel_name = get_channel_names([text["channel_id"]], logger, client)[0]
-                    text["text"] = f"#{channel_name}"
-                    text["type"] = "text"
-                    del text["channel_id"]
+    def channel_ids_in(elements: List[Dict[str, Any]]) -> List[str]:
+        found = []
+        for element in elements:
+            if element["type"] == "channel":
+                found.append(element["channel_id"])
+            else:
+                found.extend(channel_ids_in(safe_get(element, "elements") or []))
+        return found
+
+    # Looked up together, since each lookup fetches the workspace's channel list.
+    channel_ids = channel_ids_in(safe_get(new_block, "elements") or [])
+    channel_names = _channel_names_by_id(channel_ids, client) if channel_ids else {}
+
+    def replace_in(elements: List[Dict[str, Any]]) -> None:
+        for element in elements:
+            if element["type"] == "user":
+                user_name = get_user_names(
+                    [element["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
+                )[0]
+                element["text"] = f"@{user_name}"
+                element["type"] = "text"
+                del element["user_id"]
+            elif element["type"] == "channel":
+                channel_name = channel_names.get(element["channel_id"])
+                if channel_name:
+                    element["text"] = f"#{channel_name}"
+                    element["type"] = "text"
+                    del element["channel_id"]
+            else:
+                # Sections, quotes and preformatted text hold elements, and a list holds sections.
+                replace_in(safe_get(element, "elements") or [])
+
+    replace_in(safe_get(new_block, "elements") or [])
 
     return new_block
 
@@ -928,9 +971,9 @@ def fix_from_llm_tags(block: Dict[str, Any]) -> Dict[str, Any]:
 
     for element in safe_get(block, "elements") or []:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                if text.get("from_llm") is not None:
-                    del text["from_llm"]
+            for text_element in element["elements"]:
+                if text_element.get("from_llm") is not None:
+                    del text_element["from_llm"]
 
     return block
 
@@ -1052,6 +1095,51 @@ def escape_mrkdwn(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+# Matches a URL or an email address, so that an @ inside it is skipped, or the @ that starts a mention. Slack makes no
+# mention of an @ right after an unaccented letter or digit, with or without an underscore between them. The URL part
+# stops at a word that notifies a whole channel, because where Slack ends a link can't be told reliably. Slack
+# also links an address typed without `https://` or `www.`: on these common domains, an @ after a slash is skipped.
+# It doesn't link one with a single-letter name, such as `x.com`.
+_NOTIFIES_CHANNEL = r"@(?:channel|here|everyone|group)(?![A-Za-z0-9])"
+_URL_CHAR = rf"(?!{_NOTIFIES_CHANNEL})(?:[\w!#$%'+,./:;=?@-]|~(?=\w))"
+_COMMON_DOMAIN = (
+    r"(?<![^\s(])(?:[A-Za-z0-9][A-Za-z0-9-]*\.)*[A-Za-z0-9][A-Za-z0-9-]+\.(?:com|org|net|edu|gov|io|co|us|be|me|tv|app)"
+)
+_LINK_OR_MENTION_AT = re.compile(
+    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&(?!(?:amp;)?@|lt;|gt;)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    rf"|{_COMMON_DOMAIN}/(?:[A-Za-z0-9_.-]+/)*(?!{_NOTIFIES_CHANNEL})@(?=\w)"
+    r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
+    r"|@(?=\w)"
+)
+
+
+def defuse_mentions(text: str) -> str:
+    """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block.
+
+    Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
+    and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `@here` or
+    another word that notifies a channel gets the joiner too, so that link no longer works, and so does an `@name` in an
+    address typed without `https://` or `www.`, unless it follows a slash on a common domain such as `.com`. Any other
+    `@name` in a URL or right after one is left alone, so in rare cases it can still mention that one person."""
+    return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
+
+
+def defuse_mention_codes(text: str) -> str:
+    """Keep codes such as `<!channel>`, `<!subteam^S…>` and `<@U…>` in typed text from going live where the text is
+    posted without `escape_mrkdwn`. Slack shows the code as text once an invisible word joiner follows its `<`.
+
+    Every `<` gets one, whatever follows it, because text removed or joined later can put a code together."""
+    return re.sub("<(?!\u2060)", "<\u2060", text)
+
+
+def defuse_typed_text(text: str) -> str:
+    """Keep what a person typed in a plain text field from mentioning anyone, as typed or as a code, except an `@name`
+    in or right after a URL, which `defuse_mentions` leaves alone.
+
+    For typed text only: it also stops links written as `<https://…|label>`, which the bot's own messages use."""
+    return defuse_mentions(defuse_mention_codes(text))
+
+
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.
 LISTED_NAME_LIMIT = 200
 
@@ -1063,6 +1151,22 @@ def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
     if len(name) <= limit:
         return escape_mrkdwn(name)
     return escape_mrkdwn(name[:limit]) + "…"
+
+
+# Leaves room in a Slack section for the sentence around the names.
+LISTED_NAMES_LIMIT = 2000
+
+
+def listed_names(names: List[str], limit: int = LISTED_NAMES_LIMIT) -> str:
+    """The names escaped for mrkdwn and joined with commas: as many as fit in `limit` characters, then how many
+    were left out."""
+    shown = ""
+    for index, name in enumerate(names):
+        longer = f"{shown}, {listed_name(name)}" if shown else listed_name(name)
+        if len(longer) > limit:
+            return f"{shown} and {len(names) - index} more"
+        shown = longer
+    return shown
 
 
 def upload_files_to_storage(

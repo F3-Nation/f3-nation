@@ -14,6 +14,7 @@ from google.cloud.logging_v2.handlers import StructuredLogHandler
 
 from features import backblast, positions
 from features.calendar import ao, event_instance, home, series
+from infrastructure.api_client.exceptions import F3ApiError
 from main import main_response
 from utilities.routing import MAIN_MAPPER
 from utilities.slack import actions
@@ -50,6 +51,23 @@ def test_unlinked_identity_has_actionable_private_error_response():
     ):
         main_response(body, MagicMock(), MagicMock(), MagicMock(), {})
     assert response.call_args.kwargs["error"] == str(error)
+
+
+def test_a_created_event_whose_creator_is_not_its_q_says_so_and_logs_the_api_failure():
+    failure = F3ApiError(500, "down")
+    handler = MagicMock(side_effect=event_instance.EventCreatorNotQError(failure))
+    body = {"type": "shortcut", "callback_id": "calendar_shortcut", "team": {"id": "T_TEST"}}
+    logger = MagicMock()
+    with (
+        patch("main.MAIN_MAPPER", {"shortcut": {"calendar_shortcut": (handler, False, False)}}),
+        patch("main.get_region_record", return_value=MagicMock()),
+        patch("main.send_error_response") as response,
+    ):
+        main_response(body, logger, MagicMock(), MagicMock(), {})
+    assert "The event was created" in response.call_args.kwargs["error"]
+    logger.error.assert_called_once()
+    assert logger.error.call_args.kwargs["exc_info"] is failure
+    assert logger.error.call_args.kwargs["extra"]["json_fields"]["status"] == "500"
 
 
 @pytest.mark.parametrize(

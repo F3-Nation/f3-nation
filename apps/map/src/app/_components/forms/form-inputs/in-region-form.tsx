@@ -39,7 +39,7 @@ export const InRegionForm = () => {
         In Region:
       </h2>
       <div className="flex flex-row flex-wrap gap-4">
-        <div className="flex-1 space-y-2">
+        <div className="max-w-full flex-1 space-y-2">
           <div className="text-sm font-medium text-muted-foreground">
             Region:
           </div>

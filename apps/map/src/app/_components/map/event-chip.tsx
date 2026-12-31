@@ -28,6 +28,7 @@ export const EventChip = (props: {
   onClick?: (e?: React.MouseEvent<HTMLButtonElement>) => void;
   event: {
     name?: string;
+    datedLabel?: string | null;
     dayOfWeek: DayOfWeek | null;
     startTime: string | null;
     endTime?: string | null;
@@ -93,7 +94,7 @@ export const EventChip = (props: {
   );
 
   const when = getWhenFromWorkout({
-    dayOfWeek: event.dayOfWeek,
+    dayOfWeek: event.datedLabel ? null : event.dayOfWeek,
     startTime: event.startTime,
     endTime: event.endTime,
     condensed: true,
@@ -132,7 +133,11 @@ export const EventChip = (props: {
           </div>
         ) : null}
         <div className="line-clamp-1 shrink-0 text-left">
-          {when || "No time"}
+          {event.datedLabel
+            ? [event.datedLabel, event.startTime ? when : null]
+                .filter(Boolean)
+                .join(" · ")
+            : when || "No time"}
         </div>
       </div>
       {props.mapStatus === "closed" && (

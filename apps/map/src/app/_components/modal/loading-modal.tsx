@@ -16,7 +16,7 @@ export function LoadingModal() {
     >
       <DialogContent
         style={{ zIndex: Z_INDEX.LOADING_MODAL }}
-        className="w-min rounded-lg px-4 sm:px-6 md:w-min lg:px-8"
+        className="w-fit rounded-lg px-4 sm:px-6 md:w-fit lg:px-8"
       >
         <DialogTitle className="sr-only">Loading</DialogTitle>
         <div className="flex items-center justify-center p-8">

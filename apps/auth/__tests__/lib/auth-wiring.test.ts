@@ -29,6 +29,7 @@ describe("auth wiring", () => {
       baseURL: "https://auth.example",
       secret: "s".repeat(32),
       apiAudience: "https://api.example",
+      building: false,
       sendSignInCode: "send",
       allowLocalhostRedirects: false,
       logger: "logger",

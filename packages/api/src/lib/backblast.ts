@@ -30,7 +30,8 @@ const FINAL_WEATHER_STATUSES = ["captured", "unavailable"];
 
 interface SaveBackblastInput {
   eventInstanceId?: number;
-  orgId: number;
+  orgId?: number;
+  expectedOrgId?: number;
   startDate: string;
   name: string;
   locationId?: number | null;
@@ -66,7 +67,7 @@ const hasFinalWeather = (meta: unknown): boolean => {
  * a region's own event may use its own and its AOs'. Any other org uses only
  * its own.
  */
-async function regionScopeOrgIds(
+export async function regionScopeOrgIds(
   db: Context["db"],
   orgId: number,
 ): Promise<number[]> {
@@ -115,7 +116,7 @@ async function assertLocationUsable(
   return location;
 }
 
-async function assertEventTypeUsable(
+export async function assertEventTypeUsable(
   db: Context["db"],
   eventTypeId: number,
   scope: number[],
@@ -231,20 +232,38 @@ export async function saveBackblast(
     });
   }
 
+  const orgId = input.orgId ?? existing?.orgId;
+  if (orgId == null) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: "An org is required to create an event instance",
+    });
+  }
+
   await requireEditorOnRescope({
     ctx,
     currentOrgId: existing?.orgId,
-    targetOrgId: input.orgId,
+    targetOrgId: orgId,
     entity: "event instance",
   });
 
+  if (
+    existing &&
+    input.expectedOrgId != null &&
+    existing.orgId !== input.expectedOrgId
+  ) {
+    throw new ORPCError("CONFLICT", {
+      message:
+        "The workout moved to another org. Reload it before submitting the backblast.",
+    });
+  }
+
   // An event already under an org that has since been closed can still get
   // its backblast; only a new placement must be active.
-  if (existing?.orgId !== input.orgId) {
+  if (existing?.orgId !== orgId) {
     const [org] = await ctx.db
       .select({ isActive: schema.orgs.isActive })
       .from(schema.orgs)
-      .where(eq(schema.orgs.id, input.orgId));
+      .where(eq(schema.orgs.id, orgId));
     if (!org?.isActive) {
       throw new ORPCError("BAD_REQUEST", {
         message: "The event's org must be active",
@@ -256,7 +275,7 @@ export async function saveBackblast(
   // closed after the event was scheduled doesn't block its backblast. A save
   // that moves the event to another org checks every reference the event will
   // have, including the ones it keeps.
-  const moving = existing?.orgId !== input.orgId;
+  const moving = existing?.orgId !== orgId;
   const formKeys = existing ? input.formMetaKeys : undefined;
   const updateLocation = !formKeys && "locationId" in input;
   const locationAfter = updateLocation
@@ -275,7 +294,7 @@ export async function saveBackblast(
         ? linkedEventTypeIds
         : [];
   if (locationToCheck != null || eventTypesToCheck.length > 0) {
-    const scope = await regionScopeOrgIds(ctx.db, input.orgId);
+    const scope = await regionScopeOrgIds(ctx.db, orgId);
     if (locationToCheck != null) {
       await assertLocationUsable(ctx.db, locationToCheck, scope);
     }
@@ -288,7 +307,7 @@ export async function saveBackblast(
   await assertActiveUsers(ctx.db, [...attendance.keys()]);
 
   const fields = {
-    orgId: input.orgId,
+    orgId,
     startDate: input.startDate,
     name: input.name,
     backblast: input.backblast,
@@ -488,7 +507,7 @@ export async function saveBackblast(
       "api.event_instance.save_backblast_failed",
       {
         eventInstanceId: input.eventInstanceId ?? null,
-        orgId: input.orgId,
+        orgId,
         pgCode: pgError?.code ?? null,
         constraint: pgError?.constraint_name ?? null,
       },

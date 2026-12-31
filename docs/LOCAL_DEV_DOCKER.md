@@ -17,6 +17,8 @@ Four Docker containers replace the cloud services you'd otherwise need access to
 
 Your app servers (Map, API, Auth) still run natively on your machine with `pnpm dev`. Docker only manages the stateful infrastructure.
 
+The containers and the app servers accept connections from your own computer only. The local database has a published password and Mailpit has none, so another device on the same Wi-Fi must not reach them. This needs Docker Engine 28 or newer (`docker version` shows it under **Server**): older versions let other computers on the same network segment reach these ports. To check a page at phone size, use your browser's device toolbar rather than a real phone.
+
 ## Prerequisites
 
 Install these before starting; `uv` is required only for Python work:
@@ -279,10 +281,11 @@ pnpm dev
 | API          | <http://localhost:3001>                                                                             |
 | Admin        | <http://localhost:3002>                                                                             |
 | Me           | <http://localhost:3003>                                                                             |
-| Auth         | <http://localhost:3004>                                                                             |
+| Auth2        | <http://localhost:3004> (the frozen auth2 release in Docker; Admin, Me and the API sign in here)    |
 | Homepage     | <http://localhost:3005>                                                                             |
 | Region pages | <http://localhost:3006>                                                                             |
 | Slackbot     | <http://localhost:3007> (health check; only with `pnpm dev --include-py` or `--filter f3-slackbot`) |
+| Auth         | <http://localhost:3008> (`apps/auth`, the new provider; no app uses it yet)                         |
 
 ---
 
@@ -346,7 +349,7 @@ The slot is saved in the root `.env` (gitignored), which `docker compose`, `pnpm
 
 - `pnpm dev` picks up the slot by itself, including ports added after the slot was saved. To start a single app, use `pnpm dev --filter <app>`, which loads the slot the same way.
 - To put a checkout back on the defaults, run `pnpm local:setup --slot 0`.
-- Homepage gets `NEXT_PUBLIC_API_URL` for the slot's API. Its landing-page app links and the status page's health targets still use the default ports.
+- Homepage gets `NEXT_PUBLIC_API_URL` for the slot's API. Its landing-page app links and the status page's health targets still use the default ports. Its `start` script, which [previews the built site](../apps/homepage/README.md#building), requests port 3005 in every slot and uses another if that one is busy.
 - `pnpm docker:down` in a slotted checkout stops only that checkout's containers. Remove a worktree's data for good with `docker compose down -v` from inside it before deleting the worktree.
 
 ---
@@ -367,7 +370,7 @@ A plain `cp` keeps the default ports, so in a slotted checkout the file would po
 | Directory            | Purpose                                                                                            |
 | -------------------- | -------------------------------------------------------------------------------------------------- |
 | `apps/api/.env`      | API app (Hono on port 3001)                                                                        |
-| `apps/auth/.env`     | Auth app (Next.js on port 3004)                                                                    |
+| `apps/auth/.env`     | Auth provider (Next.js on port 3008)                                                               |
 | `apps/map/.env`      | Map app (Next.js on port 3000)                                                                     |
 | `apps/admin/.env`    | Admin app (Next.js on port 3002)                                                                   |
 | `apps/me/.env`       | Me app (Next.js on port 3003)                                                                      |

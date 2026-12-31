@@ -318,6 +318,34 @@ export const checkHasRoleOnAllOrgs = async ({
 };
 
 /**
+ * The ids in `orgIds` on which the caller has `permission`, through a role on
+ * the org or on any of its ancestors. The orgs are resolved together, as in
+ * `checkHasRolesOnOrgs`.
+ */
+export const getOrgIdsWithPermission = async ({
+  session,
+  orgIds,
+  db,
+  permission,
+}: {
+  session: Session | null;
+  permission: Permission;
+  orgIds: number[];
+  db: Pick<Context["db"], "execute">;
+}): Promise<Set<number>> => {
+  if (!session) return new Set();
+  const matches = await findMatchingRoles({
+    session,
+    checks: orgIds.map((orgId) => ({
+      orgId,
+      matches: (r: SessionRole) => roleHasPermission(r.roleName, permission),
+    })),
+    db,
+  });
+  return new Set(orgIds.filter((_, i) => matches[i] !== undefined));
+};
+
+/**
  * True when the caller (a person or an API key) has every one of
  * `permissions` on `orgId`: for each permission, a role on the org or on any
  * of its ancestors that includes it. Different roles may supply different

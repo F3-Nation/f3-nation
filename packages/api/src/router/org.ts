@@ -768,6 +768,11 @@ export const orgRouter = {
       OrgInsertSchema.partial({
         id: true,
         parentId: true,
+        phone: true,
+        website: true,
+        twitter: true,
+        facebook: true,
+        instagram: true,
       }).safeExtend(reviewOffset),
     )
     .route({

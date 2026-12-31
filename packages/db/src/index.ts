@@ -1,11 +1,15 @@
 import {
   achievements,
+  achievementsXUsers,
   apiKeys,
   attendance,
   authAccounts,
   authSessions,
   authVerificationSends,
   authVerificationTokens,
+  betterAuthOauthClient,
+  betterAuthSession,
+  betterAuthUser,
   emailMfaCodes,
   eventInstances,
   eventInstancesXEventTypes,
@@ -50,6 +54,7 @@ import {
 
 export const schema = {
   achievements,
+  achievementsXUsers,
   attendance,
   apiKeys,
   authAccounts,
@@ -83,6 +88,9 @@ export const schema = {
 
 /** Auth schema tables (auth.*) — kept separate to avoid name collisions */
 export const authSchema = {
+  betterAuthOauthClient,
+  betterAuthSession,
+  betterAuthUser,
   emailMfaCodes,
   oauthAccessTokens,
   oauthAuthorizationCodes,

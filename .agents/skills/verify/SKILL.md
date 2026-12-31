@@ -19,7 +19,7 @@ description: Drive a changed API endpoint or app flow end-to-end in this monorep
 
 ## Other app dev servers
 
-`pnpm --filter <pkg> dev`: map=:3000, api=:3001, me=:3003 (`f3-me`), auth=:3004. App package names differ from dir names — check each `package.json`.
+`pnpm --filter <pkg> dev`: map=:3000, api=:3001, me=:3003 (`f3-me`), auth=:3008 (the new provider; Admin and Me sign in through auth2, the Docker service on :3004). App package names differ from dir names — check each `package.json`.
 
 ## Gotchas
 

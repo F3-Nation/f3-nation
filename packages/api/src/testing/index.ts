@@ -237,14 +237,21 @@ export const createUserSession = (params: {
 };
 
 /**
+ * Far above any id `users_id_seq` reaches in a test run. getSessionRoles reads
+ * roles from the database by session id, so an id that a real user could hold
+ * would give this session that user's roles.
+ */
+const NO_PERMISSION_USER_ID = 2_000_000_000;
+
+/**
  * Creates a session with no permissions (for testing unauthorized access)
  */
 export const createNoPermissionSession = (): Session => {
   return {
-    id: 999,
+    id: NO_PERMISSION_USER_ID,
     email: "noperm@example.com",
     user: {
-      id: "999",
+      id: String(NO_PERMISSION_USER_ID),
       email: "noperm@example.com",
       name: "No Permission User",
       roles: [],

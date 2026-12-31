@@ -1,4 +1,4 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # filepath: /app/app_startup.sh
 
 set -Eeu -o pipefail

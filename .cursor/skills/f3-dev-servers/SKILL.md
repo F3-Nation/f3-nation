@@ -35,16 +35,20 @@ pnpm local:setup
 
 ## App Ports
 
-| App          | Package name      | URL                     |
-| ------------ | ----------------- | ----------------------- |
-| Map          | `f3-map`          | <http://localhost:3000> |
-| API          | `f3-api`          | <http://localhost:3001> |
-| Admin        | `f3-admin`        | <http://localhost:3002> |
-| Me           | `f3-me`           | <http://localhost:3003> |
-| Auth         | `f3-auth`         | <http://localhost:3004> |
-| Homepage     | `f3-homepage`     | <http://localhost:3005> |
-| Region pages | `f3-region-pages` | <http://localhost:3006> |
-| Slackbot     | `f3-slackbot`     | <http://localhost:3007> |
+| App           | Package name      | URL                     |
+| ------------- | ----------------- | ----------------------- |
+| Map           | `f3-map`          | <http://localhost:3000> |
+| API           | `f3-api`          | <http://localhost:3001> |
+| Admin         | `f3-admin`        | <http://localhost:3002> |
+| Me            | `f3-me`           | <http://localhost:3003> |
+| Auth2         | Docker `auth2`    | <http://localhost:3004> |
+| Homepage      | `f3-homepage`     | <http://localhost:3005> |
+| Region pages  | `f3-region-pages` | <http://localhost:3006> |
+| Slackbot      | `f3-slackbot`     | <http://localhost:3007> |
+| Auth provider | `f3-auth`         | <http://localhost:3008> |
+
+Admin, Me and the API sign in through auth2, the frozen release that
+`pnpm docker:up` runs. `f3-auth` is the new provider; no app uses it yet.
 
 Ports are baked into each app's `dev` script — you don't need to set `PORT=`.
 

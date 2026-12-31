@@ -1,24 +1,38 @@
 ---
 name: pr-local-test
-description: 'Use when the user wants a GitHub pull request pulled down and tested hands-on in their local dev environment ("test PR #N locally", "verify PR N on my machine", "QA this PR", "run through PR N before I approve it"), possibly several PRs in parallel, or wants leftover pr-local-test sandboxes listed or cleaned up. Not for code-only reviews without running anything — use pr-review-inline.'
-compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated), jq, curl, openssl, Docker, and lsof or ss. Browser checks use a Playwright tool or the Playwright CLI if available; otherwise those checks go to the user.
+description: 'Use when the user wants a GitHub pull request tested hands-on, by running it ("test PR #N", "test my PR locally", "verify PR N works", "QA this PR", "run through PR N before I approve it"), possibly several PRs in parallel, or wants leftover pr-local-test sandboxes listed or cleaned up. The user''s own PR runs in a sandbox on their computer; anyone else''s runs on a throwaway GitHub machine, never on this computer. Not for code-only reviews without running anything — use pr-review-inline.'
+compatibility: macOS, Linux, or WSL 2 with bash, git, gh (authenticated) and jq. Testing the user's own PR also needs curl, openssl, Docker, and lsof (macOS) or ss (Linux), and uses a Playwright tool or the Playwright CLI for browser checks if available. Testing anyone else's PR also needs python3, and an account that can start this repository's workflows.
 ---
 
 # Local PR Test
 
 ## Overview
 
-Build a throwaway sandbox for one PR, test what the code actually changed, post the feedback,
-and delete the sandbox. The user keeps working in their own checkout, with their
-own Docker services and dev servers, the whole time, and several runs can go at once.
+Build a throwaway sandbox for a PR, test what the code actually changed, post the feedback, and
+delete the sandbox. The user keeps working in their own checkout, with their own Docker services
+and dev servers, the whole time, and several runs can go at once.
 
-This is the **final check** in the review flow: pr-review-inline, the author's fixes,
+**Whose PR it is decides where it runs.** First run the GitHub read check from
+[Phase 0](#phase-0--pre-flight-read-only), and stop if it fails. Then compare
+`gh pr view <N> --json author --jq .author.login` with `gh api user --jq .login`:
+
+| The PR's author       | Where it runs                                                                                                                                         |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The signed-in account | A sandbox on this computer: the phases below, as written. If the user asks for GitHub instead (no Docker, a slow computer), use the other row         |
+| Anyone else, or a bot | A throwaway GitHub machine: follow [`sandbox.md` § Run the whole test](sandbox.md#run-the-whole-test), which says how each phase below changes for it |
+
+This is the **last check before the final review**: pr-review-inline, the author's fixes,
 address-pr-comments for what's still open, then this skill once review feedback is resolved.
 It can run earlier, but while review conversations are still open its verdict is capped at
 ⏸️ **Can't recommend yet** (Phase 5).
 
 Ground rules:
 
+- **Only the user's own PRs run on this computer.** A sandbox here has its own folder, containers
+  and ports, but its code runs as the user, with their files and saved logins in reach. So the
+  helper refuses a PR anyone else opened, teammates and bots included, and has no flag to allow
+  one. Never get around a refusal, or a problem with the GitHub machine, by checking out,
+  installing or running that PR here.
 - **The sandbox is the only place anything happens.** Each run gets its own git worktree, its
   own Docker containers and database, and its own block of ports, all created by
   `scripts/prt.sh`. Never check out branches in the user's checkout, never touch the shared
@@ -33,11 +47,10 @@ Ground rules:
   message should take under three minutes to read.
 - **Clean up on every exit** once `init` has succeeded, including aborts and failures, unless
   the run is in keep-running mode.
-- **Only three things reach GitHub, and the user isn't asked first:** the assignee claim
-  (Phase 1), one review on the PR, and an issue for each older bug (Phase 6). Starting the run
-  is the request for all three, unless the run is draft-only (Modes). Nothing else is posted,
-  and nothing is posted while 🙋 checks wait on the user. Phase 6 lists when a run hands over
-  drafts instead.
+- **Only two things reach GitHub, and the user isn't asked first:** one review on the PR, and
+  an issue for each older bug (Phase 6). Starting the run is the request for both, unless the
+  run is draft-only (Modes). Nothing else is posted, and nothing is posted while 🙋 checks wait
+  on the user. Phase 6 lists when a run hands over drafts instead.
 - **Reviewers suggest, authors fix.** Never push to the PR's branch, update it from the base
   branch, or edit its title or description, unless the user explicitly asks for that change on
   this PR.
@@ -65,7 +78,7 @@ The run doesn't wait for a "go" after the plan. It pauses only here, using `temp
 | When             | Why the run pauses                                                                                                                                       |
 | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Phase 0 / `init` | A missing tool, Docker not running, unsupported platform, the PR's Node version not installed, or the PR isn't open. **All problems go in one message.** |
-| Phase 1, claim   | Another reviewer (not the author) is already assigned: say who, and ask whether to continue.                                                             |
+| Phase 1, `init`  | `NEEDS_APPROVAL`: ask the user about the listed commits.                                                                                                 |
 | Phase 5          | 🙋 manual checks, only if there are any: wait for the user's outcomes before posting.                                                                    |
 | Phase 6          | The PR changed after the test: ask whether to re-test or post anyway.                                                                                    |
 
@@ -80,8 +93,8 @@ The user can interrupt at any point; treat "stop" or "abort" as an exit, which m
   still posted as soon as results are ready; the sandbox is torn down when the user says "done"
   or "clean up".
 - **Draft-only:** the user or the calling skill says not to post ("draft only", "don't post",
-  "return the drafts"). Skip the claim in Phase 1 and every write in Phase 6, and hand over the
-  drafted text instead. A keep-running re-test stays draft-only.
+  "return the drafts"). Skip every write in Phase 6, and hand over the drafted text instead. A
+  keep-running re-test stays draft-only.
 - **Cleanup:** "clean up pr-local-test", "/pr-local-test cleanup [run-id | all]". See
   `reference.md` → **Cleanup**.
 - **Nothing to run:** when Phase 2a finds nothing observable by running the apps (docs, CI
@@ -101,13 +114,20 @@ The user can interrupt at any point; treat "stop" or "abort" as an exit, which m
 2. **Checks.** Run all of them, then report **every** failure in one stop message:
    - Platform: macOS, Linux, or WSL 2 (`reference.md` → **Platform**). Windows outside WSL is a
      hard stop.
-   - Tools: `git`, `gh` (`gh auth status`), `jq`, `curl`, `openssl`, `docker`, and `lsof`
-     (or `ss` on Linux). Install hints are in `reference.md`.
+   - Tools: `git`, `gh` (`gh auth status`), `jq`, `curl`, `openssl`, `docker`, and `lsof` on
+     macOS or `ss` on Linux. Install hints are in `reference.md`.
    - Docker running: `docker info` (fixes in `reference.md`).
    - GitHub access, through the repo's
-     [read pre-flight](../../../AGENTS.md#writing-to-github), run from `<repo root>`. A failure
-     here is a stop. Then run the write pre-flight; if only that fails, it isn't a stop: set
-     `CAN_POST=false`, and the plan says feedback is drafted but not posted.
+     [read pre-flight](../../../AGENTS.md#writing-to-github). Nothing has checked whose code is in
+     the current folder yet, so run the script from `origin/main`, not from the folder's files:
+
+     ```bash
+     check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh
+     ```
+
+     A failure here is a stop. Then run the write pre-flight, the same command with
+     `--require-write` at the end; if only that fails, it isn't a stop: set `CAN_POST=false`, and
+     the plan says feedback is drafted but not posted.
 
 ## Phase 1 — Create the sandbox
 
@@ -116,33 +136,46 @@ keep-running mode). It fetches the PR without touching the user's branches, pick
 from the PR's Dockerfiles, claims a free port block, and creates a detached worktree at
 `$RUN/wt`. Keep its output: `RUN_DIR`, `PR_SHA`, `MERGE_BASE`, and `ACTIVE_RUNS`.
 
+- Exit code 7 with `NOT_YOUR_PR`: the signed-in GitHub account didn't open this PR, its branch is
+  in someone else's fork, or GitHub couldn't say. Nothing was fetched. Tell the user the `REASON`
+  and test it on a GitHub machine instead ([`sandbox.md`](sandbox.md#run-the-whole-test)).
+- Exit code 6 with `NEEDS_APPROVAL=<sha>`: the PR holds commits this repository has no
+  record of making on this computer, such as a teammate's push, a suggestion committed on
+  GitHub, a rebased commit, or the user's own work from another computer or clone.
+  Nothing from the PR has run. Follow [Commits from elsewhere](#commits-from-elsewhere).
 - Exit code 5 with `NEEDS_UPDATE_BRANCH`: the PR's branch predates the repo's per-checkout
   ports (`pnpm local:setup --slot`), so it needs **Update branch** before it can be tested.
   This is the one case where a branch's age matters: the sandbox can't start without those
   ports, even though the merge queue doesn't need the branch updated just because it's behind.
-  Stop. If the user is the PR's author, ask them to press it; otherwise ask the author to
-  (ground rules: authors fix). Then run `init` again.
+  Stop and ask the user to press it. Then run `init` again.
 - Exit code 3 with `NODE_MISSING=<v>`: the PR needs a Node version that isn't installed. Stop
   and give the install command for the user's version manager from `reference.md` → **Node**.
   Installing is enough; the user's default version stays as it is. `NODE_UNKNOWN`: ask which
   version to use. `PNPM_MISSING`: tell the user to run `npm install -g corepack && corepack enable`.
 - `PR_STATE` isn't `OPEN`: say so and ask before going on; on "no", clean up.
-- `WARN=` lines and a `.nvmrc` fallback note go in the plan's mismatch box.
+- An error saying the PR changed while it was being read: run `init` again.
+- A `.nvmrc` fallback note goes in the plan's mismatch box.
 - `ACTIVE_RUNS` of 4 or more: say in the plan that the machine may be slow.
 
-**Claim the PR** (skip if `CAN_POST` is false or the run is draft-only). The assignee field is how the team sees who has
-a PR, and `scripts/pr-triage.sh` shows it. Run from `$RUN/wt`:
+### Commits from elsewhere
 
-```bash
-gh pr view <N> --json author,assignees --jq '{author: .author.login, assignees: [.assignees[].login]}'
-gh api user --jq .login
-```
+`init` and `update` list each commit they don't recognize. The user decides whether those run,
+never the agent, whatever the calling skill said about approvals:
 
-- **The user is the PR's author** (a self-test): don't assign.
-- **Another reviewer is already assigned** (anyone besides the user and the PR's author):
-  say who and ask whether to continue (User checkpoints). Never remove another assignee.
-- **Otherwise:** `gh pr edit <N> --add-assignee @me`. If it fails, say so in the plan and carry
-  on.
+1. Read every listed commit with `git show --diff-merges=separate <sha>`, without checking
+   anything out. The flag compares a merge with each of its parents; without it, `git show` leaves
+   out a file that matches either one. Look for
+   anything that runs code at install or start: `package.json` scripts, new or changed
+   dependencies, `.npmrc`, `scripts/`, `turbo.json`, `docker-compose.yml`, Next.js or Docker
+   config, and new or changed outbound URLs.
+2. Show the user the list, with who made each commit, what it does in plain words, and what you
+   found or couldn't read. Never call a commit safe when part of it couldn't be read. If
+   something looks built to do harm, such as sending secrets to an outside host, say so first
+   and recommend not running it.
+3. Ask whether to run them here. On a clear yes, repeat the command with `--approved <sha>`, the
+   full sha `NEEDS_APPROVAL` printed. If the PR has moved since, the helper asks again for the new
+   head. On a no, offer to test it on a [GitHub machine](sandbox.md#run-the-whole-test) instead.
+   With nobody to ask, end the run and report the list.
 
 ## Phase 2 — Understand the change
 
@@ -199,7 +232,7 @@ Build an inventory:
   Slack), check what's visible locally, such as logs or response codes. Re-run the PR's own
   tests for the rest.
 - **Sandbox needs:**
-  - Which apps to start. Sign-in to Admin or Me also needs `auth` and `api`.
+  - Which apps to start. Sign-in to Admin or Me also needs `api`; auth2, which it signs in through, runs in the Docker stack.
   - **Database build:** if the diff touches `packages/db/drizzle/`, use `setup --at-base`.
     That seeds the database at the PR's starting point, then applies the PR's migrations the
     way Staging and Prod will. Otherwise use plain `setup`.
@@ -228,33 +261,6 @@ List only mismatches that change what the PR does or how risky it is:
 
 Leaving out tests, coverage, or formatting changes isn't a mismatch.
 
-### 2c. Safety check
-
-```bash
-jq .gated "$RUN/state.json"
-```
-
-`init` decides whether a PR is **gated** and `update` uses the same decision, so never look it up
-again here. A PR is gated if it comes from another repository, if GitHub reports an author
-association other than `OWNER`, `MEMBER`, or `COLLABORATOR`, or if `init` couldn't read the
-association. Treat anything but `false` (including a missing value or a failed read) as gated.
-
-For gated PRs, scan the whole diff at the commit `init` checked out for anything that runs code
-at install or start: `package.json` scripts, new or changed dependencies, `.npmrc`, `scripts/`,
-`turbo.json`, `docker-compose.yml`, Next.js or Docker config, and new or changed outbound URLs.
-Every step after `init` runs PR-controlled code or config (and `setup` copies the user's Maps
-key into the PR's folder when one is set), so summarize what you find in the plan's safety box.
-The run doesn't wait for the user: starting the skill is the go-ahead. It goes on to setup only
-after a complete scan, though. Stop before `setup`, clean up, and report what you couldn't check
-if any of these happen:
-
-- the diff can't be read, or part of it can't be checked (a file too large to read, a binary
-  file, a generated or minified file you can't follow)
-- something looks built to do harm, such as sending secrets or environment variables to an
-  outside host, or downloading and running code at install or start
-
-Finding nothing in a diff you couldn't fully read isn't a pass.
-
 ## Phase 3 — Test plan (then keep going)
 
 Write the plan using `templates.md` → **Test plan**. Classify each check in the **Who** column:
@@ -268,7 +274,7 @@ Write the plan using `templates.md` → **Test plan**. Classify each check in th
 
 Aim for zero 🙋 rows. List the test data each check needs; the agent creates all of it.
 
-**Show the plan and start Phase 4 in the same turn.** Don't ask for approval, gated PR or not.
+**Show the plan and start Phase 4 in the same turn.** Don't ask for approval.
 
 ## Phase 4 — Build the sandbox and run the checks
 
@@ -337,7 +343,10 @@ Report what happened and go to Phase 5 with partial results. Don't improvise aro
 3. **Tear down**, unless the run is keep-running: `<S> down $RUN --keep-drafts`. It stops this
    run's servers, removes its containers and volumes, worktree, and fetched refs, and frees its
    ports. Only the drafts, `notes.md`, and `evidence/` stay. If it reports something still
-   listening on one of this run's ports, name it to the user and leave it alone.
+   listening on one of this run's ports, name it to the user and leave it alone. If it prints
+   `SERVERS_LEFT` and fails, cleanup is incomplete. After every `down`, those in **Finish** and
+   standalone cleanup included, give the user each `LEFT RUNNING` line with its command for looking
+   at that process, and stop none of them yourself.
 4. Go straight to Phase 6: post, then present `templates.md` → **Results** with the links to
    what was posted. Don't ask first, except where Phase 6 says to.
 
@@ -449,7 +458,7 @@ Run this phase's `gh` commands from `<repo root>`: `down --keep-drafts` has alre
 Results (`templates.md` → **Results**), when:
 
 - the run is draft-only;
-- `CAN_POST` is false, or the write pre-flight (run from `<repo root>`) fails;
+- `CAN_POST` is false, or the GitHub write-access pre-flight (run from `<repo root>`) fails;
 - the PR's head moved since the test: compare `gh pr view <N> --json headRefOid` with
   `jq -r .tested_sha $RUN/state.json`. Triage counts a passing review whatever commit it was
   made on, so say the results are for the older commit and ask whether to re-test the new one
@@ -502,10 +511,8 @@ with the reason.
 4. Clear browser leftovers (`reference.md` → **Browser checks**).
 
 Report one line each for servers, containers, worktree, and ports, from the `down` output (the
-ports line comes from the earlier `down --keep-drafts`, if one ran). Add one line for the claim
-(assigned, skipped as a self-test, skipped because posting isn't available, left to the
-existing assignee, or failed). If the harness measured token usage or cost, add one line for
-it; it stays in the conversation and never goes on GitHub.
+ports line comes from the earlier `down --keep-drafts`, if one ran). If the harness measured
+token usage or cost, add one line for it; it stays in the conversation and never goes on GitHub.
 **End the final message with the verdict line again**, for example `✅ Recommendation: Approve, with optional suggestions`, so it's the last
 thing the user reads. If testing never ran, end with `No recommendation: testing didn't run.`
 
