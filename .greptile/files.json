@@ -238,6 +238,16 @@
       "scope": ["packages/db/**", "packages/api/**", "apps/map/**"]
     },
     {
+      "path": "docs/specs/feedback-collection.md",
+      "description": "Feedback submission: who may send it, limits, honest outcomes, swappable ticket destination and what a public GitHub issue may contain.",
+      "scope": [
+        "packages/api/src/router/feedback*",
+        "packages/api/src/feedback-config*",
+        "packages/api/src/lib/feedback/**",
+        "packages/validators/src/feedback.ts"
+      ]
+    },
+    {
       "path": "docs/specs/health-contract-and-status.md",
       "description": "Feature spec: Health contract and unified status dashboard. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [
