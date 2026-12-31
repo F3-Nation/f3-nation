@@ -19,8 +19,7 @@ feature branch → PR → main
               Release Please creates a tag
               (e.g. me@1.2.0, admin@1.1.0)
                          ↓
-              deploy-me.yml / deploy-admin.yml
-              / deploy-auth.yml / deploy-slackbot.yml fires on that tag
+        the deploy workflow matching that tag starts
                          ↓
          a reviewer approves the Staging deployment
                          ↓

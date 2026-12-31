@@ -10,13 +10,8 @@ Query Cloud Run logs for any app in this monorepo. Defaults to **auth** on **sta
 
 ## Registered Apps
 
-See `apps.conf` for the full registry. Currently:
-
-| App    | Staging Project             | Prod Project        | Region        |
-| ------ | --------------------------- | ------------------- | ------------- |
-| `auth` | `f3nation-identity-staging` | `f3nation-identity` | `us-central1` |
-| `api`  | `f3-api-app-staging`        | `f3-api-app`        | `us-central1` |
-| `map`  | `pin-mastery`               | `pin-mastery`       | `us-central1` |
+See [`apps.conf`](apps.conf) for each app's staging and production project,
+Cloud Run service and region.
 
 ## Instructions
 

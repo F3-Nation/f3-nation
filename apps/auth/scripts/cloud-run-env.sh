@@ -272,12 +272,13 @@ done
 # (see lib/gcloud-env-vars.sh).
 ENV_VARS_ARG="$(join_env_vars "|" "${UPDATE_ARGS[@]}")"
 
-# Get the Cloud Run service account to grant secret access. A service with no
-# account of its own runs as the Compute Engine default account. The service
-# must already exist: the final `gcloud run services update` needs it, so the
-# script stops before granting anything when it doesn't.
+# The runtime account that gets secret access. deploy-identity.yml deploys every
+# revision as this account, so granting any other one would leave the next
+# release unable to read its secrets. The service must already exist and run as
+# this account: the script stops before changing anything when it doesn't.
+EXPECTED_SA="cloudrun-identity@${PROJECT}.iam.gserviceaccount.com"
 echo ""
-echo "Preparing Cloud Run service account email for granting secret permissions."
+echo "Checking that $SERVICE_NAME runs as $EXPECTED_SA."
 
 SA_LOOKUP_ERR="$(mktemp)"
 if SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
@@ -290,11 +291,6 @@ elif grep -qi 'not found' "$SA_LOOKUP_ERR"; then
   echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Deploy it once first; nothing was changed." >&2
   exit 1
 else
-  # Some other failure (permissions, API outage, ...). Don't silently treat
-  # this the same as "doesn't exist yet": that would grant the broad
-  # Compute Engine default SA access to every referenced secret below
-  # (database credentials, AUTH_JWT_PRIVATE_KEY) even though the service
-  # and its real, narrower SA may already exist.
   cat "$SA_LOOKUP_ERR" >&2
   rm -f "$SA_LOOKUP_ERR"
   echo "ERROR: Failed to look up Cloud Run service $SERVICE_NAME (not a 'does not exist' error -- see above)." >&2
@@ -302,10 +298,10 @@ else
 fi
 rm -f "$SA_LOOKUP_ERR"
 
-if [[ -z "$SA_EMAIL" ]]; then
-  echo "Service $SERVICE_NAME has no service account of its own. Using the default Compute Engine service account."
-  PROJECT_NUMBER="$(gcloud projects describe "$PROJECT" --format='value(projectNumber)')"
-  SA_EMAIL="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+if [[ "$SA_EMAIL" != "$EXPECTED_SA" ]]; then
+  echo "ERROR: $SERVICE_NAME in $PROJECT runs as ${SA_EMAIL:-the default Compute Engine account}, not $EXPECTED_SA. Nothing was changed. Fix it, then run this script again:" >&2
+  echo "  gcloud run services update $SERVICE_NAME --project $PROJECT --region $REGION --service-account=$EXPECTED_SA" >&2
+  exit 1
 fi
 
 # Run secret pushes in parallel

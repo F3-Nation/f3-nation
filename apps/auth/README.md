@@ -142,21 +142,28 @@ bash apps/auth/scripts/cloud-run-env.sh --env prod
 The script pushes only `better-auth-secret`. `BETTER_AUTH_SECRET` encrypts the
 stored signing keys, so the script refuses to replace a stored value unless
 `ROTATE_BETTER_AUTH_SECRET=1` is set, and it keeps earlier versions for a
-rollback.
+rollback. It also stops without changing anything unless the service runs as
+`cloudrun-identity`, the account every release deploys with.
 
 A new environment goes in this order:
 
 1. Set up the project with [GCP app setup](../../docs/GCP_APP_SETUP.md):
    service `identity`, runtime account `cloudrun-identity`, GitHub
    environments `auth-staging` and `auth-production`, and Cloud SQL access on
-   `f3data`. The service starts on a placeholder image.
-2. Create the secrets the service only references, which the script never
-   writes: `database-host`, `database-user`, `database-password`,
-   `database-name` and `email-server`.
+   `f3data`. The service starts on a placeholder image. Leave the guide's
+   "Map Custom Domains" section for step 5, so the public address never points
+   at the placeholder.
+2. Enable Secret Manager
+   (`gcloud services enable secretmanager.googleapis.com --project=<project>`),
+   then create the secrets the service only references, each with a first
+   version holding that environment's value: `database-host`, `database-user`,
+   `database-password`, `database-name` and `email-server`. The script grants
+   the runtime account access to them but never writes their values.
 3. Run the script. The provider refuses to start without its values, and a
    deploy only swaps the image.
 4. Deploy the release and check `/api/health` and
-   `/api/auth/.well-known/openid-configuration`.
+   `/api/auth/.well-known/openid-configuration` on the service's `run.app` URL.
+5. Map the custom domain.
 
 Releases: `deploy-identity.yml` runs on tags matching `identity@*` and deploys
 Cloud Run service `identity` (image `identity`), served at

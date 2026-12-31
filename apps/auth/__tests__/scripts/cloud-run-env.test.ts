@@ -80,7 +80,11 @@ if (command === "run services describe") {
     process.stderr.write("ERROR: Cannot find service [identity]: not found\\n");
     process.exit(1);
   }
-  process.stdout.write("test-runtime@example.invalid\\n");
+  const project = args[args.indexOf("--project") + 1];
+  process.stdout.write(
+    (process.env.FAKE_SERVICE_ACCOUNT ??
+      "cloudrun-identity@" + project + ".iam.gserviceaccount.com") + "\\n",
+  );
 }
 if (command === "secrets describe better-auth-secret") {
   if (process.env.FAKE_SECRET_MISSING) {
@@ -251,6 +255,26 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
     );
     expect(writes).toEqual([]);
   });
+
+  it.each([
+    ["another account", "other@example.invalid", "runs as other@"],
+    ["no account of its own", "", "the default Compute Engine account"],
+  ])(
+    "stops before changing anything when the service has %s",
+    (_case, account, message) => {
+      const result = runScript(config, "staging", "staging", {
+        FAKE_SERVICE_ACCOUNT: account,
+      });
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(message);
+      expect(result.stderr).toContain(
+        "--service-account=cloudrun-identity@f3nation-identity-staging.iam.gserviceaccount.com",
+      );
+      expect(result.calls.map((args) => args.slice(0, 3).join(" "))).toEqual([
+        "run services describe",
+      ]);
+    },
+  );
 
   it("refuses to replace a stored BETTER_AUTH_SECRET and destroys no version", () => {
     const result = runScript(config, "staging", "staging", {
