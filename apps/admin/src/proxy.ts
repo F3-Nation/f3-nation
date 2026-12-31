@@ -10,6 +10,7 @@ import {
   REFRESH_TOKEN_COOKIE_NAME,
   REFRESH_TOKEN_MAX_AGE,
 } from "~/lib/auth/constants";
+import { getAdminOrigin } from "~/lib/admin-origin";
 import { sso } from "~/lib/auth/oauth";
 import { env } from "~/env";
 import { logDebug, logWarn } from "~/lib/logging";
@@ -41,13 +42,6 @@ function isStaticAsset(pathname: string): boolean {
 function clearAuthCookies(response: NextResponse): void {
   response.cookies.set(ACCESS_TOKEN_COOKIE_NAME, "", clearCookieOptions);
   response.cookies.set(REFRESH_TOKEN_COOKIE_NAME, "", clearCookieOptions);
-}
-
-function getAdminOrigin(request: NextRequest): string {
-  return (
-    process.env.F3_ADMIN_BASE_URL ??
-    `${request.headers.get("x-forwarded-proto") ?? request.nextUrl.protocol.replace(":", "")}://${request.headers.get("x-forwarded-host") ?? request.headers.get("host") ?? request.nextUrl.host}`
-  ).replace(/\/+$/, "");
 }
 
 function redirectToLogin(request: NextRequest): NextResponse {

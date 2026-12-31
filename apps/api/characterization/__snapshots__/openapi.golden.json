@@ -10814,6 +10814,113 @@
         ]
       }
     },
+    "/v1/feedback/submit": {
+      "post": {
+        "description": "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "operationId": "feedback.submit",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "app": {
+                    "description": "Short name of the app the feedback was sent from, e.g. map",
+                    "maxLength": 50,
+                    "pattern": "^[a-z0-9][a-z0-9-]*$",
+                    "type": "string"
+                  },
+                  "appVersion": {
+                    "description": "Version of the app",
+                    "maxLength": 50,
+                    "pattern": "^[\\w.+-]+$",
+                    "type": "string"
+                  },
+                  "browser": {
+                    "description": "Browser user agent",
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "contactEmail": {
+                    "description": "The sender's email. Required with an API key, and refused from a signed-in person, who is identified by their account. A public ticket never holds it, so keep your own record if you need to reach the sender.",
+                    "format": "email",
+                    "maxLength": 320,
+                    "type": "string"
+                  },
+                  "message": {
+                    "description": "What the person wrote. It may become public.",
+                    "maxLength": 5000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "page": {
+                    "description": "Path of the page the person was on, up to 2,000 characters. Any query string or fragment is dropped, and doesn't count.",
+                    "pattern": "^\\/.*",
+                    "type": "string"
+                  },
+                  "screen": {
+                    "description": "Screen size in pixels, as width x height, e.g. 390x844",
+                    "pattern": "^\\d{1,5}x\\d{1,5}$",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "What kind of feedback this is",
+                    "enum": [
+                      "bug",
+                      "idea",
+                      "question",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "message",
+                  "app"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "reference": {
+                      "description": "The ticket's reference, e.g. #42",
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "Link to the ticket, when it has one",
+                      "format": "uri",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Send feedback",
+        "tags": [
+          "feedback"
+        ]
+      }
+    },
     "/v1/last-reviewed": {
       "get": {
         "description": "Return the active orgs, locations and events not reviewed since the threshold date, leaving out any whose owning org or an org above it is inactive, with the review cycle's dates.",
@@ -30172,6 +30279,10 @@
       "name": "event-tag"
     },
     {
+      "description": "Problems, ideas and questions sent to F3 tech support",
+      "name": "feedback"
+    },
+    {
       "description": "Attendance management for events",
       "name": "attendance"
     },
@@ -30238,6 +30349,7 @@
         "event-type",
         "event-tag",
         "attendance",
+        "feedback",
         "location",
         "org",
         "ping",
@@ -30249,7 +30361,6 @@
     {
       "name": "map",
       "tags": [
-        "feedback",
         "map.event",
         "map.location",
         "revalidate"
