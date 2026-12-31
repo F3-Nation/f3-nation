@@ -1,12 +1,12 @@
 {
   "name": "f3-me",
   "type": "module",
-  "version": "2.8.0",
+  "version": "2.8.1",
   "private": true,
   "scripts": {
-    "dev": "next dev --port ${F3_ME_PORT:-3003}",
+    "dev": "next dev -H 127.0.0.1 --port ${F3_ME_PORT:-3003}",
     "build": "next build",
-    "start": "next start --port 3003",
+    "start": "next start -H 127.0.0.1 --port 3003",
     "lint": "eslint . --max-warnings 0",
     "format:check": "prettier --check . --ignore-path ../../.gitignore --ignore-path ../../.prettierignore",
     "format": "prettier --write . --ignore-path ../../.gitignore --ignore-path ../../.prettierignore",

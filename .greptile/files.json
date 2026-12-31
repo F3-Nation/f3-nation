@@ -188,7 +188,7 @@
     },
     {
       "path": "docs/specs/achievement-awards.md",
-      "description": "Feature spec: Awarding an achievement by hand. Award periods, repeat awards, who may award and what Slack announces.",
+      "description": "Feature spec: Achievement awards, by hand and from the award job. Award periods, repeat awards, who may award and what Slack announces.",
       "scope": [
         "packages/api/src/router/achievement*",
         "packages/api/src/lib/achievement-period*",

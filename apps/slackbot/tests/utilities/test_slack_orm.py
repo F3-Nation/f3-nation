@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../.
 
 from utilities.slack.orm import (
     BlockView,
+    ButtonElement,
     DividerBlock,
     NumberInputElement,
 )
@@ -93,3 +94,22 @@ def test_update_modal_can_propagate_after_logging(caplog):
 def test_decimal_number_input_shows_whole_numbers_without_a_decimal_part(stored, shown):
     field = NumberInputElement(initial_value=stored).as_form_field(action="miles")
     assert field["initial_value"] == shown
+
+
+@pytest.mark.parametrize(
+    ("label", "shown"),
+    [
+        ("x" * 75, "x" * 75),
+        ("x" * 76, "x" * 74 + "…"),
+        ("💪" * 76, "💪" * 74 + "…"),
+    ],
+    ids=["at the limit", "one over", "emoji count as one character"],
+)
+def test_button_text_is_cut_to_the_length_slack_accepts(label, shown):
+    button = ButtonElement(label=label, action="pick", value="42").as_form_field()
+    assert button["text"]["text"] == shown
+    assert button["value"] == "42"
+
+
+def test_button_without_a_value_sends_its_full_label_as_the_value():
+    assert ButtonElement(label="x" * 76, action="pick").as_form_field()["value"] == "x" * 76

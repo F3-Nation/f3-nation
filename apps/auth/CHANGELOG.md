@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.12.0](https://github.com/F3-Nation/f3-nation/compare/auth@2.11.0...auth@2.12.0) (2026-12-29)
+
+
+### Features
+
+* **db:** add Better Auth's tables and make users its user table ([#2347](https://github.com/F3-Nation/f3-nation/issues/2347)) ([59562a3](https://github.com/F3-Nation/f3-nation/commit/59562a333afc84dd3c7027dad75a724392bf5f03))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.5.0
+    * @acme/db bumped to 0.18.0
+
 ## [2.11.0](https://github.com/F3-Nation/f3-nation/compare/auth@2.10.3...auth@2.11.0) (2026-12-28)
 
 

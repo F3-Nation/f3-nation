@@ -1,5 +1,26 @@
 # Changelog
 
+## [7.14.3](https://github.com/F3-Nation/f3-nation/compare/map@7.14.2...map@7.14.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **validators,map:** let a workout be edited when its stored address is too short ([#2473](https://github.com/F3-Nation/f3-nation/issues/2473)) ([7ddbea3](https://github.com/F3-Nation/f3-nation/commit/7ddbea352dc991d912a8caf54acd895b0e88bd56))
+
+
+### Performance Improvements
+
+* **api,db:** limit Map date lookups to non-weekly series ([#2511](https://github.com/F3-Nation/f3-nation/issues/2511)) ([680261d](https://github.com/F3-Nation/f3-nation/commit/680261d9347a2653bf185f1d7b36995e602a14e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/api bumped to 1.5.0
+    * @acme/auth bumped to 0.3.8
+    * @acme/validators bumped to 0.8.0
+
 ## [7.14.2](https://github.com/F3-Nation/f3-nation/compare/map@7.14.1...map@7.14.2) (2026-12-28)
 
 

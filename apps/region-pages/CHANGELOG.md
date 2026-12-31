@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.3.5](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.3.4...region-pages@0.3.5) (2026-12-29)
+
+
+### Performance Improvements
+
+* **api,db:** limit Map date lookups to non-weekly series ([#2511](https://github.com/F3-Nation/f3-nation/issues/2511)) ([680261d](https://github.com/F3-Nation/f3-nation/commit/680261d9347a2653bf185f1d7b36995e602a14e1))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * devDependencies
+    * @acme/api bumped to 1.5.0
+
 ## [0.3.4](https://github.com/F3-Nation/f3-nation/compare/region-pages@0.3.3...region-pages@0.3.4) (2026-12-28)
 
 

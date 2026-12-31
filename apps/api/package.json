@@ -1,12 +1,12 @@
 {
   "name": "f3-api",
-  "version": "7.4.0",
+  "version": "7.5.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "pnpm with-env node scripts/build.mjs",
     "clean": "rm -rf .turbo node_modules dist",
-    "dev": "TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts",
+    "dev": "TZ=UTC NODE_ENV=development ALLOW_DEV_MOCK_SESSION=${ALLOW_DEV_MOCK_SESSION:-true} F3_API_HOST=127.0.0.1 pnpm with-env tsx watch --import ./src/instrument.ts src/server.ts",
     "format": "prettier --check . --ignore-path ../../.gitignore --ignore-path ../../.prettierignore",
     "lint": "dotenv -v SKIP_ENV_VALIDATION=1 -- eslint .",
     "typecheck": "tsc --noEmit",

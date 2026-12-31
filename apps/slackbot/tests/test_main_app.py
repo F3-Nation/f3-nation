@@ -83,3 +83,25 @@ def test_health_route_is_still_served():
 
     assert response.status_code == 200
     importlib.reload(main)
+
+
+def test_debugger_listens_only_on_this_computer():
+    debugpy = MagicMock()
+
+    with (
+        patch.dict(sys.modules, {"debugpy": debugpy}),
+        patch.object(main, "LOCAL_DEVELOPMENT", True),
+        patch.object(main, "ENABLE_DEBUGGING", True),
+    ):
+        main.setup_debugger()
+
+    debugpy.listen.assert_called_once_with(("127.0.0.1", 5678))
+
+
+def test_local_health_server_listens_only_on_this_computer():
+    server = main.start_local_health_server(0)
+    try:
+        assert server.server_address[0] == "127.0.0.1"
+    finally:
+        server.shutdown()
+        server.server_close()

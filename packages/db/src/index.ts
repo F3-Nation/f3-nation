@@ -123,7 +123,7 @@ export * from "drizzle-orm";
 
 /**
  * SQLSTATE the `users` trigger raises when an insert or email change uses a
- * retired email (migration 0055).
+ * retired email (migration 0056).
  */
 export const RETIRED_EMAIL_SQLSTATE = "F3R01";
 export { getUserRoles } from "./queries/roles";

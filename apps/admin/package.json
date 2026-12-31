@@ -1,15 +1,15 @@
 {
   "name": "f3-admin",
-  "version": "2.15.2",
+  "version": "2.16.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "pnpm with-env next build",
     "clean": "rm -rf .turbo node_modules .next",
-    "dev": "TZ=UTC pnpm with-env next dev -p ${F3_ADMIN_PORT:-3002}",
+    "dev": "TZ=UTC pnpm with-env next dev -H 127.0.0.1 -p ${F3_ADMIN_PORT:-3002}",
     "format": "prettier --check . --ignore-path ../../.gitignore --ignore-path ../../.prettierignore",
     "lint": "dotenv -v SKIP_ENV_VALIDATION=1 -- eslint .",
-    "start": "pnpm with-env next start",
+    "start": "pnpm with-env next start -H 127.0.0.1",
     "test": "vitest --run --coverage",
     "test:watch": "vitest -w",
     "typecheck": "dotenv -v SKIP_ENV_VALIDATION=1 -- next typegen && tsc --noEmit",

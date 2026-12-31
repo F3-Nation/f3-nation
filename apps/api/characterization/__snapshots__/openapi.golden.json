@@ -24,7 +24,7 @@
       "name": "F3 Nation",
       "url": "https://f3nation.com"
     },
-    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public endpoints)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/position\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users | strava_credentials |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ | — |\n| Manage Strava connections (`strava.credentials`) | Store and refresh an F3 user's Strava connection. Only for an API key, and only on F3 Nation. | — | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region), `strava_credentials` (nation).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
+    "description": "# Authentication\n\nMost endpoints require a Bearer token passed in the Authorization header. Public endpoints, including the reads described under **Public Reads Need No Key**, need no token.\n\n## Required Headers\n\nRequests include the following headers:\n\n### 1. Authorization Header (Required except for public endpoints)\n```\nAuthorization: Bearer YOUR_API_KEY\n```\n\nThe Bearer token is an API key that represents programmatic access to the F3 Nation API. This key must be a valid, non-revoked API key that has not expired.\n\n### 2. Client Header (Required)\n```\nClient: your-app-identifier\n```\n\nThe `Client` header must be present and contain a string that identifies your application or service. This helps us track API usage and troubleshoot issues. Examples: `https://f3milwaukee.com/locations`, `gloom-scheduler`, `Tackles Postman`, etc.\n\n## Getting Started\n\n### Step 1: Generate an API Key\nNavigate to **https://admin.f3nation.com/api-keys** if you are an admin on a specific region or the F3 Nation organization. You can:\n- Create new API keys\n- Set expiration dates for security\n- View and revoke keys\n\n### Step 2: Configure Your Client\nUse the generated API key and a descriptive client identifier in your application:\n\n```bash\ncurl -X GET \"https://api.f3nation.com/v1/position\" \\\n  -H \"Authorization: Bearer YOUR_API_KEY\" \\\n  -H \"Client: my-app\"\n```\n\n### Step 3: Make API Calls\nInclude both headers in every request that needs a key, and the `Client` header in every request.\n\n## Public Reads Need No Key\n\nRead endpoints that serve public data, such as the map and the org chart, work without an API key; an endpoint that needs a key answers 401 without one. Call public reads with just the `Client` header. Without a key they leave out inactive and private records and withhold contact details that are not meant for the public; the org chart shows organization contact details, because they are its public contact.\n\n## Role-Based Access\n\nPeople and API keys are given roles on orgs. A role on an org also applies to every org below it. Each role includes the permissions below:\n\n| Permission | What it allows | user | editor | admin | password_manager | password_reader | act_for_users | strava_credentials | achievement_awards |\n| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |\n| Manage entities (`entities.manage`) | Create, edit and delete orgs, locations, events and other records. | — | ✅ | ✅ | — | — | — | — | — |\n| Manage security (`security.manage`) | Give and remove roles, and manage API keys. | — | — | ✅ | — | — | — | — | — |\n| Send messages (`messages.send`) | Send and edit Slack messages through the API. | — | — | ✅ | — | — | — | — | — |\n| Read personal information (`pii.read`) | See people's personal information, such as email addresses. | — | ✅ | ✅ | — | — | — | — | — |\n| Act for users (`users.act_for`) | Call the API on behalf of an F3 user, with that user's own permissions. Only for an API key, and only on procedures that accept it. | — | — | — | — | — | ✅ | — | — |\n| Manage Strava connections (`strava.credentials`) | Store and refresh an F3 user's Strava connection. Only for an API key, and only on F3 Nation. | — | — | — | — | — | — | ✅ | — |\n| Award achievements in bulk (`achievements.award_bulk`) | Read the automatic achievement rules and save the awards users earned. Only for an API key, and only on F3 Nation. | — | — | — | — | — | — | — | ✅ |\n\nA permission is checked only by endpoints that list it in a **Required permission(s)** line in their description.\n\nSome roles can be given only on certain org types: `password_manager` (region), `password_reader` (region), `strava_credentials` (nation), `achievement_awards` (nation).\n\nA regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key, except what a role only API keys can hold allows.\n\n## Best Practices\n\n1. **Keep Keys Secure**: Never commit API keys to version control or ship them in front-end code. Use environment variables instead. A site that only needs public data should send no key.\n2. **Use Expiration Dates**: Set expiration dates on keys to limit exposure window in case of compromise.\n\n## Error Handling\n\n- **401 Unauthorized**: Missing, invalid, revoked, or expired API key\n- **403 Forbidden**: Valid API key but insufficient permissions for the requested resource\n- **429 Too Many Requests**: Rate limit exceeded (500 requests per 60 seconds)",
     "title": "F3 Nation API",
     "version": "0.0.0-characterization"
   },
@@ -1445,7 +1445,6 @@
                   "locationAddress": {
                     "anyOf": [
                       {
-                        "minLength": 5,
                         "type": "string"
                       },
                       {
@@ -1466,7 +1465,6 @@
                   "locationCity": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1477,7 +1475,6 @@
                   "locationCountry": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1496,15 +1493,28 @@
                     ]
                   },
                   "locationLat": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationLng": {
-                    "type": "number"
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   },
                   "locationState": {
                     "anyOf": [
                       {
-                        "minLength": 2,
                         "type": "string"
                       },
                       {
@@ -1515,7 +1525,6 @@
                   "locationZip": {
                     "anyOf": [
                       {
-                        "minLength": 3,
                         "type": "string"
                       },
                       {
@@ -2520,6 +2529,170 @@
         ]
       }
     },
+    "/v1/achievement/auto": {
+      "get": {
+        "description": "Every active nation-wide achievement that is awarded automatically, with its rule, ordered by name. Region achievements are left out. A rule is returned as stored, so an old one can lack a cadence, metric or threshold\n\n**Required permission:** Award achievements in bulk (`achievements.award_bulk`) on the org the request acts on.",
+        "operationId": "achievement.auto",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievements": {
+                      "description": "The automatic achievements",
+                      "items": {
+                        "properties": {
+                          "autoAward": {
+                            "description": "Whether the daily job awards it automatically",
+                            "type": "boolean"
+                          },
+                          "autoCadence": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "weekly",
+                                  "monthly",
+                                  "quarterly",
+                                  "yearly",
+                                  "lifetime"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Award period: weekly, monthly, quarterly, yearly, lifetime"
+                          },
+                          "autoFilters": {
+                            "anyOf": [
+                              {},
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Event filters stored for the automatic award job"
+                          },
+                          "autoThreshold": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric value needed in one period to earn it"
+                          },
+                          "autoThresholdType": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Metric counted: posts, qs, unique_aos, posts_at_ao"
+                          },
+                          "created": {
+                            "description": "When the achievement was created",
+                            "type": "string"
+                          },
+                          "description": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Achievement description"
+                          },
+                          "id": {
+                            "description": "Achievement id",
+                            "type": "number"
+                          },
+                          "imageUrl": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "URL of the achievement's image"
+                          },
+                          "isActive": {
+                            "description": "False once the achievement is deleted",
+                            "type": "boolean"
+                          },
+                          "name": {
+                            "description": "Achievement name",
+                            "type": "string"
+                          },
+                          "specificOrgId": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "Region the achievement belongs to; null for nation-wide"
+                          },
+                          "updated": {
+                            "description": "When the achievement was last changed",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "description",
+                          "imageUrl",
+                          "specificOrgId",
+                          "isActive",
+                          "autoAward",
+                          "autoCadence",
+                          "autoThresholdType",
+                          "autoThreshold",
+                          "created",
+                          "updated"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievements"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List automatic achievement rules",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "achievements.award_bulk"
+        ]
+      }
+    },
     "/v1/achievement/id/{id}": {
       "delete": {
         "description": "Soft delete: marks the achievement inactive and keeps the awards already given\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
@@ -2848,6 +3021,130 @@
         ],
         "x-required-permissions": [
           "entities.manage"
+        ]
+      }
+    },
+    "/v1/achievement/id/{id}/award-bulk": {
+      "post": {
+        "description": "Gives one active, nation-wide, automatic achievement to the users the caller found had earned it in the period containing earnedOn. The API doesn't check that they met the threshold. A user who already holds it for that period is left unchanged, and a missing or inactive user is skipped, so repeating a call adds nothing. The award date stored is today in US Central time\n\n**Required permission:** Award achievements in bulk (`achievements.award_bulk`) on the org the request acts on.",
+        "operationId": "achievement.awardBulk",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "earnedOn": {
+                    "description": "A date inside the period it was earned in (YYYY-MM-DD), from 2000-01-01 to today in US Central time",
+                    "format": "date",
+                    "type": "string"
+                  },
+                  "source": {
+                    "description": "Stored on each new award: auto for the scheduled job, backfill for past periods filled in later, so that whatever announces awards can leave them out",
+                    "enum": [
+                      "auto",
+                      "backfill"
+                    ],
+                    "type": "string"
+                  },
+                  "userIds": {
+                    "description": "Users who earned it; repeats are ignored",
+                    "items": {
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "maxItems": 500,
+                    "minItems": 1,
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "userIds",
+                  "earnedOn",
+                  "source"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "achievementId": {
+                      "description": "The achievement that was awarded",
+                      "type": "number"
+                    },
+                    "alreadyAwardedUserIds": {
+                      "description": "Users who already held the award for the period, left unchanged, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "awardPeriod": {
+                      "description": "Period of that year the awards count toward: ISO week, month or quarter number, 1 for yearly, -1 for lifetime or with no cadence",
+                      "type": "number"
+                    },
+                    "awardYear": {
+                      "description": "Year the awards count toward: the ISO year for weekly, -1 for lifetime, otherwise the calendar year",
+                      "type": "number"
+                    },
+                    "awardedUserIds": {
+                      "description": "Users this call gave the award to, in ascending order",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "skippedUserIds": {
+                      "description": "Users not awarded because they don't exist or are inactive, in ascending order. An inactive user who already holds the award is listed only here",
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "achievementId",
+                    "awardYear",
+                    "awardPeriod",
+                    "awardedUserIds",
+                    "alreadyAwardedUserIds",
+                    "skippedUserIds"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Save automatic awards",
+        "tags": [
+          "achievement"
+        ],
+        "x-required-permissions": [
+          "achievements.award_bulk"
         ]
       }
     },
@@ -3199,7 +3496,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }
@@ -3257,7 +3555,7 @@
         ]
       },
       "post": {
-        "description": "Generate a new API key for programmatic access. The key needs at least one role (editor or admin) on a specific organization, and the caller must be admin on every organization assigned. Public reads need no key.",
+        "description": "Generate a new API key for programmatic access. The key needs at least one role on a specific organization: editor, admin, or achievement_awards, which is accepted only on F3 Nation. The caller must be admin on every organization assigned. Public reads need no key.",
         "operationId": "apiKey.create",
         "parameters": [
           {
@@ -3303,7 +3601,8 @@
                         "roleName": {
                           "enum": [
                             "editor",
-                            "admin"
+                            "admin",
+                            "achievement_awards"
                           ],
                           "type": "string"
                         }
@@ -3435,6 +3734,147 @@
           }
         },
         "summary": "Create API key",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/achievement-awards": {
+      "post": {
+        "description": "Grant an API key the achievement awards role on F3 Nation. The key may then list the automatic achievement rules and save awards in bulk; the role allows nothing else. It cannot be granted on any other org, or to a person. Granting it again changes nothing. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.grantAchievementAwards",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "orgId": {
+                    "description": "F3 Nation organization ID; no other organization is accepted",
+                    "maximum": 2147483647,
+                    "minimum": 1,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "orgId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Let an API key award achievements in bulk",
+        "tags": [
+          "api-key"
+        ]
+      }
+    },
+    "/v1/api-key/{id}/achievement-awards/{orgId}": {
+      "delete": {
+        "description": "Remove an API key's achievement awards role on F3 Nation. The key's next call to list the automatic rules or save awards is refused. Limited to F3 Nation admins signed in with their own account.",
+        "operationId": "apiKey.revokeAchievementAwards",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The unique identifier of the API key",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "orgId",
+            "required": true,
+            "schema": {
+              "description": "F3 Nation organization ID; no other organization is accepted",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "apiKeyId": {
+                      "description": "API key ID",
+                      "type": "number"
+                    },
+                    "orgId": {
+                      "description": "Organization the grant is on",
+                      "type": "number"
+                    },
+                    "removed": {
+                      "description": "False when the key held no such grant on the org",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "apiKeyId",
+                    "orgId",
+                    "removed"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop an API key awarding achievements in bulk",
         "tags": [
           "api-key"
         ]
@@ -16122,7 +16562,8 @@
                                   "password_manager",
                                   "password_reader",
                                   "act_for_users",
-                                  "strava_credentials"
+                                  "strava_credentials",
+                                  "achievement_awards"
                                 ],
                                 "type": "string"
                               }
@@ -16502,7 +16943,8 @@
                                   "password_manager",
                                   "password_reader",
                                   "act_for_users",
-                                  "strava_credentials"
+                                  "strava_credentials",
+                                  "achievement_awards"
                                 ],
                                 "type": "string"
                               }
@@ -25466,7 +25908,6 @@
                       "locationAddress": {
                         "anyOf": [
                           {
-                            "minLength": 5,
                             "type": "string"
                           },
                           {
@@ -25487,7 +25928,6 @@
                       "locationCity": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -25498,7 +25938,6 @@
                       "locationCountry": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -25517,15 +25956,28 @@
                         ]
                       },
                       "locationLat": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationLng": {
-                        "type": "number"
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
                       },
                       "locationState": {
                         "anyOf": [
                           {
-                            "minLength": 2,
                             "type": "string"
                           },
                           {
@@ -25536,7 +25988,6 @@
                       "locationZip": {
                         "anyOf": [
                           {
-                            "minLength": 3,
                             "type": "string"
                           },
                           {
@@ -27481,7 +27932,8 @@
                   "password_manager",
                   "password_reader",
                   "act_for_users",
-                  "strava_credentials"
+                  "strava_credentials",
+                  "achievement_awards"
                 ],
                 "type": "string"
               },
@@ -27828,7 +28280,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }
@@ -28060,7 +28513,8 @@
                             "password_manager",
                             "password_reader",
                             "act_for_users",
-                            "strava_credentials"
+                            "strava_credentials",
+                            "achievement_awards"
                           ],
                           "type": "string"
                         }
@@ -28603,7 +29057,8 @@
                                       "password_manager",
                                       "password_reader",
                                       "act_for_users",
-                                      "strava_credentials"
+                                      "strava_credentials",
+                                      "achievement_awards"
                                     ],
                                     "type": "string"
                                   }
@@ -28906,7 +29361,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }
@@ -29370,7 +29826,8 @@
                                       "password_manager",
                                       "password_reader",
                                       "act_for_users",
-                                      "strava_credentials"
+                                      "strava_credentials",
+                                      "achievement_awards"
                                     ],
                                     "type": "string"
                                   }
@@ -29471,7 +29928,8 @@
                   "password_manager",
                   "password_reader",
                   "act_for_users",
-                  "strava_credentials"
+                  "strava_credentials",
+                  "achievement_awards"
                 ],
                 "type": "string"
               },
@@ -29818,7 +30276,8 @@
                                     "password_manager",
                                     "password_reader",
                                     "act_for_users",
-                                    "strava_credentials"
+                                    "strava_credentials",
+                                    "achievement_awards"
                                   ],
                                   "type": "string"
                                 }
