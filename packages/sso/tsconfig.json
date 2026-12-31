@@ -2,7 +2,6 @@
   "extends": "@acme/tsconfig/base.json",
   "compilerOptions": {
     "tsBuildInfoFile": "node_modules/.cache/tsbuildinfo.json",
-    "allowImportingTsExtensions": true,
     "rewriteRelativeImportExtensions": true
   },
   "include": ["*.ts", "src"],
