@@ -9,9 +9,9 @@ accounts (a new job, a new address, a second Slack workspace) has attendance,
 roles and achievements split between logins. A PAX signed in with the email
 they want to keep lists their other emails. They prove they control each one
 with a one-time code sent to it, make sure no Slack workspace still holds that
-email, and then merge: everything on the old accounts moves to the account they
-keep, and the old accounts are deleted. Once merged, an email is retired, so
-nothing can create a new account with it.
+email, and then merge: attendance, roles and achievements move to the account
+they keep. The old accounts are deleted, and their emails cannot be reused
+unless the retirement is lifted.
 
 ## 2. Context & links
 
@@ -19,8 +19,8 @@ nothing can create a new account with it.
 - Key code: the merge and retired-email tables in
   [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts)
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
-  the trigger on `users` in
-  [migration 0053](../../packages/db/drizzle/0053_refuse_retired_emails.sql).
+  the triggers on `users` in
+  [migration 0057](../../packages/db/drizzle/0057_refuse_retired_emails.sql).
   The merge itself is
   [`packages/api/src/lib/account-merge.ts`](../../packages/api/src/lib/account-merge.ts),
   and its endpoints are in
@@ -43,8 +43,8 @@ nothing can create a new account with it.
   why and when. Deleting the old user sets the pin to NULL and keeps the
   email.
 - `retired_emails`: one per email merged away, keyed by the email
-  (case-insensitive), with the user it was merged into, the request, and who
-  lifted it, why and when.
+  (case-insensitive, no spaces around it), with the user it was merged into,
+  the request, and who lifted it, why and when.
 
 ## 3. User stories
 
@@ -59,7 +59,8 @@ nothing can create a new account with it.
 ### Proving ownership
 
 - **AC-10** — GIVEN any code or decline token THEN only its hash is stored,
-  and history records the hash only as `[redacted]`.
+  and history masks the hash as `[redacted]`, or `[redacted: changed]` in the
+  new snapshot when that hash changes.
 
 ### Merging
 
@@ -70,31 +71,38 @@ nothing can create a new account with it.
   several old accounts held it, the earliest award or expansion request moves.
   Preferences and sent reminders move too: the kept account's preference wins,
   then the one an old account changed last.
-  Old Slack identities are linked to the kept account, not deleted. Old
-  sign-in accounts, sessions, OAuth codes and tokens, and Strava connections
-  are deleted, no profile field is copied, the old accounts are deleted, and no
+  Old Slack identities are linked to the kept account, not deleted, and the
+  sign-in clients an old account registered become the kept account's. Old
+  sign-in accounts, sessions, OAuth codes, tokens and consents, and Strava
+  connections are deleted, no profile field is copied, the old accounts are deleted, and no
   row references them. Another user's profile that names an old account as who
   brought him or as his battle buddy names the kept account.
 - **AC-19** — GIVEN a completed merge THEN each old email is retired against
   the kept account, as is every email retired earlier against an old account.
+  An old account stored with spaces around its email is matched by the trimmed
+  email, and that is the email retired.
 
 ### Retired emails
 
 - **AC-21** — GIVEN a retired email WHEN anything inserts a user with it or
-  changes a user's email to it, in any letter case THEN the database refuses
-  the write with SQLSTATE `F3R01`, and the error names no email. This includes a
-  write that was waiting for the merge to commit, at the `READ COMMITTED`
-  isolation level the apps write users with. A `REPEATABLE READ` write reads
-  an older snapshot and can miss a retirement that commits while it waits.
+  changes a user's email to it, in any letter case or with spaces around it,
+  THEN the database refuses the write with SQLSTATE `F3R01`, and the error
+  names no email. A trigger removes the spaces before it stores a user's
+  email, so every spelling of an address meets the same unique key. The refusal
+  includes a write that was waiting for the merge to commit, at the
+  `READ COMMITTED` isolation level the apps write users with. A
+  `REPEATABLE READ` write reads an older snapshot and can miss a retirement
+  that commits while it waits.
 - **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be
   created with it again.
 
 ### Nation admin
 
-- **AC-27** — GIVEN any override, cleared decline or lifted email THEN the
-  acting admin's user ID, the reason and the time are stored with it, and the
-  database refuses one stored without an admin or a non-blank reason. Deleting
-  the admin's account later clears only the ID.
+- **AC-27** — The caller must verify nation-admin access before recording an
+  override, clearing a decline or lifting a retirement. The database requires
+  an existing user ID, a non-blank reason and a timestamp when recording the
+  action. Deleting the actor's account clears the ID but preserves the reason
+  and timestamp.
 - **AC-28** — GIVEN a nation admin WHEN they call the direct-merge endpoint
   with a kept email, one to five old emails and a reason THEN it returns the
   summary without changes, naming each profile field that would be lost, or,

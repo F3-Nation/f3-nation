@@ -6,6 +6,7 @@ export const UserRole = [
   "password_reader",
   "act_for_users",
   "strava_credentials",
+  "achievement_awards",
 ] as const;
 export type UserRole = (typeof UserRole)[number];
 

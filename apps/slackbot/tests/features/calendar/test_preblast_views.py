@@ -120,6 +120,41 @@ def test_preblast_selector_emits_unscheduled_event_confirmation(view_source):
     }
 
 
+def test_preblast_selector_shortens_a_long_event_button():
+    region = MagicMock(spec=SlackSettings)
+    region.org_id = 10
+    long_event = SimpleNamespace(
+        id=42,
+        start_date=date(2026, 10, 12),
+        org=SimpleNamespace(name="A" * 61),
+        event_types=[SimpleNamespace(name="Bootcamp")],
+    )
+    short_event = SimpleNamespace(
+        id=43,
+        start_date=date(2026, 10, 13),
+        org=SimpleNamespace(name="Test AO"),
+        event_types=[SimpleNamespace(name="Bootcamp"), SimpleNamespace(name="Ruck")],
+    )
+    client = MagicMock()
+
+    with (
+        patch("features.calendar.event_preblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.calendar.event_preblast.upcoming_qs_awaiting_preblast", return_value=[long_event, short_event]),
+    ):
+        build_event_preblast_select_form(
+            {"user": {"id": "U_TEST"}, actions.LOADING_ID: "V_PREBLAST"}, client, MagicMock(), {}, region
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    buttons = {
+        element["action_id"]: element["text"]["text"]
+        for block in view["blocks"]
+        for element in block.get("elements", [])
+    }
+    assert buttons[f"{actions.EVENT_PREBLAST_FILL_BUTTON}_42"] == "10/12 " + "A" * 61 + " Bootca…"
+    assert buttons[f"{actions.EVENT_PREBLAST_FILL_BUTTON}_43"] == "10/13 Test AO Bootcamp / Ruck"
+
+
 class PreblastViewsTest(unittest.TestCase):
     def setUp(self):
         self.service = PreblastService()

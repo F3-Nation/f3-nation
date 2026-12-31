@@ -73,6 +73,16 @@ describe("ROLE_PERMISSIONS", () => {
     }
   });
 
+  it("gives achievement_awards only the bulk award permission, which no other role has", () => {
+    expect(names("achievement_awards")).toEqual(["achievements.award_bulk"]);
+    const others = (Object.keys(ROLE_PERMISSIONS) as UserRole[]).filter(
+      (role) => role !== "achievement_awards",
+    );
+    for (const role of others) {
+      expect(names(role)).not.toContain("achievements.award_bulk");
+    }
+  });
+
   it("only uses permissions defined in Permission", () => {
     const defined = new Set(Object.values(Permission));
     for (const permissions of Object.values(ROLE_PERMISSIONS)) {
@@ -307,12 +317,12 @@ describe("checkHasPermissionsOnOrg", () => {
 });
 
 describe("roleAllowedOnOrgType", () => {
-  it("allows the Strava role on the nation only", () => {
-    expect(
-      OrgType.filter((type) =>
-        roleAllowedOnOrgType("strava_credentials", type),
-      ),
-    ).toEqual(["nation"]);
+  it("allows the service roles on the nation only", () => {
+    for (const role of ["strava_credentials", "achievement_awards"] as const) {
+      expect(
+        OrgType.filter((type) => roleAllowedOnOrgType(role, type)),
+      ).toEqual(["nation"]);
+    }
   });
 
   it("allows the password roles on regions only", () => {

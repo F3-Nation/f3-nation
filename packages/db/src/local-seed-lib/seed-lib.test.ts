@@ -176,6 +176,7 @@ describe("seedDevUsers", () => {
     { id: 4, name: "password_reader" },
     { id: 5, name: "act_for_users" },
     { id: 6, name: "strava_credentials" },
+    { id: 7, name: "achievement_awards" },
   ];
 
   it("inserts missing roles, upserts each dev user and attaches roles", async () => {
@@ -206,6 +207,7 @@ describe("seedDevUsers", () => {
       { name: "password_reader" },
       { name: "act_for_users" },
       { name: "strava_credentials" },
+      { name: "achievement_awards" },
     ]);
   });
 

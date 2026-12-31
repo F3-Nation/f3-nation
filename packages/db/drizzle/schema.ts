@@ -153,6 +153,15 @@ export const eventInstances = pgTable(
     index("idx_event_instances_start_date_active")
       .using("btree", table.startDate.asc().nullsLast().op("date_ops"))
       .where(sql`is_active`),
+    index("idx_event_instances_public_series_date")
+      .using(
+        "btree",
+        table.seriesId,
+        table.startDate,
+        table.startTime,
+        table.id,
+      )
+      .where(sql`is_active AND NOT is_private`),
     foreignKey({
       columns: [table.locationId],
       foreignColumns: [locations.id],
@@ -314,6 +323,89 @@ export const f3versaryDeliveryPages = slackbotSchema.table(
     check(
       "f3versary_delivery_pages_status_check",
       sql`${table.status} IN ('pending', 'claimed', 'sent')`,
+    ),
+  ],
+);
+
+/**
+ * The copy of an event's backblast posted in another workspace. An edited backblast updates that message instead of
+ * posting a second copy.
+ */
+export const backblastCrossPosts = slackbotSchema.table(
+  "backblast_cross_posts",
+  {
+    eventInstanceId: integer("event_instance_id").notNull(),
+    slackSpaceId: integer("slack_space_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    slackTs: varchar("slack_ts", { length: 32 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: "backblast_cross_posts_pkey",
+      columns: [table.eventInstanceId, table.slackSpaceId],
+    }),
+    index("idx_backblast_cross_posts_slack_space_id").on(table.slackSpaceId),
+    foreignKey({
+      columns: [table.eventInstanceId],
+      foreignColumns: [eventInstances.id],
+      name: "backblast_cross_posts_event_instance_id_fkey",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.slackSpaceId],
+      foreignColumns: [slackSpaces.id],
+      name: "backblast_cross_posts_slack_space_id_fkey",
+    }).onDelete("cascade"),
+  ],
+);
+
+/** A posted Q lineup message and the dates it covers. A message whose save failed has no row. */
+export const qLineupPosts = slackbotSchema.table(
+  "q_lineup_posts",
+  {
+    id: serial().primaryKey().notNull(),
+    // The AO the lineup is for, or the region when one lineup covers all its AOs.
+    orgId: integer("org_id").notNull(),
+    slackSpaceId: integer("slack_space_id").notNull(),
+    channelId: text("channel_id").notNull(),
+    slackTs: varchar("slack_ts", { length: 32 }).notNull(),
+    startDate: date("start_date").notNull(),
+    // Included in the lineup.
+    endDate: date("end_date").notNull(),
+    sendMethod: varchar("send_method", { length: 16 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "string" })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    unique("q_lineup_posts_message_key").on(
+      table.slackSpaceId,
+      table.channelId,
+      table.slackTs,
+    ),
+    index("idx_q_lineup_posts_org_id_end_date").on(table.orgId, table.endDate),
+    foreignKey({
+      columns: [table.orgId],
+      foreignColumns: [orgs.id],
+      name: "q_lineup_posts_org_id_fkey",
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.slackSpaceId],
+      foreignColumns: [slackSpaces.id],
+      name: "q_lineup_posts_slack_space_id_fkey",
+    }).onDelete("cascade"),
+    check(
+      "q_lineup_posts_send_method_check",
+      sql`${table.sendMethod} IN ('yes_per_ao', 'yes_for_all')`,
+    ),
+    check(
+      "q_lineup_posts_date_range_check",
+      sql`${table.startDate} <= ${table.endDate}`,
     ),
   ],
 );
@@ -581,16 +673,21 @@ export const users = pgTable(
     homeRegionId: integer("home_region_id"),
     avatarUrl: varchar("avatar_url"),
     meta: jsonb().$type<UserMeta>(),
-    created: timestamp({ mode: "string" })
+    // Date mode: Better Auth writes Date objects here.
+    created: timestamp({ mode: "date" })
       .default(sql`timezone('utc'::text, now())`)
       .notNull(),
-    updated: timestamp({ mode: "string" })
+    updated: timestamp({ mode: "date" })
       .default(sql`timezone('utc'::text, now())`)
       .notNull(),
     emergencyContact: varchar("emergency_contact"),
     emergencyPhone: varchar("emergency_phone"),
     emergencyNotes: varchar("emergency_notes"),
     emailVerified: timestamp("email_verified", { mode: "string" }),
+    // Better Auth's `emailVerified` (ADR 0009): true once the OpenID Connect
+    // provider has verified the current email. auth2 sign-ins set only
+    // `email_verified`, so false doesn't mean the address was never verified.
+    isEmailVerified: boolean("is_email_verified").default(false).notNull(),
     status: userStatus().default("active").notNull(),
   },
   (table) => [
@@ -711,6 +808,11 @@ export const accountMergeRequestEmails = pgTable(
     ),
     index("idx_account_merge_request_emails_old_user_id").on(table.oldUserId),
     index("idx_account_merge_request_emails_old_email").on(table.oldEmail),
+    // The unique key compares spaces, so it needs one spelling per address.
+    check(
+      "account_merge_request_emails_old_email_trimmed",
+      sql`${table.oldEmail}::text = btrim(${table.oldEmail}::text)`,
+    ),
     check(
       "account_merge_request_emails_wrong_code_count",
       sql`${table.wrongCodeCount} >= 0`,
@@ -746,7 +848,7 @@ export const retiredEmails = pgTable(
       () => users.id,
       { onDelete: "set null" },
     ),
-    // NULL when the retirement came from no merge request.
+    // NULL if there was no merge request or the request was deleted.
     requestId: integer("request_id").references(() => accountMergeRequests.id, {
       onDelete: "set null",
     }),
@@ -762,6 +864,11 @@ export const retiredEmails = pgTable(
   (table) => [
     index("idx_retired_emails_retired_into_user_id").on(
       table.retiredIntoUserId,
+    ),
+    // users.email is stored trimmed, so a padded key would never match one.
+    check(
+      "retired_emails_email_trimmed",
+      sql`${table.email}::text = btrim(${table.email}::text)`,
     ),
     check(
       "retired_emails_lift_complete",
@@ -2012,6 +2119,331 @@ export const betterAuthOauthClientAssertion = authProviderSchema.table(
     expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
   },
 );
+
+// ---------------------------------------------------------------------------
+// The OpenID Connect provider's tables (ADR 0009). Columns, types, defaults,
+// foreign keys and indexes are what `npx auth@<installed better-auth version>
+// generate` emits for the options in
+// apps/auth/__tests__/lib/provider-schema.test.ts, except that
+// oauth_client.user_id is ON DELETE SET NULL (see that column). `users` is
+// Better Auth's user table, so every `user_id` is an integer foreign key to
+// `users.id`.
+//
+// They live in their own `identity` schema, under the generator's own table,
+// index and constraint names, so a Better Auth upgrade can be regenerated and
+// diffed; keep that exception. The `auth` schema keeps auth2's tables and,
+// on prod, legacy tables named `auth.session`, `auth.oauth_client`,
+// `auth.oauth_access_token` and `auth.oauth_refresh_token` that predate this
+// repo (see tooling/scripts/src/obfuscate-db.ts). The drizzle adapter finds
+// each table by its key in `betterAuthSchema` (packages/db/src/index.ts),
+// never by schema.
+//
+// The `better_auth_*` tables above are a separate set that the earlier auth3
+// code maps; they don't back these provider tables.
+// ---------------------------------------------------------------------------
+
+export const identitySchema = pgSchema("identity");
+
+export const providerSession = identitySchema.table(
+  "session",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+    token: text().notNull().unique(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" })
+      .$onUpdate(() => new Date())
+      .notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+  },
+  (table) => [index("session_user_id_idx").on(table.userId)],
+);
+
+// Part of Better Auth's core schema; sign-in by emailed code never writes it.
+export const providerAccount = identitySchema.table(
+  "account",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    accountId: text("account_id").notNull(),
+    providerId: text("provider_id").notNull(),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", {
+      mode: "date",
+    }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", {
+      mode: "date",
+    }),
+    scope: text(),
+    password: text(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" })
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index("account_user_id_idx").on(table.userId)],
+);
+
+// Holds the emailed sign-in codes.
+export const providerVerification = identitySchema.table(
+  "verification",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    identifier: text().notNull(),
+    value: text().notNull(),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [index("verification_identifier_idx").on(table.identifier)],
+);
+
+// The jwt plugin's signing keys. Private keys are encrypted with
+// BETTER_AUTH_SECRET.
+export const providerJwks = identitySchema.table("jwks", {
+  id: integer().generatedByDefaultAsIdentity().primaryKey(),
+  publicKey: text("public_key").notNull(),
+  privateKey: text("private_key").notNull(),
+  createdAt: timestamp("created_at", { mode: "date" }).notNull(),
+  expiresAt: timestamp("expires_at", { mode: "date" }),
+  alg: text(),
+  crv: text(),
+});
+
+export const providerOauthClient = identitySchema.table(
+  "oauth_client",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    clientId: text("client_id").notNull().unique(),
+    clientSecret: text("client_secret"),
+    clientDiscoveryId: text("client_discovery_id"),
+    disabled: boolean().default(false),
+    skipConsent: boolean("skip_consent"),
+    enableEndSession: boolean("enable_end_session"),
+    subjectType: text("subject_type"),
+    scopes: text().array(),
+    clientCredentialsScopes: text("client_credentials_scopes")
+      .array()
+      .default([]),
+    // set null, not Better Auth's cascade: user_id is the admin who
+    // registered the client, and deleting that person must not delete an app
+    // registration others still sign in through. It also lets the staging
+    // refresh keep staging's clients (tooling/scripts/src/staging-refresh.config.ts).
+    userId: integer("user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { mode: "date" }),
+    updatedAt: timestamp("updated_at", { mode: "date" }),
+    name: text(),
+    uri: text(),
+    icon: text(),
+    contacts: text().array(),
+    tos: text(),
+    policy: text(),
+    softwareId: text("software_id"),
+    softwareVersion: text("software_version"),
+    softwareStatement: text("software_statement"),
+    redirectUris: text("redirect_uris").array().notNull(),
+    postLogoutRedirectUris: text("post_logout_redirect_uris").array(),
+    backchannelLogoutUri: text("backchannel_logout_uri"),
+    backchannelLogoutSessionRequired: boolean(
+      "backchannel_logout_session_required",
+    ),
+    tokenEndpointAuthMethod: text("token_endpoint_auth_method"),
+    applicationType: text("application_type"),
+    jwks: text(),
+    jwksUri: text("jwks_uri"),
+    grantTypes: text("grant_types").array(),
+    responseTypes: text("response_types").array(),
+    requirePKCE: boolean("require_pkce"),
+    dpopBoundAccessTokens: boolean("dpop_bound_access_tokens").default(false),
+    referenceId: text("reference_id"),
+    metadata: jsonb(),
+  },
+  (table) => [index("oauth_client_user_id_idx").on(table.userId)],
+);
+
+export const providerOauthResource = identitySchema.table("oauth_resource", {
+  id: integer().generatedByDefaultAsIdentity().primaryKey(),
+  identifier: text().notNull().unique(),
+  name: text().notNull(),
+  accessTokenTtl: integer("access_token_ttl"),
+  refreshTokenTtl: integer("refresh_token_ttl"),
+  signingAlgorithm: text("signing_algorithm"),
+  signingKeyId: text("signing_key_id"),
+  allowedScopes: text("allowed_scopes").array(),
+  customClaims: jsonb("custom_claims"),
+  dpopBoundAccessTokensRequired: boolean(
+    "dpop_bound_access_tokens_required",
+  ).default(false),
+  disabled: boolean().default(false),
+  createdAt: timestamp("created_at", { mode: "date" }),
+  updatedAt: timestamp("updated_at", { mode: "date" }),
+  policyVersion: integer("policy_version").default(1),
+  metadata: jsonb(),
+});
+
+export const providerOauthClientResource = identitySchema.table(
+  "oauth_client_resource",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    clientId: text("client_id").notNull(),
+    resourceId: text("resource_id").notNull(),
+    metadata: jsonb(),
+    createdAt: timestamp("created_at", { mode: "date" }),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.resourceId],
+      foreignColumns: [providerOauthResource.identifier],
+    }).onDelete("cascade"),
+    uniqueIndex("oauth_client_resource_client_id_resource_id_uidx").on(
+      table.clientId,
+      table.resourceId,
+    ),
+    index("oauth_client_resource_client_id_idx").on(table.clientId),
+    index("oauth_client_resource_resource_id_idx").on(table.resourceId),
+  ],
+);
+
+export const providerOauthRefreshToken = identitySchema.table(
+  "oauth_refresh_token",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    token: text().notNull().unique(),
+    clientId: text("client_id").notNull(),
+    sessionId: integer("session_id").references(() => providerSession.id, {
+      onDelete: "set null",
+    }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text().array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull(),
+    revoked: timestamp({ mode: "date" }),
+    rotatedAt: timestamp("rotated_at", { mode: "date" }),
+    rotationReplayResponse: text("rotation_replay_response"),
+    rotationReplayExpiresAt: timestamp("rotation_replay_expires_at", {
+      mode: "date",
+    }),
+    authTime: timestamp("auth_time", { mode: "date" }),
+    confirmation: jsonb(),
+    scopes: text().array().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+    }).onDelete("cascade"),
+    index("oauth_refresh_token_client_id_idx").on(table.clientId),
+    index("oauth_refresh_token_session_id_idx").on(table.sessionId),
+    index("oauth_refresh_token_user_id_idx").on(table.userId),
+    index("oauth_refresh_token_authorization_code_id_idx").on(
+      table.authorizationCodeId,
+    ),
+  ],
+);
+
+export const providerOauthAccessToken = identitySchema.table(
+  "oauth_access_token",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    token: text().notNull().unique(),
+    clientId: text("client_id").notNull(),
+    sessionId: integer("session_id").references(() => providerSession.id, {
+      onDelete: "set null",
+    }),
+    userId: integer("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    referenceId: text("reference_id"),
+    authorizationCodeId: text("authorization_code_id"),
+    resources: text().array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    refreshId: integer("refresh_id"),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull(),
+    revoked: timestamp({ mode: "date" }),
+    confirmation: jsonb(),
+    scopes: text().array().notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.refreshId],
+      foreignColumns: [providerOauthRefreshToken.id],
+    }).onDelete("cascade"),
+    index("oauth_access_token_client_id_idx").on(table.clientId),
+    index("oauth_access_token_session_id_idx").on(table.sessionId),
+    index("oauth_access_token_user_id_idx").on(table.userId),
+    index("oauth_access_token_authorization_code_id_idx").on(
+      table.authorizationCodeId,
+    ),
+    index("oauth_access_token_refresh_id_idx").on(table.refreshId),
+  ],
+);
+
+export const providerOauthConsent = identitySchema.table(
+  "oauth_consent",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    clientId: text("client_id").notNull(),
+    userId: integer("user_id").references(() => users.id, {
+      onDelete: "cascade",
+    }),
+    referenceId: text("reference_id"),
+    resources: text().array(),
+    requestedUserInfoClaims: text("requested_user_info_claims").array(),
+    scopes: text().array().notNull(),
+    createdAt: timestamp("created_at", { mode: "date" }).notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" }).notNull(),
+  },
+  (table) => [
+    foreignKey({
+      columns: [table.clientId],
+      foreignColumns: [providerOauthClient.clientId],
+    }).onDelete("cascade"),
+    index("oauth_consent_client_id_idx").on(table.clientId),
+    index("oauth_consent_user_id_idx").on(table.userId),
+  ],
+);
+
+export const providerOauthClientAssertion = identitySchema.table(
+  "oauth_client_assertion",
+  {
+    id: integer().generatedByDefaultAsIdentity().primaryKey(),
+    expiresAt: timestamp("expires_at", { mode: "date" }).notNull(),
+  },
+);
+
+export const providerRateLimit = identitySchema.table("rate_limit", {
+  id: integer().generatedByDefaultAsIdentity().primaryKey(),
+  key: text().notNull().unique(),
+  count: integer().notNull(),
+  lastRequest: bigint("last_request", { mode: "number" }).notNull(),
+});
 
 // ─── codex schema ────────────────────────────────────────────────────────────
 // Mirrors the standalone Codex database's `codex` schema, plus a primary key

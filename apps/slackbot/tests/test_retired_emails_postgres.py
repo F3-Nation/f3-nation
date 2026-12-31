@@ -17,8 +17,9 @@ from tests import postgres_fixture
 pytestmark = postgres_fixture.requires_postgres
 isolated_postgres = postgres_fixture.isolated_postgres
 
-TRIGGER_MIGRATION = Path(__file__).resolve().parents[3] / "packages/db/drizzle/0053_refuse_retired_emails.sql"
+TRIGGER_MIGRATION = Path(__file__).resolve().parents[3] / "packages/db/drizzle/0057_refuse_retired_emails.sql"
 RETIRED_EMAIL_SQLSTATE = "F3R01"
+PADDED_EMAIL = " Padded@example.invalid "
 
 
 @pytest.fixture
@@ -29,6 +30,10 @@ def postgres_schema():
             # users.home_region_id references orgs; only the key is needed.
             connection.execute(text("CREATE TABLE orgs (id integer PRIMARY KEY)"))
         Base.metadata.create_all(engine, tables=[Base.metadata.tables[name] for name in ("users", "retired_emails")])
+        with Session(engine) as session:
+            # Stored before the migration, so nothing has trimmed it.
+            session.add(User(email=PADDED_EMAIL))
+            session.commit()
         with engine.begin() as connection:
             for statement in TRIGGER_MIGRATION.read_text().split("--> statement-breakpoint"):
                 # The driver reads a bare % as a parameter.
@@ -98,3 +103,18 @@ def test_a_lifted_email_can_be_used_again(isolated_postgres):
         session.commit()
 
         assert count_users(session, "old@example.invalid") == 1
+
+
+def test_an_older_padded_email_survives_an_unrelated_edit(isolated_postgres):
+    with isolated_postgres.begin() as connection:
+        user_id = connection.scalar(text("SELECT id FROM users WHERE email = :email"), {"email": PADDED_EMAIL})
+        connection.execute(
+            text("UPDATE users SET f3_name = 'Renamed', email = email WHERE id = :id"),
+            {"id": user_id},
+        )
+        row = connection.execute(
+            text("SELECT f3_name, email::text FROM users WHERE id = :id"),
+            {"id": user_id},
+        ).one()
+
+    assert tuple(row) == ("Renamed", PADDED_EMAIL)

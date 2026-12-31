@@ -61,3 +61,8 @@ def describe_refusal(error: F3ApiError, field_labels: dict[str, str], fallback: 
     if not message:
         return fallback, f"{summary} fallback=true", code
     return message, f"{summary} fallback=false", code
+
+
+def is_api_not_found(error: F3ApiError) -> bool:
+    """Whether the API says the record doesn't exist. Any other 404 (wrong base URL, missing route) is a fault."""
+    return error.status_code == 404 and describe_refusal(error, {}, "")[2] == "NOT_FOUND"

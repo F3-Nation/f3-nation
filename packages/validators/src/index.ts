@@ -12,11 +12,20 @@ import {
   updateRequests,
   users,
 } from "@acme/db/schema/schema";
-import { DayOfWeek, UserRole } from "@acme/shared/app/enums";
+import { DayOfWeek, EventCategory, UserRole } from "@acme/shared/app/enums";
 
 // USER SCHEMA
-export const UserSelectSchema = createSelectSchema(users);
-export const UserInsertSchema = createInsertSchema(users);
+// `created` and `updated` stay strings: the API returns them as Postgres
+// prints them, although Drizzle reads the columns as Dates for Better Auth.
+// `isEmailVerified` is the sign-in provider's and can't be read or set here.
+export const UserSelectSchema = createSelectSchema(users, {
+  created: z.string(),
+  updated: z.string(),
+}).omit({ isEmailVerified: true });
+export const UserInsertSchema = createInsertSchema(users, {
+  created: z.string().optional(),
+  updated: z.string().optional(),
+}).omit({ isEmailVerified: true });
 
 export type UserSelectType = z.infer<typeof UserSelectSchema>;
 export type UserInsertType = z.infer<typeof UserInsertSchema>;
@@ -83,6 +92,10 @@ export const LocationSelectSchema = createSelectSchema(locations);
 
 // EVENT TYPE SCHEMA
 export const EventTypeInsertSchema = createInsertSchema(eventTypes, {
+  eventCategory: z.enum(EventCategory, {
+    error: ({ input }) =>
+      input == null || input === "" ? "Required" : "Invalid event category",
+  }),
   id: z.coerce.number().optional(),
   specificOrgId: z.coerce.number().nullish(),
   isActive: z.coerce.boolean().optional(),

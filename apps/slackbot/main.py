@@ -53,7 +53,7 @@ def setup_debugger():
 
         import debugpy
 
-        debugpy.listen(("0.0.0.0", 5678))
+        debugpy.listen(("127.0.0.1", 5678))
         logging.getLogger().info("Waiting for debugger attach on port 5678...")
         debugpy.wait_for_client()
     except Exception as exc:  # pragma: no cover - best-effort debug helper
@@ -316,7 +316,7 @@ def start_local_health_server(port: int):
         def log_message(self, fmt, *args):
             return
 
-    server = HTTPServer(("0.0.0.0", port), HealthHandler)
+    server = HTTPServer(("127.0.0.1", port), HealthHandler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server

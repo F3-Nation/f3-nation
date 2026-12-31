@@ -1,6 +1,25 @@
 -- Creating the trigger takes a brief lock on users.
 SET LOCAL lock_timeout = '3s';
 --> statement-breakpoint
+-- users.email is stored without the spaces around it, as
+-- auth.sync_better_auth_user_email() stores it on the sign-in record. Two
+-- spellings of one address then meet on the unique key, which the retired-email
+-- check below relies on. An unchanged email is left alone, so an older padded
+-- row can still be edited.
+CREATE FUNCTION public.trim_user_email() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+BEGIN
+  IF TG_OP = 'INSERT' OR NEW.email::text <> OLD.email::text THEN
+    NEW.email := btrim(NEW.email::text)::public.citext;
+  END IF;
+  RETURN NEW;
+END
+$$;
+--> statement-breakpoint
+CREATE TRIGGER users_trim_email
+BEFORE INSERT OR UPDATE OF email ON public.users
+FOR EACH ROW EXECUTE FUNCTION public.trim_user_email();
+--> statement-breakpoint
 -- An email merged into another account must never become a new account, and
 -- the Slackbot inserts users with its own SQL, so the database enforces it.
 -- SQLSTATE F3R01 is RETIRED_EMAIL_SQLSTATE in @acme/db. The message names no
