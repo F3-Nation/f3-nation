@@ -208,7 +208,7 @@ one, with this brief and nothing from this session's reasoning:
 > `<CLEARED>`, otherwise stop before posting anything and report who. Return the skill's final
 > report, the commit you reviewed, how many comments you posted, how many of those are for a
 > resolved thread that wasn't fixed, whether every lane was reviewed and all existing feedback was
-> fetched, whether any review thread was unresolved or any inline comment arrived during the review, the impact review's state and Slack link, and any post that failed.
+> fetched, whether any review thread was unresolved or any inline comment arrived during the review, whether it stopped for an impact review (with the Slack link), and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
 sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed or a feedback fetch failed (a
@@ -224,6 +224,16 @@ One failed post isn't a reason to stop: the clean-review comment, refused with a
 repository has Issues disabled. `--checkpoints` can't see that review, so for the rest of this run
 take `inline_reviewed` to be the commit the sub-agent reviewed, with the result `findings` when any
 thread was unresolved or an inline comment has been posted on the PR since, and `clean` otherwise.
+
+### While an impact review is open
+
+When `pr-review-inline` stops because the PR is under
+[impact review](../pr-review-inline/impact-review.md) and not approved, nothing was reviewed:
+that isn't a failed or missing review. Don't test the PR either. Run
+[the decision watch](../pr-review-inline/impact-review.md#wait-for-a-decision) in the background,
+answer each decision on the PR as that file says, and wait through any ❌ for as long as it takes.
+Once it is approved, run Step 3 again. A session that can't keep waiting stops and gives the resume
+command.
 
 ## Step 4: Wait for the author's turn to end
 
@@ -248,19 +258,6 @@ On every [Renovate PR](#renovate-prs), pass `--stop-on-open-threads`: the wait t
 `threads_open` as soon as a review thread is open, since Renovate won't resolve it. Add `--no-bots`
 only when the PR is test-only: no inline review is waiting on the bots, so only the PR's state, its
 feedback and `--head-not` hold the test.
-
-### While an impact review is open
-
-A PR labeled `impact review` waits for as long as the
-[decision](../pr-review-inline/impact-review.md) takes, through any ❌, until it is approved. Run
-two waits in the background side by side: this step's, with `--idle 315360000` added so it never
-ends for inactivity, and
-[the decision watch](../pr-review-inline/impact-review.md#wait-for-a-decision). Handle whichever
-returns, then start it again while the other keeps running. Once it is approved, stop the decision
-watch and drop `--idle 315360000`. When Step 5 would finish while the label is still on, wait on
-the decision watch instead.
-
-A session that can't keep waiting stops and gives the resume command; the label stays on the PR.
 
 ### What the wait returns
 

@@ -1618,32 +1618,27 @@ test("a legacy status or the force-push that brought the head gives its push tim
   assert.equal(run(forced("old"), 30, nudged).why, "push time unknown");
 });
 
-test("an open impact review is flagged, and its check isn't the author's", () => {
-  const failed = (name) => ({
-    __typename: "CheckRun",
-    name,
-    conclusion: "FAILURE",
-    completedAt: at(1),
+test("impactOpen lasts until the newest team impact comment approves", () => {
+  const note = (kind, association = "MEMBER") => ({
+    __typename: "IssueComment",
+    createdAt: at(1),
+    authorAssociation: association,
+    author: { login: "pax2" },
+    body: `text\n\n<!-- pr-review-inline:impact-${kind} sha=abc -->`,
   });
-  const commits = pushedAt(0);
-  commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [
-    failed("impact-review"),
-  ];
-  const pr = basePr({
-    commits,
-    labels: { nodes: [{ name: "impact review" }] },
-  });
-  const facts = summarize(pr, ["impact-review"], null);
-  assert.equal(facts.impactOpen, true);
-  assert.deepEqual(facts.reasons, []);
-});
-
-test("another failing required check is still the author's", () => {
-  const commits = pushedAt(0);
-  commits.nodes[0].commit.statusCheckRollup.contexts.nodes = [
-    { __typename: "CheckRun", name: "ci", conclusion: "FAILURE" },
-  ];
-  const facts = summarize(basePr({ commits }), ["impact-review", "ci"], null);
-  assert.equal(facts.impactOpen, false);
-  assert.deepEqual(facts.reasons[0].names, ["ci"]);
+  const open = (labelled, ...nodes) =>
+    summarize(
+      basePr({
+        labels: { nodes: labelled ? [{ name: "impact review" }] : [] },
+        timelineItems: { nodes },
+      }),
+      [],
+      null,
+    ).impactOpen;
+  assert.equal(open(true), true);
+  assert.equal(open(true, note("review"), note("denied")), true);
+  assert.equal(open(true, note("review"), note("approved")), false);
+  assert.equal(open(true, note("approved"), note("review")), true);
+  assert.equal(open(true, note("approved", "NONE")), true);
+  assert.equal(open(false, note("review")), false);
 });

@@ -1082,9 +1082,9 @@ test("🏛️ lists an open impact review", () => {
   assert.equal(list(result, "✅"), undefined);
 });
 
-test("🏛️ leaves a PR whose inline review isn't done under 🙋", () => {
+test("🏛️ lists a PR whose code review is waiting on the decision", () => {
   const facts = { 1: { ...teamFacts, impactOpen: true } };
   const result = report([pr(1, { bucket: "INLINE" })], { facts });
-  assert.equal(list(result, "🏛️"), undefined);
-  assert.ok(lineFor(list(result, "🙋"), 1));
+  assert.ok(lineFor(list(result, "🏛️"), 1));
+  assert.equal(list(result, "🙋"), undefined);
 });

@@ -43,20 +43,19 @@ when in doubt, it flags. The list is in
 [`impact-review.md`](../.agents/skills/pr-review-inline/impact-review.md); when a flag wasn't
 needed, or one was missed, change that list.
 
-- It fires once the AI bots have finished and their threads are resolved, before any reviewer
-  runs, so `pr-review-inline` waits for that.
+- It fires once the AI bots have finished and their threads are resolved, so `pr-review-inline`
+  waits for that.
 - It adds the `impact review` label, asks in the #codeowners Slack channel, and tells the author on
   the PR that it is under review. It opens no review thread: the author has nothing to resolve.
+- **The code isn't reviewed until the PR is approved.** Don't approve or merge it before then.
 - React on that Slack message: ✅ approves, ❌ denies. Only those reactions decide. The author's ✅
   counts like any other codeowner's. After a ❌, say why in the thread.
 - There is no time limit, and no reaction is never approval.
 - The run answers on the PR with the decision, and after a ❌ with why and what clears it. It keeps
   waiting until the PR is approved, with a script that has your assistant (Claude Code or Codex)
   read the reactions through your Slack connection.
-- On approval the label becomes `impact approved`. Search the two labels to see everything that was
-  flagged.
-- The `impact-review` check fails while `impact review` is on the PR. The Codeowners PR Report
-  lists the PR until then, and the failing check never starts the author's reminder clock.
+- The label stays on, so you can search it to see everything that was flagged.
+- The Codeowners PR Report lists the PR under impact review until it is approved.
 
 Only a PR that gets `pr-review-inline` is checked. Before merging one without it (see
 [Small PRs](#small-prs)), make sure it needs no such decision.

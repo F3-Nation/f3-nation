@@ -40,10 +40,10 @@ const path = require("node:path");
 const MARKER = "<!-- pr-author-nudge";
 const STALE_LABEL = "stale";
 const KEEP_OPEN_LABEL = "keep-open";
-// Set while a codeowner's decision is open (pr-review-inline's impact review).
-// Its status check fails for as long, so neither is the author's turn.
+// pr-review-inline's impact review: the label marks a flagged PR for good, and
+// the newest marked comment says whether it has been approved.
 const IMPACT_LABEL = "impact review";
-const IMPACT_CHECK = "impact-review";
+const IMPACT_MARKER = /^<!-- pr-review-inline:impact-(\w+)\b/m;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // Days of the author's turn before the nudge and before the close, by who the
@@ -284,7 +284,7 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
 
   const failing = [];
   let failingSince = null;
-  for (const name of requiredContexts.filter((n) => n !== IMPACT_CHECK)) {
+  for (const name of requiredContexts) {
     // The newest check run and the newest legacy status are judged apart, so
     // a pass in one API can't hide a failure in the other.
     const latest = ["CheckRun", "StatusContext"].map(
@@ -400,7 +400,17 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     reasons,
     lastAuthorActivity,
     pushTimeKnown: headArrival != null,
-    impactOpen: labels.includes(IMPACT_LABEL),
+    impactOpen:
+      labels.includes(IMPACT_LABEL) &&
+      timeline
+        .filter(
+          (i) =>
+            i.__typename === "IssueComment" &&
+            isTeam(i.author?.login, i.authorAssociation),
+        )
+        .map((i) => IMPACT_MARKER.exec(i.body ?? "")?.[1])
+        .filter(Boolean)
+        .at(-1) !== "approved",
     nudge,
   };
 }
@@ -616,7 +626,7 @@ const PR_FIELDS = `
       ... on ReadyForReviewEvent { createdAt actor { login } }
       ... on ConvertToDraftEvent { createdAt actor { login } }
       ... on ReopenedEvent { createdAt actor { login } }
-      ... on IssueComment { databaseId createdAt author { login } }
+      ... on IssueComment { databaseId createdAt authorAssociation author { login } body }
       ... on PullRequestReview { submittedAt state authorAssociation author { login __typename } }
     }
   }

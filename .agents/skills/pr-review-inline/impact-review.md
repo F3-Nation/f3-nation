@@ -5,8 +5,8 @@ decide that it should, however good its code is. This file says which PRs those 
 how a decision is given and what follows it.
 
 **When it fires:** after the AI review bots have finished and every thread they opened is
-resolved, and before the codeowner's review runs, so the question is raised on the code the bots'
-feedback produced.
+resolved, and before the codeowner's review. **A PR under impact review gets no code review until
+it is approved.**
 
 **Flag too much rather than too little.** When you can't tell whether a PR meets a criterion, it
 does. A hold that wasn't needed costs a codeowner a short reply; a missed one ships a decision
@@ -61,22 +61,19 @@ People in `#codeowners` react to the **original message** that asked the questio
 
 ## The state on the PR
 
-The labels hold the state. GitHub records who changed them and when.
-
-| On the PR                                               | What to do                                                          |
-| ------------------------------------------------------- | ------------------------------------------------------------------- |
-| No label and no impact comment, and no criterion is met | Nothing. Say so in the report.                                      |
-| No label and no impact comment, and a criterion is met  | [Ask](#ask).                                                        |
-| `impact review`                                         | [Check for a decision](#check-for-a-decision). Don't ask again.     |
-| `impact approved`, nothing flagged changed since        | Nothing                                                             |
-| `impact approved`, then a push changed what was flagged | [Ask](#ask) again with a new message, and remove `impact approved`  |
-| An impact comment, but neither label and no approval    | The label was removed without a decision: add `impact review` again |
-
-An **impact comment** is a PR conversation comment with a `<!-- pr-review-inline:impact ... -->`
+The `impact review` label marks a flagged PR and stays on it for good. The newest **impact
+comment** says where it stands: a PR conversation comment with a `<!-- pr-review-inline:impact-...`
 line, written by a codeowner or the account you post as; anyone can type a marker. It is never a
 finding, so leave it out of `OPEN_EXISTING`.
 
-While `impact review` is on the PR, the `impact-review` status check fails.
+| On the PR                                                           | What to do                                                      | Review the code? |
+| ------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------- |
+| No label and no impact comment, and no criterion is met             | Nothing. Say so in the report.                                  | Yes              |
+| No label and no impact comment, and a criterion is met              | [Ask](#ask)                                                     | No               |
+| Label, and the newest impact comment isn't an approval              | [Check for a decision](#check-for-a-decision). Don't ask again. | Once approved    |
+| Approved, and nothing flagged has changed since the approved commit | Nothing                                                         | Yes              |
+| Approved, then a push changed what was flagged                      | [Ask](#ask) again with a new message                            | No               |
+| An impact comment with no approval, and no label                    | It was removed without a decision: add the label again          | Once approved    |
 
 ## Ask
 
@@ -90,13 +87,16 @@ resolve.
    GitHub refuses, say so at the top of the report: nothing holds the PR.
 
 2. **Slack message** in `#codeowners`, as a new top-level message, so its reactions belong to this
-   question only. No `@channel` or `@here`.
+   question only. No `@channel` or `@here`. Every such message, including a repeat question or one
+   the reviewer posts by hand, ends with the last two lines below, word for word:
 
    ```text
    🏛️ Impact review: <PR URL>
    By <author login> · flagged for <criteria>
    <Two or three plain sentences: what changes, what it affects, and the question to decide.>
-   React on this message: ✅ approve · ❌ deny (say why in the thread). No time limit.
+
+   How to decide: react on this message. ✅ approves, ❌ denies (say why in the thread).
+   Only these reactions count, the author's included. There is no time limit.
    ```
 
 3. **PR comment:**
@@ -146,7 +146,7 @@ change in your own words, never quotes, names of people or the rest of the discu
 Answer on the PR with a new conversation comment, once per decision, with the signature as its
 last line.
 
-- **Approved:** remove `impact review`, add `impact approved`, and comment:
+- **Approved:** keep the label, and comment:
 
   ```markdown
   **Impact review: approved** at commit `<HEAD_SHA>`.
@@ -154,9 +154,9 @@ last line.
   <!-- pr-review-inline:impact-approved sha=<HEAD_SHA> slack=<Slack permalink> -->
   ```
 
-  Then reply in the Slack thread that the PR has the decision.
+  Then reply in the Slack thread that the PR has the decision, and go on with the review.
 
-- **Denied:** keep `impact review`, and comment:
+- **Denied:** comment:
 
   ```markdown
   **Impact review: not approved yet.**

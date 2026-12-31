@@ -12,7 +12,7 @@
  *      it is claimed but pr-review-inline hasn't run yet
  *   🧪 claimed, needs pr-local-test
  *   ✅ claimed, needs final review, approval and merge
- *   🏛️ an impact review is open (the `impact review` label)
+ *   🏛️ under impact review and not yet approved
  *   💬 the author replied in every open thread and asked a reviewer
  *      something; the reviewer answers, and the author resolves
  *   ✍️ the author owes a reply, push or description edit that nobody else
@@ -146,9 +146,9 @@ function place(pr, facts, codeowners, slackIds) {
     logins.map((l) => mention(l, slackIds)).join(" ");
   const author = mention(pr.author, slackIds);
 
-  // An open impact review is the codeowners' to decide, whatever else the
-  // author owes. INLINE stays in 🙋: the review that raised it isn't done.
-  if (facts.impactOpen && bucket !== "INLINE" && bucket !== "DRAFT") {
+  // An unapproved impact review is the codeowners' to decide, whatever else
+  // the author owes. Its code review waits for the decision.
+  if (facts.impactOpen && bucket !== "DRAFT") {
     return {
       list: "decision",
       details: [`by ${author}`, ...(claimed ? [mentions(claimers)] : [])],
