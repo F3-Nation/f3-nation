@@ -1263,13 +1263,13 @@ def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
     assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
-def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
+def test_gmi_uses_the_air_temperature(submission_body, posting_context, region_record):
     region_record.backblast_gloom_index_enabled = True
-    posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
+    posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 30.0, "feels_like_f": 19.0}
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
-    assert "GLOOM MISERY INDEX: 🥶 8\n" in fields["backblast"]
+    assert "GLOOM MISERY INDEX: 🥶 3\n" in fields["backblast"]
 
 
 @pytest.mark.parametrize("send", ["Send now", "Save and send later"])

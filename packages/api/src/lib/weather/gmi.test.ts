@@ -1,15 +1,17 @@
 import { describe, expect, it } from "vitest";
 
-import { feelsLikeF, gloomMiseryIndex } from "./gmi";
+import { airTemperatureF, gloomMiseryIndex } from "./gmi";
 
 describe("gloomMiseryIndex", () => {
   it.each([
     [28, 5, 9],
     [31, 1, 2],
     [31.4, 3, 4],
-    [31.6, 3, null],
+    [31.6, 3, 3],
     [-4, 10, 46],
-    [32, 5, null],
+    [32, 5, 5],
+    [32.4, 5, 5],
+    [32.5, 5, null],
     [33, 5, null],
     [null, 5, null],
   ])(
@@ -24,7 +26,7 @@ describe("gloomMiseryIndex", () => {
   );
 });
 
-describe("feelsLikeF", () => {
+describe("airTemperatureF", () => {
   const captured = {
     status: "captured",
     source: "nws",
@@ -32,12 +34,8 @@ describe("feelsLikeF", () => {
     temperature_f: 28,
   } as const;
 
-  it("is the captured feels-like temperature", () => {
-    expect(feelsLikeF({ ...captured, feels_like_f: 19.4 })).toBe(19.4);
-  });
-
-  it("falls back to the air temperature", () => {
-    expect(feelsLikeF(captured)).toBe(28);
+  it("is the captured air temperature, whatever it felt like", () => {
+    expect(airTemperatureF({ ...captured, feels_like_f: 19.4 })).toBe(28);
   });
 
   it.each([
@@ -45,7 +43,8 @@ describe("feelsLikeF", () => {
     [{ status: "unavailable" }],
     [{ status: "pending" }],
     [{ status: "captured", temperature_f: "28" }],
+    [{ status: "captured", feels_like_f: 19.4 }],
   ])("is null without a captured reading (%j)", (record) => {
-    expect(feelsLikeF(record)).toBeNull();
+    expect(airTemperatureF(record)).toBeNull();
   });
 });
