@@ -20,7 +20,7 @@
   {
     "app": "identity",
     "dockerfile": "apps/Dockerfile.nextjs",
-    "packages": ["f3-auth"],
+    "packages": ["f3-identity"],
     "paths": []
   },
   {

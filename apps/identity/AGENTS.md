@@ -66,7 +66,7 @@ pnpm docker:up
 # Slotted checkout (`local:setup --slot N`)? Load its ports first: set -a; . ./.env; set +a
 MAILPIT="http://localhost:${F3_MAILPIT_UI_PORT:-8025}"
 AUTH="http://localhost:${F3_PROVIDER_PORT:-3008}"
-pnpm -F f3-auth dev
+pnpm -F f3-identity dev
 curl -sf "$MAILPIT"/api/v1/messages >/dev/null && echo "Mailpit is up"
 ```
 

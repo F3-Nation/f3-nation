@@ -22,7 +22,7 @@ who may do what and how it's verified is in the
 
 ```bash
 # From the monorepo root, after `pnpm local:setup` (Postgres, Mailpit, .env files)
-pnpm -F f3-auth dev        # http://localhost:3008
+pnpm -F f3-identity dev        # http://localhost:3008
 ```
 
 Port 3004 belongs to the frozen auth2 release, which `pnpm local:setup` runs
@@ -34,9 +34,9 @@ a script, follow the recipe in [`AGENTS.md`](AGENTS.md).
 Checks:
 
 ```bash
-pnpm -F f3-auth typecheck
-pnpm -F f3-auth lint
-pnpm -F f3-auth test       # needs the local Postgres (see Tests)
+pnpm -F f3-identity typecheck
+pnpm -F f3-identity lint
+pnpm -F f3-identity test       # needs the local Postgres (see Tests)
 ```
 
 ---
