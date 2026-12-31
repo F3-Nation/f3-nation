@@ -667,6 +667,7 @@ URL repointed at its staging equivalent; **KEEP**: non-PII, left untouched.
 | `users`                                                                                                                    | `email_verified`, `is_email_verified`, `status`, `home_region_id`, ids/timestamps | KEEP                       |                                                                                                                                                                                                                                                                                                                                                                             |
 | `slack_spaces`, `slack_users`, `orgs_x_slack_spaces`                                                                       | all                                                                               | TRUNCATE                   | Not replicated: prod's workspaces are no use on staging, and the staging slackbot acts on what it finds. Staging keeps its own rows (`staging-slack`, step 3)                                                                                                                                                                                                               |
 | `user_strava_credentials`                                                                                                  | all                                                                               | TRUNCATE                   | Strava connections never cross environment boundaries, including preserved local fixtures.                                                                                                                                                                                                                                                                                  |
+| `account_merge_requests`, `account_merge_request_emails`, `retired_emails`                                                 | all                                                                               | TRUNCATE                   | Account merge requests and retired emails hold real addresses and code hashes. Staging starts with none, so no email is retired there.                                                                                                                                                                                                                                      |
 | `user_preferences`                                                                                                         | all                                                                               | KEEP                       | User ids and yes/no choices, such as whether to be nudged about a home region. A preference that holds text needs its own rule. Staging loads the same user ids                                                                                                                                                                                                             |
 | `reminder_deliveries`                                                                                                      | all                                                                               | KEEP                       | Ids, a reminder's name and when it was claimed or released                                                                                                                                                                                                                                                                                                                  |
 | `orgs`                                                                                                                     | `email`                                                                           | OBFUSCATE (email)          | Region/AO contact inboxes are often personal                                                                                                                                                                                                                                                                                                                                |
@@ -720,9 +721,9 @@ cutoff so retained history cannot count against replacement records.
 ### `public_history` schema
 
 All eight columns (`id`, `row_id`, `op`, `changed_at`, `changed_by`,
-`changed_via`, `old_row`, `new_row`) in the 26 history tables enabled by
-[migration 0030](../packages/db/drizzle/0030_public_audit_history.sql) are
-classified **TRUNCATE** in disposable refresh copies. JSON snapshots can retain
+`changed_via`, `old_row`, `new_row`) in every history table that
+`audit.enable_tracking` creates (`AUDIT_HISTORY_TABLES` in
+`tooling/scripts/src/obfuscate-db.ts`) are classified **TRUNCATE** in disposable refresh copies. JSON snapshots can retain
 names, phones, emails and other PII that no longer exists in the source tables.
 The dump excludes history data but retains definitions and `audit` helpers.
 Obfuscation truncates the explicitly reviewed history tables **after** all source
@@ -863,7 +864,7 @@ legacy. Two things are specific to them:
      and `auth` schemas except `dev.staging-email-sink+<tag>@f3nation.com`;
    - every user is renamed to `F3/First/Last <id>` and emailed at `sink+<id>`;
    - sessions/tokens/api-key tables and the Slack tables are empty;
-   - all 26 history tables are empty, including historical-only PII and OLD
+   - all history tables are empty, including historical-only PII and OLD
      values generated during obfuscation; audit helpers and capture triggers
      remain present;
    - row counts of all kept tables are unchanged (referential integrity);
