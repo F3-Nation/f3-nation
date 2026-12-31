@@ -17,7 +17,8 @@
  *                                 to the issuer's origin.
  *   CHAR_TEST_AUTH_CLIENT_ID      a confidential client allowed the
  *   CHAR_TEST_AUTH_CLIENT_SECRET  client_credentials grant (both or neither;
- *                                 Better Auth only).
+ *                                 neither auth2 nor apps/identity offers this
+ *                                 grant).
  *   CHAR_TEST_AUTH_USER_TOKEN     an access token a real sign-in minted, and
  *   CHAR_TEST_AUTH_USER_CLIENT_ID the client it was issued to (both or neither).
  */

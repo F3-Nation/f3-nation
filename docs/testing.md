@@ -228,15 +228,15 @@ which auth2 serves; `apps/identity`'s own contract is tested in
 `apps/identity/__tests__`.
 It is configured separately from `CHAR_TEST_TARGET`, and the whole file is
 skipped unless `CHAR_TEST_AUTH_ISSUER` is set, so default and CI runs skip it.
-It can't verify a move to `apps/identity`: that provider's access tokens don't carry
-`token_use` or `email`, which this contract requires.
+It can't check that an app works with `apps/identity`: that provider's access
+tokens don't carry `token_use` or `email`, which this contract requires.
 
-| Variable                                                      | Enables                                                                                      |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `CHAR_TEST_AUTH_ISSUER`                                       | discovery, JWKS shape and location, token-endpoint errors, forged-token reject               |
-| `CHAR_TEST_AUTH_CLIENT_ID` + `CHAR_TEST_AUTH_CLIENT_SECRET`   | a `client_credentials` token (Better Auth only), verified and claim-checked                  |
-| `CHAR_TEST_AUTH_USER_TOKEN` + `CHAR_TEST_AUTH_USER_CLIENT_ID` | a user access token from a real sign-in, verified and claim-checked                          |
-| `CHAR_TEST_AUTH_PROVIDER_URL` (optional)                      | the relying parties' `AUTH_PROVIDER_URL` for the apps' call; defaults to the issuer's origin |
+| Variable                                                      | Enables                                                                                                        |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `CHAR_TEST_AUTH_ISSUER`                                       | discovery, JWKS shape and location, token-endpoint errors, forged-token reject                                 |
+| `CHAR_TEST_AUTH_CLIENT_ID` + `CHAR_TEST_AUTH_CLIENT_SECRET`   | a `client_credentials` token (neither auth2 nor `apps/identity` offers this grant), verified and claim-checked |
+| `CHAR_TEST_AUTH_USER_TOKEN` + `CHAR_TEST_AUTH_USER_CLIENT_ID` | a user access token from a real sign-in, verified and claim-checked                                            |
+| `CHAR_TEST_AUTH_PROVIDER_URL` (optional)                      | the relying parties' `AUTH_PROVIDER_URL` for the apps' call; defaults to the issuer's origin                   |
 
 `CHAR_TEST_AUTH_ISSUER` is the issuer exactly as tokens state it in `iss`: the
 origin for the hand-rolled server, `<origin>/api/auth` for the Better Auth

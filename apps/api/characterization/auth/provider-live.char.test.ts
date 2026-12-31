@@ -55,24 +55,19 @@ import {
  *     must come from a sign-in someone did (e.g. the access_token cookie an
  *     apps/me or apps/admin session holds). Locally the flow is drivable via
  *     the sign-in guide in .agents/skills/pr-local-test/reference.md.
- *   - client_credentials on the hand-rolled server (auth2's /api/oauth/*):
- *     it only implements authorization_code and refresh_token. With a
- *     client configured, the client-token cases fail when discovery does not
- *     advertise the grant, so leave CHAR_TEST_AUTH_CLIENT_ID unset there. On
- *     Better Auth, a client allowed the grant has to be
- *     provisioned in the database: production's clientPrivileges denies
- *     configure-client-credentials-scopes.
+ *   - client_credentials: neither auth2 nor apps/identity offers the grant.
+ *     With a client configured, the client-token cases fail when discovery
+ *     does not advertise it, so leave CHAR_TEST_AUTH_CLIENT_ID unset there.
  *   - refresh_token rotation, PKCE enforcement, id_token claims, userinfo,
  *     revocation and logout: each needs a fresh authorization code.
  *   - Writes: no case creates users, clients or sessions on the target.
  *   - The claim contract with only CHAR_TEST_AUTH_ISSUER set: there is no
  *     real token to check without a client or a user token.
- *   - Known gap, not a test bug: the apps pass AUTH_PROVIDER_URL (the bare
- *     origin, which AuthClient also builds /api/oauth/* from) as the expected
- *     `iss`. Better Auth's issuer is `<origin>/api/auth`, so against it the
- *     apps' call fails with issuer_mismatch until the apps or packages/sso-old
- *     take an explicit issuer. Like the JWKS location, this has to be fixed
- *     before the cutover, not here.
+ *   - Known gap, not a test bug: the apps' call can't accept an apps/identity
+ *     token. They pass AUTH_PROVIDER_URL (the bare origin) as the expected
+ *     `iss` and look for the keys under it, but that provider's issuer is
+ *     `<origin>/api/auth` and its keys are at `<origin>/api/auth/jwks`. Its
+ *     access tokens also have no `token_use`, which packages/sso-old requires.
  *   - @f3nation/sso-next-old's re-export of verifyAccessToken, which apps/admin
  *     and apps/me import: it pulls in next/server, which apps/api doesn't
  *     have. The calls here use @f3nation/sso-old directly, so a future wrapper in
@@ -224,9 +219,9 @@ describe.runIf(authTarget)("sign-in provider contract (live)", () => {
     // packages/sso-old (and so apps/admin and apps/me) and packages/api never
     // read discovery: they build a JWKS URL themselves, each its own way.
     // A server whose discovery points elsewhere still breaks them unless that
-    // URL serves the same keys. As of this writing the packages/sso-old case fails
-    // against the Better Auth instance (issuer <origin>/api/auth): its keys
-    // are at /api/auth/jwks, not at <origin>/.well-known/jwks.json.
+    // URL serves the same keys. Both cases fail against apps/identity (issuer
+    // <origin>/api/auth): it publishes its keys only at discovery's jwks_uri,
+    // <origin>/api/auth/jwks.
     it.each([
       // new URL("/.well-known/jwks.json", issuer): drops the issuer's path.
       ["packages/sso-old", () => ssoJwksUrl(live.issuer)],
