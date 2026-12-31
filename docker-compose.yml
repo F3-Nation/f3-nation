@@ -68,6 +68,9 @@ services:
   # (AUTH2_PREVIEW_TAG in .github/workflows/preview-env.yml; keep the two the
   # same). The first `up` builds it, which takes a few minutes. apps/auth, the
   # new provider, runs separately on F3_PROVIDER_PORT.
+  # Only creating a new account calls the API (host.docker.internal). On Linux
+  # that address is the Docker bridge, which an API bound to 127.0.0.1 doesn't
+  # answer, so there sign in with a seeded user or insert the user first.
   auth2:
     build:
       context: https://github.com/F3-Nation/f3-nation.git#auth@2.10.3

@@ -287,6 +287,11 @@ pnpm dev
 | Slackbot     | <http://localhost:3007> (health check; only with `pnpm dev --include-py` or `--filter f3-slackbot`) |
 | Auth         | <http://localhost:3008> (`apps/auth`, the new provider; no app uses it yet)                         |
 
+Auth2 runs in Docker, built from its frozen release on the first `pnpm docker:up` (a few minutes).
+Signing in needs only Postgres and Mailpit. Creating a new account there also calls the API, which
+the container can't reach on Linux or WSL (the API listens on 127.0.0.1 only), so on those use a
+seeded user or insert the user into `users` first.
+
 ---
 
 ## Set Up
