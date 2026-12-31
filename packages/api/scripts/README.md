@@ -28,9 +28,10 @@ The following rules apply only to unprotected workouts in active series:
 - **An earlier end date:** active dates without an exception after the
   series' end date are deactivated.
 - **Schedule changes:** a weekday, cadence or start-date change shows up as
-  many off-schedule dates or many missing ones. When half of a series' active
-  future dates without an exception (rounded down, and at least two) are off
-  its schedule, or more than half of the schedule's dates up to its latest
+  many off-schedule dates or many missing ones. The off-schedule count excludes
+  exceptions and recorded moves from both sides of the comparison. When at
+  least half of the remaining active future dates (rounded down, at least two)
+  are off schedule, or more than half of the schedule's dates up to its latest
   date have no row, the off-schedule dates are deactivated and the
   schedule's dates are created up to the series' latest date (or for four
   years from a start after it). Otherwise the dates up to the latest one are

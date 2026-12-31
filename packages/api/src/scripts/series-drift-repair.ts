@@ -330,6 +330,7 @@ interface ScheduledSeries extends SeriesSchedule {
     startDate: string;
     isActive: boolean;
     exception: string | null;
+    slotDate: string | null;
   }[];
 }
 
@@ -354,6 +355,7 @@ async function scheduledSeries(
                       'id', ei.id,
                       'startDate', ei.start_date::text,
                       'isActive', ei.is_active,
+                      'slotDate', ei.series_slot_date::text,
                       'exception', ei.series_exception
                     ) ORDER BY ei.start_date, ei.id)
              FROM event_instances ei
@@ -382,9 +384,9 @@ async function scheduledSeries(
  * - **An earlier end date**: active dates without an exception after the
  *   series' end date are deactivated.
  * - **A schedule change** (weekday, cadence or start date): half of its
- *   active future dates without an exception, rounded down, are off the
- *   schedule (and at least two; every other week leaves that many), or more
- *   than half of the schedule's dates up to its latest
+ *   active future dates without an exception or recorded move, rounded
+ *   down, are off schedule (at least two; every other week leaves that
+ *   many), or more than half of the scheduled dates through the latest
  *   date have no row, as a change to a more frequent cadence leaves. The
  *   off-schedule dates are deactivated and the schedule's dates with no row
  *   are created, up to the series' latest date, or for four years from a
@@ -441,9 +443,13 @@ export function scheduleChanges(
   const within = (date: string) => !latest || latest < start || date <= latest;
   const expectedWithin = expected.filter(within);
   const missingWithin = missing.filter(within);
+  const unmoved = open.filter(({ slotDate }) => slotDate === null);
+  const unmovedOff = unmoved.filter(
+    ({ startDate }) => !onSchedule.has(startDate),
+  );
   const rescheduled =
-    (offSchedule.length >= 2 &&
-      offSchedule.length >= Math.floor(open.length / 2)) ||
+    (unmovedOff.length >= 2 &&
+      unmovedOff.length >= Math.floor(unmoved.length / 2)) ||
     missingWithin.length * 2 > expectedWithin.length;
 
   if (rescheduled || ((!latest || latest < start) && missing.length > 0)) {

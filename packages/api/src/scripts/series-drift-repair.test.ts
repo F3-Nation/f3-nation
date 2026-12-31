@@ -137,8 +137,19 @@ describe("scheduleChanges", () => {
   const row = (
     id: number,
     startDate: string,
-    extra: Partial<{ isActive: boolean; exception: string | null }> = {},
-  ) => ({ id, startDate, isActive: true, exception: null, ...extra });
+    extra: Partial<{
+      isActive: boolean;
+      exception: string | null;
+      slotDate: string | null;
+    }> = {},
+  ) => ({
+    id,
+    startDate,
+    isActive: true,
+    exception: null,
+    slotDate: null,
+    ...extra,
+  });
 
   it("generates four years of dates for a series with none", () => {
     const { missing, offSchedule } = scheduleChanges(
@@ -181,6 +192,48 @@ describe("scheduleChanges", () => {
         "2027-01-04",
       ),
     ).toEqual({ missing: [], offSchedule: [] });
+  });
+
+  it("does not let a recorded move turn a second move into a schedule change", () => {
+    expect(
+      scheduleChanges(
+        {
+          ...monday,
+          endDate: "2027-01-25",
+          reserved: ["2027-01-04"],
+          dates: [
+            row(1, "2027-01-05", { slotDate: "2027-01-04" }),
+            row(2, "2027-01-13"),
+            row(3, "2027-01-18"),
+            row(4, "2027-01-25"),
+          ],
+        },
+        "2027-01-04",
+      ),
+    ).toEqual({ missing: [], offSchedule: [] });
+  });
+
+  it("counts two off-schedule dates among five unmoved workouts even with a recorded move", () => {
+    const { missing, offSchedule } = scheduleChanges(
+      {
+        ...monday,
+        reserved: ["2027-01-04"],
+        dates: [
+          row(1, "2027-01-05", { slotDate: "2027-01-04" }),
+          row(2, "2027-01-13"),
+          row(3, "2027-01-20"),
+          row(4, "2027-01-25"),
+          row(5, "2027-02-01"),
+          row(6, "2027-02-08"),
+        ],
+      },
+      "2027-01-04",
+    );
+    expect(missing.map((d) => d.startDate)).toEqual([
+      "2027-01-11",
+      "2027-01-18",
+    ]);
+    expect(offSchedule.map((d) => d.id)).toEqual([1, 2, 3]);
   });
 
   it("reserves the original slot even when the workout moved into the past", () => {

@@ -736,6 +736,17 @@ describe("series drift repair against Postgres", () => {
   });
 
   it("writes the planned changes and records the audit source", async () => {
+    const mixed = await insertSeries(ao1, { endDate: day(21) });
+    await approve({ eventId: mixed });
+    const recorded = await insertDate(mixed, {
+      startDate: day(1),
+      seriesSlotDate: day(0),
+      startTime: "0600",
+    });
+    for (const offset of [9, 14, 21]) {
+      await insertDate(mixed, { startDate: day(offset) });
+    }
+    const mixedBefore = await datesOf(mixed);
     const shortened = await insertSeries(ao1, { endDate: day(0) });
     await approve({ eventId: shortened });
     await insertDate(shortened);
@@ -787,6 +798,7 @@ describe("series drift repair against Postgres", () => {
       },
     ]);
     protectedDates.push(
+      { id: recorded, reason: "moved" },
       {
         id: await insertDate(shortened, {
           startDate: day(15),
@@ -823,6 +835,8 @@ describe("series drift repair against Postgres", () => {
       Promise.all(protectedDates.map(({ id }) => read(id)));
     const original = await snapshot();
     const preview = await findDrift(client, NO_OPTIONS);
+    expect(preview.offSchedule.filter((d) => d.seriesId === mixed)).toEqual([]);
+    expect(preview.missing.filter((d) => d.seriesId === mixed)).toEqual([]);
     for (const { id, reason } of protectedDates) {
       expect(preview.held.find((d) => d.id === id)?.reason).toBe(reason);
     }
@@ -851,6 +865,7 @@ describe("series drift repair against Postgres", () => {
     );
     expect(outcome).toBe("applied");
     expect(await snapshot()).toEqual(original);
+    expect(await datesOf(mixed)).toEqual(mixedBefore);
     expect((await datesOf(movedSeries)).map((d) => d.startDate)).toEqual([
       day(-1),
       day(7),
