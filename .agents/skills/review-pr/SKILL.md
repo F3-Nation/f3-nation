@@ -118,7 +118,7 @@ costs tokens, and report every failure in one message, then stop.
 4. `ME` is in [`.github/CODEOWNERS`](../../../.github/CODEOWNERS) on `main`
    (`git show refs/remotes/origin/main:.github/CODEOWNERS`, after the fetch below). Only a codeowner
    can start the test on GitHub that this run ends with, so stop otherwise and suggest
-   `pr-review-inline`, which anyone can run.
+   `pr-review-inline`. With read-only access, use its `--dry-run`: posting needs write access.
 
 Copy `review-watch.sh` from `main`, for the reason in check 1. Below, `<watch>` is the path this
 prints. Run it from this checkout, since it reads the codeowners from `origin/main` here. If the

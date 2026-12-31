@@ -85,7 +85,11 @@ if [[ "$path" == */actions/runs/123 ]] && [ -s "$GH_DIR/reads" ]; then
   case "$reads" in F*) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; *) echo "in_progress null"; exit ;; esac
 fi
 case "$path" in
-  user) file=user ;; */contents/.github/CODEOWNERS\?ref=main) cat "$GH_DIR/CODEOWNERS"; exit ;;
+  user) file=user ;;
+  # Without this header GitHub answers with JSON, not the file's text.
+  */contents/.github/CODEOWNERS\?ref=main)
+    [ "$version" = "Accept: application/vnd.github.raw" ] || exit 1
+    cat "$GH_DIR/CODEOWNERS"; exit ;;
   # Older API versions start the run without saying which one it is.
   */dispatches) [ "$version" = "X-GitHub-Api-Version: 2026-03-10" ] || exit 0; file=dispatch ;;
   # GitHub gives only the newest 1,000 runs when the list is filtered.
@@ -213,6 +217,7 @@ expect "the first of two started together" 0 "ALLOWED run 3 of 3" allow 12 1 T3 
 expect "the second of two started together" 1 "this is run 4" allow 13 1 T3 "10 1 T1" "11 1 T2" "12 1 T3"
 ALLOW_PR=8 expect "a fourth run, on another PR at the same commit" 1 "this is run 4" allow 13 1 T4 "10 1 T1" "11 1 T2" "12 1 T3"
 BY=dan expect "a run someone else started" 1 "only a codeowner can start" allow 10 1 T1
+BY=dan AGAIN=bob expect "a codeowner's rerun of someone else's run" 1 "only a codeowner can start" allow 10 2 T2
 AGAIN=dan expect "a rerun by someone else" 1 "only a codeowner can start" allow 10 2 T1
 mv "$GH_DIR/CODEOWNERS" "$tmp_dir/owners"
 expect "a run when CODEOWNERS can't be read" 1 "can't read who the codeowners are" allow 10 1 T1
