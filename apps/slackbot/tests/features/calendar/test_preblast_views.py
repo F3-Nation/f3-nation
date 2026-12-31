@@ -185,7 +185,17 @@ class PreblastViewsTest(unittest.TestCase):
         self.assertIn(actions.EVENT_PREBLAST_START_TIME, block_ids)
 
     def test_preblast_picker_only_preselects_valid_clock_times(self):
-        for raw, expected in [("515\u202fAM", None), ("2400", None), ("1260", None), (None, None), ("0515", "05:15")]:
+        for raw, expected in [
+            ("515\u202fAM", None),
+            ("2400", None),
+            ("1260", None),
+            (None, None),
+            ("", None),
+            ("0000", "00:00"),
+            ("0515", "05:15"),
+            ("1930", "19:30"),
+            ("2359", "23:59"),
+        ]:
             with self.subTest(start_time=raw):
                 result = self._build_form(_event(start_time=raw))
                 blocks = [block.to_dict() for block in result.blocks]

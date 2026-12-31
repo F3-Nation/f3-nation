@@ -7,7 +7,6 @@ legacy ``utilities.slack.orm`` module for all new preblast modals.
 
 from __future__ import annotations
 
-import re
 from typing import Any, Iterable
 
 from slack_sdk.models.blocks import ActionsBlock, ButtonElement, InputBlock, SectionBlock
@@ -28,7 +27,7 @@ from application.event_instance import EventInstanceData
 from application.preblast import PreblastEventTypeData
 from application.preblast.service import PreblastService
 from utilities.constants import SLACK_SELECT_OPTION_LIMIT
-from utilities.helper_functions import current_date_cst, escape_mrkdwn
+from utilities.helper_functions import current_date_cst, escape_mrkdwn, slack_picker_time
 from utilities.slack import actions
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
 
@@ -315,8 +314,9 @@ class PreblastViews:
 
         # ── Populate initial values ─────────────────────────────────────
         initial_values = _title_and_preblast_values(event, preblast_moleskin_template)
-        if event.start_time and re.fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9]", event.start_time):
-            initial_values[actions.EVENT_PREBLAST_START_TIME] = f"{event.start_time[:2]}:{event.start_time[2:]}"
+        start_time = slack_picker_time(event.start_time)
+        if start_time is not None:
+            initial_values[actions.EVENT_PREBLAST_START_TIME] = start_time
         if event.location_id:
             initial_values[actions.EVENT_PREBLAST_LOCATION] = str(event.location_id)
         if event.event_tag_ids:

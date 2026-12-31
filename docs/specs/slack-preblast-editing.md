@@ -114,6 +114,9 @@ attendance while respecting Slack's presentation limits.
   unchanged. The current roster determines leadership regardless of who made
   the assignment.
   HC, Un-HC and taking an open Q remain self-service.
+- **AC-17** — GIVEN a missing or invalid 24-hour `HHMM` start time WHEN the full
+  preblast form opens THEN the Start Time picker is empty and the editor must
+  select a time before saving. A valid stored start time is preselected.
 
 ## 5. Roles & authorization (RBAC)
 

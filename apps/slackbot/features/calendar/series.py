@@ -32,6 +32,7 @@ from utilities.helper_functions import (
     get_location_display_name,
     safe_convert,
     safe_get,
+    slack_picker_time,
     trigger_map_revalidation,
 )
 from utilities.slack import actions, orm, sdk_orm
@@ -275,8 +276,8 @@ def build_series_add_form(
             actions.CALENDAR_ADD_EVENT_AO: str(edit_event.org_id),
             actions.CALENDAR_ADD_SERIES_LOCATION: safe_convert(edit_event.location_id, str),
             actions.CALENDAR_ADD_SERIES_TYPE: str(edit_event.event_type_ids[0]) if edit_event.event_type_ids else None,
-            actions.CALENDAR_ADD_SERIES_START_TIME: safe_convert(edit_event.start_time, lambda t: t[:2] + ":" + t[2:]),
-            actions.CALENDAR_ADD_SERIES_END_TIME: safe_convert(edit_event.end_time, lambda t: t[:2] + ":" + t[2:]),
+            actions.CALENDAR_ADD_SERIES_START_TIME: slack_picker_time(edit_event.start_time),
+            actions.CALENDAR_ADD_SERIES_END_TIME: slack_picker_time(edit_event.end_time),
         }
 
         options = []

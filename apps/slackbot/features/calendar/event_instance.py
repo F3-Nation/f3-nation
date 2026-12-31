@@ -31,6 +31,7 @@ from utilities.helper_functions import (
     replace_user_channel_ids,
     safe_convert,
     safe_get,
+    slack_picker_time,
 )
 from utilities.slack import actions, orm
 
@@ -219,14 +220,11 @@ def build_event_instance_add_form(
             CALENDAR_ADD_EVENT_INSTANCE_START_DATE: safe_convert(
                 edit_event_instance.start_date, datetime.strftime, ["%Y-%m-%d"]
             ),
-            CALENDAR_ADD_EVENT_INSTANCE_START_TIME: safe_convert(
-                edit_event_instance.start_time, lambda t: t[:2] + ":" + t[2:]
-            ),
-            CALENDAR_ADD_EVENT_INSTANCE_END_TIME: safe_convert(
-                edit_event_instance.end_time, lambda t: t[:2] + ":" + t[2:]
-            ),
+            CALENDAR_ADD_EVENT_INSTANCE_START_TIME: slack_picker_time(edit_event_instance.start_time),
+            CALENDAR_ADD_EVENT_INSTANCE_END_TIME: slack_picker_time(edit_event_instance.end_time),
         }
 
+        initial_values = {key: value for key, value in initial_values.items() if value is not None}
         options = []
         if edit_event_instance.is_private:
             options.append("private")

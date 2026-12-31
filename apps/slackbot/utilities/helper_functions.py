@@ -1061,6 +1061,13 @@ def usable_invite_link(saved: str | None) -> str | None:
     return url if netloc else None
 
 
+def slack_picker_time(value: str | None) -> str | None:
+    """Convert stored HHMM times to Slack picker values."""
+    if isinstance(value, str) and re.fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9]", value):
+        return f"{value[:2]}:{value[2:]}"
+    return None
+
+
 def safe_convert(value: str | None, conversion, args: list = None, default=None):
     """
     Safely apply conversion to value.

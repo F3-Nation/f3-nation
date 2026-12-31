@@ -444,6 +444,41 @@ class HandleSeriesAddUpdateTest(unittest.TestCase):
                 build.assert_not_called()
             self.admins.assert_called_with(5, "T_REGION")
 
+    def test_series_time_pickers(self):
+        from features.calendar.series import build_series_add_form
+
+        client = MagicMock()
+        with (
+            patch("features.calendar.series._build_series_service", return_value=_make_series_service()),
+            patch("features.calendar.series._build_ao_service"),
+            patch("features.calendar.series._build_location_service"),
+            patch("features.calendar.series._build_event_type_service"),
+            patch("features.calendar.series._build_event_tag_service"),
+        ):
+            for start, end, expected_start, expected_end in [
+                ("2400", "0515", None, "05:15"),
+                ("0515", "515\u202fAM", "05:15", None),
+                ("515\u202fAM", "2400", None, None),
+            ]:
+                build_series_add_form(
+                    {"trigger_id": "T"},
+                    client,
+                    MagicMock(),
+                    {},
+                    _make_region_record(),
+                    edit_event=_make_series(start_time=start, end_time=end),
+                )
+                blocks = client.views_push.call_args.kwargs["view"]["blocks"]
+                pickers = {b["block_id"]: b["element"] for b in blocks if "element" in b}
+                for field, expected in [
+                    (actions.CALENDAR_ADD_SERIES_START_TIME, expected_start),
+                    (actions.CALENDAR_ADD_SERIES_END_TIME, expected_end),
+                ]:
+                    if expected is None:
+                        self.assertNotIn("initial_time", pickers[field])
+                    else:
+                        self.assertEqual(pickers[field]["initial_time"], expected)
+
     def test_series_form_end_date_opt_in_and_saved_date(self):
         from features.calendar.series import build_series_add_form
 
