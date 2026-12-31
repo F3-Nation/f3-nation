@@ -1791,6 +1791,7 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
   const prod = read("prod");
   const staging = read("staging");
   interface Gap {
+    requirement: string;
     object_name: string;
     grantor: string;
     repair: string | null;
@@ -1832,6 +1833,29 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
       (await gaps()).length === 0,
       "effective access",
     );
+    const reviewOnly = async (query: string, requirement: string) => {
+      const rows = await tx.unsafe<Gap[]>(query);
+      check(
+        requirement,
+        rows.length === 1 &&
+          rows[0]?.requirement === requirement &&
+          rows[0].repair === null &&
+          rows[0].undo === null,
+        "no automatic changes",
+      );
+    };
+    await tx`GRANT load_verify_other TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW MEMBERSHIP");
+    await tx`REVOKE load_verify_other FROM staging_refresh`;
+    await tx`ALTER ROLE staging_refresh CREATEDB`;
+    await reviewOnly(prod, "REVIEW ROLE ATTRIBUTES");
+    await tx`ALTER ROLE staging_refresh NOCREATEDB`;
+    await tx`GRANT UPDATE (id) ON public."New Table" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE UPDATE (id) ON public."New Table" FROM staging_refresh`;
+    await tx`GRANT USAGE ON SEQUENCE public."New Table_id_seq" TO staging_refresh`;
+    await reviewOnly(prod, "REVIEW WRITE ACCESS");
+    await tx`REVOKE USAGE ON SEQUENCE public."New Table_id_seq" FROM staging_refresh`;
     await tx.unsafe(gap.undo);
     check(
       "rollback preserves the table grant",
@@ -1878,6 +1902,18 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
       ),
       "a read grant alone cannot authorize the dump",
     );
+    await tx`GRANT SELECT ON public_history.events TO staging_refresh`;
+    check(
+      "row security still requires review with SELECT",
+      (await gaps()).some(
+        (g) =>
+          g.object_name === "public_history.events" &&
+          g.requirement === "REVIEW ROW SECURITY" &&
+          g.repair === null &&
+          g.undo === null,
+      ),
+      "readable but protected",
+    );
     await tx`SET LOCAL ROLE load_verify_other`;
     const blocked = (await gaps()).find(
       (g) => g.object_name === gap.object_name,
@@ -1890,6 +1926,10 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
       "owner identified without executable grants",
     );
     await tx`RESET ROLE`;
+    await tx`CREATE SCHEMA drizzle`;
+    await tx`CREATE TABLE drizzle.__drizzle_migrations (id int)`;
+    await tx`GRANT USAGE ON SCHEMA drizzle TO staging_refresh`;
+    await tx`GRANT SELECT ON drizzle.__drizzle_migrations TO staging_refresh`;
     const missing = await tx.unsafe<Gap[]>(staging);
     check(
       "Staging needs CREATE and effective table ownership",
@@ -1911,6 +1951,16 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
       (await tx.unsafe(staging)).length === 0,
       "no repair",
     );
+    await tx`REVOKE USAGE ON SCHEMA drizzle FROM staging_refresh`;
+    await reviewOnly(staging, "REVIEW SCHEMA USAGE");
+    await tx`GRANT USAGE ON SCHEMA drizzle TO staging_refresh`;
+    await tx`REVOKE SELECT ON drizzle.__drizzle_migrations FROM staging_refresh`;
+    await reviewOnly(staging, "REVIEW JOURNAL SELECT");
+    await tx`CREATE TABLE drizzle.__drizzle_migrations_old (id int)`;
+    await reviewOnly(staging, "REVIEW JOURNAL SELECTION");
+    const preferred = tx(`__drizzle_migrations_${LOAD_DB}`);
+    await tx`CREATE TABLE drizzle.${preferred} (id int)`;
+    await tx`GRANT SELECT ON drizzle.${preferred} TO staging_refresh`;
     await tx.unsafe(create.undo);
     const restored = await tx.unsafe<Gap[]>(staging);
     check(

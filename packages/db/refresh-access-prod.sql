@@ -34,4 +34,25 @@ FROM gaps
 UNION ALL
 SELECT 'staging_refresh', 'REVIEW LOGIN', NULL, NULL, NULL
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'staging_refresh' AND rolcanlogin)
+UNION ALL
+SELECT rolname, 'REVIEW ROLE ATTRIBUTES', NULL, NULL, NULL
+FROM pg_roles WHERE rolname = 'staging_refresh'
+  AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
+UNION ALL
+SELECT roleid::regrole::text, 'REVIEW MEMBERSHIP', NULL, NULL, NULL
+FROM pg_auth_members WHERE member = 'staging_refresh'::regrole
+UNION ALL
+SELECT datname, 'REVIEW WRITE ACCESS', NULL, NULL, NULL
+FROM pg_database WHERE datname = current_database()
+  AND has_database_privilege('staging_refresh', oid, 'CREATE')
+UNION ALL
+SELECT quote_ident(nspname), 'REVIEW WRITE ACCESS', NULL, NULL, NULL
+FROM schemas WHERE has_schema_privilege('staging_refresh', oid, 'CREATE')
+UNION ALL
+SELECT format('%I.%I', n.nspname, c.relname), 'REVIEW WRITE ACCESS', NULL, NULL, NULL
+FROM pg_class c JOIN schemas n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S') AND
+  CASE WHEN c.relkind = 'S' THEN has_sequence_privilege('staging_refresh', c.oid, 'UPDATE, USAGE')
+       ELSE has_table_privilege('staging_refresh', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+         OR has_any_column_privilege('staging_refresh', c.oid, 'INSERT, UPDATE') END
 ORDER BY object_name;

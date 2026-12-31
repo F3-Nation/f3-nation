@@ -3,8 +3,8 @@
 -- Idempotent. The password comes from the environment (STAGING_REFRESH_PW).
 --
 -- The refresh truncates, loads, drops and re-adds FKs, and analyzes staging's tables,
--- which takes their owners' rights: staging_refresh is made a member of every role
--- that owns a table, sequence or schema in public / auth / identity / slackbot / drizzle. Check ownership
+-- which takes their owners' rights. Provisioning grants membership in eligible
+-- owner roles and skips privileged and system roles. Check effective ownership
 -- after migrations (docs/STAGING_REFRESH.md#check-refresh-access).
 -- CREATE on the database permits the refresh_keep* holding
 -- schemas staging-api-keys / staging-slack create.

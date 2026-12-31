@@ -251,8 +251,10 @@ it can also change IAM and the job. Never run a refresh to test a grant.
 
 2. Both queries must succeed. Zero rows on both means no grants to change.
    Production checks schema USAGE and table and sequence SELECT, including
-   history tables. Staging checks database CREATE and inherited ownership
-   across the load schemas. Compare ownership findings with the actual
+   history tables. Stop for elevated role attributes, memberships, database
+   CREATE or write access in the dump schemas. Staging checks database
+   CREATE, schema USAGE, access to the migration journal and inherited
+   ownership across the load schemas. Compare ownership findings with the actual
    load set: a preserved table may not need trigger changes. Stop for a
    missing or disabled login, row security, column grants or ownership
    review. A table-level REVOKE can remove existing column privileges,

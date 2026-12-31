@@ -380,11 +380,18 @@ check_plan() {
     psql() {
       case "$*" in
         *"BEGIN READ ONLY"*"f3_prod"*"refresh-access-prod.sql"*) ;;
-        *"BEGIN READ ONLY"*"f3_staging"*"refresh-access-staging.sql"*) echo t; return ;;
+        *"BEGIN READ ONLY"*"f3_staging"*"refresh-access-staging.sql"*)
+          case "$SCENARIO" in
+            staging_wrong) echo f ;;
+            staging_gap) printf "t\\npublic.events|REVIEW OWNERSHIP|owner||\\n" ;;
+            staging_error) return 1 ;;
+            *) echo t ;;
+          esac
+          return ;;
         *) return 1 ;;
       esac
       case "$SCENARIO" in
-        complete) echo t ;;
+        complete|staging_*) echo t ;;
         missing) printf "t\\npublic.events|SELECT ON TABLE|owner|GRANT SELECT|REVOKE SELECT\\n" ;;
         blocked) printf "t\\npublic.events|SELECT ON TABLE|owner||\\n" ;;
         wrong) echo f ;;
@@ -399,6 +406,11 @@ for scenario in missing blocked wrong error; do
   assert_eq "$scenario stops the plan" "prod access: false" "$(check_plan "$scenario" | head -1)"
 done
 
+for scenario in staging_wrong staging_gap staging_error; do
+  assert_eq "$scenario stops the plan" "prod access: true
+staging access: false" "$(check_plan "$scenario" | sed -n '1,2p')"
+done
+
 # Run the image checks against job metadata, not a live project.
 template="$script_dir/../plan-template.md"
 baseline="$(sed -n '/^  refresh_state() {/,/^  ```$/p' "$template" | sed '$d')"
@@ -408,21 +420,22 @@ cat >"$tmp_dir/bin/gcloud" <<'GCLOUD'
 [ "$1 $2 $3" = "run jobs describe" ] || exit 1
 jq -n --arg image "$DIGEST" --argjson count "$COUNT" '{
   spec:{template:{spec:{template:{spec:{containers:[{image:$image}]}}}}},
-  status:{executionCount:$count,latestCreatedExecution:{name:"prior",completionStatus:$ENV.EXECUTION_STATUS}}
+  status:{executionCount:$count,latestCreatedExecution:{name:$ENV.LATEST,completionStatus:$ENV.EXECUTION_STATUS}}
 }'
 GCLOUD
 chmod +x "$tmp_dir/bin/gcloud"
 digest="example@sha256:$(printf '%064d' 1)"
 check_image() {
-  EXECUTION_STATUS="${3:-EXECUTION_SUCCEEDED}" DIGEST="$digest" "$BASH" -c "export COUNT=1
+  EXECUTION_STATUS="${3:-EXECUTION_SUCCEEDED}" DIGEST="$digest" "$BASH" -c "export COUNT=1 LATEST=prior
 $baseline
-export COUNT=$1
+export COUNT=$1 LATEST=${4:-prior}
 $compare" <<<"$2" | tail -1
 }
 assert_eq "matching digest and no execution" true "$(check_image 1 "$digest" | awk '{print $NF}')"
 assert_eq "wrong image stops verification" false "$(check_image 1 wrong | awk '{print $NF}')"
 assert_eq "a new execution stops verification" false "$(check_image 2 "$digest" | awk '{print $NF}')"
 
+assert_eq "changed execution identity stops verification" false "$(check_image 1 "$digest" EXECUTION_SUCCEEDED changed | awk '{print $NF}')"
 assert_eq "active job blocks verification" false "$(check_image 1 "$digest" EXECUTION_RUNNING | awk '{print $NF}')"
 
 if [ "$failures" -ne 0 ]; then
