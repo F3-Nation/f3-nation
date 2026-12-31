@@ -11,8 +11,13 @@ reads the results, so it needs `gh`, `jq` and `python3`, but no Docker.
 pull request's files are never checked out, and `prt.sh` isn't used, so skip every step that
 calls it.
 
-1. **Before anything else.** Run the write pre-flight from Phase 0; without write access GitHub won't
-   start the workflow, so a failure ends the run. `python3` is needed, Docker isn't. The pull
+1. **Before anything else.** Check that the signed-in account (`gh api user --jq .login`) is named in
+   `.github/CODEOWNERS` on `main`
+   (`git fetch --no-tags origin refs/heads/main:refs/remotes/origin/main`, then
+   `git show refs/remotes/origin/main:.github/CODEOWNERS`). GitHub refuses a run anyone else starts, so
+   stop if it isn't: offer a test on this computer if the pull request is the user's own, and
+   otherwise say that a codeowner has to test it. Run the write pre-flight from Phase 0; without
+   write access GitHub won't start the workflow, so a failure ends the run. `python3` is needed, Docker isn't. The pull
    request must be open and belong to this repository: the private fork of a security advisory
    can't be tested here, because everything a run does is public. Then claim it as `pr-review-inline`'s
    [Step 1](../pr-review-inline/SKILL.md#step-1--resolve-the-target-pr-and-capture-the-head-sha)
@@ -204,6 +209,8 @@ fails when the workflow loses one of these:
   those caps before saving the key as `MAPS_TEST_KEY` in the `pr-sandbox-test` environment, which
   only workflows on `main` can use. Never put a developer's, preview or production key there.
 - **Read-only tokens**, given only to steps that run before any PR code.
+- **Only codeowners' runs**, checked before the test starts. The three runs and the Maps test key's
+  daily caps are shared, so nobody else can use them up by starting tests.
 - **A limit of three runs for each commit**, checked before the test starts.
 - **`cache-mode: none`**, because trusted builds restore from `main`'s cache.
 - **The workflow on `main`**, so a pull request can't change its own test.

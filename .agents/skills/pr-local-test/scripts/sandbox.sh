@@ -7,6 +7,7 @@
 #   sandbox.sh results <run-id> <pr> <sha> <new folder>
 #   sandbox.sh allow <run-id> <pr> <sha>          for the workflow: fails past the limit of runs
 #
+# Only a codeowner can start a run.
 # Set GH_REPO=<owner>/<name> to use a repository other than F3-Nation/f3-nation.
 set -euo pipefail
 
@@ -26,15 +27,24 @@ require_pr_and_sha() {
 }
 require_run_id() { [[ "$1" =~ ^[0-9]+$ ]] || die "'$1' isn't a run id"; }
 
+# Everyone named in CODEOWNERS on main, in lower case, as a JSON array. Fails when there is nobody,
+# or no answer from GitHub. A team isn't expanded, so its members can't start a run.
+codeowners() {
+  gh api "repos/$REPO/contents/.github/CODEOWNERS?ref=main" -H "Accept: application/vnd.github.raw" \
+    | jq -Rnce '[inputs | sub("#.*"; "") | scan("(?:^|\\s)@([^\\s/]+)(?=\\s|$)")[] | ascii_downcase]
+      | unique | select(length > 0)'
+}
+
 # The runs that count toward this commit's limit, for any pull request, as a JSON array. The list
 # isn't filtered by GitHub, which would then give only the newest 1,000. Only runs started by hand
 # on main count: a pull request can change its own copy of the workflow to run by itself, under any
-# title.
+# title. A run someone else started was refused, so it doesn't use up a codeowner's.
 runs_for() {
   gh api --method GET --paginate "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f per_page=100 \
-    | jq -s --arg title "^PR [1-9][0-9]* at $1\$" '[.[].workflow_runs[]
+    | jq -s --arg title "^PR [1-9][0-9]* at $1\$" --argjson owners "$2" '[.[].workflow_runs[]
       | select(.event == "workflow_dispatch" and .head_branch == "main")
-      | select((.display_title | test($title)) and .conclusion != "skipped")]'
+      | select((.display_title | test($title)) and .conclusion != "skipped")
+      | select((.actor.login // "" | ascii_downcase) as $who | $owners | index($who))]'
 }
 
 cmd_start() {
@@ -54,10 +64,15 @@ cmd_start() {
   { [ -f "$script" ] && [ -s "$script" ]; } || die "no check script at $script"
   [ "$(wc -c <"$script")" -le "$MAX_INPUT" ] || die "the check script is over $MAX_INPUT bytes; split it into two runs"
 
-  local head used id body
+  local owners me head used id body
+  # An early answer. The workflow checks this again, for a run started without this script.
+  owners=$(codeowners) || die "can't read who the codeowners are"
+  me=$(gh api user --jq .login) || die "can't read which GitHub account is signed in"
+  jq -e --arg me "$me" 'index($me | ascii_downcase)' <<<"$owners" >/dev/null \
+    || die "only a codeowner can start a test on GitHub, and @$me isn't one"
   head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha) || die "can't read PR #$pr"
   [ "$head" = "$sha" ] || die "PR #$pr is now at $head; review the new commits before testing them"
-  used=$(runs_for "$sha") || die "can't list earlier runs"
+  used=$(runs_for "$sha" "$owners") || die "can't list earlier runs"
   # An early answer. The workflow's own count is the one that holds when two people start a run.
   used=$(jq 'map(.run_attempt) | add // 0' <<<"$used")
   [ "$used" -lt "$MAX_RUNS" ] || die "this commit already had $used runs; report the remaining checks as not tested"
@@ -81,9 +96,14 @@ cmd_allow() {
   [ $# -eq 3 ] || die "usage: allow <run-id> <pr> <sha>"
   require_run_id "$1"
   require_pr_and_sha "$2" "$3"
-  local own runs used
+  local owners own runs used
+  owners=$(codeowners) || die "can't read who the codeowners are"
   own=$(gh api "repos/$REPO/actions/runs/$1") || die "can't read run $1"
-  runs=$(runs_for "$3") || die "can't list earlier runs"
+  # `actor` started the run and wrote its check script; `triggering_actor` started this attempt.
+  jq -e --argjson owners "$owners" '[.actor, .triggering_actor]
+    | all((.login // "" | ascii_downcase) as $who | $owners | index($who))' <<<"$own" >/dev/null \
+    || die "only a codeowner can start or rerun a test"
+  runs=$(runs_for "$3" "$owners") || die "can't list earlier runs"
   # A run that was started again since has a later time, but its earlier attempts still count.
   used=$(jq -e --argjson own "$own" 'def started: [.run_started_at, .id];
     map(select(.id != $own.id) | if started < ($own | started) then .run_attempt else .run_attempt - 1 end)
