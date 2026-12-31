@@ -28,6 +28,7 @@ import {
 import { orgTypeDisplay } from "@acme/shared/app/org-hierarchy";
 import { ORG_ALL_SORT_IDS } from "@acme/shared/app/org-sorting";
 import type { OrgAllSortId } from "@acme/shared/app/org-sorting";
+import { Permission } from "@acme/shared/app/permissions";
 import { OrgInsertSchema } from "@acme/validators";
 
 import { assertValidParentType } from "../assert-valid-parent-type";
@@ -42,6 +43,10 @@ import {
   moveAOLocsToNewRegion,
 } from "../lib/move-ao-locs-to-new-region";
 import { paginationFields, resolvePagination } from "../lib/pagination";
+import {
+  regionDetailsInputSchema,
+  saveRegionDetails,
+} from "../lib/region-details";
 import { notifyMapDataChange } from "../lib/webhook-events";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { orgAncestorName } from "../org-ancestor-name";
@@ -50,6 +55,7 @@ import type { Context } from "../shared";
 import {
   adminProcedure,
   editorProcedure,
+  permissionProcedure,
   protectedProcedure,
   publicReadProcedure,
 } from "../shared";
@@ -1174,6 +1180,51 @@ export const orgRouter = {
       }
 
       return { org: result ?? null };
+    }),
+  saveRegionDetails: permissionProcedure(
+    Permission.EntitiesManage,
+    Permission.SecurityManage,
+  )
+    .meta({ actsForUser: true })
+    .input(regionDetailsInputSchema)
+    .route({
+      method: "PATCH",
+      path: "/region/{id}",
+      tags: ["org"],
+      summary: "Save region details and admins",
+      description:
+        "Update a region's details and, with `admins`, who holds the admin role on it, in one transaction: either everything is saved or nothing is. " +
+        "Fields left out keep their stored value. An org that isn't a region, or a chosen admin who doesn't exist, returns BAD_REQUEST. " +
+        "The list may end up with no admin. Requires a person: accepts calls made on behalf of a user by an API key that may act for users, and refuses a key acting as itself with ACTING_USER_REQUIRED.",
+    })
+    .output(
+      z.object({
+        org: z
+          .object({
+            id: z.number().describe("Organization ID"),
+            name: z.string().describe("Region name"),
+            description: z.string().nullable().describe("Region description"),
+            website: z.string().nullable().describe("Region website"),
+            email: z.string().nullable().describe("Region email"),
+            twitter: z.string().nullable().describe("Region Twitter"),
+            facebook: z.string().nullable().describe("Region Facebook"),
+            instagram: z.string().nullable().describe("Region Instagram"),
+            logoUrl: z.string().nullable().describe("Region logo URL"),
+            meta: z
+              .record(z.string(), z.unknown())
+              .nullable()
+              .describe("Region metadata"),
+          })
+          .describe("The region as saved"),
+        adminUserIds: z
+          .array(z.number())
+          .describe("Every user with the admin role on the region itself"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      const saved = await saveRegionDetails(ctx, input);
+      notifyMapDataChange({ type: "org.updated", orgId: saved.org.id });
+      return saved;
     }),
   mine: protectedProcedure
     .route({

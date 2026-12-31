@@ -153,6 +153,15 @@ The API checks that value while holding the event row lock. If the dates
 differ, reopen the series to review the current date instead of retrying
 the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
 
+### Region settings
+
+Edit Region saves through `PATCH /v1/org/region/{id}` as the submitting member,
+in one call for the details and the admin list. The endpoint refuses the bot's
+key acting as itself with `ACTING_USER_REQUIRED`. `admins.managedUserIds` lists
+the admins the form showed plus the members chosen, and the API leaves every
+other admin alone. See
+[Region settings in Slack](../../../docs/specs/slack-region-settings.md).
+
 ### AOs
 
 Edit AO leaves out the AO's website, phone and social links, which its form

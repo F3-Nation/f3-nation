@@ -1,0 +1,508 @@
+import { vi } from "vitest";
+
+const { mockLimit, mockNotifyMapDataChange } = vi.hoisted(() => ({
+  mockLimit: vi.fn(),
+  mockNotifyMapDataChange: vi.fn(),
+}));
+
+vi.mock("@orpc/experimental-ratelimit/memory", () => ({
+  MemoryRatelimiter: vi.fn(function () {
+    return { limit: mockLimit };
+  }),
+}));
+
+vi.mock("../lib/webhook-events", () => ({
+  notifyMapDataChange: mockNotifyMapDataChange,
+}));
+
+import { randomUUID } from "node:crypto";
+import { asc, eq, schema, sql } from "@acme/db";
+import type { UserRole } from "@acme/shared/app/enums";
+import { createRouterClient } from "@orpc/server";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { router } from "../index";
+import {
+  cleanup,
+  db,
+  getOrCreateF3NationOrg,
+  getOrCreateRoles,
+  mockAuthWithSession,
+  uniqueId,
+} from "../__tests__/test-utils";
+
+const createdKeyIds: number[] = [];
+const createdUserIds: number[] = [];
+const createdOrgIds: number[] = [];
+
+let nationId: number;
+
+const roleId = async (name: UserRole): Promise<number> => {
+  const [existing] = await db
+    .select({ id: schema.roles.id })
+    .from(schema.roles)
+    .where(eq(schema.roles.name, name));
+  if (existing) return existing.id;
+  const [created] = await db
+    .insert(schema.roles)
+    .values({ name })
+    .returning({ id: schema.roles.id });
+  return created!.id;
+};
+
+const createOrg = async (
+  values: Partial<typeof schema.orgs.$inferInsert> = {},
+): Promise<number> => {
+  const [org] = await db
+    .insert(schema.orgs)
+    .values({
+      name: `Region details ${uniqueId()}`,
+      orgType: "region",
+      parentId: nationId,
+      isActive: true,
+      ...values,
+    })
+    .returning({ id: schema.orgs.id });
+  createdOrgIds.push(org!.id);
+  return org!.id;
+};
+
+const createUser = async (): Promise<number> => {
+  const [user] = await db
+    .insert(schema.users)
+    .values({ email: `region-details-${uniqueId()}@example.com` })
+    .returning({ id: schema.users.id });
+  createdUserIds.push(user!.id);
+  return user!.id;
+};
+
+const grant = async (userId: number, role: UserRole, orgId: number) => {
+  await db
+    .insert(schema.rolesXUsersXOrg)
+    .values({ userId, roleId: await roleId(role), orgId });
+};
+
+const createUserWithRole = async (role: UserRole, orgId: number) => {
+  const userId = await createUser();
+  await grant(userId, role, orgId);
+  return userId;
+};
+
+const createKey = async (grants: { role: UserRole; orgId: number }[]) => {
+  const key = `region-details-test-${randomUUID()}`;
+  const [row] = await db
+    .insert(schema.apiKeys)
+    .values({ name: "region details key", ownerId: await createUser(), key })
+    .returning({ id: schema.apiKeys.id });
+  createdKeyIds.push(row!.id);
+  for (const { role, orgId } of grants) {
+    await db
+      .insert(schema.rolesXApiKeysXOrg)
+      .values({ apiKeyId: row!.id, roleId: await roleId(role), orgId });
+  }
+  return key;
+};
+
+const clientWith = (key: string, actingUserId?: number) =>
+  createRouterClient(router, {
+    context: {
+      reqHeaders: new Headers({
+        authorization: `Bearer ${key}`,
+        client: "f3-nation-slack-bot",
+        ...(actingUserId !== undefined && {
+          "acting-user-id": String(actingUserId),
+        }),
+      }),
+    },
+  });
+
+/** The bot's call for one member, with a key that may act for users nationwide. */
+const actingAs = async (userId: number) =>
+  clientWith(
+    await createKey([{ role: "act_for_users", orgId: nationId }]),
+    userId,
+  );
+
+const storedOrg = async (id: number) => {
+  const [org] = await db
+    .select()
+    .from(schema.orgs)
+    .where(eq(schema.orgs.id, id));
+  return org!;
+};
+
+/** Every role held on the org, as `role:userId`. */
+const storedRoles = async (orgId: number) => {
+  const rows = await db
+    .select({
+      userId: schema.rolesXUsersXOrg.userId,
+      role: schema.roles.name,
+    })
+    .from(schema.rolesXUsersXOrg)
+    .innerJoin(schema.roles, eq(schema.roles.id, schema.rolesXUsersXOrg.roleId))
+    .where(eq(schema.rolesXUsersXOrg.orgId, orgId))
+    .orderBy(asc(schema.rolesXUsersXOrg.userId), asc(schema.roles.name));
+  return rows.map(({ role, userId }) => `${role}:${userId}`);
+};
+
+beforeAll(async () => {
+  await getOrCreateRoles();
+  nationId = (await getOrCreateF3NationOrg()).id;
+});
+
+beforeEach(async () => {
+  vi.clearAllMocks();
+  await mockAuthWithSession(null);
+  mockLimit.mockResolvedValue({
+    success: true,
+    limit: 10,
+    remaining: 9,
+    reset: Date.now() + 60000,
+  });
+});
+
+afterAll(async () => {
+  for (const id of createdKeyIds) await cleanup.apiKey(id);
+  for (const id of createdUserIds) await cleanup.user(id);
+  for (const id of createdOrgIds.reverse()) await cleanup.org(id);
+}, 30000);
+
+describe("org.saveRegionDetails", () => {
+  it("stores the details a region admin sends and names them in history", async () => {
+    const regionId = await createOrg({ phone: "555-0100" });
+    const admin = await createUserWithRole("admin", regionId);
+    const details = {
+      name: "Synthetic Region",
+      description: "Synthetic description",
+      website: "https://example.com/region",
+      email: "region@example.com",
+      twitter: "@synthetic",
+      facebook: "synthetic page",
+      instagram: "synthetic.ig",
+      logoUrl: "https://example.com/logo.png",
+    };
+
+    const { org } = await (
+      await actingAs(admin)
+    ).org.saveRegionDetails({ id: regionId, ...details });
+
+    expect(org).toMatchObject({ id: regionId, ...details });
+    expect(await storedOrg(regionId)).toMatchObject({
+      ...details,
+      phone: "555-0100",
+    });
+    const history = await db.execute<{ changed_by: number | null }>(sql`
+      SELECT changed_by FROM public_history.orgs
+      WHERE row_id = ${String(regionId)} AND op = 'U'`);
+    expect([...history]).toEqual([{ changed_by: admin }]);
+    expect(mockNotifyMapDataChange).toHaveBeenCalledExactlyOnceWith({
+      type: "org.updated",
+      orgId: regionId,
+    });
+  });
+
+  describe("who may save", () => {
+    const expectRefused = async (
+      client: Awaited<ReturnType<typeof actingAs>>,
+      id: number,
+      code: string,
+    ) => {
+      const before = await storedOrg(id);
+      await expect(
+        client.org.saveRegionDetails({ id, name: "Refused" }),
+      ).rejects.toMatchObject({ code });
+      expect(await storedOrg(id)).toEqual(before);
+      expect(mockNotifyMapDataChange).not.toHaveBeenCalled();
+    };
+
+    it("accepts an admin of an org above the region", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", nationId);
+      await (
+        await actingAs(admin)
+      ).org.saveRegionDetails({ id: regionId, name: "Saved from above" });
+      expect((await storedOrg(regionId)).name).toBe("Saved from above");
+    });
+
+    it("refuses an editor of the region", async () => {
+      const regionId = await createOrg();
+      const editor = await createUserWithRole("editor", regionId);
+      await expectRefused(await actingAs(editor), regionId, "UNAUTHORIZED");
+    });
+
+    it("refuses another region's admin", async () => {
+      const regionId = await createOrg();
+      const outsider = await createUserWithRole("admin", await createOrg());
+      await expectRefused(await actingAs(outsider), regionId, "UNAUTHORIZED");
+    });
+
+    it("refuses an admin key that names no acting user", async () => {
+      const regionId = await createOrg();
+      const key = await createKey([
+        { role: "admin", orgId: nationId },
+        { role: "act_for_users", orgId: nationId },
+      ]);
+      await expectRefused(clientWith(key), regionId, "ACTING_USER_REQUIRED");
+    });
+
+    it("refuses a region outside the key's delegation scope", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      await grant(admin, "admin", nationId);
+      const key = await createKey([
+        { role: "act_for_users", orgId: await createOrg() },
+      ]);
+      await expectRefused(clientWith(key, admin), regionId, "UNAUTHORIZED");
+    });
+
+    it("refuses an org that isn't a region", async () => {
+      const aoId = await createOrg({
+        orgType: "ao",
+        parentId: await createOrg(),
+      });
+      const admin = await createUserWithRole("admin", aoId);
+      await expectRefused(await actingAs(admin), aoId, "BAD_REQUEST");
+    });
+
+    it("reports a region that doesn't exist", async () => {
+      const admin = await createUserWithRole("admin", await createOrg());
+      await expect(
+        (await actingAs(admin)).org.saveRegionDetails({
+          id: 2_147_483_647,
+          name: "Missing",
+        }),
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+    });
+  });
+
+  it("adds the PAX Vault filter without touching the region's other metadata", async () => {
+    const meta = {
+      password_vault_enabled: true,
+      firstEventNotificationSent: true,
+      region_default_pv_filters: "old=1",
+    };
+    const regionId = await createOrg({ meta });
+    const admin = await createUserWithRole("admin", regionId);
+
+    await (
+      await actingAs(admin)
+    ).org.saveRegionDetails({
+      id: regionId,
+      meta: { region_default_pv_filters: "year=2026" },
+    });
+
+    expect((await storedOrg(regionId)).meta).toEqual({
+      ...meta,
+      region_default_pv_filters: "year=2026",
+    });
+  });
+
+  it.each([
+    ["no metadata", null],
+    ["a JSON null as metadata", sql`'null'::jsonb`],
+  ])("stores the PAX Vault filter on a region with %s", async (_, meta) => {
+    const regionId = await createOrg();
+    await db
+      .update(schema.orgs)
+      .set({ meta })
+      .where(eq(schema.orgs.id, regionId));
+    const admin = await createUserWithRole("admin", regionId);
+    await (
+      await actingAs(admin)
+    ).org.saveRegionDetails({
+      id: regionId,
+      meta: { region_default_pv_filters: "year=2026" },
+    });
+    expect((await storedOrg(regionId)).meta).toEqual({
+      region_default_pv_filters: "year=2026",
+    });
+  });
+
+  it("refuses any other metadata key", async () => {
+    const regionId = await createOrg({ meta: { mapSeed: true } });
+    const admin = await createUserWithRole("admin", regionId);
+    const meta = {
+      region_default_pv_filters: "year=2026",
+      password_vault_enabled: true,
+    };
+    await expect(
+      (await actingAs(admin)).org.saveRegionDetails({ id: regionId, meta }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await storedOrg(regionId)).meta).toEqual({ mapSeed: true });
+  });
+
+  it("clears blank fields and keeps the ones left out", async () => {
+    const kept = { name: "Kept", logoUrl: "https://example.com/kept.png" };
+    const regionId = await createOrg({
+      ...kept,
+      description: "Old",
+      website: "https://example.com",
+      email: "old@example.com",
+      twitter: "@old",
+      facebook: "old",
+      instagram: "old",
+    });
+    const admin = await createUserWithRole("admin", regionId);
+    await (
+      await actingAs(admin)
+    ).org.saveRegionDetails({
+      id: regionId,
+      description: " ",
+      website: "",
+      email: "",
+      twitter: null,
+      facebook: null,
+    });
+    expect(await storedOrg(regionId)).toMatchObject({
+      ...kept,
+      description: null,
+      website: null,
+      email: null,
+      twitter: null,
+      facebook: null,
+      instagram: "old",
+    });
+  });
+
+  describe("the admin list", () => {
+    it("changes only the managed users' admin role", async () => {
+      const regionId = await createOrg();
+      const [acting, removed, kept, elsewhere] = [
+        await createUserWithRole("admin", regionId),
+        await createUserWithRole("admin", regionId),
+        await createUserWithRole("admin", regionId),
+        await createUserWithRole("admin", regionId),
+      ];
+      await grant(removed, "editor", regionId);
+      const otherRegionId = await createOrg();
+      await grant(removed, "admin", otherRegionId);
+      const added = await createUser();
+
+      const { adminUserIds } = await (
+        await actingAs(acting)
+      ).org.saveRegionDetails({
+        id: regionId,
+        admins: {
+          managedUserIds: [acting, removed, kept, added],
+          adminUserIds: [acting, kept, added],
+        },
+      });
+
+      expect(adminUserIds).toEqual([acting, kept, elsewhere, added]);
+      expect(await storedRoles(regionId)).toEqual([
+        `admin:${acting}`,
+        `editor:${removed}`,
+        `admin:${kept}`,
+        `admin:${elsewhere}`,
+        `admin:${added}`,
+      ]);
+      expect(await storedRoles(otherRegionId)).toEqual([`admin:${removed}`]);
+      const history = await db.execute<{
+        op: string;
+        changed_by: number | null;
+      }>(sql`
+        SELECT op, changed_by FROM public_history.roles_x_users_x_org
+        WHERE changed_by = ${acting} ORDER BY op`);
+      expect([...history]).toEqual([
+        { op: "D", changed_by: acting },
+        { op: "I", changed_by: acting },
+      ]);
+    });
+
+    it("leaves the list alone when it isn't sent", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      await (
+        await actingAs(admin)
+      ).org.saveRegionDetails({ id: regionId, name: "Renamed" });
+      expect(await storedRoles(regionId)).toEqual([`admin:${admin}`]);
+    });
+
+    it("lets the acting admin remove themself, even as the last admin", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      await (
+        await actingAs(admin)
+      ).org.saveRegionDetails({
+        id: regionId,
+        admins: { managedUserIds: [admin], adminUserIds: [] },
+      });
+      expect(await storedRoles(regionId)).toEqual([]);
+    });
+
+    it("saves nothing when a new admin doesn't exist", async () => {
+      const regionId = await createOrg({ name: "Unchanged" });
+      const admin = await createUserWithRole("admin", regionId);
+      await expect(
+        (await actingAs(admin)).org.saveRegionDetails({
+          id: regionId,
+          name: "Half saved",
+          admins: {
+            managedUserIds: [admin, 2_147_483_647],
+            adminUserIds: [2_147_483_647],
+          },
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect((await storedOrg(regionId)).name).toBe("Unchanged");
+      expect(await storedRoles(regionId)).toEqual([`admin:${admin}`]);
+      expect(mockNotifyMapDataChange).not.toHaveBeenCalled();
+    });
+
+    it("refuses an admin outside the managed users", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      const unmanaged = await createUser();
+      await expect(
+        (await actingAs(admin)).org.saveRegionDetails({
+          id: regionId,
+          admins: {
+            managedUserIds: [admin],
+            adminUserIds: [admin, unmanaged],
+          },
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await storedRoles(regionId)).toEqual([`admin:${admin}`]);
+    });
+
+    it("never gives the act-for-users role or changes one already held", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      const target = await createUserWithRole("act_for_users", regionId);
+      const added = await createUser();
+      const smuggled = {
+        managedUserIds: [target, added],
+        adminUserIds: [added],
+        roleName: "act_for_users",
+        roleId: await roleId("act_for_users"),
+      };
+
+      await (
+        await actingAs(admin)
+      ).org.saveRegionDetails({ id: regionId, admins: smuggled });
+
+      expect(await storedRoles(regionId)).toEqual([
+        `admin:${admin}`,
+        `act_for_users:${target}`,
+        `admin:${added}`,
+      ]);
+    });
+  });
+
+  it("reports a database fault without its details", async () => {
+    const regionId = await createOrg({ name: "Unchanged" });
+    const admin = await createUserWithRole("admin", regionId);
+    await expect(
+      (await actingAs(admin)).org.saveRegionDetails({
+        id: regionId,
+        name: "Lost",
+        // Postgres refuses a NUL character in text.
+        description: "nul \u0000 character",
+      }),
+    ).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "Unable to save the region",
+    });
+    expect((await storedOrg(regionId)).name).toBe("Unchanged");
+    expect(mockNotifyMapDataChange).not.toHaveBeenCalled();
+  });
+});

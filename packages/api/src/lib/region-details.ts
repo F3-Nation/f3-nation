@@ -1,0 +1,245 @@
+import { ORPCError } from "@orpc/server";
+import { z } from "zod";
+
+import { and, asc, eq, inArray, schema, sql } from "@acme/db";
+import { websiteUrlSchema } from "@acme/validators";
+
+import { actingUserRequired } from "../acting-user";
+import { logError } from "../logger";
+import type { Context } from "../shared";
+import { getPgError, isForeignKeyViolationError } from "./user";
+
+const MAX_ID = 2_147_483_647;
+
+const idSchema = z.number().int().min(1).max(MAX_ID);
+
+/** Keeps the lists far below Postgres' limit on bind parameters. */
+const MAX_LISTED_USERS = 1000;
+
+const userIdsSchema = z.array(idSchema).max(MAX_LISTED_USERS);
+
+const optionalText = (description: string) =>
+  z
+    .string()
+    .trim()
+    .transform((value) => value || null)
+    .nullable()
+    .optional()
+    .describe(`${description} Null or blank clears it; omit it to keep it.`);
+
+export const regionDetailsInputSchema = z.object({
+  // Text when it comes from the URL.
+  id: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_ID)
+    .describe("The region's organization ID"),
+  name: z.string().trim().min(1).optional().describe("Region name"),
+  description: optionalText("Region description."),
+  website: websiteUrlSchema
+    .nullable()
+    .optional()
+    .describe(
+      "Region website, an http or https URL. Null or blank clears it; omit it to keep it.",
+    ),
+  email: z
+    .union([z.literal("").transform(() => null), z.email()])
+    .nullable()
+    .optional()
+    .describe(
+      "Region email address. Null or blank clears it; omit it to keep it.",
+    ),
+  twitter: optionalText("Region Twitter link or handle, as typed."),
+  facebook: optionalText("Region Facebook link or name, as typed."),
+  instagram: optionalText("Region Instagram link or handle, as typed."),
+  logoUrl: z
+    .url({ protocol: /^https?$/ })
+    .optional()
+    .describe("URL of an already uploaded logo. Omit it to keep the logo."),
+  meta: z
+    .strictObject({
+      region_default_pv_filters: z
+        .string()
+        .min(1)
+        .describe("Query string of the region's default PAX Vault filters"),
+    })
+    .optional()
+    .describe(
+      "Region metadata to set. Other stored keys stay as they are, and any other key is refused.",
+    ),
+  admins: z
+    .object({
+      managedUserIds: userIdsSchema.describe(
+        "User IDs whose admin role this call decides. Everyone else's is left alone.",
+      ),
+      adminUserIds: userIdsSchema.describe(
+        "Which of managedUserIds should be admins of the region; the rest stop being admins of it",
+      ),
+    })
+    .refine(
+      ({ managedUserIds, adminUserIds }) => {
+        const managed = new Set(managedUserIds);
+        return adminUserIds.every((id) => managed.has(id));
+      },
+      {
+        path: ["adminUserIds"],
+        error: "Every adminUserIds entry must also be in managedUserIds",
+      },
+    )
+    .optional()
+    .describe(
+      "Changes to who holds the admin role on the region itself. Omit it to keep the list.",
+    ),
+});
+
+export type RegionDetailsInput = z.infer<typeof regionDetailsInputSchema>;
+
+type Tx = Parameters<Parameters<Context["db"]["transaction"]>[0]>[0];
+
+const regionAdminIds = async (tx: Tx, regionId: number, adminRoleId: number) =>
+  (
+    await tx
+      .select({ userId: schema.rolesXUsersXOrg.userId })
+      .from(schema.rolesXUsersXOrg)
+      .where(
+        and(
+          eq(schema.rolesXUsersXOrg.orgId, regionId),
+          eq(schema.rolesXUsersXOrg.roleId, adminRoleId),
+        ),
+      )
+      .orderBy(asc(schema.rolesXUsersXOrg.userId))
+  ).map(({ userId }) => userId);
+
+/** Writes only the difference, so history shows who really gained or lost the role. */
+const saveAdmins = async (
+  tx: Tx,
+  regionId: number,
+  adminRoleId: number,
+  admins: NonNullable<RegionDetailsInput["admins"]>,
+) => {
+  const wanted = new Set(admins.adminUserIds);
+  const current = new Set(await regionAdminIds(tx, regionId, adminRoleId));
+  const toAdd = [...wanted].filter((id) => !current.has(id));
+  const toRemove = admins.managedUserIds.filter(
+    (id) => current.has(id) && !wanted.has(id),
+  );
+
+  if (toRemove.length > 0) {
+    await tx
+      .delete(schema.rolesXUsersXOrg)
+      .where(
+        and(
+          eq(schema.rolesXUsersXOrg.orgId, regionId),
+          eq(schema.rolesXUsersXOrg.roleId, adminRoleId),
+          inArray(schema.rolesXUsersXOrg.userId, toRemove),
+        ),
+      );
+  }
+  if (toAdd.length > 0) {
+    // Other endpoints grant roles without this region's lock, so one of these
+    // users may have become an admin since the list was read.
+    await tx
+      .insert(schema.rolesXUsersXOrg)
+      .values(
+        toAdd.map((userId) => ({
+          userId,
+          orgId: regionId,
+          roleId: adminRoleId,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+};
+
+/**
+ * Saves a region's details and, when sent, the admin role of the users the
+ * caller manages. Everything is stored or nothing is.
+ */
+export const saveRegionDetails = async (
+  ctx: Context & {
+    assertPermissionsOnOrg: (
+      orgId: number,
+      executor: Pick<Context["db"], "execute">,
+    ) => Promise<void>;
+  },
+  { id, meta, admins, ...details }: RegionDetailsInput,
+) => {
+  // This can give and take away the admin role, so a person must be asking.
+  // An API key acting as itself has no one to name in history.
+  if (ctx.session?.apiKey && !ctx.session.delegation) {
+    throw actingUserRequired(
+      "Region details can only be saved by or on behalf of a person",
+    );
+  }
+
+  try {
+    return await ctx.db.transaction(async (tx) => {
+      const [region] = await tx
+        .select({ orgType: schema.orgs.orgType })
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, id))
+        .for("update");
+      if (!region) {
+        throw new ORPCError("NOT_FOUND", { message: "Region not found" });
+      }
+      await ctx.assertPermissionsOnOrg(id, tx);
+      if (region.orgType !== "region") {
+        throw new ORPCError("BAD_REQUEST", {
+          message: "This organization is not a region",
+        });
+      }
+
+      const changes = {
+        ...details,
+        // A stored JSON null is not SQL NULL, and `||` would make an array of it.
+        ...(meta && {
+          meta: sql`(CASE WHEN jsonb_typeof(${schema.orgs.meta}) = 'object'
+            THEN ${schema.orgs.meta} ELSE '{}'::jsonb END) || ${JSON.stringify(meta)}::jsonb`,
+        }),
+      };
+      if (
+        Object.values<unknown>(changes).some((value) => value !== undefined)
+      ) {
+        await tx.update(schema.orgs).set(changes).where(eq(schema.orgs.id, id));
+      }
+
+      const [adminRole] = await tx
+        .select({ id: schema.roles.id })
+        .from(schema.roles)
+        .where(eq(schema.roles.name, "admin"))
+        .orderBy(asc(schema.roles.id))
+        .limit(1);
+      if (!adminRole) {
+        throw new ORPCError("INTERNAL_SERVER_ERROR", {
+          message: "The admin role is missing",
+        });
+      }
+      if (admins) await saveAdmins(tx, id, adminRole.id, admins);
+
+      const [org] = await tx
+        .select()
+        .from(schema.orgs)
+        .where(eq(schema.orgs.id, id));
+      return {
+        org: org!,
+        adminUserIds: await regionAdminIds(tx, id, adminRole.id),
+      };
+    });
+  } catch (error) {
+    if (error instanceof ORPCError) throw error;
+    if (isForeignKeyViolationError(error)) {
+      throw new ORPCError("BAD_REQUEST", {
+        message: "One of the chosen admins no longer has an F3 account",
+      });
+    }
+    // The raw error can carry the email being saved, so only its SQLSTATE is logged.
+    logError("api.org.save_region_details_failed", {
+      orgId: id,
+      code: getPgError(error)?.code,
+    });
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "Unable to save the region",
+    });
+  }
+};
