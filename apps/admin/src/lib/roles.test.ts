@@ -23,6 +23,7 @@ describe("ROLES_IN_DISPLAY_ORDER", () => {
       "password_reader",
       "act_for_users",
       "strava_credentials",
+      "achievement_awards",
       "user",
     ]);
     expect([...ROLES_IN_DISPLAY_ORDER].sort()).toEqual([...UserRole].sort());

@@ -22,7 +22,7 @@ import type { AppDb } from "@acme/db/client";
 import { db } from "@acme/db/client";
 import { env } from "@acme/env";
 import type { Permission } from "@acme/shared/app/permissions";
-import { roleHasPermission } from "@acme/shared/app/permissions";
+import { isServiceRole, roleHasPermission } from "@acme/shared/app/permissions";
 import { isNationAdminFromSession } from "@acme/shared/app/role-checks";
 import { getTrustedClientIp } from "@acme/shared/common/client-ip";
 import { isDevelopment } from "@acme/shared/common/constants";
@@ -673,21 +673,19 @@ const getSession = async ({ context }: { context: BaseContext }) => {
     });
   }
 
-  // editor and admin authorize what their permissions allow. strava_credentials
-  // authorizes only the Strava endpoints. Any other role name on a key is ignored.
+  // editor and admin authorize what their permissions allow. A service role
+  // authorizes only its own endpoints. Any other role name on a key is ignored.
   const authorizing = grants.filter(
     (grant) => grant.roleName === "editor" || grant.roleName === "admin",
   );
-  const stravaGrants = grants.filter(
-    (grant) => grant.roleName === "strava_credentials",
-  );
-  const orgRoles = [...authorizing, ...stravaGrants];
+  const serviceGrants = grants.filter((grant) => isServiceRole(grant.roleName));
+  const orgRoles = [...authorizing, ...serviceGrants];
 
   // A key with none of those grants authorizes nothing, so it resolves to no
   // session and its caller is treated as anonymous. A session with `user` set
   // would pass `protectedProcedure` and see the fields reads hide from
-  // anonymous callers. A key that holds only strava_credentials keeps the
-  // role (so the Strava endpoints can see it) and leaves `user` unset.
+  // anonymous callers. A key that holds only service roles keeps them (so
+  // their endpoints can see them) and leaves `user` unset.
   if (orgRoles.length === 0) {
     logInfo("api.auth.api_key_without_roles", {
       apiKeyId: apiKeyRecord.apiKeyId,
