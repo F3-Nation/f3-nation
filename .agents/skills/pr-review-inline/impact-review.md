@@ -67,15 +67,15 @@ comment** says where it stands: a PR conversation comment with a `<!-- pr-review
 line, written by a codeowner or the account you post as; anyone can type a marker. It is never a
 finding, so leave it out of `OPEN_EXISTING`.
 
-| On the PR                                                           | What to do                                                      | Review the code? |
-| ------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------- |
-| No label and no impact comment, and no criterion is met             | Nothing. Say so in the report.                                  | Yes              |
-| No label and no impact comment, and a criterion is met              | [Ask](#ask)                                                     | No               |
-| Denied, and the author has pushed or replied since                  | [Ask again](#ask-again) with a new message                      | No               |
-| Label, and the newest impact comment isn't an approval              | [Check for a decision](#check-for-a-decision). Don't ask again. | Once approved    |
-| Approved, and nothing flagged has changed since the approved commit | Nothing                                                         | Yes              |
-| Approved, then a push changed what was flagged                      | [Ask](#ask) again with a new message                            | No               |
-| An impact comment with no approval, and no label                    | It was removed without a decision: add the label again          | Once approved    |
+| On the PR                                                           | What to do                                                                   | Review the code? |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ---------------- |
+| No label and no impact comment, and no criterion is met             | Nothing. Say so in the report.                                               | Yes              |
+| No label and no impact comment, and a criterion is met              | [Ask](#ask)                                                                  | No               |
+| Denied, and the author has pushed or replied since                  | [Ask again](#ask-again) with a new message                                   | No               |
+| Label, and the newest impact comment isn't an approval              | [Check for a decision](#check-for-a-decision). Ask again only if it says so. | Once approved    |
+| Approved, and nothing flagged has changed since the approved commit | Nothing                                                                      | Yes              |
+| Approved, then a push changed what was flagged                      | [Ask](#ask) again with a new message                                         | No               |
+| An impact comment with no approval, and no label                    | It was removed without a decision: add the label again                       | Once approved    |
 
 ## Ask
 
