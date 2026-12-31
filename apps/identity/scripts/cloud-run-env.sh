@@ -288,7 +288,7 @@ if SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
   :
 elif grep -qi 'not found' "$SA_LOOKUP_ERR"; then
   rm -f "$SA_LOOKUP_ERR"
-  echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Deploy it once first; nothing was changed." >&2
+  echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Create it on a placeholder image, running as $EXPECTED_SA, first (apps/identity/README.md, Deployment); nothing was changed." >&2
   exit 1
 else
   cat "$SA_LOOKUP_ERR" >&2
