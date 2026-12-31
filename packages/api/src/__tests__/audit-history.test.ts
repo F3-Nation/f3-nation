@@ -17,6 +17,12 @@ import {
 // Literal approved spec matrix: [primary key in declared order, ignore, redact].
 // Do not derive this expectation from the schema or migration under test.
 const approvedTracking = {
+  account_merge_request_emails: [
+    ["id"],
+    ["updated"],
+    ["code_hash", "decline_token_hash"],
+  ],
+  account_merge_requests: [["id"], ["updated"], []],
   achievements: [["id"], ["updated"], []],
   achievements_x_users: [
     ["achievement_id", "user_id", "award_year", "award_period"],
@@ -43,6 +49,7 @@ const approvedTracking = {
   permissions: [["id"], ["updated"], []],
   positions: [["id"], ["updated"], []],
   positions_x_orgs_x_users: [["position_id", "org_id", "user_id"], [], []],
+  retired_emails: [["email"], [], []],
   roles: [["id"], ["updated"], []],
   roles_x_api_keys_x_org: [["role_id", "api_key_id", "org_id"], [], []],
   roles_x_permissions: [["role_id", "permission_id"], [], []],
@@ -599,7 +606,7 @@ describe("audit history migration (#664)", () => {
       expect(captured?.count).toBe(1);
     }));
 
-  it("gives the audit helpers to the owner of the tracked tables", async () => {
+  it("gives the audit helpers and every tracked table to one owner", async () => {
     const owners = await db.execute<{ owner: string }>(sql`
       SELECT DISTINCT pg_get_userbyid(nspowner) AS owner
       FROM pg_namespace WHERE nspname IN ('audit', 'public_history')
@@ -607,8 +614,9 @@ describe("audit history migration (#664)", () => {
       SELECT pg_get_userbyid(p.proowner) FROM pg_proc p
       JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'audit'
       UNION
-      SELECT pg_get_userbyid(relowner) FROM pg_class
-      WHERE oid = 'public.users'::regclass`);
+      SELECT pg_get_userbyid(c.relowner) FROM pg_class c
+      JOIN pg_trigger t ON t.tgrelid = c.oid
+      WHERE t.tgname LIKE 'zz\\_audit\\_%'`);
     expect(owners).toHaveLength(1);
   });
 
@@ -971,6 +979,57 @@ describe("audit history migration (#664)", () => {
       expect(JSON.stringify(rows)).not.toContain("synthetic-matrix");
     }));
 
+  it("masks both hashes of a real account merge email", async () =>
+    fixture(async (tx) => {
+      const [email] = await tx.execute<{ id: number }>(sql`
+        WITH kept AS (
+          INSERT INTO public.users (email)
+          VALUES ('audit-merge@example.test') RETURNING id
+        ), request AS (
+          INSERT INTO public.account_merge_requests (kept_user_id, expires_at)
+          SELECT id, now() FROM kept RETURNING id
+        )
+        INSERT INTO public.account_merge_request_emails
+          (request_id, old_email, code_hash, code_expires_at, decline_token_hash)
+        SELECT id, 'audit-old@example.test', 'synthetic-code-old', now(),
+          'synthetic-decline-old'
+        FROM request RETURNING id`);
+      if (!email) throw new Error("insert returned no row");
+      await tx.execute(sql`
+        UPDATE public.account_merge_request_emails
+        SET code_hash = 'synthetic-code-new' WHERE id = ${email.id}`);
+      await tx.execute(sql`
+        UPDATE public.account_merge_request_emails
+        SET decline_token_hash = 'synthetic-decline-new' WHERE id = ${email.id}`);
+      await tx.execute(sql`
+        DELETE FROM public.account_merge_request_emails WHERE id = ${email.id}`);
+
+      const rows = await tx.execute<History>(sql`
+        SELECT * FROM public_history.account_merge_request_emails
+        WHERE row_id = ${String(email.id)} ORDER BY id`);
+
+      const masked = {
+        code_hash: "[redacted]",
+        decline_token_hash: "[redacted]",
+      };
+      const changed = "[redacted: changed]";
+      expect(rows).toMatchObject([
+        { op: "I", old_row: null, new_row: masked },
+        {
+          op: "U",
+          old_row: masked,
+          new_row: { ...masked, code_hash: changed },
+        },
+        {
+          op: "U",
+          old_row: masked,
+          new_row: { ...masked, decline_token_hash: changed },
+        },
+        { op: "D", old_row: masked, new_row: null },
+      ]);
+      expect(JSON.stringify(rows)).not.toContain("synthetic-");
+    }));
+
   it("removes inherited default table/sequence grants and history schema CREATE", async () =>
     fixture(async (tx) => {
       await tx.execute(sql`CREATE ROLE audit_default_writer NOLOGIN`);
@@ -1133,7 +1192,7 @@ describe("audit history migration (#664)", () => {
       }
     }));
 
-  it("enforces history grants for all 24 tracked tables and permits source writers through the trigger", async () =>
+  it("enforces history grants for every tracked table and permits source writers through the trigger", async () =>
     fixture(async (tx) => {
       // All synthetic roles are transaction-scoped and rolled back with the fixture.
       await tx.execute(sql`CREATE ROLE audit_test_writer NOLOGIN`);
@@ -1161,22 +1220,8 @@ describe("audit history migration (#664)", () => {
       );
       // Re-enable tracking to verify cleanup of non-owner history grants.
       for (const table of tables) {
-        const columns = await tx.execute<{
-          updated: boolean;
-        }>(sql`SELECT EXISTS (
-        SELECT FROM information_schema.columns WHERE table_schema='public'
-        AND table_name=${table} AND column_name='updated') AS updated`);
-        const ignored = columns[0]?.updated
-          ? table === "orgs"
-            ? ["updated", "ao_count"]
-            : ["updated"]
-          : [];
-        const masked =
-          table === "api_keys"
-            ? ["key"]
-            : table === "update_requests"
-              ? ["token"]
-              : [];
+        const [, ignored, masked] =
+          approvedTracking[table as keyof typeof approvedTracking];
         await tx.execute(sql`SELECT audit.enable_tracking(${`public.${table}`}::regclass,
         ${`{${ignored.join(",")}}`}::text[], ${`{${masked.join(",")}}`}::text[])`);
       }
