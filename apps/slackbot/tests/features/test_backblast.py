@@ -2485,8 +2485,9 @@ def test_a_draft_saved_without_posting_keeps_its_fngs_and_untaggable_pax(
 
 # Attendees with no account in this workspace, by F3 user id.
 VISITORS = {
+    6: SimpleNamespace(id=6, f3_name=None, home_region_org=None, avatar_url=None),
     7: SimpleNamespace(id=7, f3_name="Mainframe", home_region_org=None, avatar_url="https://example.com/7.png"),
-    8: SimpleNamespace(id=8, f3_name="Patch <!here>", home_region_org=None, avatar_url=None),
+    8: SimpleNamespace(id=8, f3_name="Patch <!here> @here", home_region_org=None, avatar_url=None),
 }
 
 
@@ -2547,7 +2548,7 @@ def test_the_form_shows_the_role_of_leaders_with_no_account_here(region_record, 
         posted=posted,
     )
 
-    assert _visitor_options(blocks) == [("Mainframe (Q)", "q:7"), ("Patch <!here> (Co-Q)", "co_q:8")]
+    assert _visitor_options(blocks) == [("Mainframe (Q)", "q:7"), ("Patch <!here> @here (Co-Q)", "co_q:8")]
     # Nobody else has to be named as the Q or as a PAX to save.
     assert blocks[actions.BACKBLAST_Q]["optional"] is True
     assert "Mainframe" in blocks[actions.BACKBLAST_Q]["hint"]["text"]
@@ -2608,15 +2609,17 @@ def test_leaders_with_no_account_here_keep_their_roles(submission_body, posting_
     assert saved["coQUserIds"] == [8]
     assert sorted(saved["paxUserIds"]) == [3, 7, 8]
     assert saved["paxCount"] == 3
-    assert "\nQ: Mainframe , Patch <!here>\n" in saved["backblast"]
+    assert "\nQ: Mainframe , Patch <!here> @here\n" in saved["backblast"]
 
 
-def test_a_visiting_q_is_named_on_the_post_without_notifying_anyone(submission_body, posting_context, region_record):
+def test_visiting_leaders_are_named_on_the_q_line_without_a_live_mention(
+    submission_body, posting_context, region_record
+):
     _with_visitors(submission_body, posting_context, ["q:7", "co_q:8"])
 
     _post_scheduled_backblast(submission_body, posting_context, region_record)
 
-    assert "\n*Q*: Mainframe, Patch &lt;!here&gt;\n" in _posted_text(posting_context)
+    assert "\n*Q*: Mainframe, Patch &lt;!here&gt; @\u2060here\n" in _posted_text(posting_context)
     post = posting_context.client.chat_postMessage.call_args.kwargs
     assert post["username"] == "Mainframe (via F3 Nation)"
     assert post["icon_url"] == "https://example.com/7.png"
@@ -2658,6 +2661,38 @@ def test_a_visiting_q_can_be_the_only_attendee(submission_body, posting_context,
     saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
 
     assert (saved["qUserId"], saved["paxUserIds"], saved["paxCount"]) == (7, [7], 1)
+    assert "\n*PAX*: Mainframe\n" in _posted_text(posting_context)
+
+
+def test_a_visiting_q_without_an_f3_name_can_be_saved(submission_body, posting_context, region_record):
+    blocks = _opened_form_blocks(region_record, [_attendance(Attendance_Type.q, visitor=6)])
+    assert _visitor_options(blocks) == [("a PAX (Q)", "q:6")]
+    _with_visitors(submission_body, posting_context, ["q:6"])
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert saved["qUserId"] == 6
+    assert "\n*Q*: a PAX\n*PAX*: <@U_PAX> , a PAX\n" in _posted_text(posting_context)
+
+
+def test_a_visiting_q_listed_twice_counts_once(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["q:7", "7"])
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert (saved["qUserId"], sorted(saved["paxUserIds"]), saved["paxCount"]) == (7, [3, 7], 2)
+
+
+def test_a_visiting_co_q_whose_user_is_gone_is_left_out(submission_body, posting_context, region_record):
+    _with_visitors(submission_body, posting_context, ["co_q:7", "co_q:9"], q="U_Q")
+
+    saved = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert (saved["qUserId"], saved["coQUserIds"]) == (1, [7])
+
+
+def test_a_notice_without_a_q_field_gets_no_error_for_one():
+    assert backblast.missing_q_errors({"view": {"blocks": [], "state": {"values": {}}}}) == {}
 
 
 def test_a_visiting_q_whose_user_is_gone_stops_the_save(submission_body, posting_context, region_record):

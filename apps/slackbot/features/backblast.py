@@ -584,7 +584,7 @@ def _parse_visitors(values: List[str] | None) -> tuple[int | None, List[int], Li
             q_id = user_id
         elif role == _CO_Q_ROLE:
             co_q_ids.append(user_id)
-    return q_id, co_q_ids, list(dict.fromkeys(user_ids))
+    return q_id, co_q_ids, user_ids
 
 
 def missing_q_errors(body: dict) -> dict[str, str]:
@@ -1186,7 +1186,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
     pax_names_list = [user.user_name for user in db_users]
 
     pax_formatted = get_pax(pax)
-    pax_full_list = [pax_formatted]
+    pax_full_list = [pax_formatted] if pax else []
     fngs_formatted = fngs
     fng_count = 0
     visitors: dict[int, SlackUser] = {}
@@ -1208,7 +1208,7 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
                 dr_pax_names.append(f"{u.f3_name} ({u.home_region_org.name})")
             else:
                 dr_pax_names.append(u.f3_name)
-        dr_pax_names = [u.f3_name for u in dr_pax_users]
+        dr_pax_names = [visitors[u.id].user_name for u in dr_pax_users]
         dr_pax_names = ", ".join(dr_pax_names)
         pax_full_list.append(dr_pax_names)
         pax_names_list.append(dr_pax_names)
@@ -1236,7 +1236,8 @@ def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context
         return
 
     def visitor_label(visitor: SlackUser) -> str:
-        return defuse_mentions(escape_mrkdwn(visitor.user_name))
+        # Every @ gets the word joiner, also in a web address, where `defuse_mentions` would leave it.
+        return escape_mrkdwn(visitor.user_name).replace("@", "@\u2060")
 
     local_co_qs: List[SlackUser] = [get_user(c, region_record, client, logger) for c in the_coq or []]
     visiting_co_qs = [visitors[i] for i in visiting_co_q_ids if i in visitors]
