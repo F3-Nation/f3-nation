@@ -270,9 +270,12 @@ def test_retired_email_says_it_was_merged_and_sends_nothing(monkeypatch):
         "INSERT", {}, SimpleNamespace(pgcode=constants.RETIRED_EMAIL_SQLSTATE), hide_parameters=True
     )
 
-    fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
+    logger = MagicMock()
+
+    fng.handle_fng_form(submission(), MagicMock(), logger, {}, region_record())
 
     send.assert_not_called()
+    logger.error.assert_not_called()  # An expected refusal must not be reported as a bug.
     assert view.call_args.kwargs["level"] == constants.AlertLevel.ERROR
     assert "merged into another F3 Nation account" in view.call_args.kwargs["text"]
 

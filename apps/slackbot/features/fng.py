@@ -162,6 +162,14 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
                 )
             )
         except Exception as exc:
+            if is_retired_email_error(exc):
+                logger.info("fng.retired_email_refused", extra={"json_fields": {"event": "fng.retired_email_refused"}})
+                done(
+                    AlertLevel.ERROR,
+                    "That email was merged into another F3 Nation account, so nothing was sent. "
+                    "Use the email he has now.",
+                )
+                return
             logger.error(
                 "fng.create_user_failed error_type=%s",
                 type(exc).__name__,
@@ -173,12 +181,7 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
                     }
                 },
             )
-            done(
-                AlertLevel.ERROR,
-                "That email was merged into another F3 Nation account, so nothing was sent. Use the email he has now."
-                if is_retired_email_error(exc)
-                else "I couldn't create his F3 Nation profile, so nothing was sent. Please try again.",
-            )
+            done(AlertLevel.ERROR, "I couldn't create his F3 Nation profile, so nothing was sent. Please try again.")
             return
 
     region = safe_get(DbManager.get(Org, region_record.org_id), "name") or region_record.workspace_name or "F3"
