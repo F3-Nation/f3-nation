@@ -16,6 +16,9 @@ set -euo pipefail
 #   2. Updates the Cloud Run service to reference its secrets as env vars and
 #      removes the variables the provider no longer reads
 #
+# Because of (2), run it only once the provider's release is live in the
+# environment; the README's Deployment section has the order.
+#
 # Requires:
 #   - gcloud CLI authenticated (`gcloud auth login`)
 #   - .env.cloud-run.prod / .env.cloud-run.staging populated from

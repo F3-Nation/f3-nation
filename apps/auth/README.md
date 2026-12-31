@@ -146,11 +146,29 @@ once first). `BETTER_AUTH_SECRET` encrypts the stored signing keys, so the
 script refuses to replace a stored value unless `ROTATE_BETTER_AUTH_SECRET=1`
 is set, and it keeps earlier versions for a rollback.
 
-Release order for an environment: run the script, then deploy the provider's
-release right away. The script also removes the variables only the old
-`f3-auth3` image read, so it leaves that image unable to start; that image
-can't run against the current database anyway, so nothing that still works
-is lost in between.
+The script also removes the variables only the old `f3-auth3` image read, so
+the first release in an environment goes in this order:
+
+1. **Before the release deploys, only add.** The provider refuses to start
+   without `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and `F3_API_AUDIENCE`, and
+   the deploy only swaps the image. Create `better-auth-secret` as a new
+   secret and let the service's runtime account read it
+   (`roles/secretmanager.secretAccessor`). Never add a version to or rotate
+   `auth-secret`: `f3-auth` reads it as `AUTH_SECRET`. Then add the values
+   without removing anything, so the running image keeps working:
+
+   ```bash
+   gcloud run services update f3-auth3 --project <project> --region us-central1 \
+     --update-env-vars BETTER_AUTH_URL=...,F3_API_AUDIENCE=...,EMAIL_FROM=...,F3_CHANNEL=... \
+     --update-secrets BETTER_AUTH_SECRET=better-auth-secret:latest
+   ```
+
+2. **Deploy the release** and check `/api/health` and
+   `/api/auth/.well-known/openid-configuration`.
+3. **Once it is live, run the script** with an env file that holds the same
+   `BETTER_AUTH_SECRET`, so the secret stays as it is and only the old
+   variables go. Running it before the deploy would leave the old image
+   unable to start.
 
 Releases: `deploy-auth.yml` runs on tags matching `auth@*` and deploys Cloud
 Run service `f3-auth3` (image `f3-auth3`), served at
