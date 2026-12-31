@@ -966,7 +966,35 @@ def _preblast_plain_text(blocks: list[dict[str, Any]]) -> str:
     return text
 
 
+# Local byte budget. Slack documents metadata_too_large without specifying a threshold.
+_PREBLAST_METADATA_BUDGET = 2000
+
+
 def _send_preblast_blocks(api_call, blocks: list[dict[str, Any]], logger: Logger, **kwargs) -> tuple[Any, bool]:
+    """Keep the event ID on every post and refresh, even when the roster outgrows message metadata."""
+    metadata = kwargs.get("metadata")
+    if not metadata:
+        return _send_with_block_fallback(api_call, blocks, logger, **kwargs)
+
+    payload = metadata["event_payload"]
+    minimal = {
+        "event_type": "preblast",
+        "event_payload": {"event_instance_id": payload["event_instance_id"], "live_qs": True},
+    }
+    if len(json.dumps(metadata).encode()) > _PREBLAST_METADATA_BUDGET:
+        # HC checks already read live attendance. Never send a partial list of authorized leaders.
+        metadata = {**metadata, "event_payload": {k: v for k, v in payload.items() if k != "attendees"}}
+        kwargs["metadata"] = metadata if len(json.dumps(metadata).encode()) <= _PREBLAST_METADATA_BUDGET else minimal
+    try:
+        return _send_with_block_fallback(api_call, blocks, logger, **kwargs)
+    except SlackApiError as exc:
+        if exc.response.get("error") != "metadata_too_large" or kwargs["metadata"] == minimal:
+            raise
+        kwargs["metadata"] = minimal
+        return _send_with_block_fallback(api_call, blocks, logger, **kwargs)
+
+
+def _send_with_block_fallback(api_call, blocks: list[dict[str, Any]], logger: Logger, **kwargs) -> tuple[Any, bool]:
     """Post or update a preblast message, degrading when Slack rejects its blocks.
 
     On a block rejection this retries once without the photo, which keeps the message's
@@ -1449,13 +1477,13 @@ def _attendance_list(mentions: list[str], limit: int) -> str:
         return full
 
     shown = ""
-    for index, mention in enumerate(mentions):
-        remaining = len(mentions) - index
+    omitted = len(mentions)
+    for mention in mentions:
         candidate = f"{shown} {mention}" if shown else mention
-        if len(candidate) + len(f" and {remaining - 1} more") > limit:
-            return f"{shown} and {remaining} more" if shown else f"{remaining} more"
-        shown = candidate
-    return shown
+        if len(candidate) + len(f" and {omitted - 1} more") <= limit:
+            shown = candidate
+            omitted -= 1
+    return f"{shown} and {omitted} more" if shown else f"{omitted} more"
 
 
 def _preblast_details(event: EventInstanceData, channel_links: bool, limit: int | None = None) -> str:
@@ -1465,11 +1493,10 @@ def _preblast_details(event: EventInstanceData, channel_links: bool, limit: int 
         return escape_mrkdwn(value)
 
     org_meta = event.org_meta or (event.meta or {}).get("org_meta") or {}
-    if org_meta.get("slack_channel_id"):
+    channel = org_meta.get("slack_channel_id")
+    if _valid_channel(channel) and len(channel) <= 90:
         location_display = (
-            f"<#{org_meta['slack_channel_id']}>"
-            if channel_links
-            else field(event.org_name or "a channel in that region's Slack")
+            f"<#{channel}>" if channel_links else field(event.org_name or "a channel in that region's Slack")
         )
     else:
         location_display = field(event.org_name or "Unknown AO")
@@ -1714,6 +1741,8 @@ def route_preblast_overflow_action(
             admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
             aoq_users = get_aoq_users(region_record.org_id)
             user_can_edit = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
+            if not user_can_edit and safe_get(metadata, "live_qs") is True:
+                user_can_edit = _user_is_q(int(action_value.split("_")[-1]), user_id)
         if user_can_edit:
             body["actions"][0]["action_id"] = "Edit Preblast"
             body["actions"][0]["value"] = "Edit Preblast"
@@ -2080,7 +2109,11 @@ def handle_event_preblast_action(
             else:
                 admin_users = get_admin_users(region_record.org_id, slack_team_id=region_record.team_id)
                 user_is_admin = any(u[0].id == user_id for u in admin_users)
-            if (user_id in (safe_get(metadata, "qs") or [])) or user_is_admin:
+            if (
+                user_is_admin
+                or user_id in (safe_get(metadata, "qs") or [])
+                or (safe_get(metadata, "live_qs") is True and _user_is_q(event_instance_id, user_id))
+            ):
                 build_event_preblast_form(
                     body,
                     client,

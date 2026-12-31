@@ -2003,7 +2003,8 @@ def test_legacy_timestamp_without_a_saved_channel_accepts_a_real_channel(current
 
 @pytest.mark.parametrize("direct", [True, False])
 @pytest.mark.parametrize("status", ["allowed", "denied", "stale"])
-def test_edit_reuses_the_loading_modal(current_preblast, direct, status):
+@pytest.mark.parametrize("live_qs", [False, True])
+def test_edit_reuses_the_loading_modal(current_preblast, direct, status, live_qs):
     body = _hc_un_hc_body()
     body["actions"] = [
         {
@@ -2013,7 +2014,10 @@ def test_edit_reuses_the_loading_modal(current_preblast, direct, status):
     ]
     if status == "stale":
         current_preblast.get_by_id.return_value.preblast_ts += 1
+    if live_qs:
+        body["message"]["metadata"]["event_payload"] = {"event_instance_id": 42, "live_qs": True}
     with (
+        patch.object(event_preblast, "_build_attendance_service") as attendance,
         patch.object(event_preblast, "_build_preblast_service") as service,
         patch.object(event_preblast.constants, "ALL_USERS_ARE_ADMINS", False),
         patch.object(event_preblast, "add_loading_form", return_value="V") as load,
@@ -2023,6 +2027,10 @@ def test_edit_reuses_the_loading_modal(current_preblast, direct, status):
         patch.object(event_preblast, "build_event_preblast_form") as edit,
         patch.object(event_preblast, "update_submission_wait_view") as alert,
     ):
+        attendance.return_value.get_planned_for_event_instance.return_value = [
+            SimpleNamespace(user_id=7, attendance_type=Attendance_Type.co_q),
+            SimpleNamespace(user_id=8, attendance_type=Attendance_Type.pax),
+        ]
         handler = handle_event_preblast_action if direct else event_preblast.route_preblast_overflow_action
         handler(body, MagicMock(), MagicMock(), {}, MagicMock())
     assert service.return_value.method_calls == []

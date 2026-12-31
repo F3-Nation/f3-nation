@@ -10,6 +10,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from f3_data_models.models import Attendance_Type
+from slack_sdk.errors import SlackApiError
 
 from application.attendance import AttendanceData
 from application.event_instance import EventInstanceData
@@ -124,6 +125,35 @@ def test_hc_refresh_records_the_leaders(members, qs):
 
     assert buttons.call_args.kwargs["has_q"] is bool(qs)
     assert client.chat_update.call_args.kwargs["metadata"]["event_payload"]["qs"] == qs
+
+
+@pytest.mark.parametrize("update", [False, True])
+@pytest.mark.parametrize("many_leaders", [False, True])
+def test_large_preblast_metadata_keeps_event_and_complete_leader_lookup(update, many_leaders):
+    members = WITH_LEADERS + [
+        (n, Attendance_Type.co_q if many_leaders else Attendance_Type.pax) for n in range(1000, 2000)
+    ]
+    blocks, payload = event_preblast._editor_content(_info(members), EVENT_ID)
+    api = MagicMock()
+    kwargs = {"ts": "1761800000.000100"} if update else {}
+    event_preblast._send_preblast_blocks(
+        api, blocks, MagicMock(), metadata={"event_type": "preblast", "event_payload": payload}, **kwargs
+    )
+    sent = api.call_args.kwargs
+    assert sent["blocks"] == blocks
+    expected = {"live_qs": True} if many_leaders else {"qs": [CO_Q_USER, Q_USER]}
+    assert sent["metadata"]["event_payload"] == {"event_instance_id": EVENT_ID, **expected}
+
+
+def test_metadata_rejection_retries_once_with_buttons_and_event_id():
+    api = MagicMock(side_effect=[SlackApiError("rejected", {"error": "metadata_too_large"}), {"ok": True}])
+    blocks, payload = event_preblast._editor_content(_info(WITH_LEADERS), EVENT_ID)
+    event_preblast._send_preblast_blocks(
+        api, blocks, MagicMock(), metadata={"event_type": "preblast", "event_payload": payload}
+    )
+    assert api.call_count == 2
+    assert api.call_args.kwargs["blocks"] == blocks
+    assert api.call_args.kwargs["metadata"]["event_payload"] == {"event_instance_id": EVENT_ID, "live_qs": True}
 
 
 def test_build_and_show_preblast_form_prefills_only_co_qs():
@@ -293,6 +323,31 @@ def test_large_preblast_in_another_region_fits_after_channel_conversion(ao_name,
     assert len(text) <= 3000
     assert f"*Where:* {expected}" in text
     assert text == info.preblast_blocks[0]["text"]["text"]
+
+
+def test_large_preblast_skips_long_name_and_keeps_later_mention():
+    attendance, users = _large_roster()
+    attendance[0].f3_name = "&" * 200
+    event = _info([]).event_record
+    event.name = "x" * 2800
+    text = _preblast_with_attendance(attendance, users[1:], event=event).preblast_blocks[0]["text"]["text"]
+    assert len(text) <= 3000
+    shown, omitted = text.split("*HCs:* ")[1].split(" and ")
+    assert shown.startswith("<@U0000000002>")
+    assert omitted == f"{205 - len(shown.split())} more"
+
+
+@pytest.mark.parametrize("channel", ["C" + "X" * 3000, "C123><!channel"])
+def test_bad_ao_channel_uses_escaped_name_and_preserves_map(channel):
+    event = _info([]).event_record
+    event.meta = {"preblast_channel_id": "C_POST"}
+    event.org_meta = {"slack_channel_id": channel}
+    event.org_name = "Parks & Trails"
+    event.location_name = "Park"
+    event.location_latitude, event.location_longitude = 35.5, -80.5
+    text = _preblast_with_attendance(*_large_roster(), event=event).preblast_blocks[0]["text"]["text"]
+    assert len(text) <= 3000
+    assert "*Where:* Parks &amp; Trails - <https://www.google.com/maps/search/?api=1&query=35.5,-80.5|Park>" in text
 
 
 def test_large_preblast_keeps_whole_mentions_count_and_buttons():

@@ -122,7 +122,11 @@ attendance while respecting Slack's presentation limits.
   time, place and complete map link remain visible. The Q list gets space
   first, reserving room for the HC list. Each list shows whole names followed
   by "and N more" if names are omitted, or "N more" if none fit. The HC count,
-  buttons and saved attendance stay unchanged.
+  buttons and saved attendance stay unchanged. Skip names that cannot fit
+  and try later names in roster order. Use the escaped AO name for malformed
+  or oversized channel links. Posts and updates keep the event ID when
+  metadata is too large. Omit the attendee list first. If the complete leader
+  list cannot be sent, check planned Q and Co-Q attendance on edit.
 
 ## 5. Roles & authorization (RBAC)
 
