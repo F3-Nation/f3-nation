@@ -201,6 +201,19 @@ class SelectorOption:
     description: str = None
 
 
+def shorten_option_text(text: str, suffix: str = "") -> str:
+    """The displayed text of an option, cut to 75 characters. `suffix` is added after the cut, so it always shows.
+
+    One longer dropdown, search or overflow option makes Slack refuse the whole modal or message, or show no
+    search suggestions. This module's radio buttons and checkboxes aren't cut: Slack documents 75 for every
+    option but accepts 150 in those two.
+    """
+    limit = 75 - len(suffix)
+    if text and len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text + suffix if suffix else text
+
+
 def as_selector_options(names: List[str], values: List[str] = [], descriptions: List[str] = []) -> List[SelectorOption]:  # noqa: B006
     if values == [] and descriptions == []:
         selectors = [SelectorOption(name=x, value=x) for x in names]
@@ -286,7 +299,7 @@ class StaticSelectElement(BaseElement):
 
     def __make_option(self, option: SelectorOption):
         j = {
-            "text": {"type": "plain_text", "text": option.name, "emoji": True},
+            "text": {"type": "plain_text", "text": shorten_option_text(option.name), "emoji": True},
             "value": option.value,
         }
         if option.description:
@@ -348,7 +361,7 @@ class MultiStaticSelectElement(BaseElement):
 
     def __make_option(self, option: SelectorOption):
         j = {
-            "text": {"type": "plain_text", "text": option.name, "emoji": True},
+            "text": {"type": "plain_text", "text": shorten_option_text(option.name), "emoji": True},
             "value": option.value,
         }
         if option.description:
@@ -377,7 +390,7 @@ class MultiExternalSelectElement(BaseElement):
             for option in self.initial_value:
                 j["initial_options"].append(
                     {
-                        "text": {"type": "plain_text", "text": option.get("text"), "emoji": True},
+                        "text": {"type": "plain_text", "text": shorten_option_text(option.get("text")), "emoji": True},
                         "value": option.get("value"),
                     }
                 )
@@ -406,7 +419,11 @@ class ExternalSelectElement(BaseElement):
             j.update(
                 {
                     "initial_option": {
-                        "text": {"type": "plain_text", "text": self.initial_value.get("text"), "emoji": True},
+                        "text": {
+                            "type": "plain_text",
+                            "text": shorten_option_text(self.initial_value.get("text")),
+                            "emoji": True,
+                        },
                         "value": self.initial_value.get("value"),
                     }
                 }
@@ -799,7 +816,7 @@ class OverflowElement(BaseElement):
 
     def __make_option(self, option: SelectorOption):
         return {
-            "text": {"type": "plain_text", "text": option.name, "emoji": True},
+            "text": {"type": "plain_text", "text": shorten_option_text(option.name), "emoji": True},
             "value": option.value,
         }
 
@@ -919,7 +936,6 @@ class BlockView:
             if block.action in options:
                 option_list = options[block.action]
                 for option in option_list:
-                    option.name = option.name[:75]
                     if option.description:
                         option.description = option.description[:75]
                 block.element.options = option_list

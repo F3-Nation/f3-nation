@@ -1068,6 +1068,34 @@ def test_missing_backblasts_form_shows_a_notice_under_the_header():
     assert blocks[1]["text"]["text"] == ":warning: That event was closed, so no reminder was sent."
 
 
+def test_missing_backblasts_form_shortens_a_long_ao_name_in_the_filter():
+    """Slack rejects the whole window when one AO name is over 75 characters, so no backblast could be managed."""
+    client = MagicMock()
+    aos = [SimpleNamespace(id=7, name="A" * 76), SimpleNamespace(id=8, name="Short AO")]
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=1),)]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.DbManager.find_records", return_value=aos),
+        patch("features.backblast.missing_backblasts_query", return_value=[]),
+    ):
+        build_missing_backblasts_form(
+            {"user": {"id": "U_ADMIN"}},
+            client,
+            MagicMock(),
+            {},
+            SimpleNamespace(team_id="T123", org_id=1),
+            update_view_id="V1",
+        )
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    ao_filter = next(b for b in blocks if b.get("block_id") == actions.MISSING_BACKBLASTS_AO_FILTER)
+    assert [(o["text"]["text"], o["value"]) for o in ao_filter["element"]["options"]] == [
+        ("A" * 74 + "…", "7"),
+        ("Short AO", "8"),
+    ]
+
+
 CAPTURED_WEATHER = {
     "status": "captured",
     "source": "nws",
