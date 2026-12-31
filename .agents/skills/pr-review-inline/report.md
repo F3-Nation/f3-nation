@@ -11,7 +11,8 @@ Write these sections in this order:
    contradictions.
 3. **Impact review** — whether the PR was flagged, for which criteria, its state (asked, approved,
    denied or nothing flagged) and the Slack link. When the run stopped for it, say that the code
-   wasn't reviewed, and leave out the sections about findings.
+   wasn't reviewed, write "not assessed" under section 2 without fetching the title or body, and
+   leave out the sections about findings.
 4. **Comments posted** — count by severity, with the link to the review (its `html_url`)
    (or, for `--dry-run`, the drafts in full with their `path:line`). For a clean review, the
    link to the "no issues" comment.

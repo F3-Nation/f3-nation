@@ -1618,27 +1618,26 @@ test("a legacy status or the force-push that brought the head gives its push tim
   assert.equal(run(forced("old"), 30, nudged).why, "push time unknown");
 });
 
-test("impactOpen lasts until the newest team impact comment approves", () => {
-  const note = (kind, association = "MEMBER") => ({
-    __typename: "IssueComment",
-    createdAt: at(1),
-    authorAssociation: association,
-    author: { login: "pax2" },
+test("impactOpen lasts until the newest codeowner impact comment approves", () => {
+  const note = (kind, login = "Owner") => ({
+    author: { login },
     body: `text\n\n<!-- pr-review-inline:impact-${kind} sha=abc -->`,
   });
   const open = (labelled, ...nodes) =>
     summarize(
       basePr({
         labels: { nodes: labelled ? [{ name: "impact review" }] : [] },
-        timelineItems: { nodes },
+        comments: { nodes },
       }),
       [],
       null,
+      new Set(["owner", "writer"]),
+      new Set(["owner"]),
     ).impactOpen;
   assert.equal(open(true), true);
   assert.equal(open(true, note("review"), note("denied")), true);
   assert.equal(open(true, note("review"), note("approved")), false);
   assert.equal(open(true, note("approved"), note("review")), true);
-  assert.equal(open(true, note("approved", "NONE")), true);
+  assert.equal(open(true, note("approved", "writer")), true);
   assert.equal(open(false, note("review")), false);
 });

@@ -152,11 +152,12 @@ with your own assistant (`claude` or `codex`) and the message's permalink:
 ```bash
 dir="$(mktemp -d /tmp/decision-watch.XXXXXX)" &&
   git show refs/remotes/origin/main:.agents/skills/pr-review-inline/scripts/decision-watch.sh >"$dir/decision-watch.sh" &&
-  bash "$dir/decision-watch.sh" --agent <claude|codex> --url '<Slack permalink>' [--denied-seen]
+  bash "$dir/decision-watch.sh" --agent <claude|codex> --url '<Slack permalink>' \
+    --repo <owner/name> --pr <number> [--denied-seen]
 ```
 
 Every half hour it has that assistant, run headless, read the message's reactions through its own
-Slack connection; each check is a small model call. It returns `approved` or `denied`; then
+Slack connection; each check is a small model call. It returns `closed` once the PR is merged or closed, and `approved` or `denied`; then
 [check for a decision](#check-for-a-decision). On `unavailable` or a failure, or with another
 assistant, say so, and instead read the reactions with your Slack tool each time another wait
 returns, or every two hours when nothing else is running (`sleep 7200` in the background).
@@ -184,7 +185,10 @@ change in your own words, never quotes, names of people or the rest of the discu
 Answer on the PR with a new conversation comment, once per decision, with the signature as its
 last line.
 
-- **Approved:** keep the label, and comment:
+- **Approved:** first compare the `sha` in the newest impact comment, the commit the question
+  covered, with the PR's head. If a push since then changed what was flagged, the ✅ was for other
+  code: [ask](#ask) again with a new message and record nothing. Otherwise keep the label, and
+  comment:
 
   ```markdown
   **Impact review: approved** at commit `<HEAD_SHA>`.

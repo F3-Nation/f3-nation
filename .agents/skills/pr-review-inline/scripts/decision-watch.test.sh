@@ -150,4 +150,31 @@ rm "$FX/pull"
 out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 --since 2030-01-02T00:00:00Z 2>/dev/null)"
 check "GitHub failing gives up" "unavailable 2" "${out%%$'\n'*} $?"
 
+url="https://x.slack.com/archives/C123/p1700000000000100"
+reset
+answer 1 "$yes"
+pull closed abc1234ff
+check "a closed PR ends the reaction wait" closed "$(run --repo o/r --pr 5)"
+check "it asks no model about a closed PR" 0 "$(cat "$FX/count" 2>/dev/null || echo 0)"
+pull open abc1234ff
+check "an open PR reads the reactions" approved "$(run --repo o/r --pr 5)"
+
+# A head that goes back to the denied commit and out again starts the quiet
+# time over: the fourth read sees the denied commit, the others the new head.
+cat >"$tmp_dir/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$2" in
+  */pulls/*)
+    n=$(($(cat "$FX/reads" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$FX/reads"
+    if [ "$n" = 4 ]; then echo "open abc1234ff amy"; else echo "open def5678 amy"; fi
+    ;;
+esac
+GH
+# This one counts seconds, so it needs the real sleep.
+rm "$tmp_dir/bin/sleep"
+out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
+  --since 2030-01-02T00:00:00Z --interval 1 --quiet 6 --timeout 8 2>/dev/null)"
+check "a head put back restarts the quiet time" timeout "$out"
+
 [ "$failures" -eq 0 ] || exit 1

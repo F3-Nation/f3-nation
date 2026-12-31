@@ -41,7 +41,7 @@ const MARKER = "<!-- pr-author-nudge";
 const STALE_LABEL = "stale";
 const KEEP_OPEN_LABEL = "keep-open";
 // pr-review-inline's impact review: the label marks a flagged PR for good, and
-// the newest marked comment says whether it has been approved.
+// the newest comment a codeowner marked says whether it has been approved.
 const IMPACT_LABEL = "impact review";
 const IMPACT_MARKER = /^<!-- pr-review-inline:impact-(\w+)\b/m;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -117,7 +117,13 @@ function parseMarker(body) {
  * access or in CODEOWNERS, compared case-insensitively and counted as team
  * even when GitHub reports a private org member as a CONTRIBUTOR.
  */
-function summarize(pr, requiredContexts, nudge, writers = new Set()) {
+function summarize(
+  pr,
+  requiredContexts,
+  nudge,
+  writers = new Set(),
+  codeowners = new Set(),
+) {
   const author = pr.author?.login ?? null;
   const team = new Set([...writers].map((login) => login.toLowerCase()));
   const isTeam = (login, association) =>
@@ -400,15 +406,13 @@ function summarize(pr, requiredContexts, nudge, writers = new Set()) {
     reasons,
     lastAuthorActivity,
     pushTimeKnown: headArrival != null,
+    // Read from the comments alone, so reviews and pushes can't crowd the
+    // newest marker out of the window.
     impactOpen:
       labels.includes(IMPACT_LABEL) &&
-      timeline
-        .filter(
-          (i) =>
-            i.__typename === "IssueComment" &&
-            isTeam(i.author?.login, i.authorAssociation),
-        )
-        .map((i) => IMPACT_MARKER.exec(i.body ?? "")?.[1])
+      (pr.comments?.nodes ?? [])
+        .filter((c) => codeowners.has(c.author?.login?.toLowerCase()))
+        .map((c) => IMPACT_MARKER.exec(c.body ?? "")?.[1])
         .filter(Boolean)
         .at(-1) !== "approved",
     nudge,
@@ -626,10 +630,11 @@ const PR_FIELDS = `
       ... on ReadyForReviewEvent { createdAt actor { login } }
       ... on ConvertToDraftEvent { createdAt actor { login } }
       ... on ReopenedEvent { createdAt actor { login } }
-      ... on IssueComment { databaseId createdAt authorAssociation author { login } body }
+      ... on IssueComment { databaseId createdAt author { login } }
       ... on PullRequestReview { submittedAt state authorAssociation author { login __typename } }
     }
   }
+  comments(last: 100) { nodes { author { login } body } }
   reviewThreads(first: 100) {
     pageInfo { hasNextPage }
     nodes { isResolved comments(last: 20) { pageInfo { hasPreviousPage } nodes {
@@ -773,6 +778,7 @@ async function collectFacts({
         : [],
       nudge,
       team,
+      new Set(codeowners ?? []),
     );
   return {
     prs,

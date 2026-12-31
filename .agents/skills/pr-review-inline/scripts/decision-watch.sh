@@ -6,6 +6,7 @@
 # GitHub for the author's answer, with no model call. It only reads.
 #
 #   decision-watch.sh --agent <claude|codex> --url <Slack message permalink>
+#                     [--repo <owner/name> --pr <number>]
 #                     [--denied-seen] [--interval <seconds>] [--timeout <seconds>]
 #   decision-watch.sh --repo <owner/name> --pr <number> --since-sha <sha>
 #                     --since <ISO time> [--quiet <seconds>] [--interval <seconds>]
@@ -20,6 +21,7 @@
 #
 #   approved     the message has a :white_check_mark: and no :x:
 #   denied       the message has an :x:; not reported with --denied-seen
+#   closed       with --repo and --pr, the PR is no longer open
 #   timeout      --timeout seconds passed with no such reaction
 #   unavailable  the assistant's CLI is missing, has no Slack tool when run
 #                headless, or gave no usable answer three checks running (exit 2)
@@ -78,9 +80,14 @@ activity() {
   echo "$sha $(awk -v a="$author" -v s="$since" '$1 == a && $2 > s { id = $3 } END { print id }' <<<"$comments")"
 }
 
-if [ -n "$pr" ]; then
+check_pr() {
   [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "--repo must be owner/name"
   [[ "$pr" =~ ^[0-9]+$ ]] || die "--pr must be a number"
+}
+
+# Without a Slack link, this run is waiting on the author.
+if [ -z "$url" ]; then
+  check_pr
   [[ "$since_sha" =~ ^[0-9a-f]{7,40}$ ]] || die "--since-sha must be a commit"
   [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || die "--since must look like 2030-01-31T12:00:00Z"
   [[ "$quiet" =~ ^[0-9]+$ ]] || die "--quiet must be a whole number of seconds"
@@ -97,17 +104,16 @@ if [ -n "$pr" ]; then
         exit 0
       fi
       read -r sha comment <<<"$now"
-      if [[ "$sha" != "$since_sha"* ]] || [ -n "$comment" ]; then
-        # GitHub keeps no push time, so quiet is counted from when this run
-        # first saw the state.
-        if [ "$now" != "$seen" ]; then
-          seen="$now"
-          seen_at=$SECONDS
-        fi
-        if [ $((SECONDS - seen_at)) -ge "$quiet" ]; then
-          echo updated
-          exit 0
-        fi
+      # GitHub keeps no push time, so quiet is counted from when this run
+      # first saw the state. A head put back restarts it too.
+      if [ "$now" != "$seen" ]; then
+        seen="$now"
+        seen_at=$SECONDS
+      fi
+      if { [[ "$sha" != "$since_sha"* ]] || [ -n "$comment" ]; } &&
+        [ $((SECONDS - seen_at)) -ge "$quiet" ]; then
+        echo updated
+        exit 0
       fi
     else
       failures=$((failures + 1))
@@ -122,6 +128,9 @@ if [ -n "$pr" ]; then
 fi
 
 interval="${interval:-1800}"
+if [ -n "$repo$pr" ]; then
+  check_pr
+fi
 [ "$agent" = claude ] || [ "$agent" = codex ] || die "--agent must be claude or codex"
 # The link is to the question itself: its timestamp is in the path, without the
 # dot. A reply's link, which carries thread_ts, isn't what people react on.
@@ -164,6 +173,11 @@ ask() {
 start=$SECONDS
 failures=0
 while :; do
+  # A read that fails says nothing about the PR: go on to the reactions.
+  if [ -n "$pr" ] && [ "$(gh api "repos/$repo/pulls/$pr" --jq .state 2>/dev/null)" = closed ]; then
+    echo closed
+    exit 0
+  fi
   read -r state check x <<<"$(ask)"
   case "${state:-}" in
     NO_SLACK) unavailable "$agent has no Slack tool when run headless" ;;

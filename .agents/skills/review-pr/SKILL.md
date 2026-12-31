@@ -211,7 +211,9 @@ one, with this brief and nothing from this session's reasoning:
 > fetched, whether any review thread was unresolved or any inline comment arrived during the review, whether it stopped for an impact review (with the Slack link), and any post that failed.
 
 Add `--rereview` to the brief when `checkpoints` printed an `inline_reviewed` commit. Keep the
-sub-agent's report for [Finish](#finish). Stop for the reviewer when a lane went unreviewed or a feedback fetch failed (a
+sub-agent's report for [Finish](#finish). When it stopped for an impact review, skip the rest of
+this section and follow [While an impact review is open](#while-an-impact-review-is-open): that
+run reviews nothing and leaves no checkpoint. Otherwise stop for the reviewer when a lane went unreviewed or a feedback fetch failed (a
 partial review isn't a checkpoint, and running it again blindly costs a whole review), when the
 sub-agent stopped for an assignee outside `CLEARED`, or when it reports any post that failed or
 was skipped, with those findings and why each failed. A finding that never reached the PR is
