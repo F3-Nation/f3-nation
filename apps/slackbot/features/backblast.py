@@ -1796,6 +1796,8 @@ def cross_post_downrange(
                         e,
                         team_id=dr_slack_space.team_id,
                         event_id=event_instance_id,
+                        channel_id=dr_settings.downrange_channel,
+                        slack_ts=dr_res["ts"],
                     )
         except Exception as e:
             logger.warning(f"Downrange cross-post failed for region {home_region_id}: {e}")

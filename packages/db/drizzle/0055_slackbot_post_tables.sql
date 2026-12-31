@@ -39,8 +39,10 @@ CROSS JOIN LATERAL jsonb_array_elements(
 ) WITH ORDINALITY AS post(entry, position)
 JOIN "public"."slack_spaces" AS space ON space.team_id = post.entry ->> 'team_id'
 WHERE jsonb_typeof(post.entry -> 'channel') = 'string'
+	AND post.entry ->> 'channel' <> ''
 	AND jsonb_typeof(post.entry -> 'ts') = 'string'
-	AND length(post.entry ->> 'ts') BETWEEN 1 AND 32
+	AND post.entry ->> 'ts' ~ '^[0-9]+[.][0-9]+$'
+	AND length(post.entry ->> 'ts') <= 32
 ORDER BY event.id, space.id, post.position DESC
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint

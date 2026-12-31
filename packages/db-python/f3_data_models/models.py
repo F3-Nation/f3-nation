@@ -502,11 +502,8 @@ class BackblastCrossPost(Base):
 class QLineupPost(Base):
     """A posted Q lineup message.
 
-    Attributes:
-        org_id (int): The AO the lineup is for, or the region when one lineup covers all its AOs.
-        start_date (date): The first date the lineup covers.
-        end_date (date): The last date the lineup covers.
-        send_method (str): The region's `send_q_lineups_method` when the lineup was posted.
+    It belongs to the AO it was posted for, or to the region when one lineup covers all its AOs. The date range
+    includes both ends, and the send method is the region's setting when the lineup was posted.
     """
 
     __tablename__ = "q_lineup_posts"

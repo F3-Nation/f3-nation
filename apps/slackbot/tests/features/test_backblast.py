@@ -122,6 +122,7 @@ def posting_context():
         ) as get_user,
         patch("features.backblast.upload_files_to_storage") as upload_files,
         patch("features.backblast.post_bot_log"),
+        patch("features.backblast.record_cross_post"),
         patch("features.backblast.save_backblast", return_value={"eventInstanceId": 42, "meta": {}}) as save,
         patch("features.backblast.capture_backblast_weather", return_value=None) as capture_weather,
     ):
@@ -2164,6 +2165,7 @@ def test_a_copy_that_cannot_be_saved_is_logged(caplog):
     client.chat_postMessage.assert_called_once()
     (logged,) = log_privacy.error_events(caplog, "slack.backblast.record_cross_post_failed")
     assert (logged.json_fields["team_id"], logged.json_fields["event_id"]) == ("T_DR", 42)
+    assert (logged.json_fields["channel_id"], logged.json_fields["slack_ts"]) == ("C_DR", "999.000")
 
 
 def test_the_picker_lists_at_most_the_options_slack_allows(region_record):

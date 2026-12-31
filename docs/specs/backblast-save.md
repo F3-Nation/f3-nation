@@ -175,4 +175,4 @@ edit a backblast stays in the Slack app, as
   backblast saved but its Edit button couldn't get the new event's id.
 - `slack.backblast.record_cross_post_failed` (error): a copy was posted in
   another workspace but not saved, so an edit posts a second copy there. Carries
-  the team and event ids.
+  the team and event ids, and the copy's channel and Slack `ts`.

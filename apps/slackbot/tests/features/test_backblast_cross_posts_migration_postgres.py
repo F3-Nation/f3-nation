@@ -80,7 +80,9 @@ def test_existing_cross_posts_are_copied_and_meta_is_left_alone(isolated_postgre
         {"downrange_posts": ["text", None]},
         {"downrange_posts": [{**POST, "team_id": "T_GONE"}]},
         {"downrange_posts": [{**POST, "ts": None}]},
-        {"downrange_posts": [{**POST, "ts": "9" * 33}]},
+        {"downrange_posts": [{**POST, "ts": f"{'9' * 26}.000100"}]},
+        {"downrange_posts": [{**POST, "ts": "not-a-ts"}]},
+        {"downrange_posts": [{**POST, "channel": ""}]},
         {"downrange_posts": [{"team_id": TEAM_ID, "ts": "999.000100"}]},
     ],
 )
