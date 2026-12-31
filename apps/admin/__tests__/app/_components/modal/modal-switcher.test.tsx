@@ -15,16 +15,13 @@ vi.mock("~/app/_components/modal/admin-org-edit-modal", () => ({
     <div data-testid="organization-editor">{JSON.stringify(props)}</div>
   ),
 }));
-vi.mock("~/app/_components/modal/admin-oauth-clients-modal", () => ({
-  default: ({ data }: { data: { clientId: string } }) => (
-    <div data-testid="oauth-editor">{data.clientId}</div>
-  ),
-}));
 vi.mock("~/app/_components/modal/admin-api-keys-modal", () => ({
   default: () => <div data-testid="api-keys-editor" />,
 }));
 vi.mock("~/app/_components/modal/admin-positions-modal", () => ({
-  default: () => null,
+  default: ({ data }: { data: { id: number } }) => (
+    <div data-testid="position-editor">{data.id}</div>
+  ),
 }));
 vi.mock("~/app/_components/modal/admin-delete-modal", () => ({
   default: () => null,
@@ -84,7 +81,7 @@ afterEach(() => {
   closeModal(undefined, "all");
 });
 
-describe("organization and OAuth modal integration", () => {
+describe("modal dispatch and stacking", () => {
   it("renders nothing when the modal stack is empty", () => {
     const view = render(<ModalSwitcher runtimeConfig={runtimeConfig} />);
     expect(view.container.textContent).toBe("");
@@ -102,17 +99,15 @@ describe("organization and OAuth modal integration", () => {
         id: 40,
         isProd: true,
       });
-      expect(screen.queryByTestId("oauth-editor")).toBeNull();
+      expect(screen.queryByTestId("position-editor")).toBeNull();
     },
   );
 
-  it("dispatches an OAuth client and restores the organization editor below it", () => {
+  it("dispatches a position and restores the organization editor below it", () => {
     openModal(ModalType.ADMIN_ORG, { orgType: "region", id: 40 });
-    openModal(ModalType.ADMIN_OAUTH_CLIENTS, { clientId: "synthetic-client" });
+    openModal(ModalType.ADMIN_POSITIONS, { id: 90 });
     render(<ModalSwitcher runtimeConfig={runtimeConfig} />);
-    expect(screen.getByTestId("oauth-editor").textContent).toBe(
-      "synthetic-client",
-    );
+    expect(screen.getByTestId("position-editor").textContent).toBe("90");
     expect(screen.queryByTestId("organization-editor")).toBeNull();
     act(() => closeModal());
     expect(
@@ -121,23 +116,21 @@ describe("organization and OAuth modal integration", () => {
       orgType: "region",
       id: 40,
     });
-    expect(screen.queryByTestId("oauth-editor")).toBeNull();
+    expect(screen.queryByTestId("position-editor")).toBeNull();
   });
 
-  it("keeps API-key creation distinct from OAuth editing", () => {
+  it("keeps API-key creation distinct from position editing", () => {
     openModal(ModalType.ADMIN_API_KEYS);
     render(<ModalSwitcher runtimeConfig={runtimeConfig} />);
     expect(screen.getByTestId("api-keys-editor")).toBeTruthy();
-    expect(screen.queryByTestId("oauth-editor")).toBeNull();
+    expect(screen.queryByTestId("position-editor")).toBeNull();
   });
 
-  it("retains location data and runtime configuration after closing OAuth", () => {
+  it("retains location data and runtime configuration after closing a position", () => {
     openModal(ModalType.ADMIN_LOCATIONS, { id: 80 });
-    openModal(ModalType.ADMIN_OAUTH_CLIENTS, { clientId: "synthetic-client" });
+    openModal(ModalType.ADMIN_POSITIONS, { id: 90 });
     render(<ModalSwitcher runtimeConfig={runtimeConfig} />);
-    expect(screen.getByTestId("oauth-editor").textContent).toBe(
-      "synthetic-client",
-    );
+    expect(screen.getByTestId("position-editor").textContent).toBe("90");
     act(() => closeModal());
     expect(
       JSON.parse(screen.getByTestId("location-editor").textContent),
@@ -146,7 +139,7 @@ describe("organization and OAuth modal integration", () => {
       googleApiKey: runtimeConfig.googleApiKey,
       isProd: true,
     });
-    expect(screen.queryByTestId("oauth-editor")).toBeNull();
+    expect(screen.queryByTestId("position-editor")).toBeNull();
   });
 
   it("dispatches sign-in with its return address and closes it", () => {
