@@ -174,9 +174,11 @@ class ButtonElement(BaseAction):
     url: str = None
 
     def as_form_field(self, action: str = None):
+        # Slack refuses the whole modal or message when one button's text is over 75 characters.
+        text = self.label if len(self.label) <= 75 else self.label[:74] + "…"
         j = {
             "type": "button",
-            "text": self.make_label_field(),
+            "text": self.make_label_field(text),
             "value": self.value or self.label,
         }
         if action or self.action:
@@ -199,18 +201,32 @@ class SelectorOption:
     description: str = None
 
 
+def shorten_option_text(text: str, suffix: str = "") -> str:
+    """An option's text, cut to 75 characters. `suffix` is added after the cut, so the text always ends with it.
+
+    One longer dropdown, search or overflow option makes Slack refuse the whole modal or message, or show no
+    search suggestions. This module's radio buttons and checkboxes aren't cut: Slack documents 75 for every
+    option but accepts 150 in those two.
+    """
+    limit = 75 - len(suffix)
+    if text and len(text) > limit:
+        text = text[: limit - 1] + "…"
+    return text + suffix if suffix else text
+
+
 def as_selector_options(names: List[str], values: List[str] = [], descriptions: List[str] = []) -> List[SelectorOption]:  # noqa: B006
     if values == [] and descriptions == []:
         selectors = [SelectorOption(name=x, value=x) for x in names]
     elif values == []:
         selectors = [
-            SelectorOption(name=x, value=x, description=y[:75]) for x, y in zip(names, descriptions, strict=False)
+            SelectorOption(name=x, value=x, description=y[:75] if y is not None else None)
+            for x, y in zip(names, descriptions, strict=False)
         ]
     elif descriptions == []:
         selectors = [SelectorOption(name=x, value=y) for x, y in zip(names, values, strict=False)]
     else:
         selectors = [
-            SelectorOption(name=x, value=y, description=z[:75])
+            SelectorOption(name=x, value=y, description=z[:75] if z is not None else None)
             for x, y, z in zip(names, values, descriptions, strict=False)
         ]
     return selectors
@@ -283,7 +299,7 @@ class StaticSelectElement(BaseElement):
 
     def __make_option(self, option: SelectorOption):
         j = {
-            "text": {"type": "plain_text", "text": option.name, "emoji": True},
+            "text": {"type": "plain_text", "text": shorten_option_text(option.name), "emoji": True},
             "value": option.value,
         }
         if option.description:
@@ -345,7 +361,7 @@ class MultiStaticSelectElement(BaseElement):
 
     def __make_option(self, option: SelectorOption):
         j = {
-            "text": {"type": "plain_text", "text": option.name, "emoji": True},
+            "text": {"type": "plain_text", "text": shorten_option_text(option.name), "emoji": True},
             "value": option.value,
         }
         if option.description:
@@ -374,7 +390,7 @@ class MultiExternalSelectElement(BaseElement):
             for option in self.initial_value:
                 j["initial_options"].append(
                     {
-                        "text": {"type": "plain_text", "text": option.get("text"), "emoji": True},
+                        "text": {"type": "plain_text", "text": shorten_option_text(option.get("text")), "emoji": True},
                         "value": option.get("value"),
                     }
                 )
@@ -403,7 +419,11 @@ class ExternalSelectElement(BaseElement):
             j.update(
                 {
                     "initial_option": {
-                        "text": {"type": "plain_text", "text": self.initial_value.get("text"), "emoji": True},
+                        "text": {
+                            "type": "plain_text",
+                            "text": shorten_option_text(self.initial_value.get("text")),
+                            "emoji": True,
+                        },
                         "value": self.initial_value.get("value"),
                     }
                 }
@@ -530,6 +550,12 @@ class RichTextInputElement(BaseElement):
         return j
 
 
+def _format_decimal(value: float) -> str:
+    """Round to 4 decimal places, leaving a whole number without a decimal part (`3`, not `3.0`)."""
+    rounded = round(value, 4)
+    return str(int(rounded)) if float(rounded).is_integer() else str(rounded)
+
+
 @dataclass
 class NumberInputElement(BaseElement):
     initial_value: float | str = None
@@ -552,7 +578,7 @@ class NumberInputElement(BaseElement):
                     self.initial_value = float(self.initial_value)
                 except ValueError:
                     self.initial_value = 0.0
-                j["initial_value"] = str(round(self.initial_value, 4))
+                j["initial_value"] = _format_decimal(self.initial_value)
             elif isinstance(self.initial_value, str) and not self.is_decimal_allowed:
                 try:
                     self.initial_value = int(self.initial_value)
@@ -560,7 +586,7 @@ class NumberInputElement(BaseElement):
                     self.initial_value = 0
                 j["initial_value"] = str(self.initial_value)
             elif self.is_decimal_allowed:
-                j["initial_value"] = str(round(self.initial_value, 4))
+                j["initial_value"] = _format_decimal(self.initial_value)
             else:
                 j["initial_value"] = str(int(self.initial_value))
         if self.min_value:
@@ -790,7 +816,7 @@ class OverflowElement(BaseElement):
 
     def __make_option(self, option: SelectorOption):
         return {
-            "text": {"type": "plain_text", "text": option.name, "emoji": True},
+            "text": {"type": "plain_text", "text": shorten_option_text(option.name), "emoji": True},
             "value": option.value,
         }
 
@@ -910,7 +936,6 @@ class BlockView:
             if block.action in options:
                 option_list = options[block.action]
                 for option in option_list:
-                    option.name = option.name[:75]
                     if option.description:
                         option.description = option.description[:75]
                 block.element.options = option_list

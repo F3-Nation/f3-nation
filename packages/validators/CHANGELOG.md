@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.8.0](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.4...pkg-validators@0.8.0) (2026-12-29)
+
+
+### Features
+
+* **db:** add Better Auth's tables and make users its user table ([#2347](https://github.com/F3-Nation/f3-nation/issues/2347)) ([59562a3](https://github.com/F3-Nation/f3-nation/commit/59562a333afc84dd3c7027dad75a724392bf5f03))
+
+
+### Bug Fixes
+
+* **validators,map:** let a workout be edited when its stored address is too short ([#2473](https://github.com/F3-Nation/f3-nation/issues/2473)) ([7ddbea3](https://github.com/F3-Nation/f3-nation/commit/7ddbea352dc991d912a8caf54acd895b0e88bd56))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.18.0
+
+## [0.7.4](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.3...pkg-validators@0.7.4) (2026-12-28)
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @acme/db bumped to 0.17.0
+    * @acme/shared bumped to 0.11.1
+
 ## [0.7.3](https://github.com/F3-Nation/f3-nation/compare/pkg-validators@0.7.2...pkg-validators@0.7.3) (2026-12-23)
 
 

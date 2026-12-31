@@ -180,9 +180,9 @@ shared API key — `NEXT_PUBLIC_*` extractable from the bundle, or injected
 server-side by a proxy — grants far more than the public surface intends,
 because an API-key session with an editor or admin role passes every `protectedProcedure`
 it's handed to, not just the endpoints the public surface actually calls, and a
-key with neither grants nothing a keyless request lacks. A public surface
-sends no key: scope public access at the endpoint tier, not via a shared
-credential of any kind.
+key with neither grants nothing a keyless request lacks, except what a role only
+API keys can hold allows. A public surface sends no key: scope public access at
+the endpoint tier, not via a shared credential of any kind.
 
 ---
 
@@ -236,10 +236,10 @@ the key is constrained at the boundary — a `z.enum`, a literal, a value derive
 from the session — the caller cannot produce a miss, so a miss means our own data
 is wrong and it is `INTERNAL_SERVER_ERROR`. The role lookup in
 [`packages/api/src/router/api-key.ts`](../packages/api/src/router/api-key.ts) is
-the reference case: `roleName` is `z.enum(["editor", "admin"])`, so an unresolved
-role means the `roles` table is missing its seeded rows, not that the client
-asked for something that doesn't exist. Returning 404 there would blame the
-caller for a seeding failure.
+the reference case: `roleName` is a `z.enum`, and the handler creates the row of
+a role that isn't seeded, so an unresolved role means the `roles` table is
+missing its seeded rows, not that the client asked for something that doesn't
+exist. Returning 404 there would blame the caller for a seeding failure.
 
 **On `UNAUTHORIZED` vs `FORBIDDEN`.** Strict HTTP semantics reserve 401 for
 "unauthenticated" and 403 for "authenticated but not permitted". This codebase

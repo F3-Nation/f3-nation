@@ -5,7 +5,11 @@ import type { AppDb } from "@acme/db/client";
 
 import { logWarn } from "../logger";
 import type { MergeAccountRef, MergeTx } from "./account-merge";
-import { AccountMergeRefusal, refuseMerge } from "./account-merge";
+import {
+  AccountMergeRefusal,
+  comparableEmail,
+  refuseMerge,
+} from "./account-merge";
 
 /**
  * Finds the Slack profiles that would bring an old account back: a workspace
@@ -156,7 +160,7 @@ const loadIdentities = (db: AppDb | MergeTx, olds: MergeAccountRef[]) => {
         ),
         inArray(
           storedEmail,
-          olds.map((old) => old.email.toLowerCase()),
+          olds.map((old) => comparableEmail(old.email)),
         ),
       ),
     )
@@ -181,7 +185,7 @@ export const checkSlack = async (
   const identities = await loadIdentities(db, olds);
   const results = await Promise.all(
     olds.map((old) => {
-      const oldEmail = old.email.toLowerCase();
+      const oldEmail = comparableEmail(old.email);
       return Promise.all(
         identities
           .filter(

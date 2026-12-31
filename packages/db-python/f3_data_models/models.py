@@ -101,6 +101,7 @@ class User_Role(enum.Enum):
         password_reader
         act_for_users
         strava_credentials
+        achievement_awards
     """
 
     user = 1
@@ -110,6 +111,7 @@ class User_Role(enum.Enum):
     password_reader = 5
     act_for_users = 6
     strava_credentials = 7
+    achievement_awards = 8
 
 
 class Update_Request_Status(enum.Enum):
@@ -128,16 +130,7 @@ class Update_Request_Status(enum.Enum):
 
 
 class Account_Merge_Request_Status(enum.Enum):
-    """
-    Enum representing the status of a self-service account merge request.
-
-    Attributes:
-        open
-        cancelled
-        declined
-        expired
-        completed
-    """
+    """Status of the whole merge request, independent of each email's proof status."""
 
     open = 1
     cancelled = 2
@@ -147,15 +140,7 @@ class Account_Merge_Request_Status(enum.Enum):
 
 
 class Account_Merge_Email_Status(enum.Enum):
-    """
-    Enum representing where one old email of an account merge request stands.
-
-    Attributes:
-        awaiting_code
-        verified
-        declined
-        override_hold
-    """
+    """Proof status for one old email, independent of the request's status."""
 
     awaiting_code = 1
     verified = 2
@@ -504,6 +489,59 @@ class F3versaryDeliveryPage(Base):
         Index("idx_f3versary_delivery_pages_run_status_page", "run_id", "status", "page_number"),
         CheckConstraint("page_number >= 1", name="f3versary_delivery_pages_page_number_check"),
         CheckConstraint("status IN ('pending', 'claimed', 'sent')", name="f3versary_delivery_pages_status_check"),
+        {"schema": "slackbot"},
+    )
+
+
+class BackblastCrossPost(Base):
+    """The copy of an event's backblast posted in another workspace.
+
+    An edited backblast updates that message instead of posting a second copy.
+    """
+
+    __tablename__ = "backblast_cross_posts"
+
+    event_instance_id: Mapped[int] = mapped_column(
+        ForeignKey("event_instances.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    slack_space_id: Mapped[int] = mapped_column(
+        ForeignKey("slack_spaces.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    channel_id: Mapped[text]
+    slack_ts: Mapped[str] = mapped_column(VARCHAR(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("idx_backblast_cross_posts_slack_space_id", "slack_space_id"),
+        {"schema": "slackbot"},
+    )
+
+
+class QLineupPost(Base):
+    """A posted Q lineup message.
+
+    It belongs to the AO it was posted for, or to the region when one lineup covers all its AOs. The date range
+    includes both ends, and the send method is the region's setting when the lineup was posted.
+    """
+
+    __tablename__ = "q_lineup_posts"
+
+    id: Mapped[intpk]
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
+    slack_space_id: Mapped[int] = mapped_column(ForeignKey("slack_spaces.id", ondelete="CASCADE"))
+    channel_id: Mapped[text]
+    slack_ts: Mapped[str] = mapped_column(VARCHAR(32))
+    start_date: Mapped[date]
+    end_date: Mapped[date]
+    send_method: Mapped[str] = mapped_column(VARCHAR(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("slack_space_id", "channel_id", "slack_ts", name="q_lineup_posts_message_key"),
+        Index("idx_q_lineup_posts_org_id_end_date", "org_id", "end_date"),
+        CheckConstraint("send_method IN ('yes_per_ao', 'yes_for_all')", name="q_lineup_posts_send_method_check"),
+        CheckConstraint("start_date <= end_date", name="q_lineup_posts_date_range_check"),
         {"schema": "slackbot"},
     )
 
@@ -1152,6 +1190,7 @@ class User(Base):
         avatar_url (Optional[str]): The URL of the user's avatar.
         meta (Optional[Dict[str, Any]]): Additional metadata for the user.
         email_verified (Optional[datetime]): The timestamp when the user's email was verified.
+        is_email_verified (bool): Whether the OpenID Connect provider has verified the user's current email. Sign-ins through auth2 set only email_verified. An admin changing the email clears it.
         status (UserStatus): The status of the user. Default is 'active'.
         created (datetime): The timestamp when the record was created.
         updated (datetime): The timestamp when the record was last updated.
@@ -1172,6 +1211,7 @@ class User(Base):
     avatar_url: Mapped[Optional[str]]
     meta: Mapped[Optional[Dict[str, Any]]]
     email_verified: Mapped[Optional[datetime]]
+    is_email_verified: Mapped[bool] = mapped_column(Boolean, server_default="false", nullable=False)
     status: Mapped[User_Status] = mapped_column(Enum(User_Status), default=User_Status.active)
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
@@ -1214,6 +1254,7 @@ class RetiredEmail(Base):
 
     __tablename__ = "retired_emails"
     __table_args__ = (
+        CheckConstraint("email::text = btrim(email::text)", name="retired_emails_email_trimmed"),
         CheckConstraint(
             "(lifted_at IS NULL) = (lift_reason IS NULL) AND (lift_reason IS NULL OR lift_reason ~ '[^[:space:]]')",
             name="retired_emails_lift_complete",

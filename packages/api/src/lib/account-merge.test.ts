@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   authSchema,
+  betterAuthSchema,
   eq,
   inArray,
   RETIRED_EMAIL_SQLSTATE,
@@ -13,7 +14,12 @@ import { db } from "@acme/db/client";
 import { reminderDeliveries, userPreferences } from "@acme/db/schema/schema";
 
 import type { MergeParams, MergeTx } from "./account-merge";
-import { executeMerge, planAttendance, planItems } from "./account-merge";
+import {
+  executeMerge,
+  planAttendance,
+  planItems,
+  resolveMergeAccounts,
+} from "./account-merge";
 import { getPgError } from "./user";
 
 const KEPT = 1;
@@ -254,6 +260,12 @@ describe("executeMerge", () => {
       "auth_accounts.user_id",
       "auth_sessions.user_id",
       "expansions_x_users.user_id",
+      "identity.account.user_id",
+      "identity.oauth_access_token.user_id",
+      "identity.oauth_client.user_id",
+      "identity.oauth_consent.user_id",
+      "identity.oauth_refresh_token.user_id",
+      "identity.session.user_id",
       "positions_x_orgs_x_users.user_id",
       "reminder_deliveries.recipient_user_id",
       "retired_emails.lifted_by_user_id",
@@ -623,6 +635,12 @@ describe("executeMerge", () => {
           .returning({ id: authSchema.oauthClients.id }),
       );
       const expiresAt = "2999-01-01";
+      const clientId = randomUUID();
+      await tx.insert(betterAuthSchema.oauthClient).values({
+        clientId,
+        redirectUris: ["https://example.test"],
+        userId: first.userId,
+      });
       for (const { userId, email } of [kept, first]) {
         await tx.insert(authSchema.betterAuthUser).values({
           id: String(userId),
@@ -663,6 +681,32 @@ describe("executeMerge", () => {
           refreshToken: "refresh",
           expiresAt: 1,
         });
+        await tx.insert(betterAuthSchema.session).values({
+          userId,
+          token: randomUUID(),
+          expiresAt: new Date(expiresAt),
+        });
+        await tx.insert(betterAuthSchema.account).values({
+          userId,
+          accountId: randomUUID(),
+          providerId: "test",
+        });
+        const grant = {
+          userId,
+          clientId,
+          scopes: ["openid"],
+          createdAt: new Date(),
+        };
+        const issued = {
+          ...grant,
+          token: randomUUID(),
+          expiresAt: new Date(expiresAt),
+        };
+        await tx.insert(betterAuthSchema.oauthAccessToken).values(issued);
+        await tx.insert(betterAuthSchema.oauthRefreshToken).values(issued);
+        await tx
+          .insert(betterAuthSchema.oauthConsent)
+          .values({ ...grant, updatedAt: new Date() });
       }
 
       const summary = await executeMerge(tx, params);
@@ -674,6 +718,11 @@ describe("executeMerge", () => {
         "OAuth authorization code",
         "OAuth access token",
         "OAuth refresh token",
+        "Sign-in session",
+        "Linked sign-in account",
+        "App access token",
+        "App refresh token",
+        "App consent",
         "Strava connection",
       ];
       const items = (userId: number) =>
@@ -693,12 +742,24 @@ describe("executeMerge", () => {
           UNION ALL SELECT 'oauth_access_tokens', user_id::text FROM auth.oauth_access_tokens
           UNION ALL SELECT 'oauth_refresh_tokens', user_id::text FROM auth.oauth_refresh_tokens
           UNION ALL SELECT 'strava', user_id::text FROM user_strava_credentials
+          UNION ALL SELECT 'identity.session', user_id::text FROM identity.session
+          UNION ALL SELECT 'identity.account', user_id::text FROM identity.account
+          UNION ALL SELECT 'identity.oauth_access_token', user_id::text FROM identity.oauth_access_token
+          UNION ALL SELECT 'identity.oauth_refresh_token', user_id::text FROM identity.oauth_refresh_token
+          UNION ALL SELECT 'identity.oauth_consent', user_id::text FROM identity.oauth_consent
         ) s
         WHERE user_id IN (${String(kept.userId)}, ${String(first.userId)})`);
-      expect(holders).toHaveLength(8);
+      expect(holders).toHaveLength(13);
       expect(new Set(holders.map((row) => row.user_id))).toEqual(
         new Set([String(kept.userId)]),
       );
+      // A client is an app others sign in through, so it moves instead.
+      expect(
+        await tx
+          .select({ userId: betterAuthSchema.oauthClient.userId })
+          .from(betterAuthSchema.oauthClient)
+          .where(eq(betterAuthSchema.oauthClient.clientId, clientId)),
+      ).toEqual([{ userId: kept.userId }]);
     });
   });
 
@@ -836,6 +897,46 @@ describe("executeMerge", () => {
     });
   });
 
+  it("merges an account stored with a padded email and retires it trimmed", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, second } = await addAccounts(tx);
+      const twin = await addUser(tx, "Twin");
+      const pad = (userId: number, email: string) =>
+        tx
+          .update(schema.users)
+          .set({ email: `  ${email} ` })
+          .where(eq(schema.users.id, userId));
+      // Stands in for rows older than the trigger that trims emails.
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      await pad(first.userId, first.email);
+      // `second` has this email itself, so it's the one to choose.
+      await pad(twin.userId, second.email);
+      await tx.execute(sql`SET LOCAL session_replication_role = origin`);
+
+      const params = await resolveMergeAccounts(tx, {
+        keptEmail: kept.email,
+        oldEmails: [first.email, second.email],
+      });
+      expect(params).toEqual({
+        kept,
+        olds: [{ ...first, email: `  ${first.email} ` }, second],
+      });
+
+      // A request pins the trimmed email, which still names the same account.
+      await executeMerge(tx, { kept, olds: [first, second] });
+
+      expect(
+        await tx
+          .select({
+            email: sql<string>`${schema.retiredEmails.email}::text`,
+          })
+          .from(schema.retiredEmails)
+          .where(eq(schema.retiredEmails.retiredIntoUserId, kept.userId))
+          .orderBy(schema.retiredEmails.email),
+      ).toEqual([{ email: first.email }, { email: second.email }]);
+    });
+  });
+
   it("keeps earlier merges and admin actions on the kept account", async () => {
     await fixture(async (tx) => {
       const { kept, first, params } = await addAccounts(tx);
@@ -906,8 +1007,8 @@ describe("executeMerge", () => {
 
   it.each([
     ["an old account is the kept one", "first", undefined],
-    ["an old account is listed", "other", "first"],
-    ["the kept account is listed", "other", "kept"],
+    ["an old account is proven", "other", "first"],
+    ["the kept account is proven", "other", "kept"],
   ] as const)(
     "refuses while %s in someone's open request",
     async (_name, requester, listed) => {
@@ -920,6 +1021,8 @@ describe("executeMerge", () => {
             requestId,
             oldUserId: users[listed].userId,
             oldEmail: users[listed].email,
+            status: "verified",
+            verifiedAt: "2026-01-01",
           });
 
         expect(await refusal(tx, params)).toMatchObject({
@@ -936,6 +1039,44 @@ describe("executeMerge", () => {
     },
   );
 
+  it.each([
+    ["is only listed", { status: "awaiting_code" }, false],
+    ["has an override on hold", { overrideHoldUntil: "2999-01-01" }, false],
+    [
+      "has an override whose hold ended",
+      { overrideHoldUntil: "2020-01-01" },
+      true,
+    ],
+  ] as const)(
+    "decides by proof when an account in another request %s",
+    async (_name, values, refused) => {
+      await fixture(async (tx) => {
+        const { kept, first, params } = await addAccounts(tx);
+        const other = await addUser(tx, "Other");
+        const requestId = await addRequest(tx, other.userId);
+        await tx.insert(schema.accountMergeRequestEmails).values(
+          [kept, first].map((account) => ({
+            requestId,
+            oldUserId: account.userId,
+            oldEmail: account.email,
+            ...("overrideHoldUntil" in values && {
+              status: "override_hold" as const,
+              overrideByUserId: other.userId,
+              overrideAt: "2020-01-01",
+              overrideReason: "test",
+            }),
+            ...values,
+          })),
+        );
+
+        const result = await refusal(tx, params);
+        if (refused)
+          expect(result).toMatchObject({ data: { reason: "open_request" } });
+        else expect(result).toBeUndefined();
+      });
+    },
+  );
+
   it("isn't blocked by the request it completes", async () => {
     await fixture(async (tx) => {
       const { kept, first, params } = await addAccounts(tx);
@@ -944,6 +1085,8 @@ describe("executeMerge", () => {
         requestId,
         oldUserId: first.userId,
         oldEmail: first.email,
+        status: "verified",
+        verifiedAt: "2026-01-01",
       });
       expect(await refusal(tx, params)).toMatchObject({ code: "CONFLICT" });
 

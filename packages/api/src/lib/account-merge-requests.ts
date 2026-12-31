@@ -19,6 +19,7 @@ import {
   isNotNull,
   isNull,
   lte,
+  ne,
   or,
   schema,
   sql,
@@ -34,10 +35,12 @@ import {
 import { logError, logInfo } from "../logger";
 import type { MergeParams, MergeTx } from "./account-merge";
 import {
+  emailIsProven,
   lockMergeAccounts,
   mergeSummarySchema,
   previewMerge,
   resolveMergeAccounts,
+  withoutPadding,
 } from "./account-merge";
 import { refreshRequestSlack, slackResultSchema } from "./account-merge-slack";
 import { getDeclineUrl } from "./me-url";
@@ -63,6 +66,7 @@ type EmailRow = typeof requestEmails.$inferSelect;
 
 /** Machine-readable reasons a request call is refused, in `data.reason`. */
 export const MergeRequestRefusal = {
+  accountGone: "account_gone",
   codeExpired: "code_expired",
   codeWrong: "code_wrong",
   declined: "declined",
@@ -181,6 +185,12 @@ const lockOwnEmail = async (
       ),
     );
   if (!row) throw notFound();
+  if (row.oldUserId === null)
+    throw refuse(
+      "CONFLICT",
+      MergeRequestRefusal.accountGone,
+      "This email's account no longer exists, for example because it was merged elsewhere. Cancel this request and start a new one.",
+    );
   if (row.status === "verified")
     throw refuse(
       "CONFLICT",
@@ -258,7 +268,9 @@ const readRequest = async (
       schema.users,
       and(
         eq(schema.users.id, requestEmails.oldUserId),
-        eq(schema.users.email, requestEmails.oldEmail),
+        // The account's email can still be stored with spaces around it; the
+        // request's never is.
+        sql`btrim(${schema.users.email}::text)::citext = ${requestEmails.oldEmail}`,
       ),
     )
     .where(inArray(requestEmails.id, provenIds))
@@ -321,6 +333,15 @@ export const getMergeRequest = async (
 // Requesting
 // ---------------------------------------------------------------------------
 
+/**
+ * Several open requests can list one email. This makes the ones proving it, or
+ * counting the codes sent to it, wait for each other.
+ */
+const lockEmail = (tx: MergeTx, email: string) =>
+  tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext(${`account-merge:${email.toLowerCase()}`}))`,
+  );
+
 const refuseBusyAccounts = async (tx: MergeTx, { kept, olds }: MergeParams) => {
   const keptUserId = kept.userId;
   const all = [keptUserId, ...olds.map((old) => old.userId)];
@@ -338,6 +359,7 @@ const refuseBusyAccounts = async (tx: MergeTx, { kept, olds }: MergeParams) => {
     .where(
       and(
         eq(requests.status, "open"),
+        emailIsProven(),
         // By email too: a listed account can change its email, and someone else
         // can then register the old one.
         or(
@@ -366,7 +388,7 @@ const refuseBusyAccounts = async (tx: MergeTx, { kept, olds }: MergeParams) => {
     throw refuse(
       "CONFLICT",
       MergeRequestRefusal.listedInOpenRequest,
-      "Your account is listed in another open merge request.",
+      "Another open merge request has proven your account's email.",
     );
   if (openRequests.length > 0)
     throw refuse(
@@ -378,7 +400,7 @@ const refuseBusyAccounts = async (tx: MergeTx, { kept, olds }: MergeParams) => {
     throw refuse(
       "BAD_REQUEST",
       MergeRequestRefusal.emailInOpenRequest,
-      "One of these emails is already in another open merge request.",
+      "One of these emails is already proven in another open merge request.",
     );
 };
 
@@ -399,10 +421,19 @@ export const createMergeRequest = async (
     .from(schema.users)
     .where(eq(schema.users.id, userId));
   if (!user) throw new ORPCError("UNAUTHORIZED");
-  const accounts = await resolveMergeAccounts(db, {
+  const found = await resolveMergeAccounts(db, {
     keptEmail: user.email,
     oldEmails,
   });
+  // Requests store and compare trimmed emails, whatever the account holds.
+  const trimmed = (account: MergeParams["kept"]) => ({
+    ...account,
+    email: withoutPadding(account.email),
+  });
+  const accounts = {
+    kept: trimmed(found.kept),
+    olds: found.olds.map(trimmed),
+  };
   const emails = accounts.olds.map((old) => old.email);
 
   const request = await db.transaction(async (tx) => {
@@ -580,8 +611,8 @@ export const sendMergeCode = async (
   const { row, account } = await db.transaction(async (tx) => {
     const row = await lockOwnEmail(tx, userId, input);
     const account = await getAccountName(tx, userId);
-    // Counted over every request, so a new one doesn't reset the limit. Only
-    // one open request can hold an email, so locking it is enough.
+    // Counted over every request, so a new one doesn't reset the limit.
+    await lockEmail(tx, row.oldEmail);
     const [sends] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(
@@ -664,6 +695,27 @@ export const verifyMergeCode = async (
       });
       return { outcome: "wrong" as const, emailId: row.id };
     }
+    // Checked only after a right code, so nobody else learns of the other request.
+    await lockEmail(tx, row.oldEmail);
+    const [proven] = await tx
+      .select({ id: requestEmails.id })
+      .from(requestEmails)
+      .innerJoin(requests, eq(requests.id, requestEmails.requestId))
+      .where(
+        and(
+          eq(requests.status, "open"),
+          ne(requests.id, input.requestId),
+          eq(requestEmails.oldEmail, row.oldEmail),
+          emailIsProven(),
+        ),
+      )
+      .limit(1);
+    if (proven)
+      throw refuse(
+        "CONFLICT",
+        MergeRequestRefusal.emailInOpenRequest,
+        "This email is already proven in another open merge request. Cancel or decline that one first.",
+      );
     await tx
       .update(requestEmails)
       .set({

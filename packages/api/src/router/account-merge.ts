@@ -12,6 +12,7 @@ import {
   previewMerge,
   refuseMerge,
   resolveMergeAccounts,
+  withoutPadding,
 } from "../lib/account-merge";
 import type { MergeParams, MergeTx } from "../lib/account-merge";
 import {
@@ -77,7 +78,7 @@ const recordDirectMerge = async (
     olds.map((old) => ({
       requestId: request.id,
       oldUserId: old.userId,
-      oldEmail: old.email,
+      oldEmail: withoutPadding(old.email),
       status: "override_hold" as const,
       overrideByUserId: adminId,
       overrideReason: reason,
@@ -236,7 +237,7 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Prove an old address with its code",
       description:
-        "Marks one old email of the signed-in user's open request as proven. After 5 wrong entries the code stops working and a new one has to be sent.",
+        "Marks one old email of the signed-in user's open request as proven. After 5 wrong entries the code stops working and a new one has to be sent. Refused if another open request has already proven the email.",
     })
     .output(requestOutput)
     .handler(async ({ context: ctx, input }) => ({
@@ -310,7 +311,7 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Preview or run an account merge",
       description:
-        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile of an old account still has the old email, and while an old account is part of an open merge request. Requires a signed-in F3 Nation admin; API keys are refused.",
+        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile of an old account still has the old email, while an old account has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused.",
     })
     .output(
       z.object({

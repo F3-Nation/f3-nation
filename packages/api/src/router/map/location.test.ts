@@ -14,6 +14,7 @@ import {
   describe,
   expect,
   it,
+  onTestFinished,
   vi,
 } from "vitest";
 import {
@@ -1207,6 +1208,38 @@ describe("Map Location Router", () => {
       },
     );
   });
+
+  it.each(["upcomingInstances", "locationWorkout"] as const)(
+    "%s restricts non-weekly instance scans to eligible series",
+    async (endpoint) => {
+      const region = await createTestRegion();
+      if (!region) throw new Error("Failed to create test region");
+      const location = await createTestLocation(region.id);
+      if (!location) throw new Error("Failed to create test location");
+
+      const connection = globalThis.db;
+      if (!connection) throw new Error("Test database was not initialized");
+      const client = createTestClient();
+      const queries = vi.spyOn(connection.$client, "unsafe");
+      onTestFinished(() => queries.mockRestore());
+
+      if (endpoint === "upcomingInstances") {
+        await client.map.location.upcomingInstances();
+      } else {
+        await client.map.location.locationWorkout({ locationId: location.id });
+      }
+
+      // The join alone returns the same rows but can scan unrelated dates.
+      const restricted = queries.mock.calls.some(([query]) =>
+        query
+          .replace(/\s+/g, " ")
+          .includes(
+            '"candidate"."series_id" = ANY(ARRAY(SELECT id FROM dated))',
+          ),
+      );
+      expect(restricted).toBe(true);
+    },
+  );
 
   describe("upcomingInstances", () => {
     it("should return an instance's description only when it differs from its series' description", async () => {

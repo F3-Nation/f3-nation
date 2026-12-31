@@ -19,8 +19,8 @@ Core logic:
 Idempotent: already-awarded combinations are skipped.
 
 Periods:
-  - award_year == calendar year for all non-lifetime cadences
-  - weekly periods use ISO week numbers (1..53); monthly 1..12; quarterly 1..4; yearly single period 1
+  - weekly uses the ISO year and ISO week (1..53), so a week that crosses New Year is one period
+  - the others use the calendar year: monthly 1..12; quarterly 1..4; yearly single period 1
   - lifetime uses award_year = -1, award_period = -1
 
 auto_filters: {"include": [clause, ...], "exclude": [clause, ...]}. An event counts when it matches every
@@ -179,13 +179,17 @@ def _compute_all_period_metrics(
     if achievement.specific_org_id:
         filters.append(User.home_region_id == achievement.specific_org_id)
 
-    year = today.year
+    # A week that crosses New Year belongs whole to one ISO year, so weekly awards use that year.
+    year, year_start = today.year, date(today.year, 1, 1)
+    if cadence == "weekly":
+        year = today.isocalendar().year
+        year_start = date.fromisocalendar(year, 1, 1)
     if cadence == "lifetime":
         award_year = literal(-1)
         period_expr = literal(-1)
     else:
         award_year = literal(year)
-        filters.append(EventInstance.start_date >= date(year, 1, 1))
+        filters.append(EventInstance.start_date >= year_start)
         month = func.extract("month", EventInstance.start_date)
         if cadence == "weekly":
             period_expr = func.extract("week", EventInstance.start_date)
@@ -211,14 +215,7 @@ def _compute_all_period_metrics(
         .where(*filters)
         .group_by("user_id", "award_year", "award_period")
     )
-    rows = [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
-    if cadence == "weekly":
-        # Weeks are ISO week numbers keyed by calendar year; weeks past the current ISO week are dropped.
-        # Early-January days in the previous ISO year's last week are dropped until the run date reaches that
-        # week number, then counted with late December's week of the same number. When late December falls in
-        # the next ISO year's week 1, this keeps only week 1 and counts those days with early January's.
-        rows = [r for r in rows if 1 <= r[2] <= today.isocalendar().week]
-    return rows
+    return [(r[0], r[1], r[2], int(r[3])) for r in session.execute(query).all()]
 
 
 # ---------------------------------------------------------------------------

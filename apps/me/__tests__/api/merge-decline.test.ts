@@ -13,16 +13,17 @@ vi.mock("@orpc/client", async (importOriginal) => ({
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/logging", () => ({ logError: vi.fn(), logWarn: vi.fn() }));
 
-const request = (body: string) =>
+const request = (body: string, visitor?: string) =>
   new NextRequest("http://localhost:3003/api/account-merge/decline", {
     method: "POST",
     body,
+    headers: visitor ? { "x-forwarded-for": visitor } : {},
   });
 
 describe.each([
   ["view", view, api.getDecline],
   ["decline", decline, api.decline],
-])("%s", (_name, POST, call) => {
+])("%s", (name, POST, call) => {
   beforeEach(() => vi.resetAllMocks());
 
   it("passes the token to the API and returns its answer", async () => {
@@ -40,6 +41,19 @@ describe.each([
       expect(call).not.toHaveBeenCalled();
     },
   );
+
+  it("limits each visitor on their own, by the address Cloud Run saw", async () => {
+    call.mockResolvedValue({ status: "open" });
+    // The caller controls everything left of the last entry.
+    const ask = (n: number, address: string) =>
+      POST(request('{"token":"abc"}', `9.9.9.${n}, ${address}`));
+    const busy = `10.0.0.${name.length}`;
+    for (let n = 0; n < 20; n++) expect((await ask(n, busy)).status).toBe(200);
+
+    expect((await ask(20, busy)).status).toBe(429);
+    expect(call).toHaveBeenCalledTimes(20);
+    expect((await ask(21, `10.0.1.${name.length}`)).status).toBe(200);
+  });
 
   it.each([
     ["NOT_FOUND", 404, 0],

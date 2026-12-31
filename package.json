@@ -61,7 +61,6 @@
     "@turbo/gen": "catalog:",
     "commitizen": "catalog:",
     "eslint": "catalog:",
-    "inquirer": "catalog:",
     "knip": "catalog:",
     "lefthook": "catalog:",
     "prettier": "catalog:",

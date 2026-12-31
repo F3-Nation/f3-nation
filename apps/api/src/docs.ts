@@ -140,7 +140,7 @@ Read endpoints that serve public data, such as the map and the org chart, work w
 
 ${rolesAndPermissionsMarkdown()}
 
-A regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key.
+A regional admin can create keys with roles on the organizations they administer. Creating a key requires at least one role; a key with no editor or admin role grants nothing beyond a request without a key, except what a role only API keys can hold allows.
 
 ## Best Practices
 
@@ -170,6 +170,7 @@ A regional admin can create keys with roles on the organizations they administer
           "event-type",
           "event-tag",
           "attendance",
+          "feedback",
           "location",
           "org",
           "ping",
@@ -180,7 +181,7 @@ A regional admin can create keys with roles on the organizations they administer
       },
       {
         name: "map",
-        tags: ["feedback", "map.event", "map.location", "revalidate"],
+        tags: ["map.event", "map.location", "revalidate"],
       },
       {
         name: "Org Chart",
@@ -217,6 +218,10 @@ A regional admin can create keys with roles on the organizations they administer
       {
         name: "event-tag",
         description: "Event tag management for categorization",
+      },
+      {
+        name: "feedback",
+        description: "Problems, ideas and questions sent to F3 tech support",
       },
       { name: "attendance", description: "Attendance management for events" },
       {

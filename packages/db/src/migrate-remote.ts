@@ -453,7 +453,7 @@ export async function readOwnershipGaps(ro: postgres.Sql) {
   >`
       WITH schemas AS (
         SELECT oid, nspname FROM pg_namespace
-        WHERE nspname IN ('public', 'auth', 'slackbot', 'drizzle', 'codex')
+        WHERE nspname IN ('public', 'auth', 'identity', 'slackbot', 'drizzle', 'codex')
       ), objects AS (
         SELECT c.relowner AS owner, 'pg_class'::regclass AS cls, c.oid
         FROM pg_class c JOIN schemas s ON s.oid = c.relnamespace

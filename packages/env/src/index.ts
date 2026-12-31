@@ -32,6 +32,16 @@ export const env = createEnv({
     // endpoints fail closed. The client id is also in the bot's authorize URL.
     STRAVA_CLIENT_ID: z.string().min(1).optional(),
     STRAVA_CLIENT_SECRET: z.string().min(1).optional(),
+    // Where feedback goes: `github` or `local`, a stand-in that creates
+    // nothing. Unset, feedback is off. Only declared here;
+    // packages/api/src/feedback-config.ts checks these, and throws at startup
+    // on a bad value. The GitHub ones are required when the destination is
+    // `github`.
+    FEEDBACK_DESTINATION: z.string().optional(),
+    FEEDBACK_GITHUB_REPOSITORY: z.string().optional(),
+    FEEDBACK_GITHUB_APP_ID: z.string().optional(),
+    FEEDBACK_GITHUB_INSTALLATION_ID: z.string().optional(),
+    FEEDBACK_GITHUB_PRIVATE_KEY: z.string().optional(),
     NOTIFY_WEBHOOK_URLS_COMMA_SEPARATED: z.string().optional(),
     GCS_EMULATOR_HOST: z.string().optional(),
     // Comma-separated auth server origins whose JWTs packages/api accepts.

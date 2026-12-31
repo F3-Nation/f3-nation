@@ -205,6 +205,69 @@ async function assertEventTypesExist(
   }
 }
 
+/**
+ * Refuses an event tag that doesn't exist, which would otherwise violate the
+ * link table's foreign key and return a 500. A newly assigned tag must also be
+ * active and either nation-wide (no `specificOrgId`) or specific to `orgId` or
+ * its parent. A tag the instance already has skips that second check: the
+ * Slackbot sends it back when it saves other changes.
+ *
+ * Call it in the saving transaction, after locking the host AO and then the
+ * instance, so the AO's region, the instance's tag and the tag itself can't
+ * change before the save commits.
+ */
+async function assertEventTagAssignable(
+  tx: Pick<Context["db"], "select">,
+  {
+    eventTagId,
+    instanceId,
+    orgId,
+  }: { eventTagId: number; instanceId: number | undefined; orgId: number },
+): Promise<void> {
+  const [tag] = await tx
+    .select({
+      isActive: schema.eventTags.isActive,
+      specificOrgId: schema.eventTags.specificOrgId,
+    })
+    .from(schema.eventTags)
+    .where(eq(schema.eventTags.id, eventTagId))
+    .for("share");
+  if (!tag) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag not found: ${eventTagId}`,
+    });
+  }
+
+  if (instanceId != null) {
+    const link = schema.eventTagsXEventInstances;
+    const [linked] = await tx
+      .select({ eventTagId: link.eventTagId })
+      .from(link)
+      .where(
+        and(
+          eq(link.eventInstanceId, instanceId),
+          eq(link.eventTagId, eventTagId),
+        ),
+      );
+    if (linked) return;
+  }
+
+  const [org] = await tx
+    .select({ parentId: schema.orgs.parentId })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.id, orgId));
+  const isAvailable =
+    tag.isActive &&
+    (tag.specificOrgId == null ||
+      tag.specificOrgId === orgId ||
+      tag.specificOrgId === org?.parentId);
+  if (!isAvailable) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag is retired or not available to this org: ${eventTagId}`,
+    });
+  }
+}
+
 // The series an instance belongs to. Queries that use `publicInstanceFilter`
 // left-join it on the instance's seriesId.
 const seriesEvent = aliasedTable(schema.events, "series_event");
@@ -912,7 +975,11 @@ export const eventInstanceRouter = {
           .max(2_147_483_647)
           .optional()
           .describe("Deprecated: use `eventTypeIds`. A single event type id."),
-        eventTagId: z.coerce.number().nullish(),
+        eventTagId: dbIdSchema
+          .nullish()
+          .describe(
+            "Event tag to associate. Null clears the association; omit the field to leave it untouched.",
+          ),
         preblast: z.string().nullish(),
         preblastRich: z.record(z.string(), z.unknown()).nullish(),
         preblastTs: z.number().nullish(),
@@ -1127,6 +1194,26 @@ export const eventInstanceRouter = {
       } = input;
 
       const result = await ctx.db.transaction(async (tx) => {
+        // AO moves lock the AO before its series and workouts, so lock host AOs
+        // first here too. Leave a region unlocked: a move updates its AO count
+        // last, so locking it here could deadlock. If a region changes areas after
+        // the tag check, the result is the same as if it changed after the save.
+        if (eventTagId != null) {
+          await tx
+            .select({ id: schema.orgs.id })
+            .from(schema.orgs)
+            .where(
+              and(
+                inArray(schema.orgs.id, [
+                  input.orgId,
+                  placement?.orgId ?? input.orgId,
+                ]),
+                eq(schema.orgs.orgType, "ao"),
+              ),
+            )
+            .orderBy(asc(schema.orgs.id))
+            .for("share");
+        }
         const target =
           input.seriesId === undefined ? existingSeriesId : input.seriesId;
         const instance = schema.eventInstances;
@@ -1184,6 +1271,13 @@ export const eventInstanceRouter = {
             target != null && target === existingSeriesId
               ? originalSlot(current, input.startDate)
               : null;
+        }
+        if (eventTagId != null) {
+          await assertEventTagAssignable(tx, {
+            eventTagId,
+            instanceId: input.id,
+            orgId: input.orgId,
+          });
         }
         if (moved && target != null) {
           void logIfOrgTreeExceedsMaxDepth(ctx.db);
@@ -1462,7 +1556,7 @@ export const eventInstanceRouter = {
       tags: ["event-instance"],
       summary: "Save a backblast",
       description:
-        "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+        "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its air temperature and `paxCount`.",
     })
     .output(
       z.object({

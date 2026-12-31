@@ -93,7 +93,6 @@ apps/me/
 - Node.js at the version in [`.nvmrc`](../../.nvmrc) (`nvm use` if you have nvm)
 - pnpm (managed by the monorepo root)
 - OAuth clients registered in the F3 auth provider (see [OAuth Client Registration](#oauth-client-registration) below)
-- Admin F3 API key with edit permissions
 
 ### Setup
 

@@ -9,9 +9,9 @@ accounts (a new job, a new address, a second Slack workspace) has attendance,
 roles and achievements split between logins. A PAX signed in with the email
 they want to keep lists their other emails. They prove they control each one
 with a one-time code sent to it, make sure no Slack workspace still holds that
-email, and then merge: everything on the old accounts moves to the account they
-keep, and the old accounts are deleted. Once merged, an email is retired, so
-nothing can create a new account with it.
+email, and then merge: attendance, roles and achievements move to the account
+they keep. The old accounts are deleted, and their emails cannot be reused
+unless the retirement is lifted.
 
 ## 2. Context & links
 
@@ -19,8 +19,8 @@ nothing can create a new account with it.
 - Key code: the merge and retired-email tables in
   [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts)
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
-  the trigger on `users` in
-  [migration 0053](../../packages/db/drizzle/0053_refuse_retired_emails.sql).
+  the triggers on `users` in
+  [migration 0057](../../packages/db/drizzle/0057_refuse_retired_emails.sql).
   The merge itself is
   [`packages/api/src/lib/account-merge.ts`](../../packages/api/src/lib/account-merge.ts),
   the Slack check is
@@ -49,8 +49,8 @@ nothing can create a new account with it.
   why and when. Deleting the old user sets the pin to NULL and keeps the
   email.
 - `retired_emails`: one per email merged away, keyed by the email
-  (case-insensitive), with the user it was merged into, the request, and who
-  lifted it, why and when.
+  (case-insensitive, no spaces around it), with the user it was merged into,
+  the request, and who lifted it, why and when.
 
 ## 3. User stories
 
@@ -74,12 +74,13 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   the F3 user ID that holds it at that moment, the request expires 14 days
   later, and no account data changes.
 - **AC-2** — GIVEN a submission WHEN any email has no F3 user, is the
-  requester's own email (case-insensitive), is already in another open
+  requester's own email (case-insensitive), is already proven in another open
   request, or belongs to an account that is the kept account of another open
   request THEN the call fails with `BAD_REQUEST` and no request is created. The
   refusal shows which emails have an account, so a user gets 20 tries an hour,
-  counted by each API instance.
-- **AC-3** — GIVEN a requester whose account is listed as an old email in
+  counted by each API instance. An email that another request lists but hasn't
+  proven blocks nobody, because anyone can list anyone's email.
+- **AC-3** — GIVEN a requester whose account's email is proven in
   another open request, or who already has an open request, WHEN they submit
   THEN the call fails with `CONFLICT` and nothing is created.
 - **AC-4** — GIVEN an open request WHEN the requester reads it THEN they get
@@ -111,10 +112,15 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
 - **AC-9** — GIVEN a valid code WHEN the requester enters it from their own
   signed-in session THEN that old email is verified. The same code entered for
   a different request or from another user's session is rejected. After five
-  wrong entries the code is invalid and a new one must be sent.
+  wrong entries the code is invalid and a new one must be sent. When several
+  open requests list one email, the first to prove it keeps it: a right code in
+  another is refused with `CONFLICT` until that request closes. Once an old
+  account is deleted, for example by another merge, its email can't be sent or
+  proven with a code.
 - **AC-10** — GIVEN any code or decline token THEN only its hash is stored,
-  history records the hash only as `[redacted]`, and no endpoint response or
-  log line contains the code, the token or its hash.
+  history masks the hash as `[redacted]`, or `[redacted: changed]` in the new
+  snapshot when that hash changes, and no endpoint response or log line contains
+  the code, the token or its hash.
 
 ### Declining
 
@@ -154,39 +160,47 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   several old accounts held it, the earliest award or expansion request moves.
   Preferences and sent reminders move too: the kept account's preference wins,
   then the one an old account changed last.
-  Old Slack identities are linked to the kept account, not deleted. Old
-  sign-in accounts, sessions, OAuth codes and tokens, and Strava connections
-  are deleted, no profile field is copied, the old accounts are deleted, and no
+  Old Slack identities are linked to the kept account, not deleted, and the
+  sign-in clients an old account registered become the kept account's. Old
+  sign-in accounts, sessions, OAuth codes, tokens and consents, and Strava
+  connections are deleted, no profile field is copied, the old accounts are deleted, and no
   row references them. Another user's profile that names an old account as who
   brought him or as his battle buddy names the kept account.
 - **AC-19** — GIVEN a completed merge THEN each old email is retired against
   the kept account, as is every email retired earlier against an old account.
+  An old account stored with spaces around its email is matched by the trimmed
+  email, and that is the email retired.
 
 ### Retired emails
 
 - **AC-21** — GIVEN a retired email WHEN anything inserts a user with it or
-  changes a user's email to it, in any letter case THEN the database refuses
-  the write with SQLSTATE `F3R01`, and the error names no email. This includes a
-  write that was waiting for the merge to commit, at the `READ COMMITTED`
-  isolation level the apps write users with. A `REPEATABLE READ` write reads
-  an older snapshot and can miss a retirement that commits while it waits.
+  changes a user's email to it, in any letter case or with spaces around it,
+  THEN the database refuses the write with SQLSTATE `F3R01`, and the error
+  names no email. A trigger removes the spaces before it stores a user's
+  email, so every spelling of an address meets the same unique key. The refusal
+  includes a write that was waiting for the merge to commit, at the
+  `READ COMMITTED` isolation level the apps write users with. A
+  `REPEATABLE READ` write reads an older snapshot and can miss a retirement
+  that commits while it waits.
 - **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be
   created with it again.
 
 ### Nation admin
 
-- **AC-27** — GIVEN any override, cleared decline or lifted email THEN the
-  acting admin's user ID, the reason and the time are stored with it, and the
-  database refuses one stored without an admin or a non-blank reason. Deleting
-  the admin's account later clears only the ID.
+- **AC-27** — The caller must verify nation-admin access before recording an
+  override, clearing a decline or lifting a retirement. The database requires
+  an existing user ID, a non-blank reason and a timestamp when recording the
+  action. Deleting the actor's account clears the ID but preserves the reason
+  and timestamp.
 - **AC-28** — GIVEN a nation admin WHEN they call the direct-merge endpoint
   with a kept email, one to five old emails and a reason THEN it returns the
   summary without changes, naming each profile field that would be lost, or,
   when asked to commit, merges under AC-18 and AC-19 and stores the merge as a completed request with the admin and reason
   on each old email. The merge is one transaction: any failure, or a result
-  that differs from the summary, leaves nothing changed. It asks Slack
-  first and is refused while a Slack profile isn't clear (AC-14), while an old account is part of another open request or the kept account is
-  listed as an old email in one, and when an old account is the admin's own. The
+  that differs from the summary, leaves nothing changed. It asks Slack first
+  and is refused while a Slack profile isn't clear (AC-14), while an old account
+  has an open request of its own, while another open request has proven the old
+  or the kept account's email, and when an old account is the admin's own. The
   summary is refused for the same reasons.
 
 ## 5. Roles & authorization (RBAC)

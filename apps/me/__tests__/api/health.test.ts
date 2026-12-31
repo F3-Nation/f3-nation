@@ -35,15 +35,12 @@ describe("Health API route", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("Cache-Control")).toBe("no-store");
 
-    const parsed = healthResponseSchema.safeParse(data);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.service).toBe("f3-me");
-      expect(parsed.data.contractVersion).toBe(HEALTH_CONTRACT_VERSION);
-      expect(parsed.data.checks).toHaveLength(1);
-      expect(parsed.data.checks[0]?.id).toBe("f3-api-upstream");
-      expect(parsed.data.status).toBe("ok");
-    }
+    const payload = healthResponseSchema.parse(data);
+    expect(payload.service).toBe("f3-me");
+    expect(payload.contractVersion).toBe(HEALTH_CONTRACT_VERSION);
+    expect(payload.checks).toHaveLength(1);
+    expect(payload.checks[0]?.id).toBe("f3-api-upstream");
+    expect(payload.status).toBe("ok");
 
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.test.f3nation.com/v1/ping",
@@ -111,14 +108,11 @@ describe("Health API route", () => {
     const data = (await response.json()) as unknown;
 
     expect(response.status).toBe(200);
-    const parsed = healthResponseSchema.safeParse(data);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.status).toBe("down");
-      expect(parsed.data.checks[0]?.details).toMatchObject({
-        reason: "unreachable",
-      });
-    }
+    const payload = healthResponseSchema.parse(data);
+    expect(payload.status).toBe("down");
+    expect(payload.checks[0]?.details).toMatchObject({
+      reason: "unreachable",
+    });
   });
 
   it("returns contract-valid down response when F3_API_BASE_URL is malformed", async () => {
@@ -130,14 +124,11 @@ describe("Health API route", () => {
     const data = (await response.json()) as unknown;
 
     expect(response.status).toBe(200);
-    const parsed = healthResponseSchema.safeParse(data);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.status).toBe("down");
-      expect(parsed.data.checks[0]?.details).toMatchObject({
-        reason: "invalid_config",
-      });
-    }
+    const payload = healthResponseSchema.parse(data);
+    expect(payload.status).toBe("down");
+    expect(payload.checks[0]?.details).toMatchObject({
+      reason: "invalid_config",
+    });
   });
 
   it("returns contract-valid down response when F3_API_BASE_URL is missing", async () => {
@@ -149,14 +140,11 @@ describe("Health API route", () => {
     const data = (await response.json()) as unknown;
 
     expect(response.status).toBe(200);
-    const parsed = healthResponseSchema.safeParse(data);
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.status).toBe("down");
-      expect(parsed.data.checks[0]?.details).toMatchObject({
-        reason: "missing_config",
-      });
-    }
+    const payload = healthResponseSchema.parse(data);
+    expect(payload.status).toBe("down");
+    expect(payload.checks[0]?.details).toMatchObject({
+      reason: "missing_config",
+    });
   });
 
   it("returns a contract-valid down response when building the report throws", async () => {

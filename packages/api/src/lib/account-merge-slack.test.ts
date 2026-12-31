@@ -64,6 +64,19 @@ afterEach(async () => {
 });
 
 describe("checkSlack", () => {
+  it("matches a profile to an account stored with a padded email", async () => {
+    await addProfile({ email: email.toUpperCase() });
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(member({ profile: { email } })),
+    );
+    const { results } = await checkSlack(db, [
+      { userId, email: `  ${email} ` },
+    ]);
+    expect(results).toEqual([
+      [{ workspace: "F3 Test", userName: "pax", status: "holds_email" }],
+    ]);
+  });
+
   it.each([
     [
       "the old email",

@@ -40,7 +40,7 @@ ALTER ROLE staging_refresh SET default_transaction_read_only = on;
 DO $$
 DECLARE
   schemas text[] := ARRAY(SELECT nspname::text FROM pg_namespace
-                          WHERE nspname IN ('public', 'auth', 'drizzle', 'slackbot', 'audit', 'public_history'));
+                          WHERE nspname IN ('public', 'auth', 'identity', 'drizzle', 'slackbot', 'audit', 'public_history'));
   owners text[];
   borrowed text[] := '{}';
   r text;
@@ -88,7 +88,7 @@ DECLARE unreadable text; memberships text;
 BEGIN
   SELECT string_agg(n.nspname || '.' || c.relname, ', ') INTO unreadable
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname IN ('public', 'auth', 'drizzle', 'slackbot', 'audit', 'public_history') AND c.relkind IN ('r', 'p', 'm', 'S')
+  WHERE n.nspname IN ('public', 'auth', 'identity', 'drizzle', 'slackbot', 'audit', 'public_history') AND c.relkind IN ('r', 'p', 'm', 'S')
     AND NOT has_table_privilege('staging_refresh', c.oid, 'SELECT');
   IF unreadable IS NOT NULL THEN
     RAISE EXCEPTION 'staging_refresh cannot read: %', unreadable;
@@ -103,5 +103,5 @@ SELECT n.nspname AS schema, count(*) AS objects,
        count(*) FILTER (WHERE has_table_privilege('staging_refresh', c.oid, 'SELECT')) AS readable,
        count(*) FILTER (WHERE has_table_privilege('staging_refresh', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')) AS writable
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname IN ('public', 'auth', 'drizzle', 'slackbot', 'audit', 'public_history') AND c.relkind IN ('r', 'p', 'm', 'S')
+WHERE n.nspname IN ('public', 'auth', 'identity', 'drizzle', 'slackbot', 'audit', 'public_history') AND c.relkind IN ('r', 'p', 'm', 'S')
 GROUP BY 1 ORDER BY 1;

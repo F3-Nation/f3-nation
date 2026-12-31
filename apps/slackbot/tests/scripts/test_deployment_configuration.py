@@ -179,8 +179,9 @@ def _run_cloud_run_env(
     stub_gcloud = bin_dir / "gcloud"
     stub_gcloud.write_text(
         "#!/usr/bin/env bash\n"
-        'printf \'%q \' "$@" >> "$GCLOUD_LOG"\n'
-        'printf "\\n" >> "$GCLOUD_LOG"\n'
+        # The script runs gcloud calls in parallel, so each call must be logged in a single write.
+        'printf -v call "%q " "$@"\n'
+        'printf "%s\\n" "$call" >> "$GCLOUD_LOG"\n'
         'if [[ "$1 $2 $3" == "secrets describe sendgrid-api-key" ]]; then\n'
         '  case "$GCLOUD_LEGACY_SECRET_STATE" in\n'
         '    absent) printf "WARNING: Synthetic diagnostic before status.\\n'

@@ -7,6 +7,7 @@ import {
   and,
   asc,
   authSchema,
+  betterAuthSchema,
   count,
   eq,
   exists,
@@ -45,6 +46,16 @@ export const refuseMerge = (
   message: string,
   details: Record<string, unknown> = {},
 ) => new ORPCError(code, { message, data: { reason, ...details } });
+
+/**
+ * The email as the merge tables store it. They refuse surrounding spaces, but an
+ * account whose email hasn't changed since the `users` trigger that trims it
+ * was added can still hold them.
+ */
+export const withoutPadding = (email: string) => email.replace(/^ +| +$/g, "");
+
+export const comparableEmail = (email: string) =>
+  withoutPadding(email).toLowerCase();
 
 /** An account pinned by both its id and the email it held when it was chosen. */
 export interface MergeAccountRef {
@@ -303,7 +314,7 @@ export const resolveMergeAccounts = async (
   { keptEmail, oldEmails }: { keptEmail: string; oldEmails: string[] },
 ): Promise<{ kept: MergeAccountRef; olds: MergeAccountRef[] }> => {
   const uniqueOldEmails = [...new Set(oldEmails.map((e) => e.toLowerCase()))];
-  if (uniqueOldEmails.includes(keptEmail.toLowerCase()))
+  if (uniqueOldEmails.map(comparableEmail).includes(comparableEmail(keptEmail)))
     throw refuseMerge(
       "BAD_REQUEST",
       AccountMergeRefusal.keptEmailListedAsOld,
@@ -316,6 +327,21 @@ export const resolveMergeAccounts = async (
     .from(schema.users)
     .where(inArray(schema.users.email, emails));
   const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
+
+  // An account stored with a padded email is used only when no account has the
+  // email itself. This can't use the index on `email`, so it runs on a miss.
+  const missing = emails.filter((email) => !byEmail.has(email));
+  if (missing.length > 0) {
+    const padded = await db
+      .select({ userId: schema.users.id, email: schema.users.email })
+      .from(schema.users)
+      .where(inArray(sql`lower(btrim(${schema.users.email}::text))`, missing))
+      .orderBy(asc(schema.users.id));
+    for (const user of padded) {
+      const email = comparableEmail(user.email);
+      if (!byEmail.has(email)) byEmail.set(email, user);
+    }
+  }
 
   const found = emails.flatMap((email) => byEmail.get(email) ?? []);
   const [kept, ...olds] = found;
@@ -353,7 +379,7 @@ const loadAccounts = async (
 
   const [keptUser, ...oldUsers] = refs.map((ref) => {
     const user = byId.get(ref.userId);
-    if (user?.email.toLowerCase() !== ref.email.toLowerCase())
+    if (!user || comparableEmail(user.email) !== comparableEmail(ref.email))
       throw refuseMerge(
         "CONFLICT",
         AccountMergeRefusal.accountChanged,
@@ -515,6 +541,31 @@ const loadConnections = async (tx: MergeTx, userIds: number[]) => {
       authSchema.oauthRefreshTokens.userId,
     ],
     [
+      "Sign-in session",
+      betterAuthSchema.session,
+      betterAuthSchema.session.userId,
+    ],
+    [
+      "Linked sign-in account",
+      betterAuthSchema.account,
+      betterAuthSchema.account.userId,
+    ],
+    [
+      "App access token",
+      betterAuthSchema.oauthAccessToken,
+      betterAuthSchema.oauthAccessToken.userId,
+    ],
+    [
+      "App refresh token",
+      betterAuthSchema.oauthRefreshToken,
+      betterAuthSchema.oauthRefreshToken.userId,
+    ],
+    [
+      "App consent",
+      betterAuthSchema.oauthConsent,
+      betterAuthSchema.oauthConsent.userId,
+    ],
+    [
       "Strava connection",
       schema.userStravaCredentials,
       schema.userStravaCredentials.userId,
@@ -618,9 +669,25 @@ const readMerge = async (
 // ---------------------------------------------------------------------------
 
 /**
+ * An email is proven once verified, or once its override hold ends. Until then
+ * it blocks nobody, because anyone can list anyone's email.
+ */
+export const emailIsProven = () => {
+  const emails = schema.accountMergeRequestEmails;
+  return or(
+    eq(emails.status, "verified"),
+    and(
+      eq(emails.status, "override_hold"),
+      lte(emails.overrideHoldUntil, sql`timezone('utc'::text, now())`),
+    ),
+  );
+};
+
+/**
  * Refuses a merge that would pull an account out from under someone's open
- * request: an old account that is the kept or an old account of one, or a kept
- * account that another request is about to delete.
+ * request: an old account that is the kept account or a proven old account of
+ * one, or a kept account that another request has proven and is about to
+ * delete.
  */
 const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
   const requests = schema.accountMergeRequests;
@@ -639,7 +706,10 @@ const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
           : ne(requests.id, params.requestId),
         or(
           inArray(requests.keptUserId, oldIds),
-          inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+          and(
+            inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+            emailIsProven(),
+          ),
         ),
       ),
     )
@@ -876,9 +946,10 @@ const applyAttendance = async (
 };
 
 /**
- * Deletes every way to sign in as these users: the Better Auth user (which
- * takes its sessions, accounts and tokens with it), app sessions, legacy
- * sign-in accounts, and OAuth codes and tokens.
+ * Deletes the sign-ins that wouldn't go with the users on their own: the Better
+ * Auth user (which takes its sessions, accounts and tokens with it), app
+ * sessions, legacy sign-in accounts, and OAuth codes and tokens. The `identity`
+ * schema's rows are deleted with the user, by their foreign keys.
  */
 const deleteSignIns = async (tx: MergeTx, userIds: number[]) => {
   await tx
@@ -985,7 +1056,12 @@ const retireEmails = async (
   };
   await tx
     .insert(schema.retiredEmails)
-    .values(olds.map((old) => ({ email: old.email, ...retirement })))
+    .values(
+      olds.map((old) => ({
+        email: withoutPadding(old.email),
+        ...retirement,
+      })),
+    )
     .onConflictDoUpdate({
       target: schema.retiredEmails.email,
       set: retirement,
@@ -1072,12 +1148,18 @@ export const executeMerge = async (
     .update(schema.slackUsers)
     .set({ userId: keptId })
     .where(inArray(schema.slackUsers.userId, oldIds));
+  // Set to null on delete, so an old account's clients would lose their owner.
+  await tx
+    .update(betterAuthSchema.oauthClient)
+    .set({ userId: keptId })
+    .where(inArray(betterAuthSchema.oauthClient.userId, oldIds));
   await deleteSignIns(tx, oldIds);
   await moveMergeHistory(tx, keptId, oldIds);
   await moveMetaReferences(tx, keptId, oldIds);
   await checkResult(tx, plan);
 
-  // Strava connections are deleted with the user, by their foreign key.
+  // Strava connections and the `identity` schema's sessions, accounts, tokens
+  // and consents are deleted with the user, by their foreign keys.
   // A foreign key from a table this merge doesn't know about fails the delete
   // here, which rolls the whole merge back.
   await tx.delete(schema.users).where(inArray(schema.users.id, oldIds));

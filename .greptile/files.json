@@ -187,6 +187,16 @@
       "scope": ["apps/admin/**", "packages/api/**"]
     },
     {
+      "path": "docs/specs/achievement-awards.md",
+      "description": "Feature spec: Achievement awards, by hand and from the award job. Award periods, repeat awards, who may award and what Slack announces.",
+      "scope": [
+        "packages/api/src/router/achievement*",
+        "packages/api/src/lib/achievement-period*",
+        "apps/slackbot/features/achievements.py",
+        "apps/slackbot/scripts/award_achievements.py"
+      ]
+    },
+    {
       "path": "docs/specs/admin-generic-org-management.md",
       "description": "Feature spec: Shared organization administration. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": [
@@ -236,6 +246,16 @@
       "path": "docs/specs/database-audit-history.md",
       "description": "Feature spec: Database audit-history foundation. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["packages/db/**", "packages/api/**", "apps/map/**"]
+    },
+    {
+      "path": "docs/specs/feedback-collection.md",
+      "description": "Feedback submission: who may send it, limits, honest outcomes, swappable ticket destination and what a public GitHub issue may contain.",
+      "scope": [
+        "packages/api/src/router/feedback*",
+        "packages/api/src/feedback-config*",
+        "packages/api/src/lib/feedback/**",
+        "packages/validators/src/feedback.ts"
+      ]
     },
     {
       "path": "docs/specs/health-contract-and-status.md",
