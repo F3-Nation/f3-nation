@@ -150,29 +150,41 @@ A new environment goes in this order:
 1. Set up the project with [GCP app setup](../../docs/GCP_APP_SETUP.md):
    service `identity`, on a placeholder image, and runtime account
    `cloudrun-identity`. Do these parts differently from the guide:
+   - **Names:** set `APP_NAME=auth` and `CLOUDRUN_SERVICE=identity`. The guide
+     builds the GitHub environment names from `APP_NAME`, and the deploy
+     accounts must trust `auth-staging` and `auth-production`, the ones
+     `deploy-identity.yml` runs in.
    - **Cloud SQL access:** run its `f3data` commands for the deploy account
      only. The runtime account gets access from `cloudsql_clients` in
      [`infra/bootstrap`](../../infra/bootstrap/main.tf), which limits it to its
      own environment's instance; the guide's command would let staging reach
-     the production database. An owner applies that stack once the account
-     exists and before step 4.
-   - **GitHub environments:** skip the section. `auth-staging` and
+     the production database. An owner applies that stack once the runtime
+     accounts of both environments exist, because it grants both together, and
+     before the first deploy is approved.
+   - **GitHub environments:** don't add any. `auth-staging` and
      `auth-production` are already in
      [`infra/github`](../../infra/github/main.tf), and they deploy from
-     `identity@*` tags, not the `auth@*` the guide's pattern would give.
-   - **Map Custom Domains:** leave it for step 5, so the public address never
-     points at the placeholder.
+     `identity@*` tags, not the `auth@*` the guide's pattern would give. An
+     owner applies that stack before the first release; until then GitHub
+     refuses its tag.
+   - **Map Custom Domains:** leave it until the deployed release passes its
+     health checks, so the public address never points at the placeholder.
 2. Enable Secret Manager
    (`gcloud services enable secretmanager.googleapis.com --project=<project>`),
    then create the secrets the service only references, each with a first
    version holding that environment's value: `database-host`, `database-user`,
    `database-password`, `database-name` and `email-server`. The script grants
    the runtime account access to them but never writes their values.
-3. Run the script. The provider refuses to start without its values, and a
+3. Count the signing keys in that environment's database:
+   `select count(*) from identity.jwks`. If there are none, use a new
+   `BETTER_AUTH_SECRET`, different in each environment. If there are any, stop
+   until you have the secret that encrypted them: with another one the provider
+   can't read its keys or sign tokens.
+4. Run the script. The provider refuses to start without its values, and a
    deploy only swaps the image.
-4. Deploy the release and check `/api/health` and
+5. Deploy the release and check `/api/health` and
    `/api/auth/.well-known/openid-configuration` on the service's `run.app` URL.
-5. Map the custom domain.
+6. Map the custom domain.
 
 Releases: `deploy-identity.yml` runs on tags matching `identity@*` and deploys
 Cloud Run service `identity` (image `identity`), served at

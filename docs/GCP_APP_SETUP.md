@@ -60,6 +60,7 @@ gcloud services enable \
   run.googleapis.com \
   artifactregistry.googleapis.com \
   sqladmin.googleapis.com \
+  iam.googleapis.com \
   --project="$GCP_STAGING_PROJECT"
 
 gcloud services enable \
@@ -67,10 +68,11 @@ gcloud services enable \
   run.googleapis.com \
   artifactregistry.googleapis.com \
   sqladmin.googleapis.com \
+  iam.googleapis.com \
   --project="$GCP_PROD_PROJECT"
 ```
 
-`sqladmin.googleapis.com` is required for apps that attach Cloud SQL instances with `--add-cloudsql-instances`. It is harmless for apps that do not use Cloud SQL.
+`sqladmin.googleapis.com` is required for apps that attach Cloud SQL instances with `--add-cloudsql-instances`. It is harmless for apps that do not use Cloud SQL. `iam.googleapis.com` is required to create the runtime and deploy service accounts.
 
 ---
 
