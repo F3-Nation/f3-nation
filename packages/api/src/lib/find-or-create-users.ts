@@ -1,4 +1,4 @@
-import { inArray, schema } from "@acme/db";
+import { inArray, RETIRED_EMAIL_SQLSTATE, schema } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { normalizeEmail } from "@acme/shared/common/functions";
 import { ORPCError } from "@orpc/server";
@@ -137,6 +137,10 @@ export const findOrCreateUsers = async (
   } catch (error) {
     if (error instanceof ORPCError) throw error;
     const code = getPgError(error)?.code;
+    if (code === RETIRED_EMAIL_SQLSTATE)
+      throw new ORPCError("BAD_REQUEST", {
+        message: "An email was merged into another account",
+      });
     // Not the raw error: the queries bind names, emails and phone numbers.
     logError("api.user.find_or_create_failed", {
       count: users.length,

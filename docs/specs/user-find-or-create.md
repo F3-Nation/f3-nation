@@ -46,8 +46,9 @@ first time someone uses it, when it imports a workspace's members, and for
   region. Creating a user with a home region that doesn't exist returns
   `NOT_FOUND`, and with one that moves in the org tree during the call returns
   `CONFLICT`; both store nothing. An existing user's call never checks it.
-- **AC-5** — An invalid email, or a top-level `strava_*` metadata key, returns
-  `BAD_REQUEST` and stores nothing.
+- **AC-5** — An invalid email, a top-level `strava_*` metadata key, or an email
+  [merged into another account](account-merge.md), returns `BAD_REQUEST` and
+  stores nothing.
 - **AC-6** — The bulk call returns one result per entry in the order sent. All
   of its new users are saved or none are. An email listed twice creates one
   user, from its first entry. More than 500 entries returns `PAYLOAD_TOO_LARGE`

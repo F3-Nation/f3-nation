@@ -412,6 +412,34 @@ describe("finding or creating users", () => {
       ]);
     });
 
+    it("refuses an email merged into another account, and stores nobody", async () => {
+      const [retired, other] = [newEmail(), newEmail()];
+      const kept = await createExisting(newEmail());
+      await db.execute(
+        sql`INSERT INTO retired_emails (email, retired_into_user_id) VALUES (${retired}, ${kept.id})`,
+      );
+      try {
+        const refusal = {
+          code: "BAD_REQUEST",
+          message: "An email was merged into another account",
+        };
+        await expect(
+          findOrCreate({ email: retired.toUpperCase() }),
+        ).rejects.toMatchObject(refusal);
+        await expect(
+          findOrCreateMany([{ email: other }, { email: retired }]),
+        ).rejects.toMatchObject(refusal);
+
+        expect(await usersWith(retired)).toEqual([]);
+        expect(await usersWith(other)).toEqual([]);
+        expect(vi.mocked(logError)).not.toHaveBeenCalled();
+      } finally {
+        await db.execute(
+          sql`DELETE FROM retired_emails WHERE email = ${retired}`,
+        );
+      }
+    });
+
     it("stores nobody when one entry is refused", async () => {
       const email = newEmail();
       for (const [refused, code] of [

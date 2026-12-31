@@ -1008,7 +1008,7 @@ export const userRouter = {
       tags: ["user"],
       summary: "Find or create a user by email",
       description:
-        "Return the user with this email, creating them from the other fields if there is none. An existing user is never changed. Concurrent calls for one email create one user. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. CONFLICT means another change got in the way and the call can be repeated. The permission is checked on F3 Nation.",
+        "Return the user with this email, creating them from the other fields if there is none. An existing user is never changed. Concurrent calls for one email create one user. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. An email merged into another account returns BAD_REQUEST. CONFLICT means another change got in the way and the call can be repeated. The permission is checked on F3 Nation.",
     })
     .output(foundOrCreatedSchema)
     .handler(async ({ context: ctx, input }) => {
@@ -1032,7 +1032,7 @@ export const userRouter = {
       path: "/find-or-create/bulk",
       tags: ["user"],
       summary: "Find or create users by email",
-      description: `Return the user with each email, creating those that don't exist from their other fields. Existing users are never changed. All of a request's new users are saved together or not at all. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. CONFLICT means another change got in the way and the call can be repeated. More than ${FIND_OR_CREATE_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
+      description: `Return the user with each email, creating those that don't exist from their other fields. Existing users are never changed. All of a request's new users are saved together or not at all. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. An email merged into another account returns BAD_REQUEST. CONFLICT means another change got in the way and the call can be repeated. More than ${FIND_OR_CREATE_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
     })
     .output(
       z.object({
