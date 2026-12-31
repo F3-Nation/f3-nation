@@ -23,6 +23,12 @@ import { z } from "zod";
 
 import { and, betterAuthSchema, eq, inArray, lte, sql } from "@acme/db";
 
+import {
+  clientPrivileges,
+  NATION_CLIENT_REFERENCE,
+  resourcePrivileges,
+} from "~/lib/client-access";
+
 type AuthDb = PostgresJsDatabase<Record<string, unknown>>;
 
 export interface AuthOptionsInput {
@@ -229,9 +235,12 @@ export function buildAuthOptions(input: AuthOptionsInput) {
           }
           return {};
         },
-        // Nobody manages clients through the plugin's endpoints yet; the
-        // OAuth Clients page replaces this with a nation-admin check.
-        clientPrivileges: () => false,
+        // Only nation admins manage clients, on the /clients page. Every
+        // client belongs to the F3 Nation rather than to the admin who made
+        // it, so every nation admin sees every client.
+        clientPrivileges: clientPrivileges(db),
+        resourcePrivileges: resourcePrivileges(db),
+        clientReference: () => NATION_CLIENT_REFERENCE,
         allowInsecureRedirectUri: input.allowLocalhostRedirects
           ? (url: URL) => url.hostname === "localhost"
           : undefined,

@@ -20,10 +20,14 @@ from Better Auth's defaults, and why, are listed under
   - Configuration: [`apps/identity/src/lib/provider-options.ts`](../../apps/identity/src/lib/provider-options.ts)
     (Better Auth with `emailOTP`, `jwt` and `oauthProvider` from
     `@better-auth/oauth-provider`).
-  - Pages: `/sign-in`, `/onboarding` and `/consent` under
+  - Pages: `/sign-in`, `/onboarding`, `/consent` and `/clients` under
     [`apps/identity/src/app`](../../apps/identity/src/app);
     onboarding rules in
-    [`apps/identity/src/lib/onboarding.ts`](../../apps/identity/src/lib/onboarding.ts).
+    [`apps/identity/src/lib/onboarding.ts`](../../apps/identity/src/lib/onboarding.ts);
+    client management in
+    [`apps/identity/src/lib/oauth-clients.ts`](../../apps/identity/src/lib/oauth-clients.ts)
+    and
+    [`apps/identity/src/lib/client-access.ts`](../../apps/identity/src/lib/client-access.ts).
   - Tables: `users` and the tables in the `identity` schema in
     [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts),
     mapped to Better Auth's model names by `betterAuthSchema` in
@@ -104,19 +108,29 @@ the one already on the row.
 
 ### Client rules
 
-- No endpoint creates or changes a client: the plugin's client endpoints
-  refuse every caller, and dynamic client registration is off.
+- Clients are managed on the provider's OAuth Clients page (`/clients`), by
+  nation admins only. Dynamic client registration is off.
+- Every client belongs to the F3 Nation (`reference_id` `f3-nation`), not to
+  the admin who created it, so every nation admin sees and manages every
+  client.
 - A client may request `F3_API_AUDIENCE` only if its registration is linked to
-  that resource.
-- Every client has `skip_consent`, `enable_end_session` and PKCE (S256)
-  required.
-- Web clients are registered without `offline_access` in their scopes, so they
-  never get a refresh token. Native clients may have it.
+  that resource ("Can call the F3 API" on the page).
+- Every client has `enable_end_session` and PKCE (S256) required. Web and
+  browser apps also have `skip_consent`; a mobile app shows the consent page,
+  because any app on a phone can claim its private-use redirect scheme.
+- A client is one of three types: a web app (confidential,
+  `client_secret_basic`), a browser app (public, `application_type` `web`) or
+  a mobile app (public, `application_type` `native`).
+- Only a mobile app may have `offline_access` and the `refresh_token` grant
+  ("Stays signed in on its own"), so web and browser apps never get a refresh
+  token.
 - Only the `authorization_code` and `refresh_token` grants exist: every token
   is issued for a person.
 - Redirect URIs and post-logout redirect URIs match exactly, as registered.
-  Only `http://localhost` URIs are accepted over plain HTTP, and only outside
-  production.
+  Web and browser apps use https; `http://localhost` is accepted only outside
+  production. A mobile app uses a reverse-domain private-use scheme
+  (`com.example.app:/callback`), an `http` loopback address (`127.0.0.1`,
+  `[::1]` or `localhost`) or https. Wildcards and fragments are refused.
 
 ## 3. User stories
 
@@ -212,6 +226,26 @@ the one already on the row.
 - **AC-22** — GIVEN any client WHEN it asks for the `client_credentials`
   grant THEN the provider answers `unsupported_grant_type`, and discovery
   doesn't list that grant.
+- **AC-31** — GIVEN a nation admin WHEN they create a client on `/clients`
+  THEN it is stored with `reference_id` `f3-nation`, a web app's secret is
+  shown once and stored hashed, and another nation admin can list, edit,
+  rotate, disable and delete it.
+- **AC-32** — GIVEN a region admin, a nation editor, a plain member or a
+  signed-out visitor WHEN they open `/clients` or call any client endpoint
+  THEN the page says they're not allowed (or asks them to sign in) and every
+  endpoint answers 401, changing nothing.
+- **AC-33** — GIVEN a client not linked to `F3_API_AUDIENCE` WHEN it asks for
+  that resource THEN it gets `invalid_target`; GIVEN a nation admin turns on
+  "Can call the F3 API" THEN the same request gets a code.
+- **AC-34** — GIVEN a mobile app WHEN it is created with
+  `com.digitalweinke.f3nationapp:/oauth2redirect` THEN it is accepted, with
+  consent shown, and gets `offline_access` and `refresh_token` only when "Stays
+  signed in on its own" is chosen.
+- **AC-35** — GIVEN a web or browser app WHEN its redirect or post-logout URI
+  is plain http (other than local `localhost`), a private-use scheme, or holds
+  a wildcard or fragment THEN creating it is refused and nothing is saved;
+  GIVEN a browser app WHEN "Stays signed in on its own" is asked for THEN it
+  is refused.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -219,10 +253,10 @@ the one already on the row.
 | ----------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------- |
 | Sign in with an emailed code              | Anyone with an inbox whose user is active    | Users whose `users.status` is not `active`                                        |
 | Complete `/onboarding`                    | The signed-in user, for themselves           | Everyone else                                                                     |
-| Create, edit or delete OAuth clients      | Nobody through the provider                  | Every signed-in user; anonymous callers                                           |
+| Create, edit or delete OAuth clients      | Nation admins, on `/clients`                 | Region and other org admins; editors; every other user; anonymous callers         |
 | Register a client dynamically             | Nobody                                       | Everyone                                                                          |
 | Get an access token for `F3_API_AUDIENCE` | Clients linked to the resource               | Clients not linked (`invalid_target`)                                             |
-| Get a refresh token                       | Native clients that request `offline_access` | Web clients (`invalid_scope`)                                                     |
+| Get a refresh token                       | Native clients that request `offline_access` | Web and browser clients (`invalid_scope`)                                         |
 | Get a token, by any grant                 | Clients acting for an active user            | Inactive users (`invalid_grant`); `client_credentials` (`unsupported_grant_type`) |
 | Change a user's name or picture           | Nobody through the provider                  | Every signed-in user (`/update-user` is 404)                                      |
 
@@ -256,6 +290,13 @@ the one already on the row.
 - **Client rules** (AC-14 to AC-17, AC-22): no refresh token for web clients,
   PKCE required, exact redirect match, registration refused, no
   `client_credentials`.
+- **OAuth Clients page** (AC-31 to AC-35), in
+  [`oauth-clients.test.ts`](../../apps/identity/__tests__/lib/oauth-clients.test.ts):
+  a nation admin creates, rotates, edits, disables and deletes, and sees
+  another admin's clients; a region admin, nation editor, plain member and
+  signed-out caller are refused every action and endpoint; API access
+  decides `invalid_target`; mobile-app redirects and refresh tokens;
+  redirect URI validation.
 - **Silent and signed-out flows** (AC-19, AC-20): `prompt=none` with and
   without a session; RP-initiated logout.
 
@@ -286,5 +327,5 @@ default.
 | An inactive user's session ends at `/oauth2/authorize`, `/oauth2/continue` and `/oauth2/consent`                                                | The session hook only runs when a session is created, so a user marked inactive would otherwise keep signing in to apps until their session expired.                                                                                                                                                                                                                                                                     |
 | `emailOTP` `storeOTP: "hashed"`                                                                                                                 | A database read must not reveal a usable sign-in code.                                                                                                                                                                                                                                                                                                                                                                   |
 | `rateLimit.storage: "database"`                                                                                                                 | Rate limits hold across Cloud Run instances.                                                                                                                                                                                                                                                                                                                                                                             |
-| `clientPrivileges: () => false`                                                                                                                 | Without it, any signed-in user could create clients.                                                                                                                                                                                                                                                                                                                                                                     |
+| `clientPrivileges` and `resourcePrivileges`: nation admins only; `clientReference` is `f3-nation`                                               | Without `clientPrivileges`, any signed-in user could create clients, and without `resourcePrivileges` any could link one to the API. A fixed reference makes clients the F3 Nation's, so they stay when the admin who made them leaves. Resources come from configuration, so nobody creates, edits or deletes one.                                                                                                      |
 | `allowInsecureRedirectUri` for `localhost`, outside production                                                                                  | Local apps run on plain HTTP.                                                                                                                                                                                                                                                                                                                                                                                            |

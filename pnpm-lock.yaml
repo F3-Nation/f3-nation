@@ -1060,6 +1060,9 @@ importers:
       '@acme/security-headers':
         specifier: workspace:*
         version: link:../../packages/security-headers
+      '@acme/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@acme/ui':
         specifier: workspace:*
         version: link:../../packages/ui
