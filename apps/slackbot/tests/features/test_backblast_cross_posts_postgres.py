@@ -155,6 +155,21 @@ def test_a_failed_post_does_not_lose_the_other_copy(isolated_postgres, slack, fa
     assert _saved(isolated_postgres) == [kept]
 
 
+def test_each_copy_is_saved_before_the_next_one_is_posted(isolated_postgres, slack):
+    saved_before_each_post = []
+
+    def post(**_kwargs):
+        saved_before_each_post.append(len(_saved(isolated_postgres)))
+        return {"ts": "50.000100"}
+
+    for client in slack.values():
+        client.chat_postMessage.side_effect = post
+
+    _cross_post()
+
+    assert saved_before_each_post == [0, 1]
+
+
 def test_the_old_metadata_is_not_read(isolated_postgres, slack):
     with Session(isolated_postgres) as session:
         session.get(EventInstance, EVENT_ID).meta = {

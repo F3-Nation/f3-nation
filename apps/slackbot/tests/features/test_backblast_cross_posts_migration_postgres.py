@@ -111,3 +111,11 @@ def test_repeating_the_copy_adds_what_is_missing_and_keeps_what_the_bot_saved(is
     _run(isolated_postgres, [s for s in _statements() if "INSERT INTO" in s])
 
     assert _cross_posts(isolated_postgres) == [(100, 1, "C_DR", "1000.000000"), (101, 1, "C_DR", "999.000100")]
+
+
+def test_events_are_read_before_the_foreign_keys_lock_them():
+    """The locks last until the migration commits, so a copy made after them blocks saves to events meanwhile."""
+    statements = _statements()
+    copy = next(i for i, statement in enumerate(statements) if "INSERT INTO" in statement)
+    first_key = next(i for i, statement in enumerate(statements) if "FOREIGN KEY" in statement)
+    assert copy < first_key
