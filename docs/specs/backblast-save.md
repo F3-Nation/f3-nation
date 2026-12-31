@@ -122,11 +122,12 @@ rules.
   typed `@name` does too, except inside or right after a web address. The post
   in the event's own region keeps its mentions, except that AC-13h of
   [the other-regions spec](slack-calendar-home-other-regions.md) makes those in
-  the moleskine plain text when the Q wrote it from another region's Slack.
+  the title, untaggable PAX, FNGs and moleskine plain text when the Q wrote it
+  from another region's Slack.
 - **AC-11 — Slack, F3 names notify no one:** GIVEN a downrange PAX whose F3 name
   is or contains a mention, such as `<!channel>` or `@here`, WHEN the backblast is
   posted or edited in the event's own region, THEN its PAX line shows the name as
-  plain text.
+  plain text, even though AC-10 keeps the other mentions in that post.
 
 ## 5. Roles & authorization (RBAC)
 

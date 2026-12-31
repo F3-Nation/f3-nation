@@ -47,6 +47,12 @@ export const Permission = {
     description:
       "Store and refresh an F3 user's Strava connection. Only for an API key, and only on F3 Nation.",
   },
+  AchievementsAwardBulk: {
+    name: "achievements.award_bulk",
+    displayName: "Award achievements in bulk",
+    description:
+      "Read the automatic achievement rules and save the awards users earned. Only for an API key, and only on F3 Nation.",
+  },
 } as const satisfies Record<string, PermissionDefinition>;
 
 export type Permission = (typeof Permission)[keyof typeof Permission];
@@ -69,7 +75,26 @@ export const ROLE_PERMISSIONS: Record<UserRole, readonly Permission[]> = {
   // Granted only to API keys and only on F3 Nation, never to people. No other
   // role includes it, so `admin` never implies it.
   strava_credentials: [Permission.StravaCredentials],
+  // Granted only to API keys and only on F3 Nation, never to people. No other
+  // role includes it, so `admin` never implies it.
+  achievement_awards: [Permission.AchievementsAwardBulk],
 };
+
+/**
+ * Roles that open only their own endpoints, for a job or app calling as
+ * itself. Only an API key can hold one, and only on F3 Nation. That grant must
+ * not make a key read as nation-wide, or as signed in, anywhere else.
+ */
+export const SERVICE_ROLES = [
+  "strava_credentials",
+  "achievement_awards",
+] as const satisfies readonly UserRole[];
+
+export type ServiceRole = (typeof SERVICE_ROLES)[number];
+
+/** Accepts any string: a role name read from the database may be unknown. */
+export const isServiceRole = (roleName: string): roleName is ServiceRole =>
+  (SERVICE_ROLES as readonly string[]).includes(roleName);
 
 /**
  * False for a role name that isn't in `ROLE_PERMISSIONS`. A session's role
@@ -94,6 +119,8 @@ export const ROLE_ORG_TYPES: Partial<Record<UserRole, readonly OrgType[]>> = {
   password_reader: ["region"],
   // One Strava connection store for the whole nation.
   strava_credentials: ["nation"],
+  // The bulk award endpoints cover only nation-wide achievements.
+  achievement_awards: ["nation"],
 };
 
 /** True when `roleName` can be given on an org of type `orgType`. */
