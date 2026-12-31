@@ -205,7 +205,7 @@ def handle_custom_field_add(body: dict, client: WebClient, logger: Logger, conte
     custom_field_name = safe_get(config_data, actions.CUSTOM_FIELD_ADD_NAME)
     custom_field_type = safe_get(config_data, actions.CUSTOM_FIELD_ADD_TYPE)
     options_text: str = safe_get(config_data, actions.CUSTOM_FIELD_ADD_OPTIONS) or ""
-    custom_field_options = [option.strip() for option in options_text.split(",") if option.strip()]
+    custom_field_options = list(dict.fromkeys(o.strip() for o in options_text.split(",") if o.strip()))
 
     if custom_field_type == "Dropdown" and not custom_field_options:
         client.chat_postMessage(

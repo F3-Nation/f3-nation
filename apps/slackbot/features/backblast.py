@@ -103,7 +103,7 @@ def add_custom_field_blocks(
         if safe_get(custom_field, "enabled"):
             dropdown_options = []
             if safe_get(custom_field, "type") == "Dropdown":
-                dropdown_options = [option.strip() for option in custom_field["options"] if option.strip()]
+                dropdown_options = list(dict.fromkeys(o.strip() for o in custom_field["options"] if o.strip()))
                 if not dropdown_options:
                     # StaticSelectElement replaces an empty list with a selectable "Default" option.
                     logger.warning(

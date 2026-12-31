@@ -1801,6 +1801,17 @@ def test_form_keeps_dropdown_answer_that_differs_only_by_surrounding_spaces(regi
     assert element["initial_option"]["value"] == "Trail"
 
 
+def test_form_lists_each_dropdown_option_once(region_record):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Trail", "Road", " Trail"]}
+    }
+
+    form = add_custom_field_blocks(BlockView(blocks=[]), region_record, MagicMock())
+
+    element = form.as_form_field()[0]["element"]
+    assert [option["value"] for option in element["options"]] == ["Trail", "Road"]
+
+
 def test_edit_form_skips_blank_dropdown_options(region_record):
     region_record.custom_fields = {
         "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Road", "Trail", ""]},

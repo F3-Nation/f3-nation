@@ -128,7 +128,7 @@ def _add_dropdown(monkeypatch, options):
     return record, writes, client
 
 
-@pytest.mark.parametrize("options", ["Road,Trail,", " Road , ,Trail"])
+@pytest.mark.parametrize("options", ["Road,Trail,", " Road , ,Trail", "Road, Road,Trail ,Trail"])
 def test_custom_dropdown_saves_only_trimmed_nonblank_options(monkeypatch, options):
     record, writes, client = _add_dropdown(monkeypatch, options)
 
