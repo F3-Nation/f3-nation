@@ -68,7 +68,7 @@ export const createFeedbackDestination = (
   if (name !== "local") {
     throw new Error("FEEDBACK_DESTINATION must be github or local");
   }
-  // The stand-in reports success and creates nothing. An unknown channel is
+  // The stand-in reports success and creates nothing. An unset channel is
   // treated as production.
   if (!values.NEXT_PUBLIC_CHANNEL || values.NEXT_PUBLIC_CHANNEL === "prod") {
     throw new Error("FEEDBACK_DESTINATION can't be local in production");

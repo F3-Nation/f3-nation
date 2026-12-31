@@ -193,7 +193,7 @@ export class GitHubDestination implements FeedbackDestination {
         "x-github-api-version": "2022-11-28",
       },
       body: JSON.stringify(body),
-      // GitHub redirects a renamed repository, and following that redirect
+      // GitHub redirects a renamed repository, and following a 301 or 302
       // turns this POST into a GET that creates nothing.
       redirect: "manual",
       signal,

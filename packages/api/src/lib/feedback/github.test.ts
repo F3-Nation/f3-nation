@@ -184,6 +184,8 @@ describe("GitHubDestination", () => {
     ["mail pat.o'brien@example.test", "mail [email removed]"],
     ["call (704) 555 - 0123", "call [phone removed]"],
     ["call 704–555–0123", "call [phone removed]"],
+    ["call +44‑20‑7946‑0958", "call [phone removed]"],
+    ["call +49–30–12345678", "call [phone removed]"],
     [
       "starts 0530 on 2026-12-30, id 1234567",
       "starts 0530 on 2026-12-30, id 1234567",
