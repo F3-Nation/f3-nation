@@ -112,7 +112,8 @@ unless the retirement is lifted.
   old account is linked to a Slack identity or a Slack identity has its email,
   while an old account has an open request of its own, while another open request
   has proven the old or the kept account's email, and when an old account is the admin's own. The
-  summary is refused for the same reasons. The caller's role is read from the
+  summary is refused for the same reasons. A retired email finds no account, so
+  repeating a call that already merged changes nothing. The caller's role is read from the
   database on each call, so someone who has lost it since signing in is refused.
 
 ## 5. Roles & authorization (RBAC)
@@ -146,5 +147,6 @@ SQL, so no app can bypass it.
 
 - The trigger's refusal carries SQLSTATE `F3R01` (`RETIRED_EMAIL_SQLSTATE` in
   `@acme/db`) and no email.
-- `api.account_merge.completed` and `api.account_merge.failed` carry user and
-  request IDs, never emails. A failure adds the Postgres code and constraint.
+- `api.account_merge.completed` and `api.account_merge.failed` carry account and
+  admin IDs, never emails. Completion adds the request ID. Failure adds the
+  error name and, when there is one, the Postgres code and constraint.

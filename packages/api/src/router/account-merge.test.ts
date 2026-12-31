@@ -323,10 +323,6 @@ describe("accountMerge.adminDirectMerge", () => {
     ["a NUL character in the reason", { reason: "a\u0000b" }],
     ["a NUL character in an email", { oldEmails: ["a\u0000b@example.test"] }],
     ["no old email", { oldEmails: [] }],
-    [
-      "more than five old emails",
-      { oldEmails: Array.from({ length: 6 }, (_, i) => address(`old${i}`)) },
-    ],
   ])("refuses %s", async (_name, overrides) => {
     await expect(merge({ ...overrides, commit: true })).rejects.toMatchObject({
       code: "BAD_REQUEST",
@@ -334,7 +330,74 @@ describe("accountMerge.adminDirectMerge", () => {
     expect(await remainingUsers()).toEqual(everyone);
   });
 
-  it("changes nothing when the database refuses the merge, and logs no email", async () => {
+  it("takes five old accounts and refuses six", async () => {
+    const names = Array.from({ length: 6 }, (_, i) => `many${i}`);
+    for (const name of names) await addUser(name);
+    const before = await remainingUsers();
+    const oldEmails = names.map(address);
+
+    expect(
+      (await merge({ oldEmails: oldEmails.slice(1) })).summary.oldAccounts,
+    ).toHaveLength(5);
+    await expect(merge({ oldEmails })).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Input validation failed",
+    });
+    expect(await remainingUsers()).toEqual(before);
+  });
+
+  it("stores the admin and reason for every old account", async () => {
+    const secondId = await addUser("second");
+    await merge({
+      oldEmails: [address("old"), address("second")],
+      commit: true,
+    });
+
+    const { accountMergeRequests, accountMergeRequestEmails, retiredEmails } =
+      schema;
+    const rows = await db
+      .select({
+        requestId: accountMergeRequests.id,
+        status: accountMergeRequests.status,
+        email: accountMergeRequestEmails.oldEmail,
+        adminId: accountMergeRequestEmails.overrideByUserId,
+        reason: accountMergeRequestEmails.overrideReason,
+        retiredInto: retiredEmails.retiredIntoUserId,
+        retiredBy: retiredEmails.requestId,
+      })
+      .from(accountMergeRequests)
+      .innerJoin(
+        accountMergeRequestEmails,
+        eq(accountMergeRequestEmails.requestId, accountMergeRequests.id),
+      )
+      .leftJoin(
+        retiredEmails,
+        eq(retiredEmails.email, accountMergeRequestEmails.oldEmail),
+      )
+      .where(eq(accountMergeRequests.keptUserId, keptId))
+      .orderBy(accountMergeRequestEmails.oldEmail);
+    const requestId = rows[0]?.requestId;
+    expect(requestId).toEqual(expect.any(Number));
+    expect(rows).toEqual(
+      ["old", "second"].map((name) => ({
+        requestId,
+        status: "completed",
+        email: address(name),
+        adminId,
+        reason: input.reason,
+        retiredInto: keptId,
+        retiredBy: requestId,
+      })),
+    );
+    expect(
+      await db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(inArray(schema.users.id, [oldId, secondId])),
+    ).toEqual([]);
+  });
+
+  it("changes nothing when a record it can't move needs an old account, and logs no email", async () => {
     const logError = vi.spyOn(logger, "logError").mockReturnValue(undefined);
     await db.execute(
       sql`CREATE TABLE merge_unknown_reference (user_id integer REFERENCES users (id))`,
@@ -345,8 +408,8 @@ describe("accountMerge.adminDirectMerge", () => {
       );
 
       await expect(merge({ commit: true })).rejects.toMatchObject({
-        code: "INTERNAL_SERVER_ERROR",
-        message: "The merge failed and nothing was changed.",
+        code: "CONFLICT",
+        data: { reason: "still_referenced" },
       });
     } finally {
       await db.execute(sql`DROP TABLE merge_unknown_reference`);
@@ -380,15 +443,23 @@ describe("accountMerge.adminDirectMerge", () => {
     ]);
   });
 
-  it("doesn't promise a rollback when the error isn't the database's", async () => {
+  it.each([
+    ["42703", "nothing was changed"],
+    ["23514", "nothing was changed"],
+    ["CONNECTION_CLOSED", "may not have finished"],
+    ["EPIPE", "may not have finished"],
+    ["08007", "may not have finished"],
+    ["40003", "may not have finished"],
+    ["57P01", "may not have finished"],
+  ])("after the error %s, says the merge %s", async (code, says) => {
     const logError = vi.spyOn(logger, "logError").mockReturnValue(undefined);
     vi.mocked(executeMerge).mockRejectedValueOnce(
-      Object.assign(new TypeError("closed"), { code: "CONNECTION_CLOSED" }),
+      Object.assign(new TypeError("closed"), { code }),
     );
 
     await expect(merge({ commit: true })).rejects.toMatchObject({
       code: "INTERNAL_SERVER_ERROR",
-      message: expect.stringContaining("may not have finished") as string,
+      message: expect.stringContaining(says) as string,
     });
     expect(logError.mock.calls[0]?.[1]).toMatchObject({
       errorName: "TypeError",
@@ -622,6 +693,27 @@ describe("accountMerge.adminDirectMerge", () => {
       expect(await remainingUsers()).toEqual(everyone);
     });
 
+    it.each([
+      ["an admin of a region", "admin", TEST_REGION_1_ORG_ID],
+      ["an editor of F3 Nation", "editor", F3_NATION_ORG_ID],
+    ] as const)(
+      "refuses a former nation admin who is now %s",
+      async (_name, roleName, orgId) => {
+        await revokeAdmin();
+        const [role] = await db
+          .select({ id: schema.roles.id })
+          .from(schema.roles)
+          .where(eq(schema.roles.name, roleName));
+        await db
+          .insert(schema.rolesXUsersXOrg)
+          .values({ userId: adminId, roleId: role!.id, orgId });
+
+        await expect(merge()).rejects.toMatchObject(refused);
+        await expect(merge({ commit: true })).rejects.toMatchObject(refused);
+        expect(await remainingUsers()).toEqual(everyone);
+      },
+    );
+
     it("refuses the owner of the accounts", async () => {
       await mockAuthWithSession(
         createUserSession({ userId: keptId, email: address("kept") }),
@@ -646,7 +738,24 @@ describe("accountMerge.adminDirectMerge", () => {
     });
 
     it("refuses a nation admin API key, which names no person", async () => {
-      await signIn(API_KEY_SESSION_USER_ID);
+      const { roles } = await createNationAdminSession();
+      const session = adminSession(API_KEY_SESSION_USER_ID, roles ?? []);
+      await mockAuthWithSession({
+        ...session,
+        apiKey: {
+          id: 1,
+          key: "test...key",
+          ownerId: adminId,
+          revokedAt: null,
+          expiresAt: null,
+          orgIds: [F3_NATION_ORG_ID],
+        },
+      });
+      // An unknown email would fail differently if the accounts were read.
+      await expect(
+        merge({ oldEmails: [address("nobody")] }),
+      ).rejects.toMatchObject(refused);
+      await expect(merge()).rejects.toMatchObject(refused);
       await expect(merge({ commit: true })).rejects.toMatchObject(refused);
       expect(await remainingUsers()).toEqual(everyone);
     });

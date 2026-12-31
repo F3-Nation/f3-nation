@@ -19,6 +19,7 @@ import {
   notExists,
   notInArray,
   or,
+  RETIRED_EMAIL_SQLSTATE,
   schema,
   sql,
 } from "@acme/db";
@@ -41,6 +42,7 @@ export const AccountMergeRefusal = {
   openRequest: "open_request",
   ownAccount: "own_account",
   slackIdentityLinked: "slack_identity_linked",
+  stillReferenced: "still_referenced",
 } as const;
 type AccountMergeRefusal =
   (typeof AccountMergeRefusal)[keyof typeof AccountMergeRefusal];
@@ -94,6 +96,7 @@ const PROFILE_FIELDS = [
 const META_PROFILE_FIELDS = [
   "start_date_override",
   "brought_by",
+  "battle_buddy",
   "f3_name_origin",
   "my_f3_why",
 ] as const;
@@ -333,13 +336,33 @@ export const resolveMergeAccounts = async (
   const byEmail = new Map(users.map((u) => [u.email.toLowerCase(), u]));
 
   // An account stored with a padded email is used only when no account has the
-  // email itself. This can't use the index on `email`, so it runs on a miss.
+  // email itself, and the email isn't retired: after a merge of the account that
+  // had it, the same call must not go on to delete the padded one too. This
+  // can't use the index on `email`, so it runs on a miss.
   const missing = emails.filter((email) => !byEmail.has(email));
   if (missing.length > 0) {
     const padded = await db
       .select({ userId: schema.users.id, email: schema.users.email })
       .from(schema.users)
-      .where(inArray(sql`lower(btrim(${schema.users.email}::text))`, missing))
+      .where(
+        and(
+          inArray(sql`lower(btrim(${schema.users.email}::text))`, missing),
+          notExists(
+            db
+              .select({ one: sql`1` })
+              .from(schema.retiredEmails)
+              .where(
+                and(
+                  eq(
+                    schema.retiredEmails.email,
+                    sql`btrim(${schema.users.email}::text)::citext`,
+                  ),
+                  isNull(schema.retiredEmails.liftedAt),
+                ),
+              ),
+          ),
+        ),
+      )
       .orderBy(asc(schema.users.id));
     for (const user of padded) {
       const email = comparableEmail(user.email);
@@ -601,7 +624,7 @@ const lostProfileFields = (old: User, kept: User, oldIds: number[]) => [
       hasValue(old.meta?.[field]) &&
       (!hasValue(kept.meta?.[field]) ||
         // The merge clears a reference from the kept account to itself.
-        (field === "brought_by" &&
+        ((META_USER_REFERENCES as readonly string[]).includes(field) &&
           oldIds.includes(Number(kept.meta?.[field])))),
   ),
 ];
@@ -691,7 +714,8 @@ const emailIsProven = () => {
  * Refuses a merge that would pull an account out from under someone's open
  * request: an old account that is the kept account or a proven old account of
  * one, or a kept account that another request has proven and is about to
- * delete.
+ * delete. A proven email counts for whoever has it now, because it can move to
+ * another account while the request is open.
  */
 const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
   const requests = schema.accountMergeRequests;
@@ -711,7 +735,15 @@ const refuseOpenRequests = async (tx: MergeTx, params: MergeParams) => {
         or(
           inArray(requests.keptUserId, oldIds),
           and(
-            inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+            or(
+              inArray(emails.oldUserId, [params.kept.userId, ...oldIds]),
+              inArray(
+                emails.oldEmail,
+                [params.kept, ...params.olds].map((account) =>
+                  withoutPadding(account.email),
+                ),
+              ),
+            ),
             emailIsProven(),
           ),
         ),
@@ -1049,39 +1081,29 @@ const moveMergeHistory = async (
  * Gives an old account stored with a padded email the trimmed one before it is
  * retired. The unique key then makes anyone registering that email wait for
  * this merge, after which the retired-email trigger refuses them, or stops the
- * merge if an account already has it. A trimmed email that is already retired
- * can't be registered, and the trigger would refuse it here too.
+ * merge if an account already has it. The trigger also stops a merge whose
+ * padded email was retired since the account was chosen.
  */
 const claimTrimmedEmails = async (tx: MergeTx, oldIds: number[]) => {
-  const { users, retiredEmails } = schema;
-  const trimmed = sql`btrim(${users.email}::text)::citext`;
+  const { users } = schema;
   try {
     await tx
       .update(users)
-      .set({ email: trimmed })
+      .set({ email: sql`btrim(${users.email}::text)::citext` })
       .where(
         and(
           inArray(users.id, oldIds),
           sql`${users.email}::text <> btrim(${users.email}::text)`,
-          notExists(
-            tx
-              .select({ one: sql`1` })
-              .from(retiredEmails)
-              .where(
-                and(
-                  eq(retiredEmails.email, trimmed),
-                  isNull(retiredEmails.liftedAt),
-                ),
-              ),
-          ),
         ),
       );
   } catch (error) {
-    if (getPgError(error)?.code !== UNIQUE_VIOLATION_SQLSTATE) throw error;
+    const code = getPgError(error)?.code;
+    if (code !== UNIQUE_VIOLATION_SQLSTATE && code !== RETIRED_EMAIL_SQLSTATE)
+      throw error;
     throw refuseMerge(
       "CONFLICT",
       AccountMergeRefusal.accountChanged,
-      "Another account now has the email of one of these accounts.",
+      "Another account now has the email of one of these accounts, or it was merged away.",
     );
   }
 };
