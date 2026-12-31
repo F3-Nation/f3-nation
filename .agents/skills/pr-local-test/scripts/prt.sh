@@ -600,9 +600,10 @@ cmd_serve() {
   case " $APPS " in *" $app "*) ;; *) die "unknown app '$app' (one of: $APPS)" ;; esac
   local dir="$WT/apps/$app" p pkg script cmd log pgid started
   p=$(port "$app")
-  # A checkout from before apps/identity existed has the sign-in app in apps/auth. When its
+  # A checkout from before apps/identity existed has the sign-in app in apps/auth; a leftover .env
+  # can keep an empty apps/identity folder, so look for the package. When its
   # docker-compose.yml doesn't run auth2 either, that app is auth2 itself and listens on F3_AUTH_PORT.
-  if [ "$app" = identity ] && [ ! -d "$dir" ]; then
+  if [ "$app" = identity ] && [ ! -f "$dir/package.json" ]; then
     dir="$WT/apps/auth"
     if ! docker_auth2; then p=$(port auth2); fi
   fi

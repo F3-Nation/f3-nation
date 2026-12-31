@@ -720,7 +720,8 @@ assert_eq "serve on a busy port fails" "1" "$?"
 assert_contains "serve names the busy port" "port $busy_port is already in use" "$out"
 
 # --- serve: apps/auth listens on F3_AUTH_PORT in a checkout without the Docker auth2 service
-mkdir -p "$run/wt/apps/auth"
+mkdir -p "$run/wt/apps/auth" "$run/wt/apps/identity"
+touch "$run/wt/apps/identity/.env" # what switching back to an old revision leaves behind
 echo '{"name":"f3-auth","scripts":{"dev":"true"}}' >"$run/wt/apps/auth/package.json"
 state_tmp="$(mktemp "$run/.state.XXXXXX")"
 jq --argjson p "$busy_port" '.ports.auth2 = $p | .ports.identity = ($p + 1)' "$run/state.json" >"$state_tmp"
@@ -732,6 +733,7 @@ jq --argjson p "$busy_port" '.ports.identity = $p | .ports.auth2 = ($p + 1)' "$r
 mv "$state_tmp" "$run/state.json"
 out="$(bash "$prt" serve "$run" identity 2>&1)"
 assert_contains "a checkout with Docker auth2 serves apps/auth on the provider's port" "port $busy_port is already in use" "$out"
+rm -r "$run/wt/apps/identity"
 mv "$run/wt/apps/auth" "$run/wt/apps/identity"
 out="$(bash "$prt" serve "$run" identity 2>&1)"
 assert_contains "a checkout with apps/identity serves it on the provider's port" "port $busy_port is already in use" "$out"

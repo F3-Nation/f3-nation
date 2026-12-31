@@ -5,8 +5,9 @@
 
 ## Amendments
 
-| #   | Date | Amended by | What changed |
-| --- | ---- | ---------- | ------------ |
+| #   | Date       | Amended by             | What changed                                                                                                                          |
+| --- | ---------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | 2026-12-31 | Correction to this ADR | The provider's code is in `apps/identity`, so its OpenTofu stacks go in `apps/identity/infra/`. When they are adopted doesn't change. |
 
 ## Context
 
@@ -206,9 +207,9 @@ tables are deleted.
 
 ### 11. OpenTofu last
 
-Once auth2 and the legacy server are gone, `apps/identity/infra/{staging,production}`
+Once auth2 and the legacy server are gone, `apps/auth/infra/{staging,production}`
 adopts the provider's Cloud Run service the same way `apps/me/infra` does, and the hand-run
-`cloud-run-env*.sh` scripts are deleted.
+`cloud-run-env*.sh` scripts are deleted. (see [Amendment 1](#amendments))
 
 ## Alternatives considered
 

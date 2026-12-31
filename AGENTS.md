@@ -235,9 +235,10 @@ Rules for files under `.github/` live in [`.github/AGENTS.md`](.github/AGENTS.md
 
 ### Driving auth-bounded flows in local dev
 
-Apps that require sign-in (e.g. `apps/map`, `apps/me`) authenticate via `apps/identity`, which uses email-based MFA. **No real inbox is involved** — outbound mail is caught by Mailpit (default `http://localhost:8025`; in a slotted checkout use `F3_MAILPIT_UI_PORT` from the root `.env`; started by `pnpm docker:up`), and agents drive the full sign-in flow headlessly by reading the 6-digit code from its REST API.
+Sign-in uses 6-digit email codes, and **no real inbox is involved**: Mailpit catches outbound mail (default `http://localhost:8025`; in a slotted checkout use `F3_MAILPIT_UI_PORT` from the root `.env`; started by `pnpm docker:up`), and agents drive the full flow headlessly by reading the code from its REST API.
 
-The full recipe lives in [`apps/identity/AGENTS.md`](apps/identity/AGENTS.md). Assistants that scan nested `AGENTS.md` files, Claude Code included, pick it up when they work under `apps/identity`.
+- **Signing in to an app:** Map signs in through its own routes, and Admin and Me through auth2, the frozen release that the Docker stack runs. Follow the [sandbox sign-in guide](.agents/skills/pr-local-test/reference.md#sign-in).
+- **Testing the new provider itself:** follow the recipe in [`apps/identity/AGENTS.md`](apps/identity/AGENTS.md). No app signs in through it yet.
 
 ## Commit Message Convention
 

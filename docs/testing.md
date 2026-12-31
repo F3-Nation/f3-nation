@@ -221,8 +221,11 @@ leaves it unset and skips those cases.
 
 ### The auth-provider live target
 
-`auth/provider-live.char.test.ts` points at the token **producer**, a deployed
-`apps/identity` (auth2 today, auth3 at the #876 cutover), rather than at apps/api.
+`auth/provider-live.char.test.ts` points at the token **producer**, the deployed
+sign-in server whose exact issuer URL is in `CHAR_TEST_AUTH_ISSUER`, rather than at
+apps/api. It checks the contract the API and `packages/sso-old` rely on today,
+which auth2 serves; `apps/identity`'s own contract is tested in
+`apps/identity/__tests__`.
 It is configured separately from `CHAR_TEST_TARGET`, and the whole file is
 skipped unless `CHAR_TEST_AUTH_ISSUER` is set, so default and CI runs skip it.
 Verify each relying party's cutover against it.
@@ -273,7 +276,7 @@ directory. Do not add a `coverage` block to `vitest.characterization.config.ts`.
 
 ## Driving auth-bounded flows
 
-Tests and QA flows that require sign-in go through `apps/identity`'s email-based MFA
-against a local mail backend (no real inbox). See the
-[Testing Guidelines in AGENTS.md](../AGENTS.md) and
-[`apps/identity/AGENTS.md`](../apps/identity/AGENTS.md) for the full recipe.
+Tests and QA flows that require sign-in use email codes against a local mail
+backend (no real inbox). [Driving auth-bounded flows](../AGENTS.md#driving-auth-bounded-flows-in-local-dev)
+in `AGENTS.md` links the recipe for signing in to an app and the one for testing
+`apps/identity` itself.
