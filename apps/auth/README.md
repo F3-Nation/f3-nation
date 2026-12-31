@@ -148,11 +148,20 @@ rollback. It also stops without changing anything unless the service runs as
 A new environment goes in this order:
 
 1. Set up the project with [GCP app setup](../../docs/GCP_APP_SETUP.md):
-   service `identity`, runtime account `cloudrun-identity`, GitHub
-   environments `auth-staging` and `auth-production`, and Cloud SQL access on
-   `f3data`. The service starts on a placeholder image. Leave the guide's
-   "Map Custom Domains" section for step 5, so the public address never points
-   at the placeholder.
+   service `identity`, on a placeholder image, and runtime account
+   `cloudrun-identity`. Do these parts differently from the guide:
+   - **Cloud SQL access:** run its `f3data` commands for the deploy account
+     only. The runtime account gets access from `cloudsql_clients` in
+     [`infra/bootstrap`](../../infra/bootstrap/main.tf), which limits it to its
+     own environment's instance; the guide's command would let staging reach
+     the production database. An owner applies that stack once the account
+     exists and before step 4.
+   - **GitHub environments:** skip the section. `auth-staging` and
+     `auth-production` are already in
+     [`infra/github`](../../infra/github/main.tf), and they deploy from
+     `identity@*` tags, not the `auth@*` the guide's pattern would give.
+   - **Map Custom Domains:** leave it for step 5, so the public address never
+     points at the placeholder.
 2. Enable Secret Manager
    (`gcloud services enable secretmanager.googleapis.com --project=<project>`),
    then create the secrets the service only references, each with a first
