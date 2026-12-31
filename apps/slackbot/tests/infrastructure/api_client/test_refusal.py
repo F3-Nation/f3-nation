@@ -2,10 +2,12 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", ".."))
 
 from infrastructure.api_client.exceptions import F3ApiError
-from infrastructure.api_client.refusal import describe_refusal
+from infrastructure.api_client.refusal import describe_refusal, is_api_not_found
 
 FALLBACK = "Synthetic fallback."
 
@@ -41,3 +43,16 @@ def test_a_code_that_is_not_a_string_is_returned_as_none():
     error = F3ApiError(400, json.dumps({"code": 7, "message": "Synthetic reason"}))
 
     assert describe_refusal(error, {}, FALLBACK) == ("Synthetic reason", "code=? fallback=false", None)
+
+
+@pytest.mark.parametrize(
+    "status, body, expected",
+    [
+        (404, '{"code": "NOT_FOUND"}', True),
+        (404, "404 Not Found", False),
+        (404, '{"code": "OTHER"}', False),
+        (400, '{"code": "NOT_FOUND"}', False),
+    ],
+)
+def test_only_the_apis_own_404_means_the_record_is_missing(status, body, expected):
+    assert is_api_not_found(F3ApiError(status, body)) is expected

@@ -1,4 +1,11 @@
-import { eq, like, RETIRED_EMAIL_SQLSTATE, schema, sql } from "@acme/db";
+import {
+  authSchema,
+  eq,
+  like,
+  RETIRED_EMAIL_SQLSTATE,
+  schema,
+  sql,
+} from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -94,6 +101,73 @@ describe("retired emails", () => {
     });
   });
 
+  it("stores a user's email without the spaces around it", async () => {
+    await fixture(async (tx) => {
+      const user = await insertUser(tx, " New-Trim@example.test ");
+      const email = async () => {
+        const [row] = await tx
+          .select({ email: schema.users.email })
+          .from(schema.users)
+          .where(eq(schema.users.id, user));
+        return row?.email;
+      };
+      expect(await email()).toBe("New-Trim@example.test");
+
+      await tx
+        .update(schema.users)
+        .set({ email: " changed-trim@example.test " })
+        .where(eq(schema.users.id, user));
+      expect(await email()).toBe("changed-trim@example.test");
+    });
+  });
+
+  it("refuses a retired email with spaces around it", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-padded@example.test");
+      const other = await insertUser(tx, "other-padded@example.test");
+      await tx.insert(authSchema.betterAuthUser).values({
+        id: String(other),
+        name: "Other",
+        email: "other-padded@example.test",
+      });
+      await retire(tx, "old-padded@example.test", kept);
+      const padded = "  Old-Padded@Example.test ";
+
+      const updated = await refusal(tx, (inner) =>
+        inner
+          .update(schema.users)
+          .set({ email: padded })
+          .where(eq(schema.users.id, other)),
+      );
+      const inserted = await refusal(tx, (inner) => insertUser(inner, padded));
+
+      expect(updated?.code).toBe(RETIRED_EMAIL_SQLSTATE);
+      expect(inserted?.code).toBe(RETIRED_EMAIL_SQLSTATE);
+      expect(await usersWithEmail(tx, "old-padded@example.test")).toBe(0);
+      expect(await usersWithEmail(tx, "other-padded@example.test")).toBe(1);
+      const [signIn] = await tx
+        .select({ email: authSchema.betterAuthUser.email })
+        .from(authSchema.betterAuthUser)
+        .where(eq(authSchema.betterAuthUser.f3UserId, other));
+      expect(signIn?.email).toBe("other-padded@example.test");
+    });
+  });
+
+  it("refuses to retire an email with spaces around it", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-key@example.test");
+
+      const error = await refusal(tx, (inner) =>
+        retire(inner, " old-key@example.test ", kept),
+      );
+
+      expect(error).toMatchObject({
+        code: "23514",
+        constraint_name: "retired_emails_email_trimmed",
+      });
+    });
+  });
+
   it("names no email in the refusal", async () => {
     await fixture(async (tx) => {
       const kept = await insertUser(tx, "kept-message@example.test");
@@ -149,11 +223,19 @@ describe("retired emails", () => {
   });
 
   // Commits its rows, because the second connection has to see them.
-  it.each(["insert", "email change"])(
-    "refuses an %s that waited for the merge to commit",
-    async (write) => {
+  it.each([
+    ["insert", "", "commits"],
+    ["email change", "", "commits"],
+    ["insert", " ", "commits"],
+    ["email change", " ", "commits"],
+    ["insert", " ", "rolls back"],
+    ["email change", " ", "rolls back"],
+  ])(
+    "makes an %s with padding '%s' wait until the merge %s",
+    async (write, padding, outcome) => {
       const suffix = randomUUID();
       const old = `old-race-${suffix}@example.test`;
+      const written = `${padding}${old.toUpperCase()}${padding}`;
       const [kept, other] = await db
         .insert(schema.users)
         .values([
@@ -166,15 +248,15 @@ describe("retired emails", () => {
 
       try {
         let waiting: Promise<unknown> | undefined;
-        await db.transaction(async (tx) => {
+        const merge = db.transaction(async (tx) => {
           await retire(tx, old, kept.id);
           await tx.delete(schema.users).where(eq(schema.users.email, old));
           const attempt =
             write === "insert"
-              ? db.insert(schema.users).values({ email: old })
+              ? db.insert(schema.users).values({ email: written })
               : db
                   .update(schema.users)
-                  .set({ email: old })
+                  .set({ email: written })
                   .where(eq(schema.users.id, other.id));
           waiting = attempt.then(
             () => undefined,
@@ -188,19 +270,29 @@ describe("retired emails", () => {
                 AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`);
             expect(row?.blocked).toBeGreaterThan(0);
           }, 4000);
+          if (outcome === "rolls back") throw rollback;
         });
+        const storedUsers = () =>
+          db
+            .select({ email: sql<string>`${schema.users.email}::text` })
+            .from(schema.users)
+            .where(like(schema.users.email, `%old-race-${suffix}%`));
 
-        expect(await waiting).toMatchObject({ code: RETIRED_EMAIL_SQLSTATE });
-        const rows = await db
-          .select({ id: schema.users.id })
-          .from(schema.users)
-          .where(eq(schema.users.email, old));
-        expect(rows).toEqual([]);
+        if (outcome === "commits") {
+          await merge;
+          expect(await waiting).toMatchObject({ code: RETIRED_EMAIL_SQLSTATE });
+          expect(await storedUsers()).toEqual([]);
+        } else {
+          // The old account is still there, so its email is still taken.
+          await expect(merge).rejects.toBe(rollback);
+          expect(await waiting).toMatchObject({ code: "23505" });
+          expect(await storedUsers()).toEqual([{ email: old }]);
+        }
       } finally {
         await db.execute(sql`DELETE FROM retired_emails WHERE email = ${old}`);
         await db
           .delete(schema.users)
-          .where(like(schema.users.email, `%${suffix}@example.test`));
+          .where(like(schema.users.email, `%${suffix}@example.test%`));
       }
     },
   );
@@ -412,6 +504,131 @@ describe("account merge requests", () => {
     });
   });
 
+  it("rejects case duplicates per request and space-padded emails", async () => {
+    await fixture(async (tx) => {
+      const first = await openRequest(
+        tx,
+        await insertUser(tx, "kept-once-1@example.test"),
+      );
+      const second = await openRequest(
+        tx,
+        await insertUser(tx, "kept-once-2@example.test"),
+      );
+      const add = (on: Tx, request: number, email: string) =>
+        on.execute(sql`
+          INSERT INTO account_merge_request_emails (request_id, old_email)
+          VALUES (${request}, ${email})`);
+      await add(tx, first, "old-once@example.test");
+
+      const error = await refusal(tx, (inner) =>
+        add(inner, first, "Old-Once@example.test"),
+      );
+      expect(error).toMatchObject({
+        code: "23505",
+        constraint_name: "account_merge_request_emails_request_email_key",
+      });
+
+      const padded = await refusal(tx, (inner) =>
+        add(inner, first, " old-once@example.test "),
+      );
+      expect(padded).toMatchObject({
+        code: "23514",
+        constraint_name: "account_merge_request_emails_old_email_trimmed",
+      });
+
+      await add(tx, second, "old-once@example.test");
+      const rows = await tx.execute(sql`
+        SELECT request_id, old_email FROM account_merge_request_emails
+        WHERE request_id IN (${first}, ${second}) ORDER BY request_id`);
+      expect(rows).toEqual([
+        { request_id: first, old_email: "old-once@example.test" },
+        { request_id: second, old_email: "old-once@example.test" },
+      ]);
+    });
+  });
+
+  it("gives a decline token to one old email only", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-token@example.test");
+      const request = await openRequest(tx, kept);
+      const add = (on: Tx, email: string, hash: string | null) =>
+        on.execute(sql`
+          INSERT INTO account_merge_request_emails
+            (request_id, old_email, decline_token_hash)
+          VALUES (${request}, ${email}, ${hash})`);
+      await add(tx, "old-token-1@example.test", "hash");
+
+      const error = await refusal(tx, (inner) =>
+        add(inner, "old-token-2@example.test", "hash"),
+      );
+      expect(error).toMatchObject({
+        code: "23505",
+        constraint_name: "account_merge_request_emails_decline_token_hash_key",
+      });
+
+      await add(tx, "old-token-3@example.test", null);
+      await add(tx, "old-token-4@example.test", null);
+      const [row] = await tx.execute<{ count: number }>(sql`
+        SELECT count(*)::int AS count FROM account_merge_request_emails
+        WHERE request_id = ${request} AND decline_token_hash IS NULL`);
+      expect(row?.count).toBe(2);
+    });
+  });
+
+  it("keeps the merged email when either account is deleted", async () => {
+    await fixture(async (tx) => {
+      const kept = await insertUser(tx, "kept-deleted@example.test");
+      const old = await insertUser(tx, "old-deleted@example.test");
+      const request = await openRequest(tx, kept);
+      const [email] = await tx.execute<{ id: number }>(sql`
+        INSERT INTO account_merge_request_emails
+          (request_id, old_user_id, old_email)
+        VALUES (${request}, ${old}, 'old-deleted@example.test')
+        RETURNING id`);
+      if (!email) throw new Error("insert returned no row");
+      await tx.execute(sql`
+        INSERT INTO retired_emails (email, retired_into_user_id, request_id)
+        VALUES ('old-deleted@example.test', ${kept}, ${request})`);
+      const requestEmails = () =>
+        tx.execute(sql`
+          SELECT id, request_id, old_user_id, old_email
+          FROM account_merge_request_emails WHERE id = ${email.id}`);
+      const retirement = () =>
+        tx.execute(sql`
+          SELECT retired_into_user_id, request_id
+          FROM retired_emails WHERE email = 'old-deleted@example.test'`);
+      const row = {
+        id: email.id,
+        request_id: request,
+        old_email: "old-deleted@example.test",
+      };
+      expect(await requestEmails()).toEqual([{ ...row, old_user_id: old }]);
+
+      // Deleting the old account keeps the proof that its email was merged.
+      await tx.delete(schema.users).where(eq(schema.users.id, old));
+      expect(await requestEmails()).toEqual([{ ...row, old_user_id: null }]);
+      expect(await retirement()).toEqual([
+        { retired_into_user_id: kept, request_id: request },
+      ]);
+
+      // Deleting the kept account takes its requests, never the retirement.
+      await tx.delete(schema.users).where(eq(schema.users.id, kept));
+      expect(await requestEmails()).toEqual([]);
+      expect(
+        await tx.execute(
+          sql`SELECT id FROM account_merge_requests WHERE id = ${request}`,
+        ),
+      ).toEqual([]);
+      expect(await retirement()).toEqual([
+        { retired_into_user_id: null, request_id: null },
+      ]);
+      const error = await refusal(tx, (inner) =>
+        insertUser(inner, "old-deleted@example.test"),
+      );
+      expect(error?.code).toBe(RETIRED_EMAIL_SQLSTATE);
+    });
+  });
+
   it("moves updated when a request or one of its emails changes", async () => {
     await fixture(async (tx) => {
       const kept = await insertUser(tx, "kept-updated@example.test");
@@ -442,6 +659,11 @@ describe("account merge requests", () => {
     [
       "override_complete",
       sql`override_at = now(), override_hold_until = now(), override_reason = E' \\n'`,
+    ],
+    [
+      "override_complete",
+      sql`override_at = now(), override_reason = 'asked', override_by_user_id = (
+        SELECT kept_user_id FROM account_merge_requests WHERE id = request_id)`,
     ],
     ["override_hold", sql`status = 'override_hold'`],
     ["decline_cleared_complete", sql`decline_cleared_at = now()`],

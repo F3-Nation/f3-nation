@@ -82,6 +82,14 @@ const expire = (requestId: number) =>
     .set({ expiresAt: sql`timezone('utc', now()) - interval '1 second'` })
     .where(eq(requests.id, requestId));
 
+const openRequest = async (keptUserId: number) => {
+  const [row] = await db
+    .insert(requests)
+    .values({ keptUserId, expiresAt: "2999-01-01" })
+    .returning();
+  return row!;
+};
+
 beforeEach(async () => {
   sendMail.mockReset().mockResolvedValue([]);
   const rows = await db
@@ -104,7 +112,7 @@ afterEach(async () => {
     .where(inArray(requests.keptUserId, Object.values(ids)));
   await db
     .delete(schema.users)
-    .where(sql`${schema.users.email} LIKE ${`${tag}%`}`);
+    .where(sql`btrim(${schema.users.email}::text) LIKE ${`${tag}%`}`);
 });
 
 describe("asking for a merge", () => {
@@ -306,6 +314,44 @@ describe("reading a request", () => {
       { userId: ids.old, label: "old key", count: 1 },
     ]);
     expect(JSON.stringify(request)).not.toContain("second key");
+  });
+
+  it("works for accounts stored with padded emails", async () => {
+    await db.transaction(async (tx) => {
+      // Stands in for rows older than the trigger that trims emails.
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      for (const name of ["kept", "old"] as const)
+        await tx
+          .update(schema.users)
+          .set({ email: `  ${address(name)} ` })
+          .where(eq(schema.users.id, ids[name]));
+    });
+    await expect(create([address("kept")])).rejects.toMatchObject({
+      data: { reason: "kept_email_listed_as_old" },
+    });
+
+    const request = await create();
+    await send(request.id);
+    expect(lastCode().to).toBe(address("old"));
+    const { request: verified } = await verify(request.id, lastCode().code);
+
+    expect(verified.emails).toMatchObject([
+      { email: address("old"), status: "verified" },
+    ]);
+    expect(verified.summary?.oldAccounts).toMatchObject([{ userId: ids.old }]);
+
+    // The proven email is matched to its padded account in other requests too.
+    await db.insert(emails).values({
+      requestId: (await openRequest(ids.stranger)).id,
+      oldUserId: null,
+      oldEmail: address("kept"),
+      status: "verified",
+      verifiedAt: "2026-01-01",
+    });
+    await accountMerge.cancel({ requestId: request.id });
+    await expect(create()).rejects.toMatchObject({
+      data: { reason: "listed_in_open_request" },
+    });
   });
 
   it("hides an old account again once the request closes", async () => {

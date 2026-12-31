@@ -40,6 +40,7 @@ import {
   mergeSummarySchema,
   previewMerge,
   resolveMergeAccounts,
+  withoutPadding,
 } from "./account-merge";
 import { getDeclineUrl } from "./me-url";
 
@@ -256,7 +257,9 @@ const readRequest = async (
       schema.users,
       and(
         eq(schema.users.id, requestEmails.oldUserId),
-        eq(schema.users.email, requestEmails.oldEmail),
+        // The account's email can still be stored with spaces around it; the
+        // request's never is.
+        sql`btrim(${schema.users.email}::text)::citext = ${requestEmails.oldEmail}`,
       ),
     )
     .where(inArray(requestEmails.id, provenIds))
@@ -401,10 +404,19 @@ export const createMergeRequest = async (
     .from(schema.users)
     .where(eq(schema.users.id, userId));
   if (!user) throw new ORPCError("UNAUTHORIZED");
-  const accounts = await resolveMergeAccounts(db, {
+  const found = await resolveMergeAccounts(db, {
     keptEmail: user.email,
     oldEmails,
   });
+  // Requests store and compare trimmed emails, whatever the account holds.
+  const trimmed = (account: MergeParams["kept"]) => ({
+    ...account,
+    email: withoutPadding(account.email),
+  });
+  const accounts = {
+    kept: trimmed(found.kept),
+    olds: found.olds.map(trimmed),
+  };
   const emails = accounts.olds.map((old) => old.email);
 
   const request = await db.transaction(async (tx) => {

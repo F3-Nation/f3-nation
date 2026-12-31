@@ -117,13 +117,13 @@ and dialogs and requires no new per-type page files.
 All five tables display name, status, annual review, and creation date. Each
 retains its existing column order, formatting, row actions, and responsive UI.
 
-| Type   | Parent selector   | Additional table columns | Filters                                    | Editor extras                                     |
-| ------ | ----------------- | ------------------------ | ------------------------------------------ | ------------------------------------------------- |
-| Nation | None              | None                     | No custom filters                          | No dialog deactivate button                       |
-| Sector | Nation            | AO count                 | Status, Only Mine                          | New name defaults to `Unknown`                    |
-| Area   | Sector            | Sector, AO count         | Status, Only Mine, Sector                  | New name defaults to blank                        |
-| Region | Area or Territory | Area, Sector, AO count   | Status, Only Mine, Sector, Territory, Area | Logo and location short description               |
-| AO     | Region            | Region                   | Status, Only Mine, Region                  | Logo; existing development-only fake-data control |
+| Type   | Parent selector   | Additional table columns | Filters                                    | Editor extras                                                                           |
+| ------ | ----------------- | ------------------------ | ------------------------------------------ | --------------------------------------------------------------------------------------- |
+| Nation | None              | None                     | No custom filters                          | No dialog deactivate button                                                             |
+| Sector | Nation            | AO count                 | Status, Only Mine                          | New name defaults to `Unknown`                                                          |
+| Area   | Sector            | Sector, AO count         | Status, Only Mine, Sector                  | New name defaults to blank                                                              |
+| Region | Area or Territory | Area, Sector, AO count   | Status, Only Mine, Sector, Territory, Area | Logo and location short description                                                     |
+| AO     | Region            | Region                   | Status, Only Mine, Region                  | Logo; default location (existing AOs only); existing development-only fake-data control |
 
 The four non-Nation pages retain their add buttons and default Active + Only
 Mine filters. Nation retains no add button, its `Nations` page heading, and its
@@ -349,6 +349,15 @@ shared editor without treating it as a new persisted organization field.
   is loading, failed to load, was not found, or does not match the requested or
   form ID THEN nothing is saved, so an edit never becomes a create. The editor
   says why, stays open, and allows saving once the requested record loads.
+- **AC-26** — GIVEN an existing AO WHEN its editor opens THEN a Default
+  Location picker shows the saved default, or `No default` when unset, and
+  offers only active locations in the AO's region, labelled with their address
+  or ID and sorted by name. Changing the form's Region loads that region's
+  locations and clears a newly chosen default, while a saved default outside
+  the choices stays selected and available until the admin changes it; choosing
+  `No default` clears it. A failed location load shows an inline error with a
+  retry action while keeping unrelated edits and the saved default available.
+  The picker is absent when adding an AO and for every other organization type.
 
 ## 5. Roles & authorization (RBAC)
 

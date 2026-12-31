@@ -1,0 +1,141 @@
+name: PR sandbox test
+
+# Runs a pull request's code on a throwaway GitHub machine, with a check script
+# a reviewer's agent wrote, so nobody runs someone else's code on their own
+# computer. Start it with .agents/skills/pr-local-test/scripts/sandbox.sh.
+#
+# Assume the pull request takes over the whole machine: it can. The machine is
+# safe to give away because it holds nothing worth stealing, so read
+# .agents/skills/pr-local-test/sandbox.md before adding a secret, permission,
+# cache or self-hosted runner here.
+run-name: "PR ${{ inputs.pr }} at ${{ inputs.sha }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+      sha:
+        description: Full SHA of the PR's newest commit
+        required: true
+      checks:
+        description: Check script (a JavaScript module that uses sandbox-checks.mjs)
+        required: true
+      browsers:
+        description: Browsers the checks need
+        type: choice
+        default: none
+        options: ["none", "chromium", "chromium webkit"]
+      maps:
+        description: Give the apps the Google Maps test key
+        type: boolean
+        default: false
+      at_base:
+        description: Seed the database before the PR's changes, then apply its migrations
+        type: boolean
+        default: false
+
+permissions: {}
+
+# A run started by hand could otherwise write to main's cache, which trusted
+# builds restore from.
+cache-mode: none
+
+concurrency:
+  group: pr-sandbox-test-${{ inputs.sha }}
+  cancel-in-progress: false
+  # By default a new run cancels the one already waiting, which has used up one of the three.
+  queue: max
+
+jobs:
+  # A job of its own, because PR code must not get the permission it needs.
+  allow:
+    # From main only, so a pull request can't change the workflow that tests it.
+    # In a private repository every minute would be billed.
+    if: >-
+      github.repository_owner == 'F3-Nation' &&
+      github.ref == 'refs/heads/main' &&
+      !github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # list this commit's earlier runs
+      contents: read # check out main
+    outputs:
+      attempt: ${{ steps.allow.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Stop past the limit of runs for one commit
+        id: allow
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          bash .agents/skills/pr-local-test/scripts/sandbox.sh allow "$GITHUB_RUN_ID" "$PR" "$SHA"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >>"$GITHUB_OUTPUT"
+
+  test:
+    needs: allow
+    # Skipped when the job above didn't run. "Re-run failed jobs" reuses its old
+    # answer, so the attempt must match too.
+    if: needs.allow.outputs.attempt == github.run_attempt
+    # Only a standard GitHub-hosted machine: new for each job, and free for
+    # public repositories.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Holds the Maps test key, and lets only main's workflows read it.
+    environment: pr-sandbox-test
+    permissions:
+      contents: read # check out main and the PR
+      pull-requests: read # read the PR's branch and newest commit
+    env:
+      PR: ${{ inputs.pr }}
+      SHA: ${{ inputs.sha }}
+      RUNNER_SCRIPT: .agents/skills/pr-local-test/scripts/runner.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      # Replaces main's .nvmrc, so a Node update is tested on the Node it moves
+      # to. The script lets only a plain version number through.
+      - name: Use the PR's Node version
+        run: bash "$RUNNER_SCRIPT" node
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Fetch the PR at the exact commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash "$RUNNER_SCRIPT" init
+
+      # PR code runs from here on, so nothing after this line can be trusted.
+      - name: Install, start and check
+        env:
+          CHECKS: ${{ inputs.checks }}
+          BROWSERS: ${{ inputs.browsers }}
+          AT_BASE: ${{ inputs.at_base }}
+          MAPS_KEY: ${{ inputs.maps && secrets.MAPS_TEST_KEY || '' }}
+        run: bash "$RUNNER_SCRIPT" run
+
+      - name: Save results
+        # Also when the run is cancelled or out of time: the report lists what finished.
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results
+          path: ${{ runner.temp }}/sandbox-results
+          retention-days: 3
+          if-no-files-found: error

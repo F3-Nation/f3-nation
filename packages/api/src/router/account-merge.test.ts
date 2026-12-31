@@ -117,6 +117,50 @@ describe("accountMerge.adminDirectMerge", () => {
     ).toEqual([]);
   });
 
+  it("handles an old account stored with a padded email", async () => {
+    await db.transaction(async (tx) => {
+      // Stands in for a row older than the trigger that trims emails.
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      await tx
+        .update(schema.users)
+        .set({ email: ` ${address("old")} ` })
+        .where(eq(schema.users.id, oldId));
+    });
+    await db.insert(schema.slackUsers).values({
+      slackId: `U-${tag}`,
+      slackTeamId: tag,
+      userName: "old",
+      email: address("old"),
+      isAdmin: false,
+      isOwner: false,
+      isBot: false,
+    });
+    await expect(merge({ commit: true })).rejects.toMatchObject({
+      code: "PRECONDITION_FAILED",
+      data: { reason: "slack_identity_linked" },
+    });
+
+    await db
+      .delete(schema.slackUsers)
+      .where(eq(schema.slackUsers.slackTeamId, tag));
+    expect(await merge({ commit: true })).toMatchObject({ committed: true });
+    expect(
+      await db
+        .select({
+          email: sql<string>`${schema.accountMergeRequestEmails.oldEmail}::text`,
+        })
+        .from(schema.accountMergeRequestEmails)
+        .innerJoin(
+          schema.accountMergeRequests,
+          eq(
+            schema.accountMergeRequests.id,
+            schema.accountMergeRequestEmails.requestId,
+          ),
+        )
+        .where(eq(schema.accountMergeRequests.keptUserId, keptId)),
+    ).toEqual([{ email: address("old") }]);
+  });
+
   it("merges when asked to commit, and stores who did it and why", async () => {
     const preview = await merge();
     // Emails match in any letter case and with spaces around them.

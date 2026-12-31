@@ -12,6 +12,7 @@ import {
   previewMerge,
   refuseMerge,
   resolveMergeAccounts,
+  withoutPadding,
 } from "../lib/account-merge";
 import type { MergeParams, MergeTx } from "../lib/account-merge";
 import {
@@ -72,7 +73,7 @@ const refuseSlackIdentities = async (
         ),
         inArray(
           sql`lower(trim(${schema.slackUsers.email}))`,
-          olds.map((old) => old.email.toLowerCase()),
+          olds.map((old) => withoutPadding(old.email).toLowerCase()),
         ),
       ),
     )
@@ -104,7 +105,7 @@ const recordDirectMerge = async (
     olds.map((old) => ({
       requestId: request.id,
       oldUserId: old.userId,
-      oldEmail: old.email,
+      oldEmail: withoutPadding(old.email),
       status: "override_hold" as const,
       overrideByUserId: adminId,
       overrideReason: reason,

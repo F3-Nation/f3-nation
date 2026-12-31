@@ -979,6 +979,57 @@ describe("audit history migration (#664)", () => {
       expect(JSON.stringify(rows)).not.toContain("synthetic-matrix");
     }));
 
+  it("masks both hashes of a real account merge email", async () =>
+    fixture(async (tx) => {
+      const [email] = await tx.execute<{ id: number }>(sql`
+        WITH kept AS (
+          INSERT INTO public.users (email)
+          VALUES ('audit-merge@example.test') RETURNING id
+        ), request AS (
+          INSERT INTO public.account_merge_requests (kept_user_id, expires_at)
+          SELECT id, now() FROM kept RETURNING id
+        )
+        INSERT INTO public.account_merge_request_emails
+          (request_id, old_email, code_hash, code_expires_at, decline_token_hash)
+        SELECT id, 'audit-old@example.test', 'synthetic-code-old', now(),
+          'synthetic-decline-old'
+        FROM request RETURNING id`);
+      if (!email) throw new Error("insert returned no row");
+      await tx.execute(sql`
+        UPDATE public.account_merge_request_emails
+        SET code_hash = 'synthetic-code-new' WHERE id = ${email.id}`);
+      await tx.execute(sql`
+        UPDATE public.account_merge_request_emails
+        SET decline_token_hash = 'synthetic-decline-new' WHERE id = ${email.id}`);
+      await tx.execute(sql`
+        DELETE FROM public.account_merge_request_emails WHERE id = ${email.id}`);
+
+      const rows = await tx.execute<History>(sql`
+        SELECT * FROM public_history.account_merge_request_emails
+        WHERE row_id = ${String(email.id)} ORDER BY id`);
+
+      const masked = {
+        code_hash: "[redacted]",
+        decline_token_hash: "[redacted]",
+      };
+      const changed = "[redacted: changed]";
+      expect(rows).toMatchObject([
+        { op: "I", old_row: null, new_row: masked },
+        {
+          op: "U",
+          old_row: masked,
+          new_row: { ...masked, code_hash: changed },
+        },
+        {
+          op: "U",
+          old_row: masked,
+          new_row: { ...masked, decline_token_hash: changed },
+        },
+        { op: "D", old_row: masked, new_row: null },
+      ]);
+      expect(JSON.stringify(rows)).not.toContain("synthetic-");
+    }));
+
   it("removes inherited default table/sequence grants and history schema CREATE", async () =>
     fixture(async (tx) => {
       await tx.execute(sql`CREATE ROLE audit_default_writer NOLOGIN`);

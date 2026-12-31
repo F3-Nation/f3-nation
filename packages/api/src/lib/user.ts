@@ -1,5 +1,5 @@
 import { stripStravaMetadata } from "./user-metadata";
-import type { SQL } from "@acme/db";
+import type { Column, SQL } from "@acme/db";
 import {
   aliasedTable,
   and,
@@ -70,6 +70,52 @@ export const shapeUserPii = <T extends Partial<UserSelectType>>(
   return publicUser;
 };
 
+/**
+ * A timestamp column as Postgres prints it (e.g. `2026-01-02 03:04:05.678901`),
+ * the format API clients receive for `users.created` and `users.updated`.
+ * Drizzle reads those columns as Dates because Better Auth writes Date objects
+ * to them, and a Date would drop the microseconds and change the format.
+ */
+export const storedTimestampText = (column: Column) => sql<string>`${column}`;
+
+/**
+ * Every `users` column the API returns for a full row, with `created` and
+ * `updated` as stored text (see storedTimestampText). `is_email_verified`
+ * belongs to the sign-in provider and is not part of the API's user shape.
+ */
+export const apiUserColumns = () => {
+  const { isEmailVerified: _isEmailVerified, ...columns } = getTableColumns(
+    schema.users,
+  );
+  return {
+    ...columns,
+    created: storedTimestampText(schema.users.created),
+    updated: storedTimestampText(schema.users.updated),
+  };
+};
+
+/**
+ * Casts caller-supplied `created` / `updated` text in SQL, so Postgres parses
+ * and stores it while the Drizzle columns use Date mode.
+ */
+export const withTimestampWrites = <
+  T extends { created?: string; updated?: string },
+>({
+  created,
+  updated,
+  ...row
+}: T) => ({
+  ...row,
+  ...(created !== undefined && { created: sql`${created}::timestamp` }),
+  ...(updated !== undefined && { updated: sql`${updated}::timestamp` }),
+});
+
+/** A full `users` row as the API returns it (see apiUserColumns). */
+export type ApiUserRow = Omit<
+  typeof schema.users.$inferSelect,
+  "created" | "updated" | "isEmailVerified"
+> & { created: string; updated: string };
+
 // Shared function to build user select fields
 const buildUserSelect = ({
   includePii,
@@ -81,10 +127,12 @@ const buildUserSelect = ({
   type Columns = typeof _columns;
 
   // Base select fields (non-PII)
-  let select: Pick<Columns, "id" | "status" | "created"> & {
+  let select: Pick<Columns, "id" | "status"> & {
+    created: SQL<string>;
+    updated?: SQL<string>;
     roles: SQL<{ orgId: number; orgName: string; roleName: UserRole }[]>;
     homeRegion?: SQL<HomeRegionSummary | null>;
-  } & Partial<Columns> = {
+  } & Partial<Omit<Columns, "created" | "updated">> = {
     id: schema.users.id,
     f3Name: schema.users.f3Name,
     firstName: schema.users.firstName,
@@ -105,7 +153,7 @@ const buildUserSelect = ({
       ), 
       '[]'
     )`,
-    created: schema.users.created,
+    created: storedTimestampText(schema.users.created),
     ...(includeListFields
       ? {
           ...(homeRegionOrg
@@ -122,7 +170,7 @@ const buildUserSelect = ({
           homeRegionId: schema.users.homeRegionId,
           avatarUrl: schema.users.avatarUrl,
           meta: schema.users.meta,
-          updated: schema.users.updated,
+          updated: storedTimestampText(schema.users.updated),
         }
       : {}),
   };

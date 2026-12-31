@@ -301,4 +301,55 @@ describe("update modal submission", () => {
       expect(closeModal).toHaveBeenCalled();
     },
   );
+
+  it("submits a workout edit whose location has a short stored address", async () => {
+    const stored = { locationAddress: "123", locationZip: "1" };
+    const data = {
+      ...base,
+      ...eventFields,
+      ...aoFields,
+      ...locationFields,
+      ...stored,
+      requestType: "edit_event" as const,
+      originalEventId: 20,
+      currentValues: {},
+    };
+    renderWithProviders(<EditEventModal data={data} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Edit Workout Details" }),
+    );
+
+    await waitFor(() =>
+      expect(clientCalls.submitEditEventRequest).toHaveBeenCalledWith(
+        expect.objectContaining(stored),
+      ),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("moves a workout whose location has a short stored address", async () => {
+    const stored = { locationAddress: "123", locationZip: "1" };
+    const data = {
+      ...base,
+      ...locationFields,
+      ...stored,
+      requestType: "move_event_to_different_ao" as const,
+      originalEventId: 20,
+      originalAoId: 30,
+      newAoId: 31,
+    };
+    renderWithProviders(<MoveEventToDifferentAoModal data={data} />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Move Event to Different AO" }),
+    );
+
+    await waitFor(() =>
+      expect(
+        clientCalls.submitMoveEventToDifferentAoRequest,
+      ).toHaveBeenCalledWith(expect.objectContaining(stored)),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+  });
 });
