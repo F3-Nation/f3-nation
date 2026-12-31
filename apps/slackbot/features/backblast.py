@@ -456,6 +456,7 @@ def handle_missing_backblasts_overflow(
     action = safe_get(body, "actions", 0, "selected_option", "value")
     view_id = safe_get(body, "view", "id")
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
+    notice = None
 
     if action in ("Edit Backblast", "Remove from List"):
         # The list may have been drawn before the viewer lost their role or an admin locked editing.
@@ -528,6 +529,18 @@ def handle_missing_backblasts_overflow(
                 body, client, logger, context, region_record, update_view_id=view_id, notice=modal_notice
             )
             return
+        if event_record.pax_count is not None:
+            # Submitted after this list was drawn. A PAX count is what takes a workout off the list.
+            build_missing_backblasts_form(
+                body,
+                client,
+                logger,
+                context,
+                region_record,
+                update_view_id=view_id,
+                notice="That backblast is already in, so no reminder was sent.",
+            )
+            return
         event_label = f"{event_record.org.name} on {event_record.start_date.strftime('%A, %B %d')}"
         event_type_str = " / ".join(t.name for t in event_record.event_types)
 
@@ -576,6 +589,7 @@ def handle_missing_backblasts_overflow(
             site_q_map = get_site_q_slack_ids_by_ao([event_record.org_id], region_record.team_id)
             target_slack_ids = site_q_map.get(event_record.org_id, [])
 
+        sent_count = 0
         for target_id in target_slack_ids:
             try:
                 client.chat_postMessage(
@@ -583,10 +597,25 @@ def handle_missing_backblasts_overflow(
                     text=notify_text,
                     blocks=notify_blocks_rendered,
                 )
+                sent_count += 1
             except Exception as e:
-                logger.error(f"Error sending missing backblast notification to {target_id}: {e}")
+                log_error_event(
+                    logger,
+                    "slack.missing_backblasts.notify_failed",
+                    e,
+                    event_id=event_instance_id,
+                    team_id=region_record.team_id,
+                    org_id=event_record.org_id,
+                )
 
-    build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id)
+        if not target_slack_ids:
+            notice = "There's no one in this Slack workspace to remind, so no reminder was sent."
+        elif sent_count == 0:
+            notice = "The reminder couldn't be sent. Try again, or message them directly."
+        elif sent_count < len(target_slack_ids):
+            notice = f"The reminder reached only {sent_count} of {len(target_slack_ids)} people."
+
+    build_missing_backblasts_form(body, client, logger, context, region_record, update_view_id=view_id, notice=notice)
 
 
 def build_backblast_form(

@@ -174,14 +174,14 @@ def test_a_row_with_no_allowed_action_has_no_menu(db, region_record):
     assert "accessory" not in _row(_open_list(PAX_USER, region_record))
 
 
-def _tap(user_id: int, action: str, region_record) -> MagicMock:
-    client = MagicMock()
+def _tap(user_id: int, action: str, region_record, client=None, logger=None) -> MagicMock:
+    client = client or MagicMock()
     body = {
         "user": {"id": SLACK_IDS[user_id]},
         "view": {"id": "V1", "state": {"values": {}}, "blocks": []},
         "actions": [{"action_id": ROW_ACTION_ID, "selected_option": {"value": action}}],
     }
-    backblast.handle_missing_backblasts_overflow(body, client, MagicMock(), {}, region_record)
+    backblast.handle_missing_backblasts_overflow(body, client, logger or MagicMock(), {}, region_record)
     return client
 
 
@@ -332,3 +332,65 @@ def test_a_pax_can_send_reminders_when_editing_is_locked(db, region_record, acti
     messages = [call.kwargs for call in client.chat_postMessage.call_args_list]
     assert sorted(message["channel"] for message in messages) == [SLACK_IDS[user_id] for user_id in recipients]
     assert all(f"<@{SLACK_IDS[PAX_USER]}>" in str(message["blocks"]) for message in messages)
+    assert _notice(_view(client)) is None
+
+
+def _notice(view: dict) -> str | None:
+    text = view["blocks"][1].get("text", {}).get("text", "")
+    return text.removeprefix(":warning: ") if text.startswith(":warning: ") else None
+
+
+@pytest.mark.parametrize(
+    ("unreachable", "expected"),
+    [
+        ([Q_USER, CO_Q_USER], "The reminder couldn't be sent. Try again, or message them directly."),
+        ([Q_USER], "The reminder reached only 1 of 2 people."),
+    ],
+    ids=["all_failed", "some_failed"],
+)
+def test_a_reminder_slack_refuses_is_reported_and_logged(db, region_record, unreachable, expected):
+    _seed_missing_backblast(db)
+    refused = [SLACK_IDS[user_id] for user_id in unreachable]
+    client = MagicMock()
+
+    def send(channel, **kwargs):
+        if channel in refused:
+            raise RuntimeError("secret detail")
+
+    client.chat_postMessage.side_effect = send
+    logger = MagicMock()
+
+    _tap(PAX_USER, "Notify Q", region_record, client, logger)
+
+    assert client.chat_postMessage.call_count == 2
+    assert _notice(_view(client)) == expected
+    logged = [call.kwargs["extra"]["json_fields"] for call in logger.log.call_args_list]
+    assert [
+        (fields["event"], fields["event_id"], fields["team_id"], fields["org_id"], fields["error_type"])
+        for fields in logged
+    ] == [("slack.missing_backblasts.notify_failed", EVENT_ID, TEAM_ID, AO_ID, "RuntimeError")] * len(refused)
+    assert "secret detail" not in str(logger.mock_calls)
+
+
+@pytest.mark.parametrize("action", ["Notify Q", "Notify Site Q"])
+def test_a_reminder_with_nobody_left_to_remind_says_so(db, region_record, action):
+    """A list drawn before the Q or Site Q was removed still offers the reminder."""
+    _seed_missing_backblast(db, leaders=False)
+
+    client = _tap(PAX_USER, action, region_record)
+
+    client.chat_postMessage.assert_not_called()
+    assert _notice(_view(client)) == "There's no one in this Slack workspace to remind, so no reminder was sent."
+
+
+@pytest.mark.parametrize("pax_count", [0, 3])
+@pytest.mark.parametrize("action", ["Notify Q", "Notify Site Q"])
+def test_nobody_is_reminded_about_a_backblast_that_is_already_in(db, region_record, action, pax_count):
+    """A list drawn before the backblast was saved still offers the reminder."""
+    _seed_missing_backblast(db, pax_count=pax_count)
+    _make_site_q(db, CO_Q_USER)
+
+    client = _tap(PAX_USER, action, region_record)
+
+    client.chat_postMessage.assert_not_called()
+    assert _notice(_view(client)) == "That backblast is already in, so no reminder was sent."
