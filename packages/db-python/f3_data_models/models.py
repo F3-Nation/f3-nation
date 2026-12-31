@@ -474,6 +474,59 @@ class F3versaryDeliveryPage(Base):
     )
 
 
+class BackblastCrossPost(Base):
+    """The copy of an event's backblast posted in another workspace.
+
+    An edited backblast updates that message instead of posting a second copy.
+    """
+
+    __tablename__ = "backblast_cross_posts"
+
+    event_instance_id: Mapped[int] = mapped_column(
+        ForeignKey("event_instances.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    slack_space_id: Mapped[int] = mapped_column(
+        ForeignKey("slack_spaces.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    channel_id: Mapped[text]
+    slack_ts: Mapped[str] = mapped_column(VARCHAR(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("idx_backblast_cross_posts_slack_space_id", "slack_space_id"),
+        {"schema": "slackbot"},
+    )
+
+
+class QLineupPost(Base):
+    """A posted Q lineup message.
+
+    It belongs to the AO it was posted for, or to the region when one lineup covers all its AOs. The date range
+    includes both ends, and the send method is the region's setting when the lineup was posted.
+    """
+
+    __tablename__ = "q_lineup_posts"
+
+    id: Mapped[intpk]
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
+    slack_space_id: Mapped[int] = mapped_column(ForeignKey("slack_spaces.id", ondelete="CASCADE"))
+    channel_id: Mapped[text]
+    slack_ts: Mapped[str] = mapped_column(VARCHAR(32))
+    start_date: Mapped[date]
+    end_date: Mapped[date]
+    send_method: Mapped[str] = mapped_column(VARCHAR(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("slack_space_id", "channel_id", "slack_ts", name="q_lineup_posts_message_key"),
+        Index("idx_q_lineup_posts_org_id_end_date", "org_id", "end_date"),
+        CheckConstraint("send_method IN ('yes_per_ao', 'yes_for_all')", name="q_lineup_posts_send_method_check"),
+        CheckConstraint("start_date <= end_date", name="q_lineup_posts_date_range_check"),
+        {"schema": "slackbot"},
+    )
+
+
 class UserPreference(Base):
     """A choice a user made. A key without a row has its default, which the F3 API defines.
 

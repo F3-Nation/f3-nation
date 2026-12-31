@@ -201,7 +201,16 @@ push_secret() {
   fi
 
   echo " [$var] Secret already exists. Checking if update is needed."
-  existing="$(gcloud secrets versions access latest --secret="$secret_id" --project "$project" 2>/dev/null)" || existing=""
+  # A read that fails must stop the script: taken as "no value", it would let
+  # the guard below replace a stored secret.
+  local enabled
+  enabled="$(gcloud secrets versions list "$secret_id" --project "$project" --filter=state:ENABLED --limit=1 --format='value(name)')" \
+    || { echo " [$var] ERROR: Could not list the versions of $secret_id; nothing was changed." >&2; exit 1; }
+  existing=""
+  if [[ -n "$enabled" ]]; then
+    existing="$(gcloud secrets versions access latest --secret="$secret_id" --project "$project")" \
+      || { echo " [$var] ERROR: Could not read $secret_id; nothing was changed." >&2; exit 1; }
+  fi
 
   if [[ "$existing" == "$value" ]]; then
     echo " [$var] Value is unchanged. No action."

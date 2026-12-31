@@ -82,7 +82,14 @@ if (command === "run services describe") {
   }
   process.stdout.write("test-runtime@example.invalid\\n");
 }
+if (command === "secrets versions list" && process.env.FAKE_STORED_SECRET) {
+  process.stdout.write("1\\n");
+}
 if (command === "secrets versions access" && process.env.FAKE_STORED_SECRET) {
+  if (process.env.FAKE_SECRET_READ_FAILS) {
+    process.stderr.write("ERROR: Permission denied\\n");
+    process.exit(1);
+  }
   process.stdout.write(process.env.FAKE_STORED_SECRET);
 }
 `,
@@ -248,6 +255,18 @@ describe.each(SCRIPTS)("$name channel guards", (config) => {
         (args) => args.slice(0, 3).join(" ") === "run services update",
       ),
     ).toBe(false);
+  });
+
+  it("stops when the stored BETTER_AUTH_SECRET can't be read", () => {
+    const result = runScript(config, "staging", "staging", {
+      FAKE_STORED_SECRET: "a-different-secret-already-in-secret-manager",
+      FAKE_SECRET_READ_FAILS: "1",
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("Could not read better-auth-secret");
+    const commands = result.calls.map((args) => args.slice(0, 3).join(" "));
+    expect(commands).not.toContain("secrets versions add");
+    expect(commands).not.toContain("run services update");
   });
 
   it("adds a new version for a planned rotation and keeps the old ones", () => {
