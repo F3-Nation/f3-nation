@@ -116,7 +116,7 @@ export function createTestProvider({ checkOrigins = false } = {}) {
    * Registers a public PKCE web client linked to the API resource. A web
    * client's scopes leave out offline_access, which is what keeps refresh
    * tokens from it: the plugin lets any authorization_code client refresh. Written
-   * straight to the tables: the plugin's client endpoints are switched off.
+   * straight to the tables, so tests need no nation admin to make one.
    */
   async function registerClient(
     overrides: Partial<typeof providerOauthClient.$inferInsert> = {},

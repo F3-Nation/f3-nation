@@ -17,9 +17,9 @@ const SCOPE_LABELS: Record<string, string> = {
 };
 
 /**
- * Shown when an app asks with `prompt=consent`; registered F3 clients skip
- * consent otherwise. The answer goes to the provider, which finishes the
- * authorization request.
+ * Shown when an app asks with `prompt=consent`, and the first time someone
+ * signs in to a mobile app; web and browser apps skip consent otherwise. The
+ * answer goes to the provider, which finishes the authorization request.
  */
 export function ConsentForm({
   clientName,

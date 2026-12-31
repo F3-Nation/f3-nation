@@ -68,13 +68,16 @@ src/
     api/health/          Database and JWKS health check
     sign-in/             Email step, then code step
     onboarding/          First-time details (first and last name required)
-    consent/             Shown only for prompt=consent
+    consent/             Shown for prompt=consent, and on a mobile app's first sign-in
+    clients/             OAuth Clients page for nation admins
     page.tsx             "Signed in as" with Sign out, or a link to sign in
   lib/
     provider-options.ts  The Better Auth configuration
     auth.ts              The provider instance, built from the environment
     auth-client.ts       Browser client used by the pages
     onboarding.ts        Onboarding validation, prefill and save
+    oauth-clients.ts     What the OAuth Clients page does, through the plugin's endpoints
+    client-access.ts     Who may manage clients: nation admins only
     sign-in-email.ts     The sign-in code email
 ```
 
@@ -102,20 +105,32 @@ Apps sign out by redirecting to the discovery document's
 
 ## OAuth clients
 
-Clients are registered as rows in `identity.oauth_client`, written with
-SQL by someone with database access: the plugin's own client endpoints
-refuse every caller, and there is no registration page. A client that calls the
-API must be linked to the `F3_API_AUDIENCE` resource
-(`identity.oauth_client_resource`), or its authorization requests get
-`invalid_target`. A web client is registered without `offline_access` in its
-scopes, which is what keeps it from getting refresh tokens.
+Nation admins register the apps that sign people in at `/clients`. The page
+creates a client, shows a web app's secret once, rotates it, edits redirect
+URIs and post-logout URIs, turns API access on or off, and disables or
+deletes a client. Each action runs through the plugin's endpoints with the
+admin's own session, so the plugin's `clientPrivileges` and
+`resourcePrivileges` (`src/lib/client-access.ts`) decide it; everyone else
+gets 401. Clients are stored under the `f3-nation` reference, so every nation
+admin sees every client.
+
+| Type        | For                      | Secret | Redirect URIs                                                      | Consent    | Refresh tokens |
+| ----------- | ------------------------ | ------ | ------------------------------------------------------------------ | ---------- | -------------- |
+| Web app     | An app with a server     | Yes    | https (`http://localhost` outside production)                      | Skipped    | Never          |
+| Browser app | A single-page app        | No     | https (`http://localhost` outside production)                      | Skipped    | Never          |
+| Mobile app  | An Android or iPhone app | No     | `com.example.app:/callback`, `http://127.0.0.1:<port>/…`, or https | First time | If chosen      |
+
+"Can call the F3 API" links the client to the `F3_API_AUDIENCE` resource
+(`identity.oauth_client_resource`); without it, a request for that resource
+gets `invalid_target`.
 
 ---
 
 ## Tests
 
 Vitest. [`__tests__/lib/provider.test.ts`](__tests__/lib/provider.test.ts)
-runs the real configuration against Postgres: the global setup creates and
+and [`__tests__/lib/oauth-clients.test.ts`](__tests__/lib/oauth-clients.test.ts)
+run the real configuration against Postgres: the global setup creates and
 migrates `<TEST_DATABASE_URL's database>_auth_test` on every run, so it never
 races the API package's suite on the shared test database. Page and helper
 tests mock the provider.
