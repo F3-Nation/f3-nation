@@ -174,9 +174,13 @@ start=$SECONDS
 failures=0
 while :; do
   # A read that fails says nothing about the PR: go on to the reactions.
-  if [ -n "$pr" ] && [ "$(gh api "repos/$repo/pulls/$pr" --jq .state 2>/dev/null)" = closed ]; then
-    echo closed
-    exit 0
+  if [ -n "$pr" ]; then
+    if ! pr_state="$(gh api "repos/$repo/pulls/$pr" --jq .state)"; then
+      echo "decision-watch: couldn't read the PR's state; will try again" >&2
+    elif [ "$pr_state" = closed ]; then
+      echo closed
+      exit 0
+    fi
   fi
   read -r state check x <<<"$(ask)"
   case "${state:-}" in

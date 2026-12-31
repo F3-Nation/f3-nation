@@ -185,8 +185,9 @@ change in your own words, never quotes, names of people or the rest of the discu
 Answer on the PR with a new conversation comment, once per decision, with the signature as its
 last line.
 
-- **Approved:** first compare the `sha` in the newest impact comment, the commit the question
-  covered, with the PR's head. If a push since then changed what was flagged, the ✅ was for other
+- **Approved:** first compare the commit the question covered with the PR's head. It is the `sha`
+  of the `impact-review` comment carrying this message's `slack=` link, never that of a later
+  denial. If a push since then changed what was flagged, the ✅ was for other
   code: [ask](#ask) again with a new message and record nothing. Otherwise keep the label, and
   comment:
 
