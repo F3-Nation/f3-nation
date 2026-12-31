@@ -96,8 +96,11 @@ module "app" {
     "DATABASE_URL"             = []
     "EMAIL_ADMIN_DESTINATIONS" = []
     "EMAIL_SERVER"             = []
-    "STRAVA_CLIENT_SECRET"     = []
-    "SUPER_ADMIN_API_KEY"      = []
+    # The key the API signs in to GitHub with, to create feedback issues. It
+    # isn't mounted, so it can be given its value before anything needs it.
+    "FEEDBACK_GITHUB_PRIVATE_KEY" = []
+    "STRAVA_CLIENT_SECRET"        = []
+    "SUPER_ADMIN_API_KEY"         = []
   }
 
   env = {
