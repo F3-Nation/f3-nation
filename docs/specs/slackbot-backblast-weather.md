@@ -116,11 +116,12 @@ such as a blocked or rate-limited client (4xx), are logged as warnings.
   them out; the reading is still stored and in the plain-text copy.
 - **AC-8 — GMI:** GIVEN a captured air temperature that rounds to 32°F
   or below, WHEN the backblast is saved, THEN `meta.gloom_misery_index` is
-  `(32 − air temperature) + PAX count`, and with the setting at "Yes,
+  `(32 − air temperature rounded to whole degrees) + PAX count`, and with the setting at "Yes,
   with the Gloom Misery Index", a `GLOOM MISERY INDEX: 🥶 <n>` line follows the
-  weather line. The line shows the number alone, without how it was worked out. At exactly 32°F the GMI is the PAX count.
-  Above 32°F, neither is stored or shown, even when it feels colder.
-- **AC-9 — GMI follows the count:** GIVEN a stored reading of 32°F or below, WHEN
+  weather line. The line shows the number alone, without how it was worked out. At a rounded 32°F the GMI is the PAX count.
+  When the rounded air temperature is above 32°F, neither is stored or shown,
+  even when it feels colder.
+- **AC-9 — GMI follows the count:** GIVEN a stored air temperature that rounds to 32°F or below, WHEN
   an edit changes the PAX count, THEN the GMI is recomputed from the stored
   air temperature and the new count, without a new weather request.
 - **AC-10 — Setting:** "Add weather to backblasts?" in Backblast & Preblast
