@@ -431,6 +431,14 @@ $baseline
 export COUNT=$1 LATEST=${4:-prior}
 $compare" <<<"$2" | tail -1
 }
+check_tag() {
+  EXECUTION_STATUS=EXECUTION_SUCCEEDED DIGEST="${2:-example:tag}" LATEST=prior COUNT=1 "$BASH" -c "$baseline" <<<"$1" | head -1
+}
+assert_eq "tag with verified prior digest" "baseline recorded: true" "$(check_tag "$digest")"
+assert_eq "invalid digest is not a tag" "baseline recorded: false" "$(check_tag "$digest" example@sha256:bad)"
+assert_eq "tag without evidence" "baseline recorded: false" "$(check_tag "")"
+assert_eq "wrong repository for tag" "baseline recorded: false" "$(check_tag "other${digest#example}")"
+assert_eq "return after verification" 1 "$(grep -Fc 'git switch -' <<<"$follow_up")"
 assert_eq "matching digest and no execution" true "$(check_image 1 "$digest" | awk '{print $NF}')"
 assert_eq "wrong image stops verification" false "$(check_image 1 wrong | awk '{print $NF}')"
 assert_eq "a new execution stops verification" false "$(check_image 2 "$digest" | awk '{print $NF}')"

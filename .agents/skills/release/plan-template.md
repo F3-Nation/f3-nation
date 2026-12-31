@@ -245,7 +245,7 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
 <!-- OPTIONAL (Production migration only): -->
 
-- [ ] **Record the refresh image before migrating.** The migration can start an image rebuild automatically. Keep this terminal open. Save the baseline privately. Stop on `false`, missing evidence or any active execution in the Cloud Run executions list (the command checks only the latest). Never replace the baseline on retry. Owner: Release lead
+- [ ] **Record the refresh image before migrating.** The migration can start an image rebuild automatically. Keep this terminal open. Save the baseline privately. Stop on `false`, missing evidence or any active execution in the Cloud Run executions list (the command checks only the latest). If setup deployed a tag, match the job deployment to its successful Cloud Build by timestamp and exact tagged image. Supply that build’s full pushed image digest when prompted, not the tag’s current target. Stop if the mapping is ambiguous. Never replace the baseline on retry. Owner: Release lead
 
   ```bash
   refresh_state() {
@@ -256,13 +256,32 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
           count: .status.executionCount,
           latest: .status.latestCreatedExecution.name,
           state: .status.latestCreatedExecution.completionStatus
-        } | select((.image | test("@sha256:[0-9a-f]{64}$")) and
+        } | select((.image | test("^[^@]+(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_.-]+)$")) and
                    (.count | type == "number") and
                    (.count == 0 or ((.latest | type == "string") and
                      (.state | IN("EXECUTION_SUCCEEDED","EXECUTION_FAILED","EXECUTION_CANCELLED")))))'
     )
   }
-  BEFORE=$(refresh_state) && echo "baseline recorded: true" || echo "baseline recorded: false"
+  record_baseline() {
+    BEFORE=$(refresh_state) || return 1
+    PREVIOUS_IMAGE=$(jq -r .image <<<"$BEFORE")
+    case "$PREVIOUS_IMAGE" in
+      *@sha256:*) ;;
+      *)
+        printf 'Deployed tag: %s. Paste verified build image@sha256 digest: ' "$PREVIOUS_IMAGE" >&2
+        repository=${PREVIOUS_IMAGE%:*}
+        read -r PREVIOUS_IMAGE || return 1
+        jq -en --arg image "$PREVIOUS_IMAGE" --arg repo "$repository" \
+          '($image | startswith($repo + "@sha256:")) and ($image | test("@sha256:[0-9a-f]{64}$"))' >/dev/null || return 1 ;;
+    esac
+  }
+  if record_baseline; then
+    echo "baseline recorded: true"
+    printf '%s\n' "$PREVIOUS_IMAGE"
+  else
+    BEFORE=
+    echo "baseline recorded: false"
+  fi
   printf '%s\n' "$BEFORE"
   ```
 
@@ -311,6 +330,8 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
 
   - **Expected:** every result is `t`. {{WHAT_IS_BROKEN_UNTIL_NOW_AND_FIXED_AFTER}}
   - **Stop if:** the migration shows an error, or any result is `f`.
+
+<!-- Staging migration only: -->
 
 - [ ] **Return to your branch.** Owner: Release lead
 
@@ -380,11 +401,17 @@ If anything under **Stop if** happens, pause and post in `#monorepo` what happen
   read -r EXPECTED_IMAGE
   if AFTER=$(refresh_state) && [ -n "$BEFORE" ] &&
     jq -en --argjson before "$BEFORE" --argjson after "$AFTER" --arg image "$EXPECTED_IMAGE" \
-      '$after.image == $image and $after.count == $before.count and $after.latest == $before.latest' >/dev/null; then
+      '($image | test("@sha256:[0-9a-f]{64}$")) and $after.image == $image and $after.count == $before.count and $after.latest == $before.latest' >/dev/null; then
     echo "image verified and no new execution: true"
   else
     echo "image verified and no new execution: false"
   fi
+  ```
+
+- [ ] **Return to your branch.** Owner: Release lead
+
+  ```bash
+  git switch -
   ```
 
 ### Step 6: Decide whether to proceed to Production

@@ -1,5 +1,17 @@
 -- Match the loader: prefer this database's journal, otherwise require a sole candidate.
-WITH candidates AS (
+WITH load_schemas AS (
+  SELECT oid FROM pg_namespace WHERE nspname IN ('public', 'auth', 'identity', 'slackbot')
+), inbound AS (
+  -- Dropping a foreign key requires ownership of the referencing table.
+  SELECT DISTINCT fk.conrelid, child.relnamespace
+  FROM pg_constraint fk
+  JOIN pg_class parent ON parent.oid = fk.confrelid
+  JOIN pg_class child ON child.oid = fk.conrelid
+  JOIN pg_namespace n ON n.oid = child.relnamespace
+  WHERE fk.contype = 'f' AND fk.conparentid = 0
+    AND parent.relnamespace IN (SELECT oid FROM load_schemas)
+    AND NOT starts_with(n.nspname, 'refresh_keep')
+), candidates AS (
   SELECT c.oid, c.relname, c.relowner
   FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = 'drizzle' AND c.relkind IN ('r', 'p')
@@ -17,26 +29,28 @@ SELECT quote_ident(datname) AS object_name, 'CREATE ON DATABASE' AS requirement,
        CASE WHEN has_database_privilege(oid, 'CREATE WITH GRANT OPTION')
          THEN format('REVOKE CREATE ON DATABASE %I FROM staging_refresh;', datname) END AS undo
 FROM pg_database
-WHERE datname = current_database() AND NOT has_database_privilege('staging_refresh', oid, 'CREATE')
+WHERE datname = current_database() AND NOT has_database_privilege(to_regrole('staging_refresh')::oid, oid, 'CREATE')
 UNION ALL
 SELECT format('%I.%I', n.nspname, c.relname), 'REVIEW OWNERSHIP',
        pg_get_userbyid(c.relowner), NULL, NULL
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-WHERE n.nspname IN ('public', 'auth', 'identity', 'slackbot')
-  AND c.relkind = 'r' AND NOT c.relispartition
-  AND NOT pg_has_role('staging_refresh', c.relowner, 'USAGE')
+WHERE ((n.oid IN (SELECT oid FROM load_schemas) AND c.relkind = 'r' AND NOT c.relispartition)
+       OR c.oid IN (SELECT conrelid FROM inbound))
+  AND NOT pg_has_role(to_regrole('staging_refresh')::oid, c.relowner, 'USAGE')
 UNION ALL
 SELECT 'staging_refresh', 'REVIEW LOGIN', NULL, NULL, NULL
-WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'staging_refresh' AND rolcanlogin)
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'staging_refresh' AND rolcanlogin
+  AND (rolvaliduntil IS NULL OR rolvaliduntil > now()))
 UNION ALL
 SELECT quote_ident(nspname), 'REVIEW SCHEMA USAGE', pg_get_userbyid(nspowner), NULL, NULL
 FROM pg_namespace
-WHERE nspname IN ('public', 'auth', 'identity', 'slackbot', 'drizzle')
-  AND NOT has_schema_privilege('staging_refresh', oid, 'USAGE')
+WHERE (nspname = 'drizzle' OR oid IN (SELECT oid FROM load_schemas)
+       OR oid IN (SELECT relnamespace FROM inbound))
+  AND NOT has_schema_privilege(to_regrole('staging_refresh')::oid, oid, 'USAGE')
 UNION ALL
 SELECT 'drizzle', 'REVIEW JOURNAL SELECTION', NULL, NULL, NULL
 WHERE NOT EXISTS (SELECT FROM journal)
 UNION ALL
 SELECT format('drizzle.%I', relname), 'REVIEW JOURNAL SELECT', pg_get_userbyid(relowner), NULL, NULL
-FROM journal WHERE NOT has_table_privilege('staging_refresh', oid, 'SELECT')
+FROM journal WHERE NOT has_table_privilege(to_regrole('staging_refresh')::oid, oid, 'SELECT')
 ORDER BY object_name;

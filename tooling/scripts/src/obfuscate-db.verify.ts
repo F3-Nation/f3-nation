@@ -1798,23 +1798,44 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
     undo: string | null;
   }
   await sql.begin(async (tx) => {
+    const checkLogin = async (state: string) => {
+      for (const query of [prod, staging]) {
+        check(
+          `a ${state} refresh login blocks readiness`,
+          (await tx.unsafe<Gap[]>(query)).some(
+            (g) =>
+              g.requirement === "REVIEW LOGIN" &&
+              g.repair === null &&
+              g.undo === null,
+          ),
+          "login requires separate review",
+        );
+      }
+    };
+    await checkLogin("missing");
     await tx`CREATE ROLE staging_refresh NOLOGIN`;
     await tx`CREATE TABLE public."New Table" (id serial)`;
     await tx`GRANT SELECT ON TABLE public."New Table" TO staging_refresh`;
     const gaps = () => tx.unsafe<Gap[]>(prod);
-    for (const query of [prod, staging]) {
+    await checkLogin("disabled");
+    await tx`ALTER ROLE staging_refresh LOGIN VALID UNTIL '2000-01-01'`;
+    await checkLogin("password-expired");
+    await tx`ALTER ROLE staging_refresh VALID UNTIL 'infinity'`;
+    const absent = await gaps();
+    for (const schema of ["auth", "drizzle"]) {
       check(
-        "a disabled refresh login blocks readiness",
-        (await tx.unsafe<Gap[]>(query)).some(
+        `missing required schema ${schema} blocks readiness`,
+        absent.some(
           (g) =>
-            g.object_name === "staging_refresh" &&
-            g.repair === null &&
-            g.undo === null,
+            g.object_name === schema &&
+            g.requirement === "REVIEW REQUIRED SCHEMA",
         ),
-        "NOLOGIN requires separate review",
+        "optional schemas may be absent",
       );
     }
-    await tx`ALTER ROLE staging_refresh LOGIN`;
+    await tx`CREATE SCHEMA auth`;
+    await tx`CREATE SCHEMA drizzle`;
+    await tx`GRANT USAGE ON SCHEMA auth, drizzle TO staging_refresh`;
     const [gap, ...others] = await gaps();
     if (!gap?.repair || !gap.undo) throw new Error("Missing sequence repair");
     check(
@@ -1926,9 +1947,7 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
       "owner identified without executable grants",
     );
     await tx`RESET ROLE`;
-    await tx`CREATE SCHEMA drizzle`;
     await tx`CREATE TABLE drizzle.__drizzle_migrations (id int)`;
-    await tx`GRANT USAGE ON SCHEMA drizzle TO staging_refresh`;
     await tx`GRANT SELECT ON drizzle.__drizzle_migrations TO staging_refresh`;
     const missing = await tx.unsafe<Gap[]>(staging);
     check(
@@ -1961,6 +1980,21 @@ async function verifyRefreshAccess(sql: postgres.Sql) {
     const preferred = tx(`__drizzle_migrations_${LOAD_DB}`);
     await tx`CREATE TABLE drizzle.${preferred} (id int)`;
     await tx`GRANT SELECT ON drizzle.${preferred} TO staging_refresh`;
+    await tx`ALTER TABLE public."New Table" ADD PRIMARY KEY (id)`;
+    await tx`CREATE SCHEMA outside_load`;
+    await tx`CREATE TABLE outside_load.child (id int REFERENCES public."New Table")`;
+    check(
+      "external referencing tables need owner rights and schema access",
+      (await tx.unsafe<Gap[]>(staging)).some(
+        (g) =>
+          g.object_name === "outside_load.child" &&
+          g.requirement === "REVIEW OWNERSHIP",
+      ),
+      "the loader drops inbound constraints",
+    );
+    await tx`ALTER TABLE outside_load.child OWNER TO load_verify_owner`;
+    await reviewOnly(staging, "REVIEW SCHEMA USAGE");
+    await tx`GRANT USAGE ON SCHEMA outside_load TO staging_refresh`;
     await tx.unsafe(create.undo);
     const restored = await tx.unsafe<Gap[]>(staging);
     check(

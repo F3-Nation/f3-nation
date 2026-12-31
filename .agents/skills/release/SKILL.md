@@ -152,8 +152,9 @@ one.
      obvious grant changes." SQL patterns cannot prove access. Keep both
      read-only checks even for a backfill. Never infer missing grants,
      name a credential holder, run setup or start a refresh. Check the
-     automatic image rebuild before suggesting another. Move "Return to
+     automatic image rebuild before suggesting another. Keep only the "Return to
      your branch" after the follow-up so the queries use the release checkout.
+     For a Staging migration keep only the return before testing.
      Drop the image record and follow-up for Staging or when there is no migration.
 
 6. **Settings the release needs.** For each file in `env_files_changed`,
