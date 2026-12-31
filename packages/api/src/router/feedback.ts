@@ -15,8 +15,9 @@ import { protectedProcedure } from "../shared";
 
 const MINUTE_MS = 60_000;
 
-// Each submission can create a public ticket that notifies people. The count
-// is in memory, so each running instance allows this many.
+// Each submission can create a public ticket that notifies people. Failed
+// attempts count too, because some of them may have created one. The count is in
+// memory, so each running instance allows this many.
 const limiter = new MemoryRatelimiter({
   maxRequests: 10,
   window: 60 * MINUTE_MS,
@@ -60,7 +61,7 @@ const assertWithinLimit = async (submitter: FeedbackSubmitter) => {
   if (success) return;
   const waitMs = reset ? reset - Date.now() : MINUTE_MS;
   throw new ORPCError("TOO_MANY_REQUESTS", {
-    message: `You've sent a lot of feedback. Try again in ${Math.ceil(waitMs / MINUTE_MS)} min.`,
+    message: `You've reached the hourly limit for sending feedback. Try again in ${Math.ceil(waitMs / MINUTE_MS)} min.`,
   });
 };
 
@@ -73,7 +74,7 @@ export const feedbackRouter = {
       tags: ["feedback"],
       summary: "Send feedback",
       description:
-        "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
     })
     .output(FeedbackOutputSchema)
     .handler(async ({ context, input }) => {

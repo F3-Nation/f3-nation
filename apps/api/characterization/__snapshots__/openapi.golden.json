@@ -10732,7 +10732,7 @@
     },
     "/v1/feedback/submit": {
       "post": {
-        "description": "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "description": "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
         "operationId": "feedback.submit",
         "parameters": [
           {
@@ -10762,7 +10762,7 @@
                     "type": "string"
                   },
                   "contactEmail": {
-                    "description": "How to reach the sender. Required with an API key, and refused from a signed-in person, whose account email is used.",
+                    "description": "The sender's email. Required with an API key, and refused from a signed-in person, whose account email is used. A public ticket never shows it, so support can't see it there.",
                     "format": "email",
                     "maxLength": 320,
                     "type": "string"
@@ -10774,8 +10774,7 @@
                     "type": "string"
                   },
                   "page": {
-                    "description": "Path of the page the person was on. Any query string or fragment is dropped.",
-                    "maxLength": 2000,
+                    "description": "Path of the page the person was on, up to 2,000 characters. Any query string or fragment is dropped, and doesn't count.",
                     "pattern": "^\\/.*",
                     "type": "string"
                   },

@@ -49,14 +49,16 @@ it is kept is up to the tool that holds it.
 - **AC-4** — GIVEN a message that is blank or over 5,000 characters WHEN it is
   submitted THEN the call fails with `BAD_REQUEST` and no ticket is created.
 - **AC-5** — GIVEN a person or API key with 10 submissions in the last hour
-  WHEN they submit again THEN the call fails with `TOO_MANY_REQUESTS`. Each
-  running API instance counts separately.
+  WHEN they submit again THEN the call fails with `TOO_MANY_REQUESTS`. Attempts
+  that failed at the destination count too. Each running API instance counts
+  separately.
 - **AC-6** — The response is a success only when the destination confirmed the
   ticket. It is `BAD_GATEWAY` when no ticket was created, `GATEWAY_TIMEOUT`
   when one may have been, and `SERVICE_UNAVAILABLE` when no destination is set.
 - **AC-7** — GIVEN the destination is GitHub WHEN an issue is created THEN it
   shows the F3 user ID, linked to that person's page in Admin, or the API key's
-  ID. It never holds the account's name or email, or the contact email.
+  ID. It never holds the account's name or email, or the contact email, so
+  support reaches an API key's sender through the key's owner.
 - **AC-8** — GIVEN the destination is GitHub WHEN an issue is created THEN the
   message appears as plain text in which mentions, issue references, links and
   images have no effect, and recognizable email addresses and phone numbers are
@@ -82,8 +84,9 @@ resource, so there is no per-org check.
 - Feedback from signed-out visitors.
 - Showing people the status of their feedback.
 - Attachments.
-- Finding every contact detail in a message. Common formats are removed; people
-  are told the message may become public.
+- Finding every contact detail in a message. Common formats are removed. An app
+  that collects feedback must tell people that the message and their F3 user ID
+  may become public.
 - Preventing duplicates when someone resends after `GATEWAY_TIMEOUT`.
 
 ## 7. Critical-path test cases

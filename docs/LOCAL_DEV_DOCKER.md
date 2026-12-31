@@ -398,6 +398,7 @@ The `5433` port is where the Docker Postgres container is exposed on your machin
 | `PROXY_CLIENT_IP_SECRET` | _(unset)_               | Optional. Lets the API trust the browser IP the map and admin proxies report, so rate limits apply per visitor. Same value in api, map and admin. |
 | `STRAVA_CLIENT_ID`       | _(unset)_               | Optional. Strava OAuth client id for the API's Strava connection endpoints; unset, they fail closed. Same value as the bot's.                     |
 | `STRAVA_CLIENT_SECRET`   | _(unset)_               | Optional. Strava OAuth client secret for those endpoints; unset, they fail closed. Tests mock Strava.                                             |
+| `FEEDBACK_DESTINATION`   | `local`                 | Optional. Where feedback becomes a ticket. `local` returns a made-up reference and creates nothing; unset, the feedback endpoint is off.          |
 
 ### Email (Mailpit)
 

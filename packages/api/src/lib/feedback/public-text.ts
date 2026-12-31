@@ -3,10 +3,13 @@
  * effort: it catches common formats, not every way to write one.
  */
 
-const EMAIL = /[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+/g;
+// `%40` is the `@` of an address inside a URL path.
+const EMAIL =
+  /[\p{L}\p{M}\p{N}_.%+'-]{1,64}(?:@|%40)[\p{L}\p{M}\p{N}_-]{1,63}(?:\.[\p{L}\p{M}\p{N}_-]{1,63})+/giu;
 const INTERNATIONAL_PHONE = /\+\d[\d\s().-]{6,18}\d/g;
+// \u2010-\u2015 are the hyphens and dashes phones and word processors insert.
 const NORTH_AMERICAN_PHONE =
-  /(?<!\d)(?:1[\s.-]?)?\(?\d{3}\)?[\s.-]{0,2}\d{3}[\s.-]?\d{4}(?!\d)/g;
+  /(?<!\d)(?:1[\s.-]?)?\(?\d{3}\)?[\s.\u2010-\u2015-]{0,3}\d{3}[\s.\u2010-\u2015-]{0,3}\d{4}(?!\d)/g;
 
 export const removeContactDetails = (text: string): string =>
   text

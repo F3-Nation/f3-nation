@@ -30,16 +30,27 @@ const createGitHubDestination = (values: FeedbackEnv): FeedbackDestination => {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) {
     throw new Error("FEEDBACK_GITHUB_REPOSITORY must be owner/name");
   }
+  const appId = required("FEEDBACK_GITHUB_APP_ID");
+  // GitHub also accepts the App's client ID, which has letters and dots.
+  if (!/^[\w.]+$/.test(appId)) {
+    throw new Error("FEEDBACK_GITHUB_APP_ID must be an App ID or client ID");
+  }
+  const installationId = required("FEEDBACK_GITHUB_INSTALLATION_ID");
+  if (!/^\d+$/.test(installationId)) {
+    throw new Error("FEEDBACK_GITHUB_INSTALLATION_ID must be a number");
+  }
   const config = {
     repository,
-    appId: required("FEEDBACK_GITHUB_APP_ID"),
-    installationId: required("FEEDBACK_GITHUB_INSTALLATION_ID"),
+    appId,
+    installationId,
     privateKey: required("FEEDBACK_GITHUB_PRIVATE_KEY"),
   };
   try {
     return new GitHubDestination(config);
   } catch {
-    throw new Error("FEEDBACK_GITHUB_PRIVATE_KEY is not a private key in PEM");
+    throw new Error(
+      "FEEDBACK_GITHUB_PRIVATE_KEY is not an RSA private key in PEM",
+    );
   }
 };
 

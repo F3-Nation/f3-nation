@@ -167,6 +167,7 @@ describe("feedback.submit", () => {
     ["an unknown type", { type: "praise" }],
     ["an app name with other characters", { app: "map\n- [ ] x" }],
     ["a page that isn't a path", { page: "https://map.example.test/" }],
+    ["a page over the limit", { page: `/${"p".repeat(2000)}` }],
     ["a malformed screen size", { screen: "wide" }],
   ])("refuses %s", async (_, bad) => {
     await expect(submit(bad)).rejects.toMatchObject({ code: "BAD_REQUEST" });
@@ -207,6 +208,31 @@ describe("feedback.submit", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("limits each API key separately", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      await mockAuthWithSession(apiKey().session);
+      const send = () => submit({ contactEmail: "web@example.test" });
+      for (let i = 0; i < 10; i++) await send();
+
+      await expect(send()).rejects.toMatchObject({ code: "TOO_MANY_REQUESTS" });
+      expect(config.submit).toHaveBeenCalledTimes(10);
+
+      await mockAuthWithSession(apiKey().session);
+      await expect(send()).resolves.toMatchObject({ reference: "#42" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("accepts a short page whose query string is very long", async () => {
+    await submit({ page: `/map?${"q".repeat(3000)}` });
+
+    expect(config.submit).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ page: "/map" }),
+    );
   });
 
   it("counts a person and an API key with the same id separately", async () => {

@@ -1,5 +1,6 @@
 import type { KeyObject } from "node:crypto";
 import { createPrivateKey } from "node:crypto";
+import { ORPCError } from "@orpc/server";
 import { SignJWT } from "jose";
 import { z } from "zod";
 
@@ -18,8 +19,8 @@ import { removeContactDetails, toCodeBlock } from "./public-text";
 
 const API_URL = "https://api.github.com";
 
-// Covers both requests. It must end before the callers' own timeouts, the
-// shortest of which is 10 seconds, or they never hear what happened.
+// Covers both requests. A caller must wait longer than this for the API's
+// answer, or it never hears whether the ticket was created.
 const TIMEOUT_MS = 8_000;
 
 const MAX_TITLE_TEXT = 80;
@@ -58,9 +59,11 @@ const describeSubmitter = (submitter: FeedbackSubmitter): string => {
 
 const titleOf = ({ type, message }: Feedback): string => {
   const [firstLine = ""] = removeContactDetails(message).split(/[\r\n]/);
+  // By code point, so the cut can't leave half an emoji.
+  const characters = Array.from(firstLine);
   const text =
-    firstLine.length > MAX_TITLE_TEXT
-      ? `${firstLine.slice(0, MAX_TITLE_TEXT - 1)}…`
+    characters.length > MAX_TITLE_TEXT
+      ? `${characters.slice(0, MAX_TITLE_TEXT - 1).join("")}…`
       : firstLine;
   return `Feedback (${TYPE_NAMES[type]}): ${text}`;
 };
@@ -70,14 +73,14 @@ const bodyOf = (feedback: Feedback): string => {
   const details = [
     `Type: ${TYPE_NAMES[type]}`,
     `App: ${appVersion ? `${app} ${appVersion}` : app}`,
-    page && `Page: ${page}`,
-    browser && `Browser: ${browser}`,
+    page && `Page: ${removeContactDetails(page)}`,
+    browser && `Browser: ${removeContactDetails(browser)}`,
     screen && `Screen: ${screen}`,
   ].filter(Boolean);
   return [
     `**From:** ${describeSubmitter(feedback.submitter)}`,
     toCodeBlock(removeContactDetails(feedback.message)),
-    toCodeBlock(removeContactDetails(details.join("\n"))),
+    toCodeBlock(details.join("\n")),
   ].join("\n\n");
 };
 
@@ -90,6 +93,12 @@ export class GitHubDestination implements FeedbackDestination {
 
   constructor(private readonly config: GitHubConfig) {
     this.key = createPrivateKey(config.privateKey);
+    // GitHub accepts only RS256 signatures.
+    if (this.key.asymmetricKeyType !== "rsa") {
+      throw new ORPCError("INTERNAL_SERVER_ERROR", {
+        message: "The GitHub App's private key is not an RSA key",
+      });
+    }
   }
 
   async submit(feedback: Feedback): Promise<FeedbackTicket> {

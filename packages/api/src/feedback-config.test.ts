@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createFeedbackDestination } from "./feedback-config";
 import { GitHubDestination } from "./lib/feedback/github";
@@ -54,6 +54,30 @@ describe("createFeedbackDestination", () => {
     ).toThrow("FEEDBACK_GITHUB_REPOSITORY");
   });
 
+  it.each([
+    ["FEEDBACK_GITHUB_APP_ID", "not an id"],
+    ["FEEDBACK_GITHUB_INSTALLATION_ID", "45x"],
+    [
+      "FEEDBACK_GITHUB_PRIVATE_KEY",
+      generateKeyPairSync("ec", { namedCurve: "P-256" })
+        .privateKey.export({ type: "pkcs8", format: "pem" })
+        .toString(),
+    ],
+  ])("throws, naming it, for a malformed %s", (name, value) => {
+    expect(() =>
+      createFeedbackDestination({ ...github, [name]: value }),
+    ).toThrow(name);
+  });
+
+  it("accepts the App's client ID", () => {
+    expect(
+      createFeedbackDestination({
+        ...github,
+        FEEDBACK_GITHUB_APP_ID: "Iv23liAbC123",
+      }),
+    ).toBeInstanceOf(GitHubDestination);
+  });
+
   it("throws for a private key it can't read, without repeating it", () => {
     const create = () =>
       createFeedbackDestination({
@@ -102,4 +126,37 @@ describe("createFeedbackDestination", () => {
       ).toThrow("FEEDBACK_DESTINATION");
     },
   );
+});
+
+describe("getFeedbackDestination", () => {
+  afterEach(() => {
+    vi.doUnmock("@acme/env");
+    vi.resetModules();
+  });
+
+  const load = async (env: Record<string, string>) => {
+    vi.resetModules();
+    vi.doMock("@acme/env", () => ({ env }));
+    const { getFeedbackDestination } = await import("./feedback-config");
+    return getFeedbackDestination();
+  };
+
+  it("returns the destination the environment names", async () => {
+    const destination = await load({
+      FEEDBACK_DESTINATION: "local",
+      NEXT_PUBLIC_CHANNEL: "local",
+    });
+
+    expect(destination?.constructor.name).toBe("LocalDestination");
+  });
+
+  it("returns nothing when the environment names none", async () => {
+    await expect(load({ NEXT_PUBLIC_CHANNEL: "prod" })).resolves.toBeNull();
+  });
+
+  it("fails as the API loads, not on the first submission", async () => {
+    await expect(
+      load({ FEEDBACK_DESTINATION: "local", NEXT_PUBLIC_CHANNEL: "prod" }),
+    ).rejects.toThrow("FEEDBACK_DESTINATION");
+  });
 });

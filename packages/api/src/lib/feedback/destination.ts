@@ -31,7 +31,7 @@ export interface FeedbackTicket {
   url?: string;
 }
 
-/** Where feedback becomes a ticket. Nothing outside an implementation knows which tool it is. */
+/** Where feedback becomes a ticket. Callers don't learn which tool it is. */
 export interface FeedbackDestination {
   /**
    * Creates a ticket. Throws `ticketNotCreated()` when it certainly wasn't

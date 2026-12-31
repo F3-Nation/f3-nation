@@ -180,6 +180,10 @@ describe("GitHubDestination", () => {
     ["call +1 704.555.0123", "call [phone removed]"],
     ["call 7045550123", "call [phone removed]"],
     ["call +44 20 7946 0958 now", "call [phone removed] now"],
+    ["mail josé@example.test", "mail [email removed]"],
+    ["mail pat.o'brien@example.test", "mail [email removed]"],
+    ["call (704) 555 - 0123", "call [phone removed]"],
+    ["call 704–555–0123", "call [phone removed]"],
     [
       "starts 0530 on 2026-12-30, id 1234567",
       "starts 0530 on 2026-12-30, id 1234567",
@@ -194,7 +198,7 @@ describe("GitHubDestination", () => {
 
   it("removes contact details from the page and browser too", async () => {
     const { body } = await createdIssue({
-      page: "/users/slaw@example.test",
+      page: "/users/slaw%40example.test",
       browser: "Bot (ops@example.test)",
     });
 
@@ -238,6 +242,26 @@ describe("GitHubDestination", () => {
     expect(title).toBe(`Feedback (Idea): ${"x".repeat(79)}…`);
   });
 
+  it("removes contact details before it shortens the title", async () => {
+    const { title } = await createdIssue({
+      message: `${"x".repeat(68)} slaw@example.test`,
+    });
+
+    expect(title).not.toContain("slaw");
+  });
+
+  it("never cuts an emoji in half", async () => {
+    const { title } = await createdIssue({ message: "😀".repeat(100) });
+
+    expect(title).toBe(`Feedback (Bug): ${"😀".repeat(79)}…`);
+  });
+
+  it("keeps an app version that looks like a phone number", async () => {
+    const { body } = await createdIssue({ appVersion: "1.4.0+20261230" });
+
+    expect(body).toContain("App: map 1.4.0+20261230\n");
+  });
+
   it("leaves out technical details that weren't sent", async () => {
     const { body } = await createdIssue({
       page: undefined,
@@ -260,17 +284,26 @@ describe("GitHubDestination", () => {
     const ok = () => Promise.resolve(tokenResponse());
 
     it.each([
-      ["refuses the App", () => Promise.resolve(json(401, {}))],
-      ["fails", () => Promise.resolve(json(500, {}))],
-      ["can't be reached", () => Promise.reject(new TypeError("fetch failed"))],
-      ["sends no token", () => Promise.resolve(json(201, {}))],
-    ])("says nothing was created when sign-in %s", async (_, token) => {
+      ["refuses the App", 401, () => Promise.resolve(json(401, {}))],
+      ["fails", 500, () => Promise.resolve(json(500, {}))],
+      [
+        "can't be reached",
+        undefined,
+        () => Promise.reject(new TypeError("fetch failed")),
+      ],
+      ["sends no token", 201, () => Promise.resolve(json(201, {}))],
+    ])("says nothing was created when sign-in %s", async (_, status, token) => {
       failWith(token, () => Promise.resolve(issueResponse()));
 
       await expect(destination().submit(feedback)).rejects.toMatchObject({
         code: "BAD_GATEWAY",
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(logError).toHaveBeenCalledTimes(1);
+      expect(logError.mock.calls[0]?.slice(0, 2)).toEqual([
+        "api.feedback.github_failed",
+        { step: "sign_in", status },
+      ]);
     });
 
     it.each([301, 403, 404, 410, 422, 429])(
@@ -316,11 +349,10 @@ describe("GitHubDestination", () => {
       });
     });
 
-    it("gives up before its callers do", async () => {
+    it("shares one time limit between both requests", async () => {
       const timeout = vi.spyOn(AbortSignal, "timeout");
       await destination().submit(feedback);
 
-      // The Me app waits 10 seconds for the API.
       expect(timeout).toHaveBeenCalledExactlyOnceWith(8_000);
       const signals = fetchMock.mock.calls.map(([, init]) => init?.signal);
       expect(signals[0]).toBe(timeout.mock.results[0]?.value);

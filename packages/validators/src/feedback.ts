@@ -1,7 +1,6 @@
 import { z } from "zod";
 
-// Forms in browsers and mobile apps import this file, so it must not import
-// @acme/db.
+// Client code can import this file, so it must not import @acme/db.
 
 export const FEEDBACK_TYPES = ["bug", "idea", "question", "other"] as const;
 export type FeedbackType = (typeof FEEDBACK_TYPES)[number];
@@ -25,13 +24,13 @@ export const FeedbackInputSchema = z.object({
     .describe("Short name of the app the feedback was sent from, e.g. map"),
   page: z
     .string()
-    .max(2000)
     .startsWith("/", { error: "Send a path, starting with /" })
     // A query string or fragment can hold personal details and tokens.
     .transform((page) => page.replace(/[?#].*$/s, ""))
+    .pipe(z.string().max(2000))
     .optional()
     .describe(
-      "Path of the page the person was on. Any query string or fragment is dropped.",
+      "Path of the page the person was on, up to 2,000 characters. Any query string or fragment is dropped, and doesn't count.",
     ),
   appVersion: z
     .string()
@@ -50,7 +49,7 @@ export const FeedbackInputSchema = z.object({
     .max(320)
     .optional()
     .describe(
-      "How to reach the sender. Required with an API key, and refused from a signed-in person, whose account email is used.",
+      "The sender's email. Required with an API key, and refused from a signed-in person, whose account email is used. A public ticket never shows it, so support can't see it there.",
     ),
 });
 export type FeedbackInput = z.input<typeof FeedbackInputSchema>;
