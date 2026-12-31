@@ -118,6 +118,10 @@ attendance while respecting Slack's presentation limits.
   button label longer than 75 characters WHEN the Q runs `/preblast` THEN the
   picker opens and that button shows the first 74 characters and an ellipsis.
   The button still opens the same event. `/backblast` does the same for past Qs.
+- **AC-18** — GIVEN an event whose stored start time is missing or isn't a
+  valid `HHMM` time WHEN the full preblast editor opens THEN its required
+  start time picker is empty, for the editor to fill in. A valid time is
+  filled in as before.
 
 ## 5. Roles & authorization (RBAC)
 
@@ -157,5 +161,7 @@ collision-disambiguation policy.
 - `slack.preblast.notification_failed`: private failure guidance cannot be sent.
 - `slack.preblast.view_gone`: the target view no longer exists at update time;
   recorded at warning level without recovery notifications.
+- `slack.preblast.start_time_invalid`: a stored start time can't be shown in
+  the editor; recorded at warning level with the event id, without the value.
 - `api.attendance.coqs_adjust_failed`: an unexpected delta write failure is
   logged before returning a generic server error.

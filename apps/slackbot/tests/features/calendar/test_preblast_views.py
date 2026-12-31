@@ -1199,7 +1199,7 @@ def test_long_location_labels_serialize_without_changing_ids_or_names(length, se
         (None, None),
     ],
 )
-def test_editor_opens_whatever_the_stored_start_time_is(start_time, initial_time):
+def test_editor_opens_whatever_the_stored_start_time_is(start_time, initial_time, caplog):
     form = PreblastViews.build_preblast_form(
         _event(start_time=start_time),
         locations=[],
@@ -1214,6 +1214,8 @@ def test_editor_opens_whatever_the_stored_start_time_is(start_time, initial_time
     assert block["element"].get("initial_time") == initial_time
     # The Q has to pick a time when the stored one can't be shown.
     assert not block.get("optional")
+    unusable = bool(start_time) and initial_time is None
+    assert ("slack.preblast.start_time_invalid event_instance_id=1" in caplog.messages) == unusable
 
 
 @pytest.mark.parametrize("failure", ["build", "update", "double_update"])

@@ -7,6 +7,7 @@ legacy ``utilities.slack.orm`` module for all new preblast modals.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Iterable
 
 from slack_sdk.models.blocks import ActionsBlock, ButtonElement, InputBlock, SectionBlock
@@ -30,6 +31,8 @@ from utilities.constants import SLACK_SELECT_OPTION_LIMIT
 from utilities.helper_functions import current_date_cst, escape_mrkdwn, hhmm_to_picker_time
 from utilities.slack import actions
 from utilities.slack.sdk_orm import SdkBlockView, as_selector_options
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Feature-local action IDs for SDK-only blocks
@@ -318,6 +321,8 @@ class PreblastViews:
         start_time = hhmm_to_picker_time(event.start_time)
         if start_time:
             initial_values[actions.EVENT_PREBLAST_START_TIME] = start_time
+        elif event.start_time:
+            logger.warning("slack.preblast.start_time_invalid event_instance_id=%s", event.id)
         if event.location_id:
             initial_values[actions.EVENT_PREBLAST_LOCATION] = str(event.location_id)
         if event.event_tag_ids:
