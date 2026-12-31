@@ -192,11 +192,10 @@ describe("buildOrgHierarchy", () => {
       expect(orgById.has(3)).toBe(false);
       expect(orgById.get(4)?.parentId).toBe(2);
       expect(childrenByParent.get(2)?.map((org) => org.id)).toEqual([4]);
-      for (const org of orgById.values()) {
-        if (org.parentId !== null) {
-          expect(orgById.has(org.parentId)).toBe(true);
-        }
-      }
+      const orphans = [...orgById.values()].filter(
+        (org) => org.parentId !== null && !orgById.has(org.parentId),
+      );
+      expect(orphans).toEqual([]);
     },
   );
 
