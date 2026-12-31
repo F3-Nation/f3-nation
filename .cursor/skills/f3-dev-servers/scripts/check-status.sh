@@ -29,7 +29,11 @@ for entry in "${services[@]}"; do
         echo "✅ $name (port $port): RUNNING"
     else
         echo "❌ $name (port $port): NOT RUNNING"
-        echo "   Start with: $start  (or 'pnpm dev --include-py' to start all)"
+        if [[ "$start" == "pnpm docker:up" ]]; then
+            echo "   Start with: $start"
+        else
+            echo "   Start with: $start  (or 'pnpm dev --include-py' to start all)"
+        fi
     fi
 done
 
