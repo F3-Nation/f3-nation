@@ -1,0 +1,23 @@
+name: Fix test formatting
+on:
+  push:
+    branches: [fix/no-debug-csv]
+    paths: ['.github/workflows/fix-fmt.yml']
+permissions:
+  contents: write
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/no-debug-csv
+      - name: Add missing blank line after imports
+        run: |
+          python3 -c 'from pathlib import Path; p=Path("apps/slackbot/tests/scripts/test_calendar_images.py"); s=p.read_text(); old="from tests import log_privacy\n\ndef v1_filename"; new="from tests import log_privacy\n\n\ndef v1_filename"; assert old in s or new in s; p.write_text(s.replace(old,new,1))'
+          git config user.name "Fr0styBox"
+          git config user.email "jacobhodgkins25@gmail.com"
+          if git diff --quiet; then echo already-fixed; exit 0; fi
+          git add apps/slackbot/tests/scripts/test_calendar_images.py
+          git commit -m "Format calendar image tests after cleanup"
+          git push origin HEAD:fix/no-debug-csv
