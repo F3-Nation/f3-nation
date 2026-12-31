@@ -113,7 +113,11 @@ const regionAdminIds = async (tx: Tx, regionId: number, adminRoleId: number) =>
       .orderBy(asc(schema.rolesXUsersXOrg.userId))
   ).map(({ userId }) => userId);
 
-/** Writes only the difference, so history shows who really gained or lost the role. */
+/**
+ * Writes only the difference, so history shows who really gained or lost the
+ * role. The caller must hold the region's row lock: a role grant's foreign key
+ * locks that row too, so nobody else can add one between the read and the write.
+ */
 const saveAdmins = async (
   tx: Tx,
   regionId: number,
@@ -152,18 +156,13 @@ const saveAdmins = async (
         message: "One of the chosen admins doesn't have an active F3 account",
       });
     }
-    // Other endpoints grant roles without this region's lock, so one of these
-    // users may have become an admin since the list was read.
-    await tx
-      .insert(schema.rolesXUsersXOrg)
-      .values(
-        toAdd.map((userId) => ({
-          userId,
-          orgId: regionId,
-          roleId: adminRoleId,
-        })),
-      )
-      .onConflictDoNothing();
+    await tx.insert(schema.rolesXUsersXOrg).values(
+      toAdd.map((userId) => ({
+        userId,
+        orgId: regionId,
+        roleId: adminRoleId,
+      })),
+    );
   }
 };
 

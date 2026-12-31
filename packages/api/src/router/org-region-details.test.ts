@@ -551,6 +551,119 @@ describe("org.saveRegionDetails", () => {
     expect((await storedOrg(regionId)).email).toBe("region@example.com");
   });
 
+  it.each([
+    ["a website with text after it", { website: "https://a.example.com and" }],
+    ["a blank name", { name: " " }],
+    ["a logo that isn't on the web", { logoUrl: "ftp://example.com/a.png" }],
+  ])("refuses %s", async (_, details) => {
+    const regionId = await createOrg();
+    const client = await actingAs(await createUserWithRole("admin", regionId));
+    const before = await storedOrg(regionId);
+    await expect(
+      client.org.saveRegionDetails({ id: regionId, ...details }),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await storedOrg(regionId)).toEqual(before);
+  });
+
+  describe("while another change is being committed", () => {
+    type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+    const waitingForLock = async () => {
+      const [row] = await db.execute<{ waiting: number }>(sql`
+        SELECT count(*)::integer AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`);
+      return row!.waiting;
+    };
+
+    /** Commits `change` only once `save` is blocked by it, then returns the save's outcome. */
+    const saveDuring = async <T>(
+      change: (tx: Tx) => Promise<unknown>,
+      save: () => Promise<T>,
+    ) => {
+      let outcome!: Promise<PromiseSettledResult<T>[]>;
+      await db.transaction(async (tx) => {
+        await change(tx);
+        outcome = Promise.allSettled([save()]);
+        await vi.waitFor(async () => expect(await waitingForLock()).toBe(1), {
+          timeout: 3000,
+          interval: 20,
+        });
+      });
+      return (await outcome)[0]!;
+    };
+
+    it("checks permission again after the region moves away from the admin's area", async () => {
+      const areaId = await createOrg({ orgType: "area" });
+      const otherAreaId = await createOrg({ orgType: "area" });
+      const regionId = await createOrg({ parentId: areaId, name: "Moving" });
+      const client = await actingAs(await createUserWithRole("admin", areaId));
+
+      const outcome = await saveDuring(
+        (tx) =>
+          tx
+            .update(schema.orgs)
+            .set({ parentId: otherAreaId })
+            .where(eq(schema.orgs.id, regionId)),
+        () => client.org.saveRegionDetails({ id: regionId, name: "Too late" }),
+      );
+
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { code: "UNAUTHORIZED" },
+      });
+      expect((await storedOrg(regionId)).name).toBe("Moving");
+    });
+
+    it("accepts a new admin who was just given the role elsewhere", async () => {
+      const regionId = await createOrg();
+      const admin = await createUserWithRole("admin", regionId);
+      const added = await createUser();
+      const adminRoleId = await roleId("admin");
+      const client = await actingAs(admin);
+
+      const outcome = await saveDuring(
+        (tx) =>
+          tx
+            .insert(schema.rolesXUsersXOrg)
+            .values({ userId: added, roleId: adminRoleId, orgId: regionId }),
+        () =>
+          client.org.saveRegionDetails({
+            id: regionId,
+            admins: { managedUserIds: [added], adminUserIds: [added] },
+          }),
+      );
+
+      expect(outcome).toMatchObject({
+        status: "fulfilled",
+        value: { adminUserIds: [admin, added] },
+      });
+    });
+
+    it("reports a conflict when a new admin's account is deleted", async () => {
+      const regionId = await createOrg({ name: "Unchanged" });
+      const admin = await createUserWithRole("admin", regionId);
+      const deleted = await createUser();
+      const client = await actingAs(admin);
+
+      const outcome = await saveDuring(
+        (tx) => tx.delete(schema.users).where(eq(schema.users.id, deleted)),
+        () =>
+          client.org.saveRegionDetails({
+            id: regionId,
+            name: "Half saved",
+            admins: { managedUserIds: [deleted], adminUserIds: [deleted] },
+          }),
+      );
+
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { code: "CONFLICT" },
+      });
+      expect((await storedOrg(regionId)).name).toBe("Unchanged");
+      expect(await storedRoles(regionId)).toEqual([`admin:${admin}`]);
+    });
+  });
+
   it("reports a database fault without its details", async () => {
     const regionId = await createOrg({ name: "Unchanged" });
     const admin = await createUserWithRole("admin", regionId);
