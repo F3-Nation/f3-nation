@@ -91,7 +91,6 @@ export function parseArgs(argv: string[]): RepairArgs {
 const FIELDS = [
   "time",
   "location",
-  "org",
   "name",
   "description",
   "eventTypes",
@@ -124,6 +123,7 @@ interface HeldDate {
   id: number;
   seriesId: number;
   reason:
+    | "reschedule skipped"
     | "exception"
     | "different AO"
     | "attendance"
@@ -148,7 +148,6 @@ type Kind = (typeof KINDS)[number];
 const KIND_LABELS: Record<Kind, string> = {
   time: "time",
   location: "location",
-  org: "AO",
   name: "name",
   description: "description",
   eventTypes: "event types",
@@ -305,7 +304,7 @@ const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
            ) AS location_drift,
            (NOT ${options.skipAo}::boolean
              AND ei.org_id IS DISTINCT FROM s.org_id
-           ) AS org_drift,
+           ) AS host_mismatch,
            (NOT ${options.skipName}::boolean
              AND ei.series_exception IS NULL
              AND ei.name IS DISTINCT FROM s.name
@@ -327,7 +326,7 @@ const driftedDates = (sql: Queryable, options: DriftOptions) => sql`
       AND ei.is_active
       AND ei.start_date >= ${today(sql)}
   ) candidates
-  WHERE time_drift OR location_drift OR org_drift OR name_drift
+  WHERE time_drift OR location_drift OR host_mismatch OR name_drift
      OR description_drift OR types_drift
 `;
 
@@ -359,23 +358,23 @@ async function scheduledSeries(
            s.recurrence_interval AS "recurrenceInterval",
            s.index_within_interval AS "indexWithinInterval",
            ${today(sql)}::text AS today,
-           ARRAY(SELECT ei.series_slot_date::text FROM event_instances ei
-                 WHERE ei.series_id = s.id AND ei.series_slot_date >= ${today(sql)}) AS reserved,
-           COALESCE((
-             SELECT json_agg(json_build_object(
-                      'id', ei.id,
-                      'startDate', ei.start_date::text,
-                      'isActive', ei.is_active,
-                      'slotDate', ei.series_slot_date::text,
-                      'exception', ei.series_exception
-                    ) ORDER BY ei.start_date, ei.id)
-             FROM event_instances ei
-             WHERE ei.series_id = s.id AND ei.start_date >= ${today(sql)}
-           ), '[]'::json) AS dates
+           COALESCE(array_agg(ei.series_slot_date::text)
+             FILTER (WHERE ei.series_slot_date >= ${today(sql)}), '{}'::text[]) AS reserved,
+           COALESCE(json_agg(json_build_object(
+             'id', ei.id,
+             'startDate', ei.start_date::text,
+             'isActive', ei.is_active,
+             'slotDate', ei.series_slot_date::text,
+             'exception', ei.series_exception
+           ) ORDER BY ei.start_date, ei.id)
+             FILTER (WHERE ei.start_date >= ${today(sql)}), '[]'::json) AS dates
     FROM events s
+    LEFT JOIN event_instances ei ON ei.series_id = s.id
+      AND (ei.start_date >= ${today(sql)} OR ei.series_slot_date >= ${today(sql)})
     WHERE s.is_active
       AND s.day_of_week IS NOT NULL
       AND ${activeScope(sql, options)}
+    GROUP BY s.id
     ORDER BY s.id
   `;
   // With no series in scope there's nothing to check, so no date is needed.
@@ -441,11 +440,14 @@ export function scheduleChanges(
     startDate,
   });
 
-  const open = series.dates.filter(
-    ({ isActive, exception }) => isActive && exception === null,
-  );
-  const offSchedule = open
-    .filter(({ startDate }) => !onSchedule.has(startDate))
+  const active = series.dates.filter(({ isActive }) => isActive);
+  // A live exception can overlap a replacement. Include it for the hold
+  // check, but never use it as evidence of a schedule change.
+  const offSchedule = active
+    .filter(
+      ({ exception, startDate }) =>
+        exception !== "closed" && !onSchedule.has(startDate),
+    )
     .map(({ id, startDate }) => ({
       id,
       seriesId: series.id,
@@ -457,7 +459,9 @@ export function scheduleChanges(
   const within = (date: string) => !latest || latest < start || date <= latest;
   const expectedWithin = expected.filter(within);
   const missingWithin = missing.filter(within);
-  const unmoved = open.filter(({ slotDate }) => slotDate === null);
+  const unmoved = active.filter(
+    ({ exception, slotDate }) => exception === null && slotDate === null,
+  );
   const unmovedOff = unmoved.filter(
     ({ startDate }) => !onSchedule.has(startDate),
   );
@@ -486,7 +490,7 @@ export async function findDrift(
   const drifted = await sql<DriftedDate[]>`
     SELECT d.id, d.series_id AS "seriesId", d.time_drift AS "time",
            d.start_date AS "startDate", d.source_ao AS "sourceAo", d.org_id AS "targetAo",
-           d.location_drift AS "location", d.org_drift AS "org",
+           d.location_drift AS "location",
            d.name_drift AS "name", d.description_drift AS "description",
            d.types_drift AS "eventTypes"
     FROM (${driftedDates(sql, options)}) d
@@ -504,7 +508,7 @@ export async function findDrift(
   `;
   const plan: RepairPlan = {
     held: [],
-    drifted: [...drifted],
+    drifted: [],
     missing: [],
     offSchedule: [],
     deleted: [...deleted],
@@ -516,12 +520,11 @@ export async function findDrift(
       plan.missing.push(...changes.missing);
       plan.offSchedule.push(...changes.offSchedule);
     }
-    // A date being deactivated needs no new values.
-    const off = new Set(plan.offSchedule.map(({ id }) => id));
-    plan.drifted = plan.drifted.filter(({ id }) => !off.has(id));
   }
   // Check all write paths together so a held deactivation cannot fall back
   // to a field update on the same workout.
+  const offSchedule = new Set(plan.offSchedule.map((d) => d.id));
+  plan.drifted = drifted.filter((d) => !offSchedule.has(d.id));
   const ids = [...plan.drifted, ...plan.offSchedule, ...plan.deleted].map(
     (d) => d.id,
   );
@@ -547,7 +550,6 @@ export async function findDrift(
       ) candidates WHERE reason IS NOT NULL ORDER BY id
     `;
     const creating = new Set(plan.missing.map((d) => d.seriesId));
-    const offSchedule = new Set(plan.offSchedule.map((d) => d.id));
     const deletedIds = new Set(plan.deleted.map((d) => d.id));
     const blocked = new Set<number>();
     plan.held = holds.map((d) => {
@@ -562,6 +564,17 @@ export async function findDrift(
     });
     const held = new Set(plan.held.map((d) => d.id));
     plan.missing = plan.missing.filter((d) => !blocked.has(d.seriesId));
+    // A skipped removal must not turn into an update to the old workout.
+    for (const { id, seriesId } of drifted) {
+      if (blocked.has(seriesId) && offSchedule.has(id) && !held.has(id)) {
+        plan.held.push({
+          id,
+          seriesId,
+          action: "update",
+          reason: "reschedule skipped",
+        });
+      }
+    }
     plan.drifted = plan.drifted.filter((d) => !held.has(d.id));
     plan.offSchedule = plan.offSchedule.filter(
       (d) => !held.has(d.id) && !blocked.has(d.seriesId),

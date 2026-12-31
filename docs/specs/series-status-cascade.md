@@ -149,7 +149,10 @@ hard-deleting or regenerating instances.
 - If a series needs new dates and an off-schedule workout must stay active,
   skip both the new dates and all off-schedule deactivations for that series.
   Flag the reschedule for manual review so a replacement cannot overlap a
-  protected workout. When no dates are being added, an earlier end date can
+  protected workout. An active exception on the old schedule blocks the swap
+  unless it marks a closure. Report otherwise unprotected field updates on
+  retained off-schedule workouts as held, not as changes to apply.
+  When no dates are being added, an earlier end date can
   still deactivate unprotected workouts.
 - A moved workout occupies both its scheduled and actual dates. Do not
   regenerate a reserved date, even when the workout moved into the past.

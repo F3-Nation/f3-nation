@@ -40,7 +40,9 @@ The following rules apply only to unprotected workouts in active series:
 
 If a series needs new dates but an off-schedule workout is protected, the
 repair skips both parts of the reschedule. Review the series manually before
-adding replacements. The hold counts show the reason and the action skipped.
+adding replacements. An active time change or miscellaneous exception can
+block the swap; a closed date stays closed without blocking it. The hold
+counts include updates withheld because the reschedule was skipped.
 
 For an inactive series, only unprotected active future dates are deactivated
 (deleted-workout dates). Past dates and inactive dates are never changed, and

@@ -31,7 +31,6 @@ const date = (
   targetAo: 10,
   time: false,
   location: false,
-  org: false,
   name: false,
   description: false,
   eventTypes: false,
@@ -85,7 +84,7 @@ describe("summarize and formatSummary", () => {
   const sample = plan({
     drifted: [
       date(1, 9, { time: true }),
-      date(2, 2, { location: true, org: true }),
+      date(2, 2, { location: true }),
       date(3, 9, { name: true, eventTypes: true }),
     ],
     missing: [{ id: 0, targetAo: 10, seriesId: 9, startDate: "2027-01-04" }],
@@ -99,6 +98,7 @@ describe("summarize and formatSummary", () => {
     expect(summarize(sample).map(({ seriesId }) => seriesId)).toEqual([
       2, 4, 9,
     ]);
+    expect(summarize(sample)[0]).not.toHaveProperty("org");
     expect(summarize(sample)[2]).toMatchObject({
       time: 1,
       name: 1,
@@ -111,10 +111,10 @@ describe("summarize and formatSummary", () => {
 
   it("prints series ids and counts only", () => {
     expect(formatSummary(sample, "would change")).toBe(
-      "  series 2: location 1, AO 1\n" +
+      "  series 2: location 1\n" +
         "  series 4: deleted-workout dates 1\n" +
         "  series 9: time 1, name 1, event types 1, new dates 1, off-schedule dates 1\n" +
-        "3 series would change (time 1, location 1, AO 1, name 1, event types 1, " +
+        "3 series would change (time 1, location 1, name 1, event types 1, " +
         "new dates 1, off-schedule dates 1, deleted-workout dates 1). " +
         "3 dates get new values.",
     );
