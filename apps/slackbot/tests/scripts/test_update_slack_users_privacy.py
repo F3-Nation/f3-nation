@@ -350,7 +350,7 @@ def test_unexpected_failure_syncs_remaining_workspaces_then_raises(monkeypatch, 
     assert "fabricated-token" not in caplog.text
 
 
-def _sync_with_create_errors(monkeypatch, errors, members_each=3):
+def _sync_with_create_errors(monkeypatch, errors, members_each=3, no_email=()):
     """Sync two workspaces of new members, failing ``create_user`` for the members in ``errors``."""
     monkeypatch.setattr(update_slack_users, "is_production_deployment", lambda: True)
     monkeypatch.setattr(update_slack_users.DbManager, "find_records", lambda **_kwargs: [])
@@ -369,7 +369,7 @@ def _sync_with_create_errors(monkeypatch, errors, members_each=3):
         attempts.append((team_id, member["id"]))
         if error := errors.get((team_id, member["id"])):
             raise error
-        return SimpleNamespace(id=1, user_id=2, slack_updated=1)
+        return SimpleNamespace(id=1, user_id=None if member["id"] in no_email else 2, slack_updated=1)
 
     monkeypatch.setattr(update_slack_users, "create_user", create)
     return attempts
@@ -436,3 +436,24 @@ def test_api_outage_stops_the_workspace_after_three_failures_in_a_row(monkeypatc
     assert [member for team, member in attempts if team == "T_FIRST"] == [f"U_{i}" for i in range(6)]
     assert len([1 for team, _member in attempts if team == "T_SECOND"]) == 8
     assert [failure["team_id"] for failure in _events(caplog, "slack.identity.sync_failed")] == ["T_FIRST"]
+
+
+@pytest.mark.parametrize(
+    "conflicts, no_email, stopped_after",
+    [
+        # The API answered with a conflict, so it is up and the count starts again.
+        ([2], [], 6),
+        # A member with no email never reaches the API, so they say nothing about an outage.
+        ([], [2], 4),
+    ],
+)
+def test_only_an_answer_from_the_api_restarts_the_outage_count(monkeypatch, conflicts, no_email, stopped_after):
+    errors = {("T_FIRST", f"U_{i}"): F3ApiError(409 if i in conflicts else 503, "x") for i in range(8)}
+    for i in no_email:
+        del errors[("T_FIRST", f"U_{i}")]
+    attempts = _sync_with_create_errors(monkeypatch, errors, members_each=8, no_email=[f"U_{i}" for i in no_email])
+
+    with pytest.raises(RuntimeError, match=r"failed for 1 workspace"):
+        update_slack_users.update_slack_users()
+
+    assert len([1 for team, _member in attempts if team == "T_FIRST"]) == stopped_after

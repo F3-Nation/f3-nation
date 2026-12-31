@@ -110,6 +110,8 @@ def update_slack_users(force=False):
                             consecutive_api_failures += 1
                             if consecutive_api_failures == MAX_CONSECUTIVE_API_FAILURES:
                                 raise
+                        else:
+                            consecutive_api_failures = 0
                         log_error_event(
                             logging.getLogger(__name__),
                             "slack.identity.member_skipped",
@@ -118,7 +120,8 @@ def update_slack_users(force=False):
                             status=str(error.status_code),
                         )
                         continue
-                    consecutive_api_failures = 0
+                    if slack_user.user_id is not None:  # with no email, the API was never called
+                        consecutive_api_failures = 0
                     slack_user_dict[pair] = slack_user
                     if is_new_identity or slack_user.user_id is not None:
                         created += 1

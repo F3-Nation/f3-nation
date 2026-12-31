@@ -177,8 +177,10 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
             elif isinstance(exc, F3ApiError) and not exc.refused:
                 message = (
                     "I couldn't confirm his F3 Nation profile was saved, and no invite was sent. "
-                    "Please submit the form again; it won't create him twice."
+                    "Please submit the form again"
                 )
+                # Outside production each submission gets a new address, so a retry can add a second profile.
+                message += "; it won't create him twice." if constants.is_production_deployment() else "."
             done(AlertLevel.ERROR, message)
             return
 

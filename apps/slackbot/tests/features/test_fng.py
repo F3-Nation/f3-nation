@@ -461,6 +461,17 @@ def test_failed_create_tells_the_submitter_what_to_do(monkeypatch, status, told)
     assert "john@example.com" not in str(logger.mock_calls)
 
 
+def test_retry_advice_promises_no_duplicate_only_where_the_email_is_stable(monkeypatch):
+    db, _, view = patch_db(monkeypatch)
+    monkeypatch.setenv("SLACKBOT_ENV", "staging")
+    db.create.side_effect = F3ApiError(503, "down")
+
+    fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
+
+    text = view.call_args.kwargs["text"]
+    assert "Please submit the form again" in text and "twice" not in text
+
+
 def test_unlinked_battle_buddy_does_not_block_fng_creation(monkeypatch):
     from utilities import helper_functions
 
