@@ -16,6 +16,7 @@ from infrastructure.api_client.exceptions import F3ApiError
 from utilities.database.orm import SlackSettings
 from utilities.helper_functions import safe_get
 from utilities.slack import actions
+from utilities.slack.orm import shorten_option_text
 
 USER_SEARCH_LIMIT = 50
 # Bound concurrent lookups that may outlive Slack's acknowledgement window.
@@ -81,7 +82,7 @@ def _search_users(value: str, limit: int = USER_SEARCH_LIMIT, active_only: bool 
             display_name += f" ({user.home_region_org.name})"
         options.append(
             {
-                "text": {"type": "plain_text", "text": display_name},
+                "text": {"type": "plain_text", "text": shorten_option_text(display_name)},
                 "value": str(user.id),
             }
         )
@@ -145,7 +146,10 @@ def handle_request(
             return []
         search = (value or "").casefold()
         return [
-            {"text": {"type": "plain_text", "text": region["name"]}, "value": str(region["id"])}
+            {
+                "text": {"type": "plain_text", "text": shorten_option_text(region["name"])},
+                "value": str(region["id"]),
+            }
             for region in regions
             if region["isHomeRegionEligible"] and search in region["name"].casefold()
         ][:USER_SEARCH_LIMIT]
@@ -170,7 +174,7 @@ def handle_request(
             display_name = org.name
             options.append(
                 {
-                    "text": {"type": "plain_text", "text": display_name},
+                    "text": {"type": "plain_text", "text": shorten_option_text(display_name)},
                     "value": str(org.id),
                 }
             )

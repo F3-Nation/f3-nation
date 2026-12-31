@@ -7,9 +7,6 @@ import { env } from "@acme/env";
 import * as logger from "../logger";
 import { getPgError } from "./user";
 
-/** The role an API key holds to store and refresh Strava connections. */
-export const STRAVA_CREDENTIALS_ROLE = "strava_credentials";
-
 const OWNERSHIP_CONSTRAINT = "user_strava_credentials_athlete_id_key";
 const EXCHANGE_URL = "https://www.strava.com/oauth/token";
 const REFRESH_URL = "https://www.strava.com/api/v3/oauth/token";

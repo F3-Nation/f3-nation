@@ -29,6 +29,7 @@ from utilities.database.settings import settings_patch
 from utilities.helper_functions import (
     get_region_record,
     get_user,
+    safe_convert,
     safe_get,
     update_local_region_records,
 )
@@ -227,12 +228,16 @@ def handle_existing_region_selection(
     team_id = safe_get(body, "team", "id")
     user_name = safe_get(user_info, "user", "profile", "display_name") or safe_get(user_info, "user", "name")
     region_record = region_record or get_region_record(team_id, body, context, client, logger)
+    region_id = region_select.selected_option.get("value")
+    # The option's text may be shortened, and the admins approve by the name they read.
+    org = DbManager.find_first_record(Org, [Org.id == safe_convert(region_id, int)])
+    region_name = org.name if org else region_select.selected_option.get("text").get("text")
     metadata = {
         "event_type": "region_connection_request",
         "event_payload": {
             "user_id": safe_get(body, "user", "id"),
-            "region_id": region_select.selected_option.get("value"),
-            "region_name": region_select.selected_option.get("text").get("text"),
+            "region_id": region_id,
+            "region_name": region_name,
             "migration_date": date_select.selected_date,
             "team_id": team_id,
         },
@@ -265,7 +270,7 @@ def handle_existing_region_selection(
                             elements=[
                                 {
                                     "type": "text",
-                                    "text": f"Region: {region_select.selected_option.get('text').get('text')}",
+                                    "text": f"Region: {region_name}",
                                 }
                             ]
                         ),
