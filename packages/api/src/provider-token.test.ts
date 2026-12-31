@@ -249,6 +249,8 @@ describe("provider access tokens (AUTH_ISSUER)", () => {
       ["a key not at jwks_uri", { key: "foreign" as const }],
       ["a user who doesn't exist", { sub: "2000000000" }],
       ["a sub that isn't a user id", { sub: "user-1" }],
+      ["a fractional sub", { sub: "1.5" }],
+      ["a zero sub", { sub: "0" }],
     ])("rejects %s with 401", async (_, opts) => {
       const { key, ...rest } = opts as {
         key?: "foreign";
@@ -329,6 +331,61 @@ describe("provider access tokens (AUTH_ISSUER)", () => {
         jwks_uri: JWKS_URI,
       });
     }
+  });
+
+  it("reports a key set that isn't one and refuses the token", async () => {
+    const { logError } = await import("./logger");
+    const keys = mocks.responses.get(JWKS_URI);
+    mocks.responses.set(JWKS_URI, { keys: "not a key list" });
+    try {
+      const call = await loadClient({ issuer: ISSUER, audience: AUDIENCE });
+      vi.mocked(logError).mockClear();
+      await expect(call(await sign())).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+      expect(logError).toHaveBeenCalledWith(
+        "api.auth.jwks_unavailable",
+        { issuer: ISSUER, reason: "ERR_JWKS_INVALID" },
+        expect.objectContaining({ code: "invalid_token" }),
+      );
+    } finally {
+      mocks.responses.set(JWKS_URI, keys);
+    }
+  });
+
+  it("reports an unexpected verifier failure and refuses the token", async () => {
+    const { logError } = await import("./logger");
+    const boom = new TypeError("boom");
+    vi.doMock("@f3nation/sso", async (importOriginal) => ({
+      ...(await importOriginal<Record<string, unknown>>()),
+      createAccessTokenVerifier: () => ({
+        verify: () => Promise.reject(boom),
+      }),
+    }));
+    try {
+      const call = await loadClient({ issuer: ISSUER, audience: AUDIENCE });
+      vi.mocked(logError).mockClear();
+      await expect(call(await sign())).rejects.toMatchObject({
+        code: "UNAUTHORIZED",
+      });
+      expect(logError).toHaveBeenCalledWith(
+        "api.auth.jwks_unavailable",
+        { issuer: ISSUER, reason: "unexpected_error" },
+        boom,
+      );
+    } finally {
+      vi.doUnmock("@f3nation/sso");
+    }
+  });
+
+  it("logs nothing for an ordinary refused token", async () => {
+    const { logError } = await import("./logger");
+    const call = await loadClient({ issuer: ISSUER, audience: AUDIENCE });
+    vi.mocked(logError).mockClear();
+    await expect(
+      call(await sign({ aud: "https://evil.example.test" })),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect(logError).not.toHaveBeenCalled();
   });
 
   it("accepts no provider token when AUTH_ISSUER is unset", async () => {

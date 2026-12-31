@@ -779,11 +779,18 @@ async function getSessionFromProviderToken(
   } catch (err) {
     // A refused or expired token is caller-caused and stays silent, as on
     // the trusted-issuer path. Failing to read the provider's discovery
-    // document or keys fails every provider token, so it is reported.
-    if (err instanceof SsoError && err.code === "jwks_unavailable") {
+    // document or keys fails every provider token, so it is reported. The
+    // verifier reports a key set that isn't one (jose's ERR_JWKS_INVALID) as
+    // a refused token, so its cause is classified too.
+    const reason = !(err instanceof SsoError)
+      ? "unexpected_error"
+      : err.code === "jwks_unavailable"
+        ? err.message
+        : jwksFetchFailure(err.cause);
+    if (reason) {
       logError(
         "api.auth.jwks_unavailable",
-        { issuer: provider?.issuer, reason: err.message },
+        { issuer: provider?.issuer, reason },
         err,
       );
     }
