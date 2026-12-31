@@ -2,10 +2,14 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Session } from "@acme/auth";
-import { eq, inArray, schema, sql } from "@acme/db";
-import { TEST_REGION_1_ORG_ID } from "@acme/shared/app/constants";
+import { eq, inArray, RETIRED_EMAIL_SQLSTATE, schema, sql } from "@acme/db";
+import {
+  F3_NATION_ORG_ID,
+  TEST_REGION_1_ORG_ID,
+} from "@acme/shared/app/constants";
 
-import { executeMerge } from "../lib/account-merge";
+import { executeMerge, resolveMergeAccounts } from "../lib/account-merge";
+import { getPgError } from "../lib/user";
 import * as logger from "../logger";
 import { API_KEY_SESSION_USER_ID } from "../shared";
 import {
@@ -69,11 +73,34 @@ beforeEach(async () => {
   await db
     .insert(schema.apiKeys)
     .values({ key: `${tag}-key`, name: "Old key", ownerId: oldId });
+  const [role] = await db
+    .select({ id: schema.roles.id })
+    .from(schema.roles)
+    .where(eq(schema.roles.name, "admin"));
+  await db
+    .insert(schema.rolesXUsersXOrg)
+    .values({ userId: adminId, roleId: role!.id, orgId: F3_NATION_ORG_ID });
   await signIn(adminId);
 });
 
+const revokeAdmin = () =>
+  db
+    .delete(schema.rolesXUsersXOrg)
+    .where(eq(schema.rolesXUsersXOrg.userId, adminId));
+
+const padOldEmail = () =>
+  db.transaction(async (tx) => {
+    // Stands in for a row older than the trigger that trims emails.
+    await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+    await tx
+      .update(schema.users)
+      .set({ email: ` ${address("old")} ` })
+      .where(eq(schema.users.id, oldId));
+  });
+
 afterEach(async () => {
   vi.restoreAllMocks();
+  await revokeAdmin();
   await db.delete(schema.apiKeys).where(eq(schema.apiKeys.key, `${tag}-key`));
   await db
     .delete(schema.slackUsers)
@@ -83,7 +110,7 @@ afterEach(async () => {
     .where(sql`${schema.retiredEmails.email} LIKE ${`${tag}%`}`);
   await db
     .delete(schema.users)
-    .where(sql`${schema.users.email} LIKE ${`${tag}%`}`);
+    .where(sql`btrim(${schema.users.email}::text) LIKE ${`${tag}%`}`);
 });
 
 const input = {
@@ -118,14 +145,7 @@ describe("accountMerge.adminDirectMerge", () => {
   });
 
   it("handles an old account stored with a padded email", async () => {
-    await db.transaction(async (tx) => {
-      // Stands in for a row older than the trigger that trims emails.
-      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
-      await tx
-        .update(schema.users)
-        .set({ email: ` ${address("old")} ` })
-        .where(eq(schema.users.id, oldId));
-    });
+    await padOldEmail();
     await db.insert(schema.slackUsers).values({
       slackId: `U-${tag}`,
       slackTeamId: tag,
@@ -516,6 +536,50 @@ describe("accountMerge.adminDirectMerge", () => {
       });
     });
 
+    it("stops when someone takes a padded account's trimmed email meanwhile", async () => {
+      await padOldEmail();
+      const [result] = await whileBlocked(
+        (tx) =>
+          tx
+            .insert(schema.users)
+            .values({ email: address("old"), f3Name: "New" }),
+        () => [merge({ commit: true })],
+      );
+
+      expect(result).toMatchObject({
+        reason: { code: "CONFLICT", data: { reason: "account_changed" } },
+      });
+      expect(await remainingUsers()).toContain(address("old"));
+      expect(
+        await db
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(eq(schema.users.id, oldId)),
+      ).toHaveLength(1);
+    });
+
+    it("refuses a padded account's trimmed email to someone who waited for the merge", async () => {
+      await padOldEmail();
+      const [result] = await whileBlocked(
+        async (tx) => executeMerge(tx, await resolveMergeAccounts(tx, input)),
+        () => [
+          db
+            .insert(schema.users)
+            .values({ email: address("old") })
+            .execute(),
+        ],
+      );
+
+      expect(result?.status).toBe("rejected");
+      expect(getPgError((result as PromiseRejectedResult).reason)?.code).toBe(
+        RETIRED_EMAIL_SQLSTATE,
+      );
+      expect(await remainingUsers()).toEqual([
+        address("admin"),
+        address("kept"),
+      ]);
+    });
+
     it("asks to try again after a deadlock", async () => {
       vi.spyOn(logger, "logError").mockReturnValue(undefined);
       await addAttendance();
@@ -547,6 +611,13 @@ describe("accountMerge.adminDirectMerge", () => {
 
     it("refuses a caller who isn't signed in", async () => {
       await mockAuthWithSession(null);
+      await expect(merge({ commit: true })).rejects.toMatchObject(refused);
+      expect(await remainingUsers()).toEqual(everyone);
+    });
+
+    it("refuses someone who was a nation admin when they signed in", async () => {
+      await revokeAdmin();
+      await expect(merge()).rejects.toMatchObject(refused);
       await expect(merge({ commit: true })).rejects.toMatchObject(refused);
       expect(await remainingUsers()).toEqual(everyone);
     });
