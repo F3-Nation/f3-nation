@@ -11,7 +11,7 @@ const { mockEnv, logWarn, logError } = vi.hoisted(() => {
 vi.mock("@acme/env", () => ({ env: mockEnv }));
 vi.mock("../logger", () => ({ logWarn, logError }));
 
-import { getAdminRequestsUrl } from "./admin-url";
+import { getAdminRequestsUrl, getAdminUserUrl } from "./admin-url";
 
 const setEnv = (values: typeof mockEnv) => {
   delete mockEnv.NEXT_PUBLIC_ADMIN_URL;
@@ -126,4 +126,22 @@ describe("getAdminRequestsUrl", () => {
       expect(logWarn).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("getAdminUserUrl", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("links to the person's page", () => {
+    setEnv({ NEXT_PUBLIC_CHANNEL: "prod" });
+
+    expect(getAdminUserUrl(41)).toBe("https://admin.f3nation.com/users/41");
+  });
+
+  it("returns nothing when there is no admin host to link to", () => {
+    setEnv({ NEXT_PUBLIC_CHANNEL: "branch" });
+
+    expect(getAdminUserUrl(41)).toBeUndefined();
+  });
 });
