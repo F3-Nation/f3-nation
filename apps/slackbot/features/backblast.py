@@ -103,7 +103,7 @@ def add_custom_field_blocks(
         if safe_get(custom_field, "enabled"):
             dropdown_options = []
             if safe_get(custom_field, "type") == "Dropdown":
-                dropdown_options = [option for option in custom_field["options"] if option.strip()]
+                dropdown_options = [option.strip() for option in custom_field["options"] if option.strip()]
                 if not dropdown_options:
                     # StaticSelectElement replaces an empty list with a selectable "Default" option.
                     logger.warning(
@@ -129,14 +129,11 @@ def add_custom_field_blocks(
                     }
                 )
             if initial_values and custom_field["name"] in initial_values:
-                output_form.set_initial_values(
-                    {
-                        actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: safe_convert(
-                            safe_get(initial_values, custom_field["name"]), str
-                        )
-                        or ""
-                    }
-                )
+                initial_value = safe_convert(safe_get(initial_values, custom_field["name"]), str) or ""
+                if safe_get(custom_field, "type") == "Dropdown":
+                    # Stored options and answers may carry surrounding spaces, and the select needs an exact match.
+                    initial_value = initial_value.strip()
+                output_form.set_initial_values({actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: initial_value})
             else:
                 output_form.set_initial_values({actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: None})
     return output_form
