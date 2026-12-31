@@ -51,6 +51,8 @@ needed, or one was missed, change that list.
 - React on that Slack message: ✅ approves, ❌ denies. Only those reactions decide. The author's ✅
   counts like any other codeowner's. After a ❌, say why in the thread.
 - There is no time limit, and no reaction is never approval.
+- After a ❌, once the author has pushed or replied, the run posts a **new** #codeowners message
+  for a new vote. Vote on the newest message; older ones no longer count.
 - The run answers on the PR with the decision, and after a ❌ with why and what clears it. It keeps
   waiting until the PR is approved, with a script that has your assistant (Claude Code or Codex)
   read the reactions through your Slack connection.

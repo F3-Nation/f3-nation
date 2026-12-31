@@ -110,4 +110,44 @@ url="https://example.com/archives/C123/p1700000000000100"
 run >/dev/null
 check "another host is refused" 1 "$?"
 
+# The author watch: a fake gh answers the PR read from $FX/pull and the comment
+# list from $FX/comments, through the script's own --jq.
+cat >"$tmp_dir/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$2" in
+  */pulls/*) file="$FX/pull" ;;
+  *) file="$FX/comments" ;;
+esac
+[ -f "$file" ] || exit 1
+while [ "$1" != --jq ]; do shift; done
+jq -r "$2" "$file"
+GH
+chmod +x "$tmp_dir/bin/gh"
+
+pull() { printf '{"state":"%s","head":{"sha":"%s"},"user":{"login":"amy"}}' "$1" "$2" >"$FX/pull"; }
+comment() { printf '[{"user":{"login":"%s"},"created_at":"%s","id":7}]' "$1" "$2" >"$FX/comments"; }
+author() {
+  PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
+    --since 2030-01-02T00:00:00Z --interval 1 --timeout 1 --quiet "${quiet:-0}" 2>/dev/null
+}
+
+pull open abc1234ff
+echo '[]' >"$FX/comments"
+check "nothing new from the author waits" timeout "$(author)"
+pull open def5678
+check "a push is an update" updated "$(author)"
+check "a push isn't reported until the author is quiet" timeout "$(quiet=60 author)"
+pull open abc1234ff
+comment amy 2030-01-03T00:00:00Z
+check "the author's reply is an update" updated "$(author)"
+comment bob 2030-01-03T00:00:00Z
+check "someone else's comment isn't" timeout "$(author)"
+comment amy 2030-01-01T00:00:00Z
+check "an older comment edited since isn't" timeout "$(author)"
+pull closed def5678
+check "a closed PR ends the wait" closed "$(author)"
+rm "$FX/pull"
+out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 --since 2030-01-02T00:00:00Z 2>/dev/null)"
+check "GitHub failing gives up" "unavailable 2" "${out%%$'\n'*} $?"
+
 [ "$failures" -eq 0 ] || exit 1

@@ -2,10 +2,19 @@
 # Waits in the shell until the reactions on an impact review's Slack message
 # decide it, so a waiting run costs next to nothing. On a timer it asks the
 # reviewer's own assistant, headless, to read the reactions through its Slack
-# connection, so no Slack token is needed. It only reads.
+# connection, so no Slack token is needed. After a denial it can also watch
+# GitHub for the author's answer, with no model call. It only reads.
 #
 #   decision-watch.sh --agent <claude|codex> --url <Slack message permalink>
 #                     [--denied-seen] [--interval <seconds>] [--timeout <seconds>]
+#   decision-watch.sh --repo <owner/name> --pr <number> --since-sha <sha>
+#                     --since <ISO time> [--quiet <seconds>] [--interval <seconds>]
+#                     [--timeout <seconds>]
+#
+# The second form returns `updated` once the PR's head is no longer --since-sha,
+# or its author commented after --since, and neither has changed for --quiet
+# seconds (default 3600); `closed` when the PR is no longer open; `timeout`; or
+# `unavailable` when GitHub can't be read five times running. The first form:
 #
 # The first line of stdout is the state:
 #
@@ -25,20 +34,26 @@ unavailable() {
   exit 2
 }
 
-agent="" url="" denied_seen=false interval=1800 timeout=0
+agent="" url="" denied_seen=false interval="" timeout=0
+repo="" pr="" since_sha="" since="" quiet=3600
 while [ $# -gt 0 ]; do
   case "$1" in
     --denied-seen)
       denied_seen=true
       shift
       ;;
-    --agent | --url | --interval | --timeout)
+    --agent | --url | --interval | --timeout | --repo | --pr | --since-sha | --since | --quiet)
       [ $# -ge 2 ] || die "$1 needs a value"
       case "$1" in
         --agent) agent="$2" ;;
         --url) url="$2" ;;
         --interval) interval="$2" ;;
         --timeout) timeout="$2" ;;
+        --repo) repo="$2" ;;
+        --pr) pr="$2" ;;
+        --since-sha) since_sha="$2" ;;
+        --since) since="$2" ;;
+        --quiet) quiet="$2" ;;
       esac
       shift 2
       ;;
@@ -46,6 +61,67 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+[[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout must be a whole number of seconds"
+
+# Prints `closed`, or the head and the author's newest comment since --since.
+activity() {
+  local head state sha author comments
+  head="$(gh api "repos/$repo/pulls/$pr" --jq '"\(.state) \(.head.sha) \(.user.login)"')" || return 1
+  read -r state sha author <<<"$head"
+  [ "$state" = open ] || {
+    echo closed
+    return 0
+  }
+  comments="$(gh api "repos/$repo/issues/$pr/comments?since=$since&per_page=100" --paginate \
+    --jq '.[] | "\(.user.login) \(.created_at) \(.id)"')" || return 1
+  # ISO times have a fixed width, so they order as text.
+  echo "$sha $(awk -v a="$author" -v s="$since" '$1 == a && $2 > s { id = $3 } END { print id }' <<<"$comments")"
+}
+
+if [ -n "$pr" ]; then
+  [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || die "--repo must be owner/name"
+  [[ "$pr" =~ ^[0-9]+$ ]] || die "--pr must be a number"
+  [[ "$since_sha" =~ ^[0-9a-f]{7,40}$ ]] || die "--since-sha must be a commit"
+  [[ "$since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]] || die "--since must look like 2030-01-31T12:00:00Z"
+  [[ "$quiet" =~ ^[0-9]+$ ]] || die "--quiet must be a whole number of seconds"
+  interval="${interval:-600}"
+  [[ "$interval" =~ ^[1-9][0-9]*$ ]] || die "--interval must be a whole number of seconds"
+  command -v gh >/dev/null 2>&1 || unavailable "gh isn't on PATH"
+  start=$SECONDS
+  failures=0 seen="" seen_at=0
+  while :; do
+    if now="$(activity)"; then
+      failures=0
+      if [ "$now" = closed ]; then
+        echo closed
+        exit 0
+      fi
+      read -r sha comment <<<"$now"
+      if [[ "$sha" != "$since_sha"* ]] || [ -n "$comment" ]; then
+        # GitHub keeps no push time, so quiet is counted from when this run
+        # first saw the state.
+        if [ "$now" != "$seen" ]; then
+          seen="$now"
+          seen_at=$SECONDS
+        fi
+        if [ $((SECONDS - seen_at)) -ge "$quiet" ]; then
+          echo updated
+          exit 0
+        fi
+      fi
+    else
+      failures=$((failures + 1))
+      [ "$failures" -lt 5 ] || unavailable "GitHub couldn't be read five times running"
+    fi
+    if [ "$timeout" -gt 0 ] && [ $((SECONDS - start)) -ge "$timeout" ]; then
+      echo timeout
+      exit 0
+    fi
+    sleep "$interval"
+  done
+fi
+
+interval="${interval:-1800}"
 [ "$agent" = claude ] || [ "$agent" = codex ] || die "--agent must be claude or codex"
 # The link is to the question itself: its timestamp is in the path, without the
 # dot. A reply's link, which carries thread_ts, isn't what people react on.
@@ -55,7 +131,6 @@ channel="${BASH_REMATCH[1]}"
 message="${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
 [[ "$url" != *thread_ts=* ]] || die "--url must link the original message, not a reply"
 [[ "$interval" =~ ^[1-9][0-9]*$ ]] || die "--interval must be a whole number of seconds"
-[[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout must be a whole number of seconds"
 command -v "$agent" >/dev/null 2>&1 || unavailable "$agent isn't on PATH"
 
 # The headless run starts in an empty folder, so no checkout's instructions or

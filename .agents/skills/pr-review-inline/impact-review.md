@@ -54,6 +54,7 @@ People in `#codeowners` react to the **original message** that asked the questio
 | ❌ `:x:`                | Denied   |
 
 - Only these reactions decide. Replies, other emoji and reactions on replies never do.
+- Only the newest message for the PR counts; a new round of voting is a new message.
 - One ✅ approves. The PR author's ✅ counts like any other codeowner's.
 - A ❌ on the message outweighs any ✅ until the person who added it removes it.
 - There is no time limit, and no reaction is never approval.
@@ -70,6 +71,7 @@ finding, so leave it out of `OPEN_EXISTING`.
 | ------------------------------------------------------------------- | --------------------------------------------------------------- | ---------------- |
 | No label and no impact comment, and no criterion is met             | Nothing. Say so in the report.                                  | Yes              |
 | No label and no impact comment, and a criterion is met              | [Ask](#ask)                                                     | No               |
+| Denied, and the author has pushed or replied since                  | [Ask again](#ask-again) with a new message                      | No               |
 | Label, and the newest impact comment isn't an approval              | [Check for a decision](#check-for-a-decision). Don't ask again. | Once approved    |
 | Approved, and nothing flagged has changed since the approved commit | Nothing                                                         | Yes              |
 | Approved, then a push changed what was flagged                      | [Ask](#ask) again with a new message                            | No               |
@@ -114,6 +116,32 @@ With no Slack tool, or a failed post, keep the label, post the comment without `
 the Slack message in the report for the reviewer to post. When it has been posted, edit the comment
 to add its permalink. Never drop the label because Slack is unavailable.
 
+## Ask again
+
+After a denial, the codeowners learn that the author has responded from a **new top-level
+message**, never a reply in the old thread. Its reactions start empty, so nobody has to remove an
+❌.
+
+Ask once the author has pushed or replied on the PR, has then been quiet for an hour, and the
+review bots have finished with no thread of theirs open. Ask even when the change doesn't seem to
+cover what was asked, and say so: the codeowners judge that.
+
+1. Post the message in `#codeowners`, ending with the same last two lines, word for word:
+
+   ```text
+   🏛️ Impact review, new vote (round <n>): <PR URL>
+   By <author login> · flagged for <criteria>
+   Asked for last time: <what had to change or be answered>.
+   Since then: <what the author changed or said, and anything asked for that is still missing>.
+
+   How to decide: react on this message. ✅ approves, ❌ denies (say why in the thread).
+   Only these reactions count, the author's included. There is no time limit.
+   ```
+
+2. Reply in the old message's thread with a link to the new one, so nobody votes on the old one.
+3. Post the [PR comment](#ask) again with the new `sha` and `slack`, saying the change is back with
+   the codeowners. It is now the newest impact comment, and the wait watches the new message.
+
 ## Wait for a decision
 
 A run that waits for the decision does it in the shell, with
@@ -134,7 +162,17 @@ assistant, say so, and instead read the reactions with your Slack tool each time
 returns, or every two hours when nothing else is running (`sleep 7200` in the background).
 
 **The wait goes on after a ❌, until the PR is approved**, merged or closed. Once the reason is on
-the PR, pass `--denied-seen`, so only an approval wakes the run.
+the PR, run two waits side by side: the reaction watch with `--denied-seen`, in case the message
+is changed to ✅, and the same script watching GitHub for the author's answer, which calls no
+model:
+
+```bash
+bash "$dir/decision-watch.sh" --repo <owner/name> --pr <number> \
+  --since-sha <sha of the denial> --since <time of the denial comment, as GitHub gives it>
+```
+
+It returns `updated` once the author has pushed or commented and then been quiet for an hour; then
+[ask again](#ask-again). It returns `closed` when the PR is merged or closed.
 
 ## Check for a decision
 
@@ -165,13 +203,12 @@ last line.
 
   **To clear it:** <each thing that has to change or be answered>
 
-  Push the changes or reply here, and the codeowners will take another look.
+  Push the changes or reply here, and the codeowners will vote again.
 
   <!-- pr-review-inline:impact-denied sha=<HEAD_SHA> slack=<Slack permalink> -->
   ```
 
   When nobody has said why, ask in the Slack thread, and post this comment once someone has; never
-  invent a reason. When the author then pushes or answers, say so in the same Slack thread and ask
-  whoever added the ❌ to look again: they remove it and add ✅ to approve.
+  invent a reason. Then wait for the author's answer, and [ask again](#ask-again).
 
 - **No reaction yet:** change nothing. Say in the report how long the question has been open.

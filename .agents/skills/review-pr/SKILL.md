@@ -231,7 +231,9 @@ When `pr-review-inline` stops because the PR is under
 [impact review](../pr-review-inline/impact-review.md) and not approved, nothing was reviewed:
 that isn't a failed or missing review. Don't test the PR either. Run
 [the decision watch](../pr-review-inline/impact-review.md#wait-for-a-decision) in the background,
-answer each decision on the PR as that file says, and wait through any ❌ for as long as it takes.
+answer each decision on the PR as that file says, and wait through any ❌ for as long as it takes:
+after one, that file's second watch tells the run when the author has answered, and the codeowners
+get a new vote.
 Once it is approved, run Step 3 again. A session that can't keep waiting stops and gives the resume
 command.
 
