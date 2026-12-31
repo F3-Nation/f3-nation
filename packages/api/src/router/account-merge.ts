@@ -29,6 +29,11 @@ import {
   sendMergeCode,
   verifyMergeCode,
 } from "../lib/account-merge-requests";
+import {
+  mergeFailure,
+  notifyMerged,
+  runMergeRequest,
+} from "../lib/account-merge-run";
 import { getSessionRoles } from "../get-session-roles";
 import {
   checkSlack,
@@ -36,8 +41,7 @@ import {
   refuseUnclearSlack,
   slackResultSchema,
 } from "../lib/account-merge-slack";
-import { getPgError, isForeignKeyViolationError } from "../lib/user";
-import { logError, logInfo } from "../logger";
+import { logInfo } from "../logger";
 import type { Context } from "../shared";
 import {
   nationAdminProcedure,
@@ -45,13 +49,6 @@ import {
   publicProcedure,
 } from "../shared";
 
-const DEADLOCK_SQLSTATE = "40P01";
-/**
- * Classes of SQLSTATE in which the database refused a statement or the commit,
- * so the merge rolled back. Any other error can also mean the connection was
- * lost after the commit was sent, and so can 40003.
- */
-const ROLLED_BACK_SQLSTATE = /^(?!40003)(?:22|23|40|42|55|P0)[0-9A-Z]{3}$/;
 const MAX_OLD_ACCOUNTS = 5;
 
 /** Postgres text can't hold this character. */
@@ -87,7 +84,7 @@ const refuseFormerAdmin = async (ctx: Context) => {
 };
 
 /**
- * Any `*.f3nation.com` page can make a signed-in admin's browser send a plain
+ * Any `*.f3nation.com` page can make a signed-in user's browser send a plain
  * POST with the session cookie. It can't add an `Authorization` header without
  * a preflight, which the API's CORS rules fail for a request with cookies.
  */
@@ -284,6 +281,26 @@ export const accountMergeRouter = {
       request: await verifyMergeCode(ctx.db, ctx.session!.id, input),
     })),
 
+  merge: personalUserProcedure
+    .input(z.object({ requestId: requestIdSchema }))
+    .route({
+      method: "POST",
+      path: "/request/{requestId}/merge",
+      tags: ["account-merge"],
+      summary: "Merge the accounts in your request",
+      description:
+        "Moves everything from the old accounts to the signed-in one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. This can't be undone. Refused until every old email is proven and no Slack profile still has one, which is checked again now. If an old account's email has changed, that email has to be proven again. The kept email and each old email are told. Needs an access token in the Authorization header, not only a session cookie.",
+    })
+    .output(
+      requestOutput.extend({
+        summary: mergeSummarySchema.describe("What the merge did."),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      refuseCookieAlone(ctx);
+      return runMergeRequest(ctx.db, ctx.session!.id, input.requestId);
+    }),
+
   // Both take the token in the body: a query string would end up in request
   // logs.
   getDecline: publicProcedure
@@ -412,36 +429,14 @@ export const accountMergeRouter = {
           };
         });
         logInfo("api.account_merge.completed", { ...ids, requestId, adminId });
+        await notifyMerged(requestId, summary);
         return { committed: true, summary, slack: slack.results.flat() };
       } catch (error) {
-        if (error instanceof ORPCError) throw error;
-        // The raw error can hold an email, so only its kind is logged.
-        const pg = getPgError(error);
-        logError("api.account_merge.failed", {
-          ...ids,
-          adminId,
-          pgCode: pg?.code,
-          constraint: pg?.constraint_name,
-          errorName: error instanceof Error ? error.name : typeof error,
-        });
-        if (pg?.code === DEADLOCK_SQLSTATE)
-          throw refuseMerge(
-            "CONFLICT",
-            AccountMergeRefusal.busy,
-            "Someone was changing the same records. Nothing was merged; try again.",
-          );
-        if (isForeignKeyViolationError(error))
-          throw refuseMerge(
-            "CONFLICT",
-            AccountMergeRefusal.stillReferenced,
-            "Another record still belongs to one of the old accounts, and the merge can't move it. Nothing was merged.",
-          );
-        const rolledBack = ROLLED_BACK_SQLSTATE.test(pg?.code ?? "");
-        throw new ORPCError("INTERNAL_SERVER_ERROR", {
-          message: rolledBack
-            ? "The merge failed and nothing was changed."
-            : "The merge may not have finished. Preview it again to see whether the old accounts still exist.",
-        });
+        throw mergeFailure(
+          error,
+          { ...ids, adminId },
+          "Preview it again to see whether the old accounts still exist.",
+        );
       }
     }),
 };

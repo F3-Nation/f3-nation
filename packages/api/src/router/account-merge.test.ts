@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Session } from "@acme/auth";
 import { eq, inArray, RETIRED_EMAIL_SQLSTATE, schema, sql } from "@acme/db";
+import { mail, Templates } from "@acme/mail";
 import {
   F3_NATION_ORG_ID,
   TEST_REGION_1_ORG_ID,
@@ -67,6 +68,8 @@ let oldId: number;
 const everyone = [address("admin"), address("kept"), address("old")];
 
 beforeEach(async () => {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- a mock, never called unbound
+  vi.mocked(mail.sendTemplateMessages).mockReset().mockResolvedValue([]);
   adminId = await addUser("admin");
   keptId = await addUser("kept");
   oldId = await addUser("old");
@@ -178,6 +181,17 @@ describe("accountMerge.adminDirectMerge", () => {
       summary: preview.summary,
       slack: [],
     });
+    // eslint-disable-next-line @typescript-eslint/unbound-method -- a mock, never called unbound
+    expect(vi.mocked(mail.sendTemplateMessages).mock.calls).toMatchObject([
+      [
+        Templates.accountMergeCompleted,
+        { to: address("kept"), audience: "kept", moved: ["1 API key"] },
+      ],
+      [
+        Templates.accountMergeCompleted,
+        { to: address("old"), audience: "old", oldEmails: [address("old")] },
+      ],
+    ]);
     expect(await remainingUsers()).toEqual([address("admin"), address("kept")]);
     expect(
       await db

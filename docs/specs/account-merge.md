@@ -153,6 +153,17 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
 
 ### Merging
 
+- **AC-16** — GIVEN an open request WHEN the requester merges it THEN it merges
+  only if every old email is verified or past its override hold and every Slack
+  profile is clear (AC-14). Otherwise the call fails with `PRECONDITION_FAILED`
+  and names the emails that aren't proven, or else the Slack profiles that
+  aren't clear. The call needs an `Authorization` header, for the reason given
+  in AC-28.
+- **AC-17** — GIVEN a merge WHEN it runs THEN Slack is checked again and the
+  summary is computed again, and the merge is one transaction. If an old
+  account no longer has the email it was listed with, nothing merges and that
+  email has to be proven again, for the account that has it now. When no other
+  account has it, it can't be proven, and the requester starts a new request.
 - **AC-18** — GIVEN a completed merge THEN attendance, roles, positions,
   achievements, API keys and expansion requests from the old accounts are on
   the kept account. Where both accounts held the same item, one copy is kept,
@@ -169,7 +180,14 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
 - **AC-19** — GIVEN a completed merge THEN each old email is retired against
   the kept account, as is every email retired earlier against an old account.
   An old account stored with spaces around its email is matched by the trimmed
-  email, and that is the email retired.
+  email, and that is the email retired. One email each goes to the kept email
+  and to every old email. It says that the merge is done, what moved, that the
+  old email must never be used to sign in to F3 or Slack again, and to use the
+  kept email instead. The merge stands even if an email fails.
+- **AC-20** — GIVEN a merge that fails THEN no account data changed, the
+  request stays open and can be merged again, and the call fails with an error.
+  When the connection is lost while the merge commits, the error says that it
+  may have finished, and the request's status tells which.
 
 ### Retired emails
 
@@ -216,7 +234,7 @@ SQL, so no app can bypass it.
 | Action                                                                         | Allowed                                                             | Explicitly denied                            |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------- | -------------------------------------------- |
 | Create a request                                                               | Any signed-in user, for their own account (`personalUserProcedure`) | API keys                                     |
-| Read or cancel a request, send or enter a code, refresh Slack                  | The signed-in requester                                             | Every other user, nation admins and API keys |
+| Read, cancel or merge a request, send or enter a code, refresh Slack           | The signed-in requester                                             | Every other user, nation admins and API keys |
 | Open or press Decline                                                          | Whoever holds the link's token (`publicProcedure`)                  | Everyone without it                          |
 | Direct merge                                                                   | Signed-in nation admins (`nationAdminProcedure`)                    | Everyone else, API keys included             |
 | Insert a user, or change a user's email, to a retired email that is not lifted | Nobody                                                              | Every database role the apps use             |
@@ -231,6 +249,8 @@ SQL, so no app can bypass it.
 ## 7. Critical-path test cases
 
 - A code entered from another user's session is rejected (AC-9).
+- A merge asked for twice at once runs once, and one that fails leaves the
+  request open (AC-17, AC-20).
 - Decline closes the request and notifies all three recipients (AC-12).
 - Two people who list each other's accounts at once get one request (AC-3).
 - Inserting or updating a user to a retired email fails, through both the

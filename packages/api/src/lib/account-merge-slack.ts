@@ -230,13 +230,47 @@ export const refuseUncheckedSlack = async (
     );
 };
 
+/** Checks Slack for a request and stores the result on each old email. */
+export const checkRequestSlack = async (
+  db: AppDb,
+  requestId: number,
+): Promise<SlackCheck> => {
+  const emails = schema.accountMergeRequestEmails;
+  const rows = await db
+    .select({
+      id: emails.id,
+      userId: emails.oldUserId,
+      email: emails.oldEmail,
+    })
+    .from(emails)
+    .where(eq(emails.requestId, requestId))
+    .orderBy(asc(emails.id));
+  const check = await checkSlack(
+    db,
+    // A deleted account has no linked profile, but one can still hold its email.
+    rows.map((row) => ({ userId: row.userId ?? -1, email: row.email })),
+  );
+  await db
+    .update(schema.accountMergeRequests)
+    .set({ slackCheckedAt: sql`timezone('utc'::text, now())` })
+    .where(eq(schema.accountMergeRequests.id, requestId));
+  await Promise.all(
+    rows.map((row, index) =>
+      db
+        .update(emails)
+        .set({ slackResult: check.results[index] })
+        .where(eq(emails.id, row.id)),
+    ),
+  );
+  return check;
+};
+
 /**
- * Checks Slack for an open request and stores the result on each old email.
- * Returns false when the request was checked less than a minute ago.
+ * Checks Slack again for an open request. Returns false when the request was
+ * checked less than a minute ago.
  */
 export const refreshRequestSlack = async (db: AppDb, requestId: number) => {
   const requests = schema.accountMergeRequests;
-  const emails = schema.accountMergeRequestEmails;
   const now = sql`timezone('utc'::text, now())`;
   const [claimed] = await db
     .update(requests)
@@ -251,27 +285,6 @@ export const refreshRequestSlack = async (db: AppDb, requestId: number) => {
     .returning({ id: requests.id });
   if (!claimed) return false;
 
-  const rows = await db
-    .select({
-      id: emails.id,
-      userId: emails.oldUserId,
-      email: emails.oldEmail,
-    })
-    .from(emails)
-    .where(eq(emails.requestId, requestId))
-    .orderBy(asc(emails.id));
-  const { results } = await checkSlack(
-    db,
-    // A deleted account has no linked profile, but one can still hold its email.
-    rows.map((row) => ({ userId: row.userId ?? -1, email: row.email })),
-  );
-  await Promise.all(
-    rows.map((row, index) =>
-      db
-        .update(emails)
-        .set({ slackResult: results[index] })
-        .where(eq(emails.id, row.id)),
-    ),
-  );
+  await checkRequestSlack(db, requestId);
   return true;
 };

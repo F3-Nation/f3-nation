@@ -73,6 +73,7 @@ export const MergeRequestRefusal = {
   emailAlreadyVerified: "email_already_verified",
   emailHasOpenRequest: "email_has_open_request",
   emailInOpenRequest: "email_in_open_request",
+  emailsNotProven: "emails_not_proven",
   listedInOpenRequest: "listed_in_open_request",
   requestClosed: "request_closed",
   requestOpen: "request_open",
@@ -81,8 +82,13 @@ export const MergeRequestRefusal = {
   tooManyRequests: "too_many_requests",
 } as const;
 
-const refuse = (
-  code: "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "TOO_MANY_REQUESTS",
+export const refuse = (
+  code:
+    | "BAD_REQUEST"
+    | "CONFLICT"
+    | "FORBIDDEN"
+    | "PRECONDITION_FAILED"
+    | "TOO_MANY_REQUESTS",
   reason: (typeof MergeRequestRefusal)[keyof typeof MergeRequestRefusal],
   message: string,
   details: Record<string, unknown> = {},
@@ -134,7 +140,7 @@ const sameHash = (a: string, b: string) =>
  * Closes requests whose time is up. Every read and write calls this first,
  * outside its own transaction, so a refusal can't undo it.
  */
-const expireRequests = (db: AppDb, where?: SQL) =>
+export const expireRequests = (db: AppDb, where?: SQL) =>
   db
     .update(requests)
     .set({ status: "expired" })
@@ -153,8 +159,15 @@ const requestClosed = (status: RequestRow["status"]) =>
     { status },
   );
 
+export const accountGone = () =>
+  refuse(
+    "CONFLICT",
+    MergeRequestRefusal.accountGone,
+    "This email's account no longer exists, for example because it was merged elsewhere. Cancel this request and start a new one.",
+  );
+
 /** Locks the caller's own open request, or refuses. */
-const lockOwnRequest = async (
+export const lockOwnRequest = async (
   tx: MergeTx,
   userId: number,
   requestId: number,
@@ -185,12 +198,7 @@ const lockOwnEmail = async (
       ),
     );
   if (!row) throw notFound();
-  if (row.oldUserId === null)
-    throw refuse(
-      "CONFLICT",
-      MergeRequestRefusal.accountGone,
-      "This email's account no longer exists, for example because it was merged elsewhere. Cancel this request and start a new one.",
-    );
+  if (row.oldUserId === null) throw accountGone();
   if (row.status === "verified")
     throw refuse(
       "CONFLICT",
@@ -201,7 +209,7 @@ const lockOwnEmail = async (
 };
 
 /** An email counts as proven once verified, or once its override hold ends. */
-const isProven = (row: EmailRow) =>
+export const isProven = (row: EmailRow) =>
   row.status === "verified" ||
   (row.status === "override_hold" &&
     row.overrideHoldUntil !== null &&
@@ -535,7 +543,7 @@ const getAccountName = async (db: AppDb | MergeTx, userId: number) => {
  * Sends each notice on its own, so one bad address can't stop the others. The
  * change it reports is already saved, so a failure is logged, not thrown.
  */
-const notify = async (
+export const notify = async (
   notice: string,
   requestId: number,
   sends: Promise<unknown>[],

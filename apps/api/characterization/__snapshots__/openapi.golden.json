@@ -6261,6 +6261,1856 @@
         ]
       }
     },
+    "/v1/account-merge/request/{requestId}/merge": {
+      "post": {
+        "description": "Moves everything from the old accounts to the signed-in one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. This can't be undone. Refused until every old email is proven and no Slack profile still has one, which is checked again now. If an old account's email has changed, that email has to be proven again. The kept email and each old email are told. Needs an access token in the Authorization header, not only a session cookie.",
+        "operationId": "accountMerge.merge",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "requestId",
+            "required": true,
+            "schema": {
+              "description": "Merge request ID. It must be the caller's own.",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "request": {
+                      "description": "The merge request after the call.",
+                      "properties": {
+                        "emails": {
+                          "description": "The old emails in the request.",
+                          "items": {
+                            "properties": {
+                              "codeExpiresAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When the code last sent stops working, or null if none."
+                              },
+                              "email": {
+                                "description": "The old email.",
+                                "type": "string"
+                              },
+                              "holdUntil": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "When an admin override takes effect, or null if none."
+                              },
+                              "slack": {
+                                "anyOf": [
+                                  {
+                                    "items": {
+                                      "properties": {
+                                        "status": {
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "enum": [
+                                            "clear",
+                                            "holds_email",
+                                            "could_not_check",
+                                            "check_failed"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "userName": {
+                                          "description": "Name of the Slack profile.",
+                                          "type": "string"
+                                        },
+                                        "workspace": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "Slack workspace name, or null if unknown."
+                                        }
+                                      },
+                                      "required": [
+                                        "workspace",
+                                        "userName",
+                                        "status"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked."
+                              },
+                              "status": {
+                                "description": "How far proving this email has got.",
+                                "enum": [
+                                  "awaiting_code",
+                                  "verified",
+                                  "declined",
+                                  "override_hold"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "email",
+                              "status",
+                              "codeExpiresAt",
+                              "holdUntil",
+                              "slack"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "expiresAt": {
+                          "description": "When an open request expires (ISO 8601).",
+                          "type": "string"
+                        },
+                        "id": {
+                          "description": "Merge request ID.",
+                          "type": "number"
+                        },
+                        "slackCheckedAt": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "When Slack was last checked (ISO 8601), or null if never."
+                        },
+                        "status": {
+                          "description": "Only an open request can be acted on.",
+                          "enum": [
+                            "open",
+                            "cancelled",
+                            "declined",
+                            "expired",
+                            "completed"
+                          ],
+                          "type": "string"
+                        },
+                        "summary": {
+                          "anyOf": [
+                            {
+                              "properties": {
+                                "achievements": {
+                                  "description": "Achievements awarded.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "apiKeys": {
+                                  "description": "API keys owned. They always move.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "attendance": {
+                                  "description": "Attendance records per outcome.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Duplicates for a workout that is already covered. Their credit is not lost.",
+                                      "properties": {
+                                        "attended": {
+                                          "description": "Attendance records for past workouts.",
+                                          "type": "number"
+                                        },
+                                        "coQ": {
+                                          "description": "How many of the records are as Co-Q.",
+                                          "type": "number"
+                                        },
+                                        "planned": {
+                                          "description": "Planned (pre-workout sign-up) records.",
+                                          "type": "number"
+                                        },
+                                        "q": {
+                                          "description": "How many of the records are as Q.",
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "attended",
+                                        "planned",
+                                        "q",
+                                        "coQ"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, before any credit is copied.",
+                                      "properties": {
+                                        "attended": {
+                                          "description": "Attendance records for past workouts.",
+                                          "type": "number"
+                                        },
+                                        "coQ": {
+                                          "description": "How many of the records are as Co-Q.",
+                                          "type": "number"
+                                        },
+                                        "planned": {
+                                          "description": "Planned (pre-workout sign-up) records.",
+                                          "type": "number"
+                                        },
+                                        "q": {
+                                          "description": "How many of the records are as Q.",
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "attended",
+                                        "planned",
+                                        "q",
+                                        "coQ"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "moving": {
+                                      "description": "Moves to the kept account.",
+                                      "properties": {
+                                        "attended": {
+                                          "description": "Attendance records for past workouts.",
+                                          "type": "number"
+                                        },
+                                        "coQ": {
+                                          "description": "How many of the records are as Co-Q.",
+                                          "type": "number"
+                                        },
+                                        "planned": {
+                                          "description": "Planned (pre-workout sign-up) records.",
+                                          "type": "number"
+                                        },
+                                        "q": {
+                                          "description": "How many of the records are as Q.",
+                                          "type": "number"
+                                        }
+                                      },
+                                      "required": [
+                                        "attended",
+                                        "planned",
+                                        "q",
+                                        "coQ"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "upgraded": {
+                                      "description": "Records on the kept account that get higher Q or Co-Q credit from a duplicate.",
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted",
+                                    "upgraded"
+                                  ],
+                                  "type": "object"
+                                },
+                                "connections": {
+                                  "description": "Sign-in accounts, sessions, OAuth codes and tokens, and Strava connections. An old account's are always deleted.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "expansionRequests": {
+                                  "description": "Requests to start a new region.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "keptAccount": {
+                                  "description": "The account that stays.",
+                                  "properties": {
+                                    "email": {
+                                      "description": "The account's email.",
+                                      "type": "string"
+                                    },
+                                    "f3Name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ],
+                                      "description": "F3 name, or null if unset."
+                                    },
+                                    "userId": {
+                                      "description": "F3 user ID.",
+                                      "type": "number"
+                                    }
+                                  },
+                                  "required": [
+                                    "userId",
+                                    "email",
+                                    "f3Name"
+                                  ],
+                                  "type": "object"
+                                },
+                                "oldAccounts": {
+                                  "description": "The accounts that are merged in and then deleted.",
+                                  "items": {
+                                    "properties": {
+                                      "email": {
+                                        "description": "The account's email.",
+                                        "type": "string"
+                                      },
+                                      "f3Name": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ],
+                                        "description": "F3 name, or null if unset."
+                                      },
+                                      "lostProfileFields": {
+                                        "description": "Profile fields set on this account and empty on the kept one. They are not copied, so their values are lost.",
+                                        "items": {
+                                          "enum": [
+                                            "f3Name",
+                                            "firstName",
+                                            "lastName",
+                                            "phone",
+                                            "homeRegionId",
+                                            "avatarUrl",
+                                            "emergencyContact",
+                                            "emergencyPhone",
+                                            "emergencyNotes",
+                                            "start_date_override",
+                                            "brought_by",
+                                            "battle_buddy",
+                                            "f3_name_origin",
+                                            "my_f3_why"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "userId": {
+                                        "description": "F3 user ID.",
+                                        "type": "number"
+                                      }
+                                    },
+                                    "required": [
+                                      "userId",
+                                      "email",
+                                      "f3Name",
+                                      "lostProfileFields"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "positions": {
+                                  "description": "Positions held in orgs.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "roles": {
+                                  "description": "Roles on regions, AOs and other orgs.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                },
+                                "slackIdentities": {
+                                  "description": "Slack accounts linked to the user. They always move.",
+                                  "properties": {
+                                    "deleted": {
+                                      "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "kept": {
+                                      "description": "Already on the kept account, and unchanged.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "moving": {
+                                      "description": "Moves from an old account to the kept account.",
+                                      "items": {
+                                        "properties": {
+                                          "count": {
+                                            "description": "How many records the item stands for.",
+                                            "type": "number"
+                                          },
+                                          "label": {
+                                            "description": "Human-readable name of the item.",
+                                            "type": "string"
+                                          },
+                                          "userId": {
+                                            "description": "The account that holds the item today.",
+                                            "type": "number"
+                                          }
+                                        },
+                                        "required": [
+                                          "userId",
+                                          "label",
+                                          "count"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "kept",
+                                    "moving",
+                                    "deleted"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "keptAccount",
+                                "oldAccounts",
+                                "attendance",
+                                "roles",
+                                "positions",
+                                "achievements",
+                                "expansionRequests",
+                                "apiKeys",
+                                "slackIdentities",
+                                "connections"
+                              ],
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "What merging the proven accounts would do. Null while no email is proven, and for a closed request."
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "status",
+                        "expiresAt",
+                        "slackCheckedAt",
+                        "emails",
+                        "summary"
+                      ],
+                      "type": "object"
+                    },
+                    "summary": {
+                      "description": "What the merge did.",
+                      "properties": {
+                        "achievements": {
+                          "description": "Achievements awarded.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "apiKeys": {
+                          "description": "API keys owned. They always move.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "attendance": {
+                          "description": "Attendance records per outcome.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Duplicates for a workout that is already covered. Their credit is not lost.",
+                              "properties": {
+                                "attended": {
+                                  "description": "Attendance records for past workouts.",
+                                  "type": "number"
+                                },
+                                "coQ": {
+                                  "description": "How many of the records are as Co-Q.",
+                                  "type": "number"
+                                },
+                                "planned": {
+                                  "description": "Planned (pre-workout sign-up) records.",
+                                  "type": "number"
+                                },
+                                "q": {
+                                  "description": "How many of the records are as Q.",
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attended",
+                                "planned",
+                                "q",
+                                "coQ"
+                              ],
+                              "type": "object"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, before any credit is copied.",
+                              "properties": {
+                                "attended": {
+                                  "description": "Attendance records for past workouts.",
+                                  "type": "number"
+                                },
+                                "coQ": {
+                                  "description": "How many of the records are as Co-Q.",
+                                  "type": "number"
+                                },
+                                "planned": {
+                                  "description": "Planned (pre-workout sign-up) records.",
+                                  "type": "number"
+                                },
+                                "q": {
+                                  "description": "How many of the records are as Q.",
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attended",
+                                "planned",
+                                "q",
+                                "coQ"
+                              ],
+                              "type": "object"
+                            },
+                            "moving": {
+                              "description": "Moves to the kept account.",
+                              "properties": {
+                                "attended": {
+                                  "description": "Attendance records for past workouts.",
+                                  "type": "number"
+                                },
+                                "coQ": {
+                                  "description": "How many of the records are as Co-Q.",
+                                  "type": "number"
+                                },
+                                "planned": {
+                                  "description": "Planned (pre-workout sign-up) records.",
+                                  "type": "number"
+                                },
+                                "q": {
+                                  "description": "How many of the records are as Q.",
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attended",
+                                "planned",
+                                "q",
+                                "coQ"
+                              ],
+                              "type": "object"
+                            },
+                            "upgraded": {
+                              "description": "Records on the kept account that get higher Q or Co-Q credit from a duplicate.",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted",
+                            "upgraded"
+                          ],
+                          "type": "object"
+                        },
+                        "connections": {
+                          "description": "Sign-in accounts, sessions, OAuth codes and tokens, and Strava connections. An old account's are always deleted.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "expansionRequests": {
+                          "description": "Requests to start a new region.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "keptAccount": {
+                          "description": "The account that stays.",
+                          "properties": {
+                            "email": {
+                              "description": "The account's email.",
+                              "type": "string"
+                            },
+                            "f3Name": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ],
+                              "description": "F3 name, or null if unset."
+                            },
+                            "userId": {
+                              "description": "F3 user ID.",
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "userId",
+                            "email",
+                            "f3Name"
+                          ],
+                          "type": "object"
+                        },
+                        "oldAccounts": {
+                          "description": "The accounts that are merged in and then deleted.",
+                          "items": {
+                            "properties": {
+                              "email": {
+                                "description": "The account's email.",
+                                "type": "string"
+                              },
+                              "f3Name": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ],
+                                "description": "F3 name, or null if unset."
+                              },
+                              "lostProfileFields": {
+                                "description": "Profile fields set on this account and empty on the kept one. They are not copied, so their values are lost.",
+                                "items": {
+                                  "enum": [
+                                    "f3Name",
+                                    "firstName",
+                                    "lastName",
+                                    "phone",
+                                    "homeRegionId",
+                                    "avatarUrl",
+                                    "emergencyContact",
+                                    "emergencyPhone",
+                                    "emergencyNotes",
+                                    "start_date_override",
+                                    "brought_by",
+                                    "battle_buddy",
+                                    "f3_name_origin",
+                                    "my_f3_why"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "userId": {
+                                "description": "F3 user ID.",
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "userId",
+                              "email",
+                              "f3Name",
+                              "lostProfileFields"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "positions": {
+                          "description": "Positions held in orgs.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "roles": {
+                          "description": "Roles on regions, AOs and other orgs.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        },
+                        "slackIdentities": {
+                          "description": "Slack accounts linked to the user. They always move.",
+                          "properties": {
+                            "deleted": {
+                              "description": "Deleted with the old account: a duplicate of an item that is kept or moves, or a record that never moves.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "kept": {
+                              "description": "Already on the kept account, and unchanged.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "moving": {
+                              "description": "Moves from an old account to the kept account.",
+                              "items": {
+                                "properties": {
+                                  "count": {
+                                    "description": "How many records the item stands for.",
+                                    "type": "number"
+                                  },
+                                  "label": {
+                                    "description": "Human-readable name of the item.",
+                                    "type": "string"
+                                  },
+                                  "userId": {
+                                    "description": "The account that holds the item today.",
+                                    "type": "number"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "label",
+                                  "count"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "kept",
+                            "moving",
+                            "deleted"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "keptAccount",
+                        "oldAccounts",
+                        "attendance",
+                        "roles",
+                        "positions",
+                        "achievements",
+                        "expansionRequests",
+                        "apiKeys",
+                        "slackIdentities",
+                        "connections"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "request",
+                    "summary"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Merge the accounts in your request",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
     "/v1/account-merge/request/{requestId}/refresh-slack": {
       "post": {
         "description": "Asks Slack again whether a profile in any workspace still has one of the old emails, which would block the merge. Runs at most once a minute per request.",

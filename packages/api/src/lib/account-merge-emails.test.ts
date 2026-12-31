@@ -63,6 +63,45 @@ describe("account merge emails", () => {
   });
 });
 
+describe("the completed email", () => {
+  const done = {
+    keptEmail: account.keptEmail,
+    keptF3Name: account.keptF3Name,
+    moved: ["12 past workouts", "1 role"],
+  };
+
+  it("tells the kept address what moved and which emails to stop using", () => {
+    const html = renderTemplate(Templates.accountMergeCompleted, {
+      ...done,
+      audience: "kept",
+      oldEmails: [account.oldEmail, "<i>older@example.test"],
+    });
+    const body = text(html);
+    expect(body).toContain("The F3 accounts for");
+    expect(body).toContain("12 past workouts 1 role");
+    expect(body).toMatch(
+      /Never use old@example\.test , &lt;i&gt;older@example\.test to sign in to F3 or Slack again/,
+    );
+    expect(body).toContain("Use new@example.test instead");
+    expect(html).not.toContain("<i>");
+  });
+
+  it("tells an old address to stop using it, also when nothing moved", () => {
+    const body = text(
+      renderTemplate(Templates.accountMergeCompleted, {
+        ...done,
+        audience: "old",
+        oldEmails: [account.oldEmail],
+        moved: [],
+      }),
+    );
+    expect(body).toContain("The F3 account for old@example.test was merged");
+    expect(body).toContain("There was nothing to move");
+    expect(body).toContain("Never use this email to sign in to F3 or Slack");
+    expect(body).toContain("Use new@example.test instead");
+  });
+});
+
 describe("MailService", () => {
   it("keeps the recipient out of the log when a send fails", async () => {
     const { MailService } =
