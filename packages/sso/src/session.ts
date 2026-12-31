@@ -1,4 +1,4 @@
-import { EncryptJWT, jwtDecrypt } from "jose";
+import { EncryptJWT, errors, jwtDecrypt } from "jose";
 
 const MIN_SECRET_BYTES = 32;
 // Domain-separates this key from anything else derived from the same secret.
@@ -78,7 +78,10 @@ export async function unsealSession<T = unknown>(
       requiredClaims: ["exp"],
     });
     return PAYLOAD_CLAIM in payload ? (payload[PAYLOAD_CLAIM] as T) : null;
-  } catch {
-    return null;
+  } catch (err) {
+    // jose reports every refusal (bad format, wrong key, tampering, expiry)
+    // as a JOSEError; anything else is a bug and must surface.
+    if (err instanceof errors.JOSEError) return null;
+    throw err;
   }
 }

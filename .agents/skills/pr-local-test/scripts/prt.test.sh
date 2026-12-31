@@ -719,6 +719,21 @@ out="$(bash "$prt" serve "$run" map 2>&1)"
 assert_eq "serve on a busy port fails" "1" "$?"
 assert_contains "serve names the busy port" "port $busy_port is already in use" "$out"
 
+# --- serve: apps/auth listens on F3_AUTH_PORT in a checkout without the Docker auth2 service
+mkdir -p "$run/wt/apps/auth"
+echo '{"name":"f3-auth","scripts":{"dev":"true"}}' >"$run/wt/apps/auth/package.json"
+state_tmp="$(mktemp "$run/.state.XXXXXX")"
+jq --argjson p "$busy_port" '.ports.auth2 = $p | .ports.auth = ($p + 1)' "$run/state.json" >"$state_tmp"
+mv "$state_tmp" "$run/state.json"
+out="$(bash "$prt" serve "$run" auth 2>&1)"
+assert_contains "a checkout without Docker auth2 serves auth on auth2's port" "port $busy_port is already in use" "$out"
+printf 'services:\n  auth2:\n    image: x\n' >"$run/wt/docker-compose.yml"
+jq --argjson p "$busy_port" '.ports.auth = $p | .ports.auth2 = ($p + 1)' "$run/state.json" >"$state_tmp"
+mv "$state_tmp" "$run/state.json"
+out="$(bash "$prt" serve "$run" auth 2>&1)"
+assert_contains "a checkout with Docker auth2 serves auth on its own port" "port $busy_port is already in use" "$out"
+rm -r "$run/wt/apps/auth" "$run/wt/docker-compose.yml"
+
 # --- setup: after a failed update, down-db then setup rebuilds the pending revision
 git -C "$origin" commit -q --allow-empty -m c7
 c7="$(git -C "$origin" rev-parse HEAD)"
