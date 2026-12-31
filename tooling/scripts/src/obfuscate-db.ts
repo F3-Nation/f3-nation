@@ -6,8 +6,8 @@
  * input always maps to the same fake, so relational consistency holds across
  * tables), secrets/sessions are truncated, and JSON/free-text columns are
  * scrubbed of email-shaped strings. Prod's Slack tables (slack_spaces,
- * slack_users, orgs_x_slack_spaces, and the slackbot schema's F3versary
- * delivery tables) are emptied, not scrubbed: staging keeps
+ * slack_users, orgs_x_slack_spaces, and every table in the slackbot schema)
+ * are emptied, not scrubbed: staging keeps
  * its own Slack data across a refresh (staging-slack.ts).
  *
  * It refuses, before writing anything, a table it has never classified or a

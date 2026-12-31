@@ -139,6 +139,11 @@ def test_posting_again_replaces_the_saved_message(isolated_postgres, slack):
     _cross_post()
 
     assert _saved(isolated_postgres) == [(EVENT_ID, 30, "C_T_THIRTY", "31.000100"), BOTH_SAVED[1]]
+    with isolated_postgres.connect() as connection:
+        updated_later = connection.execute(
+            text("SELECT updated_at > created_at FROM slackbot.backblast_cross_posts WHERE slack_space_id = 30")
+        ).scalar_one()
+    assert updated_later
 
 
 @pytest.mark.parametrize(("failing", "kept"), [("T_THIRTY", BOTH_SAVED[1]), ("T_FORTY", BOTH_SAVED[0])])
