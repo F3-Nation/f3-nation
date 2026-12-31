@@ -149,7 +149,7 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
             try:
                 buddy_user_id = get_user(safe_get(body, "user", "id"), region_record, client, logger).user_id
             except UnlinkedSlackIdentityError:
-                buddy_user_id = None  # he can still add an FNG, who then gets no reminders
+                buddy_user_id = None  # he can still add an FNG, but nobody is reminded to follow up with him
             saved = find_or_create_user(
                 {
                     "email": email,

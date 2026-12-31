@@ -71,7 +71,10 @@ first time someone uses it, when it imports a workspace's members, and for
   fails the run.
 - **AC-11** — GIVEN a failed `/fng` THEN no invite is sent, and the submitter is
   told to check the details if the API refused them, or to submit again if the
-  profile may have been saved.
+  profile may have been saved. If the API can't be used to look up the
+  submitter, `/fng` fails before the FNG is created, so an API outage never
+  saves him without his battle buddy. A submitter with no usable email, or whose
+  email the API refuses, can still add an FNG, who then has no battle buddy.
 
 ## 5. Roles & authorization (RBAC)
 
