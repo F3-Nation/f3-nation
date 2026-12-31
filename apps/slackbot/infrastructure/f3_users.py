@@ -8,6 +8,7 @@ changes someone who already exists.
 from typing import Any
 
 from infrastructure.api_client.client import get_f3_api_client
+from infrastructure.api_client.exceptions import F3ApiError
 
 # The most users the API accepts in one bulk call.
 MAX_USERS_PER_CALL = 500
@@ -21,7 +22,10 @@ def staging_sink_email(tag: str) -> str:
 
 def find_or_create_user(user: dict[str, Any]) -> dict[str, Any]:
     """The API's ``userId`` for this email, and ``created``: whether this call added the user."""
-    return get_f3_api_client().post("/v1/user/find-or-create", json=user)
+    result = get_f3_api_client().post("/v1/user/find-or-create", json=user)
+    if not isinstance(result, dict) or "userId" not in result or "created" not in result:
+        raise F3ApiError(0, "Unexpected response from user find-or-create")
+    return result
 
 
 def find_or_create_users(users: list[dict[str, Any]]) -> list[int]:
@@ -29,4 +33,10 @@ def find_or_create_users(users: list[dict[str, Any]]) -> list[int]:
     result = get_f3_api_client().post(
         "/v1/user/find-or-create/bulk", json={"users": users}, timeout_seconds=_BULK_TIMEOUT_SECONDS
     )
-    return [user["userId"] for user in result["users"]]
+    try:
+        ids = [user["userId"] for user in result["users"]]
+    except (KeyError, TypeError):
+        ids = []
+    if len(ids) != len(users):
+        raise F3ApiError(0, "Unexpected response from bulk user find-or-create")
+    return ids

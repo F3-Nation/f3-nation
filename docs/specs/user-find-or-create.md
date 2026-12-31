@@ -64,8 +64,11 @@ first time someone uses it, when it imports a workspace's members, and for
   refusal is logged and their Slack identity is stored without an F3 user. The
   rest of their import batch is linked.
 - **AC-10** — GIVEN the scheduled sync WHEN saving a member returns `CONFLICT`
-  THEN that member is logged and left for the next run. An API failure other than
-  this or a refusal stops that workspace, and the run is reported as failed.
+  THEN that member is logged and left for the next run. A timeout, network error
+  or server error does the same, but the run is reported as failed; three in a
+  row stop that workspace. An API failure that would repeat for every member,
+  such as a bad key or the rate limit, stops the workspace at once and also
+  fails the run.
 - **AC-11** — GIVEN a failed `/fng` THEN no invite is sent, and the submitter is
   told to check the details if the API refused them, or to submit again if the
   profile may have been saved.
@@ -104,6 +107,7 @@ covers choosing any.
 - `slack.identity.import_failed` records each failed import batch by workspace,
   API status and member count.
 - `slack.identity.member_refused` records a member whose details the API
-  refused, and `slack.identity.member_conflict` one the sync left for the next
-  run, by workspace and API status.
+  refused, `slack.identity.member_skipped` one the sync left for the next run,
+  and `slack.identity.link_failed` one who used a feature that needs no F3
+  account while the API couldn't be used, by workspace and API status.
 - None of them hold names, emails, phone numbers or API response text.

@@ -505,27 +505,63 @@ describe("finding or creating users", () => {
       });
     });
 
-    it("hides the details of an unexpected database failure", async () => {
-      const email = newEmail();
-      const spy = vi
-        .spyOn(globalThis.db!, "transaction")
-        .mockRejectedValueOnce(new Error(`insert failed for ${email}`));
-      try {
-        await expect(findOrCreateMany([{ email }])).rejects.toMatchObject({
-          code: "INTERNAL_SERVER_ERROR",
-          message: "Unable to save users",
-        });
-      } finally {
-        spy.mockRestore();
-      }
-      expect(vi.mocked(logError).mock.calls).toEqual([
-        [
-          "api.user.find_or_create_failed",
-          { count: 1, code: undefined, errorClass: "Error" },
-        ],
-      ]);
-      expect(await usersWith(email)).toEqual([]);
-    });
+    it.each(["40P01", "55P03"])(
+      "returns CONFLICT and logs the code for database error %s",
+      async (code) => {
+        const spy = vi
+          .spyOn(globalThis.db!, "transaction")
+          .mockRejectedValueOnce(
+            new Error("query failed", {
+              cause: Object.assign(new Error("lock"), { code }),
+            }),
+          );
+        try {
+          await expect(
+            findOrCreateMany([{ email: newEmail() }]),
+          ).rejects.toMatchObject({ code: "CONFLICT" });
+        } finally {
+          spy.mockRestore();
+        }
+        expect(vi.mocked(logError).mock.calls).toEqual([
+          [
+            "api.user.find_or_create_failed",
+            { count: 1, code, errorClass: "Error" },
+          ],
+        ]);
+      },
+    );
+
+    it.each([
+      [
+        "an error",
+        (email: string) => new Error(`failed for ${email}`),
+        "Error",
+      ],
+      ["a non-error", (email: string) => `failed for ${email}`, "unknown"],
+    ])(
+      "hides the details when the database fails with %s",
+      async (_label, failure, errorClass) => {
+        const email = newEmail();
+        const spy = vi
+          .spyOn(globalThis.db!, "transaction")
+          .mockRejectedValueOnce(failure(email));
+        try {
+          await expect(findOrCreateMany([{ email }])).rejects.toMatchObject({
+            code: "INTERNAL_SERVER_ERROR",
+            message: "Unable to save users",
+          });
+        } finally {
+          spy.mockRestore();
+        }
+        expect(vi.mocked(logError).mock.calls).toEqual([
+          [
+            "api.user.find_or_create_failed",
+            { count: 1, code: undefined, errorClass },
+          ],
+        ]);
+        expect(await usersWith(email)).toEqual([]);
+      },
+    );
 
     it("answers an empty list with an empty list", async () => {
       expect(await findOrCreateMany([])).toEqual({ users: [] });

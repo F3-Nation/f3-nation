@@ -41,3 +41,13 @@ def test_api_failures_reach_the_caller(monkeypatch, call):
 
     with pytest.raises(F3ApiError):
         call({"email": "a@example.invalid"})
+
+
+@pytest.mark.parametrize("reply", ["<html>", None, {}, {"userId": 1}, {"users": []}, {"users": [{}]}])
+@pytest.mark.parametrize("call", [f3_users.find_or_create_user, lambda user: f3_users.find_or_create_users([user])])
+def test_unexpected_reply_is_an_api_failure(monkeypatch, call, reply):
+    _use_client(monkeypatch, return_value=reply)
+
+    with pytest.raises(F3ApiError) as error:
+        call({"email": "a@example.invalid"})
+    assert error.value.status_code == 0

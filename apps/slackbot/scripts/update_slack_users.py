@@ -26,6 +26,8 @@ HOME_REGION_BATCH_SIZE = 500
 # The most fallback regions the API accepts for one user.
 HOME_REGION_MAX_FALLBACKS = 20
 HOME_REGION_TIMEOUT_SECONDS = 60
+# Failures in a row that count as an outage. Each can cost a full request timeout.
+MAX_CONSECUTIVE_API_FAILURES = 3
 
 
 def _log_sync_failure(team_id: str, error: Exception) -> None:
@@ -48,7 +50,8 @@ def update_slack_users(force=False):
 
     A workspace that fails is logged and skipped so the rest still sync. A ``SlackApiError`` is
     only logged, so a revoked or misconfigured workspace doesn't fail every run. A member the API
-    couldn't save because of a passing conflict is logged and left for the next run. Any other error
+    couldn't save because of a passing conflict is logged and left for the next run. So is one whose
+    call timed out or hit a server error, but that workspace counts as failed. Any other error
     is counted, and after the loop a ``RuntimeError`` reports how many workspaces failed, so the
     run is recorded as failed.
     """
@@ -86,6 +89,7 @@ def update_slack_users(force=False):
                 users.extend(response["members"])
 
             created = 0
+            api_failures = consecutive_api_failures = 0
             for user in users:
                 if user["is_bot"] or user["id"] == "USLACKBOT":
                     continue  # Skip bots and the Slackbot
@@ -100,15 +104,21 @@ def update_slack_users(force=False):
                         slack_user = create_user(user, region_org_record.org_id, team_id=slack_space.team_id)
                     except F3ApiError as error:
                         if error.status_code != 409:
-                            raise  # it would repeat for every member
+                            if error.refused:
+                                raise  # a bad key or a rate limit would repeat for every member
+                            api_failures += 1
+                            consecutive_api_failures += 1
+                            if consecutive_api_failures == MAX_CONSECUTIVE_API_FAILURES:
+                                raise
                         log_error_event(
                             logging.getLogger(__name__),
-                            "slack.identity.member_conflict",
+                            "slack.identity.member_skipped",
                             error,
                             team_id=slack_space.team_id,
                             status=str(error.status_code),
                         )
                         continue
+                    consecutive_api_failures = 0
                     slack_user_dict[pair] = slack_user
                     if is_new_identity or slack_user.user_id is not None:
                         created += 1
@@ -134,6 +144,8 @@ def update_slack_users(force=False):
                 created,
                 extra={"json_fields": {"event": "slack.identity.sync_summary", "team_id": team_id, "created": created}},
             )
+            if api_failures:
+                failed_team_ids.append(slack_space.team_id)
 
         except SlackApiError as error:
             context = slack_identity_error_context(slack_space.team_id, error)

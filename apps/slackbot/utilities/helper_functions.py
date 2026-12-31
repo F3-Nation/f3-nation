@@ -393,7 +393,9 @@ def _resolve_user(
         cached_user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
         if cached_user and safe_get(cached_user, "user_id"):
             return cached_user
-        return create_user({"id": slack_user_id}, region_record.org_id, team_id=team_id)
+        return create_user(
+            {"id": slack_user_id}, region_record.org_id, team_id=team_id, keep_unlinked_on_api_error=not require_link
+        )
 
     ensure_slack_users_loaded()
 
@@ -408,7 +410,12 @@ def _resolve_user(
             # preserving email-based matching.
             if user and not safe_get(user, "is_bot") and safe_get(user, "email") and not safe_get(profile, "email"):
                 profile["email"] = safe_get(user, "email")
-            slack_user_record = create_user(user_info["user"], region_record.org_id, team_id=team_id)
+            slack_user_record = create_user(
+                user_info["user"],
+                region_record.org_id,
+                team_id=team_id,
+                keep_unlinked_on_api_error=not require_link,
+            )
         except Exception as error:
             # A caller that needs the link must see an API outage as one, not as a member with no usable email.
             if user and not (require_link and isinstance(error, F3ApiError)):
@@ -502,13 +509,22 @@ def _log_member_refused(team_id: str, error: F3ApiError) -> None:
     )
 
 
-def create_user(slack_user_info: dict, home_region_id: int | None = None, team_id: str | None = None) -> SlackUser:
+def create_user(
+    slack_user_info: dict,
+    home_region_id: int | None = None,
+    team_id: str | None = None,
+    *,
+    keep_unlinked_on_api_error: bool = False,
+) -> SlackUser:
     """Return the Slack account's identity in this workspace, linked to an F3 user when it can be.
 
     The API call that finds or creates the F3 user runs before the lock is taken, because a lock must not
     be held across a network call. Two requests for one account can therefore both make it, so everything
     sent has to identify the same person each time. If the link can't be saved afterwards, the next request
     finds the same F3 user and links it.
+
+    ``keep_unlinked_on_api_error`` stores the identity without a link when the API can't be used, for
+    features that work without an F3 account. A later lookup links it.
     """
     slack_id = safe_get(slack_user_info, "id")
     if not slack_id:
@@ -569,10 +585,19 @@ def create_user(slack_user_info: dict, home_region_id: int | None = None, team_i
                 "userId"
             ]
         except F3ApiError as error:
-            if error.status_code != 400:
+            if error.status_code == 400:
+                # The API won't take this email, so the member stays unlinked, as one with no email does.
+                _log_member_refused(resolved_team_id, error)
+            elif keep_unlinked_on_api_error:
+                log_error_event(
+                    logging.getLogger(__name__),
+                    "slack.identity.link_failed",
+                    error,
+                    team_id=resolved_team_id,
+                    status=str(error.status_code),
+                )
+            else:
                 raise
-            # The API won't take this email, so the member stays unlinked, as one with no email does.
-            _log_member_refused(resolved_team_id, error)
 
     lock_key = int.from_bytes(pair_digest.digest()[:8], "big", signed=True)
     with session_scope() as session:

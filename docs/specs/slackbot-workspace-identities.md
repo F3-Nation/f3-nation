@@ -52,7 +52,10 @@ has two distinct Slack accounts there.
   or creates the F3 user, and afterwards the identity and its link commit
   together while existing integration data is retained. If the link can't be
   saved, the F3 user remains and the next resolution links that same user. A
-  linked identity is resolved without calling the API. In production, a profile email or stored non-bot member email is
+  linked identity is resolved without calling the API. If the call fails for any
+  reason other than the API refusing the member's details, nothing is linked, and
+  an action that needs the F3 account reports the API failure, not a missing
+  email. In production, a profile email or stored non-bot member email is
   required to create or match an F3 user. Raw Slack IDs stored as email
   placeholders are not matching evidence. Without an email, the workspace
   identity remains unlinked, preserves its display profile, and creates no F3
@@ -109,7 +112,7 @@ has two distinct Slack accounts there.
   trigger mode is preserved.
 
 - **AC-14** — GIVEN an unlinked member selected for an interaction WHEN an F3
-  account is required THEN identity lookup raises a fixed, actionable error
+  account is required and the API call didn't fail THEN identity lookup raises a fixed, actionable error
   before returning a missing F3 user ID to the caller. Q reassignment and
   backblast submission perform no attendance writes or uploads for that selection;
   unscheduled preblasts resolve their Q before saving the event. Slack name and

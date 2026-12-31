@@ -350,13 +350,13 @@ def test_unexpected_failure_syncs_remaining_workspaces_then_raises(monkeypatch, 
     assert "fabricated-token" not in caplog.text
 
 
-def _sync_with_create_errors(monkeypatch, errors):
-    """Sync two workspaces of three new members each, failing ``create_user`` for the members in ``errors``."""
+def _sync_with_create_errors(monkeypatch, errors, members_each=3):
+    """Sync two workspaces of new members, failing ``create_user`` for the members in ``errors``."""
     monkeypatch.setattr(update_slack_users, "is_production_deployment", lambda: True)
     monkeypatch.setattr(update_slack_users.DbManager, "find_records", lambda **_kwargs: [])
     spaces = [(SimpleNamespace(team_id=team), SimpleNamespace(org_id=1)) for team in ("T_FIRST", "T_SECOND")]
     monkeypatch.setattr(update_slack_users.DbManager, "find_join_records2", lambda *_a, **_k: spaces)
-    members = [{"id": f"U_{i}", "is_bot": False, "updated": 1, "profile": {}} for i in range(3)]
+    members = [{"id": f"U_{i}", "is_bot": False, "updated": 1, "profile": {}} for i in range(members_each)]
     monkeypatch.setattr(
         update_slack_users,
         "slack_client_for_team",
@@ -386,9 +386,9 @@ def test_member_with_a_passing_conflict_does_not_stop_the_sync(monkeypatch, capl
     update_slack_users.update_slack_users()
 
     assert attempts == [(team, f"U_{i}") for team in ("T_FIRST", "T_SECOND") for i in range(3)]
-    [conflict] = _events(caplog, "slack.identity.member_conflict")
+    [conflict] = _events(caplog, "slack.identity.member_skipped")
     assert {k: v for k, v in conflict.items() if k != "error_stack"} == {
-        "event": "slack.identity.member_conflict",
+        "event": "slack.identity.member_skipped",
         "team_id": "T_FIRST",
         "status": "409",
         "error_type": "F3ApiError",
@@ -397,7 +397,7 @@ def test_member_with_a_passing_conflict_does_not_stop_the_sync(monkeypatch, capl
     assert "example.invalid" not in caplog.text
 
 
-@pytest.mark.parametrize("status", [0, 401, 404, 429, 503])
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
 def test_api_failure_that_would_repeat_for_every_member_stops_the_workspace(monkeypatch, caplog, status):
     attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", "U_1"): F3ApiError(status, "a@example.invalid")})
 
@@ -408,3 +408,31 @@ def test_api_failure_that_would_repeat_for_every_member_stops_the_workspace(monk
     [failure] = _events(caplog, "slack.identity.sync_failed")
     assert (failure["team_id"], failure["status"]) == ("T_FIRST", str(status))
     assert "example.invalid" not in caplog.text
+
+
+@pytest.mark.parametrize("status", [0, 408, 503])
+def test_one_passing_api_failure_skips_only_that_member_and_fails_the_run(monkeypatch, caplog, status):
+    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", "U_1"): F3ApiError(status, "a@example.invalid")})
+    caplog.set_level("INFO")
+
+    with pytest.raises(RuntimeError, match=r"failed for 1 workspace"):
+        update_slack_users.update_slack_users()
+
+    assert attempts == [(team, f"U_{i}") for team in ("T_FIRST", "T_SECOND") for i in range(3)]
+    [skipped] = _events(caplog, "slack.identity.member_skipped")
+    assert (skipped["team_id"], skipped["status"]) == ("T_FIRST", str(status))
+    assert [summary["created"] for summary in _events(caplog, "slack.identity.sync_summary")] == [2, 3]
+    assert "example.invalid" not in caplog.text
+
+
+def test_api_outage_stops_the_workspace_after_three_failures_in_a_row(monkeypatch, caplog):
+    down = F3ApiError(503, "down")
+    failing = [0, 1, 3, 4, 5]  # member 2 is saved in between, so the count starts again
+    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", f"U_{i}"): down for i in failing}, members_each=8)
+
+    with pytest.raises(RuntimeError, match=r"failed for 1 workspace"):
+        update_slack_users.update_slack_users()
+
+    assert [member for team, member in attempts if team == "T_FIRST"] == [f"U_{i}" for i in range(6)]
+    assert len([1 for team, _member in attempts if team == "T_SECOND"]) == 8
+    assert [failure["team_id"] for failure in _events(caplog, "slack.identity.sync_failed")] == ["T_FIRST"]

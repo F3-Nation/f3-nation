@@ -1053,7 +1053,7 @@ def test_get_user_passes_caller_team_when_payload_omits_or_disagrees(monkeypatch
     captured = []
     expected = SimpleNamespace(user_id=42)
 
-    def create(payload, org_id, *, team_id):
+    def create(payload, org_id, *, team_id, **_kwargs):
         captured.append((payload["id"], org_id, team_id))
         return expected
 
@@ -1336,6 +1336,31 @@ def test_api_failure_reaches_the_caller_and_stores_no_identity(monkeypatch):
     assert session.database_slack_user is None
     assert session.lock_calls == []
     assert helper_functions.SLACK_USERS == {}
+
+
+@pytest.mark.parametrize("production", [False, True])
+def test_uncached_member_can_use_unlinked_features_while_the_api_is_down(monkeypatch, caplog, production):
+    session = _use_fake_nonproduction_db(monkeypatch)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
+    find_or_create_user = helper_functions.find_or_create_user
+    monkeypatch.setattr(
+        helper_functions, "find_or_create_user", MagicMock(side_effect=F3ApiError(503, "new@example.invalid"))
+    )
+    profile = {"email": "new@example.invalid", "display_name": "New"}
+    client = SimpleNamespace(users_info=lambda **_k: {"user": {"id": "U_NEW", "profile": dict(profile)}})
+    region = SimpleNamespace(org_id=9, team_id="T_NEW")
+
+    unlinked = helper_functions.get_user("U_NEW", region, client, None, require_link=False)
+
+    assert unlinked.user_id is None
+    assert unlinked.id == session.database_slack_user.id
+    [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
+    assert (record.json_fields["event"], record.json_fields["status"]) == ("slack.identity.link_failed", "503")
+    assert "example.invalid" not in caplog.text
+
+    monkeypatch.setattr(helper_functions, "find_or_create_user", find_or_create_user)
+    linked = helper_functions.get_user("U_NEW", region, client, None)
+    assert (linked.id, linked.user_id) == (unlinked.id, 901)
 
 
 def test_no_transaction_is_open_during_the_api_call(monkeypatch):
