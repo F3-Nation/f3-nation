@@ -857,11 +857,17 @@ export const userRouter = {
   delete: adminProcedure
     .input(
       z.object({
-        id: z.coerce
-          .number()
-          .int()
-          .min(1)
-          .max(2147483647)
+        // Only plain digits are converted. Number() rounds or reinterprets other
+        // text ("1.0000000000000001", "0x1" and "" become 1, 1 and 0), so
+        // coercing it could delete a user the caller didn't name.
+        id: z
+          .preprocess(
+            (value) =>
+              typeof value === "string" && /^\d+$/.test(value)
+                ? Number(value)
+                : value,
+            z.number().int().min(1).max(2147483647),
+          )
           .describe("The unique identifier of the user to delete"),
       }),
     )
@@ -871,8 +877,15 @@ export const userRouter = {
       tags: ["user"],
       summary: "Delete user",
       description:
-        "Permanently delete a user and all their role assignments. Requires F3 Nation admin role and cannot be undone. An ID that is not a whole number from 1 to 2147483647 returns 400.",
+        "Permanently delete a user and all their role assignments. Requires F3 Nation admin role and cannot be undone. An ID that is not a whole number from 1 to 2147483647 returns 400, and one that matches no user returns 404.",
     })
+    .output(
+      z.object({
+        userId: z
+          .number()
+          .describe("The unique identifier of the deleted user"),
+      }),
+    )
     .handler(async ({ context: ctx, input }) => {
       const [f3nationOrg] = await ctx.db
         .select()
@@ -904,13 +917,18 @@ export const userRouter = {
         });
       }
 
+      let userExisted: boolean;
       try {
-        await ctx.db.transaction(async (tx) => {
+        userExisted = await ctx.db.transaction(async (tx) => {
           await tx
             .delete(schema.rolesXUsersXOrg)
             .where(eq(schema.rolesXUsersXOrg.userId, input.id));
 
-          await tx.delete(schema.users).where(eq(schema.users.id, input.id));
+          const deleted = await tx
+            .delete(schema.users)
+            .where(eq(schema.users.id, input.id))
+            .returning({ id: schema.users.id });
+          return deleted.length > 0;
         });
       } catch (error) {
         // Attendance, positions, linked accounts, API keys and similar records
@@ -935,5 +953,11 @@ export const userRouter = {
           message: "Unable to delete user",
         });
       }
+
+      if (!userExisted) {
+        throw new ORPCError("NOT_FOUND", { message: "User not found" });
+      }
+
+      return { userId: input.id };
     }),
 };
