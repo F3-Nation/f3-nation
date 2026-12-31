@@ -391,15 +391,24 @@ describe("connectionHint", () => {
     ).toContain(`cloud-sql-proxy ${PROD} --port 5481`);
   });
 
-  it("reports an unusable URL as a bad secret, without echoing it", () => {
-    for (const url of ["not a url", "postgresql://u:p@[::1/f3_prod", ""]) {
+  it.each(["not a url", "postgresql://u:p@[::1/f3_prod"])(
+    "reports the unusable URL %j as a bad secret, without echoing it",
+    (url) => {
       const hint = connectionHint(new Error("x"), url, PROD);
       expect(hint).toBe(
         "The migration URL couldn't be parsed. Ask an admin to check the secret.",
       );
       expect(hint).not.toContain("base");
-      if (url) expect(hint).not.toContain(url);
-    }
+      expect(hint).not.toContain(url);
+    },
+  );
+
+  it("reports an empty URL as a bad secret", () => {
+    const hint = connectionHint(new Error("x"), "", PROD);
+    expect(hint).toBe(
+      "The migration URL couldn't be parsed. Ask an admin to check the secret.",
+    );
+    expect(hint).not.toContain("base");
   });
 
   it("classifies by error code when the message doesn't say", () => {
