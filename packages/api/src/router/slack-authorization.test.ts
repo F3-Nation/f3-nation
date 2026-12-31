@@ -213,6 +213,62 @@ describe("Slack message authorization", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  describe("message content", () => {
+    /** A block whose value is `levels` arrays deep around one string. */
+    const nestedBlock = (levels: number) => ({
+      type: "section",
+      value: JSON.parse(
+        `${"[".repeat(levels)}"leaf"${"]".repeat(levels)}`,
+      ) as string[],
+    });
+    const postWith = (
+      content: Partial<
+        Parameters<
+          ReturnType<typeof createTestClient>["slack"]["postMessage"]
+        >[0]
+      >,
+    ) =>
+      createTestClient().slack.postMessage({
+        regionOrgId: regionId,
+        slackChannelId: "C1",
+        text: "PRTEST hello",
+        ...content,
+      });
+
+    beforeEach(async () => {
+      await mockAuthWithSession(sessionWithRole(regionId, "admin"));
+    });
+
+    it("sends blocks and metadata at the nesting limit unchanged", async () => {
+      const blocks = [nestedBlock(32)];
+      const metadata = {
+        event_type: "preblast",
+        event_payload: { eventId: 7, tags: ["a", null, true] },
+      };
+
+      await postWith({ blocks, metadata });
+
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const body = fetchSpy.mock.calls[0]?.[1]?.body;
+      expect(JSON.parse(body as string)).toMatchObject({ blocks, metadata });
+    });
+
+    it.each([
+      ["blocks nested past the limit", { blocks: [nestedBlock(33)] }],
+      [
+        "a blank metadata event type",
+        { metadata: { event_type: "  ", event_payload: {} } },
+      ],
+      ["blank text", { text: "  " }],
+      ["a blank username", { username: "  " }],
+    ])("rejects %s without calling Slack", async (_name, content) => {
+      await expect(postWith(content)).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe("after Slack revokes the token mid-request", () => {
     const setBotToken = (botToken: string) =>
       db
