@@ -512,6 +512,10 @@ cmd_setup() {
     checkout_wt "$pr_sha"
     pnpm_install
     migrate pr
+    # Start what the PR's docker-compose.yml adds (auth2, when the base predates it) without
+    # recreating the base's containers or their data.
+    (cd "$WT" && docker compose -f docker-compose.yml up -d --no-recreate) >"$RUN_DIR/logs/compose-pr.log" 2>&1 \
+      || { tail -20 "$RUN_DIR/logs/compose-pr.log"; die "docker compose up failed for the PR's services — see $RUN_DIR/logs/compose-pr.log"; }
     # The app .env files came from the base's templates; re-running local:setup would re-seed.
     local tpl; tpl=$(git -C "$WT" diff --name-only "$merge_base" "$pr_sha" -- '*.env.example' | tr '\n' ' ')
     [ -z "$tpl" ] || echo "ENV_TEMPLATES_CHANGED=${tpl% }"
@@ -596,6 +600,9 @@ cmd_serve() {
   case " $APPS " in *" $app "*) ;; *) die "unknown app '$app' (one of: $APPS)" ;; esac
   local dir="$WT/apps/$app" p pkg script cmd log pgid started
   p=$(port "$app")
+  # A checkout whose docker-compose.yml doesn't run auth2 is from before it moved to Docker:
+  # there apps/auth is auth2 itself and listens on F3_AUTH_PORT.
+  if [ "$app" = auth ] && ! docker_auth2; then p=$(port auth2); fi
   if [ "$(jq -r --arg a "$app" '[.servers[] | select(.app == $a)] | length' "$RUN_DIR/state.json")" != 0 ]; then
     $restart || die "$app already started; pass --restart"
     stop_or_die "$app"
@@ -637,6 +644,9 @@ cmd_serve() {
   done
   echo "SERVING $app ($mode) at http://localhost:$p  pgid=$pgid  log=$log"
 }
+
+# Does the checkout run auth2 in Docker? (Not before docker-compose.yml gained the service.)
+docker_auth2() { grep -q '^  auth2:' "$WT/docker-compose.yml" 2>/dev/null; }
 
 proc_start() { ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'; }
 

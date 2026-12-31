@@ -345,6 +345,11 @@ async function mailedCode(email, pattern) {
 
 let signIns = 0;
 
+const dockerAuth2 = () =>
+  /^ {2}auth2:/m.test(
+    fs.readFileSync(path.join(state().wt, "docker-compose.yml"), "utf8"),
+  );
+
 // auth2's container can still be starting when the first check runs.
 async function csrf(http, issuer) {
   for (let attempt = 0; ; attempt += 1) {
@@ -365,7 +370,9 @@ export async function signIn(page, app, { role, org } = {}) {
   const email = addUser(`sandbox-${signIns}@f3nation.test`, { role, org });
   const http = page.context().request;
   serve(app);
-  // Admin and Me sign in through auth2, the frozen release Docker runs (docker-compose.yml).
+  // Admin and Me sign in through auth2 on F3_AUTH_PORT: the frozen release Docker runs
+  // (docker-compose.yml), or apps/auth itself in a checkout from before that.
+  if (app !== "map" && !dockerAuth2()) serve("auth");
   const issuer = url(app === "map" ? "map" : "auth2");
   const { csrfToken } = await (await csrf(http, issuer)).json();
 
