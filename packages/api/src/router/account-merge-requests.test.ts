@@ -30,6 +30,7 @@ vi.mock("@acme/env", async (importOriginal) => {
 const tag = `merge-request-${randomUUID()}`;
 const address = (name: string) => `${tag}-${name}@example.test`;
 const { accountMerge } = createTestClient();
+const originalEnv = { ...env };
 const requests = schema.accountMergeRequests;
 const emails = schema.accountMergeRequestEmails;
 
@@ -104,6 +105,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  Object.assign(env, originalEnv);
   await db
     .delete(schema.apiKeys)
     .where(inArray(schema.apiKeys.ownerId, Object.values(ids)));
@@ -381,6 +383,16 @@ describe("reading a request", () => {
 });
 
 describe("proving an email", () => {
+  it("sends nothing while the server has no secret to protect a code with", async () => {
+    const { id } = await create();
+    Object.assign(env, { AUTH_SECRET: undefined });
+
+    await expect(send(id)).rejects.toMatchObject({
+      code: "INTERNAL_SERVER_ERROR",
+    });
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
   it("emails a code to that address only, saying what it does", async () => {
     const { id } = await create([address("old"), address("second")]);
 
@@ -819,6 +831,21 @@ describe("declining", () => {
     });
     await expect(accountMerge.decline({ token })).rejects.toMatchObject({
       data: { reason: "request_closed", status: "declined" },
+    });
+  });
+
+  it("tells the site admins when no IT address is set", async () => {
+    Object.assign(env, {
+      EMAIL_IT_DESTINATIONS: undefined,
+      EMAIL_ADMIN_DESTINATIONS: "admins@example.test",
+    });
+    const { token } = await openWithToken();
+
+    await accountMerge.decline({ token });
+
+    expect(sent(Templates.accountMergeDeclined).at(-1)).toMatchObject({
+      audience: "it",
+      to: ["admins@example.test"],
     });
   });
 
