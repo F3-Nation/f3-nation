@@ -123,6 +123,8 @@ const EMPTY_TABLES = [
   "slack_users",
   "slackbot.f3versary_delivery_runs",
   "slackbot.f3versary_delivery_pages",
+  "slackbot.backblast_cross_posts",
+  "slackbot.q_lineup_posts",
   "auth.oauth_authorization_codes",
   "auth.oauth_access_tokens",
   "auth.oauth_refresh_tokens",
@@ -586,6 +588,18 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
       blocks, client_msg_id)
     VALUES (${run.id}, 1, 'Happy F3versary, Jane Doe (jane@example.com)!',
       '[]', gen_random_uuid())`;
+
+  // Messages the bot posted in prod workspaces.
+  await sql`
+    INSERT INTO slackbot.backblast_cross_posts (event_instance_id,
+      slack_space_id, channel_id, slack_ts)
+    SELECT id, ${space.id}, 'C0DOWNRANGE', '1700000000.000100'
+    FROM event_instances WHERE name = 'Synthetic Beatdown'`;
+  await sql`
+    INSERT INTO slackbot.q_lineup_posts (org_id, slack_space_id, channel_id,
+      slack_ts, start_date, end_date, send_method)
+    VALUES (${region.id}, ${space.id}, 'C0LINEUP', '1700000000.000200',
+      current_date, current_date + 6, 'yes_for_all')`;
 
   // Locations by who uses them. One only private events use (likely a
   // private residence: dropped), one a public and a private event share
@@ -3484,7 +3498,8 @@ async function main(): Promise<void> {
       VALUES (999999, ${stagingSpace.id}, 999999, current_date, current_date,
         'C0GONE', 0, 'complete', 1, now(), now())`;
     await sql`TRUNCATE slackbot.f3versary_delivery_pages,
-      slackbot.f3versary_delivery_runs, orgs_x_slack_spaces, slack_spaces,
+      slackbot.f3versary_delivery_runs, slackbot.backblast_cross_posts,
+      slackbot.q_lineup_posts, orgs_x_slack_spaces, slack_spaces,
       slack_users`;
     const slackRestore = scripts("staging-slack.ts", [
       "--allow-db",

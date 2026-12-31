@@ -118,7 +118,11 @@ def test_home_region_nudge_serves_next_workspace_then_reports_failure(monkeypatc
     monkeypatch.setattr(
         home_region_nudge,
         "get_f3_api_client",
-        lambda: MagicMock(get=MagicMock(return_value={"orgs": [{"id": 200, "name": "Region"}]})),
+        lambda: MagicMock(
+            get=MagicMock(
+                return_value={"orgs": [{"id": 200, "name": "Region"}], "preferences": {"home_region_nudge": True}}
+            )
+        ),
     )
     monkeypatch.setattr(home_region_nudge, "fetch_all_pages", lambda *args, **kwargs: [{"id": 200, "name": "Region"}])
     monkeypatch.setattr(db, "get", lambda cls, record_id: SimpleNamespace(meta={}, f3_name="PAX"))
@@ -153,7 +157,7 @@ def test_q_lineups_serve_next_region_then_report_failure(monkeypatch):
     db = q_lineups.DbManager
     monkeypatch.setattr(db, "find_records", lambda *args, **kwargs: spaces)
     monkeypatch.setattr(db, "get", lambda cls, org_id: SimpleNamespace(id=org_id, name="Region", meta={}))
-    monkeypatch.setattr(q_lineups, "_record_lineup_ts", MagicMock())
+    monkeypatch.setattr(q_lineups, "_record_lineup_post", MagicMock())
     monkeypatch.setattr(q_lineups.PreblastList, "pull_data", lambda self, *args, **kwargs: None)
     installed_client = MagicMock()
     monkeypatch.setattr(q_lineups, "slack_client_for_team", _client_for(installed_client))

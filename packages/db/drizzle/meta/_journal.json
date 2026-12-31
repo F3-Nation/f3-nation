@@ -390,15 +390,22 @@
     {
       "idx": 55,
       "version": "7",
-      "when": 1798685654161,
-      "tag": "0055_account_merge_tables",
+      "when": 1798720534164,
+      "tag": "0055_slackbot_post_tables",
       "breakpoints": true
     },
     {
       "idx": 56,
       "version": "7",
-      "when": 1798685657226,
-      "tag": "0056_refuse_retired_emails",
+      "when": 1798731872918,
+      "tag": "0056_account_merge_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798731876851,
+      "tag": "0057_refuse_retired_emails",
       "breakpoints": true
     }
   ]

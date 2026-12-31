@@ -96,6 +96,8 @@ const EMPTY_TABLES = [
   "public.slack_users",
   "slackbot.f3versary_delivery_runs",
   "slackbot.f3versary_delivery_pages",
+  "slackbot.backblast_cross_posts",
+  "slackbot.q_lineup_posts",
   "auth.oauth_authorization_codes",
   "auth.oauth_authorization_code",
   "auth.oauth_access_tokens",

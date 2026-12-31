@@ -6,9 +6,10 @@
  * input always maps to the same fake, so relational consistency holds across
  * tables), secrets/sessions are truncated, and JSON/free-text columns are
  * scrubbed of email-shaped strings. Prod's Slack tables (slack_spaces,
- * slack_users, orgs_x_slack_spaces, and the slackbot schema's F3versary
- * delivery tables) are emptied, not scrubbed: staging keeps
- * its own Slack data across a refresh (staging-slack.ts).
+ * slack_users, orgs_x_slack_spaces, and every table in the slackbot schema)
+ * are emptied, not scrubbed, so the staging bot can't act on prod's
+ * workspaces or messages. Of staging's own Slack data, only what
+ * staging-slack.ts stashes comes back after a refresh.
  *
  * It refuses, before writing anything, a table it has never classified or a
  * column missing from the reviewed-column snapshot (obfuscate-db.columns.txt):
@@ -766,6 +767,8 @@ const TOUCHED_TABLES = new Set([
   "public.orgs_x_slack_spaces",
   "slackbot.f3versary_delivery_runs",
   "slackbot.f3versary_delivery_pages",
+  "slackbot.backblast_cross_posts",
+  "slackbot.q_lineup_posts",
   "public.orgs",
   "public.locations",
   "public.events",
@@ -978,11 +981,14 @@ async function obfuscate(sql: Sql): Promise<void> {
   // The load carries staging's own rows across instead (staging-slack.ts).
   // F3versary's delivery runs and pages (slackbot schema) go with them: the
   // runs reference slack_spaces, and the pages hold the announcement text,
-  // which names members.
+  // which names members. So do the records of posted messages, which point at
+  // prod workspaces' channels.
   // One statement: they reference each other.
   await truncateTables(sql, [
     "slackbot.f3versary_delivery_pages",
     "slackbot.f3versary_delivery_runs",
+    "slackbot.backblast_cross_posts",
+    "slackbot.q_lineup_posts",
     "orgs_x_slack_spaces",
     "slack_spaces",
     "slack_users",

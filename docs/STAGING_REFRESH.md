@@ -476,8 +476,10 @@ SET NULL` would do; the summary gives the count) and keeps the old
      Pioneers) loses its install. Prod's Slack tables are never loaded: the
      obfuscator empties them. `staging-slack` also stashes staging's
      F3versary delivery runs (`slackbot` schema, not their pages); empty the
-     runs and pages with the Slack tables during the load, since their FKs
-     reference `slack_spaces` and `orgs`. The values never leave the database:
+     runs and pages, `slackbot.backblast_cross_posts` and
+     `slackbot.q_lineup_posts` with the Slack tables during the load, since
+     their FKs reference `slack_spaces`, `orgs` and `event_instances`. The
+     values never leave the database:
 
      ```bash
      pnpm -F @acme/scripts staging-api-keys -- --allow-db <staging-db-name> --stash
@@ -746,9 +748,10 @@ grants, overriding default privileges.
 
 ### `slackbot` schema
 
-| Table                                                                   | Column(s) | Classification | Notes                                                                                                                                                                                                                                                          |
-| ----------------------------------------------------------------------- | --------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `slackbot.f3versary_delivery_runs`, `slackbot.f3versary_delivery_pages` | all       | TRUNCATE       | F3versary's delivery state (migration `0028`). Runs reference `slack_spaces`, and pages hold the announcement text, which names members. Emptied with the Slack tables; staging's own runs are carried across by `staging-slack` (step 3), its pages never are |
+| Table                                                                   | Column(s) | Classification | Notes                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------- | --------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `slackbot.f3versary_delivery_runs`, `slackbot.f3versary_delivery_pages` | all       | TRUNCATE       | F3versary's delivery state (migration `0028`). Runs reference `slack_spaces`, and pages hold the announcement text, which names members. Emptied with the Slack tables; staging's own runs are carried across by `staging-slack` (step 3), its pages never are                                                                                                                                       |
+| `slackbot.backblast_cross_posts`, `slackbot.q_lineup_posts`             | all       | TRUNCATE       | Which Slack messages hold cross-posted backblasts and Q lineups. They reference `slack_spaces`, so they are emptied with the Slack tables. Staging's own rows aren't carried across, because the load replaces the events and orgs they point to, and an id can then belong to a different one. Editing a backblast from before the refresh posts a new copy only if its event is in the loaded data |
 
 The coverage gate covers every table, partitioned table and materialized view
 in every non-system schema (not just `public` and `auth`), so a new schema

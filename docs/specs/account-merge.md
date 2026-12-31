@@ -20,7 +20,7 @@ unless the retirement is lifted.
   [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts)
   (`accountMergeRequests`, `accountMergeRequestEmails`, `retiredEmails`), and
   the triggers on `users` in
-  [migration 0056](../../packages/db/drizzle/0056_refuse_retired_emails.sql).
+  [migration 0057](../../packages/db/drizzle/0057_refuse_retired_emails.sql).
 - How Slack identities link to F3 users:
   [Slack identities within a workspace](slackbot-workspace-identities.md).
 - The merge tables are in [database audit history](database-audit-history.md).
