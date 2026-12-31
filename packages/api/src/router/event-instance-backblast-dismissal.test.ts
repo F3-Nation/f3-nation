@@ -15,7 +15,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
 }));
 
 import type { Session } from "@acme/auth";
-import { asc, eq, schema } from "@acme/db";
+import { asc, eq, schema, sql } from "@acme/db";
 import { backblastDismissals } from "@acme/db/schema/schema";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -190,6 +190,38 @@ describe("Event Instance dismissBackblast", () => {
       ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     }
 
+    expect(await kinds(workout.id)).toEqual([]);
+  });
+
+  it("refuses the editor of the region a workout is leaving, once the move is saved", async () => {
+    const { region, workout } = await setup();
+    const newAo = await createOrg("ao", (await createRegion()).id);
+    await mockAuthWithSession(editorOf(region));
+
+    let outcome: Promise<unknown> | undefined;
+    await db.transaction(async (tx) => {
+      const [blocker] = await tx.execute<{ pid: number }>(
+        sql`SELECT pg_backend_pid() AS pid`,
+      );
+      await tx
+        .update(schema.eventInstances)
+        .set({ orgId: newAo.id })
+        .where(eq(schema.eventInstances.id, workout.id));
+      outcome = client()
+        .dismissBackblast({ id: workout.id, kind: "already_posted" })
+        .catch((error: unknown) => error);
+      await vi.waitFor(
+        async () => {
+          const waiting = await db.execute(
+            sql`SELECT pid FROM pg_stat_activity WHERE ${blocker!.pid}::int = ANY(pg_blocking_pids(pid))`,
+          );
+          expect(waiting).toHaveLength(1);
+        },
+        { timeout: 3_000, interval: 25 },
+      );
+    });
+
+    expect(await outcome).toMatchObject({ code: "UNAUTHORIZED" });
     expect(await kinds(workout.id)).toEqual([]);
   });
 

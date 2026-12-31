@@ -1492,7 +1492,7 @@ export const eventInstanceRouter = {
       tags: ["event-instance"],
       summary: "Stop chasing a workout's missing backblast",
       description:
-        "Records that a workout with no backblast shouldn't be chased for one. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.",
+        "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.",
     })
     .output(
       z.object({

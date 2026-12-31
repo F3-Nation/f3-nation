@@ -8007,7 +8007,7 @@
     },
     "/v1/event-instance/id/{id}/backblast-dismissal": {
       "post": {
-        "description": "Records that a workout with no backblast shouldn't be chased for one. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "description": "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
         "operationId": "eventInstance.dismissBackblast",
         "parameters": [
           {

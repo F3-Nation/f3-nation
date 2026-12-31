@@ -171,9 +171,9 @@ export const eventInstances = pgTable(
 );
 
 /**
- * A workout nobody should be asked for a backblast on, and why. `already_posted`: its Q said the backblast was already
- * posted, so reminders stop. `removed_from_list`: it was taken off the region's Missing Backblasts list. A workout can
- * have both, and neither implies the other.
+ * One way a workout's missing backblast is no longer chased. `already_posted`: its Q said the backblast was already
+ * posted, so scheduled reminders stop. `removed_from_list`: it was taken off the region's Missing Backblasts list. A
+ * workout can have both, and neither implies the other.
  */
 export const backblastDismissals = pgTable(
   "backblast_dismissals",

@@ -1273,12 +1273,12 @@ class SlackUser(Base):
 
 class BackblastDismissal(Base):
     """
-    A workout nobody should be asked for a backblast on, and why. A workout can have both kinds, and neither implies the
+    One way a workout's missing backblast is no longer chased. A workout can have both kinds, and neither implies the
     other.
 
     Attributes:
         event_instance_id (int): The workout.
-        kind (str): 'already_posted' when its Q said the backblast was already posted, so reminders stop.
+        kind (str): 'already_posted' when its Q said the backblast was already posted, so scheduled reminders stop.
             'removed_from_list' when it was taken off the region's Missing Backblasts list.
         created (datetime): The timestamp when the record was created.
     """

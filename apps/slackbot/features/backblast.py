@@ -896,8 +896,9 @@ def record_cross_post(event_instance_id: int, slack_space_id: int, channel_id: s
 
 
 def dismiss_backblast(event_instance_id: int, kind: str) -> None:
-    """Record through the API that nobody should be asked for this event's backblast. `kind` is `already_posted` or
-    `removed_from_list`. Raises F3ApiError unless the API confirms the save. Repeating it is safe."""
+    """Record one kind of missing-backblast dismissal through the API: `already_posted` stops the Q's scheduled
+    reminders, `removed_from_list` takes the event off the region's Missing Backblasts list. Neither implies the other.
+    Raises F3ApiError unless the API confirms the save. Repeating it is safe."""
     saved = get_f3_api_client().post(
         f"/v1/event-instance/id/{event_instance_id}/backblast-dismissal", json={"kind": kind}
     )

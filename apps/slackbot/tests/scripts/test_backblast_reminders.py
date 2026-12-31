@@ -1,5 +1,5 @@
 import logging
-from datetime import date, timedelta
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -60,7 +60,7 @@ def test_a_dismissal_that_is_not_saved_raises_and_keeps_the_buttons(monkeypatch,
 @postgres_fixture.requires_postgres
 def test_only_an_already_posted_dismissal_stops_the_reminder(isolated_postgres, monkeypatch):
     monkeypatch.setattr(backblast_reminders, "get_session", postgres_fixture.data_model_utils.get_session)
-    yesterday = date.today() - timedelta(days=1)
+    yesterday = backblast_reminders.current_date_cst() - timedelta(days=1)
     for event_id in (100, 101, 102, 103):
         seed_event(isolated_postgres, start_date=yesterday, event_id=event_id)
     dismiss(isolated_postgres, 101, "already_posted")
