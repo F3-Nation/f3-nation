@@ -14,7 +14,7 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="${GH_REPO:-F3-Nation/f3-nation}"
 WORKFLOW="pr-sandbox-test.yml"
-MAX_RUNS=3          # per commit, counting reruns
+MAX_RUNS=3          # per commit, counting reruns that reach the test
 MAX_INPUT=65000     # GitHub refuses 65,535 characters or more across all inputs
 MAX_FAILED_READS=5  # in a row, while waiting for a run
 MAX_ZIP=20971520    # bytes; an honest run is a few megabytes
@@ -31,21 +31,32 @@ require_run_id() { [[ "$1" =~ ^[0-9]+$ ]] || die "'$1' isn't a run id"; }
 # or no answer from GitHub. A team isn't expanded, so its members can't start a run.
 codeowners() {
   gh api "repos/$REPO/contents/.github/CODEOWNERS?ref=main" -H "Accept: application/vnd.github.raw" \
-    | jq -Rnce '[inputs | sub("#.*"; "") | scan("(?:^|\\s)@([^\\s/]+)(?=\\s|$)")[] | ascii_downcase]
+    | jq -Rnce '[inputs | sub("#.*"; "") | [scan("\\S+")][1:][] # the first word is a file pattern
+        | select(test("^@[^/]+$")) | .[1:] | ascii_downcase]
       | unique | select(length > 0)'
 }
 
 # The runs that count toward this commit's limit, for any pull request, as a JSON array. The list
 # isn't filtered by GitHub, which would then give only the newest 1,000. Only runs started by hand
 # on main count: a pull request can change its own copy of the workflow to run by itself, under any
-# title. A run someone else started was refused, so it doesn't use up a codeowner's.
+# title. `untested` lists the attempts that never reached the test, such as a refused one.
 runs_for() {
-  gh api --method GET --paginate "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f per_page=100 \
-    | jq -s --arg title "^PR [1-9][0-9]* at $1\$" --argjson owners "$2" '[.[].workflow_runs[]
+  local runs id untested
+  runs=$(gh api --method GET --paginate "repos/$REPO/actions/workflows/$WORKFLOW/runs" -f per_page=100 \
+    | jq -s --arg title "^PR [1-9][0-9]* at $1\$" '[.[].workflow_runs[]
       | select(.event == "workflow_dispatch" and .head_branch == "main")
-      | select((.display_title | test($title)) and .conclusion != "skipped")
-      | select((.actor.login // "" | ascii_downcase) as $who | $owners | index($who))]'
+      | select((.display_title | test($title)) and .conclusion != "skipped")]') || return 1
+  for id in $(jq '.[].id' <<<"$runs"); do
+    untested=$(gh api --method GET --paginate "repos/$REPO/actions/runs/$id/jobs" -f filter=all -f per_page=100 \
+      | jq -s '[.[].jobs[] | select(.name == "test" and .conclusion == "skipped") | .run_attempt]') || return 1
+    runs=$(jq --argjson id "$id" --argjson untested "$untested" \
+      'map(if .id == $id then .untested = $untested else . end)' <<<"$runs") || return 1
+  done
+  printf '%s\n' "$runs"
 }
+# jq: how many of a run's first $n attempts count.
+# shellcheck disable=SC2016 # jq's variable
+COUNTED='def counted($n): $n - ([.untested[] | select(. <= $n)] | length);'
 
 cmd_start() {
   [ $# -ge 3 ] || die "usage: start <pr> <sha> <check-script> [--browsers <names>] [--maps] [--at-base]"
@@ -72,9 +83,9 @@ cmd_start() {
     || die "only a codeowner can start a test on GitHub, and @$me isn't one"
   head=$(gh api "repos/$REPO/pulls/$pr" --jq .head.sha) || die "can't read PR #$pr"
   [ "$head" = "$sha" ] || die "PR #$pr is now at $head; review the new commits before testing them"
-  used=$(runs_for "$sha" "$owners") || die "can't list earlier runs"
+  used=$(runs_for "$sha") || die "can't list earlier runs"
   # An early answer. The workflow's own count is the one that holds when two people start a run.
-  used=$(jq 'map(.run_attempt) | add // 0' <<<"$used")
+  used=$(jq "$COUNTED"' map(counted(.run_attempt)) | add // 0' <<<"$used")
   [ "$used" -lt "$MAX_RUNS" ] || die "this commit already had $used runs; report the remaining checks as not tested"
 
   body=$(jq -n --arg pr "$pr" --arg sha "$sha" --rawfile checks "$script" --arg browsers "$browsers" \
@@ -103,11 +114,12 @@ cmd_allow() {
   jq -e --argjson owners "$owners" '[.actor, .triggering_actor]
     | all((.login // "" | ascii_downcase) as $who | $owners | index($who))' <<<"$own" >/dev/null \
     || die "only a codeowner can start or rerun a test"
-  runs=$(runs_for "$3" "$owners") || die "can't list earlier runs"
+  runs=$(runs_for "$3") || die "can't list earlier runs"
   # A run that was started again since has a later time, but its earlier attempts still count.
-  used=$(jq -e --argjson own "$own" 'def started: [.run_started_at, .id];
-    map(select(.id != $own.id) | if started < ($own | started) then .run_attempt else .run_attempt - 1 end)
-    | (add // 0) + $own.run_attempt' <<<"$runs") || die "can't count earlier runs"
+  used=$(jq -e --argjson own "$own" "$COUNTED"' def started: [.run_started_at, .id];
+    ($own + {untested: (map(select(.id == $own.id).untested) | first // [])} | counted(.run_attempt)) as $mine
+    | map(select(.id != $own.id) | if started < ($own | started) then counted(.run_attempt) else counted(.run_attempt - 1) end)
+    | (add // 0) + $mine' <<<"$runs") || die "can't count earlier runs"
   [ "$used" -le "$MAX_RUNS" ] || die "this is run $used of one commit, and the limit is $MAX_RUNS"
   echo "ALLOWED run $used of $MAX_RUNS"
 }

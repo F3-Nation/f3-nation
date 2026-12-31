@@ -104,8 +104,8 @@ bash "$S" results <run-id> <pr> <full sha> <new folder>
     check needed the key.
 - `--browsers "chromium webkit"` adds Safari's engine.
 - `--at-base` seeds the database before the pull request's changes, then applies its migrations.
-- One commit gets three runs, counting reruns and other pull requests at that commit, and GitHub
-  stops any more. After that, report the remaining checks as not tested. To repeat a run, use
+- One commit gets three runs, counting reruns and other pull requests at that commit but not runs
+  refused before the test, and GitHub stops any more. After that, report the remaining checks as not tested. To repeat a run, use
   "Re-run all jobs": "Re-run failed jobs" skips the test.
 - Everything the workflow is sent and everything it saves is public. Use invented data, and never
   test or describe a suspected security hole there: follow [`SECURITY.md`](../../../SECURITY.md).
@@ -210,7 +210,7 @@ fails when the workflow loses one of these:
   only workflows on `main` can use. Never put a developer's, preview or production key there.
 - **Read-only tokens**, given only to steps that run before any PR code.
 - **Only codeowners' runs**, checked before the test starts. The three runs and the Maps test key's
-  daily caps are shared, so nobody else can use them up by starting tests.
+  daily caps are shared, so nobody else can use them up.
 - **A limit of three runs for each commit**, checked before the test starts.
 - **`cache-mode: none`**, because trusted builds restore from `main`'s cache.
 - **The workflow on `main`**, so a pull request can't change its own test.

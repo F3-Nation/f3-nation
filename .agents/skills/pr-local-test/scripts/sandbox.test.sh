@@ -65,13 +65,14 @@ mkdir -p "$tmp_dir/bin" "$tmp_dir/gh"
 cat >"$tmp_dir/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 echo "$*" >>"$GH_DIR/calls"
-filter=. path="" version="" filtered=false paginate=false
+filter=. path="" version="" filtered=false paginate=false attempts=latest
 while [ $# -gt 0 ]; do
   case "$1" in
     --jq) filter="$2"; shift ;;
     -H) version="$2"; shift ;;
     --input) cat >"$GH_DIR/sent.json"; shift ;;
     --paginate) paginate=true ;;
+    filter=all) attempts=all ;;
     event=* | status=* | created=* | branch=* | head_sha=*) filtered=true ;;
     repos/* | user) path="$1" ;;
   esac
@@ -90,6 +91,14 @@ case "$path" in
   # GitHub gives only the newest 1,000 runs when the list is filtered.
   */workflows/*/runs) ! $filtered || exit 1; file=runs ;; */pulls/*) file=pull ;;
   */compare/*) file=compare ;; */zip) cat "$GH_DIR/results.zip"; exit ;;
+  */actions/runs/*/jobs)
+    id=${path%/jobs}
+    jobs="$GH_DIR/jobs-${id##*/}.json"
+    [ -f "$jobs" ] || { echo '{"jobs":[]}'; exit; }
+    # GitHub lists only the newest attempt's jobs unless it's asked for all of them.
+    jq -c --arg attempts "$attempts" '(.jobs | map(.run_attempt) | max) as $last
+      | .jobs |= map(select($attempts == "all" or .run_attempt == $last))' "$jobs"
+    exit ;;
   */artifacts) file=artifacts ;; */actions/runs/*) file=run ;; *) exit 1 ;;
 esac
 # The runs come one to a page, and only the first page without --paginate.
@@ -109,10 +118,17 @@ run_json() {
     path: ".github/workflows/pr-sandbox-test.yml", head_branch: "main", head_sha: $main,
     display_title: "PR 7 at \($sha)", head_repository: {full_name: "F3-Nation/f3-nation"}}' | jq "$1" >"$GH_DIR/run.json"
 }
-runs_json() { jq -n --arg t "PR 7 at $sha" --argjson n "$1" '{workflow_runs: [range($n) | {id: ., display_title: $t, conclusion: "success", run_attempt: 1, event: "workflow_dispatch", head_branch: "main", actor: {login: "Amy"}}]}' >"$GH_DIR/runs.json"; }
+runs_json() { jq -n --arg t "PR 7 at $sha" --argjson n "$1" '{workflow_runs: [range($n) | {id: ., display_title: $t, conclusion: "success", run_attempt: 1, event: "workflow_dispatch", head_branch: "main"}]}' >"$GH_DIR/runs.json"; }
 
-printf '%s\n' '# @commented' '* @amy @Bob # @trailing' '/docs/ @Cat @org/team docs@example.com' >"$GH_DIR/CODEOWNERS"
+printf '%s\n' '# @commented' '* @amy @Bob # @trailing' '@pattern @amy' '  @indented @amy' '/docs/ @Cat @org/team docs@example.com' >"$GH_DIR/CODEOWNERS"
 answer user '{"login":"Amy"}'
+# jobs_json <run id> <the test job's result in each attempt...>
+jobs_json() {
+  local id="$1"
+  shift
+  printf '%s\n' "$@" | jq -Rn '{jobs: [foreach inputs as $result (0; . + 1; {name: "allow", conclusion: "success", run_attempt: .},
+    {name: "test", conclusion: $result, run_attempt: .})]}' >"$GH_DIR/jobs-$id.json"
+}
 # shellcheck disable=SC2016 # sent as written
 echo 'check("a", () => {}); // "quotes" $HOME `id`' >"$tmp_dir/plan.mjs"
 answer pull "{\"head\":{\"sha\":\"$sha\"}}"
@@ -126,11 +142,14 @@ jq -e --rawfile plan "$tmp_dir/plan.mjs" --arg sha "$sha" \
 : >"$GH_DIR/calls"
 runs_json 3
 expect "a fourth run of one commit" 1 "already had 3 runs" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
-jq '.workflow_runs[0].actor.login = "dan"' "$GH_DIR/runs.json" >"$tmp_dir/runs" && mv "$tmp_dir/runs" "$GH_DIR/runs.json"
+jobs_json 1 skipped
 expect "a start after a refused run" 0 "RUNS_LEFT=0" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
 : >"$GH_DIR/calls"
 runs_json 1
 jq '.workflow_runs[0].run_attempt = 3' "$GH_DIR/runs.json" >"$tmp_dir/runs" && mv "$tmp_dir/runs" "$GH_DIR/runs.json"
+jobs_json 0 failure skipped skipped
+expect "a start after two refused reruns" 0 "RUNS_LEFT=1" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
+rm "$GH_DIR"/jobs-*.json
 expect "a start after two reruns" 1 "already had 3 runs" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
 expect "a start on another PR at the same commit" 1 "already had 3 runs" sandbox start 8 "$sha" "$tmp_dir/plan.mjs"
 answer pull "{\"head\":{\"sha\":\"$other\"}}"
@@ -145,7 +164,7 @@ head -c 65001 /dev/zero | tr '\0' x >"$tmp_dir/big.mjs"
 expect "an oversized script" 1 "split it into two runs" sandbox start 7 "$sha" "$tmp_dir/big.mjs"
 expect "an unknown browser" 1 "--browsers takes" sandbox start 7 "$sha" "$tmp_dir/plan.mjs" --browsers firefox
 expect "a missing flag value" 1 "--browsers needs a value" sandbox start 7 "$sha" "$tmp_dir/plan.mjs" --browsers
-for who in dan commented trailing org team org/team example.com am amyx; do
+for who in dan commented trailing pattern indented org team org/team example.com am amyx; do
   answer user "{\"login\":\"$who\"}"
   expect "a start by $who" 1 "only a codeowner can start" sandbox start 7 "$sha" "$tmp_dir/plan.mjs"
 done
@@ -183,13 +202,10 @@ allow() {
     '{workflow_runs: ($others + [$own[0] + {display_title: $t, conclusion: null},
       {id: 1, run_attempt: 9, run_started_at: "0", display_title: "PR 7 at x", conclusion: "success"},
       {id: 2, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "skipped"}]
-      | map({event: "workflow_dispatch", head_branch: "main", actor: {login: "Cat"}} + .)
+      | map({event: "workflow_dispatch", head_branch: "main"} + .)
       # A pull request can change its own copy of the workflow to run by itself, under any title.
       | . + [{event: "pull_request", head_branch: "main"}, {event: "workflow_dispatch", head_branch: "other"}
-        | . + {id: 3, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "success", actor: {login: "amy"}}]
-      # The workflow refused this one.
-      + [{id: 4, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "failure", event: "workflow_dispatch",
-        head_branch: "main", actor: {login: "dan"}}])}' >"$GH_DIR/runs.json"
+        | . + {id: 3, run_attempt: 9, run_started_at: "0", display_title: $t, conclusion: "success"}])}' >"$GH_DIR/runs.json"
   sandbox allow "$id" "${ALLOW_PR:-7}" "$sha"
 }
 expect "a first run" 0 "ALLOWED run 1 of 3" allow 10 1 T1
@@ -204,6 +220,15 @@ mv "$tmp_dir/owners" "$GH_DIR/CODEOWNERS"
 expect "a third rerun" 1 "this is run 4" allow 10 4 T4
 expect "a rerun after two later runs" 1 "this is run 4" allow 10 2 T4 "11 1 T2" "12 1 T3"
 expect "a run before an older one's rerun" 0 "ALLOWED run 3 of 3" allow 12 1 T3 "10 2 T4" "11 1 T2"
+jobs_json 10 success skipped skipped
+jobs_json 11 skipped success
+expect "a run after refused ones" 0 "ALLOWED run 3 of 3" allow 12 1 T9 "10 3 T1" "11 2 T2"
+expect "a run before another's refused rerun ends" 0 "ALLOWED run 2 of 3" allow 12 1 T3 "10 3 T4"
+expect "a rerun after its own refused one" 0 "ALLOWED run 2 of 3" allow 10 4 T4
+rm "$GH_DIR"/jobs-*.json
+echo '{}' >"$GH_DIR/jobs-11.json"
+expect "jobs GitHub won't give" 1 "can't list earlier runs" allow 12 1 T3 "11 1 T1"
+rm "$GH_DIR"/jobs-*.json
 rm "$GH_DIR/runs.json"
 expect "a history GitHub won't give" 1 "can't list earlier runs" sandbox allow 10 7 "$sha"
 echo '{"message":"no"}' >"$GH_DIR/runs.json"
