@@ -9,18 +9,20 @@ get the monthly suggestion to change their home region. It also keeps which
 follow-ups about an FNG who hasn't joined Slack were already sent to his
 contacts. Any app that sends these messages then follows the same rules.
 
-The Slack bot keeps its own copy of both in `users.meta`, and the API doesn't
-read it. An app must not send reminders from these endpoints until those values
-are in the tables below: it would nudge people who opted out in Slack and repeat
-reminders the bot already sent.
+The Slack bot sends both. `users.meta` can still hold
+`home_region_nudge_opt_out` and `fng_reminders_sent`, but the bot and the API
+don't read them. They use only the tables below.
 
 ## 2. Context & links
 
-- App affected: API.
+- Apps affected: API and Slack bot.
 - Key code: [reminder endpoints](../../packages/api/src/router/reminder.ts),
   [a member's own preferences](../../packages/api/src/router/me/index.ts), the
   [list of preferences](../../packages/api/src/lib/preferences.ts) and the
   [list of reminders and their rules](../../packages/api/src/lib/reminders.ts).
+  In the bot, the [FNG reminder job](../../apps/slackbot/scripts/fng_reminders.py)
+  and the [home-region nudge](../../apps/slackbot/scripts/home_region_nudge.py),
+  whose own rules are in [its spec](slack-home-region-nudges.md).
 - Store: `user_preferences` and `reminder_deliveries` in the
   [database schema](../../packages/db/drizzle/schema.ts).
 - Who acts on a call: [ADR 0006](../adr/0006-first-party-app-acts-for-a-user.md).
@@ -61,6 +63,15 @@ endpoint.
   deleted by a later claim that finds something to send, once they are too old
   to affect one.
 
+- **AC-9** — GIVEN the Slack bot claimed a reminder for two contacts WHEN one
+  message definitely isn't delivered THEN the bot releases only that claim. A
+  claim whose message may have arrived is kept, so a reminder can be lost but
+  isn't repeated.
+- **AC-10** — GIVEN a claim the Slack bot can't make THEN it sends nothing about
+  that FNG, goes on to the next one, and reports the run as incomplete at the
+  end. It reports the same when it can't release a claim. A message Slack
+  refuses doesn't make the run incomplete, because the next run retries it.
+
 ## 5. Roles & authorization (RBAC)
 
 | Action                                                           | Allowed                                                                                                                            | Explicitly denied                                                                   |
@@ -90,3 +101,12 @@ endpoint.
   the preference.
 - `api.preference.invalid_saved_value`: a saved preference didn't fit its schema,
   so its default was used, with the user id and the preference.
+- `fng.reminder_failed` (Slack bot): a claim or a send failed for one FNG, with
+  his user id and, for an API error, the HTTP status.
+- `fng.reminder_hand_back_failed` (Slack bot): a release couldn't be confirmed,
+  so those contacts may not be retried, with the claim ids, the FNG's user
+  id and the HTTP status. After a 4xx the release wasn't saved; after a server
+  error or no response (0) it may have been.
+- `slack.home_region_nudge.preference_failed` (Slack bot): a member's preferences
+  couldn't be read, so they weren't nudged, with their user id
+  and the HTTP status.

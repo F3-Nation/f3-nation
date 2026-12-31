@@ -283,6 +283,21 @@ class F3ApiClientTest(unittest.TestCase):
         self.assertEqual(call.kwargs["json"], {"f3Name": "Pax"})
         self.assertEqual(call.kwargs["headers"], {"acting-user-id": "20"})
 
+    def test_put_sends_the_acting_user_and_body(self):
+        with patch("infrastructure.api_client.client.requests.Session") as mock_session_cls:
+            mock_session = MagicMock()
+            mock_session_cls.return_value = mock_session
+            mock_session.put.return_value = self._make_response(json_payload={"user": {"id": 20}})
+
+            with patch.dict(os.environ, {"F3_API_KEY": "test-key", "F3_API_ACT_FOR_USERS": "true"}, clear=True):
+                result = F3ApiClient().put("/v1/me/preferences/k", json={"value": False}, acting_user_id=20)
+
+        self.assertEqual(result, {"user": {"id": 20}})
+        call = mock_session.put.call_args
+        self.assertEqual(call.args[0], "https://api.f3nation.com/v1/me/preferences/k")
+        self.assertEqual(call.kwargs["json"], {"value": False})
+        self.assertEqual(call.kwargs["headers"], {"acting-user-id": "20"})
+
     def test_get_f3_api_client_returns_singleton(self):
         with patch("infrastructure.api_client.client.F3ApiClient") as mock_client_cls:
             first_client = MagicMock()

@@ -38,7 +38,7 @@ describe("securityHeaders", () => {
       const csp = toRecord(securityHeaders({ frame }))[
         "Content-Security-Policy"
       ];
-      if (csp !== undefined) expect(csp).toBe("frame-ancestors 'none'");
+      expect([undefined, "frame-ancestors 'none'"]).toContain(csp);
     }
   });
 
