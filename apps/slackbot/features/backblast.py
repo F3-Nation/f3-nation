@@ -902,7 +902,7 @@ def dismiss_backblast(event_instance_id: int, kind: str) -> None:
     saved = get_f3_api_client().post(
         f"/v1/event-instance/id/{event_instance_id}/backblast-dismissal", json={"kind": kind}
     )
-    if saved != {"eventInstanceId": event_instance_id, "kind": kind}:
+    if safe_get(saved, "eventInstanceId") != event_instance_id or safe_get(saved, "kind") != kind:
         raise F3ApiError(0, "Unexpected response from backblast dismissal")
 
 

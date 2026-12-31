@@ -30,7 +30,8 @@ def _tap_already_posted(client):
 
 def test_dismissing_a_reminder_records_it_and_shows_the_select_q_example(monkeypatch):
     api = MagicMock()
-    api.post.return_value = {"eventInstanceId": 55, "kind": "already_posted"}
+    # A field the bot doesn't use must not make a saved dismissal look failed.
+    api.post.return_value = {"eventInstanceId": 55, "kind": "already_posted", "created": "2026-01-01"}
     monkeypatch.setattr(backblast, "get_f3_api_client", lambda: api)
     client = MagicMock()
 
@@ -44,7 +45,15 @@ def test_dismissing_a_reminder_records_it_and_shows_the_select_q_example(monkeyp
     assert image["alt_text"] == "Select Q Example"
 
 
-@pytest.mark.parametrize("outcome", [F3ApiError(500, "down"), "<html>", {"eventInstanceId": 55, "kind": "other"}])
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        F3ApiError(500, "down"),
+        "<html>",
+        {"eventInstanceId": 55, "kind": "other"},
+        {"eventInstanceId": 56, "kind": "already_posted"},
+    ],
+)
 def test_a_dismissal_that_is_not_saved_raises_and_keeps_the_buttons(monkeypatch, outcome):
     api = MagicMock()
     api.post.side_effect = [outcome]
