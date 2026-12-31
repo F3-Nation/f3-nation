@@ -278,6 +278,93 @@ checkGrep(
   "AGENTS.md",
 );
 
+// ── Local services ──────────────────────────────────────────────────────────
+
+// Only `- 127.0.0.1:<host>:<container>` items pass. Compose's other forms (a
+// single port, a mapping with `target:`, an inline list) can publish on every
+// interface, and accepting the safe ones would take a YAML parser.
+for (const f of files) {
+  if (!/^(docker-)?compose[^/]*\.ya?ml$/.test(basename(f))) continue;
+  let portsIndent = -1;
+  let itemIndent = -1;
+  (read(f) ?? "").split(/\r?\n/).forEach((line, index) => {
+    const content = line.trim();
+    if (content === "" || content.startsWith("#")) return;
+    const indent = line.length - line.trimStart().length;
+    const flag = () =>
+      fail(
+        `${f}:${index + 1}`,
+        `publish local ports as 127.0.0.1:<host port>:<container port>, not on every network interface: ${content}`,
+        "AGENTS.md",
+      );
+    const key = /^ports:\s*(.*)$/.exec(content);
+    if (key) {
+      portsIndent = indent;
+      itemIndent = -1;
+      if (key[1] !== "" && !key[1].startsWith("#")) flag();
+      return;
+    }
+    if (portsIndent === -1) return;
+    const isItem = /^-(\s|$)/.test(content);
+    if (indent < portsIndent || (indent === portsIndent && !isItem)) {
+      portsIndent = -1;
+      return;
+    }
+    if (itemIndent === -1) itemIndent = indent;
+    if (isItem && indent === itemIndent) {
+      if (!/^-\s+["']?127\.0\.0\.1:/.test(content)) flag();
+    }
+  });
+}
+
+// Each `next dev` or `next start` needs the flag itself: one passed to another
+// command in the script does nothing. When the flag repeats, Next uses the last.
+// Quoting or a comment from there on is refused, because this doesn't read shell
+// syntax and could take text inside it for the command.
+const commandsIn = (script) => script.split(/&&|\|\||[;|&\n]/);
+
+function nextOnEveryInterface(script) {
+  if (/\bnext\s+(?:dev|start)\b[^]*["'`\\#]/.test(script)) return true;
+  return commandsIn(script).some((command) => {
+    const next = /\bnext\s+(?:dev|start)\b(.*)$/.exec(command);
+    if (!next) return false;
+    const hosts = [...next[1].matchAll(/\s(?:-H|--hostname)(?:\s+|=)(\S+)/g)];
+    return hosts.at(-1)?.[1] !== "127.0.0.1";
+  });
+}
+
+// apps/api listens on every interface unless F3_API_HOST is set, which a
+// deployment needs. The whole script must have this one form: plain settings, the
+// host, then a single command that ends in the server's file. This doesn't read
+// shell syntax, so anything else could hide a server with another address.
+const API_ON_LOOPBACK =
+  /^(?:[A-Za-z_]\w*=[\w.:/${}-]* +)*F3_API_HOST=127\.0\.0\.1 pnpm with-env tsx(?: [\w./=-]+)* src\/server\.ts$/;
+
+for (const f of files.filter((f) => basename(f) === "package.json")) {
+  const text = read(f);
+  if (text === null) continue;
+  const scripts = JSON.parse(text).scripts ?? {};
+  if (
+    f === "apps/api/package.json" &&
+    !API_ON_LOOPBACK.test(scripts.dev ?? "")
+  ) {
+    fail(
+      f,
+      "scripts.dev must be one command, `F3_API_HOST=127.0.0.1 pnpm with-env tsx … src/server.ts` after any plain settings, so the API binds only to loopback",
+      "AGENTS.md",
+    );
+  }
+  for (const [name, script] of Object.entries(scripts)) {
+    if (nextOnEveryInterface(script)) {
+      fail(
+        f,
+        `scripts.${name} must run next with a plain -H 127.0.0.1 and no quotes or comment after it, or every device on the network could reach it`,
+        "AGENTS.md",
+      );
+    }
+  }
+}
+
 // ── Docker and runtime pins ─────────────────────────────────────────────────
 
 const nvmrc = (read(".nvmrc") ?? "").trim();

@@ -11,7 +11,21 @@ from features import connect
 from utilities.database.orm import SlackSettings
 
 
-def test_connection_request_metadata_does_not_include_bot_token(monkeypatch):
+def _org_42_named(name):
+    """Stands in for `DbManager.find_first_record`: only a lookup of org 42 finds a row."""
+
+    def find_first_record(cls, filters):
+        assert cls is connect.Org
+        [org_filter] = filters
+        return SimpleNamespace(name=name) if org_filter.right.value == 42 else None
+
+    return find_first_record
+
+
+def test_connection_request_carries_the_full_region_name_and_no_bot_token(monkeypatch):
+    # The picker shortens a long name, and the admins approve by the name they read.
+    full_name = "R" * 76
+    monkeypatch.setattr(connect.DbManager, "find_first_record", _org_42_named(full_name))
     sent = {}
     monkeypatch.setattr(connect, "LOCAL_DEVELOPMENT", False)
 
@@ -34,7 +48,7 @@ def test_connection_request_metadata_does_not_include_bot_token(monkeypatch):
                             "type": "external_select",
                             "selected_option": {
                                 "value": "42",
-                                "text": {"type": "plain_text", "text": "Region 42"},
+                                "text": {"type": "plain_text", "text": "R" * 74 + "…"},
                             },
                         }
                     },
@@ -58,10 +72,11 @@ def test_connection_request_metadata_does_not_include_bot_token(monkeypatch):
     assert metadata["event_payload"] == {
         "user_id": "U_REQUESTER",
         "region_id": "42",
-        "region_name": "Region 42",
+        "region_name": full_name,
         "migration_date": "2026-10-23",
         "team_id": "TREQUESTER",
     }
+    assert f"Region: {full_name}" in str([block.to_dict() for block in sent["blocks"]])
     assert "requestor_bot_token" not in str(metadata)
     buttons = sent["blocks"][-1].to_dict()
     assert "requester-secret" not in str(buttons)
@@ -368,6 +383,7 @@ def _patch_approval_flow(monkeypatch, requester_client):
 
 
 def test_admin_notification_uses_admin_team_client(monkeypatch):
+    monkeypatch.setattr(connect.DbManager, "find_first_record", _org_42_named("Region 42"))
     monkeypatch.setattr(connect, "LOCAL_DEVELOPMENT", False)
     monkeypatch.setenv("ADMIN_TEAM_ID", "T_ADMIN")
     monkeypatch.setenv("ADMIN_CHANNEL_ID", "C_ADMIN_POSTS")
@@ -408,7 +424,36 @@ def test_admin_notification_uses_admin_team_client(monkeypatch):
     requester_client.chat_postMessage.assert_not_called()
 
 
+def test_a_request_for_a_region_that_is_gone_still_reaches_the_admins(monkeypatch):
+    monkeypatch.setattr(connect, "LOCAL_DEVELOPMENT", False)
+    monkeypatch.setattr(connect.DbManager, "find_first_record", _org_42_named("Region 42"))
+    monkeypatch.setenv("ADMIN_TEAM_ID", "T_ADMIN")
+    monkeypatch.setenv("ADMIN_CHANNEL_ID", "C_ADMIN_POSTS")
+    admin_client = MagicMock()
+    monkeypatch.setattr(connect, "slack_client_for_team", lambda team_id: admin_client)
+    client = MagicMock()
+    client.users_info.return_value = {"user": {"profile": {"display_name": "Pax"}}}
+    option = {"value": "41", "text": {"type": "plain_text", "text": "Gone region"}}
+    values = {
+        connect.SELECT_REGION: {connect.SELECT_REGION: {"type": "external_select", "selected_option": option}},
+        connect.MIGRATION_DATE: {connect.MIGRATION_DATE: {"type": "datepicker", "selected_date": "2026-10-23"}},
+    }
+    body = {
+        "team": {"id": "TREQUESTER", "domain": "requester"},
+        "user": {"id": "U_REQUESTER"},
+        "view": {"id": "V_CURRENT", "previous_view_id": "V_PREVIOUS", "state": {"values": values}},
+    }
+
+    connect.handle_existing_region_selection(
+        body, client, MagicMock(), {}, SlackSettings(team_id="TREQUESTER", bot_token="x")
+    )
+
+    payload = admin_client.chat_postMessage.call_args.kwargs["metadata"]["event_payload"]
+    assert (payload["region_id"], payload["region_name"]) == ("41", "Gone region")
+
+
 def test_admin_team_unset_skips_and_logs(monkeypatch):
+    monkeypatch.setattr(connect.DbManager, "find_first_record", _org_42_named("Region 42"))
     monkeypatch.setattr(connect, "LOCAL_DEVELOPMENT", False)
     monkeypatch.delenv("ADMIN_TEAM_ID", raising=False)
     monkeypatch.setenv("ADMIN_CHANNEL_ID", "C_ADMIN_POSTS")
