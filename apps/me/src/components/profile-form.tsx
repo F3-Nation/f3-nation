@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { cn } from "@acme/ui";
 import { Input } from "@acme/ui/input";
 import { Textarea } from "@acme/ui/textarea";
@@ -37,6 +38,7 @@ export function ProfileForm({
     isFieldDirty,
     dirtyClass: dc,
     updateField,
+    isDirty,
   } = useProfileForm({ user });
 
   return (
@@ -105,8 +107,23 @@ export function ProfileForm({
                   rel="noopener noreferrer"
                   className="text-primary underline hover:text-primary/80"
                 >
-                  Change your email or merge F3 profiles
+                  Change your email
                 </a>
+                {" · "}
+                <Link
+                  href="/account-merge"
+                  onClick={(event) => {
+                    // Leaving this page drops what hasn't been saved.
+                    if (
+                      isDirty &&
+                      !window.confirm("Leave without saving your changes?")
+                    )
+                      event.preventDefault();
+                  }}
+                  className="text-primary underline hover:text-primary/80"
+                >
+                  Merge another F3 account into this one
+                </Link>
               </p>
             </div>
             <div className={cn("space-y-2", dc("f3Name"))}>

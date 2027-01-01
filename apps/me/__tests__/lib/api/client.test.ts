@@ -45,9 +45,14 @@ const mockMe = {
   breakdown: vi.fn(),
 };
 
+const mockAccountMerge = { get: vi.fn() };
+
 vi.mock("@orpc/client", async (importOriginal) => ({
   ...(await importOriginal<typeof OrpcClientModule>()),
-  createORPCClient: vi.fn(() => ({ me: mockMe })),
+  createORPCClient: vi.fn(() => ({
+    me: mockMe,
+    accountMerge: mockAccountMerge,
+  })),
 }));
 vi.mock("@orpc/client/fetch", () => ({
   RPCLink: vi.fn(),
@@ -87,6 +92,55 @@ describe("API client (oRPC)", () => {
     expect(RPCLink).toHaveBeenCalledWith(
       expect.objectContaining({ url: VALIDATED_API_BASE_URL }),
     );
+  });
+
+  describe("account merge calls", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it.each(["getMyMergeRequest", "getMergeClient"] as const)(
+      "%s waits a full minute for the API",
+      async (name) => {
+        mockAccountMerge.get.mockResolvedValue({ request: null });
+        vi.stubGlobal(
+          "fetch",
+          vi.fn<typeof fetch>(
+            (_input, init) =>
+              new Promise((_resolve, reject) => {
+                init?.signal?.addEventListener("abort", () => {
+                  reject(init.signal?.reason as Error);
+                });
+              }),
+          ),
+        );
+        const client = await import("@/lib/api/client");
+        await client[name]();
+        const options = vi.mocked(RPCLink).mock.calls[0]?.[0] as unknown as {
+          fetch: (input: Request) => Promise<Response>;
+        };
+
+        vi.useFakeTimers();
+        const failed = vi.fn();
+        void options
+          .fetch(new Request(`${VALIDATED_API_BASE_URL}/account-merge`))
+          .catch(failed);
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(failed).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(failed).toHaveBeenCalledWith(
+          expect.objectContaining({ name: "TimeoutError" }),
+        );
+      },
+    );
+
+    it("hands back the request itself, and the merge endpoints", async () => {
+      mockAccountMerge.get.mockResolvedValue({ request: { id: 7 } });
+      const client = await import("@/lib/api/client");
+      await expect(client.getMyMergeRequest()).resolves.toEqual({ id: 7 });
+      await expect(client.getMergeClient()).resolves.toBe(mockAccountMerge);
+    });
   });
 
   describe("the link's fetch", () => {

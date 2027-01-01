@@ -34,10 +34,11 @@ src/
 │   ├── profile/page.tsx    — Profile editor (server component)
 │   ├── [year]/page.tsx     — Beatdown Breakdown for a year, e.g. /2026 (server component)
 │   ├── [year]/layout.tsx   — 404s an address that names no year, ahead of the loading screen
-│   ├── account-merge/decline/ — Public "This wasn't me" page of an account merge email
+│   ├── account-merge/      — Merges the user's other accounts into this one (server component)
+│   │   └── decline/        — Public "This wasn't me" page of an account merge email
 │   ├── breakdown/page.tsx  — Forwards to the year worth showing today
 │   └── api/
-│       ├── account-merge/  — Views and declines a merge with the email link's token
+│       ├── account-merge/  — Runs a step of the user's merge; decline/ uses the email link's token
 │       ├── auth/           — OAuth login/callback/me/logout routes
 │       └── profile/        — Profile CRUD (GET/PATCH, avatar, roles, positions)
 ├── components/
@@ -46,6 +47,7 @@ src/
 │   ├── region-select.tsx   — Searchable region dropdown
 │   ├── role-list.tsx       — Role badges with remove buttons
 │   ├── position-list.tsx   — Position badges with remove buttons
+│   ├── account-merge/      — The merge page: start form, email cards, preview
 │   ├── breakdown/          — The Breakdown story: stage, shared motion helpers and
 │   │                         one folder per animated scene under scenes/ (client)
 │   ├── navbar.tsx          — Top navigation bar
@@ -75,6 +77,7 @@ src/
 - `client.me.profile()` — Load authenticated user's profile (user fields + roles + positions)
 - `client.me.regions()` — List every region; offer only those with `isHomeRegionEligible` as new choices
 - `client.me.breakdown({ year })` — The user's own year in review ([spec](../../docs/specs/me-breakdown-page.md))
+- `client.accountMerge.*` — The user's own account merge ([spec](../../docs/specs/account-merge.md))
 - `client.me.updateProfile(payload)` — Update user profile fields
 - `client.me.deleteRole({ orgId, roleId })` — Remove a role from the user
 - `client.me.deletePosition({ orgId, positionId })` — Remove a position from the user
