@@ -44,8 +44,7 @@ const assertNamesClient = (headers: Headers | null | undefined) => {
 };
 
 // F3's Staging test addresses, which reach a shared group. Anything else there
-// may belong to a real person, so it is refused, including the Slack bot's
-// +fng- and +pending- addresses.
+// may belong to a real person, so it is refused.
 const STAGING_SINK_ADDRESS =
   /^dev\.staging-email-sink\+[1-9]\d*@f3nation\.com$/i;
 

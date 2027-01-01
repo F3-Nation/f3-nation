@@ -77,7 +77,7 @@ it is kept is up to the tool that holds it.
 
 - **AC-11** — GIVEN a ticket was created and the email can be sent WHEN the API answers THEN it has
   emailed the type, message, reference and any link to the account email of a
-  signed-in person, as it was when they signed in, or to an API key's contact
+  signed-in person, as their session carries it, or to an API key's contact
   email, and `emailSent` is true.
   No email is sent when there is no ticket.
 - **AC-12** — GIVEN the email fails, or takes more than 5 seconds, WHEN the
