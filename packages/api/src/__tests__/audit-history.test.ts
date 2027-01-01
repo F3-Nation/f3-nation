@@ -409,9 +409,7 @@ describe("audit history migration (#664)", () => {
           );
         }
         expect(repaired).toEqual(
-          change === "rename"
-            ? [{ row_id: "1:2" }, { row_id: "1:4" }]
-            : null,
+          change === "rename" ? [{ row_id: "1:2" }, { row_id: "1:4" }] : null,
         );
       }),
   );
