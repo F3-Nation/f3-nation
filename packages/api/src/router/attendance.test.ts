@@ -4238,6 +4238,45 @@ describe("Attendance Router", () => {
       expect(await plannedQHolders(eventInstanceId)).toEqual([userId]);
     });
 
+    it("should create the Q when the record that skipped the insert is gone", async () => {
+      const eventInstanceId = await setUpEvent();
+      const userId = await newUserId();
+      const database = globalThis.db;
+      if (!database) throw new Error("Database fixture was not initialized");
+
+      // Only the first insert is a stand-in. It is skipped, as if another
+      // request's record had been there; the lookup after it finds no record.
+      const realTransaction = database.transaction.bind(database);
+      const transaction = vi
+        .spyOn(database, "transaction")
+        .mockImplementationOnce((callback, config) =>
+          realTransaction((tx) => {
+            vi.spyOn(tx, "insert").mockReturnValueOnce({
+              values: () => ({
+                onConflictDoNothing: () => ({
+                  returning: () => Promise.resolve([]),
+                }),
+              }),
+            } as never);
+            return callback(tx);
+          }, config),
+        );
+      try {
+        const { attendanceId } = await createTestClient().attendance.takeQ({
+          eventInstanceId,
+          userId,
+        });
+
+        expect(transaction).toHaveBeenCalledTimes(1);
+        expect(await plannedRecordOf(eventInstanceId, userId)).toEqual({
+          id: attendanceId,
+          attendanceType: "q",
+        });
+      } finally {
+        transaction.mockRestore();
+      }
+    });
+
     it("should keep one actual record when another createActual commits first", async () => {
       const eventInstanceId = await setUpEvent();
       const userId = await newUserId();
