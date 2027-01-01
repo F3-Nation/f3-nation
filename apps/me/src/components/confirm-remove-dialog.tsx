@@ -1,5 +1,7 @@
 "use client";
 
+import { useRef } from "react";
+
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,9 +32,20 @@ export function ConfirmRemoveDialog({
   onOpenChange,
   onConfirm,
 }: ConfirmRemoveDialogProps) {
+  // Radix returns the focus only to a dialog's own trigger, and this has none.
+  const opener = useRef<Element | null>(null);
+
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener.current instanceof HTMLElement) opener.current.focus();
+        }}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription className="[overflow-wrap:anywhere]">

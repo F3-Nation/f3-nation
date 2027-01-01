@@ -146,6 +146,9 @@ describe("proving an email", () => {
     expect((button("Merge accounts") as HTMLButtonElement).disabled).toBe(
       !canMerge,
     );
+    expect(
+      screen.queryByText(/once the hold on every old email/) === null,
+    ).toBe(canMerge);
   });
 });
 
