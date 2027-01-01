@@ -78,10 +78,11 @@
 # doesn't wait for. --wait bots returns on any state but draft and bots_pending. --wait ready
 # returns on merged, closed, reply_needed or ready, and waits through
 # resolve_needed like waiting. --wait threads returns like --wait ready, and
-# also on any state whose open_threads is 0, so a merge conflict or a change
-# request doesn't hold it. With --stop-on-open-threads, for a PR whose author
-# never resolves threads (a bot's), it also returns on threads_open, even while
-# bots are pending. Both poll every --interval seconds
+# also on waiting when open_threads is 0, so a merge conflict or a change
+# request doesn't hold it; it still waits through draft and bots_pending. With
+# --stop-on-open-threads, for a PR whose author never resolves threads (a
+# bot's), --wait ready also returns on threads_open, even while bots are
+# pending. Every --wait polls every --interval seconds
 # (default 120) and return `idle` once the PR's last update (a push, comment,
 # review or label) and the start of the wait are both more than --idle seconds
 # (default 259200, three days) ago. --timeout (default: none) ends a wait sooner,
@@ -412,7 +413,7 @@ while :; do
     state="${out%%$'\n'*}"
     case "$mode:$state" in
       *:merged | *:closed | *:reply_needed | *:threads_open | wait-ready:ready | wait-threads:ready) printf '%s\n' "$out"; exit 0 ;;
-      wait-threads:waiting | wait-threads:resolve_needed)
+      wait-threads:waiting)
         ! grep -qx '  open_threads: 0' <<<"$out" || { printf '%s\n' "$out"; exit 0; }
         ;;
       wait-bots:waiting | wait-bots:resolve_needed | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;

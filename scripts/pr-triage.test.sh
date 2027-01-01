@@ -361,6 +361,18 @@ jq -n '
       | .comments.nodes += [{author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-denied sha=abc slack=https://x.slack.com/archives/C1/p1700000000000100 -->",
           createdAt: "2026-10-22T05:00:00Z"}, {author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-approved sha=abc slack=https://x.slack.com/archives/C1/p1700000000000100 -->",
           createdAt: "2026-10-22T06:00:00Z"}]),
+    (pr(305; "impact-approved note then denied"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-approved sha=abc -->",
+          createdAt: "2026-10-22T05:00:00Z"}, {author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-denied sha=abc -->",
+          createdAt: "2026-10-22T06:00:00Z"}]),
+    (pr(306; "impact-denied note, then an approval marker by someone else"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-denied sha=abc -->",
+          createdAt: "2026-10-22T05:00:00Z"}, {author: {login: "passerby"}, body: "Note.\n<!-- pr-review-inline:impact-approved sha=abc -->",
+          createdAt: "2026-10-22T06:00:00Z"}]),
+    (pr(307; "impact denial, an answer, then approval"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-denied sha=abc -->",
+          createdAt: "2026-10-22T05:00:00Z"}, said("someone"; "2026-10-22T06:00:00Z"), {author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-approved sha=abc -->",
+          createdAt: "2026-10-22T07:00:00Z"}]),
     (pr(93; "codeowner'"'"'s local-test note after the push"; "someone") | .reviews.nodes = [inline_review, local_review]
       | .comments.nodes += [{author: {login: "luis"}, body: "Re-ran it.\n<!-- pr-local-test -->\n_written by Model_",
           createdAt: "2026-10-22T05:00:00Z"}]),
@@ -715,6 +727,8 @@ assert_eq "an impact question asks nothing of the author" "false" "$(field_of 30
 assert_eq "an impact approval asks nothing of the author" "false" "$(field_of 302 authorOwes)"
 assert_eq "an impact denial does" "true" "$(field_of 303 authorOwes)"
 assert_eq "a denial replaced by an approval asks nothing" "false" "$(field_of 304 authorOwes)"
+assert_eq "a denial after an approval does" "true" "$(field_of 305 authorOwes)"
+assert_eq "only a codeowner's approval replaces a denial" "true" "$(field_of 306 authorOwes)"
 assert_eq "a codeowner's pr-local-test note doesn't wait on the author" "MANUAL" "$(bucket_of 93)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 93 authorOwes)"
 assert_eq "the author's replies in every thread answer an earlier codeowner comment" "REPLY" "$(bucket_of 94)"
@@ -724,6 +738,7 @@ assert_eq "the author's thread reply answers a codeowner comment though a bot re
 turn_since_of() { board_json | jq -r --argjson n "$1" '.prs[] | select(.number == $n) | .turnSince'; }
 assert_eq "turnSince counts from the author's answer to a codeowner's comment" "2026-10-22T06:00:00Z" \
   "$(turn_since_of 74)"
+assert_eq "the answer to a replaced denial still dates the turn" "2026-10-22T06:00:00Z" "$(turn_since_of 307)"
 assert_eq "turnSince counts from a person's description edit after a mismatch report" "2026-10-22T04:00:00Z" \
   "$(turn_since_of 81)"
 assert_eq "turnSince counts from when the push arrived, not the commit's date" "2026-10-22T06:00:00Z" \

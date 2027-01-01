@@ -130,6 +130,7 @@ reset
 answer 1 HANG
 out="$(run --call-limit 1)"
 check "a hung assistant is stopped and counts as unusable" "unavailable 2 3" "${out%%$'\n'*} $? $(cat "$FX/count")"
+check "the reason says it ran out of time" 1 "$(grep -c 'stopped after running past 1 seconds' <<<"$out")"
 
 reset
 answer 1 STUBBORN

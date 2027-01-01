@@ -51,7 +51,8 @@
 # needed` label after it, or you `mark` a run after it. A ❌ first waits on the author's push.
 # That label also stands in for a local test that never ran.
 #
-# An impact review's question and approval ask nothing of the author; its denial does.
+# An impact review's question and approval ask nothing of the author. Its denial does, until a
+# codeowner's later approval replaces it.
 #
 # The author owes the next move, whatever the threads say, while any of these holds:
 #   - the last local test is ❌ and nothing has been pushed since;
@@ -524,16 +525,18 @@ classify='
             and ((.body // "") | test("<!-- pr-review-inline:impact-approved\\b"))) | .createdAt | ts]
           | max // 0) as $impactApprovedAt
       | [$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
-            and ((.body // "") | test("<!-- pr-[a-z-]+ -->|<!-- pr-review-inline:impact-(review|approved)\\b") | not)
-            and (((.body // "") | test("<!-- pr-review-inline:impact-denied\\b") | not)
-              or (.createdAt | ts) > $impactApprovedAt))
-          | .createdAt | ts] as $ownerCommentTimes
-      | ($ownerCommentTimes | max // 0) as $lastOwnerCommentAt
+            and ((.body // "") | test("<!-- pr-[a-z-]+ -->|<!-- pr-review-inline:impact-(review|approved)\\b") | not))
+          | {at: (.createdAt | ts),
+              denial: ((.body // "") | test("<!-- pr-review-inline:impact-denied\\b"))}] as $ownerComments
+      | [$ownerComments[].at] as $ownerCommentTimes
+      # An approval settles the denial before it, but the answer to that denial still dates the turn.
+      | [$ownerComments[] | select((.denial | not) or .at > $impactApprovedAt) | .at] as $openOwnerCommentTimes
+      | ($openOwnerCommentTimes | max // 0) as $lastOwnerCommentAt
       | ($lastOwnerCommentAt > $authorLastAt) as $commentAwaitingAuthor
       | ($awaitingFixes or $descriptionAwaitingAuthor or $commentAwaitingAuthor) as $authorOwes
       # When the oldest of those still-open requests was made.
       | ([if $awaitingFixes or $descriptionAwaitingAuthor then $lastLocalAt else empty end,
-          if $commentAwaitingAuthor then $ownerCommentTimes[] | select(. > $authorLastAt) else empty end]
+          if $commentAwaitingAuthor then $openOwnerCommentTimes[] | select(. > $authorLastAt) else empty end]
         | min) as $owedSince
       | ([if $awaitingFixes then "local test asked for changes; waiting on a push" else empty end,
           if $descriptionAwaitingAuthor then "local test asked for description fixes" else empty end,

@@ -131,8 +131,10 @@ PR comment. Look in `#codeowners` for the newest impact review message with this
   commit the message names, never the current head. Then
   [check for a decision](#check-for-a-decision). If there is no message, or it names no commit,
   [ask](#ask).
-- **An impact comment with no `slack=`:** if there is a message, edit its link into the comment. If
-  there is none, post the message now and add its link.
+- **An impact comment with no `slack=`:** ignore any message that another impact comment already
+  links to, since its reactions decided an earlier question. If one is left and names a commit, edit
+  its link into the comment, and set the comment's `sha` to that commit. If none is left, or it names
+  no commit, post the message now, then set the comment's link and `sha` from it.
 
 Only a search that worked, and reached back to when the label was added, shows that there is no
 message. With no Slack tool, or when the search fails, post nothing new: say in the report that the

@@ -187,6 +187,7 @@ limited() {
     sleep "$call_limit" &
     nap=$!
     wait "$nap" || exit 0
+    : >"$work/late"
     kill "$cli" 2>/dev/null
     sleep 5 &
     nap=$!
@@ -218,6 +219,7 @@ cli_call() {
 ask() {
   : >"$work/answer"
   : >"$work/err"
+  rm -f "$work/late"
   limited cli_call || return 0
   grep -E '^(NO_SLACK|REACTIONS check=(yes|no) x=(yes|no))[[:space:]]*$' "$work/answer" | tail -n 1
 }
@@ -254,7 +256,9 @@ while :; do
       failures=$((failures + 1))
       said="$(tail -n 1 "$work/answer")"
       [ -n "$said" ] || said="$(tail -n 1 "$work/err")"
-      said="${said:-it printed nothing, or ran past the time limit}"
+      [ ! -e "$work/late" ] ||
+        said="stopped after running past ${call_limit} seconds${said:+; last output: $said}"
+      said="${said:-it printed nothing}"
       echo "decision-watch: $agent: $said" >&2
       [ "$failures" -lt 3 ] ||
         unavailable "no usable answer from $agent three checks running: $said"

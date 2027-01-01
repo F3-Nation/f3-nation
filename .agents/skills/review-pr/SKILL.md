@@ -197,9 +197,11 @@ bots are done. The inline review, and with it the
 [impact review](../pr-review-inline/impact-review.md), also waits for their threads to be closed:
 go on to Step 3 on `ready`, or on any of the other three with no unresolved thread
 (`open_threads`), since a merge conflict or a change request doesn't hold the review. With open
-threads, run the same script with `--wait threads` and the same `--idle`, in the background, and go on
-to Step 3 once its output has `open_threads: 0`. Any other result, or exit 1, is handled as
-[Step 4's table](#what-the-wait-returns) says.
+threads, run the same script with `--wait threads` and the same `--idle`, in the background. Go on to
+Step 3 when its first line is `ready`, or is `waiting` with `open_threads: 0`. Any other first line,
+whatever its `open_threads`, or exit 1, is handled as [Step 4's table](#what-the-wait-returns) says.
+On a [Renovate PR](#renovate-prs) with open threads, don't wait:
+[stop for the reviewer](#stop-for-the-reviewer) and link them.
 
 ## Step 3: Inline review
 
@@ -379,6 +381,8 @@ Stop, say why in plain language, and wait for the reviewer, when:
 - an [impact review](../pr-review-inline/impact-review.md)'s label, `#codeowners` message or PR
   comment failed: say which, and give the message or comment to post, or the label to add (without
   it nothing holds the PR);
+- an impact review's question couldn't be looked up in `#codeowners`: ask the reviewer to search there
+  for the PR's URL, and to give you the message's link or say that there is none;
 - three re-reviews in a row each posted new comments.
 
 When the reviewer answers in this session, go on from where the run stopped. If they start a new
