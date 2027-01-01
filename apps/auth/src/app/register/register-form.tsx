@@ -230,6 +230,7 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
+          reason?: string;
         };
         if (
           res.status === 400 &&
@@ -245,6 +246,11 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
           return;
         }
         setError(data.error ?? "Registration failed. Please try again.");
+        // No answer on this form makes the email usable again.
+        if (data.reason === "email_retired") {
+          clearDraft();
+          setNeedsSignInAgain(true);
+        }
         // A rejected code can't be fixed from this form: keep the answers
         // for this tab and offer a fresh code.
         if (res.status === 401) {

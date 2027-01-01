@@ -7,7 +7,15 @@ import {
 import { lockHomeRegion } from "../lib/lock-home-region";
 import { rejectStravaMetadata } from "../lib/user-metadata";
 import chunk from "lodash/chunk";
-import { and, asc, eq, inArray, schema, sql } from "@acme/db";
+import {
+  and,
+  asc,
+  eq,
+  inArray,
+  RETIRED_EMAIL_SQLSTATE,
+  schema,
+  sql,
+} from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { ERRORS } from "@acme/shared/app/errors";
 import { isValidEmail, queryBooleanSchema } from "@acme/shared/app/functions";
@@ -761,6 +769,13 @@ export const userRouter = {
               if (isDuplicateEmailError(error)) {
                 throw new ORPCError("BAD_REQUEST", {
                   message: `A user with the email address "${_email ?? ""}" already exists. Please use a different email address.`,
+                });
+              }
+              if (getPgError(error)?.code === RETIRED_EMAIL_SQLSTATE) {
+                throw new ORPCError("CONFLICT", {
+                  message:
+                    "This email was merged into another F3 account and can't be used again. Use that account instead.",
+                  data: { reason: "email_retired" },
                 });
               }
               if (["40P01", "55P03"].includes(getPgError(error)?.code ?? "")) {

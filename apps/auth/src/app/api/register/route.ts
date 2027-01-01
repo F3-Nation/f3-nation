@@ -120,6 +120,27 @@ export async function POST(request: NextRequest) {
     });
 
     if (!res.ok) {
+      if (res.status === 409) {
+        const refusal = z
+          .object({ data: z.object({ reason: z.literal("email_retired") }) })
+          .safeParse(
+            await res
+              .clone()
+              .json()
+              .catch(() => null),
+          );
+        if (refusal.success) {
+          logWarn("auth.register.email_retired");
+          return NextResponse.json(
+            {
+              error:
+                "This email was merged into another F3 account, so it can't be used for a new one. Sign in with the email of that account instead.",
+              reason: "email_retired",
+            },
+            { status: 409 },
+          );
+        }
+      }
       if (payload.homeRegionId && (res.status === 400 || res.status === 404)) {
         const failure = z.object({ message: z.string() }).safeParse(
           await res
