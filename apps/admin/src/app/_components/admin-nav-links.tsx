@@ -14,6 +14,7 @@ import {
   LandPlot,
   Mail,
   MapPin,
+  Merge,
   PersonStanding,
   Shield,
   SquareChartGantt,
@@ -160,6 +161,13 @@ export const AdminNavLinks = ({
     {
       label: "Nation Admin",
       type: "section",
+      nationAdminOnly: true,
+    },
+    {
+      href: routes.admin.accountMerges.__path,
+      icon: Merge,
+      label: "Account Merges",
+      type: "link",
       nationAdminOnly: true,
     },
     {

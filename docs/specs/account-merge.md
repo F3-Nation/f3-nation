@@ -27,6 +27,8 @@ unless the retirement is lifted.
   [`packages/api/src/lib/account-merge-slack.ts`](../../packages/api/src/lib/account-merge-slack.ts),
   requests, codes and declines are in
   [`packages/api/src/lib/account-merge-requests.ts`](../../packages/api/src/lib/account-merge-requests.ts),
+  what nation admins do is in
+  [`packages/api/src/lib/account-merge-admin.ts`](../../packages/api/src/lib/account-merge-admin.ts),
   and the endpoints are in
   [`packages/api/src/router/account-merge.ts`](../../packages/api/src/router/account-merge.ts).
   The requester's page is
@@ -224,11 +226,25 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   `READ COMMITTED` isolation level the apps write users with. A
   `REPEATABLE READ` write reads an older snapshot and can miss a retirement
   that commits while it waits.
-- **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be
-  created with it again.
+- **AC-23** — GIVEN a retired email WHEN a nation admin lifts it with a reason
+  THEN a user can be created with it again. The merge itself isn't undone.
 
 ### Nation admin
 
+- **AC-24** — GIVEN a nation admin on Admin's Account Merges page THEN they see
+  open, declined and expired requests with each email's status, and the emails
+  that were merged away. Nobody else can load or change any of it.
+- **AC-25** — GIVEN an old email awaiting a code in an open request WHEN a nation
+  admin overrides it with a reason THEN it enters a 72-hour hold, and codes
+  already sent stop working. Emails go to the old email, with a "This wasn't me"
+  link, and to the requester. If the old email can't be told, the override isn't
+  saved. A decline during the hold behaves as in AC-12. Once the hold ends, the
+  email counts as verified, and the request stays open for at least seven days
+  more. An email that another open request has proven or overridden can't be
+  overridden.
+- **AC-26** — GIVEN a declined email THEN a nation admin cannot override it, and
+  can only clear the decline. The declined request stays closed, and the
+  requester can list the email in a new one.
 - **AC-27** — The caller must verify nation-admin access before recording an
   override, clearing a decline or lifting a retirement. The database requires
   an existing user ID, a non-blank reason and a timestamp when recording the
@@ -263,6 +279,7 @@ SQL, so no app can bypass it.
 | Read, cancel or merge a request, send or enter a code, refresh Slack           | The signed-in requester                                             | Every other user, nation admins and API keys |
 | Open or press Decline                                                          | Whoever holds the link's token (`publicProcedure`)                  | Everyone without it                          |
 | Direct merge                                                                   | Signed-in nation admins (`nationAdminProcedure`)                    | Everyone else, API keys included             |
+| List requests and merged-away emails, override, clear a decline, lift an email | Signed-in nation admins (`nationAdminProcedure`)                    | Everyone else, API keys included             |
 | Insert a user, or change a user's email, to a retired email that is not lifted | Nobody                                                              | Every database role the apps use             |
 
 ## 6. Out of scope / non-goals
@@ -286,6 +303,8 @@ SQL, so no app can bypass it.
   accounts merge with the best credit kept, and every column that references a
   user is accounted for (AC-18).
 - A merge the database refuses changes nothing (AC-28).
+- An override merges only after its hold, and a decline during the hold stops it
+  (AC-25).
 
 ## 8. Observability
 
@@ -294,6 +313,9 @@ SQL, so no app can bypass it.
 - `api.account_merge.request_created`, `code_sent`, `code_verified`,
   `code_rejected`, `cancelled` and `declined` follow a request. They carry
   user, request and email row IDs.
+- `api.account_merge.override_started`, `decline_cleared` and
+  `retirement_lifted` carry the admin's ID. `override_notice_failed` means the
+  old email could not be told and the override was taken back.
 - `api.account_merge.code_send_failed` and `api.account_merge.notice_failed`
   mean an email was not delivered to the mail server. They leave out the mail
   error, which can hold an address.

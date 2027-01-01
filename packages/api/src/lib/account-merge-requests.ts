@@ -75,6 +75,7 @@ export const MergeRequestRefusal = {
   emailInOpenRequest: "email_in_open_request",
   emailsNotProven: "emails_not_proven",
   listedInOpenRequest: "listed_in_open_request",
+  notDeclined: "not_declined",
   requestClosed: "request_closed",
   requestOpen: "request_open",
   slackCheckedRecently: "slack_checked_recently",
@@ -94,9 +95,9 @@ export const refuse = (
   details: Record<string, unknown> = {},
 ) => new ORPCError(code, { message, data: { reason, ...details } });
 
-const utcNow = sql`timezone('utc'::text, now())`;
+export const utcNow = sql`timezone('utc'::text, now())`;
 /** The database stores UTC timestamps without a zone. */
-const toIso = (value: string) =>
+export const toIso = (value: string) =>
   new Date(`${value.replace(" ", "T")}Z`).toISOString();
 
 // ---------------------------------------------------------------------------
@@ -121,12 +122,12 @@ const hashCode = (emailId: number, code: string) =>
  * Derived from the row, so the link in every email about one old address stays
  * the same and an earlier email's link keeps working.
  */
-const declineToken = (emailId: number) =>
+export const declineToken = (emailId: number) =>
   createHmac("sha256", secret())
     .update(`account-merge-decline:${emailId}`)
     .digest("base64url");
 
-const hashToken = (token: string) =>
+export const hashToken = (token: string) =>
   createHash("sha256").update(token).digest("hex");
 
 const sameHash = (a: string, b: string) =>
@@ -148,10 +149,10 @@ export const expireRequests = (db: AppDb, where?: SQL) =>
       and(eq(requests.status, "open"), lte(requests.expiresAt, utcNow), where),
     );
 
-const notFound = () =>
+export const notFound = () =>
   new ORPCError("NOT_FOUND", { message: "Merge request not found." });
 
-const requestClosed = (status: RequestRow["status"]) =>
+export const requestClosed = (status: RequestRow["status"]) =>
   refuse(
     "CONFLICT",
     MergeRequestRefusal.requestClosed,
@@ -345,7 +346,7 @@ export const getMergeRequest = async (
  * Several open requests can list one email. This makes the ones proving it, or
  * counting the codes sent to it, wait for each other.
  */
-const lockEmail = (tx: MergeTx, email: string) =>
+export const lockEmail = (tx: MergeTx, email: string) =>
   tx.execute(
     sql`SELECT pg_advisory_xact_lock(hashtext(${`account-merge:${email.toLowerCase()}`}))`,
   );
@@ -530,7 +531,7 @@ const clearCodes = (tx: MergeTx, requestId: number) =>
     .set({ codeHash: null, codeExpiresAt: null })
     .where(eq(requestEmails.requestId, requestId));
 
-const getAccountName = async (db: AppDb | MergeTx, userId: number) => {
+export const getAccountName = async (db: AppDb | MergeTx, userId: number) => {
   const [user] = await db
     .select({ email: schema.users.email, f3Name: schema.users.f3Name })
     .from(schema.users)
@@ -577,7 +578,10 @@ export const cancelMergeRequest = async (
       .where(
         and(
           eq(requestEmails.requestId, requestId),
-          sql`cardinality(${requestEmails.codeSentAt}) > 0`,
+          or(
+            sql`cardinality(${requestEmails.codeSentAt}) > 0`,
+            isNotNull(requestEmails.overrideAt),
+          ),
         ),
       );
     await clearCodes(tx, requestId);
