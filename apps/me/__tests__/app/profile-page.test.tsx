@@ -16,9 +16,14 @@ vi.mock("@/lib/auth/server", () => ({
   requireAuth: vi.fn().mockResolvedValue({ userId: 42 }),
 }));
 vi.mock("@/lib/api/client", async () => {
-  const { isNotFoundApiError } =
+  const { isNotFoundApiError, isUnauthorizedApiError } =
     await vi.importActual<typeof ClientModule>("@/lib/api/client");
-  return { getMyProfile, getRegions, isNotFoundApiError };
+  return {
+    getMyProfile,
+    getRegions,
+    isNotFoundApiError,
+    isUnauthorizedApiError,
+  };
 });
 vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("next/navigation", () => ({ redirect }));
@@ -91,8 +96,11 @@ describe("ProfilePage", () => {
     expect(logWarn).not.toHaveBeenCalled();
   });
 
-  it("still sends a missing user to the sign-in screen", async () => {
-    getMyProfile.mockRejectedValue(new ORPCError("NOT_FOUND", { status: 404 }));
+  it.each([
+    ["missing", "NOT_FOUND"],
+    ["merged-away", "UNAUTHORIZED"],
+  ])("sends a %s user to the sign-in screen", async (_user, code) => {
+    getMyProfile.mockRejectedValue(new ORPCError(code));
 
     await expect(renderPage()).rejects.toThrow(
       "NEXT_REDIRECT /?error=user_not_found",

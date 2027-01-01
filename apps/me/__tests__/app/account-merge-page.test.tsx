@@ -2,6 +2,7 @@ import { ORPCError } from "@orpc/client";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AccountMergePage from "@/app/account-merge/page";
+import type * as ClientModule from "@/lib/api/client";
 import { logWarn } from "@/lib/logging";
 import { mergeRequest } from "../fixtures/merge-request";
 
@@ -9,7 +10,16 @@ const { getMyMergeRequest, requireAuth } = vi.hoisted(() => ({
   getMyMergeRequest: vi.fn(),
   requireAuth: vi.fn(),
 }));
-vi.mock("@/lib/api/client", () => ({ getMyMergeRequest }));
+vi.mock("@/lib/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof ClientModule>()),
+  getMyMergeRequest,
+}));
+vi.mock("next/navigation", () => ({
+  redirect: (url: string) => {
+    throw new Error(`NEXT_REDIRECT ${url}`);
+  },
+}));
+vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/lib/auth/server", () => ({ requireAuth }));
 vi.mock("@/lib/logging", () => ({ logError: vi.fn(), logWarn: vi.fn() }));
 
@@ -52,4 +62,11 @@ describe("AccountMergePage", () => {
       code: "FORBIDDEN",
     });
   });
+});
+
+it("sends someone whose account was merged away to the sign-in screen", async () => {
+  getMyMergeRequest.mockRejectedValue(new ORPCError("UNAUTHORIZED"));
+  await expect(AccountMergePage()).rejects.toThrow(
+    "NEXT_REDIRECT /?error=user_not_found",
+  );
 });

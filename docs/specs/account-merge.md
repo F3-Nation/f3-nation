@@ -212,6 +212,8 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   browser won't send there without a permission Me doesn't give.
 - **AC-33** — GIVEN a merge whose answer is lost WHEN the page asks again THEN
   it shows how the request ended, and never reports a finished merge as failed.
+- **AC-34** — GIVEN a browser still signed in to an account that was merged away
+  WHEN it opens Me's profile or merge page THEN it gets the sign-in screen.
 
 ### Retired emails
 

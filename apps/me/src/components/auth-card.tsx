@@ -21,6 +21,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   csrf_mismatch: "Security validation failed. Please try again.",
   missing_code_verifier: "Login session expired. Please try again.",
   token_exchange_failed: "Authentication failed. Please try again.",
+  user_not_found:
+    "We can't find your account. If it was merged, sign in with the email you kept.",
   userinfo_failed: "Unable to retrieve your account. Please try again.",
 };
 

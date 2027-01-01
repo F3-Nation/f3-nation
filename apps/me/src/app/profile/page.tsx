@@ -1,5 +1,10 @@
 import { requireAuth } from "@/lib/auth/server";
-import { getMyProfile, getRegions, isNotFoundApiError } from "@/lib/api/client";
+import {
+  getMyProfile,
+  getRegions,
+  isNotFoundApiError,
+  isUnauthorizedApiError,
+} from "@/lib/api/client";
 import { ORPCError } from "@orpc/client";
 import Image from "next/image";
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";
@@ -39,7 +44,8 @@ export default async function ProfilePage() {
   try {
     user = await getMyProfile();
   } catch (err) {
-    if (isNotFoundApiError(err)) {
+    // The API refuses the session of an account that was merged away.
+    if (isNotFoundApiError(err) || isUnauthorizedApiError(err)) {
       logWarn("me.profile.user_not_found", {
         sessionUserId: session.userId,
         apiBaseUrl: env.F3_API_BASE_URL,

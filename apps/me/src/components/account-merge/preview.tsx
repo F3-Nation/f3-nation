@@ -82,7 +82,14 @@ function Lines({ lines }: { lines: string[] }) {
 }
 
 /** What merging the proven accounts does, and what it loses. */
-export function Preview({ summary }: { summary: MergeSummary }) {
+export function Preview({
+  summary,
+  partial,
+}: {
+  summary: MergeSummary;
+  /** Whether other old emails aren't proven yet, so it can still grow. */
+  partial: boolean;
+}) {
   const moved = movedLines(summary);
   const duplicates = duplicateLines(summary);
   const losing = summary.oldAccounts.filter(
@@ -94,6 +101,12 @@ export function Preview({ summary }: { summary: MergeSummary }) {
         <CardTitle className="text-base">What will happen</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4 text-sm [overflow-wrap:anywhere]">
+        {partial && (
+          <p>
+            This covers only the emails you have proven so far. Prove the others
+            to see the rest.
+          </p>
+        )}
         <section className="space-y-2">
           <h3 className="font-semibold">
             Moves to {summary.keptAccount.email}
