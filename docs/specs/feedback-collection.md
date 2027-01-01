@@ -21,8 +21,9 @@ changing them.
     [`lib/feedback`](../../packages/api/src/lib/feedback/destination.ts)
   - Settings: [`feedback-config.ts`](../../packages/api/src/feedback-config.ts)
 
-F3 stores no copy of the feedback. The ticket is the only record, so how long
-it is kept is up to the tool that holds it.
+F3's database holds no copy of the feedback. The ticket is F3's record, so how
+long it is kept is up to the tool that holds it. The sender may also have a copy
+by email, which deleting the ticket doesn't remove.
 
 ## 3. User stories
 
@@ -121,8 +122,10 @@ resource, so there is no per-org check.
     an error answer it also holds `githubRequestId`, `rateLimitRemaining` and
     `retryAfter`, which tell a rate limit from a missing permission.
   - `api.feedback.submit_failed`: an unexpected failure in a destination.
-- `api.feedback.confirmation_failed`: the ticket's `reference`, the
-  submitter's `userId` or `apiKeyId`, `reason` (`timeout` or `send_failed`) and
-  the errors' class names and the mail server's codes. A send that fails after
-  timing out is logged a second time.
+  - `api.feedback.confirmation_failed`: the ticket's `reference`, the
+    submitter's `userId` or `apiKeyId`, `reason` (`timeout`, `send_failed` or
+    `no_address`) and the errors' class names and the mail server's codes. A
+    send that fails after timing out is logged a second time only if the
+    instance is still running and has CPU, so a `timeout` with no second line
+    doesn't mean the email arrived.
 - None holds the message, a name or an email address.

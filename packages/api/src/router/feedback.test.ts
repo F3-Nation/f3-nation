@@ -389,9 +389,14 @@ describe("feedback.submit", () => {
 
     it("reports a signed-in person with no address as not sent", async () => {
       await mockAuthWithSession(sessionFor(undefined));
+      const logError = quietLog();
 
       await expect(submit()).resolves.toMatchObject({ emailSent: false });
       expect(config.send).not.toHaveBeenCalled();
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        "api.feedback.confirmation_failed",
+        expect.objectContaining({ reference: "#42", reason: "no_address" }),
+      );
     });
 
     it("logs a send that fails after the answer has gone", async () => {

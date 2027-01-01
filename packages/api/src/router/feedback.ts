@@ -108,7 +108,7 @@ export const feedbackRouter = {
       tags: ["feedback"],
       summary: "Send feedback",
       description:
-        "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email couldn't be sent, and the ticket exists all the same. Staging refuses any sender whose address isn't one of F3's test addresses. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email failed or wasn't confirmed in time, in which case it may still arrive. The ticket exists all the same. Staging refuses any sender whose address isn't one of F3's test addresses. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
     })
     .output(FeedbackOutputSchema)
     .handler(async ({ context, input }) => {

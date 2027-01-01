@@ -100,7 +100,13 @@ export const sendFeedbackConfirmation = async (
     ...submitterIdOf(feedback.submitter),
   };
   const to = feedback.submitter.email;
-  if (!to) return false;
+  if (!to) {
+    logError("api.feedback.confirmation_failed", {
+      ...ids,
+      reason: "no_address",
+    });
+    return false;
+  }
   const sending = attempt(to, feedback, ticket);
   const outcome = await withinTimeout(sending);
   if (outcome.sent) return true;
