@@ -257,7 +257,7 @@ granting one.
 
 ### Metrics
 
-Each production project has four counters. They count log lines; they are
+Each production project has three counters. They count log lines; they are
 not log-match alerts. A log-match alert only sees logs that originate in its
 own project, and a Slack notification channel belongs to one project, so a
 log-match alert in `f3nation-monitoring` would see none of the apps.
@@ -265,8 +265,7 @@ log-match alert in `f3nation-monitoring` would see none of the apps.
 | Metric                            | Counts                                                                            |
 | --------------------------------- | --------------------------------------------------------------------------------- |
 | `app_error_count`                 | `severity>=ERROR` on a Cloud Run service or job                                   |
-| `cloudrun_failure_reason_count`   | Cloud Run's own out-of-memory, no-instance, non-zero exit, and failed-start lines |
-| `cloudrun_platform_failure_count` | The same lines, without the reason. No alert reads it                             |
+| `cloudrun_platform_failure_count` | Cloud Run's own out-of-memory, no-instance, non-zero exit, and failed-start lines |
 | `error_pipeline_failure_count`    | `observability.capture_exception_failed` and `posthog.capture_exception_failed`   |
 
 `app_error_count` keeps two labels, because the Logging API reads one field
@@ -279,11 +278,7 @@ add up into one page. Most Slackbot error lines are free text with no leading
 event id, so this alert only sees the Slackbot paths that log one (for example
 `slack.api.handler_failed`). An alert on the total would fire constantly.
 
-`cloudrun_platform_failure_count` stays declared because a release's apply
-refuses to delete a resource. Adding a label to a counter replaces it, so a
-counter that needs one is added under a new name.
-
-Every counter skips a Cloud Run job whose name ends in `-nonprod`.
+All three counters skip a Cloud Run job whose name ends in `-nonprod`.
 `f3data` also runs `analytics-etl-nonprod`, and a nonprod failure must not
 page `#prod-alerts`.
 

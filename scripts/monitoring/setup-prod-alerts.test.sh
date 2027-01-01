@@ -105,11 +105,10 @@ root = Path(sys.argv[1])
 errors = []
 if sorted(p.name for p in root.glob("*.json")) != [
     "app-error-count.json",
-    "cloudrun-failure-reason-count.json",
     "cloudrun-platform-failure-count.json",
     "error-pipeline-failure-count.json",
 ]:
-    errors.append("metrics directory does not hold exactly the expected counters")
+    errors.append("metrics directory does not hold exactly the three counters")
 metric = json.loads((root / "app-error-count.json").read_text())
 if metric["name"] != "app_error_count":
     errors.append("metric name")
@@ -144,7 +143,7 @@ for key in ("event", "message_event"):
         errors.append("%s drops auth.register.f3_api_failed" % key)
     if event_pattern not in pattern:
         errors.append("%s regex is not the one-group digit pattern" % key)
-platform = json.loads((root / "cloudrun-failure-reason-count.json").read_text())
+platform = json.loads((root / "cloudrun-platform-failure-count.json").read_text())
 for phrase in (
     "The user provided container failed to start",
     "Application exec likely failed",
@@ -339,7 +338,7 @@ assert_not_contains "bash env tripwire gcloud is not called" "$(cat "${work}/stu
 # first run creates every counter in every listed project
 run_script
 assert_eq "create path exits 0" "0" "$status"
-assert_eq "creates 24 metrics" "24" "$(count_log "logging metrics create")"
+assert_eq "creates 18 metrics" "18" "$(count_log "logging metrics create")"
 assert_eq "does not update metrics on first run" "0" "$(count_log "logging metrics update")"
 assert_contains "creates from the module's definitions" "$(cat "${work}/stub.log")" "--config-from-file=${metrics_dir}/app-error-count.json"
 for managed in f3-api-app f3-me-app; do
@@ -351,7 +350,7 @@ assert_eq "makes no unexpected gcloud call" "0" "$(count_log "unexpected gcloud"
 STUB_METRIC_EXISTS=1
 run_script
 assert_eq "re-run exits 0" "0" "$status"
-assert_eq "re-run updates metrics" "24" "$(count_log "logging metrics update")"
+assert_eq "re-run updates metrics" "18" "$(count_log "logging metrics update")"
 assert_eq "re-run does not create metrics" "0" "$(count_log "logging metrics create")"
 
 # dry-run reads and changes nothing, on both the create and the update path

@@ -156,7 +156,7 @@ locals {
       display_name = "Production Cloud Run platform failure"
       condition    = "platform failure"
       severity     = "CRITICAL"
-      metric       = "cloudrun_failure_reason_count"
+      metric       = "cloudrun_platform_failure_count"
       subject      = "failed: $${metric.label.reason}"
       summary      = "failed on Cloud Run: `$${metric.label.reason}`."
       log_filter   = ""

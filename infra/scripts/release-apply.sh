@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Applies an app's stack for a release: checks it and its modules with
 # secret-check.sh, plans with the release tag, lists the plan's changes, then
-# applies exactly that plan, unless it deletes or replaces a resource. A
+# applies exactly that plan, unless it deletes a resource, or replaces one
+# other than a log-based metric. A
 # release deploy job runs it to deploy the release: the stack runs the image
 # tagged with its version.
 #
@@ -155,10 +156,13 @@ fi
 
 # No one reads a release's plan text before it applies, so a change that
 # deletes or replaces a resource is applied by hand after review instead.
+# Replacing a log-based metric is the exception: the provider replaces one to
+# add a label, and the new counter reads the same logs, losing only history.
 # A removed output destroys nothing, so it doesn't count. Each grep reads a
 # here-string: in a pipe, grep -q's early exit can fail the writer under
 # pipefail and turn a match into a miss.
 resource_changes="$(grep -Ev '^[^ ]+ output\.' <<<"${changes}")"
+resource_changes="$(grep -Ev '^(delete,create|create,delete) ([^ ]*\.)?google_logging_metric\.[^ ]+$' <<<"${resource_changes}")"
 if grep -Eq '^([a-z]+,)*delete(,[a-z]+)* ' <<<"${resource_changes}"; then
   echo '{"@level":"error","diagnostic":{"summary":"the plan deletes or replaces a resource; apply it by hand after review"}}' >"${log}"
   fail "the delete check"

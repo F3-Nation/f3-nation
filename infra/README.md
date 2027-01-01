@@ -128,7 +128,8 @@ after a partial apply deploys the image the service already runs. To deploy the 
 re-runs the production deploy after it, and that waits for a new approval.
 
 A release whose plan deletes or replaces a resource fails before applying
-anything. An owner reviews that plan and applies it by hand from the release
+anything, unless the only such changes replace log-based metrics: that is how
+one gains a label, and it loses just the counter's history. An owner reviews that plan and applies it by hand from the release
 tag's checkout, with `-var release=<the tag being deployed>`, then re-runs
 the failed deploy job (in production, the plan-prod job, which runs the same
 check); the stack then plans no deletes, so the re-run
@@ -256,7 +257,7 @@ An owner applies it from their own machine, since it decides what pages the
 on-call channel. The Slack channel is connected once in the console, because
 that runs Slack's OAuth, and then imported.
 
-The policies read log-based counters in each production project. An
+The policies read three log-based counters in each production project. An
 app's production stack declares them by setting `alert_metrics` on
 `modules/cloud-run-app`, so its release applies them. A production project
 not yet in tofu gets them from
