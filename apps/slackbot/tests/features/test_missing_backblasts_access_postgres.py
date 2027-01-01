@@ -270,6 +270,25 @@ def test_a_pax_is_told_when_the_backblast_was_posted_after_the_list_was_drawn(db
     assert view["callback_id"] == actions.ALREADY_POSTED
 
 
+def test_a_pax_is_told_when_the_backblast_is_posted_while_the_form_is_being_built(db, region_record, monkeypatch):
+    _seed_missing_backblast(db)
+    get_event_region_id = backblast.get_event_region_id
+
+    def post_then_look_up(event_instance_id):
+        with Session(db) as session:
+            event = session.get(EventInstance, EVENT_ID)
+            for field, value in POSTED.items():
+                setattr(event, field, value)
+            session.commit()
+        return get_event_region_id(event_instance_id)
+
+    monkeypatch.setattr(backblast, "get_event_region_id", post_then_look_up)
+
+    view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.ALREADY_POSTED
+
+
 def test_a_backblast_posted_while_the_form_was_open_is_not_replaced(db, region_record, monkeypatch):
     _seed_missing_backblast(db)
     form = _view(_tap(PAX_USER, "Edit Backblast", region_record))

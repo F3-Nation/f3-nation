@@ -125,8 +125,8 @@ rules.
   the title, untaggable PAX, FNGs and moleskine plain text when the Q wrote it
   from another region's Slack.
 - **AC-11 — Slack, Missing Backblasts list:** GIVEN the Missing Backblasts list,
-  WHEN a member opens it, THEN each workout offers only the actions section 5
-  allows them, and a workout with none has no menu. WHEN they tap Edit Backblast
+  WHEN a member opens it, THEN each workout offers only the actions the role
+  rules allow them, and a workout with none has no menu. WHEN they tap Edit Backblast
   or Remove from List after losing the right to it, THEN nothing changes and the
   list redraws with the reason. WHEN someone who is neither a region admin nor a
   Site Q taps Edit Backblast on a workout whose backblast was posted since the

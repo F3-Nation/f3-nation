@@ -470,17 +470,15 @@ def handle_missing_backblasts_overflow(
 
     if action == "Edit Backblast":
         # Opened from this list, the form doesn't know the posted message, so saving it would post a second copy.
-        if not is_admin_or_site_q and DbManager.get(EventInstance, event_instance_id).backblast_ts:
-            form = copy.deepcopy(forms.ALREADY_POSTED_FORM)
-            form.update_modal(
-                client=client,
-                view_id=view_id,
-                title_text="Backblast",
-                callback_id=actions.ALREADY_POSTED,
-                submit_button_text="None",
-            )
-            return
-        build_backblast_form(body, client, logger, context, region_record, event_instance_id=event_instance_id)
+        build_backblast_form(
+            body,
+            client,
+            logger,
+            context,
+            region_record,
+            event_instance_id=event_instance_id,
+            refuse_if_posted=not is_admin_or_site_q,
+        )
         return
 
     if action == "Remove from List":
@@ -596,6 +594,7 @@ def build_backblast_form(
     context: dict,
     region_record: SlackSettings,
     event_instance_id: int = None,
+    refuse_if_posted: bool = False,
 ):
     """
     Args:
@@ -604,6 +603,7 @@ def build_backblast_form(
         logger (Logger): Logger object
         context (dict): Slack request context
         region_record (Region): Region record for the requesting region
+        refuse_if_posted (bool): Point to the posted backblast instead of opening the form when there is one
     """
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
@@ -656,6 +656,16 @@ def build_backblast_form(
         )
         event_metadata = event_record.meta or {}
         already_posted = event_record.backblast_ts is not None
+        if refuse_if_posted and already_posted:
+            form = copy.deepcopy(forms.ALREADY_POSTED_FORM)
+            form.update_modal(
+                client=client,
+                view_id=update_view_id,
+                title_text="Backblast",
+                callback_id=actions.ALREADY_POSTED,
+                submit_button_text="None",
+            )
+            return
         already_saved = event_record.pax_count is not None
         attendance_records: List[Attendance] = DbManager.find_records(
             Attendance,
