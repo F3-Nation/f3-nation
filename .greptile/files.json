@@ -21,6 +21,16 @@
       "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
     },
     {
+      "path": "docs/specs/account-merge.md",
+      "description": "Self-service account merge: request and retired-email tables, hashed codes and decline tokens, and the users trigger that refuses a merged-away email.",
+      "scope": [
+        "apps/slackbot/**",
+        "packages/api/**",
+        "packages/db/**",
+        "packages/db-python/**"
+      ]
+    },
+    {
       "path": "docs/specs/home-region-backfill.md",
       "description": "Scheduled assignment of missing home regions: attendance first, then an eligible Slack fallback, nation-level permission, batch limit and all-or-nothing saves.",
       "scope": [
@@ -236,6 +246,16 @@
       "path": "docs/specs/database-audit-history.md",
       "description": "Feature spec: Database audit-history foundation. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["packages/db/**", "packages/api/**", "apps/map/**"]
+    },
+    {
+      "path": "docs/specs/feedback-collection.md",
+      "description": "Feedback submission: who may send it, limits, honest outcomes, swappable ticket destination and what a public GitHub issue may contain.",
+      "scope": [
+        "packages/api/src/router/feedback*",
+        "packages/api/src/feedback-config*",
+        "packages/api/src/lib/feedback/**",
+        "packages/validators/src/feedback.ts"
+      ]
     },
     {
       "path": "docs/specs/health-contract-and-status.md",
@@ -461,6 +481,16 @@
         "packages/api/src/router/event-instance*",
         "apps/slackbot/features/backblast.py",
         "apps/slackbot/tests/features/test_backblast.py"
+      ]
+    },
+    {
+      "path": "docs/specs/missing-backblast-dismissals.md",
+      "description": "Feature spec: Missing-backblast dismissals (stopping a workout's scheduled reminders, or taking it off the Missing Backblasts list). Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "packages/api/src/router/event-instance*",
+        "packages/db/**",
+        "packages/db-python/**",
+        "apps/slackbot/**"
       ]
     }
   ]

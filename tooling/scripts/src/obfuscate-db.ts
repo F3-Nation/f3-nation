@@ -6,9 +6,10 @@
  * input always maps to the same fake, so relational consistency holds across
  * tables), secrets/sessions are truncated, and JSON/free-text columns are
  * scrubbed of email-shaped strings. Prod's Slack tables (slack_spaces,
- * slack_users, orgs_x_slack_spaces, and the slackbot schema's F3versary
- * delivery tables) are emptied, not scrubbed: staging keeps
- * its own Slack data across a refresh (staging-slack.ts).
+ * slack_users, orgs_x_slack_spaces, and every table in the slackbot schema)
+ * are emptied, not scrubbed, so the staging bot can't act on prod's
+ * workspaces or messages. Of staging's own Slack data, only what
+ * staging-slack.ts stashes comes back after a refresh.
  *
  * It refuses, before writing anything, a table it has never classified or a
  * column missing from the reviewed-column snapshot (obfuscate-db.columns.txt):
@@ -699,6 +700,8 @@ const KEPT_TABLES = new Set([
   "audit.review_activity_boundary",
   "public.achievements_x_users",
   "public.alembic_version",
+  // Event instance ids, a fixed kind and a time only.
+  "public.backblast_dismissals",
   "public.event_instances_x_event_types",
   "public.event_tags_x_event_instances",
   "public.event_tags_x_events",
@@ -721,6 +724,8 @@ const KEPT_TABLES = new Set([
 // copies, including OLD values recorded while obfuscating source rows. Keep the
 // schemas, helpers and triggers; new history tables still fail the coverage gate.
 const AUDIT_HISTORY_TABLES = [
+  "public_history.account_merge_request_emails",
+  "public_history.account_merge_requests",
   "public_history.achievements",
   "public_history.achievements_x_users",
   "public_history.api_keys",
@@ -741,6 +746,7 @@ const AUDIT_HISTORY_TABLES = [
   "public_history.permissions",
   "public_history.positions",
   "public_history.positions_x_orgs_x_users",
+  "public_history.retired_emails",
   "public_history.roles",
   "public_history.roles_x_api_keys_x_org",
   "public_history.roles_x_permissions",
@@ -751,6 +757,9 @@ const AUDIT_HISTORY_TABLES = [
 
 const TOUCHED_TABLES = new Set([
   ...AUDIT_HISTORY_TABLES,
+  "public.account_merge_requests",
+  "public.account_merge_request_emails",
+  "public.retired_emails",
   "public.event_tags",
   "public.event_types",
   "public.users",
@@ -760,6 +769,8 @@ const TOUCHED_TABLES = new Set([
   "public.orgs_x_slack_spaces",
   "slackbot.f3versary_delivery_runs",
   "slackbot.f3versary_delivery_pages",
+  "slackbot.backblast_cross_posts",
+  "slackbot.q_lineup_posts",
   "public.orgs",
   "public.locations",
   "public.events",
@@ -972,11 +983,14 @@ async function obfuscate(sql: Sql): Promise<void> {
   // The load carries staging's own rows across instead (staging-slack.ts).
   // F3versary's delivery runs and pages (slackbot schema) go with them: the
   // runs reference slack_spaces, and the pages hold the announcement text,
-  // which names members.
+  // which names members. So do the records of posted messages, which point at
+  // prod workspaces' channels.
   // One statement: they reference each other.
   await truncateTables(sql, [
     "slackbot.f3versary_delivery_pages",
     "slackbot.f3versary_delivery_runs",
+    "slackbot.backblast_cross_posts",
+    "slackbot.q_lineup_posts",
     "orgs_x_slack_spaces",
     "slack_spaces",
     "slack_users",
@@ -984,6 +998,16 @@ async function obfuscate(sql: Sql): Promise<void> {
 
   // Connections never cross environment boundaries, including local fixtures.
   await truncateTables(sql, ["user_strava_credentials"]);
+
+  // ---- Account merges: not replicated ---------------------------------------
+  // Requests and retired emails hold real addresses, and requests carry code
+  // and decline-token hashes. Staging starts with none, so no email is retired
+  // there. One statement: they reference each other.
+  await truncateTables(sql, [
+    "account_merge_request_emails",
+    "account_merge_requests",
+    "retired_emails",
+  ]);
 
   // ---- auth.oauth_clients: invalidate secrets --------------------------------
   // Overwrite every secret (hash) with `revoked:` + the hash of two random

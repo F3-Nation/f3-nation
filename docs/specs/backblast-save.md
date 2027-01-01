@@ -164,8 +164,9 @@ edit a backblast stays in the Slack app, as
 
 ## 6. Out of scope / non-goals
 
-- Where a backblast was cross-posted to other regions (`meta.downrange_posts`):
-  the Slack app records that itself after the save.
+- Where a backblast was cross-posted to other regions: the Slack app saves that
+  itself in `slackbot.backblast_cross_posts` after each copy is posted, and an
+  edit updates the copies found there.
 - Calling the API on behalf of the member who posts.
 - Backblast email, which the Slack app sends after a successful save.
 
@@ -195,3 +196,6 @@ edit a backblast stays in the Slack app, as
   save couldn't be deleted.
 - `slack.backblast.edit_button_update_failed` (error): an unscheduled
   backblast saved but its Edit button couldn't get the new event's id.
+- `slack.backblast.record_cross_post_failed` (error): a copy was posted in
+  another workspace but not saved, so an edit posts a second copy there. Carries
+  the team and event ids, and the copy's channel and Slack `ts`.

@@ -7377,7 +7377,7 @@
     },
     "/v1/event-instance/backblast": {
       "post": {
-        "description": "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+        "description": "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its air temperature and `paxCount`.",
         "operationId": "eventInstance.saveBackblast",
         "parameters": [
           {
@@ -8002,6 +8002,90 @@
         "summary": "Get event instance by ID",
         "tags": [
           "event-instance"
+        ]
+      }
+    },
+    "/v1/event-instance/id/{id}/backblast-dismissal": {
+      "post": {
+        "description": "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "eventInstance.dismissBackblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The workout to stop chasing",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "kind": {
+                    "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                    "enum": [
+                      "already_posted",
+                      "removed_from_list"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "eventInstanceId": {
+                      "description": "The dismissed workout",
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                      "enum": [
+                        "already_posted",
+                        "removed_from_list"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventInstanceId",
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop chasing a workout's missing backblast",
+        "tags": [
+          "event-instance"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },
@@ -10727,6 +10811,118 @@
         "summary": "Get event by ID",
         "tags": [
           "event"
+        ]
+      }
+    },
+    "/v1/feedback/submit": {
+      "post": {
+        "description": "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email failed or wasn't confirmed in time, in which case it may still arrive. The ticket exists all the same. Staging refuses any sender whose address isn't one of F3's test addresses. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "operationId": "feedback.submit",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "app": {
+                    "description": "Short name of the app the feedback was sent from, e.g. map",
+                    "maxLength": 50,
+                    "pattern": "^[a-z0-9][a-z0-9-]*$",
+                    "type": "string"
+                  },
+                  "appVersion": {
+                    "description": "Version of the app",
+                    "maxLength": 50,
+                    "pattern": "^[\\w.+-]+$",
+                    "type": "string"
+                  },
+                  "browser": {
+                    "description": "Browser user agent",
+                    "maxLength": 500,
+                    "type": "string"
+                  },
+                  "contactEmail": {
+                    "description": "The sender's email. Required with an API key, and refused from a signed-in person, who is identified by their account. A public ticket never holds it, so keep your own record if you need to reach the sender.",
+                    "format": "email",
+                    "maxLength": 320,
+                    "type": "string"
+                  },
+                  "message": {
+                    "description": "What the person wrote. It may become public.",
+                    "maxLength": 5000,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "page": {
+                    "description": "Path of the page the person was on, up to 2,000 characters. Any query string or fragment is dropped, and doesn't count.",
+                    "pattern": "^\\/.*",
+                    "type": "string"
+                  },
+                  "screen": {
+                    "description": "Screen size in pixels, as width x height, e.g. 390x844",
+                    "pattern": "^\\d{1,5}x\\d{1,5}$",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "What kind of feedback this is",
+                    "enum": [
+                      "bug",
+                      "idea",
+                      "question",
+                      "other"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "message",
+                  "app"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "emailSent": {
+                      "description": "Whether the confirmation email is known to have been sent. When false, it may still arrive.",
+                      "type": "boolean"
+                    },
+                    "reference": {
+                      "description": "The ticket's reference, e.g. #42",
+                      "type": "string"
+                    },
+                    "url": {
+                      "description": "Link to the ticket, when it has one",
+                      "format": "uri",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reference",
+                    "emailSent"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Send feedback",
+        "tags": [
+          "feedback"
         ]
       }
     },
@@ -17253,283 +17449,6 @@
         "summary": "List users for dropdown",
         "tags": [
           "Me"
-        ]
-      }
-    },
-    "/v1/oauth-client": {
-      "get": {
-        "description": "List every OAuth client registered against the Better Auth instance. Never returns client secrets. Requires F3 Nation admin role.",
-        "operationId": "oauthClient.list",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ClientHeader"
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "clients": {
-                      "items": {
-                        "properties": {
-                          "clientId": {
-                            "type": "string"
-                          },
-                          "createdAt": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "disabled": {
-                            "anyOf": [
-                              {
-                                "type": "boolean"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "isPublic": {
-                            "type": "boolean"
-                          },
-                          "name": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "redirectUris": {
-                            "items": {
-                              "type": "string"
-                            },
-                            "type": "array"
-                          },
-                          "scopes": {
-                            "anyOf": [
-                              {
-                                "items": {
-                                  "type": "string"
-                                },
-                                "type": "array"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          },
-                          "updatedAt": {
-                            "anyOf": [
-                              {
-                                "type": "string"
-                              },
-                              {
-                                "type": "null"
-                              }
-                            ]
-                          }
-                        },
-                        "required": [
-                          "clientId",
-                          "name",
-                          "redirectUris",
-                          "scopes",
-                          "isPublic",
-                          "disabled",
-                          "createdAt",
-                          "updatedAt"
-                        ],
-                        "type": "object"
-                      },
-                      "type": "array"
-                    }
-                  },
-                  "required": [
-                    "clients"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "List OAuth clients",
-        "tags": [
-          "oauth-client"
-        ]
-      }
-    },
-    "/v1/oauth-client/{clientId}": {
-      "patch": {
-        "description": "Update an OAuth client's name, redirect URIs, scopes, or enabled state. At least one of those fields must be provided in addition to clientId. Never returns the client secret. Requires F3 Nation admin role.",
-        "operationId": "oauthClient.update",
-        "parameters": [
-          {
-            "$ref": "#/components/parameters/ClientHeader"
-          },
-          {
-            "in": "path",
-            "name": "clientId",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "properties": {
-                  "disabled": {
-                    "description": "Enable/disable — the only supported way to deactivate a client. There is no delete: docs/AI_GUARDRAILS.md requires a soft delete when one exists.",
-                    "type": "boolean"
-                  },
-                  "name": {
-                    "minLength": 1,
-                    "type": "string"
-                  },
-                  "redirectUris": {
-                    "items": {
-                      "format": "uri",
-                      "type": "string"
-                    },
-                    "minItems": 1,
-                    "type": "array"
-                  },
-                  "scopes": {
-                    "description": "Scopes the client may request. Each must be one of openid, profile, email, offline_access, and openid is required.",
-                    "items": {
-                      "enum": [
-                        "openid",
-                        "profile",
-                        "email",
-                        "offline_access"
-                      ],
-                      "type": "string"
-                    },
-                    "minItems": 1,
-                    "type": "array"
-                  }
-                },
-                "type": "object"
-              }
-            }
-          },
-          "required": false
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "properties": {
-                    "client": {
-                      "properties": {
-                        "clientId": {
-                          "type": "string"
-                        },
-                        "createdAt": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "disabled": {
-                          "anyOf": [
-                            {
-                              "type": "boolean"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "isPublic": {
-                          "type": "boolean"
-                        },
-                        "name": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "redirectUris": {
-                          "items": {
-                            "type": "string"
-                          },
-                          "type": "array"
-                        },
-                        "scopes": {
-                          "anyOf": [
-                            {
-                              "items": {
-                                "type": "string"
-                              },
-                              "type": "array"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        },
-                        "updatedAt": {
-                          "anyOf": [
-                            {
-                              "type": "string"
-                            },
-                            {
-                              "type": "null"
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "clientId",
-                        "name",
-                        "redirectUris",
-                        "scopes",
-                        "isPublic",
-                        "disabled",
-                        "createdAt",
-                        "updatedAt"
-                      ],
-                      "type": "object"
-                    }
-                  },
-                  "required": [
-                    "client"
-                  ],
-                  "type": "object"
-                }
-              }
-            },
-            "description": "OK"
-          }
-        },
-        "summary": "Update an OAuth client",
-        "tags": [
-          "oauth-client"
         ]
       }
     },
@@ -30365,6 +30284,10 @@
       "name": "event-tag"
     },
     {
+      "description": "Problems, ideas and questions sent to F3 tech support",
+      "name": "feedback"
+    },
+    {
       "description": "Attendance management for events",
       "name": "attendance"
     },
@@ -30431,6 +30354,7 @@
         "event-type",
         "event-tag",
         "attendance",
+        "feedback",
         "location",
         "org",
         "ping",
@@ -30442,7 +30366,6 @@
     {
       "name": "map",
       "tags": [
-        "feedback",
         "map.event",
         "map.location",
         "revalidate"

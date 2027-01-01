@@ -84,6 +84,9 @@ const OBFUSCATED_SLACK_ID = /^Uf3[0-9a-f]{8,}$/;
 
 const EMPTY_TABLES = [
   "public.user_strava_credentials",
+  "public.account_merge_request_emails",
+  "public.account_merge_requests",
+  "public.retired_emails",
   "public.auth_sessions",
   "public.auth_verification_tokens",
   "public.auth_accounts",
@@ -93,6 +96,8 @@ const EMPTY_TABLES = [
   "public.slack_users",
   "slackbot.f3versary_delivery_runs",
   "slackbot.f3versary_delivery_pages",
+  "slackbot.backblast_cross_posts",
+  "slackbot.q_lineup_posts",
   "auth.oauth_authorization_codes",
   "auth.oauth_authorization_code",
   "auth.oauth_access_tokens",

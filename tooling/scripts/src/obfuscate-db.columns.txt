@@ -400,6 +400,35 @@ identity.verification.id:integer
 identity.verification.identifier:text
 identity.verification.updated_at:timestamp without time zone
 identity.verification.value:text
+public.account_merge_request_emails.code_expires_at:timestamp without time zone
+public.account_merge_request_emails.code_hash:text
+public.account_merge_request_emails.code_sent_at:ARRAY
+public.account_merge_request_emails.created:timestamp without time zone
+public.account_merge_request_emails.decline_cleared_at:timestamp without time zone
+public.account_merge_request_emails.decline_cleared_by_user_id:integer
+public.account_merge_request_emails.decline_cleared_reason:text
+public.account_merge_request_emails.decline_token_hash:text
+public.account_merge_request_emails.declined_at:timestamp without time zone
+public.account_merge_request_emails.id:integer
+public.account_merge_request_emails.old_email:USER-DEFINED
+public.account_merge_request_emails.old_user_id:integer
+public.account_merge_request_emails.override_at:timestamp without time zone
+public.account_merge_request_emails.override_by_user_id:integer
+public.account_merge_request_emails.override_hold_until:timestamp without time zone
+public.account_merge_request_emails.override_reason:text
+public.account_merge_request_emails.request_id:integer
+public.account_merge_request_emails.slack_result:jsonb
+public.account_merge_request_emails.status:USER-DEFINED
+public.account_merge_request_emails.updated:timestamp without time zone
+public.account_merge_request_emails.verified_at:timestamp without time zone
+public.account_merge_request_emails.wrong_code_count:integer
+public.account_merge_requests.created:timestamp without time zone
+public.account_merge_requests.expires_at:timestamp without time zone
+public.account_merge_requests.id:integer
+public.account_merge_requests.kept_user_id:integer
+public.account_merge_requests.slack_checked_at:timestamp without time zone
+public.account_merge_requests.status:USER-DEFINED
+public.account_merge_requests.updated:timestamp without time zone
 public.achievements.auto_award:boolean
 public.achievements.auto_cadence:USER-DEFINED
 public.achievements.auto_filters:jsonb
@@ -465,6 +494,9 @@ public.auth_verification_tokens.expires:timestamp without time zone
 public.auth_verification_tokens.identifier:character varying
 public.auth_verification_tokens.token:character varying
 public.auth_verification_tokens.updated:timestamp without time zone
+public.backblast_dismissals.created:timestamp without time zone
+public.backblast_dismissals.event_instance_id:integer
+public.backblast_dismissals.kind:text
 public.event_instances.backblast:character varying
 public.event_instances.backblast_rich:jsonb
 public.event_instances.backblast_ts:double precision
@@ -617,6 +649,13 @@ public.reminder_deliveries.released_at:timestamp without time zone
 public.reminder_deliveries.reminder_key:text
 public.reminder_deliveries.step:smallint
 public.reminder_deliveries.subject_id:integer
+public.retired_emails.email:USER-DEFINED
+public.retired_emails.lift_reason:text
+public.retired_emails.lifted_at:timestamp without time zone
+public.retired_emails.lifted_by_user_id:integer
+public.retired_emails.request_id:integer
+public.retired_emails.retired_at:timestamp without time zone
+public.retired_emails.retired_into_user_id:integer
 public.roles.created:timestamp without time zone
 public.roles.description:character varying
 public.roles.id:integer
@@ -733,6 +772,22 @@ public.users.meta:jsonb
 public.users.phone:character varying
 public.users.status:USER-DEFINED
 public.users.updated:timestamp without time zone
+public_history.account_merge_request_emails.changed_at:timestamp with time zone
+public_history.account_merge_request_emails.changed_by:integer
+public_history.account_merge_request_emails.changed_via:text
+public_history.account_merge_request_emails.id:bigint
+public_history.account_merge_request_emails.new_row:jsonb
+public_history.account_merge_request_emails.old_row:jsonb
+public_history.account_merge_request_emails.op:character
+public_history.account_merge_request_emails.row_id:text
+public_history.account_merge_requests.changed_at:timestamp with time zone
+public_history.account_merge_requests.changed_by:integer
+public_history.account_merge_requests.changed_via:text
+public_history.account_merge_requests.id:bigint
+public_history.account_merge_requests.new_row:jsonb
+public_history.account_merge_requests.old_row:jsonb
+public_history.account_merge_requests.op:character
+public_history.account_merge_requests.row_id:text
 public_history.achievements.changed_at:timestamp with time zone
 public_history.achievements.changed_by:integer
 public_history.achievements.changed_via:text
@@ -893,6 +948,14 @@ public_history.positions_x_orgs_x_users.new_row:jsonb
 public_history.positions_x_orgs_x_users.old_row:jsonb
 public_history.positions_x_orgs_x_users.op:character
 public_history.positions_x_orgs_x_users.row_id:text
+public_history.retired_emails.changed_at:timestamp with time zone
+public_history.retired_emails.changed_by:integer
+public_history.retired_emails.changed_via:text
+public_history.retired_emails.id:bigint
+public_history.retired_emails.new_row:jsonb
+public_history.retired_emails.old_row:jsonb
+public_history.retired_emails.op:character
+public_history.retired_emails.row_id:text
 public_history.roles.changed_at:timestamp with time zone
 public_history.roles.changed_by:integer
 public_history.roles.changed_via:text
@@ -941,6 +1004,12 @@ public_history.users.new_row:jsonb
 public_history.users.old_row:jsonb
 public_history.users.op:character
 public_history.users.row_id:text
+slackbot.backblast_cross_posts.channel_id:text
+slackbot.backblast_cross_posts.created_at:timestamp with time zone
+slackbot.backblast_cross_posts.event_instance_id:integer
+slackbot.backblast_cross_posts.slack_space_id:integer
+slackbot.backblast_cross_posts.slack_ts:character varying
+slackbot.backblast_cross_posts.updated_at:timestamp with time zone
 slackbot.f3versary_delivery_pages.blocks:jsonb
 slackbot.f3versary_delivery_pages.claim_expires_at:timestamp with time zone
 slackbot.f3versary_delivery_pages.claim_token:uuid
@@ -965,3 +1034,12 @@ slackbot.f3versary_delivery_runs.slack_space_id:integer
 slackbot.f3versary_delivery_runs.status:character varying
 slackbot.f3versary_delivery_runs.target_date:date
 slackbot.f3versary_delivery_runs.updated_at:timestamp with time zone
+slackbot.q_lineup_posts.channel_id:text
+slackbot.q_lineup_posts.created_at:timestamp with time zone
+slackbot.q_lineup_posts.end_date:date
+slackbot.q_lineup_posts.id:integer
+slackbot.q_lineup_posts.org_id:integer
+slackbot.q_lineup_posts.send_method:character varying
+slackbot.q_lineup_posts.slack_space_id:integer
+slackbot.q_lineup_posts.slack_ts:character varying
+slackbot.q_lineup_posts.start_date:date
