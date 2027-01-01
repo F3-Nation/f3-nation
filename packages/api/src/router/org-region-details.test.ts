@@ -715,6 +715,39 @@ describe("org.saveRegionDetails", () => {
       expect(await storedRoles(regionId)).toEqual([`admin:${admin}`]);
     });
 
+    it("asks to try again when the other change holds the region for too long", async () => {
+      const regionId = await createOrg({ name: "Unchanged" });
+      const client = await actingAs(
+        await createUserWithRole("admin", regionId),
+      );
+      const settled = vi.fn();
+
+      const outcome = await saveDuring(
+        (tx) =>
+          tx
+            .select({ id: schema.orgs.id })
+            .from(schema.orgs)
+            .where(eq(schema.orgs.id, regionId))
+            .for("update"),
+        () =>
+          client.org
+            .saveRegionDetails({ id: regionId, name: "Too late" })
+            .finally(settled),
+        // The save has to give up while the region is still locked.
+        () =>
+          vi.waitFor(() => expect(settled).toHaveBeenCalled(), {
+            timeout: 4000,
+          }),
+      );
+
+      expect(outcome).toMatchObject({
+        status: "rejected",
+        reason: { code: "CONFLICT" },
+      });
+      expect(logError).not.toHaveBeenCalled();
+      expect((await storedOrg(regionId)).name).toBe("Unchanged");
+    }, 10_000);
+
     it.each([
       [
         "deactivated",

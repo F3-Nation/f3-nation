@@ -196,6 +196,10 @@ export const saveRegionDetails = async (
 
   try {
     return await ctx.db.transaction(async (tx) => {
+      // Callers stop waiting for a response after a few seconds, so a save that
+      // waited longer could be stored after it was reported as failed. The
+      // limit applies to each lock, not to the whole save.
+      await tx.execute(sql`SET LOCAL lock_timeout = '2s'`);
       const [region] = await tx
         .select({ orgType: schema.orgs.orgType })
         .from(schema.orgs)
