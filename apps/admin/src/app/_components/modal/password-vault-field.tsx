@@ -15,7 +15,8 @@ import {
 } from "@acme/ui/alert-dialog";
 import { Checkbox } from "@acme/ui/checkbox";
 
-const PASSWORD_VAULT_HELP_URL = "https://help.passwords.f3nation.com";
+const PASSWORD_VAULT_HELP_URL =
+  "https://help.f3nation.com/admin/password-vault/";
 
 const helpLink = (
   <a
@@ -24,7 +25,7 @@ const helpLink = (
     rel="noreferrer"
     className="underline"
   >
-    help.passwords.f3nation.com
+    the Password Vault help guide
   </a>
 );
 

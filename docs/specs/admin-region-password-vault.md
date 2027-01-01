@@ -29,7 +29,7 @@ only what the F3 apps store and show.
 - The sync job reads `orgs.meta.password_vault_enabled` and each user's
   `password_manager` and `password_reader` roles through the API. Both names
   are a contract with that job: renaming either turns access off.
-- User help: <https://help.passwords.f3nation.com>.
+- User help: [Turn on the Password Vault and manage regional access](https://help.f3nation.com/admin/password-vault/).
 
 ## 3. User stories
 

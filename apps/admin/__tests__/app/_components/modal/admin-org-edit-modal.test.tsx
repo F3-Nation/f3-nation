@@ -804,15 +804,21 @@ describe("Region Area or Territory parent selection", () => {
       const checkbox = screen.getByRole("checkbox", { name: "Password vault" });
       expect(checkbox.getAttribute("aria-checked")).toBe(String(!enabled));
 
+      expect(
+        screen
+          .getByRole("link", { name: "the Password Vault help guide" })
+          .getAttribute("href"),
+      ).toBe("https://help.f3nation.com/admin/password-vault/");
+
       fireEvent.click(checkbox);
       expect(await screen.findByText(title)).toBeTruthy();
       if (enabled) {
         expect(screen.getByText(/within the next hour/)).toBeTruthy();
         expect(
-          within(screen.getByRole("alertdialog")).getByRole("link", {
-            name: "help.passwords.f3nation.com",
-          }),
-        ).toBeTruthy();
+          within(screen.getByRole("alertdialog"))
+            .getByRole("link", { name: "the Password Vault help guide" })
+            .getAttribute("href"),
+        ).toBe("https://help.f3nation.com/admin/password-vault/");
       } else {
         expect(screen.getByText(/Passwords will not be deleted/)).toBeTruthy();
       }
