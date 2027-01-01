@@ -21,6 +21,37 @@ pytestmark = postgres_fixture.requires_postgres
 isolated_postgres = postgres_fixture.isolated_postgres
 
 
+@pytest.fixture(autouse=True)
+def user_api(monkeypatch, isolated_postgres):
+    """Stand in for the F3 API: find or create each user in the test's database, in its own transaction."""
+    calls = []
+
+    def find_or_create_user(user):
+        calls.append(user)
+        with isolated_postgres.begin() as connection:
+            created = connection.execute(
+                text(
+                    "INSERT INTO users (email, f3_name, avatar_url, home_region_id, status) "
+                    "VALUES (:email, :f3Name, :avatarUrl, :homeRegionId, 'active') "
+                    "ON CONFLICT (email) DO NOTHING RETURNING id"
+                ),
+                {"avatarUrl": None, **user},
+            ).scalar_one_or_none()
+        if created is not None:
+            return {"userId": created, "created": True}
+        with isolated_postgres.connect() as connection:
+            found = connection.execute(text("SELECT id FROM users WHERE email = :email"), {"email": user["email"]})
+            return {"userId": found.scalar_one(), "created": False}
+
+    monkeypatch.setattr(helper_functions, "find_or_create_user", find_or_create_user)
+    monkeypatch.setattr(
+        helper_functions,
+        "find_or_create_users",
+        lambda users: [find_or_create_user(user)["userId"] for user in users],
+    )
+    return calls
+
+
 @pytest.fixture
 def postgres_schema():
     assert helper_functions.session_scope is data_model_utils.session_scope
@@ -40,7 +71,7 @@ def postgres_schema():
     return create
 
 
-def _assert_single_synthetic_link(engine, slack_id, slack_user_id, expected_user_id=None, expected_flags=False):
+def _assert_single_synthetic_link(engine, slack_id, slack_user_id, tag, expected_user_id=None, expected_flags=False):
     with Session(engine) as session:
         slack_rows = session.scalars(select(SlackUser).where(SlackUser.slack_id == slack_id)).all()
         user_rows = session.scalars(select(User).where(User.id == slack_user_id)).all()
@@ -52,11 +83,10 @@ def _assert_single_synthetic_link(engine, slack_id, slack_user_id, expected_user
         user = user_rows[0]
         assert slack_user.user_id == user.id
         assert expected_user_id is None or slack_user.user_id == expected_user_id
-        assert user.email == f"dev.staging-email-sink+{user.id}@f3nation.com"
-        assert user.f3_name == f"F3 {user.id}"
-        assert not user.email.startswith("dev.staging-email-sink+pending-")
+        assert user.email == f"dev.staging-email-sink+slack-{tag}@f3nation.com"
+        assert user.f3_name == f"F3 {tag[:6]}"
         assert slack_user.email == user.email
-        assert slack_user.user_name == f"F3 {user.id}"
+        assert slack_user.user_name == user.f3_name
         assert slack_user.avatar_url is None
         assert slack_user.is_admin is expected_flags
         assert slack_user.is_owner is expected_flags
@@ -78,7 +108,7 @@ def test_direct_create_user_serial_calls_commit_and_return_synthetic_identity(is
     assert first.id == second.id
     assert first.slack_id == second.slack_id == slack_id
     assert first.user_id == second.user_id
-    persisted, user = _assert_single_synthetic_link(isolated_postgres, slack_id, first.user_id)
+    persisted, user = _assert_single_synthetic_link(isolated_postgres, slack_id, first.user_id, "45885bccd000")
     assert persisted.email != profile["email"]
     assert persisted.user_name != profile["real_name"]
     assert persisted.avatar_url != profile["image_192"]
@@ -200,6 +230,7 @@ def _assert_contended_create(isolated_postgres, slack_id, initial_orphan=False, 
         isolated_postgres,
         slack_id,
         first.user_id,
+        "ebe85fae36b6" if initial_orphan else "2c2b372918de",
         expected_user_id=first.user_id,
         expected_flags=initial_orphan,
     )
@@ -228,57 +259,16 @@ def test_production_same_pair_concurrent_creation(isolated_postgres, monkeypatch
     _assert_contended_create(isolated_postgres, "U_PRODUCTION_CONCURRENT", initial_orphan=orphan, production=True)
 
 
-def test_production_distinct_pairs_concurrently_share_case_insensitive_email(isolated_postgres, monkeypatch):
+def test_production_distinct_pairs_share_the_f3_user_of_one_email(isolated_postgres, monkeypatch):
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
-    inserted = threading.Event()
-    release = threading.Event()
 
-    def hold_first_insert(_conn, _cursor, statement, _parameters, _context, _executemany):
-        if statement.startswith("INSERT INTO users ") and not inserted.is_set():
-            inserted.set()
-            if not release.wait(timeout=10):
-                raise TimeoutError("test did not release uncommitted email insert")
+    first, second = (
+        helper_functions.create_user({"id": "U_SHARED", "profile": {"email": email, "display_name": team}}, None, team)
+        for team, email in (("T_FIRST", "Same@example.invalid"), ("T_SECOND", "same@EXAMPLE.invalid"))
+    )
 
-    def create(team, email):
-        return helper_functions.create_user(
-            {"id": "U_SHARED", "profile": {"email": email, "display_name": team}}, None, team
-        )
-
-    event.listen(isolated_postgres, "after_cursor_execute", hold_first_insert)
-    try:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            try:
-                first_future = executor.submit(create, "T_FIRST", "Same@example.invalid")
-                assert inserted.wait(timeout=5), "first worker did not insert an uncommitted User"
-                second_future = executor.submit(create, "T_SECOND", "same@EXAMPLE.invalid")
-                deadline = time.monotonic() + 5
-                while time.monotonic() < deadline:
-                    with isolated_postgres.connect() as observer:
-                        waiting = observer.execute(
-                            text(
-                                "SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid "
-                                "WHERE l.locktype = 'transactionid' AND NOT l.granted "
-                                "AND a.datname = current_database() AND a.wait_event_type = 'Lock' "
-                                "AND a.query LIKE 'INSERT INTO users %'"
-                            )
-                        ).first()
-                    if waiting:
-                        break
-                    if second_future.done():
-                        pytest.fail("second worker completed without waiting on the uncommitted email")
-                    time.sleep(0.05)
-                else:
-                    pytest.fail("no PostgreSQL transaction-lock waiter for the conflicting email insert")
-            finally:
-                release.set()
-            first = first_future.result(timeout=10)
-            second = second_future.result(timeout=10)
-    finally:
-        release.set()
-        event.remove(isolated_postgres, "after_cursor_execute", hold_first_insert)
     assert first.id != second.id
     assert first.user_id == second.user_id
-    assert inspect(first).detached and inspect(second).detached
     with Session(isolated_postgres) as session:
         assert len(session.scalars(select(User)).all()) == 1
         assert {(row.slack_team_id, row.slack_id, row.user_id) for row in session.scalars(select(SlackUser))} == {
@@ -708,27 +698,32 @@ def test_slack_identity_restore_rehearsal(isolated_postgres, legacy):
 
 
 @pytest.mark.parametrize("production", [False, True])
-def test_failed_commit_rolls_back_all_identity_writes_and_cache(isolated_postgres, monkeypatch, production):
+def test_failed_link_is_not_cached_and_the_next_request_links_the_same_user(
+    isolated_postgres, monkeypatch, user_api, production
+):
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
     retained = SimpleNamespace(user_id=9)
     helper_functions.SLACK_USERS[("T_OTHER", "U_RETAINED")] = retained
+    member = {"id": "U_ROLLBACK", "profile": {"email": "rollback@example.invalid", "display_name": "Rollback"}}
 
-    def reject_commit(_session):
-        raise RuntimeError("fabricated commit failure")
+    def reject_link_commit(_session):
+        if user_api:
+            raise RuntimeError("fabricated commit failure")
 
-    event.listen(Session, "before_commit", reject_commit)
+    event.listen(Session, "before_commit", reject_link_commit)
     try:
         with pytest.raises(RuntimeError, match="fabricated commit failure"):
-            helper_functions.create_user(
-                {"id": "U_ROLLBACK", "profile": {"email": "rollback@example.invalid", "display_name": "Rollback"}},
-                team_id="T_ROLLBACK",
-            )
+            helper_functions.create_user(member, team_id="T_ROLLBACK")
     finally:
-        event.remove(Session, "before_commit", reject_commit)
+        event.remove(Session, "before_commit", reject_link_commit)
     assert helper_functions.SLACK_USERS == {("T_OTHER", "U_RETAINED"): retained}
     with Session(isolated_postgres) as session:
-        assert session.scalars(select(User)).all() == []
+        [user] = session.scalars(select(User)).all()
         assert session.scalars(select(SlackUser)).all() == []
+
+    assert helper_functions.create_user(member, team_id="T_ROLLBACK").user_id == user.id
+    with Session(isolated_postgres) as session:
+        assert len(session.scalars(select(User)).all()) == 1
 
 
 def test_nonproduction_same_slack_account_has_independent_workspace_links(isolated_postgres):

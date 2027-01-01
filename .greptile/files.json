@@ -21,6 +21,18 @@
       "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
     },
     {
+      "path": "docs/specs/user-find-or-create.md",
+      "description": "Finding or creating users by email: matching, home region rule, bulk limits, and how the Slackbot uses it.",
+      "scope": [
+        "packages/api/src/router/user.ts",
+        "packages/api/src/lib/find-or-create-users.ts",
+        "apps/slackbot/infrastructure/f3_users.py",
+        "apps/slackbot/utilities/helper_functions.py",
+        "apps/slackbot/features/fng.py",
+        "apps/slackbot/scripts/update_slack_users.py"
+      ]
+    },
+    {
       "path": "docs/specs/account-merge.md",
       "description": "Self-service account merge: request and retired-email tables, hashed codes and decline tokens, and the users trigger that refuses a merged-away email.",
       "scope": [

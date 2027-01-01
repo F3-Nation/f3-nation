@@ -519,6 +519,30 @@ describe("which credentials may send the acting-user header", () => {
     expect(saved).toEqual({ homeRegionId: null });
   });
 
+  it("refuses to find or create users on a user's behalf, even for a nation editor", async () => {
+    const { key } = await createKey([
+      { role: "act_for_users", orgId: nationId },
+    ]);
+    const editor = await createUser();
+    await grantUser(editor, "editor", nationId);
+    const email = `delegated-${randomUUID()}@example.com`;
+    const { user } = clientWith(delegatedHeaders(key, editor));
+
+    await expect(user.findOrCreate({ email })).rejects.toMatchObject({
+      code: "ACTING_USER_NOT_ALLOWED",
+    });
+    await expect(
+      user.findOrCreateMany({ users: [{ email }] }),
+    ).rejects.toMatchObject({ code: "ACTING_USER_NOT_ALLOWED" });
+
+    expect(
+      await db
+        .select({ id: schema.users.id })
+        .from(schema.users)
+        .where(eq(schema.users.email, email)),
+    ).toEqual([]);
+  });
+
   it("refuses an unknown key", async () => {
     const member = await createUser();
     const eventInstanceId = await createEventInstance(aoId);
