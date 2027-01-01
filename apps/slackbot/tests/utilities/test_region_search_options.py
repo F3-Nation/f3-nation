@@ -25,6 +25,40 @@ def test_calendar_region_search_offers_matching_regions():
 
 @pytest.mark.parametrize(
     "action_id",
+    [
+        actions.CALENDAR_HOME_REGION_SEARCH,
+        actions.DOWNRANGE_REGION_SELECT,
+        options.connect_form.SELECT_REGION,
+        options.paxminer_mapping.PAXMINER_REGION,
+    ],
+)
+def test_a_long_region_name_does_not_hide_the_other_matches(action_id):
+    # Slack shows no suggestions at all when one of them is over 75 characters.
+    regions = [SimpleNamespace(id=1, name="n" * 75), SimpleNamespace(id=2, name="n" * 76)]
+    with patch.object(options, "DbManager") as database:
+        database.find_records.return_value = regions
+
+        result = options.handle_request(
+            {"action_id": action_id, "value": "nnn"}, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=9)
+        )
+
+    assert [(o["text"]["text"], o["value"]) for o in result] == [("n" * 75, "1"), ("n" * 74 + "…", "2")]
+
+
+def test_the_home_region_search_shortens_a_long_name():
+    body = {"type": "block_suggestion", "action_id": options.user_form.USER_FORM_HOME_REGION, "value": "n"}
+    with patch.object(options, "get_f3_api_client") as client:
+        client.return_value.get_suggestion_json.return_value = {
+            "orgs": [{"id": 3, "name": "n" * 76, "isHomeRegionEligible": True}]
+        }
+
+        result = options.handle_request(body, MagicMock(), MagicMock(), {}, SimpleNamespace(org_id=1))
+
+    assert result == [{"text": {"type": "plain_text", "text": "n" * 74 + "…"}, "value": "3"}]
+
+
+@pytest.mark.parametrize(
+    "action_id",
     [actions.DOWNRANGE_REGION_SELECT, options.connect_form.SELECT_REGION, options.paxminer_mapping.PAXMINER_REGION],
 )
 def test_non_profile_lookups_still_offer_inactive_regions(action_id):

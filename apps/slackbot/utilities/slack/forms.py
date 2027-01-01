@@ -454,7 +454,7 @@ CONFIG_GENERAL_FORM = orm.BlockView(
                     ],
                 ),
             ),
-            hint="Adds the temperature, conditions and precipitation at the workout's start time. The Gloom Misery Index is shown only below freezing. Weather is recorded either way.",  # noqa: E501
+            hint="Adds the temperature, conditions and precipitation at the workout's start time. The Gloom Misery Index is shown only at 32°F or below. Weather is recorded either way.",  # noqa: E501
         ),
         orm.DividerBlock(),
         orm.InputBlock(

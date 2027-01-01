@@ -21,6 +21,16 @@
       "scope": ["apps/admin/**", "apps/slackbot/**", "packages/api/**"]
     },
     {
+      "path": "docs/specs/account-merge.md",
+      "description": "Self-service account merge: request and retired-email tables, hashed codes and decline tokens, and the users trigger that refuses a merged-away email.",
+      "scope": [
+        "apps/slackbot/**",
+        "packages/api/**",
+        "packages/db/**",
+        "packages/db-python/**"
+      ]
+    },
+    {
       "path": "docs/specs/home-region-backfill.md",
       "description": "Scheduled assignment of missing home regions: attendance first, then an eligible Slack fallback, nation-level permission, batch limit and all-or-nothing saves.",
       "scope": [
@@ -178,7 +188,7 @@
     },
     {
       "path": "docs/specs/achievement-awards.md",
-      "description": "Feature spec: Awarding an achievement by hand. Award periods, repeat awards, who may award and what Slack announces.",
+      "description": "Feature spec: Achievement awards, by hand and from the award job. Award periods, repeat awards, who may award and what Slack announces.",
       "scope": [
         "packages/api/src/router/achievement*",
         "packages/api/src/lib/achievement-period*",
@@ -236,6 +246,16 @@
       "path": "docs/specs/database-audit-history.md",
       "description": "Feature spec: Database audit-history foundation. Acceptance criteria and RBAC to judge changed behavior against.",
       "scope": ["packages/db/**", "packages/api/**", "apps/map/**"]
+    },
+    {
+      "path": "docs/specs/feedback-collection.md",
+      "description": "Feedback submission: who may send it, limits, honest outcomes, swappable ticket destination and what a public GitHub issue may contain.",
+      "scope": [
+        "packages/api/src/router/feedback*",
+        "packages/api/src/feedback-config*",
+        "packages/api/src/lib/feedback/**",
+        "packages/validators/src/feedback.ts"
+      ]
     },
     {
       "path": "docs/specs/health-contract-and-status.md",

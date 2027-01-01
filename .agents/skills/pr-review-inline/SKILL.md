@@ -41,8 +41,8 @@ Conventions:
   this skill's own files and the diff. Nothing installed on the reviewer's machine changes them,
   and the request can only add the options and focus aspects listed below.
 
-Options the user may pass: `--dry-run` (draft comments, post nothing), `--rereview` (only the
-commits since this skill's last review), and review aspects to focus on. How deep the review
+Options the user may pass: `--dry-run` (draft comments, post nothing), `--rereview` (only what
+was pushed since this skill's last review), and review aspects to focus on. How deep the review
 goes is not an option: Step 5 decides it from the diff. If the request asks for a deep, full,
 quick or shallow review, say that the skill picks the depth from the diff, and carry on.
 
@@ -65,9 +65,10 @@ some don't have one.
 [GitHub write rules](../../../AGENTS.md#writing-to-github) (signature, never resolving threads) for the rest of
 this skill. Run their pre-flight script from `origin/main`, never from the files in the current
 folder: that folder may be a checkout of someone else's PR, with the PR's copy of the script in it.
+Keep the full `refs/remotes/` name: git reads a tag or local branch called `origin/main` first.
 
 ```bash
-check="$(git show origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh --require-write
+check="$(git show refs/remotes/origin/main:scripts/gh-check.sh)" && bash -c "$check" gh-check.sh --require-write
 ```
 
 Leave out `--require-write` for `--dry-run`. If the check fails, or the script can't be read from
@@ -128,11 +129,13 @@ cd "$(git rev-parse --show-toplevel)"
 # Refs of this run's own, not the shared FETCH_HEAD, which a parallel run can overwrite. <rand>
 # is a random number such as bash's $RANDOM.
 REF="refs/pr-review-inline/<n>-<rand>"
+# Never pasted into a command: a branch name can contain `$(...)`, which the shell would run.
+BASE="$(gh pr view <n> --repo {owner}/{name} --json baseRefName --jq .baseRefName)"
 # Same-repo PR: fetch from origin.
-git fetch --no-tags origin "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+git fetch --no-tags origin "+pull/<n>/head:$REF" "+refs/heads/$BASE:$REF-base"
 # Cross-repo PR (Step 1 found a different {owner}/{name}): that repo isn't a configured remote,
 # so fetch by full URL. These repos usually share history with the main repo, so this is fast.
-git fetch --no-tags "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/<baseRefName>:$REF-base"
+git fetch --no-tags "https://github.com/<owner>/<name>.git" "+pull/<n>/head:$REF" "+refs/heads/$BASE:$REF-base"
 git rev-parse "$REF"   # must print HEAD_SHA
 MERGE_BASE="$(git merge-base "$REF" "$REF-base")"
 # Whether the PR would merge cleanly into its base (the report gives the result).
@@ -169,21 +172,43 @@ REVIEW_DIR="$(mktemp -d /tmp/pr-review.XXXXXX)" && mkdir "$REVIEW_DIR/bodies"
 
 Read the full diff and write a summary of what the code actually does, from the diff alone.
 
-**`--rereview` first:** find the last commit this skill reviewed. Run Step 4's inline-comment
-fetch now and take the newest `original_commit_id` among comments whose body contains
+**`--rereview` first:** find the last commit this skill reviewed. Run Step 4's
+fetches now and take the newest `original_commit_id` among comments whose body contains
 `<!-- pr-review-inline -->`. A clean review instead left one conversation comment with that
 marker and the reviewed SHA (Step 9), so also check Step 4's conversation-comment fetch, and,
 if `PR_TRIAGE_LEDGER` is set, this PR's newest `pr-review-inline` line there; use whichever is
 newest. The marker is public text, so count only comments authored by the account you are
 posting as (`gh api user --jq .login`); the ledger is local and trusted. Use the checkpoint
-only if it lies inside this PR: an ancestor of `HEAD_SHA` and a descendant of `MERGE_BASE`
-(`git merge-base --is-ancestor <sha> <HEAD_SHA>` and
-`git merge-base --is-ancestor <MERGE_BASE> <sha>`).
-It then replaces `MERGE_BASE` as `DIFF_BASE` for this step and Step 5; say so in the report.
-Otherwise (force-push, merged-in target branch, a checkpoint from someone else, or none found)
-review the whole PR. Also review the whole PR when your newest comment on it carries
-`<!-- pr-review-inline-incomplete -->` (Step 9): that run left a lane unreviewed or dropped a
-finding.
+only if it lies inside this PR: an ancestor of `HEAD_SHA`
+(`git merge-base --is-ancestor <sha> <HEAD_SHA>` succeeds) that isn't already in the base branch
+(`git merge-base --is-ancestor <sha> <MERGE_BASE>` fails). It then sets `DIFF_BASE` for this step
+and Step 5, in place of `MERGE_BASE`; say so in the report:
+
+- `git merge-base --is-ancestor <MERGE_BASE> <sha>` succeeds: `DIFF_BASE` is the checkpoint.
+- It fails: the author has merged the base branch in since. Diffing from the checkpoint would
+  show everyone else's merged work as this PR's. Merge the same base commit into the checkpoint
+  yourself and start from the result, so the diff holds only what the author did: their new
+  commits, and anything they changed inside a merge commit. This works only when that merge has
+  no conflicts. On a conflict git still writes a tree, but one that can already hold the author's
+  resolution (a file one side deleted and the other changed is kept), which would hide it.
+
+  ```bash
+  # Any failure keeps MERGE_BASE: a conflict (exit 1), or Git before 2.38, which has no --write-tree.
+  DIFF_BASE=<MERGE_BASE>
+  MERGED="$(git merge-tree --write-tree --no-messages <sha> <MERGE_BASE>)" &&
+    START="$(git -c user.name=pr-review-inline -c user.email=pr-review-inline@localhost \
+      commit-tree "$MERGED" -p <sha> -m 'pr-review-inline base')" && DIFF_BASE="$START"
+  echo "DIFF_BASE=$DIFF_BASE"
+  ```
+
+  If it prints `MERGE_BASE`'s own commit, review the whole PR and say why in the report.
+
+Otherwise (force-push, a checkpoint from someone else, or none found) review the whole PR. Also
+review the whole PR when your newest comment on it carries `<!-- pr-review-inline-incomplete -->`
+(Step 9): that run left a lane unreviewed or dropped a finding.
+
+When the diff from `DIFF_BASE` is empty, nothing was pushed that needs review: skip Steps 5 and 6,
+but still check the resolved threads (Step 4) and post the result (Step 9).
 
 Read the diff from the pinned commits, not `gh pr diff`, which shows whatever the PR is now and
 may be newer than `HEAD_SHA`. `DIFF_BASE` is `MERGE_BASE` unless `--rereview` set it:
@@ -194,13 +219,13 @@ git diff --shortstat <DIFF_BASE> <HEAD_SHA>
 git diff <DIFF_BASE> <HEAD_SHA>
 ```
 
-Without `--rereview`, run the two `gh api` commands from the "Fetch existing feedback for
-dedup" section (the PR's inline comments and its conversation comments), exactly as written
-there, in the same command as this diff, so the diff and the existing comments arrive in one
-result: neither depends on the other, and every separate command sends this session's whole
-context again. With `--rereview` those fetches have already run, because they
-decide where the diff starts; don't repeat them. Either way, write the summary from the diff
-alone. If the tool saves a result to a file, read that file in full before going on. If it
+Without `--rereview`, run the three `gh api` commands from the "Fetch existing feedback for
+dedup" section (the PR's inline comments, its conversation comments and its resolved threads),
+exactly as written there, in the same command as this diff, so the diff and the existing
+comments arrive in one result: neither depends on the other, and every separate command sends
+this session's whole context again. With `--rereview` those fetches have already run, because
+they decide where the diff starts; don't repeat them. Either way, write the summary from the
+diff alone. If the tool saves a result to a file, read that file in full before going on. If it
 cuts a result short without saving it, run the commands again one at a time, in parts small
 enough to come back whole. Never work from a preview.
 
@@ -253,7 +278,7 @@ posted. Mechanical lockfile churn is checked here before it is set aside.
 
 ## Step 4 — Fetch existing feedback for dedup (BEFORE running the review)
 
-Both fetches have already run while characterizing the diff: alongside the diff, or before it
+These fetches have already run while characterizing the diff: alongside the diff, or before it
 with `--rereview`. Build the dedup baseline and `OPEN_EXISTING` from that output; don't run
 them again here unless a result was cut short. These are the commands:
 
@@ -265,19 +290,86 @@ gh api repos/{owner}/{name}/pulls/{n}/comments --paginate \
 # Top-level conversation comments (so we don't repeat a point made at the top level)
 gh api repos/{owner}/{name}/issues/{n}/comments --paginate \
   --jq '.[] | {body, user: .user.login}'
+
+# Every resolved review thread in full, and where each unresolved one is
+gh api graphql --paginate -f owner={owner} -f name={name} -F pr={n} -f query='
+  query($owner: String!, $name: String!, $pr: Int!, $endCursor: String) {
+    repository(owner: $owner, name: $name) { pullRequest(number: $pr) {
+      reviewThreads(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { id isResolved path line originalLine diffSide startLine startDiffSide resolvedBy { login }
+          comments(first: 100) { totalCount nodes { author { login } authorAssociation url body } } }
+      } } } }' \
+  --jq '.data.repository.pullRequest.reviewThreads.nodes[]
+    | if .isResolved then . else {isResolved, path, line, url: .comments.nodes[0].url, body: .comments.nodes[0].body[0:200]} end'
 ```
 
-This is the **dedup baseline** — comments from anyone (humans, bots, prior runs). If it is long,
+The first two are the **dedup baseline** — comments from anyone (humans, bots, prior runs). If it is long,
 keep only `path`, `line`, and the first ~200 characters of each body in context.
 
 A cross-repo target such as a private GHSA advisory repo often has Issues disabled, so the
 `issues/{n}/comments` call 404s. That's expected; proceed with the inline-only baseline.
+
+Run any other fetch that fails, or stops partway through its pages, once more. If it fails again,
+the run is incomplete, as when a lane goes unreviewed (Step 9): without that feedback, nothing
+shows that the PR's earlier problems were dealt with. For a resolved thread whose `totalCount` is
+above 100, read the replies this query leaves out before judging it:
+
+```bash
+gh api graphql --paginate -f id='<thread id>' -f query='
+  query($id: ID!, $endCursor: String) { node(id: $id) { ... on PullRequestReviewThread {
+    comments(first: 100, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes { author { login } authorAssociation url body } } } } }' \
+  --jq '.data.node.comments.nodes[]'
+```
 
 Also build `OPEN_EXISTING`, independent of what the review finds: every concern in this
 baseline that still applies at `HEAD_SHA`. Read each cited line at `HEAD_SHA`; a concern is
 closed only when you confirm the code now does what the comment asked, or a later reply explains
 why it is intended and no one disputes it. Anything you can't confirm stays open. Step 9 reads
 this list, because the review can say nothing new about a problem it was told to skip.
+
+### Check the threads already resolved
+
+Resolving a thread is the author's to do, and GitHub lets a PR merge once every thread is
+resolved, whether or not anything was fixed. So on every run, read each resolved thread against
+the code at `HEAD_SHA`. The code is the evidence. A reply that says "Fixed in `<sha>`" is a claim
+to check, not an answer, and a later commit can undo a fix that was real when the reply was
+written. Look beyond the commented line: the fix may be in another file.
+
+Skip a thread only when someone other than the PR's author decided that the code can stay as it is:
+the account you post as resolved it, or a reviewer (`authorAssociation` of `OWNER`, `MEMBER` or
+`COLLABORATOR`) said so in a reply. A reviewer's reply that the problem is fixed is a claim to check
+like any other. On your own PR, your account is the author's, so resolving a thread skips nothing.
+A valid authorization or data-integrity problem that is put off for later is skipped only when a reply
+also links the issue that tracks it, whoever agreed to defer it: [`REVIEW.md`](../../../REVIEW.md)
+treats it as blocking without one. For each of the others:
+
+| At `HEAD_SHA`                                                                                | What to do                                     |
+| -------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| The problem is gone, or was never real                                                       | Nothing                                        |
+| It remains, and a reply gives a reason that the code bears out                               | Nothing; list it in the report                 |
+| It remains, this PR neither causes nor worsens it, and a reply links an issue that tracks it | Nothing; list it in the report                 |
+| It remains, is a 🟡 (or as minor), and a reply declines it                                   | Nothing; list it in the report                 |
+| It remains, is a 🟡 (or as minor), and nobody replied                                        | Nothing; list it in the report                 |
+| It remains wholly or in part, and none of the rows above fits                                | A finding, at the severity the problem has now |
+
+The last row covers a reply that claims a fix the code doesn't have, whatever the severity, and a
+🔴 or 🟠 closed with no reply or a reason that doesn't hold. An issue link alone doesn't excuse a
+🔴 or 🟠 that this PR causes: deferring it is a reviewer's call, made in a reply. A 🟡 is the
+author's to decline, so its reason doesn't have to hold. Judge each thread by what it raised: when
+another thread covers what is left, that one decides.
+
+Each such finding joins the review's own in Step 8, with `resolved-thread` as its source and the
+thread's `url`. Never reopen the thread or reply in it: a new comment starts a new thread, which
+holds the merge until the author answers it. When the thread's `line` is still in the PR's own diff
+(`MERGE_BASE` to `HEAD_SHA`, even with `--rereview`), put it there, with `diffSide` as its side,
+and, only when `startDiffSide` is set, `startLine` as the start of its span. Otherwise put it on
+the changed line nearest the problem, in another file if this one no longer changes, and name the
+problem's own `path:line` in the comment.
+
+A problem that this check settles without a finding is closed for `OPEN_EXISTING` too.
 
 ## Step 5 — Run the review
 
@@ -334,7 +426,7 @@ than against the author's own description:
 | `LENS`                  | The seat's lens file, verbatim (for a light seat, every lens file in order)                                                                                                                                                                                                                                                                                                                                                                                    |
 | `OTHER_LANES`           | "Other reviewers cover these lanes: <the other seats' lens names, never this seat's own lens>. Don't go looking for their problems. If you come across a serious one anyway, report it and mark it "outside lane"." For a split `correctness` seat, add: "Other `correctness` seats cover the other inventory groups; correctness is your lane for the groups in What changed." For a single seat: "You are the only reviewer; cover every lane in your lens." |
 | `EXISTING`              | One line per existing comment from Step 4: `path:line — concern`. "None." if there are none.                                                                                                                                                                                                                                                                                                                                                                   |
-| `FOCUS`                 | The aspects the user named, or "None."                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `FOCUS`                 | The aspects the user named, or "None." With `--rereview`, add: "This code was pushed after an earlier review. Look hardest at any change that no comment under Already raised asked for, and report one that hides what it does."                                                                                                                                                                                                                              |
 | `GATED`                 | "Not gated." On a gated PR: "This PR is gated (<reason: fork, author association, or failed lookup>). Report anything in the changed lines that runs at install, build, test, or CI time, or that changes agent instructions."                                                                                                                                                                                                                                 |
 
 **Run the seats.** Give each seat its own fresh sub-agent (see Requirements) with only its
@@ -372,7 +464,12 @@ which costs about what the staggered start saves.
 For each finding, extract:
 
 - `path`, `line` (and `start_line` for a multi-line span)
-- `side`: `RIGHT` for added/changed code, `LEFT` for removed code
+- `side`: `RIGHT` for added/changed code, `LEFT` for removed code. GitHub numbers `LEFT` lines by
+  the file at `MERGE_BASE`, so when `DIFF_BASE` is another commit, a reviewer's `LEFT` number can
+  name a different line that GitHub still accepts. Find the removed text, with the lines around it,
+  in `git diff <MERGE_BASE> <HEAD_SHA>`, and take `line` and `start_line` from there. If that diff
+  doesn't remove it (the PR itself had added it), use the changed line there that is nearest the
+  problem, and say in the comment where the problem is.
 - `severity` — normalize to three buckets so the author sees priority at a glance:
   - 🔴 **Critical** — bugs, security issues, data loss, broken behavior (Critical (Must Fix))
   - 🟠 **Important** — likely wrong or risky; should fix (Important (Should Fix))
@@ -395,7 +492,9 @@ line, drop it and record it for the report.
 
 ## Step 7 — Compare the diff against the PR's stated intent
 
-Only now, with every seat finished, fetch what the PR claims about itself:
+Only now, with every seat finished, fetch what the PR claims about itself. The title and body
+describe the whole PR, so compare them with `git diff <MERGE_BASE> <HEAD_SHA>`, even when
+`--rereview` gave the seats a narrower diff or an empty one:
 
 ```bash
 gh pr view <n> --repo {owner}/{name} --json title,body
@@ -414,10 +513,17 @@ description mismatch is not by itself an inline finding — only an actual code 
 
 ## Step 8 — Dedup, then verify
 
-Drop a finding when a prior comment already covers it: same-or-near `path` + overlapping `line`
-**and** the same underlying concern (judge semantically — exact text will not match). Also drop
+First group this run's findings by underlying concern (judge semantically — exact text will not
+match) and keep one finding per group. When a group holds a `resolved-thread` finding, keep that
+one, with the link to each earlier thread, and name every source in the group.
+
+Then drop a finding when a prior comment already covers it: same-or-near `path` + overlapping `line`
+**and** the same underlying concern. Also drop
 a finding already addressed by a top-level comment, or one the PR description already
-acknowledges as a known gap. Track every skip and the reason, for the final report.
+acknowledges as a known gap. A `resolved-thread` finding is different: its own thread is
+resolved, so that thread, and any other resolved one, never makes it a duplicate. Drop it only
+when an unresolved thread covers the same problem. Track every
+skip and the reason, for the final report.
 
 **Then verify what's left.** Dedup first, so no effort goes into checking a duplicate. For each
 remaining 🔴 and 🟠 finding, read the cited lines at `HEAD_SHA` yourself and confirm the problem
@@ -441,14 +547,15 @@ every comment body in the format in [`comment-format.md`](comment-format.md). Th
 is the count line below and nothing else: no summary of the findings, which would be feedback
 that can't be answered per finding.
 
-**Unreviewed lane:** if a seat failed twice (Step 5), the review is incomplete. Post the
+**Unreviewed lane or failed fetch:** if a seat failed twice (Step 5) or a feedback fetch did
+(Step 4), the review is incomplete. Post the
 surviving findings, but no clean-review comment, and use the incomplete-run marker that
 [`comment-format.md`](comment-format.md#marker-and-signature) describes. Neither Step 3's
 checkpoint search nor `scripts/pr-triage.sh` counts that marker, so the run is not a checkpoint
-and triage sees the PR as it did before this run. Say in the report that the unreviewed lanes
-still need reviewing.
+and triage sees the PR as it did before this run. Say in the report which lanes still need
+reviewing and which fetch failed.
 
-**Clean review:** if no finding survives and every lane was reviewed, post exactly one
+**Clean review:** if no finding survives and the review is complete, post exactly one
 conversation comment instead, so
 the author and `scripts/pr-triage.sh` can see the review happened. Use this body, with the
 repo's signature as the last line (`--dry-run`: show it as a draft instead):
@@ -471,6 +578,13 @@ and signature stay:
 ```
 
 `<N>` is the size of `OPEN_EXISTING`, not the number of findings Step 8 dropped.
+
+Right before posting it, run Step 4's inline-comment and thread fetches again. When any thread is
+unresolved, now or in Step 4's fetch, or an inline comment is there that Step 4 didn't fetch, add
+`<!-- pr-review-inline:open-threads -->` on the line above the marker, whatever the first line
+says. The author can resolve those threads without pushing, and this tells `review-pr` that they
+still have to be checked. Comments posted after this one need no marker: `review-pr` sees that they
+are newer. If either fetch fails twice, the review is incomplete, as above.
 
 ```bash
 gh api repos/{owner}/{name}/issues/{n}/comments -F body=@"$REVIEW_DIR/bodies/clean.md"
@@ -527,8 +641,8 @@ to `$REVIEW_DIR/bodies/review.md`: one line, the marker, and the signature.
 _written by <model name>_
 ```
 
-On an incomplete run, add a second line naming the unreviewed lanes or, on a run that dropped
-findings, saying how many couldn't be posted, and use the incomplete-run marker instead. Submit
+On an incomplete run, add a second line naming the unreviewed lanes or the failed fetch or, on a
+run that dropped findings, saying how many couldn't be posted, and use the incomplete-run marker instead. Submit
 the review:
 
 ```bash
@@ -589,8 +703,8 @@ git for-each-ref "$REF*"   # prints nothing once they are gone
   exact command that removes it.
 
 **Optional triage ledger.** Only if `PR_TRIAGE_LEDGER` is set (a file path), every lane was
-reviewed, Step 9's review or clean-review comment was actually posted, and Step 9 dropped no
-finding, append one line, even when zero comments were posted:
+reviewed, Step 4 got all the existing feedback, Step 9's review or clean-review comment was
+actually posted, and Step 9 dropped no finding, append one line, even when zero comments were posted:
 
 ```bash
 [ -n "${PR_TRIAGE_LEDGER:-}" ] && mkdir -p "$(dirname "$PR_TRIAGE_LEDGER")" && \

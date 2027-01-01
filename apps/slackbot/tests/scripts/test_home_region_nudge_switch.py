@@ -12,6 +12,7 @@ from f3_data_models.models import Org, SlackUser, User
 
 from infrastructure.api_client.exceptions import F3ApiAuthError, F3ApiError, F3ApiNotFoundError
 from scripts import home_region_nudge
+from utilities.helper_functions import UnlinkedSlackIdentityError
 from utilities.slack import actions
 
 MEMBER_ID = 42
@@ -96,20 +97,21 @@ def test_switch_saves_the_buttons_region_as_the_member_who_tapped(tap):
 
 
 def test_switch_from_another_workspace_saves_nothing(tap):
-    tap.run(_switch_body(team_id="T_OTHER"))
+    with pytest.raises(UnlinkedSlackIdentityError):
+        tap.run(_switch_body(team_id="T_OTHER"))
 
     tap.save.assert_not_called()
     tap.client.chat_update.assert_not_called()
 
 
-def test_switch_without_a_linked_member_calls_nothing(tap, monkeypatch):
+def test_switch_without_a_linked_member_is_not_silent(tap, monkeypatch):
     monkeypatch.setattr(home_region_nudge, "DbManager", _FakeDb(linked=False))
 
-    tap.run()
+    with pytest.raises(UnlinkedSlackIdentityError):
+        tap.run()
 
     tap.save.assert_not_called()
     tap.client.chat_update.assert_not_called()
-    tap.logger.error.assert_called_once()
 
 
 @pytest.mark.parametrize(

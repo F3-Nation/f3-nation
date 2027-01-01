@@ -114,7 +114,11 @@ attendance while respecting Slack's presentation limits.
   unchanged. The current roster determines leadership regardless of who made
   the assignment.
   HC, Un-HC and taking an open Q remain self-service.
-- **AC-17** — GIVEN a preblast with a long summary or roster WHEN Slackbot
+- **AC-17** — GIVEN an upcoming Q whose date, AO name and event types make a
+  button label longer than 75 characters WHEN the Q runs `/preblast` THEN the
+  picker opens and that button shows the first 74 characters and an ellipsis.
+  The button still opens the same event. `/backblast` does the same for past Qs.
+- **AC-18** — GIVEN a preblast with a long summary or roster WHEN Slackbot
   builds the section THEN it fits within 3,000 characters. For viewers in
   another region, Slackbot counts the AO name or fallback text in place of
   the channel link. It shortens long fields with an ellipsis only when the
