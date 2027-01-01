@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@acme/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@acme/ui/card";
 import { ConfirmRemoveDialog } from "@/components/confirm-remove-dialog";
@@ -100,6 +100,28 @@ export function AccountMerge({ email, initialRequest }: AccountMergeProps) {
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<"merge" | "cancel" | null>(null);
 
+  // A hold ends with nothing happening on the page, and the API then adds the
+  // email to the summary, so the request is read again at that moment.
+  useEffect(() => {
+    if (request?.status !== "open") return;
+    const ends = request.emails
+      .filter((row) => row.status === "override_hold" && row.holdUntil)
+      .map((row) => Date.parse(row.holdUntil ?? ""))
+      .filter((end) => end > Date.now());
+    if (ends.length === 0) return;
+    const timer = setTimeout(
+      () =>
+        void ask({ action: "read" }).then((result) =>
+          // Without an answer, drawing again still shows the hold has ended.
+          setRequest((current) =>
+            "error" in result ? current && { ...current } : result.request,
+          ),
+        ),
+      Math.min(...ends) - Date.now() + 1000,
+    );
+    return () => clearTimeout(timer);
+  }, [request]);
+
   const act = async (body: MergeAction) => {
     setBusy(true);
     setError(null);
@@ -111,8 +133,14 @@ export function AccountMerge({ email, initialRequest }: AccountMergeProps) {
       const now = await ask({ action: "read" });
       if (!("error" in now)) {
         setRequest(now.request);
-        if (body.action === "merge" && now.request?.status === "completed")
-          setError(null);
+        if (body.action === "merge") {
+          // A request started in another tab since says nothing about this one.
+          if (now.request?.id !== body.requestId)
+            setError(
+              "We couldn't confirm your merge. We email you when one finishes.",
+            );
+          else if (now.request.status === "completed") setError(null);
+        }
       }
     } else {
       setRequest(result.request);

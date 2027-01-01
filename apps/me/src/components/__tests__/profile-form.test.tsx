@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import type { UserProfile } from "@/lib/types";
 import { ProfileForm } from "../profile-form";
@@ -75,4 +76,26 @@ it("links to the guide for email changes and to the page that merges accounts", 
       name: "Merge another F3 account into this one",
     }),
   ).toHaveAttribute("href", "/account-merge");
+});
+
+it("asks before unsaved changes are left behind for the merge page", async () => {
+  const ask = vi.spyOn(window, "confirm").mockReturnValue(false);
+  render(<ProfileForm user={user} regions={[]} appsDirectoryUrl={null} />);
+  const link = screen.getByRole("link", {
+    name: "Merge another F3 account into this one",
+  });
+  const followed = vi.fn((event: Event) => event.defaultPrevented);
+  // The document hears the click after the link has had its say.
+  document.addEventListener("click", followed);
+
+  await userEvent.click(link);
+  expect(ask).not.toHaveBeenCalled();
+
+  await userEvent.type(screen.getByLabelText("F3 Name"), "x");
+  await userEvent.click(link);
+  expect(ask).toHaveBeenCalledOnce();
+  expect(followed).toHaveLastReturnedWith(true);
+
+  document.removeEventListener("click", followed);
+  ask.mockRestore();
 });

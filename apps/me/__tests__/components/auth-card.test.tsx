@@ -10,7 +10,9 @@ afterEach(cleanup);
 it("tells someone whose account was merged away which email to use", () => {
   render(<AuthCard error="user_not_found" />);
   expect(
-    screen.getByText(/If it was merged, sign in with the email you kept/),
+    screen.getByText(
+      /If your accounts were merged, sign in with the email you kept/,
+    ),
   ).toBeDefined();
   expect(
     screen.getByRole("link", { name: "Sign in with F3 Nation" }),

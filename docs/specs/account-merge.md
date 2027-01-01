@@ -204,7 +204,9 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   started.
 - **AC-30** — GIVEN a proven old email WHEN the page shows the request THEN it
   lists what moves and what is a duplicate, and warns that no profile field is
-  copied, naming each field that is lost.
+  copied, naming each field that is filled in on an old account and empty on
+  the kept one, and saying that where both have a value only the kept one
+  stays.
 - **AC-31** — GIVEN an email that isn't proven, or a Slack profile that isn't
   clear, THEN the Merge button is disabled and the page says why. Otherwise
   merging takes a second confirmation that names the accounts it deletes.
