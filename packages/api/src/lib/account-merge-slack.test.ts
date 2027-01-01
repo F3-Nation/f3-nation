@@ -150,6 +150,18 @@ describe("checkSlack", () => {
     expect(tokens()).toEqual(["Bearer xoxb-1", "Bearer xoxb-2"]);
   });
 
+  it("blocks when one old account's profile has another old account's email", async () => {
+    await addProfile({ userId });
+    fetchMock.mockResolvedValue(
+      member({ profile: { email: "SECOND@example.test" } }),
+    );
+    const { results } = await checkSlack(db, [
+      { userId, email },
+      { userId: -1, email: "second@example.test" },
+    ]);
+    expect(results).toMatchObject([[{ status: "holds_email" }], []]);
+  });
+
   it("finds linked profiles, and unlinked ones stored with the old email", async () => {
     await addProfile({ userId });
     await addProfile({ slackId: "U2", email: ` ${email.toUpperCase()}` });
