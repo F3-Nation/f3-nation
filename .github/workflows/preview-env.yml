@@ -6,7 +6,7 @@ name: Preview Environment
 #   F3-57, plus a Mailpit SMTP sink so its emails don't fail),
 #   pr-<n>-auth (SSO/OIDC server + its own copy of the seeded Postgres
 #   sidecar) and pr-<n>-map pointed at them. pr-<n>-auth runs the frozen
-#   auth2 release (AUTH2_PREVIEW_TAG), not the PR's apps/auth: the api and
+#   auth2 release (AUTH2_PREVIEW_TAG), not the PR's apps/identity: the api and
 #   apps still sign in through auth2, and the map's E2E uses its routes and
 #   fixture codes. Switch it back to the PR's build when they move.
 #   Scale-to-zero, max 1 instance. Sessions cross run.app hosts via bearer
@@ -239,7 +239,7 @@ jobs:
           # Throwaway RS256 signing key, generated fresh per deploy — never a
           # real credential: nothing worth protecting, and nothing committed
           # that could trip secret scanners. Flattened to one line with
-          # literal \n escapes; apps/auth/src/lib/jwt.ts converts them back
+          # literal \n escapes; auth2's src/lib/jwt.ts converts them back
           # before importPKCS8.
           # The api verifies tokens against the matching public key served at
           # ${AUTH_URL}/.well-known/jwks.json, so no key material is shared.

@@ -45,10 +45,10 @@ pnpm local:setup
 | Homepage      | `f3-homepage`     | <http://localhost:3005> |
 | Region pages  | `f3-region-pages` | <http://localhost:3006> |
 | Slackbot      | `f3-slackbot`     | <http://localhost:3007> |
-| Auth provider | `f3-auth`         | <http://localhost:3008> |
+| Auth provider | `f3-identity`     | <http://localhost:3008> |
 
 Admin, Me and the API sign in through auth2, the frozen release that
-`pnpm docker:up` runs. `f3-auth` is the new provider; no app uses it yet.
+`pnpm docker:up` runs. `f3-identity` is the new provider; no app uses it yet.
 
 Ports are baked into each app's `dev` script — you don't need to set `PORT=`.
 

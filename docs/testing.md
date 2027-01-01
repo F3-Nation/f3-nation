@@ -221,21 +221,25 @@ leaves it unset and skips those cases.
 
 ### The auth-provider live target
 
-`auth/provider-live.char.test.ts` points at the token **producer**, a deployed
-`apps/auth` (auth2 today, auth3 at the #876 cutover), rather than at apps/api.
+`auth/provider-live.char.test.ts` points at the token **producer**, the deployed
+sign-in server whose exact issuer URL is in `CHAR_TEST_AUTH_ISSUER`, rather than at
+apps/api. It checks the contract the API and `packages/sso-old` rely on today,
+which auth2 serves; `apps/identity`'s own contract is tested in
+`apps/identity/__tests__`.
 It is configured separately from `CHAR_TEST_TARGET`, and the whole file is
 skipped unless `CHAR_TEST_AUTH_ISSUER` is set, so default and CI runs skip it.
-Verify each relying party's cutover against it.
+It can't check that an app works with `apps/identity`: that provider's access
+tokens don't carry `token_use` or `email`, which this contract requires.
 
-| Variable                                                      | Enables                                                                                      |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `CHAR_TEST_AUTH_ISSUER`                                       | discovery, JWKS shape and location, token-endpoint errors, forged-token reject               |
-| `CHAR_TEST_AUTH_CLIENT_ID` + `CHAR_TEST_AUTH_CLIENT_SECRET`   | a `client_credentials` token (Better Auth only), verified and claim-checked                  |
-| `CHAR_TEST_AUTH_USER_TOKEN` + `CHAR_TEST_AUTH_USER_CLIENT_ID` | a user access token from a real sign-in, verified and claim-checked                          |
-| `CHAR_TEST_AUTH_PROVIDER_URL` (optional)                      | the relying parties' `AUTH_PROVIDER_URL` for the apps' call; defaults to the issuer's origin |
+| Variable                                                      | Enables                                                                                                        |
+| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `CHAR_TEST_AUTH_ISSUER`                                       | discovery, JWKS shape and location, token-endpoint errors, forged-token reject                                 |
+| `CHAR_TEST_AUTH_CLIENT_ID` + `CHAR_TEST_AUTH_CLIENT_SECRET`   | a `client_credentials` token (neither auth2 nor `apps/identity` offers this grant), verified and claim-checked |
+| `CHAR_TEST_AUTH_USER_TOKEN` + `CHAR_TEST_AUTH_USER_CLIENT_ID` | a user access token from a real sign-in, verified and claim-checked                                            |
+| `CHAR_TEST_AUTH_PROVIDER_URL` (optional)                      | the relying parties' `AUTH_PROVIDER_URL` for the apps' call; defaults to the issuer's origin                   |
 
 `CHAR_TEST_AUTH_ISSUER` is the issuer exactly as tokens state it in `iss`: the
-origin for the hand-rolled server, `<origin>/api/auth2` for the Better Auth
+origin for the hand-rolled server, `<origin>/api/auth` for the Better Auth
 instance. A user token expires after an hour, so mint it just before the run.
 The file's header comment lists what it can't cover headlessly (the
 email-OTP sign-in itself, among others). Claim checks read the frozen lists in
@@ -273,7 +277,7 @@ directory. Do not add a `coverage` block to `vitest.characterization.config.ts`.
 
 ## Driving auth-bounded flows
 
-Tests and QA flows that require sign-in go through `apps/auth`'s email-based MFA
-against a local mail backend (no real inbox). See the
-[Testing Guidelines in AGENTS.md](../AGENTS.md) and
-[`apps/auth/AGENTS.md`](../apps/auth/AGENTS.md) for the full recipe.
+Tests and QA flows that require sign-in use email codes against a local mail
+backend (no real inbox). [Driving auth-bounded flows](../AGENTS.md#driving-auth-bounded-flows-in-local-dev)
+in `AGENTS.md` links the recipe for signing in to an app and the one for testing
+`apps/identity` itself.

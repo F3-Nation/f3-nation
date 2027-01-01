@@ -10,7 +10,7 @@ export const {
   logError,
   logFatal,
   logger,
-} = createLogger("f3-auth");
+} = createLogger("f3-identity");
 
 /**
  * Routes Better Auth's logger to @acme/logger. Only the message goes out:

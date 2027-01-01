@@ -15,7 +15,7 @@ grants are set up per
 and the auth modes are in [`packages/storage/README.md`](../../packages/storage/README.md).
 
 Auth proxy (`proxy.ts`) and session changes follow
-[`apps/auth/AGENTS.md` § Security rules](../auth/AGENTS.md#security-rules).
+[`apps/identity/AGENTS.md` § Security rules](../identity/AGENTS.md#security-rules).
 
 <!-- BEGIN:nextjs-agent-upgrade -->
 

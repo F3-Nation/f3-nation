@@ -15,12 +15,12 @@ SCRIPTS_IMAGE = {"app": "slackbot-scripts", "dockerfile": "apps/slackbot/scripts
 STAGING_REFRESH_IMAGE = {"app": "staging-refresh", "dockerfile": "tooling/scripts/Dockerfile.staging-refresh"}
 # The Next.js apps share one Dockerfile; the APP build arg picks the app.
 NEXTJS_DOCKERFILE = "apps/Dockerfile.nextjs"
-NEXTJS_APPS = {"admin", "auth", "map", "me", "region-pages"}
+NEXTJS_APPS = {"admin", "identity", "map", "me", "region-pages"}
 ALL_IMAGES = {
     "admin",
     "analytics",
     "api",
-    "auth",
+    "identity",
     "map",
     "me",
     "region-pages",
@@ -202,7 +202,7 @@ def test_deploys_of_the_shared_nextjs_dockerfile_name_their_app():
                 assert "app" not in arguments, path.name
     assert shared == {
         "deploy-admin.yml": "admin",
-        "deploy-identity.yml": "auth",
+        "deploy-identity.yml": "identity",
         "deploy-map.yml": "map",
         "deploy-me.yml": "me",
         "deploy-region-pages.yml": "region-pages",
@@ -216,7 +216,7 @@ def test_identity_releases_deploy_to_the_identity_projects_with_each_environment
     # PyYAML reads the key `on` as True.
     assert workflow[True]["push"]["tags"] == ["identity@*"]
     release_config = json.loads((REPO_ROOT / "release-please-config.json").read_text())
-    assert release_config["packages"]["apps/auth"]["component"] == "identity"
+    assert release_config["packages"]["apps/identity"]["component"] == "identity"
     arguments = workflow["jobs"]["deploy"]["with"]
     assert arguments["image_name"] == arguments["service_name"] == "identity"
     assert arguments["tag_prefix"] == "identity@"

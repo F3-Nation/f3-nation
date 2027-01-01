@@ -23,9 +23,10 @@ import {
 } from "./access-token-contract";
 
 /**
- * Live-mode coverage of the token PRODUCER: a deployed apps/auth (auth2
- * today, auth3 at the #876 Phase 3 cutover), checked against the contract
- * every relying party depends on. Skipped unless CHAR_TEST_AUTH_ISSUER is set
+ * Live-mode coverage of the token PRODUCER: a deployed sign-in server,
+ * checked against the contract the API and packages/sso-old depend on, which
+ * auth2 serves. apps/identity/__tests__ covers the new provider's own contract.
+ * Skipped unless CHAR_TEST_AUTH_ISSUER is set
  * (see ../targets/auth-live.ts for every env var); the default hono run and
  * CI skip the whole file.
  *
@@ -53,25 +54,20 @@ import {
  *     mail. So a user token is never minted here: CHAR_TEST_AUTH_USER_TOKEN
  *     must come from a sign-in someone did (e.g. the access_token cookie an
  *     apps/me or apps/admin session holds). Locally the flow is drivable via
- *     apps/auth/AGENTS.md's Mailpit recipe.
- *   - client_credentials on the hand-rolled server (auth2's /api/oauth/*):
- *     it only implements authorization_code and refresh_token. With a
- *     client configured, the client-token cases fail when discovery does not
- *     advertise the grant, so leave CHAR_TEST_AUTH_CLIENT_ID unset there. On
- *     Better Auth, a client allowed the grant has to be
- *     provisioned in the database: production's clientPrivileges denies
- *     configure-client-credentials-scopes.
+ *     the sign-in guide in .agents/skills/pr-local-test/reference.md.
+ *   - client_credentials: neither auth2 nor apps/identity offers the grant.
+ *     With a client configured, the client-token cases fail when discovery
+ *     does not advertise it, so leave CHAR_TEST_AUTH_CLIENT_ID unset there.
  *   - refresh_token rotation, PKCE enforcement, id_token claims, userinfo,
  *     revocation and logout: each needs a fresh authorization code.
  *   - Writes: no case creates users, clients or sessions on the target.
  *   - The claim contract with only CHAR_TEST_AUTH_ISSUER set: there is no
  *     real token to check without a client or a user token.
- *   - Known gap, not a test bug: the apps pass AUTH_PROVIDER_URL (the bare
- *     origin, which AuthClient also builds /api/oauth/* from) as the expected
- *     `iss`. Better Auth's issuer is `<origin>/api/auth2`, so against it the
- *     apps' call fails with issuer_mismatch until the apps or packages/sso-old
- *     take an explicit issuer. Like the JWKS location, this has to be fixed
- *     before the cutover, not here.
+ *   - Known gap, not a test bug: the apps' call can't accept an apps/identity
+ *     token. They pass AUTH_PROVIDER_URL (the bare origin) as the expected
+ *     `iss` and look for the keys under it, but that provider's issuer is
+ *     `<origin>/api/auth` and its keys are at `<origin>/api/auth/jwks`. Its
+ *     access tokens also have no `token_use`, which packages/sso-old requires.
  *   - @f3nation/sso-next-old's re-export of verifyAccessToken, which apps/admin
  *     and apps/me import: it pulls in next/server, which apps/api doesn't
  *     have. The calls here use @f3nation/sso-old directly, so a future wrapper in
@@ -171,7 +167,7 @@ function expectContractClaims(
 const clientCredentials = authTarget?.clientCredentials;
 const userToken = authTarget?.userToken;
 
-describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
+describe.runIf(authTarget)("sign-in provider contract (live)", () => {
   // runIf guarantees it; the narrowing is for the type checker.
   const live = authTarget!;
   const provider = useProvider(live);
@@ -223,10 +219,9 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
     // packages/sso-old (and so apps/admin and apps/me) and packages/api never
     // read discovery: they build a JWKS URL themselves, each its own way.
     // A server whose discovery points elsewhere still breaks them unless that
-    // URL serves the same keys. As of this writing the packages/sso-old case fails
-    // against the Better Auth instance (issuer <origin>/api/auth2): its keys
-    // are at /api/auth2/jwks, and <origin>/.well-known/jwks.json serves the
-    // hand-rolled server's key.
+    // URL serves the same keys. Both cases fail against apps/identity (issuer
+    // <origin>/api/auth): it publishes its keys only at discovery's jwks_uri,
+    // <origin>/api/auth/jwks.
     it.each([
       // new URL("/.well-known/jwks.json", issuer): drops the issuer's path.
       ["packages/sso-old", () => ssoJwksUrl(live.issuer)],
@@ -335,7 +330,7 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
           grant_type: "client_credentials",
           client_id: client.clientId,
           client_secret: client.clientSecret,
-          // apps/auth registers its issuer as the one resource; without it
+          // The token is for the issuer itself; without a resource
           // Better Auth issues an opaque token instead of a JWT.
           resource: live.issuer,
         }).toString(),

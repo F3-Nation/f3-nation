@@ -23,7 +23,7 @@ The two most useful things to know up front:
 
 ## Architecture summary
 
-`apps/auth` is Better Auth with the `emailOTP`, `jwt` and `oauthProvider`
+`apps/identity` is Better Auth with the `emailOTP`, `jwt` and `oauthProvider`
 plugins, configured in `src/lib/provider-options.ts` and mounted at
 `/api/auth`. The issuer is `<BETTER_AUTH_URL>/api/auth` (locally
 `http://localhost:3008/api/auth`; port 3004 is the frozen auth2 release in
@@ -66,7 +66,7 @@ pnpm docker:up
 # Slotted checkout (`local:setup --slot N`)? Load its ports first: set -a; . ./.env; set +a
 MAILPIT="http://localhost:${F3_MAILPIT_UI_PORT:-8025}"
 AUTH="http://localhost:${F3_PROVIDER_PORT:-3008}"
-pnpm -F f3-auth dev
+pnpm -F f3-identity dev
 curl -sf "$MAILPIT"/api/v1/messages >/dev/null && echo "Mailpit is up"
 ```
 
@@ -144,7 +144,7 @@ request itself.
 - **Mailpit's message list is empty.** The send was refused (check the
   response: 429 means the address hit its hourly limit) or the mail went
   somewhere else. Check that Mailpit is running and that `EMAIL_SERVER` in
-  `apps/auth/.env` is `smtp://localhost:1025`.
+  `apps/identity/.env` is `smtp://localhost:1025`.
 - **The code is rejected.** It was replaced by a newer send, it expired after
   5 minutes, or 3 wrong guesses used it up. Send a new one.
 - **403 on sign-in.** The user's `users.status` is not `active`.
@@ -165,7 +165,7 @@ nothing gates it on `NODE_ENV`.
 
 ## Security rules
 
-These apply to `apps/auth`, `packages/auth`, `packages/sso*`, the app
+These apply to `apps/identity`, `packages/auth`, `packages/sso*`, the app
 proxies (`proxy.ts`) and session resolution in `packages/api/src/shared.ts`.
 All of it is human-owned security work (`docs/AI_GUARDRAILS.md`): assume the
 client is hostile.
@@ -275,7 +275,7 @@ client is hostile.
 
 ## See also
 
-- [`apps/auth/README.md`](README.md) -- environment, structure, deployment
+- [`apps/identity/README.md`](README.md) -- environment, structure, deployment
 - [`docs/specs/sso.md`](../../docs/specs/sso.md) -- what the provider does and its deviations from Better Auth's defaults
 - [`docs/LOCAL_DEV_DOCKER.md`](../../docs/LOCAL_DEV_DOCKER.md) -- bringing up Mailpit and the rest of the Docker stack
 

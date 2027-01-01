@@ -20,7 +20,7 @@ services=(
     "Homepage|${F3_HOMEPAGE_PORT:-3005}|pnpm -F f3-homepage dev"
     "Region pages|${F3_REGION_PAGES_PORT:-3006}|pnpm -F f3-region-pages dev"
     "Slackbot|${F3_SLACKBOT_PORT:-3007}|pnpm -F f3-slackbot dev"
-    "Auth provider|${F3_PROVIDER_PORT:-3008}|pnpm -F f3-auth dev"
+    "Auth provider|${F3_PROVIDER_PORT:-3008}|pnpm -F f3-identity dev"
 )
 
 for entry in "${services[@]}"; do

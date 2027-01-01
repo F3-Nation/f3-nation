@@ -35,10 +35,10 @@
       "changelog-path": "CHANGELOG.md",
       "path": "apps/admin"
     },
-    "apps/auth": {
+    "apps/identity": {
       "component": "identity",
       "changelog-path": "CHANGELOG.md",
-      "path": "apps/auth"
+      "path": "apps/identity"
     },
     "apps/map": {
       "component": "map",

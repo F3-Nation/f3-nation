@@ -52,7 +52,7 @@ spec covers.
 `docs/` and link it). Keep the tool-specific pointer files thin so they never
 drift. Per-app specifics live in that app's `AGENTS.md`
 (e.g. [`apps/me/AGENTS.md`](../apps/me/AGENTS.md),
-[`apps/auth/AGENTS.md`](../apps/auth/AGENTS.md)).
+[`apps/identity/AGENTS.md`](../apps/identity/AGENTS.md)).
 
 ---
 
@@ -301,10 +301,10 @@ violation is a `BAD_REQUEST`, not a 500.
   serialize refresh calls (single-flight). Not clearing cookies on a losing
   non-navigation request (the `me`/`admin` proxies) avoids clobbering the
   winner's cookies but does not prevent the revocation. See
-  [`apps/auth/AGENTS.md`](../apps/auth/AGENTS.md).
+  [`apps/identity/AGENTS.md`](../apps/identity/AGENTS.md).
 - **MFA / email codes in local dev** are captured by Mailpit — see
-  [`apps/auth/AGENTS.md`](../apps/auth/AGENTS.md). Don't disable verification to
-  make flows pass; drive them properly.
+  [Driving auth-bounded flows](../AGENTS.md#driving-auth-bounded-flows-in-local-dev).
+  Don't disable verification to make flows pass; drive them properly.
 
 ---
 
@@ -424,6 +424,6 @@ Before proposing a diff, confirm:
 
 - [`AGENTS.md`](../AGENTS.md) — canonical repo conventions.
 - [`docs/AI_AUDIT_PLAYBOOK.md`](AI_AUDIT_PLAYBOOK.md) — how to audit the repo.
-- [`apps/auth/AGENTS.md`](../apps/auth/AGENTS.md) — auth app specifics & local QA.
+- [`apps/identity/AGENTS.md`](../apps/identity/AGENTS.md) — auth app specifics & local QA.
 - [`apps/me/AGENTS.md`](../apps/me/AGENTS.md) — token-scoped client app pattern.
 - [`docs/LOCAL_DEV_DOCKER.md`](LOCAL_DEV_DOCKER.md) — local environment setup.

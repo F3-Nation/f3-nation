@@ -24,6 +24,8 @@ jobs:
               ['apps/admin', 'app: admin'],
               ['apps/analytics', 'app: analytics'],
               ['apps/api', 'app: api'],
+              ['apps/identity', 'app: auth'],
+              // The sign-in option of issues opened before the folder was renamed.
               ['apps/auth', 'app: auth'],
               ['apps/homepage', 'app: homepage'],
               ['apps/map', 'app: map'],

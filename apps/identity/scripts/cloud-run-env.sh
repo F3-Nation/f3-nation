@@ -5,8 +5,8 @@ set -euo pipefail
 # OpenID Connect provider.
 #
 # Usage:
-#   bash apps/auth/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3nation-identity-staging
-#   bash apps/auth/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3nation-identity
+#   bash apps/identity/scripts/cloud-run-env.sh --env staging   # reads .env.cloud-run.staging → project f3nation-identity-staging
+#   bash apps/identity/scripts/cloud-run-env.sh --env prod      # reads .env.cloud-run.prod    → project f3nation-identity
 #
 # Each environment is a separate GCP project. Secret names are identical in both
 # projects — isolation comes from the project boundary.
@@ -288,7 +288,7 @@ if SA_EMAIL="$(gcloud run services describe "$SERVICE_NAME" \
   :
 elif grep -qi 'not found' "$SA_LOOKUP_ERR"; then
   rm -f "$SA_LOOKUP_ERR"
-  echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Create it on a placeholder image, running as $EXPECTED_SA, first (apps/auth/README.md, Deployment); nothing was changed." >&2
+  echo "ERROR: Cloud Run service $SERVICE_NAME does not exist in $PROJECT. Create it on a placeholder image, running as $EXPECTED_SA, first (apps/identity/README.md, Deployment); nothing was changed." >&2
   exit 1
 else
   cat "$SA_LOOKUP_ERR" >&2

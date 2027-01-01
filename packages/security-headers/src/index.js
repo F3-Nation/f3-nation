@@ -1,7 +1,7 @@
 // @ts-check
 // Baseline HTTP security response headers shared by every F3 web app and the API.
 //
-// Plain JS (with JSDoc types) on purpose: `next.config.js` in apps/auth,
+// Plain JS (with JSDoc types) on purpose: `next.config.js` in apps/identity,
 // apps/admin and apps/map is loaded by Node before any TypeScript tooling runs,
 // so it cannot import a `.ts` workspace package.
 //

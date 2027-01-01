@@ -5,7 +5,7 @@
 ## 1. Summary
 
 Every F3 app signs people in through one standard OpenID Connect (OIDC)
-provider, `apps/auth`, built on Better Auth with its defaults. A person proves
+provider, `apps/identity`, built on Better Auth with its defaults. A person proves
 their email with a 6-digit code, fills in their first and last name the first
 time, and returns to the app that sent them. This spec is the contract the
 provider follows; why it is built this way is recorded in
@@ -17,18 +17,18 @@ from Better Auth's defaults, and why, are listed under
 
 - App affected: auth (the provider).
 - Key code:
-  - Configuration: [`apps/auth/src/lib/provider-options.ts`](../../apps/auth/src/lib/provider-options.ts)
+  - Configuration: [`apps/identity/src/lib/provider-options.ts`](../../apps/identity/src/lib/provider-options.ts)
     (Better Auth with `emailOTP`, `jwt` and `oauthProvider` from
     `@better-auth/oauth-provider`).
   - Pages: `/sign-in`, `/onboarding` and `/consent` under
-    [`apps/auth/src/app`](../../apps/auth/src/app);
+    [`apps/identity/src/app`](../../apps/identity/src/app);
     onboarding rules in
-    [`apps/auth/src/lib/onboarding.ts`](../../apps/auth/src/lib/onboarding.ts).
+    [`apps/identity/src/lib/onboarding.ts`](../../apps/identity/src/lib/onboarding.ts).
   - Tables: `users` and the tables in the `identity` schema in
     [`packages/db/drizzle/schema.ts`](../../packages/db/drizzle/schema.ts),
     mapped to Better Auth's model names by `betterAuthSchema` in
     [`packages/db/src/index.ts`](../../packages/db/src/index.ts).
-  - Tests: [`apps/auth/__tests__/lib/provider.test.ts`](../../apps/auth/__tests__/lib/provider.test.ts).
+  - Tests: [`apps/identity/__tests__/lib/provider.test.ts`](../../apps/identity/__tests__/lib/provider.test.ts).
 
 ### Provider
 

@@ -129,7 +129,7 @@ function command(args, timeout, input) {
 }
 
 /**
- * Starts an app if it isn't up yet: map, api, admin, me, auth or homepage. An app that is up is
+ * Starts an app if it isn't up yet: map, api, admin, me, identity or homepage. An app that is up is
  * restarted only for a `mode` it isn't in. Every other app calls the API, so that starts first.
  */
 export function serve(app, mode) {
@@ -371,8 +371,8 @@ export async function signIn(page, app, { role, org } = {}) {
   const http = page.context().request;
   serve(app);
   // Admin and Me sign in through auth2 on F3_AUTH_PORT: the frozen release Docker runs
-  // (docker-compose.yml), or apps/auth itself in a checkout from before that.
-  if (app !== "map" && !dockerAuth2()) serve("auth");
+  // (docker-compose.yml), or apps/auth in a checkout from before that, which prt.sh serves as "identity".
+  if (app !== "map" && !dockerAuth2()) serve("identity");
   const issuer = url(app === "map" ? "map" : "auth2");
   const { csrfToken } = await (await csrf(http, issuer)).json();
 

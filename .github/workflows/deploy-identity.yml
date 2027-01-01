@@ -1,10 +1,10 @@
 name: Deploy Identity
 
-# identity@ releases deploy apps/auth, the sign-in provider, to the `identity`
+# identity@ releases deploy apps/identity, the sign-in provider, to the `identity`
 # service in its own projects. The file is named after the release component:
 # the release tooling looks for deploy-<component>.yml. auth2 (the f3-auth
 # service in the f3-authentication projects) is frozen and nothing here
-# redeploys it; apps/auth/README.md ("auth2 is frozen") covers an emergency fix.
+# redeploys it; apps/identity/README.md ("auth2 is frozen") covers an emergency fix.
 
 on:
   push:
@@ -40,13 +40,13 @@ jobs:
       prod_project: f3nation-identity
       tag_prefix: identity@
       dockerfile: apps/Dockerfile.nextjs
-      app: auth
+      app: identity
       staging_environment: auth-staging
       prod_environment: auth-production
       staging_url: https://staging.auth3.f3nation.com
       prod_url: https://auth3.f3nation.com
       # Capped at 4 instances: each holds up to 4 database connections
-      # (apps/auth/src/lib/db.ts), and 16 keeps every service's total under
+      # (apps/identity/src/lib/db.ts), and 16 keeps every service's total under
       # ADR 0004's connection budget. More instances are safe for the limits:
       # every one the provider keeps (Better Auth's request rate limits with
       # rateLimit.storage "database", sign-in code guesses and the

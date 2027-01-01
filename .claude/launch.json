@@ -28,7 +28,7 @@
     {
       "name": "auth",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "f3-auth", "dev"],
+      "runtimeArgs": ["--filter", "f3-identity", "dev"],
       "port": 3008
     },
     {
