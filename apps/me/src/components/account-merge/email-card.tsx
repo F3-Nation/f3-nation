@@ -59,7 +59,7 @@ export function EmailCard({ row, busy, onSendCode, onVerify }: EmailCardProps) {
         <CardTitle className="text-base [overflow-wrap:anywhere]">
           {row.email}
         </CardTitle>
-        <Badge variant={proven ? "default" : "outline"}>
+        <Badge variant={proven ? "secondary" : "outline"}>
           {proven ? "Proven" : onHold ? "On hold" : "Not proven yet"}
         </Badge>
       </CardHeader>

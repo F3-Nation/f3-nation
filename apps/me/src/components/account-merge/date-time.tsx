@@ -1,4 +1,13 @@
-/** A moment in the reader's own time zone, which the server doesn't know. */
+"use client";
+
+import { useSyncExternalStore } from "react";
+
+const subscribe = () => () => undefined;
+
+/**
+ * A moment in the reader's own time zone. The server doesn't know it, so it
+ * sends the time in UTC and the browser replaces that once the page is live.
+ */
 export function DateTime({
   value,
   timeOnly = false,
@@ -6,15 +15,15 @@ export function DateTime({
   value: string;
   timeOnly?: boolean;
 }) {
-  const date = new Date(value);
-  return (
-    <time dateTime={value} suppressHydrationWarning>
-      {timeOnly
-        ? date.toLocaleTimeString(undefined, { timeStyle: "short" })
-        : date.toLocaleString(undefined, {
-            dateStyle: "medium",
-            timeStyle: "short",
-          })}
-    </time>
+  const inBrowser = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
   );
+  const text = new Date(value).toLocaleString(inBrowser ? undefined : "en-US", {
+    ...(timeOnly ? {} : { dateStyle: "medium" }),
+    timeStyle: "short",
+    ...(inBrowser ? {} : { timeZone: "UTC" }),
+  });
+  return <time dateTime={value}>{inBrowser ? text : `${text} UTC`}</time>;
 }

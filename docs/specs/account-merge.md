@@ -146,10 +146,10 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   presses Refresh THEN the API asks Slack about each profile that is linked to
   an old account or whose stored email matches an old email, and stores the
   result. A profile is clear when Slack reports it deleted or deactivated, or
-  when its email no longer matches the old email. A workspace that F3's Slack
-  app can't read counts as clear and is shown as "couldn't check": the app
-  can't create accounts from its members, and the retired email (AC-21) covers
-  a later reinstall. When Slack doesn't answer, the profile is not clear.
+  when its email matches none of the merge's old emails. A workspace that F3's
+  Slack app can't read counts as clear and is shown as "couldn't check", because
+  F3 may never get access again. If it does, the retired email (AC-21) still
+  stops a new account. When Slack doesn't answer, the profile is not clear.
 - **AC-15** — GIVEN a Slack profile that is not clear, for an email that is
   proven, WHEN the requester reads the request THEN they get the workspace
   name, the profile's name and why it isn't clear. Refresh runs at most once a
@@ -214,6 +214,8 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
   browser won't send there without a permission Me doesn't give.
 - **AC-33** — GIVEN a merge whose answer is lost WHEN the page asks again THEN
   it shows how the request ended, and never reports a finished merge as failed.
+- **AC-34** — GIVEN a browser still signed in to an account that was merged away
+  WHEN it opens Me's profile or merge page THEN it gets the sign-in screen.
 
 ### Retired emails
 

@@ -2150,7 +2150,7 @@
                       "items": {
                         "properties": {
                           "status": {
-                            "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                            "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                             "enum": [
                               "clear",
                               "holds_email",
@@ -3886,7 +3886,7 @@
                                         "items": {
                                           "properties": {
                                             "status": {
-                                              "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                              "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                                               "enum": [
                                                 "clear",
                                                 "holds_email",
@@ -4925,7 +4925,7 @@
                                     "items": {
                                       "properties": {
                                         "status": {
-                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                                           "enum": [
                                             "clear",
                                             "holds_email",
@@ -5946,7 +5946,7 @@
                                     "items": {
                                       "properties": {
                                         "status": {
-                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                                           "enum": [
                                             "clear",
                                             "holds_email",
@@ -6967,7 +6967,7 @@
                                     "items": {
                                       "properties": {
                                         "status": {
-                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                                           "enum": [
                                             "clear",
                                             "holds_email",
@@ -8817,7 +8817,7 @@
                                     "items": {
                                       "properties": {
                                         "status": {
-                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                                           "enum": [
                                             "clear",
                                             "holds_email",
@@ -9859,7 +9859,7 @@
                                     "items": {
                                       "properties": {
                                         "status": {
-                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                                           "enum": [
                                             "clear",
                                             "holds_email",
@@ -10907,7 +10907,7 @@
                                     "items": {
                                       "properties": {
                                         "status": {
-                                          "description": "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+                                          "description": "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
                                           "enum": [
                                             "clear",
                                             "holds_email",

@@ -193,7 +193,9 @@ export function AccountMerge({ email, initialRequest }: AccountMergeProps) {
           Check Slack again
         </Button>
       )}
-      {request.summary && <Preview summary={request.summary} />}
+      {request.summary && (
+        <Preview summary={request.summary} partial={!allProven} />
+      )}
       <div className="space-y-3">
         {(!allProven || slackBlocks) && (
           <p id="merge-blocked" className="text-sm text-muted-foreground">

@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 import Image from "next/image";
+import { redirect } from "next/navigation";
 import { isApiUnavailableError } from "@acme/shared/common/api-availability";
 import { ApiUnavailable } from "@acme/ui/api-unavailable";
 import { AccountMerge } from "@/components/account-merge/account-merge";
-import { getMyMergeRequest } from "@/lib/api/client";
+import { getMyMergeRequest, isUnauthorizedApiError } from "@/lib/api/client";
 import { requireAuth } from "@/lib/auth/server";
 import { logWarn } from "@/lib/logging";
 
@@ -15,6 +16,12 @@ export default async function AccountMergePage() {
   try {
     request = await getMyMergeRequest();
   } catch (err) {
+    if (isUnauthorizedApiError(err)) {
+      logWarn("me.account_merge.session_refused", {
+        sessionUserId: session.userId,
+      });
+      redirect("/?error=user_not_found");
+    }
     if (!isApiUnavailableError(err)) throw err;
     logWarn("me.account_merge.api_unavailable", {
       sessionUserId: session.userId,

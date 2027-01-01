@@ -183,6 +183,12 @@ export function isNotFoundApiError(err: unknown): boolean {
   return err.code === "NOT_FOUND" || err.status === 404;
 }
 
+/** The API refuses the session, for example because its account was deleted. */
+export function isUnauthorizedApiError(err: unknown): boolean {
+  if (!isApiErrorLike(err)) return false;
+  return err.code === "UNAUTHORIZED" || err.status === 401;
+}
+
 /**
  * A 404 the procedure itself answered with (the caller is not a user the API
  * knows), and not a 404 for a route this API does not have, as when the API
