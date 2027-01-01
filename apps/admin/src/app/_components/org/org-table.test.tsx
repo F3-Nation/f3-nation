@@ -224,12 +224,14 @@ describe.each(OrgType)("%s table contract", (type) => {
     expect(columns[0]?.meta?.name).toBe(
       type === "ao" ? "Name" : orgTypeDisplay[type].label,
     );
-    if (type === "nation") {
-      expect(mocks.props).not.toHaveProperty("totalCount");
-      expect(mocks.props).not.toHaveProperty("pagination");
-      expect(screen.queryByText("Reset")).toBeNull();
-    }
-    if (type === "region") expect(mocks.props).not.toHaveProperty("sorting");
+    expect(Object.hasOwn(mocks.props, "totalCount")).toBe(type !== "nation");
+    expect(Object.hasOwn(mocks.props, "pagination")).toBe(type !== "nation");
+    expect(screen.queryAllByText("Reset")).toHaveLength(
+      type === "nation" ? 0 : 1,
+    );
+    expect(Object.hasOwn(mocks.props, "sorting")).toBe(
+      type !== "nation" && type !== "region",
+    );
     expect(mocks.props.paginationOptions).toEqual(
       type === "region"
         ? { pageSize: 20, pageSizeOptions: [10, 20, 50, 100] }
@@ -377,9 +379,10 @@ it.each(["sector", "territory", "area", "region", "ao"] as const)(
       onlyMine: true,
       searchTerm: "needle",
     });
-    if (type !== "region")
-      expect(lastQuery(type)?.sorting).toEqual([{ id: "name", desc: true }]);
-    else expect(lastQuery(type)).not.toHaveProperty("sorting");
+    expect(Object.hasOwn(lastQuery(type)!, "sorting")).toBe(type !== "region");
+    expect(lastQuery(type)?.sorting).toEqual(
+      type === "region" ? undefined : [{ id: "name", desc: true }],
+    );
   },
 );
 
