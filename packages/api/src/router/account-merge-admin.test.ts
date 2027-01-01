@@ -211,6 +211,14 @@ describe("overriding an email", () => {
   it("is not saved when the old email can't be told", async () => {
     const logError = vi.spyOn(logger, "logError").mockReturnValue(undefined);
     const { requestId, emailId } = await open("kept");
+    await db
+      .update(emails)
+      .set({
+        codeHash: "a-code-hash",
+        codeExpiresAt: sql`${utcNow} + interval '10 minutes'`,
+      })
+      .where(eq(emails.id, emailId));
+    const code = await emailRow(emailId);
     const before = await requestRow(requestId);
     sendMail.mockRejectedValueOnce(new Error("refused"));
 
@@ -223,6 +231,8 @@ describe("overriding an email", () => {
       overrideByUserId: null,
       overrideReason: null,
       overrideHoldUntil: null,
+      codeHash: "a-code-hash",
+      codeExpiresAt: code.codeExpiresAt,
     });
     expect((await requestRow(requestId)).expiresAt).toBe(before.expiresAt);
     expect(overrideNotices()).toHaveLength(1);
@@ -232,6 +242,62 @@ describe("overriding an email", () => {
         { requestId, emailId, adminId: ids.admin },
       ],
     ]);
+  });
+
+  it("keeps another override's window when its own notice fails", async () => {
+    vi.spyOn(logger, "logError").mockReturnValue(undefined);
+    const { requestId, emailId } = await open("kept");
+    const [second] = await db
+      .insert(emails)
+      .values({
+        requestId,
+        oldUserId: ids.stranger,
+        oldEmail: address("stranger"),
+      })
+      .returning({ id: emails.id });
+    sendMail.mockImplementationOnce(async () => {
+      await accountMerge.adminOverrideEmail({ emailId: second!.id, reason });
+      throw new Error("refused");
+    });
+
+    await expect(
+      accountMerge.adminOverrideEmail({ emailId, reason }),
+    ).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+
+    expect((await emailRow(second!.id)).status).toBe("override_hold");
+    // 72 hours of hold, then seven days.
+    const { expiresAt } = await requestRow(requestId);
+    expect(hoursFromNow(`${expiresAt.replace(" ", "T")}Z`)).toBeGreaterThan(
+      239,
+    );
+  });
+
+  it("is refused when the request expires while it waits for it", async () => {
+    const { requestId, emailId } = await open("kept");
+    let release!: () => void;
+    let locked!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const isLocked = new Promise<void>((resolve) => (locked = resolve));
+    const holder = db.transaction(async (tx) => {
+      await tx
+        .update(requests)
+        .set({ expiresAt: sql`${utcNow} - interval '1 second'` })
+        .where(eq(requests.id, requestId));
+      locked();
+      await held;
+    });
+    await isLocked;
+
+    const call = accountMerge.adminOverrideEmail({ emailId, reason });
+    call.catch(() => undefined); // Asserted once the lock is let go.
+    // Long enough for the call to pass its own expiry sweep and block.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    release();
+    await holder;
+    await expect(call).rejects.toMatchObject({
+      data: { reason: "request_closed", status: "expired" },
+    });
+    expect((await emailRow(emailId)).status).toBe("awaiting_code");
   });
 
   it("is refused for an email that is already proven or overridden", async () => {

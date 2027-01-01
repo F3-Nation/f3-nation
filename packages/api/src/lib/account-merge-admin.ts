@@ -306,10 +306,13 @@ export const overrideMergeEmail = async (
   { adminId, reason }: AdminAction,
 ) => {
   await expireRequests(db);
-  const { requestId, oldEmail, holdUntil, expiresAt, account } =
+  const { requestId, oldEmail, holdUntil, expiresAt, code, account } =
     await db.transaction(async (tx) => {
       const { request, email } = await lockRequestOfEmail(tx, emailId);
       if (request.status !== "open") throw requestClosed(request.status);
+      // Its time can run out while this waits for the lock.
+      if (new Date(toIso(request.expiresAt)) <= new Date())
+        throw requestClosed("expired");
       if (email.oldUserId === null) throw accountGone();
       if (email.status !== "awaiting_code")
         throw refuse(
@@ -364,6 +367,10 @@ export const overrideMergeEmail = async (
         oldEmail: email.oldEmail,
         holdUntil: changed!.holdUntil!,
         expiresAt: request.expiresAt,
+        code: {
+          codeHash: email.codeHash,
+          codeExpiresAt: email.codeExpiresAt,
+        },
         account,
       };
     });
@@ -385,9 +392,17 @@ export const overrideMergeEmail = async (
     // The mail error can hold the address, so it isn't logged.
     logError("api.account_merge.override_notice_failed", ids);
     await db.transaction(async (tx) => {
+      // Locked first, as every writer does, so another override can't slip in
+      // between the two statements below.
+      await tx
+        .select({ id: requests.id })
+        .from(requests)
+        .where(eq(requests.id, requestId))
+        .for("update");
       const [undone] = await tx
         .update(requestEmails)
         .set({
+          ...code,
           status: "awaiting_code",
           overrideByUserId: null,
           overrideReason: null,
@@ -402,7 +417,19 @@ export const overrideMergeEmail = async (
           ),
         )
         .returning({ id: requestEmails.id });
-      if (undone)
+      if (!undone) return;
+      // Another override on this request needs the later expiry it was given.
+      const [held] = await tx
+        .select({ id: requestEmails.id })
+        .from(requestEmails)
+        .where(
+          and(
+            eq(requestEmails.requestId, requestId),
+            eq(requestEmails.status, "override_hold"),
+          ),
+        )
+        .limit(1);
+      if (!held)
         await tx
           .update(requests)
           .set({ expiresAt })
