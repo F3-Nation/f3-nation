@@ -154,7 +154,9 @@ A request, email or link that isn't the caller's fails with `NOT_FOUND`.
 - **AC-19** — GIVEN a completed merge THEN each old email is retired against
   the kept account, as is every email retired earlier against an old account.
   An old account stored with spaces around its email is matched by the trimmed
-  email, and that is the email retired.
+  email, and that is the email retired. The kept account's email is stored
+  without those spaces too, so signing in finds it, and nothing merges when
+  another account already has it.
 
 ### Retired emails
 
