@@ -20,8 +20,8 @@ browser errors are not.
 3. Mark the PostHog issue **Resolved** once a fix ships. If it comes back, the
    reopened alert fires.
 4. Cloud Monitoring alerts (titles start with "Production …") have no PostHog
-   issue. Open the incident link in the alert, then search Cloud Logging in
-   the project it names for the event or platform line it reports. A platform
+   issue. Use the link in the alert to open the logs of the service or job it
+   names, which shows the last day. A platform
    or pipeline incident stays open until 30 minutes after the series stops
    reporting. A repeated-error incident closes when its 10-minute count falls
    back to the threshold or below, which can be up to 10 minutes after the
@@ -295,7 +295,8 @@ creates them from the same files. It refuses a project id that contains
 
 ### Policies
 
-All three policies are in `f3nation-monitoring`, declared in
+Each kind of failure has one policy for Cloud Run services and one for jobs.
+All are in `f3nation-monitoring`, declared in
 [`infra/modules/prod-alerts`](../infra/modules/prod-alerts/main.tf). Change
 them there; an owner applies [`infra/monitoring`](../infra/monitoring/) once
 the change merges.
@@ -310,11 +311,13 @@ Monitoring accepts only greater-than and less-than comparisons. The module uses
 `COMPARISON_GT` with 29, 4, and 0. For these integer counters that is 30 lines,
 5 lines, and one line.
 
-A service and a job are separate conditions inside the same policy, because a
-Monitoring condition aggregates one resource type. That is still one policy
-per kind of failure, not one policy per app. The higher threshold is the
-project `f3-slackbot` exactly, not every project whose id starts with that
-prefix.
+Services and jobs have separate policies because a policy's subject and text
+are one template. It can't choose between a service name and a job name, and a
+label the resource lacks renders as `null`. The higher threshold is the project
+`f3-slackbot` exactly, not every project whose id starts with that prefix.
+
+Each alert names the service or job and links its logs. The link goes in the
+text, since Slack notifications don't show a policy's documentation links.
 
 The platform and pipeline policies sum matches over 30 minutes
 (`alignment_period` 1800s, `ALIGN_SUM`). They notify only when an incident
@@ -375,7 +378,7 @@ Set `display_name`, `labels.channel_name` and `labels.team` in the
 values in Cloud Monitoring, and update the matching assertion in
 `infra/modules/prod-alerts/tests/prod_alerts.tftest.hcl`. Before applying,
 verify that the plan imports the channel **without updating it** and points
-all three policies at it. Even a rename can resend the masked token that the
+every policy at it. Even a rename can resend the masked token that the
 API returns instead of the real Slack token.
 
 Do not point a webhook notification channel at a Slack incoming webhook.
@@ -386,5 +389,4 @@ in the console and confirm it arrives in `#prod-alerts`.
 
 Cloud Monitoring charges for alert conditions. The current rates are on
 Google's [Observability pricing](https://cloud.google.com/stackdriver/pricing)
-page. Keeping the failure kinds to these three policies is what holds that
-cost down.
+page. Keeping to these three kinds of failure is what holds that cost down.

@@ -38,7 +38,7 @@ run "watches_every_production_project" {
 
   assert {
     condition = alltrue([
-      for p in concat([google_monitoring_alert_policy.repeated_app_error], values(google_monitoring_alert_policy.one_line)) :
+      for p in concat(values(google_monitoring_alert_policy.repeated_app_error), values(google_monitoring_alert_policy.one_line)) :
       toset(p.notification_channels) == toset(["projects/f3nation-monitoring/notificationChannels/1"])
     ])
     error_message = "Every policy posts to the #prod-alerts channel, and nowhere else."
@@ -50,7 +50,7 @@ run "repeated_errors_page_at_30_for_the_slackbot_and_5_elsewhere" {
 
   assert {
     condition = {
-      for c in google_monitoring_alert_policy.repeated_app_error.conditions :
+      for c in flatten([for p in google_monitoring_alert_policy.repeated_app_error : p.conditions]) :
       c.display_name => [c.condition_threshold[0].filter, c.condition_threshold[0].threshold_value]
       } == {
       "Slackbot Cloud Run service, 30 in 10 minutes"        = ["metric.type=\"logging.googleapis.com/user/app_error_count\" AND resource.type=\"cloud_run_revision\" AND (resource.label.project_id=\"f3-slackbot\") AND (metric.label.event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\") OR metric.label.message_event = monitoring.regex.full_match(\"[a-z0-9_]+(?:\\.[a-z0-9_]+)+\"))", 29]
@@ -63,7 +63,7 @@ run "repeated_errors_page_at_30_for_the_slackbot_and_5_elsewhere" {
 
   assert {
     condition = alltrue([
-      for c in google_monitoring_alert_policy.repeated_app_error.conditions :
+      for c in flatten([for p in google_monitoring_alert_policy.repeated_app_error : p.conditions]) :
       c.condition_threshold[0].aggregations[0].alignment_period == "600s" &&
       c.condition_threshold[0].evaluation_missing_data == "EVALUATION_MISSING_DATA_INACTIVE" &&
       contains(c.condition_threshold[0].aggregations[0].group_by_fields, "metric.label.event")
@@ -90,23 +90,57 @@ run "one_line_alerts_page_once_per_30_minutes" {
   assert {
     condition = {
       for k, p in google_monitoring_alert_policy.one_line :
-      k => sort([for c in p.conditions : c.condition_threshold[0].filter])
+      k => [for c in p.conditions : c.condition_threshold[0].filter]
       } == {
-      cloudrun_platform_failure = sort([
-        "metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_revision\"",
-        "metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_job\"",
-      ])
-      error_pipeline_down = sort([
-        "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_revision\"",
-        "metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_job\"",
-      ])
+      cloudrun_platform_failure_service = ["metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_revision\""]
+      cloudrun_platform_failure_job = ["metric.type=\"logging.googleapis.com/user/cloudrun_platform_failure_count\" AND resource.type=\"cloud_run_job\""]
+      error_pipeline_down_service = ["metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_revision\""]
+      error_pipeline_down_job = ["metric.type=\"logging.googleapis.com/user/error_pipeline_failure_count\" AND resource.type=\"cloud_run_job\""]
     }
     error_message = "Each one-line alert reads its own counter, for services and for jobs."
   }
 
   assert {
-    condition     = google_monitoring_alert_policy.one_line["cloudrun_platform_failure"].severity == "CRITICAL" && google_monitoring_alert_policy.one_line["error_pipeline_down"].severity == "ERROR"
+    condition = alltrue([
+      for k, p in google_monitoring_alert_policy.one_line :
+      p.severity == (startswith(k, "cloudrun_platform_failure") ? "CRITICAL" : "ERROR")
+    ])
     error_message = "A platform failure is critical; a quiet error pipeline is an error."
+  }
+}
+
+run "alerts_name_what_failed_and_link_its_logs" {
+  command = plan
+
+  assert {
+    condition     = google_monitoring_alert_policy.one_line["cloudrun_platform_failure_job"].documentation[0].subject == "$${resource.label.job_name} failed on Cloud Run"
+    error_message = "A job's subject names the job."
+  }
+
+  assert {
+    condition     = google_monitoring_alert_policy.repeated_app_error["service"].documentation[0].subject == "$${resource.label.service_name}: one error is repeating"
+    error_message = "A service's subject names the service."
+  }
+
+  assert {
+    condition     = strcontains(google_monitoring_alert_policy.one_line["cloudrun_platform_failure_job"].documentation[0].content, "(https://console.cloud.google.com/logs/query;query=resource.labels.job_name%3D%22$${resource.label.job_name}%22;duration=P1D?project=$${resource.label.project_id})")
+    error_message = "A platform failure links every log line of the job, whatever its severity."
+  }
+
+  assert {
+    condition = alltrue([
+      for k, p in google_monitoring_alert_policy.repeated_app_error :
+      strcontains(p.documentation[0].content, "(https://console.cloud.google.com/logs/query;query=resource.labels.${k}_name")
+    ])
+    error_message = "A repeated error links the logs of its own kind of resource."
+  }
+
+  assert {
+    condition = alltrue([
+      for p in concat(values(google_monitoring_alert_policy.repeated_app_error), values(google_monitoring_alert_policy.one_line)) :
+      !strcontains("${p.documentation[0].subject}${p.documentation[0].content}", strcontains(p.conditions[0].condition_threshold[0].filter, "cloud_run_job") ? "resource.label.service_name" : "resource.label.job_name")
+    ])
+    error_message = "A policy never names a label its resource lacks, which renders as null."
   }
 }
 
@@ -115,7 +149,7 @@ run "policies_are_enabled_and_count_per_series" {
 
   assert {
     condition = alltrue([
-      for p in concat([google_monitoring_alert_policy.repeated_app_error], values(google_monitoring_alert_policy.one_line)) :
+      for p in concat(values(google_monitoring_alert_policy.repeated_app_error), values(google_monitoring_alert_policy.one_line)) :
       p.enabled == true && alltrue([
         for c in p.conditions :
         c.condition_threshold[0].comparison == "COMPARISON_GT" &&
@@ -129,7 +163,7 @@ run "policies_are_enabled_and_count_per_series" {
 
   assert {
     condition = alltrue(flatten([
-      for p in concat([google_monitoring_alert_policy.repeated_app_error], values(google_monitoring_alert_policy.one_line)) : [
+      for p in concat(values(google_monitoring_alert_policy.repeated_app_error), values(google_monitoring_alert_policy.one_line)) : [
         for c in p.conditions :
         c.condition_threshold[0].aggregations[0].cross_series_reducer == "REDUCE_SUM" &&
         contains(
@@ -143,7 +177,7 @@ run "policies_are_enabled_and_count_per_series" {
 
   assert {
     condition = alltrue([
-      for c in google_monitoring_alert_policy.repeated_app_error.conditions :
+      for c in flatten([for p in google_monitoring_alert_policy.repeated_app_error : p.conditions]) :
       length(c.condition_threshold[0].aggregations[0].group_by_fields) == 4 &&
       contains(c.condition_threshold[0].aggregations[0].group_by_fields, "metric.label.message_event")
     ])
