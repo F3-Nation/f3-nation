@@ -1141,13 +1141,13 @@ const moveMergeHistory = async (
 };
 
 /**
- * Gives an old account stored with a padded email the trimmed one before it is
- * retired. The unique key then makes anyone registering that email wait for
- * this merge, after which the retired-email trigger refuses them, or stops the
- * merge if an account already has it. The trigger also stops a merge whose
- * padded email was retired since the account was chosen.
+ * Gives each account stored with a padded email the trimmed one. The kept
+ * account needs it to be found at sign-in. For an old account, the unique key
+ * then makes anyone registering that email wait for this merge, after which the
+ * retired-email trigger refuses them. The merge stops if another account
+ * already has the trimmed email, or it was retired since the account was chosen.
  */
-const claimTrimmedEmails = async (tx: MergeTx, oldIds: number[]) => {
+const claimTrimmedEmails = async (tx: MergeTx, userIds: number[]) => {
   const { users } = schema;
   try {
     await tx
@@ -1155,7 +1155,7 @@ const claimTrimmedEmails = async (tx: MergeTx, oldIds: number[]) => {
       .set({ email: sql`btrim(${users.email}::text)::citext` })
       .where(
         and(
-          inArray(users.id, oldIds),
+          inArray(users.id, userIds),
           sql`${users.email}::text <> btrim(${users.email}::text)`,
         ),
       );
@@ -1267,7 +1267,7 @@ export const executeMerge = async (
 
   const plan = await readMerge(tx, params, { lock: true });
   await refuseOpenRequests(tx, params);
-  await claimTrimmedEmails(tx, oldIds);
+  await claimTrimmedEmails(tx, [keptId, ...oldIds]);
 
   await applyAttendance(tx, plan.attendance, keptId);
   await dedupeAndMove(tx, keptId, oldIds);
