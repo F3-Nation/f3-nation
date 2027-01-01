@@ -269,6 +269,19 @@ describe("merging", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps the request on screen when F3 Nation can't be reached at all", async () => {
+    show(full);
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    await click("Merge accounts");
+    await confirm("Merge accounts");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /couldn't reach F3 Nation/,
+    );
+    expect(sent()).toMatchObject([{ action: "merge" }, { action: "read" }]);
+    expect(button("Merge accounts")).toBeEnabled();
+  });
+
   it.each([
     [{ error: "unavailable" }, /couldn't reach F3 Nation/],
     [{ error: "unauthorized" }, /signed out/],
