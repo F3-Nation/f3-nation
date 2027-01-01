@@ -383,9 +383,11 @@ Stop, say why in plain language, and wait for the reviewer, when:
   it nothing holds the PR);
 - an impact review's question couldn't be looked up in `#codeowners`: ask the reviewer to search there
   for the PR's URL, and to give you the newest message's link and the commit it names, or say that
-  there is none. Their answer stands in for the search: go on as
+  there is none. Their answer stands in for the search: go on from the section that needed it,
   [A question that went missing](../pr-review-inline/impact-review.md#a-question-that-went-missing)
-  says, and record the link and that commit in the PR's impact comment, where a later session finds them;
+  or, after a ❌, [Ask again](../pr-review-inline/impact-review.md#ask-again). When that section has you
+  use the message, record its link and commit in the PR comment it calls for, never in a denial, so a
+  later session finds them;
 - three re-reviews in a row each posted new comments.
 
 When the reviewer answers in this session, go on from where the run stopped. If they start a new

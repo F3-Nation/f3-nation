@@ -280,7 +280,7 @@ case "$2" in
 esac
 GH
 out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
-  --since 2030-01-02T00:00:00Z --interval 1 --quiet 10 --timeout 12 2>/dev/null)"
+  --since 2030-01-02T00:00:00Z --interval 1 --quiet 10 --timeout 11 2>/dev/null)"
 check "a second comment restarts the quiet time" timeout "$out"
 
 # The long interval is cut short: a recorded nap shows how long it was.
