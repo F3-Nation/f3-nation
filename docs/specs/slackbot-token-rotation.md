@@ -329,8 +329,9 @@ values, refresh tokens or key material, only the team ID.
   `incomplete`, `server_error` or `transport`) before the second attempt.
 - `slack.token.refreshed`: team ID, path (`authorize`, `getter`, `sweep`).
 - `slack.token.refresh_failed`: team ID, path, error type and Slack error code when
-  available. Incomplete rotations include the reason above and
-  `retry_skipped: insufficient_time` when the deadline prevents a retry. `path` is
+  available. Ambiguous failures include the reason for the final attempt.
+  When the deadline prevents a retry, retain the first attempt's reason and
+  Slack code, if present, and include `retry_skipped: insufficient_time`. `path` is
   `save_bot_locked` when the database rejects the write or commit of an
   install, a Bolt `save_bot`, or a rotation or conversion save retry,
   `install` when an OAuth install hits a lock timeout or an encryption-key

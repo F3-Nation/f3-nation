@@ -59,10 +59,13 @@ _LOCK_TIMEOUT_PGCODE = "55P03"
 class IncompleteRotation(SlackClientError):
     """Slack did not supply a usable replacement token pair."""
 
-    def __init__(self, reason: _RetryReason = "incomplete", *, insufficient_time: bool = False):
+    def __init__(
+        self, reason: _RetryReason = "incomplete", *, insufficient_time: bool = False, server_code: Optional[str] = None
+    ):
         super().__init__(reason)
         self.reason = reason
         self.insufficient_time = insufficient_time
+        self.server_code = server_code
 
 
 class TokenLockTimeout(Exception):
@@ -184,14 +187,31 @@ def _log(level: int, event: str, team_id: str, **fields) -> None:
     logger.log(level, event, extra={"json_fields": {"event": event, "team_id": team_id, **fields}})
 
 
+def _rotation_reason(error: SlackTokenRotationError) -> Optional[_RetryReason]:
+    """Classify either attempt without treating explicit rejections as unreadable."""
+    response = error.api_error.response
+    if getattr(response, "status_code", None) not in _AMBIGUOUS_STATUSES:
+        return None
+    code = response.get("error")
+    if code in _PARTIAL_SUCCESS_CODES:
+        return "server_error"
+    if response.get("ok") is False or code:
+        return None
+    return "unreadable"
+
+
 def _error_fields(error: Exception) -> dict:
     """Only structured failure fields: slack_sdk messages can embed request data."""
     name = type(error).__name__
     fields = {"error_type": name if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "Exception"}
     if isinstance(error, IncompleteRotation):
         fields["reason"] = error.reason
+        if error.server_code in _PARTIAL_SUCCESS_CODES:
+            fields["error_code"] = error.server_code
         if error.insufficient_time:
             fields["retry_skipped"] = "insufficient_time"
+    if isinstance(error, SlackTokenRotationError) and (reason := _rotation_reason(error)):
+        fields["reason"] = reason
     api_error = error.api_error if isinstance(error, SlackTokenRotationError) else error
     if isinstance(api_error, SlackApiError):
         code = getattr(api_error.response, "get", lambda _key: None)("error")
@@ -422,19 +442,15 @@ def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
             raise IncompleteRotation()
         return rotated
 
+    server_code = None
     try:
         return attempt()
     except SlackTokenRotationError as error:
-        response = error.api_error.response
-        code = response.get("error")
-        if getattr(response, "status_code", None) not in _AMBIGUOUS_STATUSES:
+        reason = _rotation_reason(error)
+        if reason is None:
             raise
-        if code in _PARTIAL_SUCCESS_CODES:
-            reason: _RetryReason = "server_error"
-        elif response.get("ok") is False or code:
-            raise
-        else:
-            reason = "unreadable"
+        if reason == "server_error":
+            server_code = error.api_error.response.get("error")
     except IncompleteRotation as error:
         reason = error.reason
     except (ConnectionError, TimeoutError, URLError) as error:
@@ -443,7 +459,7 @@ def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
         reason = "transport"
 
     if time.monotonic() - started + _MIN_RETRY_SECONDS > _RENEWAL_BUDGET_SECONDS:
-        raise IncompleteRotation(reason, insufficient_time=True)
+        raise IncompleteRotation(reason, insufficient_time=True, server_code=server_code)
     _log(logging.WARNING, "slack.token.refresh_retry", bot.team_id, path=path, reason=reason)
     return attempt()
 

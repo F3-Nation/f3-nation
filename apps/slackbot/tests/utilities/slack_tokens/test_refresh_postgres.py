@@ -408,6 +408,9 @@ class _FakeHttpResponse:
 @pytest.mark.parametrize(
     "first, attempts, failure",
     [
+        ("late_internal_error", 1, refresh.IncompleteRotation),
+        ("late_fatal_error", 1, refresh.IncompleteRotation),
+        ("disconnect_then_unreadable", 2, SlackTokenRotationError),
         ("internal_error", 2, None),
         ("fatal_error", 2, None),
         ("service_unavailable", 1, SlackTokenRotationError),
@@ -484,7 +487,12 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
             raise aiohttp.ClientPayloadError("private-marker")
         if first == "twice_disconnected":
             raise aiohttp.ServerDisconnectedError("private-marker")
-        if first == "repeated" or (len(requests) == 1 and first == "unreadable"):
+        if first.startswith("late_"):
+            monkeypatch.setattr(refresh, "_MIN_RETRY_SECONDS", 3)
+            return _FakeHttpResponse({"ok": False, "error": first.removeprefix("late_")})
+        if first == "disconnect_then_unreadable" and len(requests) == 1:
+            raise aiohttp.ServerDisconnectedError("private-marker")
+        if first in ("repeated", "disconnect_then_unreadable") or (len(requests) == 1 and first == "unreadable"):
             response = _FakeHttpResponse({})
             response._body = b"<html>private-marker"
             return response
@@ -539,7 +547,19 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
         with pytest.raises(failure):
             refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="sweep")
         assert _row(isolated_postgres) == before
-        assert _events(caplog).count("slack.token.refresh_failed") == 1
+        [final] = [
+            r.json_fields
+            for r in caplog.records
+            if getattr(r, "json_fields", {}).get("event") == "slack.token.refresh_failed"
+        ]
+        if first.startswith("late_"):
+            assert final["error_code"] == first.removeprefix("late_")
+            assert final["reason"] == "server_error"
+            assert final["retry_skipped"] == "insufficient_time"
+        elif first in ("repeated", "empty_array_twice", "disconnect_then_unreadable"):
+            assert final["reason"] == "unreadable"
+        elif first in ("reject_missing", "reject_blank", "rate_limit", "invalid_refresh_token"):
+            assert "reason" not in final
     else:
         bot = refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="sweep")
         row = _row(isolated_postgres)
@@ -553,6 +573,7 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
         "internal_error": "server_error",
         "fatal_error": "server_error",
         "disconnect": "transport",
+        "disconnect_then_unreadable": "transport",
         "unreadable": "unreadable",
         "missing_refresh": "incomplete",
         "slow": "transport",
