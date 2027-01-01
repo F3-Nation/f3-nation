@@ -482,6 +482,16 @@
         "apps/slackbot/features/backblast.py",
         "apps/slackbot/tests/features/test_backblast.py"
       ]
+    },
+    {
+      "path": "docs/specs/missing-backblast-dismissals.md",
+      "description": "Feature spec: Missing-backblast dismissals (stopping a workout's scheduled reminders, or taking it off the Missing Backblasts list). Acceptance criteria and RBAC to judge changed behavior against.",
+      "scope": [
+        "packages/api/src/router/event-instance*",
+        "packages/db/**",
+        "packages/db-python/**",
+        "apps/slackbot/**"
+      ]
     }
   ]
 }

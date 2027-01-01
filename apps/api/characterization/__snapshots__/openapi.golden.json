@@ -8005,6 +8005,90 @@
         ]
       }
     },
+    "/v1/event-instance/id/{id}/backblast-dismissal": {
+      "post": {
+        "description": "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "eventInstance.dismissBackblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The workout to stop chasing",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "kind": {
+                    "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                    "enum": [
+                      "already_posted",
+                      "removed_from_list"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "eventInstanceId": {
+                      "description": "The dismissed workout",
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                      "enum": [
+                        "already_posted",
+                        "removed_from_list"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventInstanceId",
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop chasing a workout's missing backblast",
+        "tags": [
+          "event-instance"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
     "/v1/event-instance/id/{id}/closure": {
       "post": {
         "description": "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",

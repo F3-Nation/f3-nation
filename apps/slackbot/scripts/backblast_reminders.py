@@ -5,7 +5,6 @@ from datetime import datetime, timedelta
 from logging import Logger
 
 import pytz
-from f3_data_models.utils import DbManager
 
 sys.path.append(os.path.join(os.path.dirname(__file__), ".."))
 
@@ -30,8 +29,10 @@ from slack_sdk.web import WebClient
 from sqlalchemy import and_, func, select
 from sqlalchemy.orm import aliased
 
+from features.backblast import dismiss_backblast
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import current_date_cst, log_error_event, safe_get
+from utilities.database.special_queries import backblast_dismissed
+from utilities.helper_functions import current_date_cst, log_error_event, safe_convert, safe_get
 from utilities.slack import actions, orm
 from utilities.slack_tokens.client import slack_client_for_team
 
@@ -101,6 +102,7 @@ class BackblastList:
                 EventInstance.start_date >= (current_date_cst() - timedelta(days=5)),  # eventually configurable
                 EventInstance.backblast_ts.is_(None),  # not already sent
                 EventInstance.is_active,  # not canceled
+                ~backblast_dismissed("already_posted"),
             )
             .order_by(ParentOrg.name, Org.name, EventInstance.start_time)
         )
@@ -150,11 +152,7 @@ def send_backblast_reminders(force=False):
             if backblast_reminder_days is None:
                 backblast_reminder_days = 5
 
-            if (
-                backblast.slack_user_id
-                and not safe_get(backblast.event.meta, "backblast_reminder_dismissed")
-                and backblast.event.series_exception != Series_Exception.closed
-            ):
+            if backblast.slack_user_id and backblast.event.series_exception != Series_Exception.closed:
                 if (
                     backblast_reminder_days > 0
                     and (current_date_cst() - backblast.event.start_date).days <= backblast_reminder_days
@@ -206,20 +204,14 @@ def send_backblast_reminders(force=False):
 def handle_backblast_reminder_dismiss(
     body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings
 ):
-    event_id = safe_get(body, "actions", 0, "value")
+    """Save that the backblast was already posted, then replace the reminder. If the save fails, the error reaches the
+    shared handler and the buttons stay, so the Q can tap again."""
+    event_id = safe_convert(safe_get(body, "actions", 0, "value"), int)
     if not event_id:
         logger.error("No event ID found in the action payload.")
         return
 
-    try:
-        event_instance = DbManager.get(EventInstance, event_id)
-    except Exception as e:
-        log_error_event(logger, "slack.backblast_reminders.event_lookup_failed", e, event_id=event_id)
-        return
-
-    meta = event_instance.meta or {}
-    meta["backblast_reminder_dismissed"] = True
-    DbManager.update_record(EventInstance, event_id, {EventInstance.meta: meta})
+    dismiss_backblast(event_id, "already_posted")
 
     # update the message to reflect dismissal
     try:
