@@ -158,31 +158,6 @@ if 'Container called exit\\(([1-9][0-9]*)\\)' not in platform["filter"]:
     errors.append("platform filter exit regex escaped wrong: %s" % platform["filter"])
 if 'resource.labels.job_name=~"-nonprod$"' not in platform["filter"]:
     errors.append("platform filter does not exclude -nonprod jobs")
-# The alert names a platform failure by its reason, so every kind of line the
-# filter counts has to yield one.
-reason = platform["labelExtractors"]["reason"]
-if "\\" in reason:
-    errors.append("reason extractor has a backslash escape the Logging parser can reject")
-reason_pattern = extractor_pattern(reason)
-if reason_pattern is not None:
-    compiled = re.compile(reason_pattern)
-    if compiled.groups != 1:
-        errors.append("reason has %s capture groups" % compiled.groups)
-    for line, expected in (
-        ("Memory limit of 512 MiB exceeded with 530 MiB used.", "Memory limit of 512 MiB exceeded"),
-        ("Memory limit of 2 GiB exceeded", "Memory limit of 2 GiB exceeded"),
-        ("The instance was using too much memory and was terminated", "using too much memory and was terminated"),
-        ("The request was aborted because there was no available instance", "no available instance"),
-        ("aborted after waiting too long for an available instance", "waiting too long for an available instance"),
-        ("Container called exit(1).", "Container called exit(1)"),
-        ("The user provided container failed to start", "failed to start"),
-        ("Application exec likely failed", "Application exec likely failed"),
-        ("The instance was not started", "The instance was not started"),
-        ("the instance could not start successfully", "the instance could not start successfully"),
-    ):
-        matched = compiled.search(line)
-        if matched is None or matched.group(1) != expected:
-            errors.append("reason extractor misses: %s" % line)
 pipeline = json.loads((root / "error-pipeline-failure-count.json").read_text())
 if 'resource.labels.job_name=~"-nonprod$"' not in pipeline["filter"]:
     errors.append("pipeline filter does not exclude -nonprod jobs")

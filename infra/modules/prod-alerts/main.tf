@@ -149,7 +149,6 @@ resource "google_monitoring_alert_policy" "repeated_app_error" {
 
 # One matching line pages. The 30-minute sum and NO_OP on missing data keep
 # one incident open while the failure repeats, instead of paging each time.
-# A label in `labels` splits incidents by its value, so the alert can name it.
 locals {
   one_line_alerts = {
     cloudrun_platform_failure = {
@@ -157,10 +156,9 @@ locals {
       condition    = "platform failure"
       severity     = "CRITICAL"
       metric       = "cloudrun_platform_failure_count"
-      subject      = "failed: $${metric.label.reason}"
-      summary      = "failed on Cloud Run: `$${metric.label.reason}`."
+      subject      = "failed on Cloud Run"
+      summary      = "ran out of memory, had no free instance, exited with an error or didn't start. The logs say which."
       log_filter   = ""
-      labels       = ["metric.label.reason"]
     }
     error_pipeline_down = {
       display_name = "Production error pipeline down"
@@ -170,7 +168,6 @@ locals {
       subject      = "can't send errors to PostHog"
       summary      = "failed to send an error to PostHog, so PostHog alerts can be missing errors."
       log_filter   = "%0Aseverity%3E%3DERROR"
-      labels       = []
     }
   }
 
@@ -226,7 +223,7 @@ resource "google_monitoring_alert_policy" "one_line" {
         alignment_period     = "1800s"
         per_series_aligner   = "ALIGN_SUM"
         cross_series_reducer = "REDUCE_SUM"
-        group_by_fields      = concat(["resource.label.project_id", "resource.label.${each.value.label}"], each.value.labels)
+        group_by_fields      = ["resource.label.project_id", "resource.label.${each.value.label}"]
       }
 
       trigger {

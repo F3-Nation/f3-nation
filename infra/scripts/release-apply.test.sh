@@ -129,17 +129,6 @@ assert_eq "a plan that deletes a resource stops before applying" "1 init;plan;sh
 run none '{"resource_changes":[{"address":"module.app.google_service_account.runtime","change":{"actions":["create","delete"]}}]}'
 assert_eq "a create-before-destroy replace stops before applying" "1 init;plan;show;" "$status $calls"
 
-# A log-based metric may be replaced, which is how it gains a label.
-metric='module.app.module.alert_metrics[0].google_logging_metric.this[\"c\"]'
-for actions in '"delete","create"' '"create","delete"'; do
-  run none "{\"resource_changes\":[{\"address\":\"$metric\",\"change\":{\"actions\":[$actions]}}]}"
-  assert_eq "replacing a log metric ($actions) applies" "0 init;plan;show;apply;" "$status $calls"
-done
-run none "{\"resource_changes\":[{\"address\":\"$metric\",\"change\":{\"actions\":[\"delete\"]}}]}"
-assert_eq "deleting a log metric stops before applying" "1 init;plan;show;" "$status $calls"
-run none "{\"resource_changes\":[{\"address\":\"$metric\",\"change\":{\"actions\":[\"delete\",\"create\"]}},{\"address\":\"module.app.google_service_account.runtime\",\"change\":{\"actions\":[\"delete\",\"create\"]}}]}"
-assert_eq "a log metric's replacement doesn't let another one through" "1 init;plan;show;" "$status $calls"
-
 run none '{"resource_changes":[{"address":"module.app.google_cloud_run_v2_service.this","change":{"actions":["update"]}}],"output_changes":{"old_output":{"actions":["delete"]}}}'
 assert_eq "a removed output doesn't stop the apply" "0 init;plan;show;apply;" "$status $calls"
 

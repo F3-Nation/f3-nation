@@ -16,17 +16,11 @@
         "key": "job_name",
         "valueType": "STRING",
         "description": "Cloud Run job name when the log is from a job."
-      },
-      {
-        "key": "reason",
-        "valueType": "STRING",
-        "description": "The words of Cloud Run's line that name the failure, such as a memory limit or an exit code."
       }
     ]
   },
   "labelExtractors": {
     "service_name": "EXTRACT(resource.labels.service_name)",
-    "job_name": "EXTRACT(resource.labels.job_name)",
-    "reason": "REGEXP_EXTRACT(textPayload, \"(Memory limit of [0-9]+ [KMGT]iB exceeded|Memory limit of|using too much memory and was terminated|no available instance|waiting too long for an available instance|Container called exit[(][0-9]+[)]|failed to start|Application exec likely failed|The instance was not started|the instance could not start successfully)\")"
+    "job_name": "EXTRACT(resource.labels.job_name)"
   }
 }

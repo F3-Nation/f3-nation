@@ -316,10 +316,6 @@ are one template. It can't choose between a service name and a job name, and a
 label the resource lacks renders as `null`. The higher threshold is the project
 `f3-slackbot` exactly, not every project whose id starts with that prefix.
 
-Platform failures are also grouped by `reason`, the words of Cloud Run's line
-that name the failure, so the alert can say it. Each reason opens its own
-incident, and one crash can log more than one.
-
 Each alert names the service or job and links its logs. The link goes in the
 text, since Slack notifications don't show a policy's documentation links.
 

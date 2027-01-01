@@ -113,17 +113,8 @@ run "alerts_name_what_failed_and_link_its_logs" {
   command = plan
 
   assert {
-    condition     = google_monitoring_alert_policy.one_line["cloudrun_platform_failure_job"].documentation[0].subject == "$${resource.label.job_name} failed: $${metric.label.reason}"
-    error_message = "A platform failure's subject names the job and the reason."
-  }
-
-  # Monitoring fills in a metric label only when the condition groups by it.
-  assert {
-    condition = alltrue([
-      for k, p in google_monitoring_alert_policy.one_line :
-      contains(p.conditions[0].condition_threshold[0].aggregations[0].group_by_fields, "metric.label.reason") == startswith(k, "cloudrun_platform_failure")
-    ])
-    error_message = "Platform failures are counted per reason."
+    condition     = google_monitoring_alert_policy.one_line["cloudrun_platform_failure_job"].documentation[0].subject == "$${resource.label.job_name} failed on Cloud Run"
+    error_message = "A job's subject names the job."
   }
 
   assert {
