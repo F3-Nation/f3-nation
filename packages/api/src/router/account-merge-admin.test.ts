@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { eq, schema, sql } from "@acme/db";
+import { eq, inArray, schema, sql } from "@acme/db";
 import { mail, Templates } from "@acme/mail";
 import type { TemplateType } from "@acme/mail";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
@@ -116,6 +116,11 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.restoreAllMocks();
   await revokeAdmin();
+  // Before the users: deleting a requester and the overriding admin in one
+  // statement breaks the emails' foreign key.
+  await db
+    .delete(requests)
+    .where(inArray(requests.keptUserId, Object.values(ids)));
   await db.delete(retired).where(sql`${retired.email} LIKE ${`${tag}%`}`);
   await db
     .delete(schema.users)
