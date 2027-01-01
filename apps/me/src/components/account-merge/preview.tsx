@@ -40,16 +40,22 @@ const describe = (items: Items) =>
 const workouts = (count: number) =>
   `${count} ${count === 1 ? "workout" : "workouts"}`;
 
-/** What moves, as lines for a list. Empty when nothing does. */
+/**
+ * What the kept account gains, as lines for a list. Empty when it gains nothing.
+ * The Q and Co-Q counts cover both attended and planned workouts.
+ */
 export const movedLines = ({ attendance, ...summary }: MergeSummary) => {
   const { attended, planned, q, coQ } = attendance.moving;
   const credit = [q > 0 && `${q} as Q`, coQ > 0 && `${coQ} as Co-Q`].filter(
     Boolean,
   );
+  const { upgraded } = attendance;
   return [
-    attended > 0 &&
-      `${workouts(attended)}${credit.length > 0 ? ` (${credit.join(", ")})` : ""}`,
+    attended > 0 && workouts(attended),
     planned > 0 && `${workouts(planned)} you signed up for`,
+    credit.length > 0 && `Of those, ${credit.join(" and ")}`,
+    upgraded > 0 &&
+      `Higher Q or Co-Q credit on ${workouts(upgraded)} already on your account`,
     ...CATEGORIES.map(
       ([key, label]) =>
         summary[key].moving.length > 0 &&
@@ -62,7 +68,7 @@ const duplicateLines = ({ attendance, ...summary }: MergeSummary) => {
   const { attended, planned } = attendance.deleted;
   return [
     attended + planned > 0 &&
-      `${workouts(attended + planned)} already on this account, with the higher Q or Co-Q credit kept`,
+      `${attended + planned} duplicate attendance ${attended + planned === 1 ? "record" : "records"}. One record of each workout stays, with the higher Q or Co-Q credit`,
     ...CATEGORIES.map(
       ([key, label]) =>
         summary[key].deleted.length > 0 &&
@@ -119,7 +125,7 @@ export function Preview({
         </section>
         {duplicates.length > 0 && (
           <section className="space-y-2">
-            <h3 className="font-semibold">Already here, so not moved</h3>
+            <h3 className="font-semibold">Duplicates, so not moved</h3>
             <Lines lines={duplicates} />
           </section>
         )}
@@ -127,10 +133,11 @@ export function Preview({
           <h3 className="font-semibold">Your profile is not copied</h3>
           <p>
             Names, phone, photo, emergency contact and the rest of an old
-            profile are deleted with it.
+            profile are deleted with it. Where both accounts have something
+            filled in, only what this account has stays.
             {losing.length > 0
               ? " These are filled in there but empty on this account. Copy them to your profile first if you want to keep them:"
-              : " This account already has everything the old ones have filled in."}
+              : ""}
           </p>
           {losing.length > 0 && (
             <Lines

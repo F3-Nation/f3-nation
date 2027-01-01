@@ -303,7 +303,7 @@ const MERGE_TIMEOUT_MS = 60_000;
 
 /** The authenticated user's latest account merge request, or null. */
 export async function getMyMergeRequest() {
-  const client = await getApiClient();
+  const client = await getApiClient(MERGE_TIMEOUT_MS);
   return (await client.accountMerge.get()).request;
 }
 

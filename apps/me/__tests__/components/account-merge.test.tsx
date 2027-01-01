@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AccountMerge } from "@/components/account-merge/account-merge";
@@ -217,10 +217,12 @@ describe("merging", () => {
   it("shows what moves, what is a duplicate and which fields are lost", () => {
     show(full);
     for (const text of [
-      "12 workouts (3 as Q)",
+      "12 workouts",
       "1 workout you signed up for",
+      "Of those, 3 as Q",
+      /Where both accounts have something filled in/,
       "Roles: Editor, F3 Test",
-      /^2 workouts already on this account/,
+      /^2 duplicate attendance records/,
       "Achievements: GTE 50 (2)",
       "Your profile is not copied",
       "old@example.test: phone, my F3 why",
@@ -251,7 +253,7 @@ describe("merging", () => {
     await confirm("Merge accounts");
 
     expect(await screen.findByText("Your accounts are merged")).toBeVisible();
-    expect(screen.getByText("12 workouts (3 as Q)")).toBeVisible();
+    expect(screen.getByText("12 workouts")).toBeVisible();
     expect(screen.getByText(/Never use old@example\.test/)).toBeVisible();
     expect(sent()).toEqual([{ action: "merge", requestId: 7 }]);
   });
@@ -317,4 +319,66 @@ describe("cancelling", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(/cancelled/);
     expect(sent()).toEqual([{ action: "cancel", requestId: 7 }]);
   });
+});
+
+describe("what the preview counts", () => {
+  it("names Co-Q and the credit the kept account gains", () => {
+    show(
+      mergeRequest({
+        emails: [proven],
+        summary: mergeSummary({
+          attendance: {
+            kept: { attended: 1, planned: 0, q: 0, coQ: 0 },
+            moving: { attended: 0, planned: 0, q: 0, coQ: 0 },
+            deleted: { attended: 1, planned: 0, q: 1, coQ: 0 },
+            upgraded: 1,
+          },
+        }),
+      }),
+    );
+    expect(
+      screen.getByText(
+        "Higher Q or Co-Q credit on 1 workout already on your account",
+      ),
+    ).toBeVisible();
+    expect(screen.getByText(/^1 duplicate attendance record\./)).toBeVisible();
+    expect(screen.queryByText("There is nothing to move.")).toBeNull();
+  });
+});
+
+describe("when a hold ends", () => {
+  const holdUntil = "2030-01-01T00:00:00.000Z";
+  const held = mergeRequest({
+    emails: [mergeEmail({ status: "override_hold", holdUntil })],
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse(holdUntil) - 60_000 });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ["the API answers", 200, { request: { ...held, summary: mergeSummary() } }],
+    ["it doesn't", 503, { error: "unavailable" }],
+  ])("turns Merge on when %s", async (_name, status, body) => {
+    show(held);
+    expect(button("Merge accounts")).toBeDisabled();
+    reply(body, status);
+    await act(() => vi.advanceTimersByTimeAsync(61_000));
+    expect(sent()).toEqual([{ action: "read" }]);
+    expect(button("Merge accounts")).toBeEnabled();
+  });
+});
+
+it("doesn't take another request as the answer to a lost merge", async () => {
+  show(ready);
+  reply({ error: "unavailable" }, 503);
+  reply({ request: mergeRequest({ id: 8 }) });
+  await click("Merge accounts");
+  await confirm("Merge accounts");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "We couldn't confirm your merge.",
+  );
 });

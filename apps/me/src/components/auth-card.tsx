@@ -22,7 +22,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   missing_code_verifier: "Login session expired. Please try again.",
   token_exchange_failed: "Authentication failed. Please try again.",
   user_not_found:
-    "We can't find your account. If it was merged, sign in with the email you kept.",
+    "We couldn't open your account. Try again in a moment. If your accounts were merged, sign in with the email you kept.",
   userinfo_failed: "Unable to retrieve your account. Please try again.",
 };
 

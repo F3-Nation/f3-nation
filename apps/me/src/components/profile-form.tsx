@@ -38,6 +38,7 @@ export function ProfileForm({
     isFieldDirty,
     dirtyClass: dc,
     updateField,
+    isDirty,
   } = useProfileForm({ user });
 
   return (
@@ -111,6 +112,14 @@ export function ProfileForm({
                 {" · "}
                 <Link
                   href="/account-merge"
+                  onClick={(event) => {
+                    // Leaving this page drops what hasn't been saved.
+                    if (
+                      isDirty &&
+                      !window.confirm("Leave without saving your changes?")
+                    )
+                      event.preventDefault();
+                  }}
                   className="text-primary underline hover:text-primary/80"
                 >
                   Merge another F3 account into this one
