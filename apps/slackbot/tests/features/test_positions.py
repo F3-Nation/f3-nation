@@ -3,6 +3,8 @@ import sys
 import unittest
 from unittest.mock import MagicMock, patch
 
+from f3_data_models.models import SlackUser
+
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from application.position import PositionData, PositionWithAssignmentsData, UserAssignmentData
@@ -468,22 +470,12 @@ if __name__ == "__main__":
 
 
 class UserIdToSlackIdMapTest(unittest.TestCase):
-    def test_survives_slack_users_changing_during_iteration(self):
-        users: dict = {}
+    def test_reads_the_workspaces_current_links(self):
+        # As after a merge moved U1 from a deleted account to account 2.
+        with patch("features.positions.DbManager") as db:
+            db.find_records.return_value = [MagicMock(user_id=2, slack_id="U1")]
+            self.assertEqual(_user_id_to_slack_id_map("T123"), {2: "U1"})
 
-        class MutatingUser:
-            def __init__(self, user_id, slack_id):
-                self.user_id = user_id
-                self.slack_id = slack_id
-
-            @property
-            def slack_team_id(self):
-                users.setdefault("U_NEW", MagicMock(user_id=99, slack_id="U_NEW", slack_team_id="T_OTHER"))
-                return "T123"
-
-        users["U1"] = MutatingUser(1, "U1")
-        with (
-            patch("features.positions.SLACK_USERS", users),
-            patch("utilities.helper_functions.ensure_slack_users_loaded"),
-        ):
-            self.assertEqual(_user_id_to_slack_id_map("T123"), {1: "U1"})
+        model, filters = db.find_records.call_args.args[0], db.find_records.call_args.kwargs["filters"]
+        self.assertIs(model, SlackUser)
+        self.assertEqual([str(f) for f in filters], [str(SlackUser.slack_team_id == "T123")])

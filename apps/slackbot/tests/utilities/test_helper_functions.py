@@ -24,6 +24,20 @@ from utilities.helper_functions import is_deactivated_slack_user, safe_get, usab
 
 
 @pytest.fixture(autouse=True)
+def stored_identities(monkeypatch):
+    """Identities whose database row differs from the cached one; the rest match the cache."""
+    stored = {}
+
+    def find_first_record(model, filters, *_args, **_kwargs):
+        assert model is helper_functions.SlackUser
+        team_id, slack_id = (condition.right.value for condition in filters)
+        return stored.get((team_id, slack_id), helper_functions.SLACK_USERS.get((team_id, slack_id)))
+
+    monkeypatch.setattr(helper_functions.DbManager, "find_first_record", find_first_record)
+    return stored
+
+
+@pytest.fixture(autouse=True)
 def _reset_unknown_settings_key_warnings():
     orm._warned_unknown_keys.clear()
 
@@ -295,9 +309,7 @@ def test_nonproduction_known_user_preserves_link_without_slack_lookup(monkeypatc
     assert result.user_id == 77
 
 
-def test_nonproduction_get_user_preloads_complete_cache_for_positions(monkeypatch):
-    from features import positions
-
+def test_nonproduction_get_user_preloads_the_complete_cache(monkeypatch):
     first = SimpleNamespace(slack_id="U_FIRST", user_id=78, slack_team_id="T_CACHE")
     second = SimpleNamespace(slack_id="U_SECOND", user_id=79, slack_team_id="T_CACHE")
     session = _use_fake_nonproduction_db(monkeypatch, {"record": first})
@@ -315,11 +327,11 @@ def test_nonproduction_get_user_preloads_complete_cache_for_positions(monkeypatc
     )
 
     assert result is first
-    assert positions._user_id_to_slack_id_map("T_CACHE") == {78: "U_FIRST", 79: "U_SECOND"}
+    assert set(helper_functions.SLACK_USERS) == {("T_CACHE", "U_FIRST"), ("T_CACHE", "U_SECOND")}
     assert session.lookup_count == 0
 
 
-def test_nonproduction_get_user_returns_linked_cache_without_database_lookup(monkeypatch):
+def test_nonproduction_get_user_returns_a_current_cached_link(monkeypatch):
     cached = SimpleNamespace(slack_id="U_CACHED", user_id=78, user_name="Existing", email="existing@f3nation.com")
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: False)
     helper_functions.SLACK_USERS.clear()
@@ -328,11 +340,6 @@ def test_nonproduction_get_user_returns_linked_cache_without_database_lookup(mon
         helper_functions,
         "create_user",
         lambda *_args, **_kwargs: pytest.fail("linked cache hit must not call create_user"),
-    )
-    monkeypatch.setattr(
-        helper_functions,
-        "session_scope",
-        lambda: pytest.fail("linked cache hit must not open a database session"),
     )
 
     result = helper_functions.get_user(
@@ -524,6 +531,39 @@ def test_production_get_user_returns_linked_cache_without_slack_lookup(monkeypat
     client = SimpleNamespace(users_info=lambda **_kwargs: pytest.fail("users_info must not be called"))
 
     assert helper_functions.get_user("U_PROD", SimpleNamespace(org_id=1, team_id="T_PROD"), client, None) is cached
+
+
+@pytest.mark.parametrize("production", [True, False])
+def test_get_user_follows_a_link_that_an_account_merge_moved(monkeypatch, stored_identities, production):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
+    monkeypatch.setattr(helper_functions, "create_user", lambda *_a, **_k: pytest.fail("the member is linked"))
+    helper_functions.SLACK_USERS.clear()
+    key = ("T_MERGED", "U_MERGED")
+    helper_functions.SLACK_USERS[key] = SimpleNamespace(slack_id="U_MERGED", user_id=88)
+    moved = stored_identities[key] = SimpleNamespace(slack_id="U_MERGED", user_id=99)
+    client = SimpleNamespace(users_info=lambda **_kwargs: pytest.fail("users_info must not be called"))
+
+    result = helper_functions.get_user("U_MERGED", SimpleNamespace(org_id=1, team_id="T_MERGED"), client, None)
+
+    assert result.user_id == 99
+    assert helper_functions.SLACK_USERS[key] is moved
+
+
+@pytest.mark.parametrize("stored", [None, SimpleNamespace(slack_id="U_GONE", user_id=None, is_bot=False, email=None)])
+def test_get_user_resolves_again_when_the_cached_link_is_gone(monkeypatch, stored_identities, stored):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    helper_functions.SLACK_USERS.clear()
+    key = ("T_MERGED", "U_GONE")
+    helper_functions.SLACK_USERS[key] = SimpleNamespace(slack_id="U_GONE", user_id=88)
+    stored_identities[key] = stored
+    linked = SimpleNamespace(slack_id="U_GONE", user_id=99)
+    monkeypatch.setattr(helper_functions, "create_user", lambda *_a, **_k: linked)
+    client = SimpleNamespace(users_info=lambda **_kwargs: {"user": {"id": "U_GONE"}})
+
+    result = helper_functions.get_user("U_GONE", SimpleNamespace(org_id=1, team_id="T_MERGED"), client, None)
+
+    assert result is linked
+    assert helper_functions.SLACK_USERS[key] is linked
 
 
 def test_production_get_user_links_cached_user_without_f3_user(monkeypatch):
@@ -891,8 +931,6 @@ def test_names_and_avatars_are_workspace_scoped_with_raw_id_fallback(return_urls
 
 
 def test_refresh_retains_pairs_and_deterministically_selects_legacy_duplicates(monkeypatch):
-    from features import positions
-
     cache = helper_functions.SLACK_USERS
     rows = [
         SimpleNamespace(id=4, slack_team_id="T_FIRST", slack_id="USHARED", user_id=11, slack_updated=None),
@@ -902,10 +940,8 @@ def test_refresh_retains_pairs_and_deterministically_selects_legacy_duplicates(m
     ]
     monkeypatch.setattr(helper_functions.DbManager, "find_records", lambda *_a, **_k: rows)
     helper_functions.update_local_slack_users()
-    assert helper_functions.SLACK_USERS is cache is positions.SLACK_USERS
+    assert helper_functions.SLACK_USERS is cache
     assert cache == {("T_FIRST", "USHARED"): rows[2], ("T_SECOND", "USHARED"): rows[3]}
-    assert positions._user_id_to_slack_id_map("T_FIRST") == {13: "USHARED"}
-    assert positions._user_id_to_slack_id_map("T_SECOND") == {22: "USHARED"}
     helper_functions.update_local_slack_users(rows[0])
     assert cache[("T_FIRST", "USHARED")] is rows[0]
     assert cache[("T_SECOND", "USHARED")] is rows[3]
@@ -1422,7 +1458,7 @@ def test_ensure_region_records_loaded_coalesces_concurrent_cold_starts(monkeypat
     assert list(helper_functions.REGION_RECORDS.keys()) == ["T_CONC"]
 
 
-def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name, extra_cache_modules=()):
+def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name):
     """Start four threads on an empty cache whose first DB load blocks, and return the query count."""
     import threading
     import time
@@ -1441,8 +1477,6 @@ def _run_cold_cache_threads(monkeypatch, row, target, *, cache_name, extra_cache
 
     cache = {}
     monkeypatch.setattr(helper_functions, cache_name, cache)
-    for module in extra_cache_modules:
-        monkeypatch.setattr(module, cache_name, cache)
     monkeypatch.setattr(helper_functions.DbManager, "find_records", slow_find_records)
 
     results = []
@@ -1494,23 +1528,6 @@ def test_get_region_record_cold_cache_runs_one_slack_space_query_for_concurrent_
 
     assert calls == 1
     assert [(r.team_id, r.workspace_name) for r in results] == [("T_CONC", "Concurrent")] * 4
-
-
-def test_positions_user_map_loads_an_empty_slack_user_cache(monkeypatch):
-    from features import positions
-
-    row = SimpleNamespace(id=1, slack_team_id="T_POS", slack_id="U_POS", user_id=42, slack_updated=1)
-
-    calls, results = _run_cold_cache_threads(
-        monkeypatch,
-        row,
-        lambda: positions._user_id_to_slack_id_map("T_POS"),
-        cache_name="SLACK_USERS",
-        extra_cache_modules=(positions,),
-    )
-
-    assert calls == 1
-    assert results == [{42: "U_POS"}] * 4
 
 
 @pytest.mark.parametrize(

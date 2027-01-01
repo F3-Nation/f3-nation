@@ -60,7 +60,9 @@ has two distinct Slack accounts there.
   If neither source supplies a workspace, creation fails before database work.
 - **AC-6** — GIVEN identities in several workspaces WHEN cached lookup, name or
   avatar rendering, positions, or synchronization runs THEN only the requesting
-  workspace's identity is selected. Cache refresh retains every pair.
+  workspace's identity is selected. Cache refresh retains every pair. A cached
+  link to an F3 account is checked against the database before it is used, so
+  the bot follows a link that an account merge moved.
 - **AC-7** — GIVEN an import containing `USLACKBOT` WHEN members are populated
   THEN that system account is skipped. Other existing eligibility and
   nonproduction privacy rules remain in force.

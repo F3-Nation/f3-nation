@@ -297,6 +297,7 @@ def test_nonproduction_user_form_saves_only_the_linked_user_without_slack_profil
     slack_user = SimpleNamespace(user_id=42, slack_id="U_NONPROD_PROFILE")
     helper_functions.SLACK_USERS.clear()
     helper_functions.SLACK_USERS[("T_NONPROD", slack_user.slack_id)] = slack_user
+    monkeypatch.setattr(helper_functions.DbManager, "find_first_record", lambda *_args, **_kwargs: slack_user)
     save = MagicMock(return_value={"user": {"id": 42}})
     monkeypatch.setattr(user, "save_profile", save)
     client = MagicMock()
