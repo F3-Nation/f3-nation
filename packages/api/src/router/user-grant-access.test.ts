@@ -668,18 +668,19 @@ describe("User Router - Grant Access", () => {
         })
         .returning();
 
-      if (anotherUser) {
-        await expect(
-          editorClient.user.crupdate({
-            id: anotherUser.id,
-            roles: [{ orgId: nationOrg.id, roleName: "editor" }],
-          }),
-        ).rejects.toThrow(ERRORS.MUST_BE_ADMIN_TO_GRANT_ROLES);
-
-        // Cleanup another user as admin
-        await mockAuthWithSession(adminSession);
-        await cleanup.user(anotherUser.id);
+      if (!anotherUser) {
+        throw new Error("Failed to create another test user");
       }
+      await expect(
+        editorClient.user.crupdate({
+          id: anotherUser.id,
+          roles: [{ orgId: nationOrg.id, roleName: "editor" }],
+        }),
+      ).rejects.toThrow(ERRORS.MUST_BE_ADMIN_TO_GRANT_ROLES);
+
+      // Cleanup another user as admin
+      await mockAuthWithSession(adminSession);
+      await cleanup.user(anotherUser.id);
 
       // Cleanup as admin
       await mockAuthWithSession(adminSession);

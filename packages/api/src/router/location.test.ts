@@ -300,14 +300,13 @@ describe("Location Router", () => {
       expect(page1.locations.length).toBeLessThanOrEqual(2);
       expect(page2.locations.length).toBeLessThanOrEqual(2);
 
-      // Results should be different if there are more than 2 locations
-      if (
-        page1.totalCount > 2 &&
-        page1.locations.length > 0 &&
-        page2.locations.length > 0
-      ) {
-        expect(page1.locations[0]?.id).not.toBe(page2.locations[0]?.id);
-      }
+      // Results should be different when both pages are populated
+      expect(
+        page1.totalCount <= 2 ||
+          page1.locations.length === 0 ||
+          page2.locations.length === 0 ||
+          page1.locations[0]?.id !== page2.locations[0]?.id,
+      ).toBe(true);
     });
 
     it("should filter by status", async () => {

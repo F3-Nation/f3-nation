@@ -365,14 +365,13 @@ describe("Request Router", () => {
       expect(page1.requests.length).toBeLessThanOrEqual(2);
       expect(page2.requests.length).toBeLessThanOrEqual(2);
 
-      // Results should be different if there are more than 2 requests
-      if (
-        page1.totalCount > 2 &&
-        page1.requests.length > 0 &&
-        page2.requests.length > 0
-      ) {
-        expect(page1.requests[0]?.id).not.toBe(page2.requests[0]?.id);
-      }
+      // Results should be different when both pages are populated
+      expect(
+        page1.totalCount <= 2 ||
+          page1.requests.length === 0 ||
+          page2.requests.length === 0 ||
+          page1.requests[0]?.id !== page2.requests[0]?.id,
+      ).toBe(true);
     });
 
     it("should filter by status", async () => {
