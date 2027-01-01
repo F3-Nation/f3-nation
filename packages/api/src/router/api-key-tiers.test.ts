@@ -774,6 +774,35 @@ describe("API-key access tiers", () => {
       },
     );
 
+    it.each(["anonymous", "member"] as const)(
+      "paginates tied dates after applying visibility for %s",
+      async (caller) => {
+        if (caller === "member") await mockAuthWithSession(memberSession());
+        const client = clientFor();
+        const expected =
+          caller === "member"
+            ? instanceIds
+            : [fx.publicInstance, fx.publicSeriesInstance];
+        for (let pageIndex = 0; pageIndex <= expected.length; pageIndex++) {
+          const { eventInstances, totalCount } = await client.eventInstance.all(
+            {
+              aoOrgIds: aoIds,
+              startDate: "2026-12-01",
+              startDateTo: "2026-12-01",
+              statuses: ["active", "inactive"],
+              sorting: [{ id: "startDate", desc: true }],
+              pageIndex,
+              pageSize: 1,
+            },
+          );
+          expect(totalCount).toBe(expected.length);
+          expect(eventInstances.map(({ id }) => id)).toEqual(
+            expected.slice(pageIndex, pageIndex + 1),
+          );
+        }
+      },
+    );
+
     it("rejects out-of-range filters from anonymous callers as bad input", async () => {
       const client = clientFor();
       for (const input of [

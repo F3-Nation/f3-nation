@@ -38,7 +38,10 @@ import {
   originalSlot,
 } from "../lib/workout-placement";
 import { logWarn } from "../logger";
-import { orgAndAncestorsAreActive } from "../org-activity";
+import {
+  inactiveOrgAndDescendantIds,
+  orgAndAncestorsAreActive,
+} from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import type { Context } from "../shared";
 import {
@@ -288,11 +291,11 @@ const publicEventTypeFilter = () =>
  * instance has them. The query must left-join `seriesEvent` and
  * `schema.locations` on the instance.
  */
-const publicInstanceFilter = () =>
+const publicInstanceFilter = (orgIsActive = orgAndAncestorsAreActive) =>
   and(
     eq(schema.eventInstances.isActive, true),
     eq(schema.eventInstances.isPrivate, false),
-    orgAndAncestorsAreActive(schema.eventInstances.orgId),
+    orgIsActive(schema.eventInstances.orgId),
     // Editing a series updates only current and future instances, so older
     // instances can stay public after their series is made private or
     // retired. Standalone instances pass.
@@ -301,7 +304,7 @@ const publicInstanceFilter = () =>
       and(
         eq(seriesEvent.isActive, true),
         eq(seriesEvent.isPrivate, false),
-        orgAndAncestorsAreActive(seriesEvent.orgId),
+        orgIsActive(seriesEvent.orgId),
       ),
     ),
     // location.delete only soft-deletes, and a live AO can meet at a location
@@ -311,7 +314,7 @@ const publicInstanceFilter = () =>
       isNull(schema.eventInstances.locationId),
       and(
         eq(schema.locations.isActive, true),
-        orgAndAncestorsAreActive(schema.locations.orgId),
+        orgIsActive(schema.locations.orgId),
       ),
     ),
   );
@@ -510,9 +513,18 @@ export const eventInstanceRouter = {
           : eq(schema.eventInstances.isActive, false);
       })();
 
+      // Share one hierarchy walk per statement. The set contains only non-null
+      // org primary keys, so NOT IN cannot be poisoned by a null entry.
+      const inactiveOrgs = ctx.db
+        .$with("inactive_orgs", { id: schema.orgs.id })
+        .as(inactiveOrgAndDescendantIds());
+      const listDb = isAnonymous ? ctx.db.with(inactiveOrgs) : ctx.db;
+      const activeForList: typeof orgAndAncestorsAreActive = (orgId) =>
+        sql`${orgId} NOT IN (SELECT ${inactiveOrgs.id} FROM ${inactiveOrgs})`;
+
       const where = and(
         statusFilter,
-        isAnonymous ? publicInstanceFilter() : undefined,
+        isAnonymous ? publicInstanceFilter(activeForList) : undefined,
         // Search filter
         input?.searchTerm
           ? or(
@@ -582,7 +594,7 @@ export const eventInstanceRouter = {
         fngCount: schema.eventInstances.fngCount,
       };
 
-      const [instanceCount] = await ctx.db
+      const [instanceCount] = await listDb
         .select({ count: count() })
         .from(schema.eventInstances)
         .leftJoin(
@@ -653,7 +665,7 @@ export const eventInstanceRouter = {
       // rows with equal sort keys can repeat or vanish between pages.
       sortedColumns.push(asc(schema.eventInstances.id));
 
-      const query = ctx.db
+      const query = listDb
         .select(select)
         .from(schema.eventInstances)
         .leftJoin(
