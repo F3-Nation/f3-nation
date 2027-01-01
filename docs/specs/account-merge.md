@@ -69,7 +69,7 @@ unless the retirement is lifted.
   `READ COMMITTED` isolation level the apps write users with. A
   `REPEATABLE READ` write reads an older snapshot and can miss a retirement
   that commits while it waits.
-- **AC-22** — GIVEN a Slack member whose email is retired and who has no
+- **AC-22** — GIVEN a Slack member in production whose email is retired and who has no
   linked F3 account WHEN the Slackbot resolves, imports or syncs them THEN
   their Slack identity is stored unlinked, no F3 user is created, and the rest
   of an import carries on. The API refuses the email with `BAD_REQUEST` and
