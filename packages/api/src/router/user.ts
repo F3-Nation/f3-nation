@@ -4,6 +4,10 @@ import {
   HOME_REGION_BACKFILL_MAX_USERS,
   HOME_REGION_SOURCES,
 } from "../lib/home-region-backfill";
+import {
+  FIND_OR_CREATE_MAX_USERS,
+  findOrCreateUsers,
+} from "../lib/find-or-create-users";
 import { lockHomeRegion } from "../lib/lock-home-region";
 import { rejectStravaMetadata } from "../lib/user-metadata";
 import chunk from "lodash/chunk";
@@ -59,6 +63,57 @@ import {
 } from "../shared";
 
 const dbIdSchema = z.number().int().min(1).max(2147483647);
+
+const newUserSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    // The HTML standard's pattern: Zod's default refuses valid mailbox
+    // characters such as "&" and "/".
+    .pipe(
+      z.email({ pattern: z.regexes.html5Email, error: "Invalid email format" }),
+    )
+    .describe("Email that identifies the user, compared without letter case"),
+  f3Name: z.string().nullish().describe("F3 name"),
+  firstName: z.string().nullish().describe("First name"),
+  lastName: z.string().nullish().describe("Last name"),
+  phone: z.string().nullish().describe("Phone number"),
+  avatarUrl: z.string().nullish().describe("Profile picture URL"),
+  homeRegionId: dbIdSchema
+    .nullish()
+    .describe(
+      "Home region org ID. Stored only if it is an active region with active ancestors.",
+    ),
+  meta: z
+    .record(z.string(), z.unknown())
+    .nullish()
+    .describe(
+      "User metadata. Top-level strava_* keys are rejected with BAD_REQUEST.",
+    ),
+});
+
+const foundOrCreatedSchema = z.object({
+  userId: z.number().describe("F3 user ID"),
+  created: z
+    .boolean()
+    .describe("True if this entry created the user, false if they existed"),
+});
+
+/** For permissions checked on F3 Nation because no one org owns the action. */
+const getNationId = async (db: AppDb) => {
+  const [nation] = await db
+    .select({ id: schema.orgs.id })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.orgType, "nation"))
+    .orderBy(asc(schema.orgs.id))
+    .limit(1);
+  if (!nation) {
+    throw new ORPCError("INTERNAL_SERVER_ERROR", {
+      message: "F3 Nation is not set up",
+    });
+  }
+  return nation.id;
+};
 
 const PII_FIELDS = new Set([
   "email",
@@ -934,18 +989,7 @@ export const userRouter = {
       }),
     )
     .handler(async ({ context: ctx, input }) => {
-      const [nation] = await ctx.db
-        .select({ id: schema.orgs.id })
-        .from(schema.orgs)
-        .where(eq(schema.orgs.orgType, "nation"))
-        .orderBy(asc(schema.orgs.id))
-        .limit(1);
-      if (!nation) {
-        throw new ORPCError("INTERNAL_SERVER_ERROR", {
-          message: "F3 Nation is not set up",
-        });
-      }
-      await ctx.assertPermissionsOnOrg(nation.id);
+      await ctx.assertPermissionsOnOrg(await getNationId(ctx.db));
 
       if (input.users.length > HOME_REGION_BACKFILL_MAX_USERS) {
         throw new ORPCError("PAYLOAD_TOO_LARGE", {
@@ -954,6 +998,57 @@ export const userRouter = {
       }
 
       return backfillHomeRegions(ctx.db, input.users, ctx.session);
+    }),
+
+  findOrCreate: permissionProcedure(Permission.EntitiesManage)
+    .input(newUserSchema)
+    .route({
+      method: "POST",
+      path: "/find-or-create",
+      tags: ["user"],
+      summary: "Find or create a user by email",
+      description:
+        "Return the user with this email, creating them from the other fields if there is none. An existing user is never changed. Concurrent calls for one email create one user. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. The permission is checked on F3 Nation.",
+    })
+    .output(foundOrCreatedSchema)
+    .handler(async ({ context: ctx, input }) => {
+      await ctx.assertPermissionsOnOrg(await getNationId(ctx.db));
+      const [user] = await findOrCreateUsers(ctx.db, [input]);
+      return user!;
+    }),
+
+  findOrCreateMany: permissionProcedure(Permission.EntitiesManage)
+    .input(
+      z.object({
+        users: z
+          .array(newUserSchema)
+          .describe(
+            `Users to find or create, at most ${FIND_OR_CREATE_MAX_USERS}. If an email is listed more than once, its first entry supplies the details.`,
+          ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/find-or-create/bulk",
+      tags: ["user"],
+      summary: "Find or create users by email",
+      description: `Return the user with each email, creating those that don't exist from their other fields. Existing users are never changed. All of a request's new users are saved together or not at all. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. More than ${FIND_OR_CREATE_MAX_USERS} users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.`,
+    })
+    .output(
+      z.object({
+        users: z
+          .array(foundOrCreatedSchema)
+          .describe("One result per submitted user, in the same order"),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      await ctx.assertPermissionsOnOrg(await getNationId(ctx.db));
+      if (input.users.length > FIND_OR_CREATE_MAX_USERS) {
+        throw new ORPCError("PAYLOAD_TOO_LARGE", {
+          message: `At most ${FIND_OR_CREATE_MAX_USERS} users per request`,
+        });
+      }
+      return { users: await findOrCreateUsers(ctx.db, input.users) };
     }),
 
   delete: adminProcedure

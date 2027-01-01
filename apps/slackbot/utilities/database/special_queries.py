@@ -5,6 +5,7 @@ from typing import Any, List
 from f3_data_models.models import (
     Attendance,
     Attendance_Type,
+    BackblastDismissal,
     Event,
     EventInstance,
     EventTag,
@@ -24,7 +25,7 @@ from f3_data_models.models import (
     User,
 )
 from f3_data_models.utils import _joinedloads, get_session
-from sqlalchemy import and_, case, cast, exists, func, literal, nulls_last, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, cast, exists, func, literal, nulls_last, or_, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import aliased, joinedload
 
@@ -300,6 +301,11 @@ def upcoming_qs_awaiting_preblast(user_id: int, home_region_id: int, from_date: 
     )
 
 
+def backblast_dismissed(kind: str) -> ColumnElement[bool]:
+    """Whether the `EventInstance` in the query has this kind of missing-backblast dismissal."""
+    return exists().where(BackblastDismissal.event_instance_id == EventInstance.id, BackblastDismissal.kind == kind)
+
+
 def past_qs_awaiting_backblast(user_id: int, home_region_id: int, through_date: date) -> List[EventInstance]:
     """The active events up to `through_date` that the user is planned to Q or Co-Q, whose backblast isn't posted and
     whose backblast reminder wasn't dismissed: those of the home region and its AOs, and other regions' events open to
@@ -319,10 +325,7 @@ def past_qs_awaiting_backblast(user_id: int, home_region_id: int, through_date: 
                 EventInstance.org.has(Org.parent_id == home_region_id),
                 open_to_other_regions(),
             ),
-            or_(
-                EventInstance.meta.is_(None),
-                func.coalesce(EventInstance.meta["backblast_reminder_dismissed"].as_boolean(), False).is_(False),
-            ),
+            ~backblast_dismissed("already_posted"),
         ],
     )
 
@@ -718,7 +721,7 @@ def missing_backblasts_query(
     limit: int = 50,
 ) -> List[MissingBackblastQuery]:
     """Returns EventInstances from the last 60 days that are active, not closed, have no pax recorded,
-    and have not been admin-dismissed."""
+    and have not been removed from the list."""
     import datetime
 
     sixty_days_ago = datetime.date.today() - datetime.timedelta(days=60)
@@ -739,13 +742,7 @@ def missing_backblasts_query(
                 EventInstance.org_id == region_org_id,
                 Org.parent_id == region_org_id,
             ),
-            or_(
-                EventInstance.meta.is_(None),
-                func.coalesce(
-                    EventInstance.meta["backblast_admin_dismissed"].as_boolean(),
-                    False,
-                ).is_(False),
-            ),
+            ~backblast_dismissed("removed_from_list"),
         ]
         if org_ids:
             filters.append(EventInstance.org_id.in_(org_ids))

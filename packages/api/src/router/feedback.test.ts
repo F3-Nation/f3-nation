@@ -1,16 +1,34 @@
 import type { Session } from "@acme/auth";
+import type * as Env from "@acme/env";
 import { createRouterClient, ORPCError } from "@orpc/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const config = vi.hoisted(() => ({
   submit: vi.fn(),
   isConfigured: true,
+  channel: "local",
+  send: vi.fn(),
 }));
+
+vi.mock("@acme/env", async (importOriginal) => {
+  const actual = await importOriginal<typeof Env>();
+  return {
+    ...actual,
+    env: new Proxy(actual.env, {
+      get: (target, key) =>
+        key === "NEXT_PUBLIC_CHANNEL"
+          ? config.channel
+          : (Reflect.get(target, key) as unknown),
+    }),
+  };
+});
 
 vi.mock("../feedback-config", () => ({
   getFeedbackDestination: () =>
     config.isConfigured ? { submit: config.submit } : null,
 }));
+
+import { mail, Templates } from "@acme/mail";
 
 import { createTestClient, mockAuthWithSession } from "../__tests__/test-utils";
 import { router } from "../index";
@@ -62,6 +80,10 @@ describe("feedback.submit", () => {
       url: "https://tickets.example.test/42",
     });
     await mockAuthWithSession(signedIn());
+    config.channel = "local";
+    config.send.mockReset();
+    config.send.mockResolvedValue([]);
+    vi.spyOn(mail, "sendTemplateMessages").mockImplementation(config.send);
   });
 
   afterEach(() => {
@@ -83,6 +105,7 @@ describe("feedback.submit", () => {
     ).resolves.toEqual({
       reference: "#42",
       url: "https://tickets.example.test/42",
+      emailSent: true,
     });
 
     expect(config.submit).toHaveBeenCalledExactlyOnceWith({
@@ -105,7 +128,10 @@ describe("feedback.submit", () => {
   it("returns only the reference when the ticket has no link", async () => {
     config.submit.mockResolvedValue({ reference: "HD-7" });
 
-    await expect(submit()).resolves.toEqual({ reference: "HD-7" });
+    await expect(submit()).resolves.toEqual({
+      reference: "HD-7",
+      emailSent: true,
+    });
   });
 
   it.each([
@@ -321,5 +347,232 @@ describe("feedback.submit", () => {
       { app: "map" },
       failure,
     );
+  });
+
+  describe("the confirmation email", () => {
+    const sessionFor = (email: string | undefined): Session => ({
+      ...signedIn(),
+      email,
+    });
+
+    const quietLog = () =>
+      vi.spyOn(logger, "logError").mockImplementation(() => undefined);
+
+    it("goes to the account email with what the person sent", async () => {
+      await submit();
+
+      expect(config.send).toHaveBeenCalledExactlyOnceWith(
+        Templates.feedbackConfirmation,
+        {
+          to: "slaw@example.test",
+          subject: "We got your F3 feedback (#42)",
+          typeName: "Bug",
+          message: "The Tuesday workout is in the wrong place.",
+          reference: "#42",
+          url: "https://tickets.example.test/42",
+        },
+      );
+    });
+
+    it("goes to the contact email an API key supplies", async () => {
+      await mockAuthWithSession(apiKey().session);
+
+      await expect(
+        submit({ contactEmail: "web@example.test" }),
+      ).resolves.toMatchObject({ emailSent: true });
+
+      expect(config.send).toHaveBeenCalledExactlyOnceWith(
+        Templates.feedbackConfirmation,
+        expect.objectContaining({ to: "web@example.test" }),
+      );
+    });
+
+    it("reports a signed-in person with no address as not sent", async () => {
+      await mockAuthWithSession(sessionFor(undefined));
+      const logError = quietLog();
+
+      await expect(submit()).resolves.toMatchObject({ emailSent: false });
+      expect(config.send).not.toHaveBeenCalled();
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        "api.feedback.confirmation_failed",
+        expect.objectContaining({ reference: "#42", reason: "no_address" }),
+      );
+    });
+
+    it("logs a send that fails after the answer has gone", async () => {
+      const logError = quietLog();
+      let fail: (error: Error) => void = () => undefined;
+      const sending = new Promise<void>((called) => {
+        config.send.mockImplementation(() => {
+          called();
+          return new Promise((_, reject) => (fail = reject));
+        });
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const pending = submit();
+        await sending;
+        await vi.advanceTimersByTimeAsync(5_000);
+        await pending;
+        fail(Object.assign(new Error("refused"), { code: "EMESSAGE" }));
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(logError).toHaveBeenLastCalledWith(
+          "api.feedback.confirmation_failed",
+          expect.objectContaining({
+            reason: "send_failed",
+            codes: ["EMESSAGE"],
+          }),
+        );
+        expect(logError).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("is not sent when the ticket wasn't created", async () => {
+      config.submit.mockRejectedValue(new ORPCError("BAD_GATEWAY"));
+
+      await expect(submit()).rejects.toMatchObject({ code: "BAD_GATEWAY" });
+      expect(config.send).not.toHaveBeenCalled();
+    });
+
+    it("keeps the submission when sending fails, and logs no address or message", async () => {
+      const logError = quietLog();
+      const session = signedIn();
+      await mockAuthWithSession(session);
+      const refused = Object.assign(new Error("550 slaw@example.test"), {
+        code: "EENVELOPE",
+        responseCode: 550,
+      });
+      config.send.mockRejectedValue(new AggregateError([refused]));
+
+      await expect(submit()).resolves.toMatchObject({
+        reference: "#42",
+        emailSent: false,
+      });
+      expect(logError).toHaveBeenCalledExactlyOnceWith(
+        "api.feedback.confirmation_failed",
+        {
+          reference: "#42",
+          userId: session.id,
+          reason: "send_failed",
+          errorNames: ["Error"],
+          codes: ["EENVELOPE"],
+          responseCodes: [550],
+        },
+      );
+    });
+
+    it("reports an error returned in the result as not sent", async () => {
+      quietLog();
+      config.send.mockResolvedValue([new Error("refused")]);
+
+      await expect(submit()).resolves.toMatchObject({ emailSent: false });
+    });
+
+    it("stops waiting for a slow mail server after 5 seconds", async () => {
+      const logError = quietLog();
+      // Not vi.waitFor, which moves a faked clock while it waits.
+      const sending = new Promise<void>((called) => {
+        config.send.mockImplementation(() => {
+          called();
+          return new Promise(() => undefined);
+        });
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        let answer: unknown;
+        const pending = submit().then((result) => (answer = result));
+        await sending;
+
+        await vi.advanceTimersByTimeAsync(4_999);
+        expect(answer).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        await pending;
+
+        expect(answer).toMatchObject({ reference: "#42", emailSent: false });
+        expect(logError).toHaveBeenCalledExactlyOnceWith(
+          "api.feedback.confirmation_failed",
+          expect.objectContaining({ reason: "timeout" }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
+  describe("in Staging", () => {
+    const sink = "dev.staging-email-sink+7@f3nation.com";
+    const refusal = {
+      code: "BAD_REQUEST",
+      message:
+        "Staging accepts only email addresses like dev.staging-email-sink+<number>@f3nation.com, where <number> is a whole number above 0",
+    };
+
+    beforeEach(() => {
+      config.channel = "staging";
+    });
+
+    const signInAs = (email: string | undefined) =>
+      mockAuthWithSession({ ...signedIn(), email });
+
+    it.each([sink, "dev.staging-email-sink+1042@f3nation.com"])(
+      "takes feedback from %s and emails it",
+      async (address) => {
+        await signInAs(address);
+
+        await expect(submit()).resolves.toMatchObject({ emailSent: true });
+        expect(config.send).toHaveBeenCalledExactlyOnceWith(
+          Templates.feedbackConfirmation,
+          expect.objectContaining({ to: address }),
+        );
+      },
+    );
+
+    it.each([
+      undefined,
+      "slaw@f3nation.com",
+      "dev.staging-email-sink@f3nation.com",
+      "dev.staging-email-sink+0@f3nation.com",
+      "dev.staging-email-sink+fng-1a2b@f3nation.com",
+      "dev.staging-email-sink+7@example.test",
+      "dev.staging-email-sink+7@f3nation.com.example.test",
+      "x.dev.staging-email-sink+7@f3nation.com",
+      "devxstaging-email-sink+7@f3nation.com",
+    ])(
+      "refuses a signed-in person whose address is %s, creating nothing",
+      async (email) => {
+        await signInAs(email);
+
+        await expect(submit()).rejects.toMatchObject(refusal);
+        expect(config.submit).not.toHaveBeenCalled();
+        expect(config.send).not.toHaveBeenCalled();
+      },
+    );
+
+    it("holds an API key's contact email to the same form", async () => {
+      await mockAuthWithSession(apiKey().session);
+
+      await expect(
+        submit({ contactEmail: "web@example.test" }),
+      ).rejects.toMatchObject(refusal);
+      expect(config.submit).not.toHaveBeenCalled();
+
+      await expect(submit({ contactEmail: sink })).resolves.toMatchObject({
+        emailSent: true,
+      });
+    });
+
+    it("doesn't count refused attempts toward the limit", async () => {
+      const session = signedIn();
+      await mockAuthWithSession(session);
+      for (let i = 0; i < 10; i++) {
+        await expect(submit()).rejects.toMatchObject(refusal);
+      }
+
+      await mockAuthWithSession({ ...session, email: sink });
+      await expect(submit()).resolves.toMatchObject({ reference: "#42" });
+    });
   });
 });
