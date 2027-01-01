@@ -105,10 +105,11 @@ root = Path(sys.argv[1])
 errors = []
 if sorted(p.name for p in root.glob("*.json")) != [
     "app-error-count.json",
+    "cloudrun-failure-reason-count.json",
     "cloudrun-platform-failure-count.json",
     "error-pipeline-failure-count.json",
 ]:
-    errors.append("metrics directory does not hold exactly the three counters")
+    errors.append("metrics directory does not hold exactly the expected counters")
 metric = json.loads((root / "app-error-count.json").read_text())
 if metric["name"] != "app_error_count":
     errors.append("metric name")
@@ -143,7 +144,7 @@ for key in ("event", "message_event"):
         errors.append("%s drops auth.register.f3_api_failed" % key)
     if event_pattern not in pattern:
         errors.append("%s regex is not the one-group digit pattern" % key)
-platform = json.loads((root / "cloudrun-platform-failure-count.json").read_text())
+platform = json.loads((root / "cloudrun-failure-reason-count.json").read_text())
 for phrase in (
     "The user provided container failed to start",
     "Application exec likely failed",
@@ -158,6 +159,31 @@ if 'Container called exit\\(([1-9][0-9]*)\\)' not in platform["filter"]:
     errors.append("platform filter exit regex escaped wrong: %s" % platform["filter"])
 if 'resource.labels.job_name=~"-nonprod$"' not in platform["filter"]:
     errors.append("platform filter does not exclude -nonprod jobs")
+# The alert names a platform failure by its reason, so every kind of line the
+# filter counts has to yield one.
+reason = platform["labelExtractors"]["reason"]
+if "\\" in reason:
+    errors.append("reason extractor has a backslash escape the Logging parser can reject")
+reason_pattern = extractor_pattern(reason)
+if reason_pattern is not None:
+    compiled = re.compile(reason_pattern)
+    if compiled.groups != 1:
+        errors.append("reason has %s capture groups" % compiled.groups)
+    for line, expected in (
+        ("Memory limit of 512 MiB exceeded with 530 MiB used.", "Memory limit of 512 MiB exceeded"),
+        ("Memory limit of 2 GiB exceeded", "Memory limit of 2 GiB exceeded"),
+        ("The instance was using too much memory and was terminated", "using too much memory and was terminated"),
+        ("The request was aborted because there was no available instance", "no available instance"),
+        ("aborted after waiting too long for an available instance", "waiting too long for an available instance"),
+        ("Container called exit(1).", "Container called exit(1)"),
+        ("The user provided container failed to start", "failed to start"),
+        ("Application exec likely failed", "Application exec likely failed"),
+        ("The instance was not started", "The instance was not started"),
+        ("the instance could not start successfully", "the instance could not start successfully"),
+    ):
+        matched = compiled.search(line)
+        if matched is None or matched.group(1) != expected:
+            errors.append("reason extractor misses: %s" % line)
 pipeline = json.loads((root / "error-pipeline-failure-count.json").read_text())
 if 'resource.labels.job_name=~"-nonprod$"' not in pipeline["filter"]:
     errors.append("pipeline filter does not exclude -nonprod jobs")
@@ -313,7 +339,7 @@ assert_not_contains "bash env tripwire gcloud is not called" "$(cat "${work}/stu
 # first run creates every counter in every listed project
 run_script
 assert_eq "create path exits 0" "0" "$status"
-assert_eq "creates 18 metrics" "18" "$(count_log "logging metrics create")"
+assert_eq "creates 24 metrics" "24" "$(count_log "logging metrics create")"
 assert_eq "does not update metrics on first run" "0" "$(count_log "logging metrics update")"
 assert_contains "creates from the module's definitions" "$(cat "${work}/stub.log")" "--config-from-file=${metrics_dir}/app-error-count.json"
 for managed in f3-api-app f3-me-app; do
@@ -325,7 +351,7 @@ assert_eq "makes no unexpected gcloud call" "0" "$(count_log "unexpected gcloud"
 STUB_METRIC_EXISTS=1
 run_script
 assert_eq "re-run exits 0" "0" "$status"
-assert_eq "re-run updates metrics" "18" "$(count_log "logging metrics update")"
+assert_eq "re-run updates metrics" "24" "$(count_log "logging metrics update")"
 assert_eq "re-run does not create metrics" "0" "$(count_log "logging metrics create")"
 
 # dry-run reads and changes nothing, on both the create and the update path

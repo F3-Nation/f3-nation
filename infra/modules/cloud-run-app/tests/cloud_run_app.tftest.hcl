@@ -330,8 +330,8 @@ run "declares_the_alert_metrics_when_asked" {
   }
 
   assert {
-    condition     = length(module.alert_metrics) == 1 && module.alert_metrics[0].names == ["app_error_count", "cloudrun_platform_failure_count", "error_pipeline_failure_count"]
-    error_message = "A production stack that asks for the alert counters declares all three in its project."
+    condition     = length(module.alert_metrics) == 1 && module.alert_metrics[0].names == ["app_error_count", "cloudrun_failure_reason_count", "cloudrun_platform_failure_count", "error_pipeline_failure_count"]
+    error_message = "A production stack that asks for the alert counters declares every one in its project."
   }
 }
 

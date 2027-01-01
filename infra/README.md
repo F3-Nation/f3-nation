@@ -256,7 +256,7 @@ An owner applies it from their own machine, since it decides what pages the
 on-call channel. The Slack channel is connected once in the console, because
 that runs Slack's OAuth, and then imported.
 
-The policies read three log-based counters in each production project. An
+The policies read log-based counters in each production project. An
 app's production stack declares them by setting `alert_metrics` on
 `modules/cloud-run-app`, so its release applies them. A production project
 not yet in tofu gets them from

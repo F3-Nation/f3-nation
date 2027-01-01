@@ -11,8 +11,8 @@ run "declares_every_counter_the_alert_policies_read" {
   command = plan
 
   assert {
-    condition     = toset(keys(google_logging_metric.this)) == toset(["app_error_count", "cloudrun_platform_failure_count", "error_pipeline_failure_count"])
-    error_message = "The module must declare exactly the three counters the production alert policies read."
+    condition     = toset(keys(google_logging_metric.this)) == toset(["app_error_count", "cloudrun_failure_reason_count", "cloudrun_platform_failure_count", "error_pipeline_failure_count"])
+    error_message = "The module must declare exactly these counters."
   }
 
   assert {
@@ -47,9 +47,17 @@ run "keeps_the_labels_the_alerts_group_by" {
   }
 
   assert {
+    condition = (
+      toset([for l in google_logging_metric.this["cloudrun_failure_reason_count"].metric_descriptor[0].labels : l.key]) == toset(["service_name", "job_name", "reason"]) &&
+      toset(keys(google_logging_metric.this["cloudrun_failure_reason_count"].label_extractors)) == toset(["service_name", "job_name", "reason"])
+    )
+    error_message = "The platform alert names the reason and groups by it."
+  }
+
+  assert {
     condition = alltrue([for name in ["cloudrun_platform_failure_count", "error_pipeline_failure_count"] :
       toset([for l in google_logging_metric.this[name].metric_descriptor[0].labels : l.key]) == toset(["service_name", "job_name"])
     ])
-    error_message = "The platform and pipeline counters carry the service or job name."
+    error_message = "A label added to an existing counter makes tofu replace it, so these keep theirs."
   }
 }
