@@ -8,6 +8,7 @@ export enum Templates {
   accountMergeCode = "account-merge-code",
   accountMergeDeclined = "account-merge-declined",
   accountMergeCancelled = "account-merge-cancelled",
+  accountMergeCompleted = "account-merge-completed",
 }
 
 /**
@@ -21,6 +22,7 @@ export const DefaultSubject: Partial<Record<Templates, string>> = {
   [Templates.accountMergeCode]: "Your code to merge F3 accounts",
   [Templates.accountMergeDeclined]: "F3 account merge declined",
   [Templates.accountMergeCancelled]: "F3 account merge cancelled",
+  [Templates.accountMergeCompleted]: "Your F3 accounts are merged",
 };
 
 /**
@@ -77,6 +79,18 @@ export interface AccountMergeDeclinedData extends AccountMergeData {
   requestId: number;
 }
 
+export interface AccountMergeCompletedData extends Omit<
+  AccountMergeData,
+  "oldEmail"
+> {
+  /** Whose address this copy goes to. */
+  audience: "kept" | "old";
+  /** The merged-away emails this copy is about. */
+  oldEmails: string[];
+  /** What moved, such as "12 past workouts". */
+  moved: string[];
+}
+
 /**
  * Template data types mapped by template
  */
@@ -87,6 +101,7 @@ export interface TemplateType {
   [Templates.accountMergeCode]: AccountMergeCodeData;
   [Templates.accountMergeDeclined]: AccountMergeDeclinedData;
   [Templates.accountMergeCancelled]: AccountMergeData;
+  [Templates.accountMergeCompleted]: AccountMergeCompletedData;
 }
 
 // Shared email styles
@@ -104,7 +119,9 @@ const emailStyles = `
   .field-value { margin-top: 5px; margin-bottom: 15px; padding: 8px; background-color: #f9f9f9; border-left: 3px solid #007bff; color: #222; }
 `;
 
-const keptAccount = (data: AccountMergeData) =>
+const keptAccount = (
+  data: Pick<AccountMergeData, "keptEmail" | "keptF3Name">,
+) =>
   `<span class="highlight">${escapeHtml(data.keptEmail)}</span>${
     data.keptF3Name ? ` (${escapeHtml(data.keptF3Name)})` : ""
   }`;
@@ -309,6 +326,30 @@ export const templateRenderers: {
     <p>Your account was not changed. Any code you received no longer works, and there is nothing
       you need to do.</p>`,
     ),
+
+  [Templates.accountMergeCompleted]: (data) => {
+    const oldEmails = data.oldEmails
+      .map((email) => `<strong>${escapeHtml(email)}</strong>`)
+      .join(", ");
+    const several = data.oldEmails.length > 1;
+    return accountMergeEmail(
+      "Your F3 accounts are merged",
+      `
+    <p>The F3 ${several ? "accounts" : "account"} for ${oldEmails} ${several ? "were" : "was"} merged into
+      ${keptAccount(data)} and deleted.</p>
+    ${
+      data.moved.length > 0
+        ? `<p>This moved to the account that stays:</p>
+    <ul>${data.moved.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>`
+        : "<p>There was nothing to move to the account that stays.</p>"
+    }
+    <div class="notice">
+      <p><strong>Never use ${data.audience === "old" ? "this email" : oldEmails} to sign in to F3 or Slack
+        again.</strong> Use <span class="highlight">${escapeHtml(data.keptEmail)}</span> instead, everywhere.</p>
+    </div>
+    <p>If you didn't expect this, contact F3 Nation support.</p>`,
+    );
+  },
 };
 
 /**

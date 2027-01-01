@@ -73,6 +73,7 @@ export const MergeRequestRefusal = {
   emailAlreadyVerified: "email_already_verified",
   emailHasOpenRequest: "email_has_open_request",
   emailInOpenRequest: "email_in_open_request",
+  emailsNotProven: "emails_not_proven",
   listedInOpenRequest: "listed_in_open_request",
   requestClosed: "request_closed",
   requestOpen: "request_open",
@@ -81,8 +82,13 @@ export const MergeRequestRefusal = {
   tooManyRequests: "too_many_requests",
 } as const;
 
-const refuse = (
-  code: "BAD_REQUEST" | "CONFLICT" | "FORBIDDEN" | "TOO_MANY_REQUESTS",
+export const refuse = (
+  code:
+    | "BAD_REQUEST"
+    | "CONFLICT"
+    | "FORBIDDEN"
+    | "PRECONDITION_FAILED"
+    | "TOO_MANY_REQUESTS",
   reason: (typeof MergeRequestRefusal)[keyof typeof MergeRequestRefusal],
   message: string,
   details: Record<string, unknown> = {},
@@ -134,7 +140,7 @@ const sameHash = (a: string, b: string) =>
  * Closes requests whose time is up. Every read and write calls this first,
  * outside its own transaction, so a refusal can't undo it.
  */
-const expireRequests = (db: AppDb, where?: SQL) =>
+export const expireRequests = (db: AppDb, where?: SQL) =>
   db
     .update(requests)
     .set({ status: "expired" })
@@ -153,8 +159,15 @@ const requestClosed = (status: RequestRow["status"]) =>
     { status },
   );
 
+export const accountGone = () =>
+  refuse(
+    "CONFLICT",
+    MergeRequestRefusal.accountGone,
+    "This email's account no longer exists, for example because it was merged elsewhere. Cancel this request and start a new one.",
+  );
+
 /** Locks the caller's own open request, or refuses. */
-const lockOwnRequest = async (
+export const lockOwnRequest = async (
   tx: MergeTx,
   userId: number,
   requestId: number,
@@ -166,6 +179,9 @@ const lockOwnRequest = async (
     .for("update");
   if (!request) throw notFound();
   if (request.status !== "open") throw requestClosed(request.status);
+  // Its time can run out after the caller's own expireRequests().
+  if (new Date(toIso(request.expiresAt)) <= new Date())
+    throw requestClosed("expired");
   return request;
 };
 
@@ -185,12 +201,7 @@ const lockOwnEmail = async (
       ),
     );
   if (!row) throw notFound();
-  if (row.oldUserId === null)
-    throw refuse(
-      "CONFLICT",
-      MergeRequestRefusal.accountGone,
-      "This email's account no longer exists, for example because it was merged elsewhere. Cancel this request and start a new one.",
-    );
+  if (row.oldUserId === null) throw accountGone();
   if (row.status === "verified")
     throw refuse(
       "CONFLICT",
@@ -201,7 +212,7 @@ const lockOwnEmail = async (
 };
 
 /** An email counts as proven once verified, or once its override hold ends. */
-const isProven = (row: EmailRow) =>
+export const isProven = (row: EmailRow) =>
   row.status === "verified" ||
   (row.status === "override_hold" &&
     row.overrideHoldUntil !== null &&
@@ -248,6 +259,30 @@ export const mergeRequestSchema = z.object({
 });
 export type MergeRequest = z.infer<typeof mergeRequestSchema>;
 
+/** What the requester sees of a request. */
+export const viewRequest = (
+  request: RequestRow,
+  rows: EmailRow[],
+  summary: MergeRequest["summary"],
+): MergeRequest => ({
+  id: request.id,
+  status: request.status,
+  expiresAt: toIso(request.expiresAt),
+  slackCheckedAt: request.slackCheckedAt && toIso(request.slackCheckedAt),
+  emails: rows.map((row) => ({
+    email: row.oldEmail,
+    status: row.status,
+    codeExpiresAt: row.codeExpiresAt && toIso(row.codeExpiresAt),
+    holdUntil: row.overrideHoldUntil && toIso(row.overrideHoldUntil),
+    // Workspace names say where someone posts, so they wait for proof too.
+    slack:
+      isProven(row) && row.slackResult !== null
+        ? slackResultSchema.parse(row.slackResult)
+        : null,
+  })),
+  summary,
+});
+
 const readRequest = async (
   db: AppDb,
   request: RequestRow,
@@ -284,24 +319,7 @@ const readRequest = async (
     if (!kept) throw notFound();
     summary = await previewMerge(db, { kept, olds, requestId: request.id });
   }
-  return {
-    id: request.id,
-    status: request.status,
-    expiresAt: toIso(request.expiresAt),
-    slackCheckedAt: request.slackCheckedAt && toIso(request.slackCheckedAt),
-    emails: rows.map((row) => ({
-      email: row.oldEmail,
-      status: row.status,
-      codeExpiresAt: row.codeExpiresAt && toIso(row.codeExpiresAt),
-      holdUntil: row.overrideHoldUntil && toIso(row.overrideHoldUntil),
-      // Workspace names say where someone posts, so they wait for proof too.
-      slack:
-        isProven(row) && row.slackResult !== null
-          ? slackResultSchema.parse(row.slackResult)
-          : null,
-    })),
-    summary,
-  };
+  return viewRequest(request, rows, summary);
 };
 
 /** The caller's own request by id, or their latest one; null if none. */
@@ -320,7 +338,16 @@ export const getMergeRequest = async (
         requestId === undefined ? undefined : eq(requests.id, requestId),
       ),
     )
-    .orderBy(desc(requests.id))
+    // A merge moves the old accounts' requests here as it completes its own, so
+    // they share its time and one of them can have a higher id. Its own was
+    // checked with Slack, or created by an admin, later than any of theirs.
+    .orderBy(
+      desc(eq(requests.status, "open")),
+      desc(requests.updated),
+      desc(eq(requests.status, "completed")),
+      desc(sql`greatest(${requests.created}, ${requests.slackCheckedAt})`),
+      desc(requests.id),
+    )
     .limit(1);
   if (!request) {
     if (requestId !== undefined) throw notFound();
@@ -535,7 +562,7 @@ const getAccountName = async (db: AppDb | MergeTx, userId: number) => {
  * Sends each notice on its own, so one bad address can't stop the others. The
  * change it reports is already saved, so a failure is logged, not thrown.
  */
-const notify = async (
+export const notify = async (
   notice: string,
   requestId: number,
   sends: Promise<unknown>[],
