@@ -1087,6 +1087,56 @@ describe("executeMerge", () => {
     });
   });
 
+  it("stores the kept account's padded email trimmed, as sign-in looks it up", async () => {
+    await fixture(async (tx) => {
+      const { kept, first } = await addAccounts(tx);
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      await tx
+        .update(schema.users)
+        .set({ email: `  ${kept.email} ` })
+        .where(eq(schema.users.id, kept.userId));
+      await tx.execute(sql`SET LOCAL session_replication_role = origin`);
+
+      await executeMerge(
+        tx,
+        await resolveMergeAccounts(tx, {
+          keptEmail: kept.email,
+          oldEmails: [first.email],
+        }),
+      );
+
+      expect(
+        await tx
+          .select({ id: schema.users.id })
+          .from(schema.users)
+          .where(eq(schema.users.email, kept.email.toLowerCase())),
+      ).toEqual([{ id: kept.userId }]);
+    });
+  });
+
+  it("refuses when the kept account's trimmed email belongs to another account", async () => {
+    await fixture(async (tx) => {
+      const { kept, first } = await addAccounts(tx);
+      const twin = await addUser(tx, "Twin");
+      await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+      await tx
+        .update(schema.users)
+        .set({ email: ` ${kept.email} ` })
+        .where(eq(schema.users.id, twin.userId));
+      await tx.execute(sql`SET LOCAL session_replication_role = origin`);
+
+      expect(
+        await refusal(tx, {
+          kept: { userId: twin.userId, email: ` ${kept.email} ` },
+          olds: [first],
+        }),
+      ).toMatchObject({
+        code: "CONFLICT",
+        data: { reason: "account_changed" },
+      });
+    });
+  });
+
   it("never goes on to an account with the same email but padded", async () => {
     await fixture(async (tx) => {
       const { kept, first } = await addAccounts(tx);
