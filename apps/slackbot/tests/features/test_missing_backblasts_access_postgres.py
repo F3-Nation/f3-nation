@@ -4,6 +4,7 @@ The handlers run against a database holding one missing backblast, and look the
 viewer's admin role or Site Q position up in it.
 """
 
+import copy
 from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -20,6 +21,7 @@ from f3_data_models.models import (
     Role_x_User_x_Org,
     SlackSpace,
 )
+from slack_sdk.errors import SlackApiError
 from sqlalchemy.orm import Session
 
 from features import backblast
@@ -220,6 +222,26 @@ def _is_listed(region_record) -> bool:
     return EVENT_ID in [item.event.id for item in missing]
 
 
+def _offers_send_later(view: dict) -> bool:
+    return "Save and send later" in str(view["blocks"])
+
+
+@pytest.mark.parametrize(
+    ("user_id", "is_admin", "offered"),
+    [(PAX_USER, False, False), (Q_USER, False, True), (CO_Q_USER, False, True), (PAX_USER, True, True)],
+    ids=["pax", "q", "co_q", "admin"],
+)
+def test_only_someone_who_can_reopen_a_draft_may_save_one(db, region_record, user_id, is_admin, offered):
+    _seed_missing_backblast(db)
+    if is_admin:
+        _make_admin(db, user_id)
+
+    view = _view(_tap(user_id, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+    assert _offers_send_later(view) is offered
+
+
 def test_a_pax_cannot_remove_a_workout_from_the_list(db, region_record):
     """A list drawn while the viewer had a role still offers the action after they lose it."""
     _seed_missing_backblast(db)
@@ -387,6 +409,49 @@ def test_a_backblast_stored_while_the_form_was_open_is_not_replaced(db, region_r
     assert MOLESKIN in copy_of_text["blocks"]
 
 
+def test_a_saved_draft_posted_while_its_form_was_open_is_not_replaced(db, region_record, save):
+    _seed_missing_backblast(db, **SAVED_UNPOSTED)
+    _make_admin(db, PAX_USER)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    assert form["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+    _update_event(db, POSTED)
+
+    client = _submit(form, region_record, MOLESKIN)
+
+    save.assert_not_called()
+    refusal, copy_of_text = [call.kwargs for call in client.chat_postMessage.call_args_list]
+    assert "someone already posted one" in refusal["text"]
+    assert MOLESKIN in copy_of_text["blocks"]
+
+
+def test_refused_text_is_sent_as_plain_text_when_slack_rejects_its_blocks(db, region_record, save):
+    _seed_missing_backblast(db)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    _update_event(db, POSTED)
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [None, SlackApiError("refused", {"error": "invalid_blocks"}), None]
+
+    _submit(form, region_record, MOLESKIN, client=client)
+
+    assert client.chat_postMessage.call_count == 3
+    plain = client.chat_postMessage.call_args.kwargs
+    assert plain["channel"] == SLACK_IDS[PAX_USER]
+    assert "Hill repeats" in plain["text"]
+    assert "blocks" not in plain
+
+
+def test_refused_text_loses_the_tag_slacks_android_app_adds(db, region_record, save):
+    _seed_missing_backblast(db)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    _update_event(db, POSTED)
+    tagged = copy.deepcopy(MOLESKIN)
+    tagged["elements"][0]["elements"][0]["from_llm"] = False
+
+    client = _submit(form, region_record, tagged)
+
+    assert MOLESKIN in client.chat_postMessage.call_args.kwargs["blocks"]
+
+
 def test_a_refused_backblast_with_no_text_sends_only_the_refusal(db, region_record, save):
     _seed_missing_backblast(db)
     form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
@@ -407,7 +472,7 @@ def test_a_failure_to_return_the_text_is_logged_without_it(db, region_record, sa
     _submit(form, region_record, MOLESKIN, client=client, logger=logger)
 
     save.assert_not_called()
-    logged = str(logger.warning.call_args)
+    logged = str(logger.log.call_args)
     assert "slack.backblast.refused_text_not_returned" in logged
     assert str(EVENT_ID) in logged
     assert "Hill repeats" not in logged
@@ -418,6 +483,16 @@ def test_a_saved_draft_can_be_reopened_and_submitted(db, region_record, save):
     _make_admin(db, PAX_USER)
     form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
     assert form["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+
+    _submit(form, region_record, MOLESKIN)
+
+    save.assert_called_once()
+    assert save.call_args.args[0]["eventInstanceId"] == EVENT_ID
+
+
+def test_a_first_backblast_is_saved_when_nobody_else_saved_one(db, region_record, save):
+    _seed_missing_backblast(db)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
 
     _submit(form, region_record, MOLESKIN)
 
@@ -448,3 +523,46 @@ def test_a_pax_can_send_reminders_when_editing_is_locked(db, region_record, acti
     messages = [call.kwargs for call in client.chat_postMessage.call_args_list]
     assert sorted(message["channel"] for message in messages) == [SLACK_IDS[user_id] for user_id in recipients]
     assert all(f"<@{SLACK_IDS[PAX_USER]}>" in str(message["blocks"]) for message in messages)
+    assert _notice(_view(client)) is None
+
+
+def _notice(view: dict) -> str | None:
+    text = view["blocks"][1].get("text", {}).get("text", "")
+    return text.removeprefix(":warning: ") if text.startswith(":warning: ") else None
+
+
+@pytest.mark.parametrize("pax_count", [0, 3])
+@pytest.mark.parametrize("action", ["Notify Q", "Notify Site Q"])
+def test_nobody_is_reminded_about_a_backblast_that_is_already_saved(db, region_record, action, pax_count):
+    """A list drawn before the backblast was saved still offers the reminder."""
+    _seed_missing_backblast(db, pax_count=pax_count)
+    _make_site_q(db, CO_Q_USER)
+
+    client = _tap(PAX_USER, action, region_record)
+
+    client.chat_postMessage.assert_not_called()
+    assert _notice(_view(client)) == "That backblast is already saved, so no reminder was sent."
+
+
+def test_nobody_is_reminded_about_a_workout_removed_from_the_list(db, region_record):
+    _seed_missing_backblast(db)
+    dismiss(db, EVENT_ID, "removed_from_list")
+
+    client = _tap(PAX_USER, "Notify Q", region_record)
+
+    client.chat_postMessage.assert_not_called()
+    assert _notice(_view(client)) == "That workout was removed from this list, so no reminder was sent."
+
+
+def test_nobody_is_reminded_about_a_workout_that_left_the_region(db, region_record):
+    _seed_missing_backblast(db)
+    with Session(db) as session:
+        session.add(Org(id=OTHER_REGION_ID, name="Other Region", org_type=Org_Type.region, is_active=True))
+        session.flush()
+        session.get(Org, AO_ID).parent_id = OTHER_REGION_ID
+        session.commit()
+
+    client = _tap(PAX_USER, "Notify Q", region_record)
+
+    client.chat_postMessage.assert_not_called()
+    assert _notice(_view(client)) == "That workout is no longer in this region, so no reminder was sent."
