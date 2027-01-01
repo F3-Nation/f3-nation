@@ -548,7 +548,9 @@ def handle_missing_backblasts_overflow(
             return
         # The other reasons a workout leaves the list, which may have been drawn before any of them.
         skip_reason = None
-        if event_record.pax_count is not None:
+        if not event_record.is_active:
+            skip_reason = "That workout was canceled, so no reminder was sent."
+        elif event_record.pax_count is not None:
             skip_reason = "That backblast is already saved, so no reminder was sent."
         elif region_record.org_id not in (event_record.org_id, event_record.org.parent_id):
             skip_reason = "That workout is no longer in this region, so no reminder was sent."
@@ -660,7 +662,7 @@ def build_backblast_form(
         context (dict): Slack request context
         region_record (Region): Region record for the requesting region
         refuse_if_saved (bool): Say that a backblast is already saved or posted instead of opening the form. The form
-            then lets only the event's Q and Co-Qs save without posting.
+            then offers "Save and send later" only to the event's Q and Co-Qs.
     """
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
@@ -746,8 +748,14 @@ def build_backblast_form(
             for r in attendance_records
             if r.attendance_type == Attendance_Type.co_q and attendance_slack_dict[r]
         ]
-        if refuse_if_saved and user_id not in [*q_list, *coq_list]:
-            # The Q and Co-Qs can reopen a saved draft from their past Qs. This person would have no way back to it.
+        if refuse_if_saved and (
+            user_id not in [*q_list, *coq_list]
+            or DbManager.find_first_record(
+                EventInstance, [EventInstance.id == event_instance_id, backblast_dismissed("already_posted")]
+            )
+        ):
+            # The Q and Co-Qs can reopen a saved draft from their past Qs, unless the workout was dismissed as already
+            # posted. Anyone else here would have no way back to it.
             backblast_form.delete_block(actions.BACKBLAST_SEND_OPTIONS)
         slack_pax_list = [attendance_slack_dict[r] for r in attendance_records if attendance_slack_dict[r]]
 
