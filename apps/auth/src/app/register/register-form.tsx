@@ -116,6 +116,7 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
   const [registrationComplete, setRegistrationComplete] = useState(false);
   const [error, setError] = useState("");
   const [needsSignInAgain, setNeedsSignInAgain] = useState(false);
+  const [needsOtherEmail, setNeedsOtherEmail] = useState(false);
   const [showEmergency, setShowEmergency] = useState(false);
   const [regionSearch, setRegionSearch] = useState("");
   const submittingRef = useRef(false);
@@ -250,6 +251,7 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
         if (data.reason === "email_retired") {
           clearDraft();
           setNeedsSignInAgain(true);
+          setNeedsOtherEmail(true);
         }
         // A rejected code can't be fixed from this form: keep the answers
         // for this tab and offer a fresh code.
@@ -503,7 +505,9 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
 
             {error && (
               <div className="space-y-2">
-                <p className="text-base text-destructive">{error}</p>
+                <p role="alert" className="text-base text-destructive">
+                  {error}
+                </p>
                 {needsSignInAgain && (
                   <button
                     type="button"
@@ -514,7 +518,9 @@ function RegisterFormInner({ useBetterAuth }: { useBetterAuth: boolean }) {
                     }
                     className="text-base text-primary underline hover:no-underline"
                   >
-                    Sign in again
+                    {needsOtherEmail
+                      ? "Sign in with another email"
+                      : "Sign in again"}
                   </button>
                 )}
               </div>

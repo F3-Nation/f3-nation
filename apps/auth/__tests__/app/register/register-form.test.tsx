@@ -726,7 +726,9 @@ describe("registration", { timeout: 20_000 }, () => {
       screen.getByRole("button", { name: "Create Account" }),
     ).toHaveProperty("disabled", true);
     expect(signIn).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in with another email" }),
+    );
     expect(router.push).toHaveBeenLastCalledWith(
       `/login/email?callbackUrl=${encodeURIComponent(callback)}`,
     );

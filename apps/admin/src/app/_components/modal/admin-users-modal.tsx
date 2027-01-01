@@ -274,16 +274,22 @@ export default function UserModal({
         router.refresh();
       },
       onError: async (err) => {
+        // A merged-away email is also a CONFLICT, but nothing here is out of date.
+        const stale =
+          err instanceof ORPCError &&
+          err.code === "CONFLICT" &&
+          (err.data as { reason?: unknown } | undefined)?.reason !==
+            "email_retired";
         toast.error(
           err instanceof ORPCError
-            ? err.code === "CONFLICT"
+            ? stale
               ? "This profile or its home region changed. Reloading the latest values replaces your unsaved edits."
               : err.code === "UNAUTHORIZED"
                 ? unauthorizedMessage(err.message)
                 : err.message || "Failed to update user"
             : "Failed to update user",
         );
-        if (err instanceof ORPCError && err.code === "CONFLICT") {
+        if (stale) {
           // Reload both the member and destination choices before another informed save.
           const [refreshed, refreshedRegions] = await Promise.all([
             refetchUser(),

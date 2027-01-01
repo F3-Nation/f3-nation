@@ -662,6 +662,26 @@ describe("AdminUsersModal", () => {
     expect(mocks.crupdate).not.toHaveBeenCalled();
   });
 
+  it("explains a merged-away email and keeps the edits", async () => {
+    await loadMember();
+    const message = "This email was merged into another F3 account.";
+    mocks.crupdate.mockRejectedValueOnce(
+      new ORPCError("CONFLICT", {
+        message,
+        data: { reason: "email_retired" },
+      }),
+    );
+    mocks.byId.mockClear();
+    const email = screen.getByLabelText<HTMLInputElement>("Email");
+    fireEvent.change(email, { target: { value: "gone@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(mocks.byId).not.toHaveBeenCalled();
+    expect(email.value).toBe("gone@example.test");
+  });
+
   it("keeps a missing member hidden through pending and failed refreshes until data recovers", async () => {
     const queryClient = await loadMember();
     mocks.byId.mockResolvedValue({ user: null, includePii: false });
