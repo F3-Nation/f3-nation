@@ -476,8 +476,10 @@ SET NULL` would do; the summary gives the count) and keeps the old
      Pioneers) loses its install. Prod's Slack tables are never loaded: the
      obfuscator empties them. `staging-slack` also stashes staging's
      F3versary delivery runs (`slackbot` schema, not their pages); empty the
-     runs and pages with the Slack tables during the load, since their FKs
-     reference `slack_spaces` and `orgs`. The values never leave the database:
+     runs and pages, `slackbot.backblast_cross_posts` and
+     `slackbot.q_lineup_posts` with the Slack tables during the load, since
+     their FKs reference `slack_spaces`, `orgs` and `event_instances`. The
+     values never leave the database:
 
      ```bash
      pnpm -F @acme/scripts staging-api-keys -- --allow-db <staging-db-name> --stash
@@ -524,8 +526,8 @@ SET NULL` would do; the summary gives the count) and keeps the old
      that id still has the same name and type; anything else is listed to
      relink by hand. Every Slack member comes back unlinked (`user_id` NULL)
      with the profile the staging slackbot writes (sink email, placeholder
-     name, no avatar, no Strava link or metadata): staging's users can't be told apart from the loaded
-     copy's, and a real profile synced before the slackbot's non-prod privacy
+     name, no avatar, no Strava link or metadata): a stashed `user_id` can belong to a different person
+     in the loaded copy, and a real profile synced before the slackbot's non-prod privacy
      change must not survive. The slackbot creates a fresh synthetic user for
      each member on their next action. F3versary runs come back without
      their pages, which hold the announcement text and name members (real
@@ -665,8 +667,10 @@ URL repointed at its staging equivalent; **KEEP**: non-PII, left untouched.
 | `users`                                                                                                                    | `email_verified`, `is_email_verified`, `status`, `home_region_id`, ids/timestamps | KEEP                       |                                                                                                                                                                                                                                                                                                                                                                             |
 | `slack_spaces`, `slack_users`, `orgs_x_slack_spaces`                                                                       | all                                                                               | TRUNCATE                   | Not replicated: prod's workspaces are no use on staging, and the staging slackbot acts on what it finds. Staging keeps its own rows (`staging-slack`, step 3)                                                                                                                                                                                                               |
 | `user_strava_credentials`                                                                                                  | all                                                                               | TRUNCATE                   | Strava connections never cross environment boundaries, including preserved local fixtures.                                                                                                                                                                                                                                                                                  |
+| `account_merge_requests`, `account_merge_request_emails`, `retired_emails`                                                 | all                                                                               | TRUNCATE                   | Account merge requests and retired emails hold real addresses and code hashes. Staging starts with none, so no email is retired there.                                                                                                                                                                                                                                      |
 | `user_preferences`                                                                                                         | all                                                                               | KEEP                       | User ids and yes/no choices, such as whether to be nudged about a home region. A preference that holds text needs its own rule. Staging loads the same user ids                                                                                                                                                                                                             |
 | `reminder_deliveries`                                                                                                      | all                                                                               | KEEP                       | Ids, a reminder's name and when it was claimed or released                                                                                                                                                                                                                                                                                                                  |
+| `backblast_dismissals`                                                                                                     | all                                                                               | KEEP                       | Event instance ids, which of two kinds of dismissal it is, and when it was saved                                                                                                                                                                                                                                                                                            |
 | `orgs`                                                                                                                     | `email`                                                                           | OBFUSCATE (email)          | Region/AO contact inboxes are often personal                                                                                                                                                                                                                                                                                                                                |
 | `orgs`                                                                                                                     | `phone`                                                                           | OBFUSCATE (phone)          |                                                                                                                                                                                                                                                                                                                                                                             |
 | `orgs`                                                                                                                     | `description`                                                                     | REPLACE (lorem)            | Free text; names survive any regex. Deterministic lorem ipsum, see below                                                                                                                                                                                                                                                                                                    |
@@ -718,9 +722,9 @@ cutoff so retained history cannot count against replacement records.
 ### `public_history` schema
 
 All eight columns (`id`, `row_id`, `op`, `changed_at`, `changed_by`,
-`changed_via`, `old_row`, `new_row`) in the 26 history tables enabled by
-[migration 0030](../packages/db/drizzle/0030_public_audit_history.sql) are
-classified **TRUNCATE** in disposable refresh copies. JSON snapshots can retain
+`changed_via`, `old_row`, `new_row`) in every history table that
+`audit.enable_tracking` creates (`AUDIT_HISTORY_TABLES` in
+`tooling/scripts/src/obfuscate-db.ts`) are classified **TRUNCATE** in disposable refresh copies. JSON snapshots can retain
 names, phones, emails and other PII that no longer exists in the source tables.
 The dump excludes history data but retains definitions and `audit` helpers.
 Obfuscation truncates the explicitly reviewed history tables **after** all source
@@ -745,9 +749,10 @@ grants, overriding default privileges.
 
 ### `slackbot` schema
 
-| Table                                                                   | Column(s) | Classification | Notes                                                                                                                                                                                                                                                          |
-| ----------------------------------------------------------------------- | --------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `slackbot.f3versary_delivery_runs`, `slackbot.f3versary_delivery_pages` | all       | TRUNCATE       | F3versary's delivery state (migration `0028`). Runs reference `slack_spaces`, and pages hold the announcement text, which names members. Emptied with the Slack tables; staging's own runs are carried across by `staging-slack` (step 3), its pages never are |
+| Table                                                                   | Column(s) | Classification | Notes                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------------------------------------------------------------------- | --------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `slackbot.f3versary_delivery_runs`, `slackbot.f3versary_delivery_pages` | all       | TRUNCATE       | F3versary's delivery state (migration `0028`). Runs reference `slack_spaces`, and pages hold the announcement text, which names members. Emptied with the Slack tables; staging's own runs are carried across by `staging-slack` (step 3), its pages never are                                                                                                                                       |
+| `slackbot.backblast_cross_posts`, `slackbot.q_lineup_posts`             | all       | TRUNCATE       | Which Slack messages hold cross-posted backblasts and Q lineups. They reference `slack_spaces`, so they are emptied with the Slack tables. Staging's own rows aren't carried across, because the load replaces the events and orgs they point to, and an id can then belong to a different one. Editing a backblast from before the refresh posts a new copy only if its event is in the loaded data |
 
 The coverage gate covers every table, partitioned table and materialized view
 in every non-system schema (not just `public` and `auth`), so a new schema
@@ -860,7 +865,7 @@ legacy. Two things are specific to them:
      and `auth` schemas except `dev.staging-email-sink+<tag>@f3nation.com`;
    - every user is renamed to `F3/First/Last <id>` and emailed at `sink+<id>`;
    - sessions/tokens/api-key tables and the Slack tables are empty;
-   - all 26 history tables are empty, including historical-only PII and OLD
+   - all history tables are empty, including historical-only PII and OLD
      values generated during obfuscation; audit helpers and capture triggers
      remain present;
    - row counts of all kept tables are unchanged (referential integrity);

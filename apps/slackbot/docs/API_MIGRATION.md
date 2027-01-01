@@ -23,11 +23,15 @@ to run against a local API are in [API_REFERENCE.md](API_REFERENCE.md).
   file, which lists the writes still to move and shrinks as each one moves
   to the API. It doesn't see a write made by changing an attribute on a
   loaded record and committing. When the
-  bot keeps its own Slack bookkeeping (a dismissed reminder, a posted
-  message's timestamp, where a message was cross-posted) in the `meta` column
-  of a shared row, that state moves to a bot-owned table, not to the API. A
-  value a person entered about themselves or their region is F3 data and
-  goes through the API.
+  bot keeps its own Slack bookkeeping (a posted message's timestamp, where a
+  message was cross-posted) in the `meta` column of a shared row, that state
+  moves to a bot-owned table, not to the API. A value a person entered about
+  themselves or their region is F3 data and goes through the API. So are what
+  a member chose about being contacted, who was already reminded
+  ([spec](../../../docs/specs/reminders.md)) and which ways of chasing a
+  workout's missing backblast were dismissed
+  ([spec](../../../docs/specs/missing-backblast-dismissals.md)), because any
+  app that sends the same message must respect them.
 - **The rules move with the data.** When the bot decides something about F3
   data (whether it's valid, who's eligible, who's due a reminder), that
   decision moves into the API with tests. The bot keeps only rendering Slack
@@ -117,14 +121,15 @@ say how updates read prior state and surface failures.
 API ids are F3 ids, not Slack ids. Map a Slack user to an F3 user with
 `get_user` in `utilities/helper_functions.py`, and map F3 user ids back to
 Slack ids from the cached Slack users, filtered to the current workspace.
-`get_user` isn't read-only: when a Slack account has no linked F3 user, it
-creates one through SQLAlchemy, in every environment. That is one of the
-bot's remaining direct writes to a shared table. When identity creation moves
-to the API, change `get_user` itself, not the handlers that call it.
+`get_user` isn't read-only: when a Slack account has no linked F3 user, it asks
+the API to find or create one, in every environment, and stores the link. A
+linked account makes no API call. An account with no email the API accepts has no
+F3 user, and `get_user` raises `UnlinkedSlackIdentityError` for it unless the
+caller passes `require_link=False`.
 
 A call a person makes in Slack can go to the API on their behalf, so the API
 checks their own permissions and history names them: pass their F3 id as
-`acting_user_id` to the client's `post` or `patch`. Take it only from the
+`acting_user_id` to the client's `post`, `put` or `patch`. Take it only from the
 Slack account linked to the request's own `body["user"]["id"]`, never from
 typed text or `private_metadata`. That lookup is `get_user`, or, where creating
 an F3 user would be wrong (a button on a DM sent to an existing member), a

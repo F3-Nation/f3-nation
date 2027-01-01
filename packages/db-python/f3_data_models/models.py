@@ -101,6 +101,7 @@ class User_Role(enum.Enum):
         password_reader
         act_for_users
         strava_credentials
+        achievement_awards
     """
 
     user = 1
@@ -110,6 +111,7 @@ class User_Role(enum.Enum):
     password_reader = 5
     act_for_users = 6
     strava_credentials = 7
+    achievement_awards = 8
 
 
 class Update_Request_Status(enum.Enum):
@@ -125,6 +127,25 @@ class Update_Request_Status(enum.Enum):
     pending = 1
     approved = 2
     rejected = 3
+
+
+class Account_Merge_Request_Status(enum.Enum):
+    """Status of the whole merge request, independent of each email's proof status."""
+
+    open = 1
+    cancelled = 2
+    declined = 3
+    expired = 4
+    completed = 5
+
+
+class Account_Merge_Email_Status(enum.Enum):
+    """Proof status for one old email, independent of the request's status."""
+
+    awaiting_code = 1
+    verified = 2
+    declined = 3
+    override_hold = 4
 
 
 class Day_Of_Week(enum.Enum):
@@ -468,6 +489,59 @@ class F3versaryDeliveryPage(Base):
         Index("idx_f3versary_delivery_pages_run_status_page", "run_id", "status", "page_number"),
         CheckConstraint("page_number >= 1", name="f3versary_delivery_pages_page_number_check"),
         CheckConstraint("status IN ('pending', 'claimed', 'sent')", name="f3versary_delivery_pages_status_check"),
+        {"schema": "slackbot"},
+    )
+
+
+class BackblastCrossPost(Base):
+    """The copy of an event's backblast posted in another workspace.
+
+    An edited backblast updates that message instead of posting a second copy.
+    """
+
+    __tablename__ = "backblast_cross_posts"
+
+    event_instance_id: Mapped[int] = mapped_column(
+        ForeignKey("event_instances.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    slack_space_id: Mapped[int] = mapped_column(
+        ForeignKey("slack_spaces.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    channel_id: Mapped[text]
+    slack_ts: Mapped[str] = mapped_column(VARCHAR(32))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        Index("idx_backblast_cross_posts_slack_space_id", "slack_space_id"),
+        {"schema": "slackbot"},
+    )
+
+
+class QLineupPost(Base):
+    """A posted Q lineup message.
+
+    It belongs to the AO it was posted for, or to the region when one lineup covers all its AOs. The date range
+    includes both ends, and the send method is the region's setting when the lineup was posted.
+    """
+
+    __tablename__ = "q_lineup_posts"
+
+    id: Mapped[intpk]
+    org_id: Mapped[int] = mapped_column(ForeignKey("orgs.id", ondelete="CASCADE"))
+    slack_space_id: Mapped[int] = mapped_column(ForeignKey("slack_spaces.id", ondelete="CASCADE"))
+    channel_id: Mapped[text]
+    slack_ts: Mapped[str] = mapped_column(VARCHAR(32))
+    start_date: Mapped[date]
+    end_date: Mapped[date]
+    send_method: Mapped[str] = mapped_column(VARCHAR(16))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("slack_space_id", "channel_id", "slack_ts", name="q_lineup_posts_message_key"),
+        Index("idx_q_lineup_posts_org_id_end_date", "org_id", "end_date"),
+        CheckConstraint("send_method IN ('yes_per_ao', 'yes_for_all')", name="q_lineup_posts_send_method_check"),
+        CheckConstraint("start_date <= end_date", name="q_lineup_posts_date_range_check"),
         {"schema": "slackbot"},
     )
 
@@ -1168,6 +1242,34 @@ class UserStravaCredential(Base):
         return {"user_id": self.user_id, "athlete_id": self.athlete_id}
 
 
+class RetiredEmail(Base):
+    """
+    An email merged into another account (docs/specs/account-merge.md). A
+    trigger on `users` refuses to insert a user with, or change a user's email
+    to, one that is retired and not lifted; the refusal's SQLSTATE is F3R01.
+
+    `request_id` references `account_merge_requests`, which is not mirrored
+    here, so it carries no foreign key in this model.
+    """
+
+    __tablename__ = "retired_emails"
+    __table_args__ = (
+        CheckConstraint("email::text = btrim(email::text)", name="retired_emails_email_trimmed"),
+        CheckConstraint(
+            "(lifted_at IS NULL) = (lift_reason IS NULL) AND (lift_reason IS NULL OR lift_reason ~ '[^[:space:]]')",
+            name="retired_emails_lift_complete",
+        ),
+    )
+
+    email: Mapped[str] = mapped_column(CIText, primary_key=True)
+    retired_into_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    request_id: Mapped[Optional[int]]
+    retired_at: Mapped[dt_create]
+    lifted_by_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    lifted_at: Mapped[Optional[datetime]]
+    lift_reason: Mapped[Optional[str]] = mapped_column(TEXT)
+
+
 class SlackUser(Base):
     """
     Model representing a Slack user.
@@ -1214,6 +1316,25 @@ class SlackUser(Base):
     slack_updated: Mapped[Optional[int]]
     created: Mapped[dt_create]
     updated: Mapped[dt_update]
+
+
+class BackblastDismissal(Base):
+    """One way a workout's missing backblast is no longer chased.
+
+    `already_posted` stops its Q's scheduled reminders. `removed_from_list` hides it from the region's Missing
+    Backblasts list. A workout can have both, and neither implies the other.
+    """
+
+    __tablename__ = "backblast_dismissals"
+    __table_args__ = (
+        CheckConstraint("kind IN ('already_posted', 'removed_from_list')", name="backblast_dismissals_kind_check"),
+    )
+
+    event_instance_id: Mapped[int] = mapped_column(
+        ForeignKey("event_instances.id", ondelete="CASCADE"), primary_key=True, autoincrement=False
+    )
+    kind: Mapped[str] = mapped_column(Text, primary_key=True)
+    created: Mapped[dt_create]
 
 
 # The unique index that allows one planned Q per event instance. A write that would give an event a second

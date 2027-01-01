@@ -230,6 +230,15 @@ locals {
       tags              = []
       variables         = {}
     }
+    # Holds the Maps test key for pr-sandbox-test.yml, which runs pull requests'
+    # code. Only main may use it, so a workflow on another branch can't read it.
+    "pr-sandbox-test" = {
+      reviewers         = []
+      can_admins_bypass = false
+      branches          = ["main"]
+      tags              = []
+      variables         = {}
+    }
     # Holds the Release Please app's private key. No reviewers: the release
     # workflow runs on every push to main and must never wait for approval.
     "release-please" = {

@@ -8,7 +8,17 @@ from f3_data_models import utils as data_model_utils
 from f3_data_models.models import Attendance, Attendance_Type, EventInstance, Series_Exception
 
 from tests import postgres_fixture
-from tests.attendance_type_db import AO_ID, CO_Q_USER, PAX_USER, Q_USER, REGION_ID, TEAM_ID, create_schema, seed_event
+from tests.attendance_type_db import (
+    AO_ID,
+    CO_Q_USER,
+    PAX_USER,
+    Q_USER,
+    REGION_ID,
+    TEAM_ID,
+    create_schema,
+    dismiss,
+    seed_event,
+)
 from utilities.database import special_queries
 
 pytestmark = postgres_fixture.requires_postgres
@@ -74,6 +84,20 @@ def test_missing_backblasts_leaves_out_closed_events(db):
     rows = special_queries.missing_backblasts_query(region_org_id=REGION_ID, slack_team_id=TEAM_ID)
 
     assert [row.event.id for row in rows] == [102, 100]
+
+
+def test_missing_backblasts_leaves_out_only_events_removed_from_the_list(db):
+    seed_event(db, start_date=date.today() - timedelta(days=1))
+    seed_event(db, start_date=date.today() - timedelta(days=2), event_id=101)
+    seed_event(db, start_date=date.today() - timedelta(days=3), event_id=102)
+    # Only the table counts, not this old key in meta.
+    seed_event(db, start_date=date.today() - timedelta(days=4), event_id=103, meta={"backblast_admin_dismissed": True})
+    dismiss(db, 101, "removed_from_list")
+    dismiss(db, 102, "already_posted")
+
+    rows = special_queries.missing_backblasts_query(region_org_id=REGION_ID, slack_team_id=TEAM_ID)
+
+    assert [row.event.id for row in rows] == [103, 102, 100]
 
 
 def test_events_without_leader_types_skip_events_with_a_leader(db):

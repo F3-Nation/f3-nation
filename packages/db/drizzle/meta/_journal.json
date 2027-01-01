@@ -379,6 +379,41 @@
       "when": 1798564249175,
       "tag": "0053_public_series_date",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1798635954393,
+      "tag": "0054_add_achievement_awards_role",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1798720534164,
+      "tag": "0055_slackbot_post_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1798731872918,
+      "tag": "0056_account_merge_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 57,
+      "version": "7",
+      "when": 1798731876851,
+      "tag": "0057_refuse_retired_emails",
+      "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1798744601731,
+      "tag": "0058_backblast_dismissals",
+      "breakpoints": true
     }
   ]
 }

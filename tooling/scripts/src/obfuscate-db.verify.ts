@@ -111,6 +111,9 @@ const KEPT_TABLES = [
 
 const EMPTY_TABLES = [
   "user_strava_credentials",
+  "account_merge_request_emails",
+  "account_merge_requests",
+  "retired_emails",
   "auth_sessions",
   "auth_verification_tokens",
   "auth_accounts",
@@ -120,6 +123,8 @@ const EMPTY_TABLES = [
   "slack_users",
   "slackbot.f3versary_delivery_runs",
   "slackbot.f3versary_delivery_pages",
+  "slackbot.backblast_cross_posts",
+  "slackbot.q_lineup_posts",
   "auth.oauth_authorization_codes",
   "auth.oauth_access_tokens",
   "auth.oauth_refresh_tokens",
@@ -200,7 +205,7 @@ async function startDockerPostgres(): Promise<() => void> {
     "-e",
     `POSTGRES_DB=${DB_NAME}`,
     "-p",
-    `${PORT}:5432`,
+    `127.0.0.1:${PORT}:5432`,
     POSTGRES_IMAGE,
   ]);
   for (let i = 0; ; i++) {
@@ -366,6 +371,18 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
   await sql`UPDATE users SET meta = meta || '{"strava_access_token":"synthetic-access","strava_refresh_token":"synthetic-refresh","strava_future":"synthetic-future"}'::jsonb WHERE id = ${user.id}`;
   await sql`INSERT INTO user_strava_credentials (user_id, athlete_id, access_token, refresh_token, expires_at) VALUES (${user.id}, 7000001, 'synthetic-access', 'synthetic-refresh', 2000000000)`;
 
+  const [mergeRequest] = await sql<{ id: number }[]>`
+    INSERT INTO account_merge_requests (kept_user_id, expires_at)
+    VALUES (${user.id}, now() + interval '14 days') RETURNING id`;
+  if (!mergeRequest) throw new Error("Failed to insert synthetic merge");
+  await sql`
+    INSERT INTO account_merge_request_emails (request_id, old_email,
+      decline_token_hash)
+    VALUES (${mergeRequest.id}, 'merge.pending@gmail.com', 'synthetic-hash')`;
+  await sql`
+    INSERT INTO retired_emails (email, retired_into_user_id, request_id)
+    VALUES ('merge.retired@gmail.com', ${user.id}, ${mergeRequest.id})`;
+
   const [expansion] = await sql<{ id: number }[]>`
     INSERT INTO expansions (area, pinned_lat, pinned_lon, user_lat, user_lon,
       interested_in_organizing)
@@ -472,6 +489,17 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
     VALUES (${ao.id}, true, false, current_date, 'Hex-Mention Beatdown',
       '{"note": "Thanks <@UABC12345> for the coffee."}')`;
 
+  // The Slack bot puts a word joiner (U+2060) after the "<" and "@" of a
+  // mention typed from another region, in an event's name as well as its meta.
+  // It can land in an address too, after a local part that ends in a symbol.
+  // Pasted text can already hold more than one.
+  await sql`
+    INSERT INTO event_instances (org_id, is_active, highlight, start_date,
+      name, meta)
+    VALUES (${ao.id}, true, false, current_date,
+      ${"Joiner-Mention Beatdown <\u2060@\u2060U0JOINNAME> <\u2060\u2060@\u2060\u2060W0JOINPIPE|Joe Joiner>"},
+      ${sql.json({ backblast_fngs: "<\u2060@\u2060U0JOINMETA|Jim Joiner>, joiner-@\u2060gmail.com, joiner-@gmail.com" })})`;
+
   // Phone numbers in a JSON meta field (not a prose column): SCRUB must fake
   // them, while a bare digit run (a Slack ts) stays as it is.
   await sql`
@@ -560,6 +588,18 @@ async function plantSyntheticPii(sql: postgres.Sql): Promise<PlantedIds> {
       blocks, client_msg_id)
     VALUES (${run.id}, 1, 'Happy F3versary, Jane Doe (jane@example.com)!',
       '[]', gen_random_uuid())`;
+
+  // Messages the bot posted in prod workspaces.
+  await sql`
+    INSERT INTO slackbot.backblast_cross_posts (event_instance_id,
+      slack_space_id, channel_id, slack_ts)
+    SELECT id, ${space.id}, 'C0DOWNRANGE', '1700000000.000100'
+    FROM event_instances WHERE name = 'Synthetic Beatdown'`;
+  await sql`
+    INSERT INTO slackbot.q_lineup_posts (org_id, slack_space_id, channel_id,
+      slack_ts, start_date, end_date, send_method)
+    VALUES (${region.id}, ${space.id}, 'C0LINEUP', '1700000000.000200',
+      current_date, current_date + 6, 'yes_for_all')`;
 
   // Locations by who uses them. One only private events use (likely a
   // private residence: dropped), one a public and a private event share
@@ -2194,7 +2234,7 @@ async function main(): Promise<void> {
     }
     check(
       "historical and obfuscation-generated snapshots discarded",
-      historyTables.length === 26 && populatedHistory.length === 0,
+      historyTables.length === 29 && populatedHistory.length === 0,
       `${historyTables.length} history tables, ${populatedHistory.length} populated${populatedHistory.length > 0 ? `: ${populatedHistory.join(", ")}` : ""}`,
     );
     const [auditStructure] = await sql<
@@ -2211,7 +2251,7 @@ async function main(): Promise<void> {
             AND NOT t.tgisinternal AND t.tgenabled = 'O') AS triggers`;
     check(
       "audit helpers and enabled source triggers retained",
-      auditStructure?.functions === 3 && auditStructure.triggers === 24,
+      auditStructure?.functions === 3 && auditStructure.triggers === 27,
       `${auditStructure?.functions ?? "?"} helpers, ${auditStructure?.triggers ?? "?"} enabled triggers`,
     );
     // Prove capture still works after the purge. Roll back both the source
@@ -2577,6 +2617,25 @@ async function main(): Promise<void> {
       (pipeText.match(/<@Uf3[0-9a-f]{8,}>/g) ?? []).length === 2;
     check("piped/enterprise Slack mentions scrubbed", pipeOk, pipeText);
 
+    const [joinerRow] = await sql<{ name: string; fngs: string | null }[]>`
+      SELECT name, meta->>'backblast_fngs' AS fngs FROM event_instances
+      WHERE name LIKE 'Joiner-Mention Beatdown%' LIMIT 1`;
+    check(
+      "Slack mentions holding a word joiner scrubbed",
+      /^Joiner-Mention Beatdown <@Uf3[0-9a-f]{8,}> <@Uf3[0-9a-f]{8,}>$/.test(
+        joinerRow?.name ?? "",
+      ) && /^<@Uf3[0-9a-f]{8,}>, /.test(joinerRow?.fngs ?? ""),
+      JSON.stringify(joinerRow ?? "missing"),
+    );
+    const [, joinerEmail = "", plainEmail = ""] = (joinerRow?.fngs ?? "").split(
+      ", ",
+    );
+    check(
+      "email holding a word joiner gets the same fake as without it",
+      isSinkAddress(joinerEmail) && joinerEmail === plainEmail,
+      JSON.stringify(joinerRow?.fngs ?? "missing"),
+    );
+
     const [hexRow] = await sql<{ note: string | null }[]>`
       SELECT meta->>'note' AS note FROM event_instances
       WHERE name = 'Hex-Mention Beatdown' LIMIT 1`;
@@ -2927,6 +2986,39 @@ async function main(): Promise<void> {
       hexSuite.status !== 0
         ? "FAIL names public.event_instances.meta, value withheld"
         : "verify-target passed with <@UABC12345> in meta",
+    );
+
+    // The same id and an email with the Slack bot's word joiner inside them.
+    await sql`
+      UPDATE event_instances
+      SET meta = ${sql.json({ note: "Thanks <\u2060@\u2060\u2060UABC12345> and joiner-@\u2060\u2060gmail.com" })}
+      WHERE name = 'Hex-Mention Beatdown'`;
+    const joinerSuite = spawnSync(
+      "pnpm",
+      [
+        "-F",
+        "@acme/scripts",
+        "exec",
+        "tsx",
+        "src/obfuscate-db.verify-target.ts",
+      ],
+      { cwd: repoRoot, env: { ...process.env, ...childEnv }, stdio: "pipe" },
+    );
+    const joinerOut = `${joinerSuite.stdout.toString()}${joinerSuite.stderr.toString()}`;
+    await sql`
+      UPDATE event_instances SET meta = ${hexBefore?.meta ?? null}::jsonb
+      WHERE name = 'Hex-Mention Beatdown'`;
+    check(
+      "verify-target catches a Slack id and an email holding a word joiner",
+      joinerSuite.status !== 0 &&
+        /FAIL\s+Slack id sweep/.test(joinerOut) &&
+        /FAIL\s+email sweep/.test(joinerOut) &&
+        joinerOut.includes("public.event_instances.meta") &&
+        !joinerOut.includes("UABC12345") &&
+        !joinerOut.includes("joiner-"),
+      joinerSuite.status !== 0
+        ? "FAIL names public.event_instances.meta, values withheld"
+        : "verify-target passed with both in meta",
     );
 
     // And a real-looking phone number left in meta: FAIL naming the column,
@@ -3406,7 +3498,8 @@ async function main(): Promise<void> {
       VALUES (999999, ${stagingSpace.id}, 999999, current_date, current_date,
         'C0GONE', 0, 'complete', 1, now(), now())`;
     await sql`TRUNCATE slackbot.f3versary_delivery_pages,
-      slackbot.f3versary_delivery_runs, orgs_x_slack_spaces, slack_spaces,
+      slackbot.f3versary_delivery_runs, slackbot.backblast_cross_posts,
+      slackbot.q_lineup_posts, orgs_x_slack_spaces, slack_spaces,
       slack_users`;
     const slackRestore = scripts("staging-slack.ts", [
       "--allow-db",

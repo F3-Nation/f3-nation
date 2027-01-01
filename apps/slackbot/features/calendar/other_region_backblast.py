@@ -29,6 +29,7 @@ from features.backblast import (
     _is_refusal,
     _refusal_reason,
     _save_failed_message,
+    _shortened,
     capture_backblast_weather,
     cross_post_downrange,
     save_backblast,
@@ -49,6 +50,8 @@ from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import get_event_region_id, is_event_open_to_other_regions
 from utilities.helper_functions import (
     current_date_cst,
+    defuse_mentions,
+    defuse_typed_text,
     escape_mrkdwn,
     fix_from_llm_tags,
     get_user,
@@ -340,13 +343,14 @@ def handle_other_region_backblast_post(
         return
 
     form_data: dict[str, Any] = _form().get_selected_values(body)
-    title = form_data.get(actions.BACKBLAST_TITLE)
+    # Defused as saved, not only as posted, since that region's Edit button posts these again from its own form.
+    title = defuse_typed_text(form_data.get(actions.BACKBLAST_TITLE) or "")
     leader_ids = [q_id, *co_q_ids]
     picked = [i for i in (safe_convert(v, int) for v in form_data.get(actions.USER_OPTION_LOAD) or []) if i]
     pax_ids = [i for i in dict.fromkeys(picked) if i not in leader_ids]
     attendee_ids = [*leader_ids, *pax_ids]
-    untaggable = form_data.get(actions.BACKBLAST_NONSLACK_PAX) or ""
-    fngs = form_data.get(actions.BACKBLAST_FNGS) or ""
+    untaggable = defuse_typed_text(form_data.get(actions.BACKBLAST_NONSLACK_PAX) or "")
+    fngs = defuse_typed_text(form_data.get(actions.BACKBLAST_FNGS) or "")
     fng_count = fngs.count(",") + 1 if fngs else 0
     auto_count = len(attendee_ids) + (untaggable.count(",") + 1 if untaggable else 0) + fng_count
     typed_count = safe_convert(form_data.get(actions.BACKBLAST_COUNT), int)
@@ -460,7 +464,7 @@ def handle_other_region_backblast_post(
     header_text = post_header + weather_text + custom_text
     if len(header_text) > SLACK_SECTION_TEXT_LIMIT:
         # A title or names long enough to pass Slack's section limit on their own are cut; the saved text keeps them.
-        header_text = header_text[: SLACK_SECTION_TEXT_LIMIT - 1] + "…"
+        header_text = _shortened(header_text, SLACK_SECTION_TEXT_LIMIT - 1) + "…"
     msg_block = SectionBlock(text=MarkdownTextObject(text=header_text)).to_dict()
     moleskin_text = parse_rich_block(moleskin)
     # The message's own text is mrkdwn too, so what the Q typed is escaped there as well.
@@ -563,7 +567,9 @@ def handle_other_region_backblast_post(
             if isinstance(error, SlackApiError) and error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
                 raise
             logger.warning(f"Slack rejected the backblast blocks of event instance {event_instance_id}; posting text")
-            posted, buttons_kept = _post_as_text(target_client, post, escape_mrkdwn(backblast_plain), event_instance_id)
+            # The moleskine is mrkdwn here, where even its plain text could mention someone.
+            plain_text = defuse_mentions(escape_mrkdwn(backblast_plain))
+            posted, buttons_kept = _post_as_text(target_client, post, plain_text, event_instance_id)
             photo_left_off = bool(images)
     except Exception as error:
         slack_error = isinstance(error, SlackApiError)
@@ -600,7 +606,6 @@ def handle_other_region_backblast_post(
             event_region_id=event_region_id,
             region_name=escape_mrkdwn(getattr(region, "name", None) or "Another region"),
             user_ids=attendee_ids,
-            existing_posts=safe_get(event.meta or {}, "downrange_posts") or [],
             update_existing=False,
             title=escape_mrkdwn(title),
             # Slack shows alt text as typed, so it stays unescaped.
@@ -653,15 +658,17 @@ def _post_as_text(client: WebClient, post: dict, text: str, event_instance_id: i
     refuses even those, the text is posted alone.
     """
     blocks = [
-        SectionBlock(text=MarkdownTextObject(text=text[:SLACK_SECTION_TEXT_LIMIT])).to_dict(),
+        SectionBlock(text=MarkdownTextObject(text=_shortened(text, SLACK_SECTION_TEXT_LIMIT))).to_dict(),
         _buttons(event_instance_id),
     ]
     try:
-        return client.chat_postMessage(**post, text=text[:SLACK_TEXT_FALLBACK_MAX_CHARS], blocks=blocks), True
+        return client.chat_postMessage(
+            **post, text=_shortened(text, SLACK_TEXT_FALLBACK_MAX_CHARS), blocks=blocks
+        ), True
     except SlackApiError as error:
         if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
             raise
-        return client.chat_postMessage(**post, text=text[:SLACK_TEXT_FALLBACK_MAX_CHARS]), False
+        return client.chat_postMessage(**post, text=_shortened(text, SLACK_TEXT_FALLBACK_MAX_CHARS)), False
 
 
 def _buttons(event_instance_id: int) -> dict:
