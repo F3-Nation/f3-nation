@@ -185,6 +185,20 @@ const addUser = async (
   return { userId, email };
 };
 
+/** Stands in for a row older than the trigger that trims emails. */
+const pad = async (
+  tx: MergeTx,
+  { userId, email }: MergeAccountRef,
+  padding: string,
+) => {
+  await tx.execute(sql`SET LOCAL session_replication_role = replica`);
+  await tx
+    .update(schema.users)
+    .set({ email: `${padding}${email}${padding}` })
+    .where(eq(schema.users.id, userId));
+  await tx.execute(sql`SET LOCAL session_replication_role = origin`);
+};
+
 const addAccounts = async (tx: MergeTx) => {
   const kept = await addUser(tx, "Kept");
   const first = await addUser(tx, "Old-First");
@@ -814,11 +828,16 @@ describe("executeMerge", () => {
     });
   });
 
-  it.each([true, false])(
-    "moves clients in the first registry (kept account has a sign-in: %s)",
-    async (hasSignIn) => {
+  it.each([
+    [true, ""],
+    [false, ""],
+    [false, "  "],
+  ])(
+    "moves clients in the first registry (kept account has a sign-in: %s, padding: %j)",
+    async (hasSignIn, padding) => {
       await fixture(async (tx) => {
         const { kept, first, params } = await addAccounts(tx);
+        if (padding) await pad(tx, kept, padding);
         const signIn = ({ userId, email }: MergeAccountRef) => ({
           id: String(userId),
           name: "Signed in",
@@ -835,7 +854,10 @@ describe("executeMerge", () => {
           userId: String(first.userId),
         });
 
-        await executeMerge(tx, params);
+        await executeMerge(tx, {
+          ...params,
+          kept: { ...kept, email: `${padding}${kept.email}${padding}` },
+        });
 
         const { betterAuthOauthClient: client, betterAuthUser: signIns } =
           authSchema;
@@ -851,6 +873,45 @@ describe("executeMerge", () => {
       });
     },
   );
+
+  it("moves nothing when another sign-in has the kept account's email", async () => {
+    await fixture(async (tx) => {
+      const { kept, first, params } = await addAccounts(tx);
+      const other = await addUser(tx, "Other");
+      const { betterAuthOauthClient: client, betterAuthUser: signIns } =
+        authSchema;
+      await tx.insert(signIns).values([
+        { id: String(first.userId), name: "First", email: first.email },
+        {
+          id: String(other.userId),
+          name: "Other",
+          email: kept.email.toLowerCase(),
+        },
+      ]);
+      const id = randomUUID();
+      await tx.insert(client).values({
+        id,
+        clientId: id,
+        redirectUris: ["https://example.test"],
+        userId: String(first.userId),
+      });
+
+      const error = await tx
+        .transaction((inner) => executeMerge(inner, params))
+        .catch((thrown: unknown) => thrown);
+
+      expect(getPgError(error)).toMatchObject({
+        code: "23505",
+        constraint_name: "better_auth_user_email_key",
+      });
+      expect(
+        await tx
+          .select({ owner: client.userId })
+          .from(client)
+          .where(eq(client.id, id)),
+      ).toEqual([{ owner: String(first.userId) }]);
+    });
+  });
 
   it("copies no profile field, and names those only an old account has", async () => {
     await fixture(async (tx) => {
@@ -1121,6 +1182,38 @@ describe("executeMerge", () => {
             .set({ expiresAt })
             .where(eq(requests.id, requestId));
         await setExpiry("2020-01-01");
+        expect(await refusal(tx, params)).toBeUndefined();
+      });
+    },
+  );
+
+  it.each(["kept", "first"] as const)(
+    "refuses while an open request has proven the %s account by an email nobody has now",
+    async (listed) => {
+      await fixture(async (tx) => {
+        const { params, ...accounts } = await addAccounts(tx);
+        const other = await addUser(tx, "Other");
+        const requestId = await addRequest(tx, other.userId);
+        await tx.insert(schema.accountMergeRequestEmails).values({
+          requestId,
+          oldUserId: accounts[listed].userId,
+          oldEmail: `former-${randomUUID()}@example.test`,
+          status: "verified",
+          verifiedAt: "2026-01-01",
+        });
+        const refused = {
+          code: "CONFLICT",
+          data: { reason: "open_request", requestId },
+        };
+        expect(await refusal(tx, params)).toMatchObject(refused);
+        await expect(
+          previewMerge(tx as unknown as AppDb, params),
+        ).rejects.toMatchObject(refused);
+
+        await tx
+          .update(schema.accountMergeRequests)
+          .set({ expiresAt: "2020-01-01" })
+          .where(eq(schema.accountMergeRequests.id, requestId));
         expect(await refusal(tx, params)).toBeUndefined();
       });
     },
