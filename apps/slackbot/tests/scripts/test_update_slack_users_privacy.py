@@ -13,6 +13,7 @@ from slack_sdk.web import SlackResponse
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from infrastructure.api_client.exceptions import F3ApiError
 from scripts import update_slack_users
 
 
@@ -347,3 +348,113 @@ def test_unexpected_failure_syncs_remaining_workspaces_then_raises(monkeypatch, 
     ]
     assert failures == [{"event": "slack.identity.sync_failed", "team_id": "T_BROKEN", "error_type": "RuntimeError"}]
     assert "fabricated-token" not in caplog.text
+
+
+def _sync_with_create_errors(monkeypatch, errors, members_each=3, no_email=()):
+    """Sync two workspaces of new members, failing ``create_user`` for the members in ``errors``."""
+    monkeypatch.setattr(update_slack_users, "is_production_deployment", lambda: True)
+    monkeypatch.setattr(update_slack_users.DbManager, "find_records", lambda **_kwargs: [])
+    spaces = [(SimpleNamespace(team_id=team), SimpleNamespace(org_id=1)) for team in ("T_FIRST", "T_SECOND")]
+    monkeypatch.setattr(update_slack_users.DbManager, "find_join_records2", lambda *_a, **_k: spaces)
+    members = [{"id": f"U_{i}", "is_bot": False, "updated": 1, "profile": {}} for i in range(members_each)]
+    monkeypatch.setattr(
+        update_slack_users,
+        "slack_client_for_team",
+        lambda _team: SimpleNamespace(users_list=lambda: {"members": members}),
+    )
+    monkeypatch.setattr(update_slack_users.DbManager, "update_record", Mock())
+    attempts = []
+
+    def create(member, _org_id, *, team_id):
+        attempts.append((team_id, member["id"]))
+        if error := errors.get((team_id, member["id"])):
+            raise error
+        return SimpleNamespace(id=1, user_id=None if member["id"] in no_email else 2, slack_updated=1)
+
+    monkeypatch.setattr(update_slack_users, "create_user", create)
+    return attempts
+
+
+def _events(caplog, event):
+    return [r.json_fields for r in caplog.records if getattr(r, "json_fields", {}).get("event") == event]
+
+
+def test_member_with_a_passing_conflict_does_not_stop_the_sync(monkeypatch, caplog):
+    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", "U_1"): F3ApiError(409, "a@example.invalid")})
+    caplog.set_level("INFO")
+
+    update_slack_users.update_slack_users()
+
+    assert attempts == [(team, f"U_{i}") for team in ("T_FIRST", "T_SECOND") for i in range(3)]
+    [conflict] = _events(caplog, "slack.identity.member_skipped")
+    assert {k: v for k, v in conflict.items() if k != "error_stack"} == {
+        "event": "slack.identity.member_skipped",
+        "team_id": "T_FIRST",
+        "slack_user_id": "U_1",
+        "status": "409",
+        "error_type": "F3ApiError",
+    }
+    assert [summary["created"] for summary in _events(caplog, "slack.identity.sync_summary")] == [2, 3]
+    assert "example.invalid" not in caplog.text
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
+def test_api_failure_that_would_repeat_for_every_member_stops_the_workspace(monkeypatch, caplog, status):
+    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", "U_1"): F3ApiError(status, "a@example.invalid")})
+
+    with pytest.raises(RuntimeError, match=r"failed for 1 workspace"):
+        update_slack_users.update_slack_users()
+
+    assert attempts == [("T_FIRST", "U_0"), ("T_FIRST", "U_1"), *(("T_SECOND", f"U_{i}") for i in range(3))]
+    [failure] = _events(caplog, "slack.identity.sync_failed")
+    assert (failure["team_id"], failure["status"]) == ("T_FIRST", str(status))
+    assert "example.invalid" not in caplog.text
+
+
+@pytest.mark.parametrize("status", [0, 408, 503])
+def test_one_passing_api_failure_skips_only_that_member_and_fails_the_run(monkeypatch, caplog, status):
+    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", "U_1"): F3ApiError(status, "a@example.invalid")})
+    caplog.set_level("INFO")
+
+    with pytest.raises(RuntimeError, match=r"failed for 1 workspace"):
+        update_slack_users.update_slack_users()
+
+    assert attempts == [(team, f"U_{i}") for team in ("T_FIRST", "T_SECOND") for i in range(3)]
+    [skipped] = _events(caplog, "slack.identity.member_skipped")
+    assert (skipped["team_id"], skipped["status"]) == ("T_FIRST", str(status))
+    assert [summary["created"] for summary in _events(caplog, "slack.identity.sync_summary")] == [2, 3]
+    assert "example.invalid" not in caplog.text
+
+
+def test_api_outage_stops_the_workspace_after_three_failures_in_a_row(monkeypatch, caplog):
+    down = F3ApiError(503, "down")
+    failing = [0, 1, 3, 4, 5]  # member 2 is saved in between, so the count starts again
+    attempts = _sync_with_create_errors(monkeypatch, {("T_FIRST", f"U_{i}"): down for i in failing}, members_each=8)
+
+    with pytest.raises(RuntimeError, match=r"failed for 1 workspace"):
+        update_slack_users.update_slack_users()
+
+    assert [member for team, member in attempts if team == "T_FIRST"] == [f"U_{i}" for i in range(6)]
+    assert len([1 for team, _member in attempts if team == "T_SECOND"]) == 8
+    assert [failure["team_id"] for failure in _events(caplog, "slack.identity.sync_failed")] == ["T_FIRST"]
+
+
+@pytest.mark.parametrize(
+    "conflicts, no_email, stopped_after",
+    [
+        # The API answered with a conflict, so it is up and the count starts again.
+        ([2], [], 6),
+        # A member with no email never reaches the API, so they say nothing about an outage.
+        ([], [2], 4),
+    ],
+)
+def test_only_an_answer_from_the_api_restarts_the_outage_count(monkeypatch, conflicts, no_email, stopped_after):
+    errors = {("T_FIRST", f"U_{i}"): F3ApiError(409 if i in conflicts else 503, "x") for i in range(8)}
+    for i in no_email:
+        del errors[("T_FIRST", f"U_{i}")]
+    attempts = _sync_with_create_errors(monkeypatch, errors, members_each=8, no_email=[f"U_{i}" for i in no_email])
+
+    with pytest.raises(RuntimeError, match=r"failed for 1 workspace"):
+        update_slack_users.update_slack_users()
+
+    assert len([1 for team, _member in attempts if team == "T_FIRST"]) == stopped_after

@@ -11,6 +11,19 @@ export type FeedbackSubmitter =
     }
   | { kind: "apiKey"; apiKeyId: number; email: string };
 
+export const FEEDBACK_TYPE_NAMES: Record<FeedbackType, string> = {
+  bug: "Bug",
+  idea: "Idea",
+  question: "Question",
+  other: "Other",
+};
+
+/** Says whose feedback a log line is about, without their name or email. */
+export const submitterIdOf = (submitter: FeedbackSubmitter) =>
+  submitter.kind === "user"
+    ? { userId: submitter.userId }
+    : { apiKeyId: submitter.apiKeyId };
+
 export interface Feedback {
   type: FeedbackType;
   message: string;

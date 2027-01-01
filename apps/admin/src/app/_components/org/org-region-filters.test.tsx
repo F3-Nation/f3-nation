@@ -271,9 +271,11 @@ describe("Region filters with real hierarchy paging", () => {
         fireEvent.click(
           screen.getByRole("button", { name: "Next Region page" }),
         );
-        await waitFor(() => expect(rowIds()).toEqual([17]));
-        expect(screen.getByTestId("region-total").textContent).toBe("3");
       }
+      await waitFor(() =>
+        expect(rowIds()).toEqual(surface === "desktop" ? [17] : [12, 16]),
+      );
+      expect(screen.getByTestId("region-total").textContent).toBe("3");
       fireEvent.click(
         controls.getByRole("button", { name: "Area: Paged Area" }),
       );

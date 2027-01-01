@@ -8005,6 +8005,90 @@
         ]
       }
     },
+    "/v1/event-instance/id/{id}/backblast-dismissal": {
+      "post": {
+        "description": "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "eventInstance.dismissBackblast",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "description": "The workout to stop chasing",
+              "maximum": 2147483647,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "kind": {
+                    "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                    "enum": [
+                      "already_posted",
+                      "removed_from_list"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "eventInstanceId": {
+                      "description": "The dismissed workout",
+                      "maximum": 2147483647,
+                      "minimum": 1,
+                      "type": "integer"
+                    },
+                    "kind": {
+                      "description": "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+                      "enum": [
+                        "already_posted",
+                        "removed_from_list"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "eventInstanceId",
+                    "kind"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Stop chasing a workout's missing backblast",
+        "tags": [
+          "event-instance"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
     "/v1/event-instance/id/{id}/closure": {
       "post": {
         "description": "Requires editor access on the current host. Closing replaces only the closure reason in metadata. Reopening clears the exception without changing the reason.",
@@ -10732,7 +10816,7 @@
     },
     "/v1/feedback/submit": {
       "post": {
-        "description": "Creates a ticket for the F3 tech support team and returns its reference. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
+        "description": "Creates a ticket for the F3 tech support team, emails the sender a copy and returns the ticket's reference. emailSent is false when the email failed or wasn't confirmed in time, in which case it may still arrive. The ticket exists all the same. Staging refuses any sender whose address isn't one of F3's test addresses. The message may become public, together with the sender's F3 user ID or the API key's ID, so it should not contain contact details. A success means the ticket exists. BAD_GATEWAY means it was not created. GATEWAY_TIMEOUT means it may have been, so sending again can create a duplicate. SERVICE_UNAVAILABLE means feedback is turned off. Each person or API key can send only a few an hour.",
         "operationId": "feedback.submit",
         "parameters": [
           {
@@ -10811,6 +10895,10 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "emailSent": {
+                      "description": "Whether the confirmation email is known to have been sent. When false, it may still arrive.",
+                      "type": "boolean"
+                    },
                     "reference": {
                       "description": "The ticket's reference, e.g. #42",
                       "type": "string"
@@ -10822,7 +10910,8 @@
                     }
                   },
                   "required": [
-                    "reference"
+                    "reference",
+                    "emailSent"
                   ],
                   "type": "object"
                 }
@@ -29245,6 +29334,322 @@
         "summary": "Search users by F3 name",
         "tags": [
           "user"
+        ]
+      }
+    },
+    "/v1/user/find-or-create": {
+      "post": {
+        "description": "Return the user with this email, creating them from the other fields if there is none. An existing user is never changed. Concurrent calls for one email create one user. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "user.findOrCreate",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "avatarUrl": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Profile picture URL"
+                  },
+                  "email": {
+                    "description": "Email that identifies the user, compared without letter case",
+                    "type": "string"
+                  },
+                  "f3Name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "F3 name"
+                  },
+                  "firstName": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "First name"
+                  },
+                  "homeRegionId": {
+                    "anyOf": [
+                      {
+                        "maximum": 2147483647,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Home region org ID. Stored only if it is an active region with active ancestors."
+                  },
+                  "lastName": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Last name"
+                  },
+                  "meta": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": {},
+                        "propertyNames": {
+                          "type": "string"
+                        },
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "User metadata. Top-level strava_* keys are rejected with BAD_REQUEST."
+                  },
+                  "phone": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Phone number"
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "created": {
+                      "description": "True if this entry created the user, false if they existed",
+                      "type": "boolean"
+                    },
+                    "userId": {
+                      "description": "F3 user ID",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "userId",
+                    "created"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Find or create a user by email",
+        "tags": [
+          "user"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
+        ]
+      }
+    },
+    "/v1/user/find-or-create/bulk": {
+      "post": {
+        "description": "Return the user with each email, creating those that don't exist from their other fields. Existing users are never changed. All of a request's new users are saved together or not at all. A home region that is inactive, isn't a region or has an inactive ancestor is stored as null; creating a user with one that doesn't exist returns NOT_FOUND. Creating a user with an email merged into another account returns BAD_REQUEST, unless the email was released for reuse. CONFLICT means another change got in the way and the call can be repeated. More than 500 users returns PAYLOAD_TOO_LARGE. The permission is checked on F3 Nation.\n\n**Required permission:** Manage entities (`entities.manage`) on the org the request acts on.",
+        "operationId": "user.findOrCreateMany",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "users": {
+                    "description": "Users to find or create, at most 500. If an email is listed more than once, its first entry supplies the details.",
+                    "items": {
+                      "properties": {
+                        "avatarUrl": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Profile picture URL"
+                        },
+                        "email": {
+                          "description": "Email that identifies the user, compared without letter case",
+                          "type": "string"
+                        },
+                        "f3Name": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "F3 name"
+                        },
+                        "firstName": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "First name"
+                        },
+                        "homeRegionId": {
+                          "anyOf": [
+                            {
+                              "maximum": 2147483647,
+                              "minimum": 1,
+                              "type": "integer"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Home region org ID. Stored only if it is an active region with active ancestors."
+                        },
+                        "lastName": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Last name"
+                        },
+                        "meta": {
+                          "anyOf": [
+                            {
+                              "additionalProperties": {},
+                              "propertyNames": {
+                                "type": "string"
+                              },
+                              "type": "object"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "User metadata. Top-level strava_* keys are rejected with BAD_REQUEST."
+                        },
+                        "phone": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ],
+                          "description": "Phone number"
+                        }
+                      },
+                      "required": [
+                        "email"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "users"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "users": {
+                      "description": "One result per submitted user, in the same order",
+                      "items": {
+                        "properties": {
+                          "created": {
+                            "description": "True if this entry created the user, false if they existed",
+                            "type": "boolean"
+                          },
+                          "userId": {
+                            "description": "F3 user ID",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "userId",
+                          "created"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "users"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Find or create users by email",
+        "tags": [
+          "user"
+        ],
+        "x-required-permissions": [
+          "entities.manage"
         ]
       }
     },

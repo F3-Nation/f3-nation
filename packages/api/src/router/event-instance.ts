@@ -20,12 +20,14 @@ import {
   schema,
   sql,
 } from "@acme/db";
+import { backblastDismissals } from "@acme/db/schema/schema";
 import { SeriesException } from "@acme/shared/app/enums";
 import {
   arrayOrSingle,
   getFullAddress,
   queryBooleanSchema,
 } from "@acme/shared/app/functions";
+import { Permission } from "@acme/shared/app/permissions";
 
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
@@ -43,6 +45,7 @@ import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
 import type { Context } from "../shared";
 import {
   editorProcedure,
+  permissionProcedure,
   protectedProcedure,
   publicReadProcedure,
 } from "../shared";
@@ -168,6 +171,11 @@ const dbIdSchema = z.coerce.number().int().min(1).max(2_147_483_647);
 const MAX_FILTER_IDS = 1000;
 // Bounds how many rows one reassign call locks and rewrites.
 const MAX_REASSIGN_IDS = 1000;
+const backblastDismissalKindSchema = z
+  .enum(backblastDismissals.kind.enumValues)
+  .describe(
+    "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+  );
 
 // A YYYY-MM-DD date Postgres can store: it rejects year 0000, which the ISO
 // format allows, and would fail the query with a 500.
@@ -1468,6 +1476,49 @@ export const eventInstanceRouter = {
           })
           .where(eq(event.id, input.id));
         return { id: input.id };
+      }),
+    ),
+
+  dismissBackblast: permissionProcedure(Permission.EntitiesManage)
+    .input(
+      z.object({
+        id: dbIdSchema.describe("The workout to stop chasing"),
+        kind: backblastDismissalKindSchema,
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/backblast-dismissal",
+      tags: ["event-instance"],
+      summary: "Stop chasing a workout's missing backblast",
+      description:
+        "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.",
+    })
+    .output(
+      z.object({
+        eventInstanceId: dbIdSchema.describe("The dismissed workout"),
+        kind: backblastDismissalKindSchema,
+      }),
+    )
+    .handler(async ({ context: ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        // The lock keeps the workout in the org that is checked until the dismissal is saved.
+        const [workout] = await tx
+          .select({ orgId: schema.eventInstances.orgId })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, input.id))
+          .for("share");
+        if (!workout) {
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        }
+        await ctx.assertPermissionsOnOrg(workout.orgId, tx);
+
+        const dismissal = { eventInstanceId: input.id, kind: input.kind };
+        await tx
+          .insert(backblastDismissals)
+          .values(dismissal)
+          .onConflictDoNothing();
+        return dismissal;
       }),
     ),
 

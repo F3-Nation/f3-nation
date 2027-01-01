@@ -1045,6 +1045,90 @@ def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fa
     client.chat_postMessage.assert_called_once()
 
 
+def _remove_from_list(api, *, admin_id=1, site_q_ids=(), client=None):
+    """User 1 of region 1 taps Remove from List on event 100.
+
+    Returns `(redraw, error)`: the patched redraw of the list, and the `F3ApiError` the handler raised, or `None`.
+    """
+    body = {
+        "user": {"id": "U_ADMIN"},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Remove from List"},
+            }
+        ],
+    }
+    redraw = MagicMock()
+    event = SimpleNamespace(org_id=20, org=SimpleNamespace(parent_id=1))
+    with (
+        patch("features.backblast.get_f3_api_client", return_value=api),
+        patch("features.backblast.build_missing_backblasts_form", redraw),
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=admin_id),)]),
+        patch("features.backblast.get_aoq_users", return_value=[SimpleNamespace(id=i) for i in site_q_ids]),
+        patch("features.backblast.DbManager.find_first_record", return_value=event),
+    ):
+        try:
+            handle_missing_backblasts_overflow(
+                body, client or MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T123", org_id=1)
+            )
+        except F3ApiError as error:
+            return redraw, error
+    return redraw, None
+
+
+def test_remove_from_list_saves_the_dismissal_and_redraws_the_list():
+    api = MagicMock()
+    api.post.return_value = {"eventInstanceId": 100, "kind": "removed_from_list"}
+
+    redraw, error = _remove_from_list(api)
+
+    assert error is None
+    api.post.assert_called_once_with(
+        "/v1/event-instance/id/100/backblast-dismissal", json={"kind": "removed_from_list"}
+    )
+    assert redraw.call_args.kwargs["update_view_id"] == "V1"
+
+
+def test_remove_from_list_raises_and_leaves_the_list_when_the_save_fails():
+    """The error reaches the shared handler, which tells the admin."""
+    api = MagicMock()
+    api.post.side_effect = F3ApiError(500, "down")
+
+    redraw, error = _remove_from_list(api)
+
+    assert error.status_code == 500
+    redraw.assert_not_called()
+
+
+def test_remove_from_list_saves_for_a_site_q_who_is_not_an_admin():
+    api = MagicMock()
+    api.post.return_value = {"eventInstanceId": 100, "kind": "removed_from_list"}
+
+    _, error = _remove_from_list(api, admin_id=2, site_q_ids=[1])
+
+    assert error is None
+    api.post.assert_called_once_with(
+        "/v1/event-instance/id/100/backblast-dismissal", json={"kind": "removed_from_list"}
+    )
+
+
+def test_remove_from_list_refuses_someone_who_lost_their_role_since_the_list_was_drawn():
+    api, client = MagicMock(), MagicMock()
+
+    redraw, error = _remove_from_list(api, admin_id=2, client=client)
+
+    assert error is None
+    api.post.assert_not_called()
+    redraw.assert_not_called()
+    assert client.chat_postMessage.call_args.kwargs == {
+        "channel": "U_ADMIN",
+        "text": "Only region admins and Site Qs can remove a workout from the Missing Backblasts list.",
+    }
+
+
 def test_missing_backblasts_form_shows_a_notice_under_the_header():
     """The notice is the only explanation the admin gets when the DM failed. Dropping the block fails this."""
     client = MagicMock()
@@ -1853,6 +1937,31 @@ def test_edit_form_keeps_custom_fields_of_the_same_type_separate(region_record):
         "Surface": "Trail",
         "Coffee": "Yes",
     }
+
+
+@pytest.mark.parametrize("options", [["Road", "Trail"], ["Road", " Trail"]])
+def test_form_keeps_dropdown_answer_that_differs_only_by_surrounding_spaces(region_record, options):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": options}
+    }
+
+    form = add_custom_field_blocks(
+        BlockView(blocks=[]), region_record, MagicMock(), initial_values={"Surface": " Trail"}
+    )
+
+    element = form.as_form_field()[0]["element"]
+    assert element["initial_option"]["value"] == "Trail"
+
+
+def test_form_lists_each_dropdown_option_once(region_record):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Trail", "Road", " Trail"]}
+    }
+
+    form = add_custom_field_blocks(BlockView(blocks=[]), region_record, MagicMock())
+
+    element = form.as_form_field()[0]["element"]
+    assert [option["value"] for option in element["options"]] == ["Trail", "Road"]
 
 
 def test_edit_form_skips_blank_dropdown_options(region_record):

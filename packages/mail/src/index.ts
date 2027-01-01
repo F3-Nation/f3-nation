@@ -4,6 +4,7 @@ export {
   DefaultSubject,
   renderTemplate,
   templateRenderers,
+  type FeedbackConfirmationData,
   type FeedbackFormData,
   type MapChangeRequestData,
   type TemplateType,

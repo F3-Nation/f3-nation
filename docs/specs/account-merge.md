@@ -71,10 +71,10 @@ unless the retirement is lifted.
   that commits while it waits.
 - **AC-22** — GIVEN a Slack member whose email is retired and who has no
   linked F3 account WHEN the Slackbot resolves, imports or syncs them THEN
-  their Slack identity is stored unlinked, no F3 user is created, and the
-  Slackbot logs `slack.identity.retired_email_skipped`. The rest of an import
-  carries on; any other database error still fails it. The FNG form tells the
-  sender that the email was merged into another account.
+  their Slack identity is stored unlinked, no F3 user is created, and the rest
+  of an import carries on. The API refuses the email with `BAD_REQUEST` and
+  `data.reason` of `email_retired`, and the FNG form tells the sender that the
+  email was merged into another account.
 - **AC-23** — GIVEN a retired email WHEN it is lifted THEN a user can be
   created with it again.
 
@@ -110,7 +110,8 @@ SQL, so no app can bypass it.
 
 ## 8. Observability
 
-- `slack.identity.retired_email_skipped` carries the Slack team and member IDs,
-  never the email. The hourly sync logs it for the member on every run.
+- The Slackbot logs `slack.identity.member_refused` for such a member, with the
+  workspace and API status, never the email. It does so on every run of the
+  hourly sync.
 - The trigger's refusal carries SQLSTATE `F3R01` (`RETIRED_EMAIL_SQLSTATE` in
   `@acme/db`) and no email.

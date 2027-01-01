@@ -5,11 +5,11 @@ from unittest.mock import MagicMock
 
 import pytest
 from slack_sdk.errors import SlackApiError
-from sqlalchemy.exc import DBAPIError
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from features import fng
+from infrastructure.api_client.exceptions import F3ApiError
 from utilities import constants
 from utilities.database.orm import SlackSettings
 
@@ -48,11 +48,12 @@ def patch_db(monkeypatch, existing_user=None, buddy_user_id=7):
     monkeypatch.setenv("SLACKBOT_ENV", "production")
     db = SimpleNamespace(
         find_records=MagicMock(return_value=[existing_user] if existing_user else []),
-        create_record=MagicMock(),
         get=MagicMock(return_value=SimpleNamespace(name="Boone")),
     )
     for name, mock in vars(db).items():
         monkeypatch.setattr(fng.DbManager, name, mock)
+    db.create = MagicMock(return_value={"userId": 50, "created": True})
+    monkeypatch.setattr(fng, "find_or_create_user", db.create)
     monkeypatch.setattr(fng, "get_user", MagicMock(return_value=SimpleNamespace(user_id=buddy_user_id)))
     send = MagicMock(return_value=True)
     monkeypatch.setattr(fng, "send_via_sendgrid", send)
@@ -67,10 +68,17 @@ def test_creates_profile_and_emails_invite_without_posting_welcome(monkeypatch):
 
     fng.handle_fng_form(submission(), client, MagicMock(), {}, region_record())
 
-    user = db.create_record.call_args.args[0]
-    assert (user.email, user.first_name, user.last_name, user.f3_name) == ("john@example.com", "John", "Smith", "Chip")
-    assert user.home_region_id == 8 and user.phone == "828-555-0100"
-    assert user.meta == {"battle_buddy": 7}  # running /fng doesn't mean he EH'd him
+    db.create.assert_called_once_with(
+        {
+            "email": "john@example.com",
+            "firstName": "John",
+            "lastName": "Smith",
+            "f3Name": "Chip",
+            "phone": "828-555-0100",
+            "homeRegionId": 8,
+            "meta": {"battle_buddy": 7},  # running /fng doesn't mean he EH'd him
+        }
+    )
     assert send.call_args.kwargs["to_email"] == "john@example.com"
     assert send.call_args.kwargs["subject"] == "Welcome to Boone"
     assert INVITE_LINK in send.call_args.kwargs["html_content"]
@@ -113,7 +121,7 @@ def test_brought_by_is_whoever_was_picked(monkeypatch):
 
     fng.handle_fng_form(submission(brought_by=42), MagicMock(), MagicMock(), {}, region_record())
 
-    assert db.create_record.call_args.args[0].meta == {"battle_buddy": 7, "brought_by": 42}
+    assert db.create.call_args.args[0]["meta"] == {"battle_buddy": 7, "brought_by": 42}
 
 
 @pytest.mark.parametrize("selected", [None, {"value": ""}, {"value": "abc"}])
@@ -124,7 +132,7 @@ def test_unusable_brought_by_is_ignored(monkeypatch, selected):
 
     fng.handle_fng_form(sub, MagicMock(), MagicMock(), {}, region_record())
 
-    assert db.create_record.call_args.args[0].meta == {"battle_buddy": 7}
+    assert db.create.call_args.args[0]["meta"] == {"battle_buddy": 7}
 
 
 def test_pick_is_kept_when_buddy_has_no_user_id(monkeypatch):
@@ -132,7 +140,7 @@ def test_pick_is_kept_when_buddy_has_no_user_id(monkeypatch):
 
     fng.handle_fng_form(submission(brought_by=42), MagicMock(), MagicMock(), {}, region_record())
 
-    assert db.create_record.call_args.args[0].meta == {"brought_by": 42}
+    assert db.create.call_args.args[0]["meta"] == {"brought_by": 42}
 
 
 def test_existing_user_is_left_alone(monkeypatch):
@@ -141,12 +149,24 @@ def test_existing_user_is_left_alone(monkeypatch):
 
     fng.handle_fng_form(submission(), client, MagicMock(), {}, region_record())
 
-    db.create_record.assert_not_called()
+    db.create.assert_not_called()
     send.assert_called_once()
     html_content = send.call_args.kwargs["html_content"]
     assert "Jonathan!" in html_content and "John!" not in html_content
     client.chat_postMessage.assert_not_called()
     assert "already had an F3 Nation profile" in view.call_args.kwargs["text"]
+
+
+def test_user_created_by_someone_else_meanwhile_is_reported_as_existing(monkeypatch):
+    db, send, view = patch_db(monkeypatch)
+    winner = SimpleNamespace(id=50, first_name="Jonathan")
+    db.find_records.side_effect = [[], [winner]]
+    db.create.return_value = {"userId": 50, "created": False}
+
+    fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
+
+    assert "already had an F3 Nation profile" in view.call_args.kwargs["text"]
+    assert "Jonathan!" in send.call_args.kwargs["html_content"]
 
 
 def test_outside_production_contact_details_go_to_the_sink(monkeypatch):
@@ -155,10 +175,10 @@ def test_outside_production_contact_details_go_to_the_sink(monkeypatch):
 
     fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
 
-    user = db.create_record.call_args.args[0]
-    assert user.email.startswith("dev.staging-email-sink+fng-") and user.email.endswith("@f3nation.com")
-    assert user.phone is None
-    assert send.call_args.kwargs["to_email"] == user.email
+    user = db.create.call_args.args[0]
+    assert user["email"].startswith("dev.staging-email-sink+fng-") and user["email"].endswith("@f3nation.com")
+    assert user["phone"] is None
+    assert send.call_args.kwargs["to_email"] == user["email"]
 
 
 def test_failed_buddy_lookup_shows_error_and_creates_nothing(monkeypatch):
@@ -167,7 +187,7 @@ def test_failed_buddy_lookup_shows_error_and_creates_nothing(monkeypatch):
 
     fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
 
-    db.create_record.assert_not_called()
+    db.create.assert_not_called()
     send.assert_not_called()
     assert view.call_args.kwargs["level"] == constants.AlertLevel.ERROR
 
@@ -182,7 +202,7 @@ def test_without_invite_link_no_email_goes_out_and_submitter_is_told_to_get_an_a
         submission(**long_name), client, MagicMock(), {}, region_record(downrange_invite_link=invite_link)
     )
 
-    db.create_record.assert_called_once()
+    db.create.assert_called_once()
     send.assert_not_called()
     client.chat_postMessage.assert_not_called()
     assert view.call_args.kwargs["level"] == constants.AlertLevel.WARNING
@@ -243,7 +263,7 @@ def test_unlinked_workspace_creates_nothing(monkeypatch):
 
     fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record(org_id=None))
 
-    db.create_record.assert_not_called()
+    db.create.assert_not_called()
     send.assert_not_called()
     assert view.call_args.kwargs["level"] == constants.AlertLevel.ERROR
 
@@ -251,7 +271,7 @@ def test_unlinked_workspace_creates_nothing(monkeypatch):
 def test_failed_user_create_shows_error_and_sends_nothing(monkeypatch):
     db, send, view = patch_db(monkeypatch)
     # A Postgres IntegrityError names the email, and a traceback would log its message.
-    db.create_record.side_effect = RuntimeError("Key (email)=(john@example.com) already exists")
+    db.create.side_effect = RuntimeError("Key (email)=(john@example.com) already exists")
     client, logger = MagicMock(), MagicMock()
 
     fng.handle_fng_form(submission(), client, logger, {}, region_record())
@@ -266,9 +286,7 @@ def test_failed_user_create_shows_error_and_sends_nothing(monkeypatch):
 
 def test_retired_email_says_it_was_merged_and_sends_nothing(monkeypatch):
     db, send, view = patch_db(monkeypatch)
-    db.create_record.side_effect = DBAPIError(
-        "INSERT", {}, SimpleNamespace(pgcode=constants.RETIRED_EMAIL_SQLSTATE), hide_parameters=True
-    )
+    db.create.side_effect = F3ApiError(400, '{"code":"BAD_REQUEST","data":{"reason":"email_retired"}}')
 
     logger = MagicMock()
 
@@ -285,7 +303,7 @@ def test_blank_names_create_nothing(monkeypatch):
 
     fng.handle_fng_form(submission(**{fng.FNG_FIRST_NAME: "   "}), MagicMock(), MagicMock(), {}, region_record())
 
-    db.create_record.assert_not_called()
+    db.create.assert_not_called()
     send.assert_not_called()
     assert view.call_args.kwargs["level"] == constants.AlertLevel.ERROR
 
@@ -434,6 +452,53 @@ def test_reminder_frequency_defaults_to_every_three_days_unless_a_listed_choice(
     assert fng.fng_reminder_days(region_record(fng_reminder_days=days)) == expected
 
 
+@pytest.mark.parametrize(
+    "status, told",
+    [
+        (400, "check his email address"),
+        (409, "Please try again"),
+        (0, "won't create him twice"),
+        (503, "won't create him twice"),
+    ],
+)
+def test_failed_create_tells_the_submitter_what_to_do(monkeypatch, status, told):
+    db, send, view = patch_db(monkeypatch)
+    db.create.side_effect = F3ApiError(status, "john@example.com")
+    logger = MagicMock()
+
+    fng.handle_fng_form(submission(), MagicMock(), logger, {}, region_record())
+
+    send.assert_not_called()
+    text = view.call_args.kwargs["text"]
+    assert told in text and len(text) <= 200
+    assert logger.error.call_args.kwargs["extra"]["json_fields"]["status"] == str(status)
+    assert "john@example.com" not in str(logger.mock_calls)
+
+
+def test_api_failure_looking_up_the_buddy_creates_nothing(monkeypatch):
+    db, send, view = patch_db(monkeypatch)
+    fng.get_user.side_effect = F3ApiError(503, "down")
+
+    fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
+
+    # Without the link required, get_user would hide the outage and the FNG would be saved with no buddy.
+    assert fng.get_user.call_args.kwargs.get("require_link", True) is True
+    db.create.assert_not_called()
+    send.assert_not_called()
+    assert "Please submit the form again" in view.call_args.kwargs["text"]
+
+
+def test_retry_advice_promises_no_duplicate_only_where_the_email_is_stable(monkeypatch):
+    db, _, view = patch_db(monkeypatch)
+    monkeypatch.setenv("SLACKBOT_ENV", "staging")
+    db.create.side_effect = F3ApiError(503, "down")
+
+    fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
+
+    text = view.call_args.kwargs["text"]
+    assert "Please submit the form again" in text and "twice" not in text
+
+
 def test_unlinked_battle_buddy_does_not_block_fng_creation(monkeypatch):
     from utilities import helper_functions
 
@@ -441,6 +506,6 @@ def test_unlinked_battle_buddy_does_not_block_fng_creation(monkeypatch):
     monkeypatch.setattr(fng, "get_user", helper_functions.get_user)
     monkeypatch.setattr(helper_functions, "_resolve_user", lambda *_a, **_k: SimpleNamespace(user_id=None))
     fng.handle_fng_form(submission(), MagicMock(), MagicMock(), {}, region_record())
-    created = db.create_record.call_args.args[0]
-    assert "battle_buddy" not in created.meta
+    created = db.create.call_args.args[0]
+    assert "battle_buddy" not in created["meta"]
     assert view.call_args.kwargs["level"] == constants.AlertLevel.SUCCESS

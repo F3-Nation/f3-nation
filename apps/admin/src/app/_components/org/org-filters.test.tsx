@@ -1158,10 +1158,8 @@ describe("Area display through persisted intermediate Areas", () => {
       expect(JSON.parse(screen.getByTestId("table-data").textContent)).toEqual([
         { ...row, [ancestorType]: ancestor.name },
       ]);
-      if (ancestorType === "sector") {
-        fireEvent.click(screen.getByTestId("sector-900"));
-        expect(latestResultQuery()?.parentOrgIds).toEqual([900]);
-      }
+      fireEvent.click(screen.getByTestId(`${ancestorType}-900`));
+      expect(latestResultQuery()?.parentOrgIds).toEqual([900]);
     },
   );
 

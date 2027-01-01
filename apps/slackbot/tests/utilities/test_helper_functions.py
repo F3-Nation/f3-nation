@@ -1,4 +1,3 @@
-import contextlib
 import io
 import json
 import logging
@@ -17,6 +16,7 @@ from slack_sdk.web import SlackResponse
 from sqlalchemy.exc import OperationalError
 
 sys.path.append(os.path.join(os.path.dirname(__file__), "..", ".."))
+from infrastructure.api_client.exceptions import F3ApiError
 from tests.log_privacy import SENSITIVE_MARKERS, SENSITIVE_TEXT, database_error
 from utilities import helper_functions
 from utilities.database import orm
@@ -250,8 +250,21 @@ def _use_fake_nonproduction_db(monkeypatch, slack_users=None, after_lock=None):
         ),
     )
     monkeypatch.setattr(helper_functions, "session_scope", lambda: session)
+    session.api_calls = _use_fake_user_api(monkeypatch)
     helper_functions.SLACK_USERS.clear()
     return session
+
+
+def _use_fake_user_api(monkeypatch, user_id=901):
+    """Answer the API's find-or-create call with one user, and record what was sent."""
+    calls = []
+
+    def find_or_create_user(user):
+        calls.append(user)
+        return {"userId": user_id, "created": len(calls) == 1}
+
+    monkeypatch.setattr(helper_functions, "find_or_create_user", find_or_create_user)
+    return calls
 
 
 def test_nonproduction_unknown_user_is_synthetic_and_repeatable(monkeypatch):
@@ -262,23 +275,24 @@ def test_nonproduction_unknown_user_is_synthetic_and_repeatable(monkeypatch):
     slack_user = helper_functions.get_user("U_SYNTHETIC", region, client, None)
     same_slack_user = helper_functions.get_user("U_SYNTHETIC", region, client, None)
 
-    user = next(record for record in session.records if isinstance(record, helper_functions.User))
     assert same_slack_user.id == slack_user.id
-    assert same_slack_user.user_id == slack_user.user_id
-    assert user.email == f"dev.staging-email-sink+{user.id}@f3nation.com"
-    assert user.f3_name == f"F3 {user.id}"
-    assert user.home_region_id == 9
-    assert slack_user.user_id == user.id
+    assert same_slack_user.user_id == slack_user.user_id == 901
+    # The second lookup finds the link, so it doesn't call the API again.
+    assert session.api_calls == [
+        {
+            "email": "dev.staging-email-sink+slack-0a6f520e64dd@f3nation.com",
+            "f3Name": "F3 0a6f52",
+            "homeRegionId": 9,
+        }
+    ]
     assert slack_user.slack_id == "U_SYNTHETIC"
-    assert slack_user.user_name == f"F3 {user.id}"
-    assert slack_user.email == user.email
+    assert slack_user.user_name == "F3 0a6f52"
+    assert slack_user.email == "dev.staging-email-sink+slack-0a6f520e64dd@f3nation.com"
     assert slack_user.avatar_url is None
     assert slack_user.slack_team_id == "T_SYNTH"
     assert slack_user.is_admin is False
     assert slack_user.is_owner is False
     assert slack_user.is_bot is False
-    assert len(session.records) == 2
-    assert user in session.expunged
     assert slack_user in session.expunged
     assert session.expired_on_commit == []
 
@@ -374,27 +388,24 @@ def test_nonproduction_direct_create_links_unlinked_row_without_email_matching(m
         team_id="T_STORED",
     )
 
-    user = next(record for record in session.records if isinstance(record, helper_functions.User))
+    assert session.api_calls == [
+        {
+            "email": "dev.staging-email-sink+slack-717a33718586@f3nation.com",
+            "f3Name": "F3 717a33",
+            "homeRegionId": 12,
+        }
+    ]
     assert result.id == old_slack_user.id
     assert result is not old_slack_user
-    assert result.user_id == user.id
-    assert user.email == f"dev.staging-email-sink+{user.id}@f3nation.com"
-    assert user.f3_name == f"F3 {user.id}"
-    assert result.email == user.email
-    assert result.user_name == f"F3 {user.id}"
+    assert result.user_id == 901
+    assert result.email == "dev.staging-email-sink+slack-717a33718586@f3nation.com"
+    assert result.user_name == "F3 717a33"
     assert result.avatar_url is None
     assert result.slack_team_id == "T_STORED"
     assert result.is_admin is True
     assert result.is_owner is True
     assert result.is_bot is True
-    assert result.user_id == user.id
-    assert result.email == user.email
-    assert result.user_name == f"F3 {user.id}"
-    assert result.avatar_url is None
-    assert result.slack_team_id == "T_STORED"
-    loaded_slack_user = next(record for record in session.records if record is not user)
-    assert loaded_slack_user in session.expunged
-    assert user in session.expunged
+    assert result in session.expunged
     assert session.expired_on_commit == []
 
 
@@ -418,19 +429,15 @@ def test_nonproduction_get_user_links_cached_orphan(monkeypatch):
         None,
     )
 
-    user = next(record for record in session.records if isinstance(record, helper_functions.User))
     assert result.id == orphan.id
     assert result is not orphan
-    assert result.user_id == user.id
-    assert result.email == user.email == f"dev.staging-email-sink+{user.id}@f3nation.com"
-    assert result.user_name == f"F3 {user.id}"
+    assert result.user_id == 901
+    assert result.email == "dev.staging-email-sink+slack-078ee696d48a@f3nation.com"
+    assert result.user_name == "F3 078ee6"
     assert result.avatar_url is None
     assert result.slack_team_id == "T_CACHED"
-    assert session.events[0][0] == "lock"
-    assert session.events[1][0] == "select"
-    loaded_slack_user = next(record for record in session.records if record is not user)
-    assert ("expunge", loaded_slack_user) in session.events
-    assert loaded_slack_user in session.expunged
+    assert [event[0] for event in session.events] == ["select", "expunge", "lock", "select", "flush", "expunge"]
+    assert result in session.expunged
 
 
 def test_nonproduction_requeries_after_advisory_lock_and_uses_worker_created_row(monkeypatch):
@@ -449,9 +456,9 @@ def test_nonproduction_requeries_after_advisory_lock_and_uses_worker_created_row
     assert result.id == created_by_worker.id
     assert result is not created_by_worker
     assert result.user_id == created_by_worker.user_id
-    assert not any(isinstance(record, helper_functions.User) for record in session.records)
-    assert session.lookup_count == 1
-    assert [event[0] for event in session.events[:2]] == ["lock", "select"]
+    assert result.email == "canonical@example.invalid"
+    assert session.lookup_count == 2
+    assert [event[0] for event in session.events[:3]] == ["select", "lock", "select"]
     assert len(session.lock_calls) == 1
     statement, parameters = session.lock_calls[0]
     assert "pg_advisory_xact_lock(:lock_key)" in statement
@@ -480,8 +487,8 @@ def test_nonproduction_requeries_orphan_linked_by_worker_without_creating_user(m
     assert result.id == orphan.id
     assert result is not orphan
     assert result.user_id == 777
-    assert not any(isinstance(record, helper_functions.User) for record in session.records)
-    assert session.lookup_count == 1
+    assert result.user_name == "Old name"
+    assert session.lookup_count == 2
 
 
 def test_nonproduction_create_user_does_not_read_profile_before_lookup(monkeypatch):
@@ -1005,7 +1012,7 @@ def test_creation_resolves_context_before_payload_and_preserves_link(
     monkeypatch, production, explicit_team, payload_team
 ):
     linked = SimpleNamespace(id=901, slack_id="U_CONTEXT", slack_team_id="T_CONTEXT", user_id=123)
-    _use_fake_nonproduction_db(monkeypatch, {"record": linked})
+    session = _use_fake_nonproduction_db(monkeypatch, {"record": linked})
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
 
     class ProfileGuard(dict):
@@ -1018,6 +1025,7 @@ def test_creation_resolves_context_before_payload_and_preserves_link(
         ProfileGuard(id="U_CONTEXT", team_id=payload_team, profile={}), team_id=explicit_team
     )
     assert result.id == 901 and result.user_id == 123
+    assert session.api_calls == []
     assert helper_functions.SLACK_USERS[("T_CONTEXT", "U_CONTEXT")] is result
 
 
@@ -1031,9 +1039,9 @@ def test_nonproduction_new_identity_never_inspects_profile(monkeypatch):
             return super().__getitem__(key)
 
     result = helper_functions.create_user(ProfileGuard(id="U_PRIVATE", profile={}), team_id="T_PRIVATE")
-    user = next(record for record in session.records if isinstance(record, helper_functions.User))
-    assert result.email == user.email == f"dev.staging-email-sink+{user.id}@f3nation.com"
-    assert result.user_name == user.f3_name == f"F3 {user.id}"
+    [sent] = session.api_calls
+    assert result.email == sent["email"] == "dev.staging-email-sink+slack-1ef52fbfb472@f3nation.com"
+    assert result.user_name == sent["f3Name"] == "F3 1ef52f"
     assert result.avatar_url is None
 
 
@@ -1045,7 +1053,7 @@ def test_get_user_passes_caller_team_when_payload_omits_or_disagrees(monkeypatch
     captured = []
     expected = SimpleNamespace(user_id=42)
 
-    def create(payload, org_id, *, team_id):
+    def create(payload, org_id, *, team_id, **_kwargs):
         captured.append((payload["id"], org_id, team_id))
         return expected
 
@@ -1084,20 +1092,20 @@ def test_production_populate_generates_only_eligible_workspace_pairs(monkeypatch
         {**member, "id": None},
     ]
     client = SimpleNamespace(users_list=lambda: {"members": members})
-    batches = []
+    batches, sent = [], []
     monkeypatch.setattr(
         helper_functions.DbManager, "create_or_ignore", lambda model, rows: batches.append((model, rows))
     )
-    monkeypatch.setattr(
-        helper_functions.DbManager,
-        "find_records",
-        lambda *_a, **_k: [SimpleNamespace(id=73, email="Member@EXAMPLE.invalid")],
-    )
+    monkeypatch.setattr(helper_functions, "find_or_create_users", lambda users: sent.append(users) or [73, 73])
     monkeypatch.setattr(helper_functions, "update_local_slack_users", lambda: None)
-    session = _ProductionSession()
-    monkeypatch.setattr(helper_functions, "session_scope", lambda: session)
-    helper_functions.populate_users(client, "T_ACTIVE")
-    assert [row["email"] for row in session.user_inserts] == ["member@example.invalid"] * 2
+    helper_functions.populate_users(client, "T_ACTIVE", 6)
+    imported = {
+        "email": "member@example.invalid",
+        "f3Name": "Import Display",
+        "avatarUrl": "import-avatar",
+        "homeRegionId": 6,
+    }
+    assert sent == [[imported, imported]]
     assert [model for model, _ in batches] == [helper_functions.SlackUser]
     identities = batches[0][1]
     assert {(row.slack_team_id, row.slack_id, row.user_id) for row in identities} == {
@@ -1145,31 +1153,6 @@ def test_identity_error_context_survives_response_inspection_failure():
     }
 
 
-class _ProductionSession(_FakeSession):
-    def __init__(self, existing=None, user=None):
-        super().__init__(existing)
-        self.database_user = user
-        self.user_inserts = []
-
-    def begin_nested(self):
-        return contextlib.nullcontext()
-
-    def execute(self, statement, parameters=None):
-        if getattr(statement, "is_insert", False) and statement.table.name == "users":
-            values = statement.compile().params
-            self.user_inserts.append(values)
-            if self.database_user is None:
-                self.database_user = helper_functions.User(id=42, **values)
-            return
-        return super().execute(statement, parameters)
-
-    def scalars(self, query):
-        if query.column_descriptions[0]["entity"] is helper_functions.User:
-            assert query.compile().params["email_1"] == self.database_user.email
-            return SimpleNamespace(one=lambda: self.database_user)
-        return super().scalars(query)
-
-
 @pytest.mark.parametrize("cached", [False, True])
 def test_production_identity_insert_and_cached_email_normalization(monkeypatch, cached):
     existing = (
@@ -1179,19 +1162,19 @@ def test_production_identity_insert_and_cached_email_normalization(monkeypatch, 
         if cached
         else None
     )
-    user = helper_functions.User(id=42, email="member@example.invalid") if cached else None
-    session = _ProductionSession(existing, user)
+    session = _FakeSession(existing)
+    api_calls = _use_fake_user_api(monkeypatch, user_id=42)
     monkeypatch.setattr(helper_functions, "session_scope", lambda: session)
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
     helper_functions.SLACK_USERS.clear()
     profile = {"display_name": "D", "image_192": "a"}
     if not cached:
         profile["email"] = "New@Example.invalid"
-    result = helper_functions.create_user({"id": "U_P", "updated": 7, "profile": profile}, team_id="T_P")
+    result = helper_functions.create_user({"id": "U_P", "updated": 7, "profile": profile}, 5, team_id="T_P")
     assert result.user_id == 42
-    assert result.user_id == session.database_user.id
-    assert len(session.user_inserts) == 1
-    assert session.user_inserts[0]["email"] == ("member@example.invalid" if cached else "new@example.invalid")
+    assert api_calls == [
+        {"email": "member@example.invalid" if cached else "new@example.invalid", "f3Name": "D", "homeRegionId": 5}
+    ]
     assert helper_functions.SLACK_USERS[("T_P", "U_P")] is result
     if not cached:
         assert result.slack_updated == 7
@@ -1209,14 +1192,202 @@ def test_production_populate_keeps_no_email_member_unlinked(monkeypatch):
     batches = []
     monkeypatch.setattr(helper_functions.DbManager, "create_or_ignore", lambda model, rows: batches.append(rows))
     monkeypatch.setattr(
-        helper_functions.DbManager, "find_records", lambda *_a, **_k: [SimpleNamespace(id=74, email="U_NOEMAIL")]
+        helper_functions, "find_or_create_users", lambda _users: pytest.fail("a member with no email has no F3 user")
     )
     monkeypatch.setattr(helper_functions, "update_local_slack_users", lambda: None)
-    session = _ProductionSession()
-    monkeypatch.setattr(helper_functions, "session_scope", lambda: session)
     helper_functions.populate_users(SimpleNamespace(users_list=lambda: {"members": [member]}), "T_ACTIVE")
-    assert session.user_inserts == []
-    assert {(row.slack_team_id, row.slack_id, row.user_id) for row in batches[0]} == {("T_ACTIVE", "U_NOEMAIL", None)}
+    [identities] = batches
+    assert {(row.slack_team_id, row.slack_id, row.user_id) for row in identities} == {("T_ACTIVE", "U_NOEMAIL", None)}
+
+
+def test_import_skips_only_the_members_of_a_failed_batch(monkeypatch, caplog):
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    monkeypatch.setattr(helper_functions, "MAX_USERS_PER_CALL", 2)
+
+    def member(slack_id, **profile):
+        return {"id": slack_id, "profile": {"display_name": slack_id, "real_name": "", "image_192": None, **profile}}
+
+    members = [member(f"U_{i}", email=f"member{i}@example.invalid") for i in range(5)] + [member("U_NO_EMAIL")]
+    calls, stored = [], []
+
+    def find_or_create_users(users):
+        calls.append([user["email"] for user in users])
+        if len(calls) == 2:
+            raise F3ApiError(503, "member2@example.invalid could not be saved")
+        return [int(user["email"][len("member")]) + 100 for user in users]
+
+    monkeypatch.setattr(helper_functions, "find_or_create_users", find_or_create_users)
+    monkeypatch.setattr(helper_functions.DbManager, "create_or_ignore", lambda _model, rows: stored.extend(rows))
+    monkeypatch.setattr(helper_functions, "update_local_slack_users", lambda: None)
+
+    helper_functions.populate_users(SimpleNamespace(users_list=lambda: {"members": members}), "T_IMPORT")
+
+    assert [len(call) for call in calls] == [2, 2, 1]
+    # A member stored unlinked here would look like one with no email; leaving them out lets the sync add them.
+    assert [(row.slack_id, row.user_id) for row in stored] == [
+        ("U_0", 100),
+        ("U_1", 101),
+        ("U_4", 104),
+        ("U_NO_EMAIL", None),
+    ]
+    [failure] = [r for r in caplog.records if getattr(r, "json_fields", {}).get("event") is not None]
+    assert failure.levelno == logging.ERROR
+    assert {k: v for k, v in failure.json_fields.items() if k != "error_stack"} == {
+        "event": "slack.identity.import_failed",
+        "team_id": "T_IMPORT",
+        "status": "503",
+        "members": 2,
+        "error_type": "F3ApiError",
+    }
+    assert "example.invalid" not in caplog.text
+
+
+def _refusing_client(monkeypatch, members, refused):
+    """Answer bulk calls as the API does: refuse the whole batch if any email in it is refused."""
+    calls, stored = [], []
+
+    def find_or_create_users(users):
+        emails = [user["email"] for user in users]
+        calls.append(len(emails))
+        if refused.intersection(emails):
+            raise F3ApiError(400, f"{emails} refused")
+        return [int(email.partition("@")[0]) for email in emails]
+
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    monkeypatch.setattr(helper_functions, "find_or_create_users", find_or_create_users)
+    monkeypatch.setattr(helper_functions.DbManager, "create_or_ignore", lambda _model, rows: stored.extend(rows))
+    monkeypatch.setattr(helper_functions, "update_local_slack_users", lambda: None)
+    return SimpleNamespace(users_list=lambda: {"members": members}), calls, stored
+
+
+def test_import_links_everyone_but_the_member_the_api_refuses(monkeypatch, caplog):
+    members = [
+        {
+            "id": f"U_{i}",
+            "profile": {
+                "email": f"{i}@example.invalid",
+                "display_name": f"Name {i}",
+                "real_name": "",
+                "image_192": None,
+            },
+        }
+        for i in range(8)
+    ]
+    client, calls, stored = _refusing_client(monkeypatch, members, {"5@example.invalid"})
+
+    helper_functions.populate_users(client, "T_IMPORT")
+
+    assert [(row.slack_id, row.user_id) for row in stored] == [(f"U_{i}", None if i == 5 else i) for i in range(8)]
+    assert calls == [8, 4, 4, 2, 1, 1, 2]
+    events = [r.json_fields for r in caplog.records if getattr(r, "json_fields", {}).get("event")]
+    assert [(e["event"], e["status"]) for e in events] == [("slack.identity.member_refused", "400")]
+    assert [r.levelno for r in caplog.records if hasattr(r, "json_fields")] == [logging.WARNING]
+    assert "example.invalid" not in caplog.text
+
+
+def test_member_with_a_refused_email_is_stored_unlinked(monkeypatch, caplog):
+    session = _use_fake_nonproduction_db(monkeypatch)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+
+    def refuse(_user):
+        raise F3ApiError(400, "odd@example.invalid refused")
+
+    monkeypatch.setattr(helper_functions, "find_or_create_user", refuse)
+
+    result = helper_functions.create_user(
+        {"id": "U_ODD", "profile": {"email": "odd@example.invalid", "display_name": "Odd"}}, team_id="T_ODD"
+    )
+
+    assert result.user_id is None and result.user_name == "Odd"
+    assert session.database_slack_user.slack_id == "U_ODD"
+    assert "slack.identity.member_refused" in caplog.text
+    assert "example.invalid" not in caplog.text
+
+
+def test_cached_unlinked_member_sees_an_api_outage_when_the_link_is_needed(monkeypatch):
+    cached = SimpleNamespace(slack_id="U_C", slack_team_id="T_C", user_id=None, is_bot=False, email=None)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
+    monkeypatch.setattr(helper_functions, "SLACK_USERS", {("T_C", "U_C"): cached})
+    monkeypatch.setattr(helper_functions, "create_user", MagicMock(side_effect=F3ApiError(503, "down")))
+    client = SimpleNamespace(users_info=lambda **_k: {"user": {"id": "U_C", "profile": {}}})
+
+    with pytest.raises(F3ApiError):
+        helper_functions.get_user("U_C", SimpleNamespace(org_id=1, team_id="T_C"), client, None)
+
+
+@pytest.mark.parametrize("production", [False, True])
+def test_api_failure_reaches_the_caller_and_stores_no_identity(monkeypatch, production):
+    session = _use_fake_nonproduction_db(monkeypatch)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
+
+    def fail(_user):
+        raise F3ApiError(503, "down")
+
+    monkeypatch.setattr(helper_functions, "find_or_create_user", fail)
+    member = {"id": "U_DOWN", "profile": {"email": "down@example.invalid", "display_name": "Down"}}
+    client = SimpleNamespace(users_info=lambda **_k: {"user": member})
+    region = SimpleNamespace(org_id=9, team_id="T_DOWN")
+
+    with pytest.raises(F3ApiError):
+        helper_functions.get_user("U_DOWN", region, client, None)
+
+    assert session.database_slack_user is None
+    assert session.lock_calls == []
+    assert helper_functions.SLACK_USERS == {}
+
+
+@pytest.mark.parametrize("production", [False, True])
+def test_uncached_member_can_use_unlinked_features_while_the_api_is_down(monkeypatch, caplog, production):
+    session = _use_fake_nonproduction_db(monkeypatch)
+    monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: production)
+    find_or_create_user = helper_functions.find_or_create_user
+    monkeypatch.setattr(
+        helper_functions, "find_or_create_user", MagicMock(side_effect=F3ApiError(503, "new@example.invalid"))
+    )
+    profile = {"email": "new@example.invalid", "display_name": "New"}
+    client = SimpleNamespace(users_info=lambda **_k: {"user": {"id": "U_NEW", "profile": dict(profile)}})
+    region = SimpleNamespace(org_id=9, team_id="T_NEW")
+
+    unlinked = helper_functions.get_user("U_NEW", region, client, None, require_link=False)
+
+    assert unlinked.user_id is None
+    assert unlinked.id == session.database_slack_user.id
+    [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
+    assert (record.json_fields["event"], record.json_fields["status"]) == ("slack.identity.link_failed", "503")
+    assert "example.invalid" not in caplog.text
+
+    caplog.clear()
+    again = helper_functions.get_user("U_NEW", region, client, None, require_link=False)
+    assert (again.id, again.user_id) == (unlinked.id, None)
+    [record] = [r for r in caplog.records if hasattr(r, "json_fields")]
+    assert (record.json_fields["event"], record.json_fields["status"]) == ("slack.identity.link_failed", "503")
+
+    monkeypatch.setattr(helper_functions, "find_or_create_user", find_or_create_user)
+    linked = helper_functions.get_user("U_NEW", region, client, None)
+    assert (linked.id, linked.user_id) == (unlinked.id, 901)
+
+
+def test_no_transaction_is_open_during_the_api_call(monkeypatch):
+    session = _use_fake_nonproduction_db(monkeypatch)
+    open_sessions = []
+
+    class TrackedScope:
+        def __enter__(self):
+            open_sessions.append(session)
+            return session
+
+        def __exit__(self, *_args):
+            open_sessions.pop()
+            return False
+
+    def find_or_create_user(_user):
+        assert open_sessions == []
+        return {"userId": 5, "created": True}
+
+    monkeypatch.setattr(helper_functions, "session_scope", TrackedScope)
+    monkeypatch.setattr(helper_functions, "find_or_create_user", find_or_create_user)
+
+    assert helper_functions.create_user({"id": "U_OPEN"}, team_id="T_OPEN").user_id == 5
 
 
 @pytest.mark.parametrize("cached_email", [None, "U_NOEMAIL", "u_noemail"])
@@ -1228,7 +1399,8 @@ def test_production_no_email_does_not_create_or_link_f3_user(monkeypatch, cached
         if cached_email
         else None
     )
-    session = _ProductionSession(existing)
+    session = _FakeSession(existing)
+    api_calls = _use_fake_user_api(monkeypatch)
     monkeypatch.setattr(helper_functions, "session_scope", lambda: session)
     monkeypatch.setattr(helper_functions.constants, "is_production_deployment", lambda: True)
     helper_functions.SLACK_USERS.clear()
@@ -1236,7 +1408,7 @@ def test_production_no_email_does_not_create_or_link_f3_user(monkeypatch, cached
         {"id": "U_NOEMAIL", "profile": {"display_name": "Visible Name", "image_192": "avatar"}}, team_id="T_P"
     )
     assert result.user_id is None
-    assert session.user_inserts == []
+    assert api_calls == []
     assert helper_functions.SLACK_USERS[("T_P", "U_NOEMAIL")] is result
     if existing is None:
         assert result.user_name == "Visible Name" and result.avatar_url == "avatar"
