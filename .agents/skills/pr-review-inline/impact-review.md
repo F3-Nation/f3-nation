@@ -136,9 +136,10 @@ PR comment. Look in `#codeowners` for the newest impact review message with this
   its link into the comment, and set the comment's `sha` to that commit. If none is left, or it names
   no commit, post the message now, then set the comment's link and `sha` from it.
 
-Only a search that worked, and reached back to when the label was added, shows that there is no
-message. With no Slack tool, or when the search fails, post nothing new: say in the report that the
-question couldn't be looked up, and ask the reviewer to look in `#codeowners` for the PR's URL.
+Only a search that worked, and reached back to when the label was added, or the reviewer's word
+after looking there, shows that there is no message. With no Slack tool, or when the search fails,
+post nothing new: say in the report that the question couldn't be looked up, and ask the reviewer to
+look in `#codeowners` for the PR's URL and for the commit that message names.
 
 ## Ask again
 

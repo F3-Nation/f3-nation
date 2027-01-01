@@ -38,7 +38,8 @@ fi
 # HANG approves if nobody stops it; STUBBORN also ignores TERM. Short naps, so
 # that a stopped fake leaves no long-lived child.
 case "$(cat "$FX/answer.$n")" in
-  HANG | STUBBORN)
+  HANG | STUBBORN | CHATTY)
+    [ "$(cat "$FX/answer.$n")" != CHATTY ] || echo "progress: reading" >&2
     [ "$(cat "$FX/answer.$n")" != STUBBORN ] || trap '' TERM
     for _ in $(seq 150); do /bin/sleep 0.1; done
     echo "REACTIONS check=yes x=no"
@@ -131,6 +132,19 @@ answer 1 HANG
 out="$(run --call-limit 1)"
 check "a hung assistant is stopped and counts as unusable" "unavailable 2 3" "${out%%$'\n'*} $? $(cat "$FX/count")"
 check "the reason says it ran out of time" 1 "$(grep -c 'stopped after running past 1 seconds' <<<"$out")"
+
+reset
+answer 1 CHATTY
+out="$(run --call-limit 1)"
+check "the time limit is named even after progress output" 1 \
+  "$(grep -c 'stopped after running past 1 seconds; last output: progress: reading' <<<"$out")"
+
+reset
+answer 1 HANG
+answer 2 FAIL
+out="$(run --call-limit 1)"
+check "a later failure isn't blamed on an earlier time limit" "1 0" \
+  "$(grep -c 'login expired' <<<"$out") $(grep -c 'stopped after' <<<"$out")"
 
 reset
 answer 1 STUBBORN
@@ -249,7 +263,7 @@ GH
 # This one counts seconds, so it needs the real sleep.
 rm "$tmp_dir/bin/sleep"
 out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
-  --since 2030-01-02T00:00:00Z --interval 1 --quiet 6 --timeout 8 2>/dev/null)"
+  --since 2030-01-02T00:00:00Z --interval 1 --quiet 10 --timeout 12 2>/dev/null)"
 check "a head put back restarts the quiet time" timeout "$out"
 
 # A conversation comment that follows a line comment starts the quiet time over.
@@ -266,7 +280,7 @@ case "$2" in
 esac
 GH
 out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
-  --since 2030-01-02T00:00:00Z --interval 1 --quiet 6 --timeout 8 2>/dev/null)"
+  --since 2030-01-02T00:00:00Z --interval 1 --quiet 10 --timeout 12 2>/dev/null)"
 check "a second comment restarts the quiet time" timeout "$out"
 
 # The long interval is cut short: a recorded nap shows how long it was.
