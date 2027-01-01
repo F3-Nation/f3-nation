@@ -3,7 +3,6 @@
 import { UserPlus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import type { ComponentProps } from "react";
 import { z } from "zod";
 
 import { Z_INDEX } from "@acme/shared/app/constants";
@@ -66,6 +65,7 @@ import type { AdminSessionRole } from "~/lib/auth/session";
 import { useAdminSession } from "~/lib/auth/client";
 import { ModalType, closeModal, openModal } from "~/utils/store/modal";
 import { EmailChangeHint } from "~/app/_components/email-change-hint";
+import { ProfileInput } from "~/app/_components/profile-input";
 import { useProfileEditorOrgs } from "~/utils/hooks/use-profile-editor-orgs";
 import { canEditUserProfile } from "./user-editor-config";
 
@@ -76,23 +76,6 @@ function unauthorizedMessage(message: string) {
   return message && message !== DEFAULT_UNAUTHORIZED_MESSAGE
     ? message
     : "You are not authorized to update this user";
-}
-
-function ProfileInput({
-  locked,
-  className,
-  ...props
-}: ComponentProps<typeof Input> & { locked: boolean }) {
-  return (
-    <Input
-      {...props}
-      readOnly={locked}
-      className={cn(
-        locked && "cursor-text bg-muted text-muted-foreground",
-        className,
-      )}
-    />
-  );
 }
 
 export default function UserModal({

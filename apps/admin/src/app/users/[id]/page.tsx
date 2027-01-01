@@ -12,8 +12,8 @@ export default async function UserEditPage(props: {
   // Reject ids the API would turn into a validation or Postgres range error.
   if (!/^\d+$/.test(params.id) || Number(params.id) > MAX_INT4) notFound();
 
-  const user = await getUserById(Number(params.id));
+  const { user, includePii } = await getUserById(Number(params.id));
   if (!user) notFound();
 
-  return <UserMutate user={user} />;
+  return <UserMutate user={user} includePii={includePii} />;
 }

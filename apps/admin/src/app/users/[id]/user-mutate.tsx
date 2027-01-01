@@ -25,13 +25,17 @@ import { RoleAssignmentsField } from "~/app/_components/role-assignments-field";
 import { useAuth } from "~/utils/hooks/use-auth";
 import { useRoleGrantOrgs } from "~/utils/hooks/use-role-grant-orgs";
 import { EmailChangeHint } from "~/app/_components/email-change-hint";
+import { ProfileInput } from "~/app/_components/profile-input";
 import { canEditUserProfile } from "~/app/_components/modal/user-editor-config";
 import { useProfileEditorOrgs } from "~/utils/hooks/use-profile-editor-orgs";
 
 export default function UserMutate({
   user,
+  includePii,
 }: {
   user: RouterOutputs["user"]["byId"]["user"];
+  /** Whether `user` carries contact details this admin may read. */
+  includePii: boolean;
 }) {
   const router = useRouter();
   const { session, isNationAdmin } = useAuth();
@@ -165,9 +169,9 @@ export default function UserMutate({
                   <FormItem>
                     <FormLabel>Name</FormLabel>
                     <FormControl>
-                      <Input
+                      <ProfileInput
                         placeholder="F3 Name"
-                        readOnly={!canEditUser}
+                        locked={!canEditUser}
                         {...field}
                         value={field.value ?? ""}
                       />
@@ -183,9 +187,9 @@ export default function UserMutate({
                   <FormItem>
                     <FormLabel>First Name</FormLabel>
                     <FormControl>
-                      <Input
+                      <ProfileInput
                         placeholder="First Name"
-                        readOnly={!canEditUser}
+                        locked={!canEditUser}
                         {...field}
                         value={field.value ?? ""}
                       />
@@ -201,9 +205,9 @@ export default function UserMutate({
                   <FormItem>
                     <FormLabel>Last Name</FormLabel>
                     <FormControl>
-                      <Input
+                      <ProfileInput
                         placeholder="Last Name"
-                        readOnly={!canEditUser}
+                        locked={!canEditUser}
                         {...field}
                         value={field.value ?? ""}
                       />
@@ -213,26 +217,28 @@ export default function UserMutate({
                 )}
               />
 
-              <FormField
-                control={form.control}
-                name="email"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Email</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Email"
-                        type="email"
-                        readOnly={!canEditUser}
-                        disabled={!canChangeEmail}
-                        {...field}
-                      />
-                    </FormControl>
-                    {!canChangeEmail && <EmailChangeHint />}
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
+              {(includePii || !user?.id) && (
+                <FormField
+                  control={form.control}
+                  name="email"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Email</FormLabel>
+                      <FormControl>
+                        <ProfileInput
+                          placeholder="Email"
+                          type="email"
+                          locked={!canEditUser}
+                          disabled={!canChangeEmail}
+                          {...field}
+                        />
+                      </FormControl>
+                      {canEditUser && !canChangeEmail && <EmailChangeHint />}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
 
               <FormField
                 control={form.control}

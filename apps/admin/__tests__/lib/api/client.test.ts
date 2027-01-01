@@ -54,10 +54,11 @@ describe("getUserById", () => {
   it("asks the API for the person and their contact details, with a time limit", async () => {
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     const user = { id: 7 };
-    byIdMock.mockResolvedValue({ user });
+    const response = { user, includePii: true };
+    byIdMock.mockResolvedValue(response);
 
     const { getUserById } = await import("~/lib/api/client");
-    await expect(getUserById(7)).resolves.toBe(user);
+    await expect(getUserById(7)).resolves.toBe(response);
 
     expect(timeoutSpy).toHaveBeenCalledExactlyOnceWith(API_REQUEST_TIMEOUT_MS);
     const signal: unknown = timeoutSpy.mock.results[0]?.value;

@@ -119,10 +119,10 @@ const user = {
   roles: [],
 } as unknown as Parameters<typeof UserMutate>[0]["user"];
 
-function renderForm(formUser = user) {
+function renderForm(formUser = user, includePii = true) {
   return render(
     <QueryClientProvider client={new QueryClient()}>
-      <UserMutate user={formUser} />
+      <UserMutate user={formUser} includePii={includePii} />
     </QueryClientProvider>,
   );
 }
@@ -249,13 +249,32 @@ describe("UserMutate navigation", () => {
 describe("UserMutate email field", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.accessibleOrgs = [{ id: 8, orgType: "region", roles: ["editor"] }];
   });
 
   afterEach(cleanup);
 
+  const member = { ...user!, homeRegionId: 8 };
+
+  it("leaves the email out when the admin may not read it", () => {
+    renderForm(member, false);
+
+    expect(screen.queryByPlaceholderText("Email")).toBeNull();
+    expect(screen.getByPlaceholderText("F3 Name")).toBeTruthy();
+  });
+
+  it("offers no change request on a locked profile", () => {
+    mocks.isNationAdmin = false;
+    mocks.accessibleOrgs = [];
+    renderForm(member);
+
+    expect(screen.getByPlaceholderText("Email")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Request a change" })).toBeNull();
+  });
+
   it("locks the email and links to the change request form for a non-nation admin", () => {
     mocks.isNationAdmin = false;
-    renderForm();
+    renderForm(member);
 
     expect(
       screen.getByPlaceholderText<HTMLInputElement>("Email").disabled,
@@ -299,6 +318,9 @@ describe("UserMutate profile lock", () => {
     renderForm(member);
 
     expect(readOnly()).toEqual([true, true, true, true]);
+    expect(screen.getByPlaceholderText("F3 Name").className).toContain(
+      "bg-muted",
+    );
     expect(screen.getByText(/this user's home region/)).toBeTruthy();
   });
 
