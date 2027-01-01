@@ -8,7 +8,6 @@ import os
 import re
 import threading
 import traceback
-import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -27,6 +26,7 @@ from f3_data_models.models import (
     SlackSpace,
     SlackUser,
     User,
+    User_Status,
 )
 from f3_data_models.utils import DbManager, session_scope
 from slack_bolt.oauth.oauth_settings import OAuthSettings
@@ -35,7 +35,15 @@ from slack_sdk.oauth.state_store import FileOAuthStateStore
 from slack_sdk.web import SlackResponse, WebClient
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
 
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.f3_users import (
+    MAX_USERS_PER_CALL,
+    find_or_create_user,
+    find_or_create_users,
+    staging_sink_email,
+)
 from utilities import constants, storage
 from utilities.constants import LOCAL_DEVELOPMENT
 from utilities.database.orm import SlackSettings
@@ -240,10 +248,16 @@ def get_channel_names(
     logger: Logger,
     client: WebClient,
 ):
-    names = []
+    names = _channel_names_by_id(array_of_channel_ids, client)
+    return [names[channel_id] for channel_id in array_of_channel_ids if channel_id in names]
+
+
+def _channel_names_by_id(channel_ids: List[str], client: WebClient) -> Dict[str, str]:
+    """The name of each channel, leaving out any that Slack gives no name for."""
+    names = {}
     channel_records = client.conversations_list().get("channels")
 
-    for channel_id in array_of_channel_ids:
+    for channel_id in dict.fromkeys(channel_ids):
         channel = [u for u in channel_records if u.get("id") == channel_id]
         if channel:
             channel_name = channel[0].get("name")
@@ -251,7 +265,7 @@ def get_channel_names(
             channel_info_dict = client.conversations_info(channel=channel_id)
             channel_name = safe_get(channel_info_dict, "channel", "name") or None
         if channel_name:
-            names.append(channel_name)
+            names[channel_id] = channel_name
 
     return names
 
@@ -360,13 +374,15 @@ class UnlinkedSlackIdentityError(ValueError):
 def get_user(
     slack_user_id: str, region_record: SlackSettings, client: WebClient, logger: Logger, *, require_link: bool = True
 ) -> SlackUser:
-    user = _resolve_user(slack_user_id, region_record, client, logger)
+    user = _resolve_user(slack_user_id, region_record, client, logger, require_link)
     if require_link and safe_get(user, "user_id") is None:
         raise UnlinkedSlackIdentityError()
     return user
 
 
-def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebClient, logger: Logger) -> SlackUser:
+def _resolve_user(
+    slack_user_id: str, region_record: SlackSettings, client: WebClient, logger: Logger, require_link: bool
+) -> SlackUser:
     if not slack_user_id:
         raise ValueError("Slack user ID is required")
     team_id = safe_get(region_record, "team_id")
@@ -377,7 +393,9 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
         cached_user: SlackUser | None = SLACK_USERS.get((team_id, slack_user_id))
         if cached_user and safe_get(cached_user, "user_id"):
             return cached_user
-        return create_user({"id": slack_user_id}, region_record.org_id, team_id=team_id)
+        return create_user(
+            {"id": slack_user_id}, region_record.org_id, team_id=team_id, keep_unlinked_on_api_error=not require_link
+        )
 
     ensure_slack_users_loaded()
 
@@ -392,9 +410,15 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
             # preserving email-based matching.
             if user and not safe_get(user, "is_bot") and safe_get(user, "email") and not safe_get(profile, "email"):
                 profile["email"] = safe_get(user, "email")
-            slack_user_record = create_user(user_info["user"], region_record.org_id, team_id=team_id)
+            slack_user_record = create_user(
+                user_info["user"],
+                region_record.org_id,
+                team_id=team_id,
+                keep_unlinked_on_api_error=not require_link,
+            )
         except Exception as error:
-            if user:
+            # A caller that needs the link must see an API outage as one, not as a member with no usable email.
+            if user and not (require_link and isinstance(error, F3ApiError)):
                 # Keep cached profiles available to display-only callers when refresh fails.
                 context = {**slack_identity_error_context(team_id, error), **_identity_database_error_context(error)}
                 level = logging.WARNING if isinstance(error, SlackApiError) else logging.ERROR
@@ -416,6 +440,18 @@ def _resolve_user(slack_user_id: str, region_record: SlackSettings, client: WebC
         return slack_user_record
     else:
         return user
+
+
+def inactive_user_names(users: List[SlackUser]) -> List[str]:
+    """The names of the users whose F3 accounts are inactive, which the API refuses."""
+    names = {user.user_id: user.user_name for user in users if user.user_id}
+    if not names:
+        return []
+    inactive = DbManager.find_records(
+        User,
+        [User.id.in_(list(names)), User.status != User_Status.active],
+    )
+    return sorted(names[user.id] or user.f3_name or str(user.id) for user in inactive if user.id in names)
 
 
 def _parse_view_private_metadata(body: dict) -> dict:
@@ -451,7 +487,43 @@ def get_member_email(value) -> str | None:
     return value if local and separator and domain and not any(c.isspace() for c in value) else None
 
 
-def create_user(slack_user_info: dict, home_region_id: int | None = None, team_id: str | None = None) -> SlackUser:
+def _find_slack_identity(session: Session, team_id: str, slack_id: str) -> SlackUser | None:
+    return session.scalars(
+        select(SlackUser)
+        .where(SlackUser.slack_id == slack_id, SlackUser.slack_team_id == team_id)
+        .order_by(SlackUser.slack_updated.desc().nulls_last(), SlackUser.id.asc())
+    ).first()
+
+
+def _log_member_refused(team_id: str, error: F3ApiError) -> None:
+    """Log at WARNING: every later lookup of the member logs it again until their email changes."""
+    log_error_event(
+        logging.getLogger(__name__),
+        "slack.identity.member_refused",
+        error,
+        team_id=team_id,
+        level=logging.WARNING,
+        status=str(error.status_code),
+    )
+
+
+def create_user(
+    slack_user_info: dict,
+    home_region_id: int | None = None,
+    team_id: str | None = None,
+    *,
+    keep_unlinked_on_api_error: bool = False,
+) -> SlackUser:
+    """Return the Slack account's identity in this workspace, linked to an F3 user when it can be.
+
+    The API call that finds or creates the F3 user runs before the lock is taken, because a lock must not
+    be held across a network call. Two requests for one account can therefore both make it, so everything
+    sent has to identify the same person each time. If the link can't be saved afterwards, the next request
+    finds the same F3 user and links it.
+
+    ``keep_unlinked_on_api_error`` stores the identity without a link when the API can't be used, for
+    features that work without an F3 account. A later lookup links it.
+    """
     slack_id = safe_get(slack_user_info, "id")
     if not slack_id:
         raise ValueError("Slack user ID is required")
@@ -459,78 +531,91 @@ def create_user(slack_user_info: dict, home_region_id: int | None = None, team_i
     if not resolved_team_id:
         raise ValueError("Slack team ID is required")
 
+    with session_scope() as session:
+        stored = _find_slack_identity(session, resolved_team_id, slack_id)
+        if stored:
+            session.expunge(stored)
+    if stored and stored.user_id is not None:
+        SLACK_USERS[(resolved_team_id, slack_id)] = stored
+        return stored
+
     pair = json.dumps([resolved_team_id, slack_id], separators=(",", ":"))
-    lock_key = int.from_bytes(hashlib.sha256(pair.encode("utf-8")).digest()[:8], "big", signed=True)
+    pair_digest = hashlib.sha256(pair.encode("utf-8"))
+    production = constants.is_production_deployment()
+    email: str | None
+    if production:
+        email = get_member_email(safe_get(slack_user_info, "profile", "email"))
+        if not email and stored and not stored.is_bot:
+            email = get_member_email(stored.email)
+        user_name = (
+            safe_get(slack_user_info, "profile", "display_name")
+            or safe_get(slack_user_info, "profile", "real_name")
+            or slack_id
+        )
+        identity_fields = {
+            "email": email or slack_id.lower(),
+            "user_name": user_name,
+            "avatar_url": safe_get(slack_user_info, "profile", "image_192"),
+            "is_admin": safe_get(slack_user_info, "is_admin") or False,
+            "is_owner": safe_get(slack_user_info, "is_owner") or False,
+            "is_bot": safe_get(slack_user_info, "is_bot") or False,
+            "slack_updated": safe_convert(slack_user_info.get("updated"), int),
+        }
+    else:
+        # Derived from the account, so repeated requests find one user, and hashed so the shared users
+        # table doesn't hold the Slack ID.
+        tag = pair_digest.hexdigest()
+        email = staging_sink_email(f"slack-{tag[:12]}")
+        user_name = f"F3 {tag[:6]}"
+        identity_fields = {
+            "email": email,
+            "user_name": user_name,
+            "avatar_url": None,
+            "is_admin": False,
+            "is_owner": False,
+            "is_bot": False,
+        }
+
+    user_id = None
+    if email:
+        try:
+            user_id = find_or_create_user({"email": email, "f3Name": user_name, "homeRegionId": home_region_id})[
+                "userId"
+            ]
+        except F3ApiError as error:
+            if error.status_code == 400:
+                # The API won't take this email, so the member stays unlinked, as one with no email does.
+                _log_member_refused(resolved_team_id, error)
+            elif keep_unlinked_on_api_error:
+                log_error_event(
+                    logging.getLogger(__name__),
+                    "slack.identity.link_failed",
+                    error,
+                    team_id=resolved_team_id,
+                    status=str(error.status_code),
+                )
+            else:
+                raise
+
+    lock_key = int.from_bytes(pair_digest.digest()[:8], "big", signed=True)
     with session_scope() as session:
         session.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": lock_key})
-        pair_query = (
-            select(SlackUser)
-            .where(SlackUser.slack_id == slack_id, SlackUser.slack_team_id == resolved_team_id)
-            .order_by(SlackUser.slack_updated.desc().nulls_last(), SlackUser.id.asc())
-        )
-        slack_user_record = session.scalars(pair_query).first()
-        if not slack_user_record or slack_user_record.user_id is None:
-            user_record = None
-            if not constants.is_production_deployment():
-                # The provisional address contains no Slack-supplied data and is
-                # finalized in the same transaction as the identity link.
-                provisional_email = f"dev.staging-email-sink+pending-{uuid.uuid4().hex}@f3nation.com"
-                user_record = User(email=provisional_email, f3_name="F3 pending", home_region_id=home_region_id)
-                session.add(user_record)
-                session.flush()
-                user_record.email = f"dev.staging-email-sink+{user_record.id}@f3nation.com"
-                user_record.f3_name = f"F3 {user_record.id}"
-                identity_fields = {
-                    "email": user_record.email,
-                    "user_name": user_record.f3_name,
-                    "avatar_url": None,
-                    "is_admin": False,
-                    "is_owner": False,
-                    "is_bot": False,
-                }
-            else:
-                email = get_member_email(safe_get(slack_user_info, "profile", "email"))
-                if not email and slack_user_record and not slack_user_record.is_bot:
-                    email = get_member_email(slack_user_record.email)
-                user_name = (
-                    safe_get(slack_user_info, "profile", "display_name")
-                    or safe_get(slack_user_info, "profile", "real_name")
-                    or slack_id
-                )
-                # Different workspace pairs can concurrently identify the same F3
-                # user; CIText uniqueness arbitrates before the following select.
-                if email:
-                    session.execute(
-                        insert(User)
-                        .values(email=email, f3_name=user_name, home_region_id=home_region_id)
-                        .on_conflict_do_nothing(index_elements=[User.email])
-                    )
-                    user_record = session.scalars(select(User).where(User.email == email)).one()
-                identity_fields = {
-                    "email": email or slack_id.lower(),
-                    "user_name": user_name,
-                    "avatar_url": safe_get(slack_user_info, "profile", "image_192"),
-                    "is_admin": safe_get(slack_user_info, "is_admin") or False,
-                    "is_owner": safe_get(slack_user_info, "is_owner") or False,
-                    "is_bot": safe_get(slack_user_info, "is_bot") or False,
-                    "slack_updated": safe_convert(slack_user_info.get("updated"), int),
-                }
-
-            if not slack_user_record:
-                session.execute(
-                    insert(SlackUser)
-                    .values(slack_id=slack_id, slack_team_id=resolved_team_id, **identity_fields)
-                    .on_conflict_do_nothing(index_elements=[SlackUser.slack_id, SlackUser.slack_team_id])
-                )
-                slack_user_record = session.scalars(pair_query).one()
-            if slack_user_record.user_id is None and user_record is not None:
-                slack_user_record.user_id = user_record.id
-                if not constants.is_production_deployment():
-                    for field in ("email", "user_name", "avatar_url"):
-                        setattr(slack_user_record, field, identity_fields[field])
-            session.flush()
-            if user_record is not None:
-                session.expunge(user_record)
+        slack_user_record = _find_slack_identity(session, resolved_team_id, slack_id)
+        if not slack_user_record:
+            session.execute(
+                insert(SlackUser)
+                .values(slack_id=slack_id, slack_team_id=resolved_team_id, **identity_fields)
+                .on_conflict_do_nothing(index_elements=[SlackUser.slack_id, SlackUser.slack_team_id])
+            )
+            slack_user_record = _find_slack_identity(session, resolved_team_id, slack_id)
+        if slack_user_record is None:
+            raise RuntimeError("Slack identity was not saved")
+        if slack_user_record.user_id is None and user_id is not None:
+            slack_user_record.user_id = user_id
+            if not production:
+                for field in ("email", "user_name", "avatar_url"):
+                    setattr(slack_user_record, field, identity_fields[field])
+        session.flush()
 
         # Detach before commit expires attributes; only a successful commit may
         # publish the resolved identity to the process-local cache.
@@ -674,6 +759,45 @@ def get_region_record(team_id: str, body, context, client, logger) -> SlackSetti
     return region_record
 
 
+def _import_f3_users(members: list[dict], team_id: str, org_id: int | None) -> dict[str, int | None]:
+    """The F3 user id for each member's Slack ID: None if the API refuses the member, and absent if the call failed.
+
+    The API saves a batch whole or not at all, so a refused batch is halved until only the member at fault is left out.
+    """
+    try:
+        ids = find_or_create_users(
+            [
+                {
+                    "email": get_member_email(u["profile"]["email"]),
+                    "f3Name": u["profile"]["display_name"] or u["profile"]["real_name"],
+                    "avatarUrl": u["profile"].get("image_192"),
+                    "homeRegionId": org_id,
+                }
+                for u in members
+            ]
+        )
+    except F3ApiError as error:
+        if error.status_code != 400:
+            log_error_event(
+                logging.getLogger(__name__),
+                "slack.identity.import_failed",
+                error,
+                team_id=team_id,
+                status=str(error.status_code),
+                members=len(members),
+            )
+            return {}
+        if len(members) == 1:
+            _log_member_refused(team_id, error)
+            return {members[0]["id"]: None}
+        middle = len(members) // 2
+        return {
+            **_import_f3_users(members[:middle], team_id, org_id),
+            **_import_f3_users(members[middle:], team_id, org_id),
+        }
+    return dict(zip((u["id"] for u in members), ids, strict=True))
+
+
 def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
     if not constants.is_production_deployment():
         return
@@ -690,25 +814,17 @@ def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
             continue
         active_users.append(u)
 
-    user_list = [
-        User(
-            f3_name=u["profile"]["display_name"] or u["profile"]["real_name"],
-            email=get_member_email(u["profile"].get("email")),
-            avatar_url=u["profile"].get("image_192"),
-            home_region_id=org_id,
-        )
-        for u in active_users
-        if get_member_email(u["profile"].get("email"))
-    ]
-    DbManager.create_or_ignore(User, user_list)
-
-    users_all: List[User] = DbManager.find_records(User, filters=[True])
-    users_dict = {u.email.lower(): u.id for u in users_all}
+    with_email = [u for u in active_users if get_member_email(u["profile"].get("email"))]
+    user_ids: dict[str, int | None] = {}
+    for start in range(0, len(with_email), MAX_USERS_PER_CALL):
+        user_ids.update(_import_f3_users(with_email[start : start + MAX_USERS_PER_CALL], team_id, org_id))
+    # With no stored identity, the scheduled Slack user sync treats a member as new and tries again.
+    failed = {u["id"] for u in with_email} - user_ids.keys()
 
     slack_user_list = [
         SlackUser(
             slack_id=u["id"],
-            user_id=users_dict.get(get_member_email(u["profile"].get("email"))),
+            user_id=user_ids.get(u["id"]),
             user_name=u["profile"]["display_name"] or u["profile"]["real_name"],
             email=get_member_email(u["profile"].get("email")) or u["id"].lower(),
             avatar_url=u["profile"]["image_192"],
@@ -719,6 +835,7 @@ def populate_users(client: WebClient, team_id: str, org_id: int = None) -> None:
             slack_updated=safe_convert(safe_get(u, "updated"), int),
         )
         for u in active_users
+        if u["id"] not in failed
     ]
     DbManager.create_or_ignore(SlackUser, slack_user_list)
     update_local_slack_users()
@@ -829,13 +946,13 @@ def parse_rich_block(
 
     for element in safe_get(block, "elements") or []:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                msg += process_text_element(text, element)
+            for text_element in element["elements"]:
+                msg += process_text_element(text_element, element)
         elif element["type"] == "rich_text_list":
             for list_num, item in enumerate(element["elements"]):
                 line_msg = ""
-                for text in item["elements"]:
-                    line_msg += process_text_element(text, item)
+                for text_element in item["elements"]:
+                    line_msg += process_text_element(text_element, item)
                 line_start = f"{list_num + 1}. " if element["style"] == "ordered" else "- "  # TODO: handle nested lists
                 msg += f"{line_start}{line_msg}\n"
     return msg
@@ -900,21 +1017,39 @@ def replace_rich_text_user_channel(
     if not new_block or new_block.get("type") != "rich_text":
         return new_block
 
-    for element in safe_get(new_block, "elements") or []:
-        if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                if text["type"] == "user":
-                    user_name = get_user_names(
-                        [text["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
-                    )[0]
-                    text["text"] = f"@{user_name}"
-                    text["type"] = "text"
-                    del text["user_id"]
-                elif text["type"] == "channel":
-                    channel_name = get_channel_names([text["channel_id"]], logger, client)[0]
-                    text["text"] = f"#{channel_name}"
-                    text["type"] = "text"
-                    del text["channel_id"]
+    def channel_ids_in(elements: List[Dict[str, Any]]) -> List[str]:
+        found = []
+        for element in elements:
+            if element["type"] == "channel":
+                found.append(element["channel_id"])
+            else:
+                found.extend(channel_ids_in(safe_get(element, "elements") or []))
+        return found
+
+    # Looked up together, since each lookup fetches the workspace's channel list.
+    channel_ids = channel_ids_in(safe_get(new_block, "elements") or [])
+    channel_names = _channel_names_by_id(channel_ids, client) if channel_ids else {}
+
+    def replace_in(elements: List[Dict[str, Any]]) -> None:
+        for element in elements:
+            if element["type"] == "user":
+                user_name = get_user_names(
+                    [element["user_id"]], logger, client, return_urls=False, team_id=region_record.team_id
+                )[0]
+                element["text"] = f"@{user_name}"
+                element["type"] = "text"
+                del element["user_id"]
+            elif element["type"] == "channel":
+                channel_name = channel_names.get(element["channel_id"])
+                if channel_name:
+                    element["text"] = f"#{channel_name}"
+                    element["type"] = "text"
+                    del element["channel_id"]
+            else:
+                # Sections, quotes and preformatted text hold elements, and a list holds sections.
+                replace_in(safe_get(element, "elements") or [])
+
+    replace_in(safe_get(new_block, "elements") or [])
 
     return new_block
 
@@ -934,9 +1069,9 @@ def fix_from_llm_tags(block: Dict[str, Any]) -> Dict[str, Any]:
 
     for element in safe_get(block, "elements") or []:
         if element["type"] in ["rich_text_section", "rich_text_preformatted", "rich_text_quote"]:
-            for text in element["elements"]:
-                if text.get("from_llm") is not None:
-                    del text["from_llm"]
+            for text_element in element["elements"]:
+                if text_element.get("from_llm") is not None:
+                    del text_element["from_llm"]
 
     return block
 
@@ -1058,6 +1193,51 @@ def escape_mrkdwn(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+# Matches a URL or an email address, so that an @ inside it is skipped, or the @ that starts a mention. Slack makes no
+# mention of an @ right after an unaccented letter or digit, with or without an underscore between them. The URL part
+# stops at a word that notifies a whole channel, because where Slack ends a link can't be told reliably. Slack
+# also links an address typed without `https://` or `www.`: on these common domains, an @ after a slash is skipped.
+# It doesn't link one with a single-letter name, such as `x.com`.
+_NOTIFIES_CHANNEL = r"@(?:channel|here|everyone|group)(?![A-Za-z0-9])"
+_URL_CHAR = rf"(?!{_NOTIFIES_CHANNEL})(?:[\w!#$%'+,./:;=?@-]|~(?=\w))"
+_COMMON_DOMAIN = (
+    r"(?<![^\s(])(?:[A-Za-z0-9][A-Za-z0-9-]*\.)*[A-Za-z0-9][A-Za-z0-9-]+\.(?:com|org|net|edu|gov|io|co|us|be|me|tv|app)"
+)
+_LINK_OR_MENTION_AT = re.compile(
+    rf"(?:(?i:https?)://|www\.)[A-Za-z0-9](?:&(?!(?:amp;)?@|lt;|gt;)|\((?:{_URL_CHAR})*\)|{_URL_CHAR})*"
+    rf"|{_COMMON_DOMAIN}/(?:[A-Za-z0-9_.-]+/)*(?!{_NOTIFIES_CHANNEL})@(?=\w)"
+    r"|[A-Za-z0-9]_?@[A-Za-z0-9.-]*"
+    r"|@(?=\w)"
+)
+
+
+def defuse_mentions(text: str) -> str:
+    """Keep Slack from making a live mention of a plainly typed `@channel`, `@here` or `@name` in a mrkdwn block.
+
+    Slack does that even to text that went through `escape_mrkdwn`. An invisible word joiner after the @ prevents it
+    and leaves links clickable, which the block's `verbatim` option doesn't. A URL that itself contains `@here` or
+    another word that notifies a channel gets the joiner too, so that link no longer works, and so does an `@name` in an
+    address typed without `https://` or `www.`, unless it follows a slash on a common domain such as `.com`. Any other
+    `@name` in a URL or right after one is left alone, so in rare cases it can still mention that one person."""
+    return _LINK_OR_MENTION_AT.sub(lambda m: "@\u2060" if m.group() == "@" else m.group(), text)
+
+
+def defuse_mention_codes(text: str) -> str:
+    """Keep codes such as `<!channel>`, `<!subteam^S…>` and `<@U…>` in typed text from going live where the text is
+    posted without `escape_mrkdwn`. Slack shows the code as text once an invisible word joiner follows its `<`.
+
+    Every `<` gets one, whatever follows it, because text removed or joined later can put a code together."""
+    return re.sub("<(?!\u2060)", "<\u2060", text)
+
+
+def defuse_typed_text(text: str) -> str:
+    """Keep what a person typed in a plain text field from mentioning anyone, as typed or as a code, except an `@name`
+    in or right after a URL, which `defuse_mentions` leaves alone.
+
+    For typed text only: it also stops links written as `<https://…|label>`, which the bot's own messages use."""
+    return defuse_mentions(defuse_mention_codes(text))
+
+
 # Escaping can make a name five times longer, so a line holding two names at this length still fits a Slack section.
 LISTED_NAME_LIMIT = 200
 
@@ -1069,6 +1249,22 @@ def listed_name(name: str, limit: int = LISTED_NAME_LIMIT) -> str:
     if len(name) <= limit:
         return escape_mrkdwn(name)
     return escape_mrkdwn(name[:limit]) + "…"
+
+
+# Leaves room in a Slack section for the sentence around the names.
+LISTED_NAMES_LIMIT = 2000
+
+
+def listed_names(names: List[str], limit: int = LISTED_NAMES_LIMIT) -> str:
+    """The names escaped for mrkdwn and joined with commas: as many as fit in `limit` characters, then how many
+    were left out."""
+    shown = ""
+    for index, name in enumerate(names):
+        longer = f"{shown}, {listed_name(name)}" if shown else listed_name(name)
+        if len(longer) > limit:
+            return f"{shown} and {len(names) - index} more"
+        shown = longer
+    return shown
 
 
 def upload_files_to_storage(

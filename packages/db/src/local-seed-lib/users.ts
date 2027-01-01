@@ -34,6 +34,7 @@ export async function seedDevUsers(
     "password_reader",
     "act_for_users",
     "strava_credentials",
+    "achievement_awards",
   ] as const;
   const existingRoles = await db.select().from(schema.roles);
   const rolesToInsert = SEED_ROLES.filter(

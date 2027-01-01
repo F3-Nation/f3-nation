@@ -49,7 +49,7 @@ and reads its configuration from the environment:
   header elsewhere with `ACTING_USER_NOT_ALLOWED`. The acting user is always the F3 user linked to the Slack user Slack
   authenticated on the request, never an id typed or read from view
   metadata. Personal endpoints such as `/v1/me/profile`, which the profile form
-  saves through, refuse the bot's key on its own: they work only with this on
+  saves through, and `/v1/me/preferences/{key}` refuse the bot's key on its own: they work only with this on
   and the key's act-for-users grant on F3 Nation. Lookups such as
   `/v1/me/regions` accept the bot's key without an acting user.
   User Settings offers only regions marked `isHomeRegionEligible` because an
@@ -66,10 +66,12 @@ Strava connections are
 with its own key and no acting user. The key needs `strava_credentials` on F3
 Nation. The API holds `STRAVA_CLIENT_ID` and `STRAVA_CLIENT_SECRET` and does
 the exchange and refresh. The bot keeps `STRAVA_CLIENT_ID` only to build the
-authorize URL. Those two calls wait 20 seconds so they outlast the API's
-Strava request. Ordinary calls use `F3_API_TIMEOUT_SECONDS`. Home-region
-suggestions [bound the whole request](../infrastructure/api_client/client.py)
-and [limit how long the handler waits](../utilities/options.py) so it can
+authorize URL. Those two calls pass their own `timeout_seconds` so they
+outlast the API's Strava request. A call that passes `timeout_seconds` waits
+for the longer of that and `F3_API_TIMEOUT_SECONDS`; other ordinary calls wait
+for `F3_API_TIMEOUT_SECONDS`. Home-region suggestions
+[bound the whole request](../infrastructure/api_client/client.py)
+and [limit how long the handler waits](../utilities/options.py) so the bot can
 acknowledge Slack promptly.
 
 The client raises the exceptions in
@@ -97,13 +99,69 @@ validates the fields. When it refuses a save with a 400, those handlers show
 the user the API's message if it gives one and reports no field issues, and a
 general save error otherwise.
 
+The PAXminer mapping form is the exception: its region picker lets an admin
+move imported events to an AO in another region, so the bot doesn't compare
+the AO with the workspace's region. See
+[PAXminer mapping](../../../docs/specs/slack-paxminer-mapping.md).
+
+Awarding an achievement sends the workspace's region as `orgId`, and the API
+refuses an achievement that region can't use. The API knows only the bot's key,
+so the bot checks that the person is a region admin and that the workspace still
+belongs to the region. See
+[Achievement awards](../../../docs/specs/achievement-awards.md) and
+[Manual achievement access in Slack](../../../docs/specs/slack-manual-achievement-access.md).
+
 Calendar Home uses `POST /v1/event-instance/id/{id}/closure` under the bot's
 own key. The bot checks that the member is a region admin or Site Q. The API
 checks editor access on the stored host and rejects an inactive workout or a
 host or region mismatch. Send the closure state and optional reason, not the
 schedule or a copy of metadata: unrelated edits must survive the save.
 
+The scheduled home-region job calls `POST /v1/user/home-region/backfill` with
+no acting user. The bot's key needs `entities.manage` on F3 Nation. See
+[Home-region backfill](../../../docs/specs/home-region-backfill.md).
+
+The bot finds or creates F3 users with `POST /v1/user/find-or-create` and its
+`/bulk` form, with no acting user, even when a member submits `/fng`: the person
+being created isn't the caller. The key needs `entities.manage` on F3 Nation.
+The API never changes a user who already exists. Outside production the bot
+sends a staging sink address, because the API stores whatever email it is given.
+See [Finding or creating users by email](../../../docs/specs/user-find-or-create.md).
+
+The FNG reminder and home-region nudge jobs call `/v1/reminder/…` with no acting
+user. The bot's key needs `entities.manage` on F3 Nation. See
+[Reminder preferences and deliveries](../../../docs/specs/reminders.md).
+
+"Already Posted" on a backblast reminder and "Remove from List" on the Missing
+Backblasts list call `POST /v1/event-instance/id/{id}/backblast-dismissal`, also
+with no acting user. The bot's key needs `entities.manage` on F3 Nation. Neither
+requires the workout to be active. Before "Remove from List" saves, the bot
+checks again that the person is a region admin or Site Q and that the workout is
+in the workspace's region. "Already Posted" sends the id from its button
+unchecked, since only the person reminded gets that button. See
+[Missing-backblast dismissals](../../../docs/specs/missing-backblast-dismissals.md).
+
+### Event instance dates, event types and event tag
+
+`POST /v1/event-instance` refuses a `startDate` or `endDate` that isn't a real
+`YYYY-MM-DD` date with a 400. `endDate` is optional and can be null, but an
+empty string is refused. An event type id that doesn't exist is also refused
+with a 400, whether it is sent in `eventTypeIds` or, without that field, as the
+legacy `eventTypeId`. A retired event type is accepted. An `eventTypeId` of 0
+counts as not sent. When both fields are sent, `eventTypeIds` is used and an
+`eventTypeId` that doesn't exist is ignored, but a negative, fractional or
+out-of-range one still refuses the request.
+
+An `eventTagId` that doesn't exist, or that no tag can have (0 included), is
+refused with a 400. A tag the instance doesn't already have must also be active
+and either nation-wide or specific to the org being saved or its parent, or it is
+refused with a 400. Null clears the tag, and leaving the field out keeps it.
+
 ### Recurring workout end dates
+
+The [series client](../infrastructure/api_client/series_repository.py) reads
+the recurrence pattern and interval from the single-workout lookup. A weekday
+alone does not tell the bot whether the workout runs every week.
 
 For Add and Edit Series, the bot sends `requireRegionMatch` so the API
 checks the active AOs against the workspace region under lock.
@@ -113,6 +171,12 @@ one, it also sends the original value, including when the date was blank.
 The API checks that value while holding the event row lock. If the dates
 differ, reopen the series to review the current date instead of retrying
 the stale edit. See [workout end dates](../../../docs/specs/admin-workout-end-dates.md).
+
+### AOs
+
+Edit AO leaves out the AO's website, phone and social links, which its form
+doesn't show, and `POST /v1/org` keeps them. An empty string or null clears
+them.
 
 ### Backblasts
 

@@ -1,5 +1,6 @@
 import {
   achievements,
+  achievementsXUsers,
   apiKeys,
   attendance,
   authAccounts,
@@ -28,6 +29,18 @@ import {
   permissions,
   positions,
   positionsXOrgsXUsers,
+  providerAccount,
+  providerJwks,
+  providerOauthAccessToken,
+  providerOauthClient,
+  providerOauthClientAssertion,
+  providerOauthClientResource,
+  providerOauthConsent,
+  providerOauthRefreshToken,
+  providerOauthResource,
+  providerRateLimit,
+  providerSession,
+  providerVerification,
   roles,
   rolesXApiKeysXOrg,
   rolesXPermissions,
@@ -41,6 +54,7 @@ import {
 
 export const schema = {
   achievements,
+  achievementsXUsers,
   attendance,
   apiKeys,
   authAccounts,
@@ -84,7 +98,34 @@ export const authSchema = {
   oauthRefreshTokens,
 };
 
+/**
+ * The OpenID Connect provider's tables, keyed by Better Auth's model names, for
+ * `drizzleAdapter(db, { provider: "pg", schema: betterAuthSchema })` in
+ * apps/auth. `users` is Better Auth's user table (`user.modelName = "users"`).
+ */
+export const betterAuthSchema = {
+  users,
+  session: providerSession,
+  account: providerAccount,
+  verification: providerVerification,
+  jwks: providerJwks,
+  rateLimit: providerRateLimit,
+  oauthClient: providerOauthClient,
+  oauthResource: providerOauthResource,
+  oauthClientResource: providerOauthClientResource,
+  oauthRefreshToken: providerOauthRefreshToken,
+  oauthAccessToken: providerOauthAccessToken,
+  oauthConsent: providerOauthConsent,
+  oauthClientAssertion: providerOauthClientAssertion,
+};
+
 export * from "drizzle-orm";
+
+/**
+ * SQLSTATE the `users` trigger raises when an insert or email change uses a
+ * retired email (migration 0057).
+ */
+export const RETIRED_EMAIL_SQLSTATE = "F3R01";
 export { getUserRoles } from "./queries/roles";
 export type { UserRoleRow } from "./queries/roles";
 

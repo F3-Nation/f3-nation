@@ -37,7 +37,7 @@ curl -X GET "https://api.f3nation.com/v1/org" \
   -H "Client: my-app"
 ```
 
-API keys have their own role assignments (**Editor** or **Admin**, per org) configured at creation time — they do not inherit the roles of the user who owns them. The owner is recorded for accountability only. Generate and manage keys at `admin.f3nation.com/api-keys` if you're an admin on a region or the F3 Nation organization. See `/docs` for the full auth contract, error responses, and rate limits.
+API keys have their own role assignments, per org: **Editor**, **Admin**, or a role only API keys can hold (each has its own section below, which says how a key gets it). They do not inherit the roles of the user who owns them. The owner is recorded for accountability only. Generate and manage keys at `admin.f3nation.com/api-keys` if you're an admin on a region or the F3 Nation organization. See `/docs` for the full auth contract, error responses, and rate limits.
 
 #### Calls on behalf of an F3 user
 
@@ -64,6 +64,14 @@ curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/act-for-users/1" \
 
 No path that grants roles to people accepts this role.
 
+#### Sending feedback
+
+`POST /v1/feedback/submit` turns a message into a ticket for F3 tech support. A signed-in person sends it as themselves. An API key must also send a `contactEmail`, because a key isn't a person. The rules and error codes are in the [feedback spec](../../docs/specs/feedback-collection.md).
+
+`FEEDBACK_DESTINATION` chooses where tickets go: `github`, or `local`, a stand-in that creates nothing and that the API refuses to start with in production. Unset, the endpoint answers `SERVICE_UNAVAILABLE`. With `github`, the API creates issues as a GitHub App, whose only permission needs to be writing issues, and every `FEEDBACK_GITHUB_*` value in [`.env.example`](.env.example) is required.
+
+To add a destination, implement `FeedbackDestination` in [`packages/api/src/lib/feedback`](../../packages/api/src/lib/feedback/destination.ts) and choose it in [`feedback-config.ts`](../../packages/api/src/feedback-config.ts).
+
 #### Strava connections
 
 Storing and refreshing a member's Strava connection is a separate role, `strava_credentials`. It includes only the permission `strava.credentials`, so `admin` does not imply it. Only an F3 Nation admin, signed in with their own account, can grant or revoke it, and only on F3 Nation (org id 1). Nothing that grants roles to people accepts it. A signed-in session cannot call the endpoints, and neither can a request that names an acting user.
@@ -82,6 +90,30 @@ curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/strava-credentials/1"
 ```
 
 `POST /v1/strava/connection` takes an F3 user id and a Strava authorization code. `GET /v1/strava/access-token/{userId}` returns a usable access token and refreshes the stored connection when it has expired. Neither response includes a refresh token. An athlete already linked to another F3 user is refused with `strava_ownership_conflict`.
+
+#### Automatic achievement awards
+
+Listing the automatic achievement rules and saving awards in bulk is a separate role, `achievement_awards`. It includes only the permission `achievements.award_bulk`, so `admin` does not imply it. Only an F3 Nation admin signed in with their own account can grant or revoke this role, only for an API key on F3 Nation. They can also create a key with it as its only role. A signed-in session cannot call the endpoints, and neither can a request that names an acting user.
+
+The API trusts the key: it checks that each user is active, not that they earned the award. Give the role only to the award job's own key, and create that key with no other role: granting it to an existing key leaves the key's editor or admin access in place.
+
+```bash
+# Create a key that can do nothing else. The response's `secret` is shown only once
+curl -X POST "https://api.f3nation.com/v1/api-key" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "Award job", "roles": [{"orgId": 1, "roleName": "achievement_awards"}]}'
+
+# Or grant it to an existing key
+curl -X POST "https://api.f3nation.com/v1/api-key/KEY_ID/achievement-awards" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -H "Content-Type: application/json" \
+  -d '{"orgId": 1}'
+
+# Remove it. The key's next call to list the rules or save awards is refused
+curl -X DELETE "https://api.f3nation.com/v1/api-key/KEY_ID/achievement-awards/1" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
+```
+
+`GET /v1/achievement/auto` returns the rules, and `POST /v1/achievement/id/{id}/award-bulk` saves awards for up to 500 users. The rules for both are in the [achievement awards spec](../../docs/specs/achievement-awards.md).
 
 ## Local Development
 

@@ -13,11 +13,6 @@ locals {
   # Google creates this account with the project. Its domain can't be
   # declared as a google_service_account, so it is listed, not managed.
   compute_email = "${local.project_number}-compute@developer.gserviceaccount.com"
-  # Revisions from before this stack run as the compute account. It keeps
-  # reading the secrets they mount, so traffic can shift back to one of them
-  # and its new instances still start. Remove it from secrets once no such
-  # revision may be needed.
-  pre_stack_reader = "serviceAccount:${local.compute_email}"
 
   # The APIs this stack keeps from those already enabled when it adopted the
   # project, which imports.tf imports. Importing an API that isn't enabled
@@ -86,30 +81,27 @@ module "app" {
     "roles/iam.securityReviewer" = [local.tofu_plan]
     # Managers run and debug the app, which takes editor, and manage its
     # secrets, whose values editor can't read.
-    "roles/editor"                         = [local.managers]
-    "roles/secretmanager.admin"            = [local.managers]
-    "roles/artifactregistry.serviceAgent"  = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
-    "roles/containerregistry.ServiceAgent" = ["serviceAccount:service-${local.project_number}@containerregistry.iam.gserviceaccount.com"]
-    "roles/pubsub.serviceAgent"            = ["serviceAccount:service-${local.project_number}@gcp-sa-pubsub.iam.gserviceaccount.com"]
-    "roles/run.serviceAgent"               = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
+    "roles/editor"                        = [local.managers]
+    "roles/secretmanager.admin"           = [local.managers]
+    "roles/artifactregistry.serviceAgent" = ["serviceAccount:service-${local.project_number}@gcp-sa-artifactregistry.iam.gserviceaccount.com"]
+    "roles/run.serviceAgent"              = ["serviceAccount:service-${local.project_number}@serverless-robot-prod.iam.gserviceaccount.com"]
   }
   extra_service_accounts = [local.compute_email]
 
   # Secret ID => who reads it besides the runtime account, which reads every
   # secret env_secrets mounts.
   secrets = {
-    "API_KEY"                             = [local.pre_stack_reader]
-    "AUTH_SECRET"                         = [local.pre_stack_reader]
-    "DATABASE_URL"                        = [local.pre_stack_reader]
-    "EMAIL_ADMIN_DESTINATIONS"            = [local.pre_stack_reader]
-    "EMAIL_SERVER"                        = [local.pre_stack_reader]
-    "GOOGLE_LOGO_BUCKET_CLIENT_EMAIL"     = [local.pre_stack_reader]
-    "GOOGLE_LOGO_BUCKET_PRIVATE_KEY"      = [local.pre_stack_reader]
-    "NEXT_PUBLIC_GOOGLE_API_KEY"          = []
-    "NOTIFY_WEBHOOK_URLS_COMMA_SEPARATED" = []
-    "STRAVA_CLIENT_SECRET"                = [local.pre_stack_reader]
-    "SUPER_ADMIN_API_KEY"                 = [local.pre_stack_reader]
-    "TEST_DATABASE_URL"                   = [local.pre_stack_reader]
+    "API_KEY"                  = []
+    "AUTH_SECRET"              = []
+    "DATABASE_URL"             = []
+    "EMAIL_ADMIN_DESTINATIONS" = []
+    "EMAIL_SERVER"             = []
+    # The key the API signs in to GitHub with, to create feedback issues. Give
+    # it a value before env_secrets mounts it: a revision that mounts a secret
+    # with no version fails to deploy.
+    "FEEDBACK_GITHUB_PRIVATE_KEY" = []
+    "STRAVA_CLIENT_SECRET"        = []
+    "SUPER_ADMIN_API_KEY"         = []
   }
 
   env = {

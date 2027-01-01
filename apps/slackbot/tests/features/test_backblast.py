@@ -3,6 +3,7 @@ import datetime
 import json
 import logging
 import os
+import re
 import sys
 from types import SimpleNamespace
 from unittest.mock import ANY, MagicMock, patch
@@ -21,6 +22,7 @@ from slack_sdk.errors import SlackApiError
 
 from features import backblast
 from features.backblast import (
+    add_custom_field_blocks,
     backblast_middleware,
     build_backblast_form,
     build_missing_backblasts_form,
@@ -29,8 +31,11 @@ from features.backblast import (
     save_backblast,
 )
 from infrastructure.api_client.exceptions import F3ApiError
+from tests import log_privacy
+from utilities import helper_functions
 from utilities.helper_functions import UnlinkedSlackIdentityError
 from utilities.slack import actions, forms
+from utilities.slack.orm import BlockView
 
 
 @pytest.fixture(autouse=True)
@@ -110,12 +115,14 @@ def posting_context():
     ao_record = SimpleNamespace(id=20, name="Test AO", meta={"slack_channel_id": "C_TEST"})
     with (
         patch("features.backblast.DbManager") as db_manager,
+        patch("utilities.helper_functions.DbManager", db_manager),
         patch(
             "features.backblast.get_user",
             return_value=SimpleNamespace(user_id=1, slack_id="U_TEST", user_name="Test PAX", avatar_url=None),
         ) as get_user,
         patch("features.backblast.upload_files_to_storage") as upload_files,
         patch("features.backblast.post_bot_log"),
+        patch("features.backblast.record_cross_post"),
         patch("features.backblast.save_backblast", return_value={"eventInstanceId": 42, "meta": {}}) as save,
         patch("features.backblast.capture_backblast_weather", return_value=None) as capture_weather,
     ):
@@ -223,6 +230,43 @@ def test_backblast_selector_emits_unscheduled_event_confirmation(region_record):
         "deny": {"type": "plain_text", "text": "Whups, never mind"},
         "style": "danger",
     }
+
+
+def test_backblast_selector_shortens_a_long_event_button(region_record):
+    region_record.migration_date = "2020-01-01"
+    long_event = SimpleNamespace(
+        id=42,
+        start_date=datetime.date(2026, 10, 5),
+        org=SimpleNamespace(name="A" * 61),
+        event_types=[SimpleNamespace(name="Bootcamp")],
+    )
+    short_event = SimpleNamespace(
+        id=43,
+        start_date=datetime.date(2026, 10, 4),
+        org=SimpleNamespace(name="Test AO"),
+        event_types=[SimpleNamespace(name="Bootcamp"), SimpleNamespace(name="Ruck")],
+    )
+    client = MagicMock()
+
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.past_qs_awaiting_backblast", return_value=[long_event, short_event]),
+        patch("features.backblast.current_date_cst", return_value=datetime.date(2026, 10, 6)),
+        patch("features.backblast.get_admin_users", return_value=[]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+    ):
+        backblast_middleware(
+            {"user": {"id": "U_TEST"}, actions.LOADING_ID: "V_BACKBLAST"}, client, MagicMock(), {}, region_record
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    buttons = {
+        element["action_id"]: element["text"]["text"]
+        for block in view["blocks"]
+        for element in block.get("elements", [])
+    }
+    assert buttons[f"{actions.BACKBLAST_FILL_BUTTON}_42"] == "10/05 " + "A" * 61 + " Bootca…"
+    assert buttons[f"{actions.BACKBLAST_FILL_BUTTON}_43"] == "10/04 Test AO Bootcamp / Ruck"
 
 
 @pytest.mark.parametrize("update_view_id", [None, "V_BACKBLAST"])
@@ -567,7 +611,14 @@ def test_existing_backblast_preserves_inactive_historical_event_type(region_reco
 
 
 def _post_downrange_backblast(
-    submission_body, posting_context, region_record, monkeypatch, client_for_team, meta, saved_meta=None
+    submission_body,
+    posting_context,
+    region_record,
+    monkeypatch,
+    client_for_team,
+    meta,
+    saved_meta=None,
+    region_name="Test Region",
 ):
     """Edit a backblast whose two PAX come from home regions (100, 200) that both accept cross-posts."""
     event_record = SimpleNamespace(
@@ -603,7 +654,7 @@ def _post_downrange_backblast(
         if model is EventInstance:
             return event_record
         if model is Org:
-            return SimpleNamespace(id=10, name="Test Region")
+            return SimpleNamespace(id=10, name=region_name)
         return spaces[record_id]
 
     def find_records(model, *args, **kwargs):
@@ -623,6 +674,7 @@ def _post_downrange_backblast(
     db_manager.find_first_record.side_effect = lambda *args, **kwargs: next(links)
 
     monkeypatch.setattr("features.backblast.slack_client_for_team", client_for_team)
+    monkeypatch.setattr("features.backblast.find_cross_post", lambda *_args: None)
     monkeypatch.setattr("features.backblast.time.sleep", lambda seconds: None)
     posting_context.save.return_value = {"eventInstanceId": 42, "meta": saved_meta or {}}
 
@@ -671,13 +723,93 @@ def test_downrange_cross_post_leaves_out_weather_and_gmi(region_record, submissi
         assert "gloom_misery_index" not in text and "GLOOM" not in text
 
 
-def test_downrange_posts_are_recorded_through_the_single_key_write(
+def test_downrange_copies_notify_no_one_and_the_regions_own_post_keeps_its_mentions(
+    region_record, submission_body, posting_context, monkeypatch
+):
+    values = submission_body["view"]["state"]["values"]
+
+    def type_in(action, value):
+        values[action] = {action: {"type": "plain_text_input", "value": value}}
+
+    type_in(actions.BACKBLAST_TITLE, "T <!here> @channel")
+    type_in(actions.BACKBLAST_FNGS, "F <!channel>")
+    type_in(actions.BACKBLAST_NONSLACK_PAX, "N <!everyone>")
+    type_in(actions.BACKBLAST_COUNT, "<!here>")
+    values[actions.BACKBLAST_COQ] = {actions.BACKBLAST_COQ: {"type": "multi_users_select", "selected_users": ["U_COQ"]}}
+    region_record.custom_fields = {"Coupons": {"name": "Coupons", "type": "Text", "enabled": True}}
+    type_in(actions.CUSTOM_FIELD_PREFIX + "Coupons", "C <!here>")
+    channel, user = {"type": "broadcast", "range": "channel"}, {"type": "user", "user_id": "U_LISTED"}
+    values[actions.BACKBLAST_MOLESKIN][actions.BACKBLAST_MOLESKIN]["rich_text_value"] = {
+        "type": "rich_text",
+        "elements": [
+            {"type": "rich_text_section", "elements": [channel]},
+            {
+                "type": "rich_text_list",
+                "style": "bullet",
+                "elements": [{"type": "rich_text_section", "elements": [channel, user]}],
+            },
+        ],
+    }
+    posting_context.ao_record.name = "AO <!here>"
+    posting_context.get_user.return_value.user_name = "Q & <!here>"
+    downrange_client = MagicMock()
+    downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    monkeypatch.setitem(
+        helper_functions.SLACK_USERS,
+        (region_record.team_id, "U_LISTED"),
+        SimpleNamespace(user_name="Listed", avatar_url=None),
+    )
+    names_db = MagicMock()
+    monkeypatch.setattr("features.calendar.other_region_preblast.DbManager", names_db)
+    _post_downrange_backblast(
+        submission_body,
+        posting_context,
+        region_record,
+        monkeypatch,
+        lambda team_id: downrange_client,
+        meta={},
+        region_name="Region <!here>",
+    )
+
+    # The copies are built after the save, where a failed lookup would show the Q an error for a saved backblast.
+    names_db.find_join_records2.assert_not_called()
+    own = posting_context.client.chat_update.call_args.kwargs["blocks"]
+    assert "T <!here> @channel" in own[0]["text"]["text"] and "F <!channel>" in own[0]["text"]["text"]
+    assert own[1]["elements"][0]["elements"] == [channel]
+    assert own[1]["elements"][1]["elements"][0]["elements"] == [channel, user]
+
+    assert downrange_client.chat_postMessage.call_count == 2
+    for call in downrange_client.chat_postMessage.call_args_list:
+        header = call.kwargs["blocks"][0]["text"]["text"]
+        assert header.split("\n") == [
+            ":airplane: *Downrange! T &lt;!here&gt; @\u2060channel*",
+            "*DATE*: 2026-09-30",
+            "*REGION*: Region &lt;!here&gt;",
+            "*AO*: AO &lt;!here&gt;",
+            "*Q*: Q &amp; &lt;!here&gt;, Q &amp; &lt;!here&gt;",
+            "*PAX*: Q &amp; &lt;!here&gt;, N &lt;!everyone&gt;, F &lt;!channel&gt;",
+            "*FNGs*: 1 F &lt;!channel&gt;",
+            "*COUNT*: &lt;!here&gt;",
+            "*Coupons*: C &lt;!here&gt;",
+        ]
+        assert call.kwargs["text"] == header
+        as_text = {"type": "text", "text": "@channel"}
+        moleskin = call.kwargs["blocks"][1]["elements"]
+        assert moleskin[0]["elements"] == [as_text]
+        assert moleskin[1]["elements"][0]["elements"] == [as_text, {"type": "text", "text": "@Listed"}]
+        assert "<!" not in json.dumps(call.kwargs["blocks"])
+        # Slack shows the poster's name as typed, so it is not escaped.
+        assert call.kwargs["username"] == "Q & <!here> (via F3 Nation)"
+
+
+def test_each_downrange_copy_is_recorded_without_writing_the_event(
     region_record, submission_body, posting_context, monkeypatch
 ):
     downrange_client = MagicMock()
     downrange_client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
     record = MagicMock()
-    monkeypatch.setattr("features.backblast.record_downrange_posts", record)
+    monkeypatch.setattr("features.backblast.record_cross_post", record)
 
     _post_downrange_backblast(
         submission_body,
@@ -688,10 +820,10 @@ def test_downrange_posts_are_recorded_through_the_single_key_write(
         meta={},
     )
 
-    record.assert_called_once()
-    event_instance_id, posts = record.call_args.args
-    assert event_instance_id == 42
-    assert [post["team_id"] for post in posts] == ["T_FIRST", "T_SECOND"]
+    assert sorted(call.args for call in record.call_args_list) == [
+        (42, 1, "C_DR1", "999.000"),
+        (42, 2, "C_DR2", "999.000"),
+    ]
     posting_context.db_manager.update_record.assert_not_called()
 
 
@@ -913,6 +1045,90 @@ def test_notify_q_on_a_closed_event_shows_the_notice_in_the_modal_when_the_dm_fa
     client.chat_postMessage.assert_called_once()
 
 
+def _remove_from_list(api, *, admin_id=1, site_q_ids=(), client=None):
+    """User 1 of region 1 taps Remove from List on event 100.
+
+    Returns `(redraw, error)`: the patched redraw of the list, and the `F3ApiError` the handler raised, or `None`.
+    """
+    body = {
+        "user": {"id": "U_ADMIN"},
+        "view": {"id": "V1"},
+        "actions": [
+            {
+                "action_id": f"{actions.MISSING_BACKBLASTS_EVENT}_100",
+                "selected_option": {"value": "Remove from List"},
+            }
+        ],
+    }
+    redraw = MagicMock()
+    event = SimpleNamespace(org_id=20, org=SimpleNamespace(parent_id=1))
+    with (
+        patch("features.backblast.get_f3_api_client", return_value=api),
+        patch("features.backblast.build_missing_backblasts_form", redraw),
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=admin_id),)]),
+        patch("features.backblast.get_aoq_users", return_value=[SimpleNamespace(id=i) for i in site_q_ids]),
+        patch("features.backblast.DbManager.find_first_record", return_value=event),
+    ):
+        try:
+            handle_missing_backblasts_overflow(
+                body, client or MagicMock(), MagicMock(), {}, SimpleNamespace(team_id="T123", org_id=1)
+            )
+        except F3ApiError as error:
+            return redraw, error
+    return redraw, None
+
+
+def test_remove_from_list_saves_the_dismissal_and_redraws_the_list():
+    api = MagicMock()
+    api.post.return_value = {"eventInstanceId": 100, "kind": "removed_from_list"}
+
+    redraw, error = _remove_from_list(api)
+
+    assert error is None
+    api.post.assert_called_once_with(
+        "/v1/event-instance/id/100/backblast-dismissal", json={"kind": "removed_from_list"}
+    )
+    assert redraw.call_args.kwargs["update_view_id"] == "V1"
+
+
+def test_remove_from_list_raises_and_leaves_the_list_when_the_save_fails():
+    """The error reaches the shared handler, which tells the admin."""
+    api = MagicMock()
+    api.post.side_effect = F3ApiError(500, "down")
+
+    redraw, error = _remove_from_list(api)
+
+    assert error.status_code == 500
+    redraw.assert_not_called()
+
+
+def test_remove_from_list_saves_for_a_site_q_who_is_not_an_admin():
+    api = MagicMock()
+    api.post.return_value = {"eventInstanceId": 100, "kind": "removed_from_list"}
+
+    _, error = _remove_from_list(api, admin_id=2, site_q_ids=[1])
+
+    assert error is None
+    api.post.assert_called_once_with(
+        "/v1/event-instance/id/100/backblast-dismissal", json={"kind": "removed_from_list"}
+    )
+
+
+def test_remove_from_list_refuses_someone_who_lost_their_role_since_the_list_was_drawn():
+    api, client = MagicMock(), MagicMock()
+
+    redraw, error = _remove_from_list(api, admin_id=2, client=client)
+
+    assert error is None
+    api.post.assert_not_called()
+    redraw.assert_not_called()
+    assert client.chat_postMessage.call_args.kwargs == {
+        "channel": "U_ADMIN",
+        "text": "Only region admins and Site Qs can remove a workout from the Missing Backblasts list.",
+    }
+
+
 def test_missing_backblasts_form_shows_a_notice_under_the_header():
     """The notice is the only explanation the admin gets when the DM failed. Dropping the block fails this."""
     client = MagicMock()
@@ -937,6 +1153,34 @@ def test_missing_backblasts_form_shows_a_notice_under_the_header():
     assert blocks[0]["type"] == "header"
     assert blocks[1]["type"] == "section"
     assert blocks[1]["text"]["text"] == ":warning: That event was closed, so no reminder was sent."
+
+
+def test_missing_backblasts_form_shortens_a_long_ao_name_in_the_filter():
+    """Slack rejects the whole window when one AO name is over 75 characters, so no backblast could be managed."""
+    client = MagicMock()
+    aos = [SimpleNamespace(id=7, name="A" * 76), SimpleNamespace(id=8, name="Short AO")]
+    with (
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+        patch("features.backblast.get_admin_users", return_value=[(SimpleNamespace(id=1),)]),
+        patch("features.backblast.get_aoq_users", return_value=[]),
+        patch("features.backblast.DbManager.find_records", return_value=aos),
+        patch("features.backblast.missing_backblasts_query", return_value=[]),
+    ):
+        build_missing_backblasts_form(
+            {"user": {"id": "U_ADMIN"}},
+            client,
+            MagicMock(),
+            {},
+            SimpleNamespace(team_id="T123", org_id=1),
+            update_view_id="V1",
+        )
+
+    blocks = client.views_update.call_args.kwargs["view"]["blocks"]
+    ao_filter = next(b for b in blocks if b.get("block_id") == actions.MISSING_BACKBLASTS_AO_FILTER)
+    assert [(o["text"]["text"], o["value"]) for o in ao_filter["element"]["options"]] == [
+        ("A" * 74 + "…", "7"),
+        ("Short AO", "8"),
+    ]
 
 
 CAPTURED_WEATHER = {
@@ -1103,13 +1347,13 @@ def test_weather_lines_give_way_when_the_post_would_exceed_slacks_limit(
     assert "WEATHER: 🌨️ 28°F" in fields["backblast"]
 
 
-def test_gmi_uses_the_feels_like_temperature(submission_body, posting_context, region_record):
+def test_gmi_uses_the_air_temperature(submission_body, posting_context, region_record):
     region_record.backblast_gloom_index_enabled = True
-    posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 34.0, "feels_like_f": 25.0}
+    posting_context.capture_weather.return_value = {**CAPTURED_WEATHER, "temperature_f": 30.0, "feels_like_f": 19.0}
 
     fields = _post_scheduled_backblast(submission_body, posting_context, region_record)
 
-    assert "GLOOM MISERY INDEX: 🥶 8\n" in fields["backblast"]
+    assert "GLOOM MISERY INDEX: 🥶 3\n" in fields["backblast"]
 
 
 @pytest.mark.parametrize("send", ["Send now", "Save and send later"])
@@ -1129,6 +1373,22 @@ def test_scheduled_save_marks_submitted_custom_fields_including_clears(
 
     assert fields["meta"] == {"Notes": "Hills"}
     assert set(fields["formMetaKeys"]) == {"Notes", "Route", "exclude_from_pax_vault"}
+
+
+@pytest.mark.parametrize("stored", ["3", "3.5"])
+def test_saving_an_untouched_number_field_keeps_its_stored_value(
+    submission_body, posting_context, region_record, stored
+):
+    region_record.custom_fields = {"Miles": {"name": "Miles", "type": "Number", "enabled": True}}
+    action = actions.CUSTOM_FIELD_PREFIX + "Miles"
+    form = add_custom_field_blocks(BlockView(blocks=[]), region_record, MagicMock(), initial_values={"Miles": stored})
+    prefilled = form.as_form_field()[0]["element"]["initial_value"]
+    submission_body["view"]["state"]["values"][action] = {action: {"type": "number_input", "value": prefilled}}
+
+    fields = _post_scheduled_backblast(submission_body, posting_context, region_record, edit=True)
+
+    assert fields["meta"] == {"Miles": stored}
+    assert f"*Miles*: {stored}" in _posted_text(posting_context).splitlines()
 
 
 def test_field_disabled_while_the_modal_is_open_keeps_its_stored_value(submission_body, posting_context, region_record):
@@ -1606,6 +1866,211 @@ def test_edit_form_does_not_show_stored_weather_in_a_same_named_custom_field(reg
     assert fields == {actions.CUSTOM_FIELD_PREFIX + "weather": ""}
 
 
+def test_edit_form_keeps_custom_fields_of_the_same_type_separate(region_record):
+    region_record.custom_fields = {
+        "Route": {"name": "Route", "type": "Text", "enabled": True},
+        "Theme": {"name": "Theme", "type": "Text", "enabled": True},
+        "Unanswered": {"name": "Unanswered", "type": "Text", "enabled": True},
+        "Miles": {"name": "Miles", "type": "Number", "enabled": True},
+        "Burpees": {"name": "Burpees", "type": "Number", "enabled": True},
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Road", "Trail"]},
+        "Coffee": {"name": "Coffee", "type": "Dropdown", "enabled": True, "options": ["Yes", "No"]},
+    }
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"Route": "River", "Theme": "Hills", "Miles": 3, "Burpees": 100, "Surface": "Trail", "Coffee": "Yes"},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    elements = {
+        block["block_id"].removeprefix(actions.CUSTOM_FIELD_PREFIX): block["element"]
+        for block in view["blocks"]
+        if block.get("block_id", "").startswith(actions.CUSTOM_FIELD_PREFIX)
+    }
+    assert {name: elements[name].get("initial_value") for name in ("Route", "Theme", "Unanswered")} == {
+        "Route": "River",
+        "Theme": "Hills",
+        "Unanswered": "",
+    }
+    assert {name: elements[name]["initial_value"] for name in ("Miles", "Burpees")} == {
+        "Miles": "3",
+        "Burpees": "100",
+    }
+    assert {name: [option["value"] for option in elements[name]["options"]] for name in ("Surface", "Coffee")} == {
+        "Surface": ["Road", "Trail"],
+        "Coffee": ["Yes", "No"],
+    }
+    assert {name: elements[name]["initial_option"]["value"] for name in ("Surface", "Coffee")} == {
+        "Surface": "Trail",
+        "Coffee": "Yes",
+    }
+
+
+@pytest.mark.parametrize("options", [["Road", "Trail"], ["Road", " Trail"]])
+def test_form_keeps_dropdown_answer_that_differs_only_by_surrounding_spaces(region_record, options):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": options}
+    }
+
+    form = add_custom_field_blocks(
+        BlockView(blocks=[]), region_record, MagicMock(), initial_values={"Surface": " Trail"}
+    )
+
+    element = form.as_form_field()[0]["element"]
+    assert element["initial_option"]["value"] == "Trail"
+
+
+def test_form_lists_each_dropdown_option_once(region_record):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Trail", "Road", " Trail"]}
+    }
+
+    form = add_custom_field_blocks(BlockView(blocks=[]), region_record, MagicMock())
+
+    element = form.as_form_field()[0]["element"]
+    assert [option["value"] for option in element["options"]] == ["Trail", "Road"]
+
+
+def test_edit_form_skips_blank_dropdown_options(region_record):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": ["Road", "Trail", ""]},
+        "Coffee": {"name": "Coffee", "type": "Dropdown", "enabled": True, "options": ["Yes", "No"]},
+    }
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"Surface": "Trail", "Coffee": "Yes"},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=MagicMock(),
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    surface = next(
+        block["element"] for block in view["blocks"] if block.get("block_id") == actions.CUSTOM_FIELD_PREFIX + "Surface"
+    )
+    assert [option["value"] for option in surface["options"]] == ["Road", "Trail"]
+    assert [option["text"]["text"] for option in surface["options"]] == ["Road", "Trail"]
+
+
+@pytest.mark.parametrize("options", [[], ["", " "]])
+def test_edit_form_omits_a_dropdown_without_usable_options(region_record, options):
+    region_record.custom_fields = {
+        "Surface": {"name": "Surface", "type": "Dropdown", "enabled": True, "options": options},
+        "Coffee": {"name": "Coffee", "type": "Dropdown", "enabled": True, "options": ["Yes", "No"]},
+    }
+    event_record = SimpleNamespace(
+        id=42,
+        name="Workout",
+        org=SimpleNamespace(name="Test AO"),
+        start_date=datetime.date(2026, 9, 30),
+        event_types=[SimpleNamespace(id=12, name="Bootcamp", is_active=True, specific_org_id=None)],
+        meta={"Surface": "Trail", "Coffee": "Yes"},
+        backblast_ts="123.456",
+        pax_count=1,
+        backblast_rich=[region_record.backblast_moleskin_template],
+        backblast=None,
+    )
+    client = MagicMock()
+    logger = MagicMock()
+
+    def get_record(model, record_id, **kwargs):
+        if model is EventInstance:
+            return event_record
+        return SimpleNamespace(id=10, event_types=event_record.event_types)
+
+    with (
+        patch("features.backblast.DbManager") as db_manager,
+        patch("features.backblast.get_user", return_value=SimpleNamespace(user_id=1)),
+    ):
+        db_manager.get.side_effect = get_record
+        db_manager.find_records.return_value = []
+        build_backblast_form(
+            body={
+                "user": {"id": "U_TEST"},
+                "actions": [{"action_id": actions.BACKBLAST_EDIT_BUTTON}],
+                "view": {"id": "V_EXISTING"},
+            },
+            client=client,
+            logger=logger,
+            context={},
+            region_record=region_record,
+            event_instance_id=event_record.id,
+        )
+
+    view = client.views_update.call_args.kwargs["view"]
+    custom_field_ids = [
+        block["block_id"]
+        for block in view["blocks"]
+        if block.get("block_id", "").startswith(actions.CUSTOM_FIELD_PREFIX)
+    ]
+    assert custom_field_ids == [actions.CUSTOM_FIELD_PREFIX + "Coffee"]
+    logger.warning.assert_called_once()
+    assert "Surface" in logger.warning.call_args.args[0]
+
+
 ATTENDEE_IDS = {"U_Q": 1, "U_COQ": 2, "U_PAX": 3}
 
 
@@ -1652,7 +2117,7 @@ def test_backblast_form_does_not_open_for_an_unlinked_member(region_record):
 def _downrange(
     user_ids,
     *,
-    existing_posts=(),
+    existing_post=None,
     update_existing=False,
     record=None,
     clients=None,
@@ -1661,6 +2126,9 @@ def _downrange(
     title="Workout",
     image_alt_text="Workout",
     image_urls=(),
+    moleskin_text="Great workout",
+    custom_fields=None,
+    logger=None,
 ):
     """Cross-post a backblast of event 42 in region 10 whose attendees' home regions are 10 (the event's) and 100.
 
@@ -1683,7 +2151,8 @@ def _downrange(
     with (
         patch("features.backblast.DbManager") as db_manager,
         patch("features.backblast.slack_client_for_team", side_effect=lambda team_id: clients[team_id]),
-        patch("features.backblast.record_downrange_posts", record),
+        patch("features.backblast.find_cross_post", return_value=existing_post),
+        patch("features.backblast.record_cross_post", record),
     ):
         db_manager.find_records.return_value = users
         db_manager.find_first_record.side_effect = lambda _model, filters: SimpleNamespace(
@@ -1691,27 +2160,27 @@ def _downrange(
         )
         db_manager.get.side_effect = lambda model, record_id: org if model is Org else by_id[record_id]
         backblast.cross_post_downrange(
-            MagicMock(),
+            logger or MagicMock(),
             event_instance_id=42,
             event_region_id=10,
             region_name=region_name,
             fallback_region_name="Test Workspace",
             user_ids=user_ids,
-            existing_posts=list(existing_posts),
             update_existing=update_existing,
             title=title,
             image_alt_text=image_alt_text,
             the_date=datetime.date(2026, 10, 5),
             ao_name="The AO",
             q_name="Q",
+            poster_name="Q",
             coqs_names="",
             pax_names="User 1, User 2",
             fngs_formatted="",
             count=2,
-            custom_fields={},
+            custom_fields=custom_fields or {},
             moleskin={
                 "type": "rich_text",
-                "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Great workout"}]}],
+                "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": moleskin_text}]}],
             },
             image_urls=list(image_urls),
             icon_url=None,
@@ -1733,7 +2202,7 @@ def test_downrange_copies_go_only_to_attendees_home_regions_other_than_the_event
     assert post["channel"] == "C_DR"
     assert "*REGION*: Home Region" in post["blocks"][0]["text"]["text"]
     assert "for PAX: User 2" in json.dumps(post["blocks"][-1])
-    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+    record.assert_called_once_with(42, 1, "C_DR", "999.000")
 
 
 def test_every_line_of_a_downrange_copy_starts_at_the_left_edge():
@@ -1772,16 +2241,42 @@ def test_a_downrange_photo_is_described_by_the_unescaped_title():
     assert [b["alt_text"] for b in blocks if b["type"] == "image"] == ["Hill & Valley"]
 
 
+def test_a_downrange_copy_names_a_region_called_after_a_mention_without_notifying():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, region_name="@here Region")
+
+    blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+    assert "*REGION*: @\u2060here Region" in blocks[0]["text"]["text"]
+    assert blocks[-1]["elements"][0]["text"] == "Cross-posted from *@\u2060here Region* for PAX: User 2"
+
+
 def test_an_edit_updates_the_downrange_copy_already_posted():
     client = MagicMock()
     record = MagicMock()
-    existing = [{"team_id": "T_DR", "channel": "C_DR", "ts": "555.000"}]
+    # The region now uses C_DR, but the message is still where it was posted.
+    existing = SimpleNamespace(channel_id="C_OLD", slack_ts="555.000")
 
-    _downrange([2], existing_posts=existing, update_existing=True, record=record, clients={"T_DR": client})
+    _downrange([2], existing_post=existing, update_existing=True, record=record, clients={"T_DR": client})
 
     client.chat_postMessage.assert_not_called()
-    assert client.chat_update.call_args.kwargs["ts"] == "555.000"
-    record.assert_called_once_with(42, existing)
+    update = client.chat_update.call_args.kwargs
+    assert (update["channel"], update["ts"]) == ("C_OLD", "555.000")
+    record.assert_not_called()
+
+
+def test_a_copy_that_cannot_be_saved_is_logged(caplog):
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    record = MagicMock(side_effect=log_privacy.database_error())
+
+    _downrange([2], record=record, clients={"T_DR": client}, logger=logging.getLogger("tests.downrange"))
+
+    client.chat_postMessage.assert_called_once()
+    (logged,) = log_privacy.error_events(caplog, "slack.backblast.record_cross_post_failed")
+    assert (logged.json_fields["team_id"], logged.json_fields["event_id"]) == ("T_DR", 42)
+    assert (logged.json_fields["channel_id"], logged.json_fields["slack_ts"]) == ("C_DR", "999.000")
 
 
 def test_the_picker_lists_at_most_the_options_slack_allows(region_record):
@@ -1839,7 +2334,143 @@ def test_downrange_blocks_slack_rejects_are_sent_as_text():
     assert "blocks" not in retry and retry["text"].startswith(":airplane: *Downrange! Workout*")
     # Readers see only the text, so it carries the moleskine too.
     assert retry["text"].endswith("\n\nGreat workout")
-    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+    record.assert_called_once_with(42, 1, "C_DR", "999.000")
+
+
+def test_a_downrange_copy_sent_as_text_has_no_mentions():
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "msg_blocks_too_long"}),
+        {"channel": "C_DR", "ts": "999.000"},
+    ]
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, title="T @here", moleskin_text="M @channel")
+
+    text = client.chat_postMessage.call_args.kwargs["text"]
+    assert "T @\u2060here" in text and text.endswith("\n\nM @\u2060channel")
+
+
+def test_a_long_downrange_header_is_split_into_sections_slack_accepts():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    fields = {"Notes": "&amp;" * 800, "Song": "Eye of the Tiger"}
+
+    _downrange(
+        [2], record=MagicMock(), clients={"T_DR": client}, custom_fields=fields, image_urls=["https://x.test/a.png"]
+    )
+
+    blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+    sections = [block["text"]["text"] for block in blocks if block["type"] == "section"]
+    assert [block["type"] for block in blocks] == ["section"] * len(sections) + ["rich_text", "image", "context"]
+    assert all(0 < len(section) <= 3000 for section in sections)
+    assert sections[0].endswith("*COUNT*: 2") and sections[1].startswith("*Notes*: &amp;")
+    assert all(section.count("&") == section.count("&amp;") for section in sections)
+    assert "".join(sections).count("&amp;") == 800 and sections[-1].endswith("\n*Song*: Eye of the Tiger")
+
+
+@pytest.mark.parametrize(("start", "before"), [("", ""), ("", "_"), ("https://example.com/", "/")])
+@pytest.mark.parametrize("typed", ["@here", "@dredd", "@channelX"])
+def test_splitting_a_long_downrange_header_makes_no_mention(start, before, typed):
+    """An @ after a letter or in a URL is no mention, until a cut parts it from them or shortens the word after it."""
+    for length in range(1950, 2001):
+        client = MagicMock()
+        client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+        text = (start + "x" * length)[:length] + before + typed + " " + "y" * 1500
+
+        _downrange([2], record=MagicMock(), clients={"T_DR": client}, custom_fields={"Notes": text})
+
+        blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+        sections = [block["text"]["text"] for block in blocks if block["type"] == "section"]
+        assert len(sections) > 2 and all(len(section) <= 3000 for section in sections)
+        assert not any(re.search(r"^[_/]?@\w|/@channel$", section) for section in sections)
+        assert "".join(sections).replace("\u2060", "").replace(" ", "").endswith(text.replace(" ", ""))
+
+
+def test_a_downrange_header_is_split_only_past_slacks_limit():
+    def sections(title):
+        client = MagicMock()
+        client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+        _downrange([2], record=MagicMock(), clients={"T_DR": client}, title=title)
+        blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+        return [block["text"]["text"] for block in blocks if block["type"] == "section"]
+
+    fits = "x" * (3000 - len(sections("")[0]))
+
+    assert [len(section) for section in sections(fits)] == [3000]
+    assert len(sections(fits + "x")) > 1
+
+
+def test_an_edited_downrange_copy_gets_a_split_header_and_a_shortened_preview():
+    client = MagicMock()
+    post = SimpleNamespace(channel_id="C_DR", slack_ts="1.000")
+    title = f"https://example.com/{'x' * 1454}/@hereford {'y' * 3000}"
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, existing_post=post, update_existing=True, title=title)
+
+    client.chat_postMessage.assert_not_called()
+    sent = client.chat_update.call_args.kwargs
+    assert [block["type"] for block in sent["blocks"]].count("section") > 1
+    assert sent["text"].endswith("x/") and "\n\n" not in sent["text"]
+
+
+def test_defusing_many_mentions_after_a_split_keeps_each_section_within_slacks_limit():
+    client = MagicMock()
+    client.chat_postMessage.return_value = {"channel": "C_DR", "ts": "999.000"}
+    notes = "https://example.com/" + "x" * 2951 + "/@d" * 2000
+
+    _downrange([2], record=MagicMock(), clients={"T_DR": client}, custom_fields={"Notes": notes})
+
+    blocks = client.chat_postMessage.call_args.kwargs["blocks"]
+    assert max(len(block["text"]["text"]) for block in blocks if block["type"] == "section") <= 3000
+
+
+@pytest.mark.parametrize(
+    ("in_title", "moleskin_text", "paddings"),
+    [(True, "m" * 5000, range(1400, 2000)), (False, "https://example.com/{}/@hereford m", range(3750, 3900))],
+)
+def test_shortening_the_text_of_a_downrange_copy_makes_no_mention(in_title, moleskin_text, paddings):
+    """`@hereford` in a URL is no mention, but cut to `@here` it would be."""
+    for padding in paddings:
+        client = MagicMock()
+        client.chat_postMessage.side_effect = [
+            SlackApiError("refused", {"error": "invalid_blocks"}),
+            {"channel": "C_DR", "ts": "999.000"},
+        ]
+        title = f"https://example.com/{'x' * padding}/@hereford &amp;" if in_title else "Workout"
+
+        _downrange(
+            [2],
+            record=MagicMock(),
+            clients={"T_DR": client},
+            title=title,
+            moleskin_text=moleskin_text.format("x" * padding),
+        )
+
+        texts = [call.kwargs["text"] for call in client.chat_postMessage.call_args_list]
+        assert len(texts[1]) <= 4000
+        assert not any(re.search(r"@here(?!ford)|&(?!amp;)", text) for text in texts)
+
+
+@pytest.mark.parametrize("moleskin_text", ["Great workout", "Long workout " * 400])
+def test_a_long_downrange_header_leaves_room_for_the_moleskin_in_the_text_copy(moleskin_text):
+    client = MagicMock()
+    client.chat_postMessage.side_effect = [
+        SlackApiError("refused", {"error": "invalid_blocks"}),
+        {"channel": "C_DR", "ts": "999.000"},
+    ]
+
+    _downrange(
+        [2],
+        record=MagicMock(),
+        clients={"T_DR": client},
+        custom_fields={"Notes": "&amp;" * 800},
+        moleskin_text=moleskin_text,
+    )
+
+    text = client.chat_postMessage.call_args.kwargs["text"]
+    assert 3990 < len(text) <= 4000 and text.startswith(":airplane: *Downrange! Workout*")
+    shown = text.split("\n\n")[1]
+    assert moleskin_text.startswith(shown) and len(shown) >= min(len(moleskin_text), 2000)
 
 
 @pytest.mark.parametrize(
@@ -1861,13 +2492,10 @@ def test_the_regular_backblast_updates_downrange_copies_only_when_edited(
     cross_post = MagicMock()
     monkeypatch.setattr("features.backblast.cross_post_downrange", cross_post)
 
-    _post_scheduled_backblast(
-        submission_body, posting_context, region_record, edit=edit, meta={"downrange_posts": [{"team_id": "T"}]}
-    )
+    _post_scheduled_backblast(submission_body, posting_context, region_record, edit=edit)
 
     kwargs = cross_post.call_args.kwargs
     assert kwargs["update_existing"] is update_existing
-    assert kwargs["existing_posts"] == [{"team_id": "T"}]
     # The region's name is looked up from its org, with the workspace's name as the fallback.
     assert kwargs["region_name"] is None
     assert kwargs["fallback_region_name"] == "Test Workspace"
@@ -1895,7 +2523,7 @@ def test_a_failed_destination_lookup_skips_only_that_region():
     with (
         patch("features.backblast.DbManager") as db_manager,
         patch("features.backblast.slack_client_for_team", return_value=client),
-        patch("features.backblast.record_downrange_posts", record),
+        patch("features.backblast.record_cross_post", record),
         patch("features.backblast.time.sleep"),
     ):
         db_manager.find_records.return_value = users
@@ -1907,13 +2535,13 @@ def test_a_failed_destination_lookup_skips_only_that_region():
             event_region_id=10,
             region_name="Home Region",
             user_ids=[2, 4],
-            existing_posts=[],
             update_existing=False,
             title="Workout",
             image_alt_text="Workout",
             the_date=datetime.date(2026, 10, 5),
             ao_name="The AO",
             q_name="Q",
+            poster_name="Q",
             coqs_names="",
             pax_names="User 2, User 4",
             fngs_formatted="",
@@ -1926,7 +2554,7 @@ def test_a_failed_destination_lookup_skips_only_that_region():
 
     client.chat_postMessage.assert_called_once()
     assert "<!here>" not in client.chat_postMessage.call_args.kwargs["blocks"][0]["text"]["text"]
-    record.assert_called_once_with(42, [{"team_id": "T_DR", "channel": "C_DR", "ts": "999.000"}])
+    record.assert_called_once_with(42, 1, "C_DR", "999.000")
 
 
 def test_downrange_copies_follow_the_regions_saved_settings_over_the_cache(monkeypatch):

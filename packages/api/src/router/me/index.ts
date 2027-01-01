@@ -1,5 +1,11 @@
 import { lockHomeRegion } from "../../lib/lock-home-region";
-import { getPgError } from "../../lib/user";
+import {
+  preferenceInputSchema,
+  preferencesSchema,
+  readPreferences,
+  savePreference,
+} from "../../lib/preferences";
+import { getPgError, storedTimestampText } from "../../lib/user";
 import { logError } from "../../logger";
 import {
   rejectStravaMetadata,
@@ -161,8 +167,8 @@ async function fetchFullProfile(db: AppDb, userId: number) {
       emergencyPhone: schema.users.emergencyPhone,
       emergencyNotes: schema.users.emergencyNotes,
       status: schema.users.status,
-      created: schema.users.created,
-      updated: schema.users.updated,
+      created: storedTimestampText(schema.users.created),
+      updated: storedTimestampText(schema.users.updated),
     })
     .from(schema.users)
     .where(eq(schema.users.id, userId));
@@ -363,6 +369,40 @@ export const meRouter = {
 
       const user = await fetchFullProfile(ctx.db, userId);
       return { user };
+    }),
+
+  preferences: personalUserProcedure
+    .meta({ actsForUser: true })
+    .route({
+      method: "GET",
+      path: "/preferences",
+      tags: ["Me"],
+      summary: "Get own preferences",
+      description:
+        "Return the authenticated user's preferences, with the default for anything they never set. " +
+        "Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+    })
+    .output(z.object({ preferences: preferencesSchema }))
+    .handler(async ({ context: ctx }) => ({
+      preferences: await readPreferences(ctx.db, ctx.session!.id),
+    })),
+
+  setPreference: personalUserProcedure
+    .meta({ actsForUser: true })
+    .input(preferenceInputSchema)
+    .route({
+      method: "PUT",
+      path: "/preferences/{key}",
+      tags: ["Me"],
+      summary: "Set one of your own preferences",
+      description:
+        "Save one preference of the authenticated user and return them all. Repeating it changes nothing. A value of the wrong shape returns BAD_REQUEST. " +
+        "Accepts calls made on behalf of a user by an API key whose act-for-users grant is on F3 Nation.",
+    })
+    .output(z.object({ preferences: preferencesSchema }))
+    .handler(async ({ context: ctx, input }) => {
+      await savePreference(ctx.db, ctx.session!.id, input);
+      return { preferences: await readPreferences(ctx.db, ctx.session!.id) };
     }),
 
   /**

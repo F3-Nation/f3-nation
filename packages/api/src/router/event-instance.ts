@@ -20,15 +20,18 @@ import {
   schema,
   sql,
 } from "@acme/db";
+import { backblastDismissals } from "@acme/db/schema/schema";
 import { SeriesException } from "@acme/shared/app/enums";
 import {
   arrayOrSingle,
   getFullAddress,
   queryBooleanSchema,
 } from "@acme/shared/app/functions";
+import { Permission } from "@acme/shared/app/permissions";
 
 import { checkHasRoleOnOrg } from "../check-has-role-on-org";
 import { captureEventWeather, saveBackblast } from "../lib/backblast";
+import { reassignEventInstances } from "../lib/event-instance-reassign";
 import { paginationFields, resolvePagination } from "../lib/pagination";
 import {
   canRestoreWorkout,
@@ -39,8 +42,10 @@ import {
 import { logWarn } from "../logger";
 import { orgAndAncestorsAreActive } from "../org-activity";
 import { logIfOrgTreeExceedsMaxDepth } from "../org-tree";
+import type { Context } from "../shared";
 import {
   editorProcedure,
+  permissionProcedure,
   protectedProcedure,
   publicReadProcedure,
 } from "../shared";
@@ -158,12 +163,19 @@ const backblastTsField = z
   .nullable()
   .describe("Slack timestamp of the posted backblast, or null if none");
 
-// The list is public, so its filters reject what Postgres would otherwise
-// turn into a 500: ids outside the int4 range and unbounded id lists.
+// Rejects what Postgres would otherwise turn into a 500: ids outside the int4
+// range and, with MAX_FILTER_IDS, unbounded id lists.
 const dbIdSchema = z.coerce.number().int().min(1).max(2_147_483_647);
-// Above any region or AO selection the admin filters can make, while keeping
-// an anonymous request's IN list small.
+// Above any list a real request sends, while keeping an anonymous request's IN
+// list small.
 const MAX_FILTER_IDS = 1000;
+// Bounds how many rows one reassign call locks and rewrites.
+const MAX_REASSIGN_IDS = 1000;
+const backblastDismissalKindSchema = z
+  .enum(backblastDismissals.kind.enumValues)
+  .describe(
+    "`already_posted`: the Q says the backblast was already posted, so reminders stop. `removed_from_list`: the workout is taken off its region's list of missing backblasts",
+  );
 
 // A YYYY-MM-DD date Postgres can store: it rejects year 0000, which the ISO
 // format allows, and would fail the query with a 500.
@@ -176,6 +188,93 @@ const idListSchema = z.preprocess(
   (val) => (val === undefined || Array.isArray(val) ? val : [val]),
   z.array(dbIdSchema).max(MAX_FILTER_IDS),
 );
+
+/**
+ * Without this, an unknown id violates the link table's foreign key and the
+ * caller gets a 500. Checks existence only, so a retired type passes, newly
+ * added or not. A check for active types must skip those the instance already
+ * has, or it would block unrelated edits to that instance.
+ */
+async function assertEventTypesExist(
+  db: Context["db"],
+  ids: number[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const existing = await db
+    .select({ id: schema.eventTypes.id })
+    .from(schema.eventTypes)
+    .where(inArray(schema.eventTypes.id, ids));
+  const existingIds = new Set(existing.map(({ id }) => id));
+  const missing = new Set(ids.filter((id) => !existingIds.has(id)));
+  if (missing.size > 0) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event type not found: ${[...missing].join(", ")}`,
+    });
+  }
+}
+
+/**
+ * Refuses an event tag that doesn't exist, which would otherwise violate the
+ * link table's foreign key and return a 500. A newly assigned tag must also be
+ * active and either nation-wide (no `specificOrgId`) or specific to `orgId` or
+ * its parent. A tag the instance already has skips that second check: the
+ * Slackbot sends it back when it saves other changes.
+ *
+ * Call it in the saving transaction, after locking the host AO and then the
+ * instance, so the AO's region, the instance's tag and the tag itself can't
+ * change before the save commits.
+ */
+async function assertEventTagAssignable(
+  tx: Pick<Context["db"], "select">,
+  {
+    eventTagId,
+    instanceId,
+    orgId,
+  }: { eventTagId: number; instanceId: number | undefined; orgId: number },
+): Promise<void> {
+  const [tag] = await tx
+    .select({
+      isActive: schema.eventTags.isActive,
+      specificOrgId: schema.eventTags.specificOrgId,
+    })
+    .from(schema.eventTags)
+    .where(eq(schema.eventTags.id, eventTagId))
+    .for("share");
+  if (!tag) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag not found: ${eventTagId}`,
+    });
+  }
+
+  if (instanceId != null) {
+    const link = schema.eventTagsXEventInstances;
+    const [linked] = await tx
+      .select({ eventTagId: link.eventTagId })
+      .from(link)
+      .where(
+        and(
+          eq(link.eventInstanceId, instanceId),
+          eq(link.eventTagId, eventTagId),
+        ),
+      );
+    if (linked) return;
+  }
+
+  const [org] = await tx
+    .select({ parentId: schema.orgs.parentId })
+    .from(schema.orgs)
+    .where(eq(schema.orgs.id, orgId));
+  const isAvailable =
+    tag.isActive &&
+    (tag.specificOrgId == null ||
+      tag.specificOrgId === orgId ||
+      tag.specificOrgId === org?.parentId);
+  if (!isAvailable) {
+    throw new ORPCError("BAD_REQUEST", {
+      message: `Event tag is retired or not available to this org: ${eventTagId}`,
+    });
+  }
+}
 
 // The series an instance belongs to. Queries that use `publicInstanceFilter`
 // left-join it on the instance's seriesId.
@@ -859,18 +958,19 @@ export const eventInstanceRouter = {
         orgId: z.coerce.number(),
         seriesId: z.coerce.number().nullish(), // Link to series if this is a series instance
         seriesException: z.enum(SeriesException).nullish(), // Exception type for series instances
-        startDate: z.string(),
-        endDate: z.string().nullish(),
+        startDate: dbDateSchema,
+        endDate: dbDateSchema.nullish(),
         startTime: z.string().nullish(),
         endTime: z.string().nullish(),
         highlight: z.boolean().optional(),
         meta: z.record(z.string(), z.unknown()).nullish(),
         isPrivate: z.boolean().optional(),
         eventTypeIds: z
-          .array(z.coerce.number())
+          .array(dbIdSchema)
+          .max(MAX_FILTER_IDS)
           .optional()
           .describe(
-            "Event types to associate. An empty array clears the association; omit the field to leave it untouched.",
+            `Event types to associate (at most ${MAX_FILTER_IDS}). An empty array clears the association; omit the field to leave it untouched.`,
           ),
         // Legacy single-event-type field. The Slackbot (and any other existing
         // API client) still posts `eventTypeId`, so keep accepting it — dropping
@@ -878,9 +978,16 @@ export const eventInstanceRouter = {
         // means "not provided", matching the pre-`eventTypeIds` behaviour.
         eventTypeId: z.coerce
           .number()
+          .int()
+          .min(0)
+          .max(2_147_483_647)
           .optional()
           .describe("Deprecated: use `eventTypeIds`. A single event type id."),
-        eventTagId: z.coerce.number().nullish(),
+        eventTagId: dbIdSchema
+          .nullish()
+          .describe(
+            "Event tag to associate. Null clears the association; omit the field to leave it untouched.",
+          ),
         preblast: z.string().nullish(),
         preblastRich: z.record(z.string(), z.unknown()).nullish(),
         preblastTs: z.number().nullish(),
@@ -1017,6 +1124,7 @@ export const eventInstanceRouter = {
       const resolvedEventTypeIds =
         input.eventTypeIds ??
         (legacyEventTypeId != null ? [legacyEventTypeId] : []);
+      await assertEventTypesExist(ctx.db, resolvedEventTypeIds);
 
       // An omitted name keeps the stored one; an empty or blank name asks for
       // the default, so callers can reset a custom name.
@@ -1094,6 +1202,26 @@ export const eventInstanceRouter = {
       } = input;
 
       const result = await ctx.db.transaction(async (tx) => {
+        // AO moves lock the AO before its series and workouts, so lock host AOs
+        // first here too. Leave a region unlocked: a move updates its AO count
+        // last, so locking it here could deadlock. If a region changes areas after
+        // the tag check, the result is the same as if it changed after the save.
+        if (eventTagId != null) {
+          await tx
+            .select({ id: schema.orgs.id })
+            .from(schema.orgs)
+            .where(
+              and(
+                inArray(schema.orgs.id, [
+                  input.orgId,
+                  placement?.orgId ?? input.orgId,
+                ]),
+                eq(schema.orgs.orgType, "ao"),
+              ),
+            )
+            .orderBy(asc(schema.orgs.id))
+            .for("share");
+        }
         const target =
           input.seriesId === undefined ? existingSeriesId : input.seriesId;
         const instance = schema.eventInstances;
@@ -1151,6 +1279,13 @@ export const eventInstanceRouter = {
             target != null && target === existingSeriesId
               ? originalSlot(current, input.startDate)
               : null;
+        }
+        if (eventTagId != null) {
+          await assertEventTagAssignable(tx, {
+            eventTagId,
+            instanceId: input.id,
+            orgId: input.orgId,
+          });
         }
         if (moved && target != null) {
           void logIfOrgTreeExceedsMaxDepth(ctx.db);
@@ -1344,6 +1479,49 @@ export const eventInstanceRouter = {
       }),
     ),
 
+  dismissBackblast: permissionProcedure(Permission.EntitiesManage)
+    .input(
+      z.object({
+        id: dbIdSchema.describe("The workout to stop chasing"),
+        kind: backblastDismissalKindSchema,
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/id/{id}/backblast-dismissal",
+      tags: ["event-instance"],
+      summary: "Stop chasing a workout's missing backblast",
+      description:
+        "Records one way a workout's missing backblast should no longer be chased. The two kinds are separate: neither implies the other. Works for any workout, active or not. Repeating a call succeeds and keeps the first record. There is no way to undo a dismissal.",
+    })
+    .output(
+      z.object({
+        eventInstanceId: dbIdSchema.describe("The dismissed workout"),
+        kind: backblastDismissalKindSchema,
+      }),
+    )
+    .handler(async ({ context: ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        // The lock keeps the workout in the org that is checked until the dismissal is saved.
+        const [workout] = await tx
+          .select({ orgId: schema.eventInstances.orgId })
+          .from(schema.eventInstances)
+          .where(eq(schema.eventInstances.id, input.id))
+          .for("share");
+        if (!workout) {
+          throw new ORPCError("NOT_FOUND", { message: "Workout not found." });
+        }
+        await ctx.assertPermissionsOnOrg(workout.orgId, tx);
+
+        const dismissal = { eventInstanceId: input.id, kind: input.kind };
+        await tx
+          .insert(backblastDismissals)
+          .values(dismissal)
+          .onConflictDoNothing();
+        return dismissal;
+      }),
+    ),
+
   saveBackblast: editorProcedure
     .input(
       z.object({
@@ -1429,7 +1607,7 @@ export const eventInstanceRouter = {
       tags: ["event-instance"],
       summary: "Save a backblast",
       description:
-        "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its feels-like temperature and `paxCount`.",
+        "Saves a backblast in one transaction: the event instance's fields, its event type, and its actual (not planned) attendance, which is replaced as a whole with each attendee's attendance type: `q` for the Q, `co_q` for Co-Qs, `pax` for everyone else. Without `eventInstanceId` it first creates the event instance, with the Q's planned attendance. The event must be active; every attendee must be an active user; a location or event type the save adds must be active and in the event's region. The stored weather reading is kept, and `gloom_misery_index` is worked out from its air temperature and `paxCount`.",
     })
     .output(
       z.object({
@@ -1475,6 +1653,41 @@ export const eventInstanceRouter = {
     .handler(async ({ context: ctx, input }) => ({
       weather: await captureEventWeather(ctx, input),
     })),
+
+  reassign: editorProcedure
+    .input(
+      z.object({
+        eventInstanceIds: z
+          .array(dbIdSchema)
+          .min(1)
+          .max(MAX_REASSIGN_IDS)
+          .describe(
+            `The event instances to move, active or not (at most ${MAX_REASSIGN_IDS}). A repeated id counts once.`,
+          ),
+        aoId: dbIdSchema.describe("Org ID of the AO to move them to"),
+        eventTypeId: dbIdSchema.describe(
+          "The event type that replaces all of their current ones",
+        ),
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/reassign",
+      tags: ["event-instance"],
+      summary: "Reassign event instances to an AO",
+      description:
+        "Moves the listed event instances to an AO and replaces each one's event types with the one sent, in one transaction: if any of them is refused, none changes. Every event instance must exist, the AO must be active, and the event type must be active and either nation-wide or from the AO's region. The caller must be an editor of the AO and of every org the event instances are in now. Nothing else on an event instance changes. Repeating a call has no further effect.",
+    })
+    .output(
+      z.object({
+        reassignedCount: z
+          .number()
+          .describe(
+            "How many event instances now have that AO and event type through this call",
+          ),
+      }),
+    )
+    .handler(({ context: ctx, input }) => reassignEventInstances(ctx, input)),
 
   delete: editorProcedure
     .input(z.object({ id: z.coerce.number() }))

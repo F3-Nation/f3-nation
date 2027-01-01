@@ -427,3 +427,6 @@ WEEK_SCHEDULE_LABELS = {
 
 # AO `orgs.meta` key: True when the AO turned off the monthly summary post to its channel.
 AO_SKIP_MONTHLY_SUMMARY_META_KEY = "skip_monthly_summary"
+
+# Slack rejects a select with more options than this.
+SLACK_SELECT_OPTION_LIMIT = 100

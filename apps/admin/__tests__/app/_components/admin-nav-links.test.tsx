@@ -5,7 +5,7 @@ import { AdminNavLinks } from "~/app/_components/admin-nav-links";
 
 const auth = vi.hoisted(() => ({ isAdmin: false, isNationAdmin: false }));
 vi.mock("~/utils/hooks/use-auth", () => ({ useAuth: () => auth }));
-vi.mock("next/navigation", () => ({ usePathname: () => "/oauth-clients" }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/email-test" }));
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -13,29 +13,32 @@ beforeEach(() => {
   auth.isNationAdmin = false;
 });
 
-it.each([false, true])(
-  "keeps organization navigation and gates OAuth clients with nationAdmin=%s",
-  (isNationAdmin) => {
-    auth.isNationAdmin = isNationAdmin;
-    auth.isAdmin = isNationAdmin;
-    const view = render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
-    expect(view.container.querySelector('a[href="/regions"]')).not.toBeNull();
-    expect(view.container.querySelector('a[href="/aos"]')).not.toBeNull();
+it("shows organization navigation and Email Test to nation admins", () => {
+  auth.isNationAdmin = true;
+  auth.isAdmin = true;
+  const view = render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
 
-    const oauth = screen.queryByRole("link", { name: "OAuth Clients" });
-    if (isNationAdmin) {
-      expect(oauth?.getAttribute("href")).toBe("/oauth-clients");
-      expect(oauth?.className).toContain("bg-muted");
-      for (const href of ["/the-nation", "/sectors", "/areas"]) {
-        expect(
-          view.container.querySelector(`a[href="${href}"]`),
-        ).not.toBeNull();
-      }
-    } else {
-      expect(oauth).toBeNull();
-    }
-  },
-);
+  const emailTest = screen.getByRole("link", { name: "Email Test" });
+  expect(emailTest.getAttribute("href")).toBe("/email-test");
+  expect(emailTest.className).toContain("bg-muted");
+  for (const href of [
+    "/regions",
+    "/aos",
+    "/the-nation",
+    "/sectors",
+    "/areas",
+  ]) {
+    expect(view.container.querySelector(`a[href="${href}"]`)).not.toBeNull();
+  }
+});
+
+it("keeps organization navigation and hides Email Test from other users", () => {
+  const view = render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
+
+  expect(view.container.querySelector('a[href="/regions"]')).not.toBeNull();
+  expect(view.container.querySelector('a[href="/aos"]')).not.toBeNull();
+  expect(screen.queryByRole("link", { name: "Email Test" })).toBeNull();
+});
 
 it("hides API Keys from editors while preserving other navigation", () => {
   render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
@@ -56,9 +59,17 @@ it.each([
   expect(
     screen.getByRole("link", { name: "API Keys" }).getAttribute("href"),
   ).toBe("/api-keys");
-  expect(Boolean(screen.queryByRole("link", { name: "OAuth Clients" }))).toBe(
+  expect(Boolean(screen.queryByRole("link", { name: "Email Test" }))).toBe(
     isNationAdmin,
   );
+});
+
+it("offers Nation admins no OAuth Clients link", () => {
+  auth.isAdmin = true;
+  auth.isNationAdmin = true;
+  render(<AdminNavLinks mapUrl="https://map.example.invalid" />);
+
+  expect(screen.queryByRole("link", { name: "OAuth Clients" })).toBeNull();
 });
 
 it("renders internal routes as same-tab links to their admin paths", () => {

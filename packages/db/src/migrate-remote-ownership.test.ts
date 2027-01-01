@@ -67,3 +67,35 @@ describe("readOwnershipGaps and the codex schema", () => {
     expect(await asMigrator()).toMatchObject({ n: 0, missing: "" });
   });
 });
+
+describe("readOwnershipGaps and the identity schema", () => {
+  const asMigrator = async () => {
+    await db.exec("SET ROLE migrator");
+    try {
+      return await readOwnershipGaps(ro);
+    } finally {
+      await db.exec("RESET ROLE");
+    }
+  };
+
+  beforeEach(async () => {
+    await db.exec("RESET ROLE");
+    await db.exec("DROP SCHEMA IF EXISTS identity CASCADE");
+    await db.exec("DROP SCHEMA IF EXISTS codex CASCADE");
+  });
+
+  it("reports identity tables the login cannot own", async () => {
+    await db.exec(`
+      CREATE ROLE app_auth;
+      CREATE SCHEMA identity;
+      GRANT ALL ON SCHEMA identity TO migrator;
+      CREATE TABLE identity.session (id int);
+      ALTER TABLE identity.session OWNER TO app_auth;
+    `);
+    try {
+      expect(await asMigrator()).toMatchObject({ n: 1, owners: "app_auth" });
+    } finally {
+      await db.exec("DROP SCHEMA identity CASCADE; DROP ROLE app_auth");
+    }
+  });
+});

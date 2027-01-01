@@ -16,8 +16,10 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from features.achievements import AchievementService
 from tests import postgres_fixture
 from utilities import constants
+from utilities.database.orm import SlackSettings
 from utilities.slack_tokens import refresh
 from utilities.slack_tokens.crypto import TokenDecryptError, decrypt_refresh_token, encrypt_refresh_token
 
@@ -647,3 +649,40 @@ def test_rotation_client_times_out_before_the_lock(monkeypatch):
     monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret")
 
     assert refresh._rotator().client.timeout == 3
+
+
+def test_refresh_during_an_award_keeps_the_stored_token(isolated_postgres, rotator, caplog):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    before = _row(isolated_postgres)
+
+    with AchievementService.workspace_held(SlackSettings(team_id=TEAM_ID, org_id=1)):
+        bot = refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=refresh.STORE_WINDOW_MINUTES, path="test")
+
+    assert rotator.calls == 0
+    assert bot.bot_token == STORED_TOKEN
+    assert _row(isolated_postgres) == before
+    assert _events(caplog) == ["slack.token.lock_timeout"]
+
+
+def test_award_waits_for_a_refresh_without_blocking_its_save(isolated_postgres):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    held = threading.Event()
+
+    def award():
+        with AchievementService.workspace_held(SlackSettings(team_id=TEAM_ID, org_id=1)):
+            held.set()
+
+    thread = threading.Thread(target=award)
+    with refresh.locked_row(TEAM_ID) as row:
+        thread.start()
+        deadline = time.monotonic() + 10
+        with isolated_postgres.connect() as connection:
+            while not connection.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted")):
+                assert time.monotonic() < deadline, "the award never waited for the token lock"
+                time.sleep(0.02)
+        assert not held.is_set()
+        refresh.write_locked_row(row, _offered(expires_at=_now() + timedelta(hours=12)), path="test")
+    thread.join(timeout=30)
+
+    assert held.is_set()
+    assert _row(isolated_postgres)["bot_token"] == NEW_TOKEN
