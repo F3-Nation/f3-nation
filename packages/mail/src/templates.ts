@@ -104,7 +104,7 @@ export const templateRenderers: {
         <div class="field-value">${escapeHtml(data.typeName)}</div>
 
         <div class="field-label">What you wrote:</div>
-        <div class="field-value" style="white-space: pre-wrap">${escapeHtml(data.message)}</div>
+        <div class="field-value" style="white-space: pre-wrap; overflow-wrap: anywhere">${escapeHtml(data.message)}</div>
 ${
   data.url
     ? `
