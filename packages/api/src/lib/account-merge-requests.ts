@@ -328,7 +328,14 @@ export const getMergeRequest = async (
         requestId === undefined ? undefined : eq(requests.id, requestId),
       ),
     )
-    .orderBy(desc(requests.id))
+    // A merge moves the old accounts' requests here as it completes its own, so
+    // they share its time and one of them can have a higher id.
+    .orderBy(
+      desc(eq(requests.status, "open")),
+      desc(requests.updated),
+      desc(eq(requests.status, "completed")),
+      desc(requests.id),
+    )
     .limit(1);
   if (!request) {
     if (requestId !== undefined) throw notFound();
