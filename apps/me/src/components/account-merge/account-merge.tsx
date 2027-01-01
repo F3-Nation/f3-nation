@@ -152,6 +152,9 @@ export function AccountMerge({ email, initialRequest }: AccountMergeProps) {
   const requestId = request.id;
   const slack = request.emails.flatMap((row) => row.slack ?? []);
   const allProven = request.emails.every((row) => isEmailProven(row));
+  const onlyWaiting = request.emails.every(
+    (row) => isEmailProven(row) || row.status === "override_hold",
+  );
   const slackBlocks = slack.some(isSlackBlocking);
 
   return (
@@ -201,7 +204,9 @@ export function AccountMerge({ email, initialRequest }: AccountMergeProps) {
           <p id="merge-blocked" className="text-sm text-muted-foreground">
             {allProven
               ? "You can merge once no Slack profile uses an old email."
-              : "You can merge once every old email is proven."}
+              : onlyWaiting
+                ? "You can merge once the hold on every old email has ended."
+                : "You can merge once every old email is proven."}
           </p>
         )}
         <div className="flex flex-wrap gap-2">

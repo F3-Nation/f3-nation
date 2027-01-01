@@ -103,8 +103,8 @@ export function Preview({
       <CardContent className="space-y-4 text-sm [overflow-wrap:anywhere]">
         {partial && (
           <p>
-            This covers only the emails you have proven so far. Prove the others
-            to see the rest.
+            This covers only the emails that are proven so far. The rest is
+            added as the others are proven.
           </p>
         )}
         <section className="space-y-2">

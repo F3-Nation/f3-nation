@@ -180,6 +180,9 @@ export const lockOwnRequest = async (
     .for("update");
   if (!request) throw notFound();
   if (request.status !== "open") throw requestClosed(request.status);
+  // Its time can run out after the caller's own expireRequests().
+  if (new Date(toIso(request.expiresAt)) <= new Date())
+    throw requestClosed("expired");
   return request;
 };
 
@@ -257,6 +260,30 @@ export const mergeRequestSchema = z.object({
 });
 export type MergeRequest = z.infer<typeof mergeRequestSchema>;
 
+/** What the requester sees of a request. */
+export const viewRequest = (
+  request: RequestRow,
+  rows: EmailRow[],
+  summary: MergeRequest["summary"],
+): MergeRequest => ({
+  id: request.id,
+  status: request.status,
+  expiresAt: toIso(request.expiresAt),
+  slackCheckedAt: request.slackCheckedAt && toIso(request.slackCheckedAt),
+  emails: rows.map((row) => ({
+    email: row.oldEmail,
+    status: row.status,
+    codeExpiresAt: row.codeExpiresAt && toIso(row.codeExpiresAt),
+    holdUntil: row.overrideHoldUntil && toIso(row.overrideHoldUntil),
+    // Workspace names say where someone posts, so they wait for proof too.
+    slack:
+      isProven(row) && row.slackResult !== null
+        ? slackResultSchema.parse(row.slackResult)
+        : null,
+  })),
+  summary,
+});
+
 const readRequest = async (
   db: AppDb,
   request: RequestRow,
@@ -293,24 +320,7 @@ const readRequest = async (
     if (!kept) throw notFound();
     summary = await previewMerge(db, { kept, olds, requestId: request.id });
   }
-  return {
-    id: request.id,
-    status: request.status,
-    expiresAt: toIso(request.expiresAt),
-    slackCheckedAt: request.slackCheckedAt && toIso(request.slackCheckedAt),
-    emails: rows.map((row) => ({
-      email: row.oldEmail,
-      status: row.status,
-      codeExpiresAt: row.codeExpiresAt && toIso(row.codeExpiresAt),
-      holdUntil: row.overrideHoldUntil && toIso(row.overrideHoldUntil),
-      // Workspace names say where someone posts, so they wait for proof too.
-      slack:
-        isProven(row) && row.slackResult !== null
-          ? slackResultSchema.parse(row.slackResult)
-          : null,
-    })),
-    summary,
-  };
+  return viewRequest(request, rows, summary);
 };
 
 /** The caller's own request by id, or their latest one; null if none. */
@@ -330,11 +340,13 @@ export const getMergeRequest = async (
       ),
     )
     // A merge moves the old accounts' requests here as it completes its own, so
-    // they share its time and one of them can have a higher id.
+    // they share its time and one of them can have a higher id. Its own was
+    // checked with Slack, or created by an admin, later than any of theirs.
     .orderBy(
       desc(eq(requests.status, "open")),
       desc(requests.updated),
       desc(eq(requests.status, "completed")),
+      desc(sql`greatest(${requests.created}, ${requests.slackCheckedAt})`),
       desc(requests.id),
     )
     .limit(1);
