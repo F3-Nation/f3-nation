@@ -33,6 +33,7 @@ from tests.attendance_type_db import (
     SLACK_IDS,
     TEAM_ID,
     create_schema,
+    dismiss,
     seed_event,
 )
 from utilities.database import special_queries
@@ -249,9 +250,10 @@ def test_a_role_in_another_region_does_not_allow_removal(db, region_record, role
 
 
 @pytest.mark.parametrize("role", ROLES)
-def test_an_admin_or_site_q_can_remove_a_workout_from_the_list(db, region_record, role):
+def test_an_admin_or_site_q_can_remove_a_workout_from_the_list(db, region_record, role, monkeypatch):
     _seed_missing_backblast(db)
     ROLES[role](db, PAX_USER)
+    monkeypatch.setattr(backblast, "dismiss_backblast", lambda event_id, kind: dismiss(db, event_id, kind))
 
     view = _view(_tap(PAX_USER, "Remove from List", region_record))
 

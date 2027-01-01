@@ -15,6 +15,7 @@ import requests
 from f3_data_models.models import (
     EventInstance,
     Org,
+    QLineupPost,
     Series_Exception,
     SlackSpace,
 )
@@ -22,8 +23,7 @@ from f3_data_models.utils import DbManager, session_scope
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.models.metadata import Metadata
-from sqlalchemy import cast, func, or_, update
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import or_, select
 
 from infrastructure.api_client import get_api_attendance_repository
 from infrastructure.api_client.exceptions import F3ApiError
@@ -337,7 +337,7 @@ def send_q_lineup_message(
     a reply that is not JSON or cannot be decoded, or Slack's internal_error or fatal_error is retried
     only when updating a message that already exists. A new post is not sent again: the first try may
     already be in the channel. Any other error raises, so a database error cannot post the lineup twice.
-    A failed write of the new message's ts is logged and does not post again.
+    A new message is saved as a `QLineupPost`; a failed save is logged and does not post again.
     """
     calendar_button_block = ActionsBlock(
         elements=[
@@ -467,7 +467,7 @@ def send_q_lineup_message(
         if posted_ts:
             # Outside the retry loop: a failed save must not post the lineup a second time.
             try:
-                _record_lineup_ts(org.id, posted_ts)
+                _record_lineup_post(org.id, slack_settings, channel_id, posted_ts, week_start, week_end)
             except Exception as e:
                 log_error_event(
                     logging.getLogger(__name__),
@@ -475,17 +475,28 @@ def send_q_lineup_message(
                     e,
                     team_id=slack_settings.team_id,
                     org_id=org.id,
+                    channel_id=channel_id,
+                    slack_ts=posted_ts,
                 )
     return True
 
 
-def _record_lineup_ts(org_id: int, ts: str) -> None:
-    """Merge ``q_lineup_ts`` into the org's current ``meta`` row, leaving every other key as stored now."""
+def _record_lineup_post(
+    org_id: int, slack_settings: SlackSettings, channel_id: str, slack_ts: str, start_date: date, end_date: date
+) -> None:
+    """Save the lineup message posted for the org, with the first and last dates it covers."""
     with session_scope() as session:
-        session.execute(
-            update(Org)
-            .where(Org.id == org_id)
-            .values(meta=func.coalesce(Org.meta, cast({}, JSONB)).op("||")(func.jsonb_build_object("q_lineup_ts", ts)))
+        space_id = session.scalars(select(SlackSpace.id).where(SlackSpace.team_id == slack_settings.team_id)).one()
+        session.add(
+            QLineupPost(
+                org_id=org_id,
+                slack_space_id=space_id,
+                channel_id=channel_id,
+                slack_ts=slack_ts,
+                start_date=start_date,
+                end_date=end_date,
+                send_method=slack_settings.send_q_lineups_method,
+            )
         )
 
 

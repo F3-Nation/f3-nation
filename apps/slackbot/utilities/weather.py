@@ -19,23 +19,16 @@ def round_half_up(value: float) -> int:
     return int(math.floor(value + 0.5))
 
 
-def feels_like_f(weather: Optional[dict]) -> Optional[float]:
-    """The captured feels-like temperature, or the air temperature when the source gave none."""
-    if not weather or weather.get("status") != "captured":
-        return None
-    feels_like = weather.get("feels_like_f")
-    return feels_like if feels_like is not None else weather.get("temperature_f")
-
-
 def gloom_misery_index(temperature_f: Optional[float], pax_count: int) -> Optional[int]:
-    """Degrees below freezing (whole °F, as displayed) plus the PAX count; None at or above freezing.
+    """Degrees below freezing (whole °F, as displayed) plus the PAX count; None above freezing.
 
-    Pass the feels-like temperature (`feels_like_f`): the GMI measures how cold it felt.
+    At exactly freezing it is the PAX count alone. Pass the air temperature: F3 defines the GMI on
+    the actual temperature, so the feels-like one never counts.
     """
     if temperature_f is None:
         return None
     degrees_below = FREEZING_F - round_half_up(temperature_f)
-    if degrees_below <= 0:
+    if degrees_below < 0:
         return None
     return degrees_below + pax_count
 
@@ -63,7 +56,7 @@ def _emoji_for(description: Optional[str]) -> str:
 
 
 def weather_lines(weather: Optional[dict], pax_count: int, *, show_gloom_index: bool, bold: bool = True) -> list[str]:
-    """Backblast lines for a captured weather record: conditions, plus the Gloom Misery Index below freezing.
+    """Backblast lines for a captured weather record: conditions, plus the Gloom Misery Index at or below freezing.
 
     `show_gloom_index` adds the Gloom Misery Index line when it applies. `bold` wraps the labels in
     Slack mrkdwn and escapes the description; pass False for plain text.
@@ -86,7 +79,7 @@ def weather_lines(weather: Optional[dict], pax_count: int, *, show_gloom_index: 
         parts.append(f'{precipitation:.2f}" precip')
     lines = [f"{label('WEATHER')}: {', '.join(parts)}"]
 
-    gmi = gloom_misery_index(feels_like, pax_count) if show_gloom_index else None
+    gmi = gloom_misery_index(temperature, pax_count) if show_gloom_index else None
     if gmi is not None:
         lines.append(f"{label('GLOOM MISERY INDEX')}: 🥶 {gmi}")
     return lines

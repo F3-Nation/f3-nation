@@ -421,7 +421,7 @@ describe("Event Instance backblast procedures", () => {
         Notes: "edited",
         admin: "latest",
         weather: CAPTURED,
-        gloom_misery_index: 16,
+        gloom_misery_index: 7,
         downrange_posts: ["new"],
       };
       expect(result.meta).toEqual(meta);
@@ -647,11 +647,11 @@ describe("Event Instance backblast procedures", () => {
         }),
       );
 
-      // Feels like 19.4°F rounds to 19: 13° below freezing plus 5 PAX.
+      // 28°F is 4° below freezing, plus 5 PAX. The 19.4°F feels-like isn't used.
       const expectedMeta = {
         "Custom Field": "value",
         weather: CAPTURED,
-        gloom_misery_index: 18,
+        gloom_misery_index: 9,
       };
       expect(result.meta).toEqual(expectedMeta);
       expect((await eventInstanceRow(s.event.id)).meta).toEqual(expectedMeta);
@@ -671,11 +671,15 @@ describe("Event Instance backblast procedures", () => {
       expect((await eventInstanceRow(s.event.id)).meta).toEqual({ Other: 1 });
     });
 
-    it("stores no GMI when the stored reading is not below freezing", async () => {
+    it("stores no GMI above freezing, even when it felt colder", async () => {
       const s = await scheduledSetup();
       await db
         .update(schema.eventInstances)
-        .set({ meta: { weather: { ...CAPTURED, feels_like_f: 40 } } })
+        .set({
+          meta: {
+            weather: { ...CAPTURED, temperature_f: 35, feels_like_f: 27 },
+          },
+        })
         .where(eq(schema.eventInstances.id, s.event.id));
       await editorOf(s.region);
 
@@ -684,7 +688,7 @@ describe("Event Instance backblast procedures", () => {
       );
 
       expect(result.meta).toEqual({
-        weather: { ...CAPTURED, feels_like_f: 40 },
+        weather: { ...CAPTURED, temperature_f: 35, feels_like_f: 27 },
       });
     });
 

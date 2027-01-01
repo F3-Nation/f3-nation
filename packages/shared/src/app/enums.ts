@@ -19,6 +19,29 @@ export type IsActiveStatus = (typeof IsActiveStatus)[number];
 export const UpdateRequestStatus = ["pending", "approved", "rejected"] as const;
 export type UpdateRequestStatus = (typeof UpdateRequestStatus)[number];
 
+/**
+ * A self-service account merge request (docs/specs/account-merge.md). Only
+ * `open` is active, and a user has at most one open request.
+ */
+export const AccountMergeRequestStatus = [
+  "open",
+  "cancelled",
+  "declined",
+  "expired",
+  "completed",
+] as const;
+export type AccountMergeRequestStatus =
+  (typeof AccountMergeRequestStatus)[number];
+
+/** Where one old email of a merge request stands in proving ownership. */
+export const AccountMergeEmailStatus = [
+  "awaiting_code",
+  "verified",
+  "declined",
+  "override_hold",
+] as const;
+export type AccountMergeEmailStatus = (typeof AccountMergeEmailStatus)[number];
+
 // Ordered leaf (ao) -> root (nation). Array order is load-bearing: rank
 // (see org-hierarchy.ts) derives from index, and the index order must match
 // the Postgres "org_type" enum's declared sort order (packages/db/drizzle

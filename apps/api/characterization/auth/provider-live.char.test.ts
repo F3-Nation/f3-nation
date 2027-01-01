@@ -212,8 +212,8 @@ describe.runIf(authTarget)("apps/auth provider contract (live)", () => {
         for (const member of ["kid", "n", "e"] as const) {
           expect(typeof key[member]).toBe("string");
         }
-        if (key.alg !== undefined) expect(key.alg).toBe(ACCESS_TOKEN_ALG);
-        if (key.use !== undefined) expect(key.use).toBe("sig");
+        expect([undefined, ACCESS_TOKEN_ALG]).toContain(key.alg);
+        expect([undefined, "sig"]).toContain(key.use);
         for (const member of PRIVATE_JWK_MEMBERS) {
           expect(key).not.toHaveProperty(member);
         }
