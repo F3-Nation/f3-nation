@@ -12,16 +12,18 @@ Decrypt the refresh token only where it is sent to Slack or re-encrypted. Every
 hold it.
 """
 
+import asyncio
+import json
 import logging
 import os
 import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from http.client import BadStatusLine, IncompleteRead
 from typing import Iterator, Optional, Tuple
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 
+import aiohttp
 from f3_data_models.models import SlackSpace
 from f3_data_models.utils import session_scope
 from slack_sdk import WebClient
@@ -43,7 +45,7 @@ SWEEP_WINDOW_MINUTES = 180
 ROTATED_SAVE_RETRIES = 2
 
 _AMBIGUOUS_STATUSES = (200, 500, 502, 503, 504)
-_RENEWAL_TIMEOUT_SECONDS = 1
+_MIN_RETRY_SECONDS = 1
 _RENEWAL_BUDGET_SECONDS = 2.5
 
 _LOCK_TIMEOUT_PGCODE = "55P03"
@@ -101,25 +103,49 @@ def oauth_web_client(**kwargs) -> WebClient:
 class _RenewalClient(WebClient):
     """Validate the raw response before TokenRotator coerces expiry or treats a missing token type as no rotation."""
 
+    deadline: float
+
+    async def _post(self, url, args):
+        # A socket inactivity timeout restarts on each read. Bound headers and the entire body together.
+        async with asyncio.timeout(self.deadline - time.monotonic()), aiohttp.ClientSession() as session:
+            async with session.post(
+                url, data=args["params"], headers=args["headers"], proxy=self.proxy, allow_redirects=False
+            ) as response:
+                if response.status not in _AMBIGUOUS_STATUSES:
+                    return {"status": response.status, "headers": {}, "body": "{}"}
+                body = await response.read()
+                return {"status": response.status, "headers": {}, "body": body.decode("utf-8")}
+
     def _perform_urllib_http_request(self, *, url, args):
-        response = super()._perform_urllib_http_request(url=url, args=args)
-        # SlackResponse assumes decoded JSON has .get(). Preserve status for the SDK's error path.
-        body = response.get("body")
-        if not isinstance(body, str) or not body.lstrip().startswith("{"):
+        # Close the loop without waiting for an outstanding DNS lookup. No HTTP task outlives the lock.
+        loop = asyncio.new_event_loop()
+        try:
+            response = loop.run_until_complete(self._post(url, args))
+        except (aiohttp.ClientSSLError, aiohttp.ClientConnectorDNSError, aiohttp.ClientProxyConnectionError):
+            raise SlackClientError("Slack connection failed") from None
+        except (aiohttp.ClientConnectionError, aiohttp.ClientPayloadError, UnicodeDecodeError, TimeoutError):
+            raise IncompleteRotation() from None
+        except aiohttp.ClientResponseError as error:
+            if not error.status:
+                raise IncompleteRotation() from None
+            raise SlackClientError("Slack rejected renewal") from None
+        except aiohttp.ClientError:
+            raise SlackClientError("Slack renewal failed") from None
+        finally:
+            loop.close()
+        # SlackResponse expects an object. Keep unreadable responses distinct from a decoded rejection.
+        try:
+            decoded = json.loads(response["body"])
+        except json.JSONDecodeError:
+            decoded = None
+        if not isinstance(decoded, dict):
             response["body"] = "{}"
         return response
 
     def oauth_v2_access(self, **kwargs):
         try:
             response = super().oauth_v2_access(**kwargs)
-        except (BadStatusLine, IncompleteRead, UnicodeDecodeError, ConnectionError, TimeoutError, URLError) as error:
-            # urllib reads error bodies while handling HTTPError. A broken body must not override a known rejection.
-            http_error = error.__context__
-            if isinstance(http_error, HTTPError) and http_error.code not in _AMBIGUOUS_STATUSES:
-                raise SlackClientError("Slack rejected renewal") from None
-            if isinstance(error, (ConnectionError, TimeoutError, URLError)):
-                raise
-            # The store and getter can fall back on SlackClientError without exposing partial bodies.
+        except (RecursionError, ValueError):
             raise IncompleteRotation() from None
         lifetime = response.get("expires_in")
         if (
@@ -133,11 +159,12 @@ class _RenewalClient(WebClient):
 
 
 def _rotator() -> TokenRotator:
+    client = _RenewalClient(logger=_oauth_http_logger, retry_handlers=[])
+    client.deadline = time.monotonic() + _RENEWAL_BUDGET_SECONDS
     return TokenRotator(
         client_id=os.environ[constants.SLACK_CLIENT_ID],
         client_secret=os.environ[constants.SLACK_CLIENT_SECRET],
-        # Reserve time for one immediate retry without stacking the SDK's connection retries.
-        client=_RenewalClient(logger=_oauth_http_logger, timeout=_RENEWAL_TIMEOUT_SECONDS, retry_handlers=[]),
+        client=client,
     )
 
 
@@ -368,8 +395,8 @@ def _due(bot: Bot, minutes_before_expiration: int) -> bool:
 
 def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
     """Retry once under the workspace lock while Slack may still accept the original refresh token."""
-    rotator = _rotator()
     started = time.monotonic()
+    rotator = _rotator()
 
     def attempt() -> Optional[Bot]:
         rotated = rotator.perform_bot_token_rotation(bot=bot, minutes_before_expiration=minutes)
@@ -384,10 +411,7 @@ def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
     except SlackTokenRotationError as error:
         response = error.api_error.response
         code = response.get("error")
-        # The SDK wraps non-JSON bodies in a synthetic error containing response text.
-        if getattr(response, "status_code", None) not in _AMBIGUOUS_STATUSES or (
-            code and not str(code).startswith("Received a response in a non-JSON format:")
-        ):
+        if getattr(response, "status_code", None) not in _AMBIGUOUS_STATUSES or response.get("ok") is False or code:
             raise
         reason = "unreadable"
     except IncompleteRotation:
@@ -397,7 +421,7 @@ def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
             raise
         reason = "transport"
 
-    if time.monotonic() - started + _RENEWAL_TIMEOUT_SECONDS > _RENEWAL_BUDGET_SECONDS:
+    if time.monotonic() - started + _MIN_RETRY_SECONDS > _RENEWAL_BUDGET_SECONDS:
         raise IncompleteRotation("Insufficient time for another renewal attempt")
     _log(logging.WARNING, "slack.token.refresh_retry", bot.team_id, path=path, reason=reason)
     return attempt()

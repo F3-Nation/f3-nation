@@ -88,8 +88,8 @@ All refresh paths share one function:
    another process already refreshed it, so return the stored token.
 3. Otherwise call `TokenRotator` with the decrypted refresh token. If the
    connection breaks, the response is unreadable or a success is incomplete,
-   retry once immediately under the same lock when another one-second attempt
-   fits the 2.5-second renewal budget. Slack may still accept the original
+   retry once immediately under the same lock if at least one second remains.
+   Both requests share a 2.5-second deadline including response body reads. Slack may still accept the original
    refresh token briefly. Disable SDK retries and never retry an explicit
    rejection or rate limit in this procedure.
    Commit only a complete bot response with nonblank access and refresh

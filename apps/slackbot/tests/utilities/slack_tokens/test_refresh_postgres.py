@@ -4,16 +4,15 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from http.client import BadStatusLine, HTTPMessage, IncompleteRead, RemoteDisconnected
-from io import BytesIO
-from urllib.error import HTTPError, URLError
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.error import URLError
 
+import aiohttp
 import pytest
 from cryptography.fernet import Fernet
 from f3_data_models.models import Base, SlackSpace
 from slack_sdk.errors import SlackApiError, SlackTokenRotationError
 from slack_sdk.oauth.installation_store import Bot
-from slack_sdk.web import base_client as slack_base_client
 from sqlalchemy import select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -189,12 +188,12 @@ def test_concurrent_refresh_shares_one_rotation(isolated_postgres, monkeypatch, 
     monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret-value")
     requests = []
 
-    def respond(request, **kwargs):
-        requests.append(request)
+    def respond(self, url, **kwargs):
+        requests.append(kwargs["data"])
         if len(requests) == 1:
             time.sleep(0.2)
             if lost_response:
-                raise RemoteDisconnected()
+                raise aiohttp.ServerDisconnectedError()
         return _FakeHttpResponse(
             {
                 "ok": True,
@@ -205,7 +204,7 @@ def test_concurrent_refresh_shares_one_rotation(isolated_postgres, monkeypatch, 
             }
         )
 
-    monkeypatch.setattr(slack_base_client, "urlopen", respond)
+    monkeypatch.setattr(aiohttp.ClientSession, "post", respond)
     barrier = threading.Barrier(2)
     results = [None, None]
     errors = []
@@ -392,22 +391,27 @@ def test_slack_error_leaves_row_and_logs_code(isolated_postgres, monkeypatch, ca
 
 
 class _FakeHttpResponse:
-    """Stands in for `urlopen`'s response so the real slack_sdk HTTP path runs."""
-
-    code = 200
-
-    def __init__(self, body: dict):
+    def __init__(self, body: dict, status=200):
         self._body = json.dumps(body).encode()
-        self.headers = HTTPMessage()
-        self.headers["Content-Type"] = "application/json; charset=utf-8"
+        self.status = status
 
-    def read(self):
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        pass
+
+    async def read(self):
         return self._body
 
 
 @pytest.mark.parametrize(
     "first, attempts, failure",
     [
+        ("deep", 2, None),
+        ("deep_twice", 2, refresh.IncompleteRotation),
+        ("reject_missing", 1, SlackTokenRotationError),
+        ("reject_blank", 1, SlackTokenRotationError),
         ("unreadable", 2, None),
         ("disconnect", 2, None),
         ("gateway", 2, None),
@@ -420,7 +424,7 @@ class _FakeHttpResponse:
         ("wrapped_reset", 2, None),
         ("truncated_twice", 2, refresh.IncompleteRotation),
         ("slow", 1, refresh.IncompleteRotation),
-        ("twice_disconnected", 2, RemoteDisconnected),
+        ("twice_disconnected", 2, refresh.IncompleteRotation),
         ("missing_access", 2, None),
         ("missing_refresh", 2, None),
         ("missing_expiry", 2, None),
@@ -442,8 +446,8 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
     monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret-value")
     requests = []
 
-    def respond(request, **kwargs):
-        requests.append(request)
+    def respond(self, url, **kwargs):
+        requests.append(kwargs["data"])
         body = {
             "ok": True,
             "token_type": "bot",
@@ -451,23 +455,29 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
             "refresh_token": NEW_REFRESH,
             "expires_in": 43200,
         }
+        if first == "deep_twice" or (first == "deep" and len(requests) == 1):
+            response = _FakeHttpResponse({})
+            response._body = b'{"value":' + b"[" * 50000 + b"]" * 50000 + b"}"
+            return response
+        if first.startswith("reject_"):
+            return _FakeHttpResponse({"ok": False} if first == "reject_missing" else {"ok": False, "error": ""})
         if first == "empty_array_twice" or (first == "array" and len(requests) == 1):
             response = _FakeHttpResponse({})
             response._body = b"[]" if first == "empty_array_twice" else b"[1]"
             return response
         if first in ("rate_limit_bad_encoding", "rate_limit_timeout"):
 
-            class LimitedBody(BytesIO):
-                def read(self):
+            class LimitedBody(_FakeHttpResponse):
+                async def read(self):
                     if first == "rate_limit_timeout":
                         raise TimeoutError()
                     return b"\xff"
 
-            raise HTTPError(request.full_url, 429, "limited", _FakeHttpResponse({}).headers, LimitedBody())
+            return LimitedBody({}, 429)
         if first == "truncated_twice":
-            raise IncompleteRead(b"private-marker")
+            raise aiohttp.ClientPayloadError("private-marker")
         if first == "twice_disconnected":
-            raise RemoteDisconnected("private-marker")
+            raise aiohttp.ServerDisconnectedError("private-marker")
         if first == "repeated" or (len(requests) == 1 and first == "unreadable"):
             response = _FakeHttpResponse({})
             response._body = b"<html>private-marker"
@@ -479,15 +489,15 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
                 time.sleep(1.6)
                 raise TimeoutError()
             if first == "bad_status":
-                raise BadStatusLine("private-marker")
+                raise aiohttp.ClientResponseError(None, (), status=0)
             if first == "server_error":
-                raise HTTPError(request.full_url, 500, "error", _FakeHttpResponse({}).headers, BytesIO(b"error"))
+                return _FakeHttpResponse({}, 500)
             if first == "gateway":
-                raise HTTPError(request.full_url, 502, "gateway", _FakeHttpResponse({}).headers, BytesIO(b"gateway"))
+                return _FakeHttpResponse({}, 502)
             if first == "disconnect":
-                raise RemoteDisconnected("private-marker")
+                raise aiohttp.ServerDisconnectedError("private-marker")
             if first == "rate_limit":
-                raise HTTPError(request.full_url, 429, "limited", _FakeHttpResponse({}).headers, BytesIO(b"limited"))
+                return _FakeHttpResponse({}, 429)
             if first == "invalid_refresh_token":
                 return _FakeHttpResponse({"ok": False, "error": first})
             if first in ("blank_access", "blank_refresh"):
@@ -507,7 +517,7 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
                 ]
         return _FakeHttpResponse(body)
 
-    monkeypatch.setattr(slack_base_client, "urlopen", respond)
+    monkeypatch.setattr(aiohttp.ClientSession, "post", respond)
     caplog.set_level(logging.DEBUG)
     if failure:
         with pytest.raises(failure):
@@ -523,7 +533,7 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
         assert "slack.token.refresh_failed" not in _events(caplog)
     assert len(requests) == attempts
     assert _events(caplog).count("slack.token.refresh_retry") == attempts - 1
-    assert all(STORED_REFRESH in request.data.decode() for request in requests)
+    assert all(request["refresh_token"] == STORED_REFRESH for request in requests)
     for secret in (STORED_REFRESH, NEW_TOKEN, NEW_REFRESH, "client-secret-value", "private-marker"):
         assert secret not in caplog.text
 
@@ -534,8 +544,8 @@ def test_refresh_at_debug_logging_never_logs_tokens(isolated_postgres, monkeypat
     monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret-value")
     requests = []
 
-    def fake_urlopen(request, **kwargs):
-        requests.append(request)
+    def respond(self, url, **kwargs):
+        requests.append(kwargs["data"])
         return _FakeHttpResponse(
             {
                 "ok": True,
@@ -546,14 +556,14 @@ def test_refresh_at_debug_logging_never_logs_tokens(isolated_postgres, monkeypat
             }
         )
 
-    monkeypatch.setattr(slack_base_client, "urlopen", fake_urlopen)
+    monkeypatch.setattr(aiohttp.ClientSession, "post", respond)
     caplog.set_level(logging.DEBUG)
 
     bot = refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=refresh.STORE_WINDOW_MINUTES, path="test")
 
     assert bot.bot_token == NEW_TOKEN
     assert len(requests) == 1
-    assert STORED_REFRESH in requests[0].data.decode()
+    assert requests[0]["refresh_token"] == STORED_REFRESH
     for secret in (STORED_REFRESH, NEW_TOKEN, NEW_REFRESH, "client-secret-value"):
         assert secret not in caplog.text
 
@@ -790,11 +800,68 @@ def test_rotated_token_refused_by_guard_leaves_row(isolated_postgres, monkeypatc
     assert "slack.token.save_refused" in _events(caplog)
 
 
-def test_rotation_client_times_out_before_the_lock(monkeypatch):
+@pytest.mark.parametrize("mode", ["delayed", "trickle", "retry_trickle"])
+def test_renewal_deadline(isolated_postgres, monkeypatch, mode):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    before = _row(isolated_postgres)
     monkeypatch.setenv(constants.SLACK_CLIENT_ID, "client-id")
     monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret")
+    requests = []
 
-    assert refresh._rotator().client.timeout * 2 < 3
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            requests.append(self.rfile.read(int(self.headers["Content-Length"])))
+            if mode == "retry_trickle" and len(requests) == 1:
+                time.sleep(0.8)
+                return
+            if mode == "delayed":
+                time.sleep(1.15)
+            self.send_response(200)
+            self.end_headers()
+            if mode == "delayed":
+                self.wfile.write(
+                    json.dumps(
+                        {
+                            "ok": True,
+                            "token_type": "bot",
+                            "access_token": NEW_TOKEN,
+                            "refresh_token": NEW_REFRESH,
+                            "expires_in": 43200,
+                        }
+                    ).encode()
+                )
+                return
+            try:
+                for _ in range(9):
+                    self.wfile.write(b" ")
+                    time.sleep(0.4)
+            except ConnectionError:
+                return
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        worker = threading.Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            rotator = refresh._rotator()
+            rotator.client.base_url = f"http://127.0.0.1:{server.server_port}/"
+            rotator.client.proxy = None
+            monkeypatch.setattr(refresh, "_rotator", lambda: rotator)
+            start = time.monotonic()
+            if mode == "delayed":
+                assert (
+                    refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="test").bot_token
+                    == NEW_TOKEN
+                )
+                assert decrypt_refresh_token(_row(isolated_postgres)["bot_refresh_token_encrypted"]) == NEW_REFRESH
+            else:
+                with pytest.raises(refresh.IncompleteRotation):
+                    refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="test")
+                assert 2.2 < time.monotonic() - start < 2.95
+                assert _row(isolated_postgres) == before
+            assert len(requests) == (2 if mode == "retry_trickle" else 1)
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 def test_refresh_during_an_award_keeps_the_stored_token(isolated_postgres, rotator, caplog):
