@@ -183,25 +183,28 @@ describe("accountMerge.merge", () => {
     ]);
   });
 
-  it("stays the latest request when an old account's own later one moves", async () => {
-    await prove("old", "second");
-    await db
-      .insert(requests)
-      .values({ keptUserId: ids.old, status: "cancelled", expiresAt: utcNow });
-
-    await merge();
-
-    expect(
+  it.each(["cancelled", "completed"] as const)(
+    "stays the latest request when an old account's later %s one moves",
+    async (closed) => {
+      await prove("old", "second");
       await db
-        .select({ id: requests.id })
-        .from(requests)
-        .where(eq(requests.keptUserId, ids.kept)),
-    ).toHaveLength(2);
-    expect((await accountMerge.get({})).request).toMatchObject({
-      id: requestId,
-      status: "completed",
-    });
-  });
+        .insert(requests)
+        .values({ keptUserId: ids.old, status: closed, expiresAt: utcNow });
+
+      await merge();
+
+      expect(
+        await db
+          .select({ id: requests.id })
+          .from(requests)
+          .where(eq(requests.keptUserId, ids.kept)),
+      ).toHaveLength(2);
+      expect((await accountMerge.get({})).request).toMatchObject({
+        id: requestId,
+        status: "completed",
+      });
+    },
+  );
 
   it("merges once when it is asked twice at the same time", async () => {
     await prove("old", "second");
@@ -444,6 +447,80 @@ describe("accountMerge.merge", () => {
           .from(schema.slackUsers)
           .where(eq(schema.slackUsers.slackTeamId, tag)),
       ).toEqual([{ userId: ids.kept }]);
+    });
+
+    /** Runs `change` while Slack is answering that the profile has `email`. */
+    const during = (change: () => Promise<unknown>, email = "changed") =>
+      vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+        await change();
+        return profile(address(email));
+      });
+    const storedResult = async () =>
+      (
+        await db
+          .select({ slackResult: emails.slackResult })
+          .from(emails)
+          .where(eq(emails.oldEmail, address("old")))
+      )[0]?.slackResult;
+
+    it("refuses when a proof is taken away during the check", async () => {
+      during(() =>
+        db
+          .update(emails)
+          .set({ status: "awaiting_code", verifiedAt: null })
+          .where(eq(emails.oldEmail, address("old"))),
+      );
+      await expect(merge()).rejects.toMatchObject({
+        code: "PRECONDITION_FAILED",
+        data: { reason: "emails_not_proven", emails: [address("old")] },
+      });
+      await expectUntouched();
+    });
+
+    it("refuses when an email gets another account during the check", async () => {
+      during(() =>
+        db
+          .update(emails)
+          .set({ oldUserId: ids.stranger })
+          .where(eq(emails.oldEmail, address("old"))),
+      );
+      await expect(merge()).rejects.toMatchObject({
+        code: "CONFLICT",
+        data: { reason: "account_changed", emails: [address("old")] },
+      });
+      // The answer was about the account the email had before.
+      expect(await storedResult()).toBeNull();
+      await expectUntouched();
+    });
+
+    it("refuses when the request runs out during the check", async () => {
+      during(() =>
+        db
+          .update(requests)
+          .set({ expiresAt: sql`${utcNow} - interval '1 second'` })
+          .where(eq(requests.id, requestId)),
+      );
+      await expect(merge()).rejects.toMatchObject({
+        code: "CONFLICT",
+        data: { reason: "request_closed", status: "expired" },
+      });
+      expect(await remaining()).toHaveLength(4);
+      expect(sendMail).not.toHaveBeenCalled();
+    });
+
+    it("doesn't store its answer over a later check's", async () => {
+      during(
+        () =>
+          db
+            .update(requests)
+            .set({ slackCheckedAt: sql`timezone('utc', clock_timestamp())` })
+            .where(eq(requests.id, requestId)),
+        "old",
+      );
+      await expect(merge()).rejects.toMatchObject({
+        data: { reason: "slack_not_clear" },
+      });
+      expect(await storedResult()).toBeNull();
     });
 
     it("refuses when a profile is linked after the check", async () => {

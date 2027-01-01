@@ -1,14 +1,15 @@
 import { ORPCError } from "@orpc/server";
 
-import { and, asc, eq, schema, sql } from "@acme/db";
+import { and, asc, desc, eq, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 import { mail, Templates } from "@acme/mail";
 
-import { logError, logInfo } from "../logger";
+import { logError, logInfo, logWarn } from "../logger";
 import type {
   MergeAccountRef,
   MergeParams,
   MergeSummary,
+  MergeTx,
 } from "./account-merge";
 import {
   AccountMergeRefusal,
@@ -22,12 +23,12 @@ import type { MergeRequest } from "./account-merge-requests";
 import {
   accountGone,
   expireRequests,
-  getMergeRequest,
   isProven,
   lockOwnRequest,
   MergeRequestRefusal,
   notify,
   refuse,
+  viewRequest,
 } from "./account-merge-requests";
 import {
   checkRequestSlack,
@@ -93,6 +94,11 @@ export const describeMoved = (summary: MergeSummary) => {
   const counts: [number, string, string][] = [
     [summary.attendance.moving.attended, "past workout", "past workouts"],
     [summary.attendance.moving.planned, "planned workout", "planned workouts"],
+    [
+      summary.attendance.upgraded,
+      "workout that now has Q or Co-Q credit",
+      "workouts that now have Q or Co-Q credit",
+    ],
     [total(summary.roles), "role", "roles"],
     [total(summary.positions), "position", "positions"],
     [total(summary.achievements), "achievement", "achievements"],
@@ -109,8 +115,17 @@ export const describeMoved = (summary: MergeSummary) => {
     .map(([count, one, many]) => `${count} ${count === 1 ? one : many}`);
 };
 
-/** Tells the kept email and each old email that the merge is done. */
-export const notifyMerged = (requestId: number, summary: MergeSummary) => {
+/** How long a finished merge's reply waits for the mail server. */
+export const NOTICE_WAIT_MS = 10_000;
+
+/**
+ * Tells the kept email and each old email that the merge is done. After
+ * `NOTICE_WAIT_MS` it returns, and the emails carry on being sent.
+ */
+export const notifyMerged = async (
+  requestId: number,
+  summary: MergeSummary,
+) => {
   const { email: keptEmail, f3Name: keptF3Name } = summary.keptAccount;
   const oldEmails = summary.oldAccounts.map((old) => withoutPadding(old.email));
   const shared = { keptEmail, keptF3Name, moved: describeMoved(summary) };
@@ -121,10 +136,38 @@ export const notifyMerged = (requestId: number, summary: MergeSummary) => {
       oldEmails: about,
       ...shared,
     });
-  return notify("completed", requestId, [
+  const sent = notify("completed", requestId, [
     send(withoutPadding(keptEmail), oldEmails, "kept"),
     ...oldEmails.map((email) => send(email, [email], "old")),
   ]);
+  let timer: NodeJS.Timeout | undefined;
+  const waited = new Promise<void>((resolve) => {
+    timer = setTimeout(() => {
+      logWarn("api.account_merge.notice_slow", { requestId });
+      resolve();
+    }, NOTICE_WAIT_MS);
+  });
+  await Promise.race([sent, waited]);
+  clearTimeout(timer);
+};
+
+/** The request's emails and their accounts, or a refusal if any is unproven. */
+const readProven = async (tx: MergeTx, requestId: number) => {
+  const rows = await tx
+    .select({ row: requestEmails, currentEmail: users.email })
+    .from(requestEmails)
+    .leftJoin(users, eq(users.id, requestEmails.oldUserId))
+    .where(eq(requestEmails.requestId, requestId))
+    .orderBy(asc(requestEmails.id));
+  const unproven = rows.filter(({ row }) => !isProven(row));
+  if (unproven.length > 0)
+    throw refuse(
+      "PRECONDITION_FAILED",
+      MergeRequestRefusal.emailsNotProven,
+      "Every old email has to be proven before the accounts can be merged.",
+      { emails: unproven.map(({ row }) => row.oldEmail) },
+    );
+  return rows;
 };
 
 /**
@@ -139,22 +182,7 @@ const checkProofs = async (
 ): Promise<MergeAccountRef[]> => {
   const { olds, moved } = await db.transaction(async (tx) => {
     await lockOwnRequest(tx, userId, requestId);
-    const rows = await tx
-      .select({ row: requestEmails, currentEmail: users.email })
-      .from(requestEmails)
-      .leftJoin(users, eq(users.id, requestEmails.oldUserId))
-      .where(eq(requestEmails.requestId, requestId))
-      .orderBy(asc(requestEmails.id));
-
-    const unproven = rows.filter(({ row }) => !isProven(row));
-    if (unproven.length > 0)
-      throw refuse(
-        "PRECONDITION_FAILED",
-        MergeRequestRefusal.emailsNotProven,
-        "Every old email has to be proven before the accounts can be merged.",
-        { emails: unproven.map(({ row }) => row.oldEmail) },
-      );
-
+    const rows = await readProven(tx, requestId);
     const olds: MergeAccountRef[] = [];
     const moved: string[] = [];
     for (const { row, currentEmail } of rows) {
@@ -168,7 +196,11 @@ const checkProofs = async (
       const [holder] = await tx
         .select({ id: users.id })
         .from(users)
-        .where(sql`btrim(${users.email}::text)::citext = ${email}`);
+        .where(sql`btrim(${users.email}::text)::citext = ${email}`)
+        // An account stored with spaces around the email counts only when no
+        // account has the email itself.
+        .orderBy(desc(eq(users.email, email)), asc(users.id))
+        .limit(1);
       await tx
         .update(requestEmails)
         .set({
@@ -207,7 +239,7 @@ export const runMergeRequest = async (
 ): Promise<{ request: MergeRequest; summary: MergeSummary }> => {
   await expireRequests(db, eq(requests.keptUserId, userId));
   const olds = await checkProofs(db, userId, requestId);
-  const slack = await checkRequestSlack(db, requestId);
+  const slack = await checkRequestSlack(db, requestId, olds);
   refuseUnclearSlack(slack);
 
   const ids = {
@@ -215,12 +247,24 @@ export const runMergeRequest = async (
     keptUserId: userId,
     oldUserIds: olds.map((old) => old.userId),
   };
-  let summary: MergeSummary;
+  let done: { request: MergeRequest; summary: MergeSummary };
   try {
-    summary = await db.transaction(async (tx) => {
+    done = await db.transaction(async (tx) => {
       // Locked first: a second call waits here, then finds the request closed.
       // So does a decline, which therefore either stops the merge or fails.
       await lockOwnRequest(tx, userId, requestId);
+      // Another call can have taken a proof away while Slack was answering.
+      const proven = await readProven(tx, requestId);
+      const changed = proven.filter(
+        ({ row }, index) => row.oldUserId !== olds[index]?.userId,
+      );
+      if (changed.length > 0)
+        throw refuseMerge(
+          "CONFLICT",
+          AccountMergeRefusal.accountChanged,
+          "An old email moved to another account while Slack was being checked. Nothing was merged; try again.",
+          { emails: changed.map(({ row }) => row.oldEmail) },
+        );
       const [kept] = await tx
         .select({ userId: users.id, email: users.email })
         .from(users)
@@ -229,12 +273,16 @@ export const runMergeRequest = async (
       const params: MergeParams = { kept, olds, requestId };
       await lockMergeAccounts(tx, params);
       await refuseUncheckedSlack(tx, olds, slack);
-      const merged = await executeMerge(tx, params);
-      await tx
+      const summary = await executeMerge(tx, params);
+      const [completed] = await tx
         .update(requests)
         .set({ status: "completed" })
-        .where(eq(requests.id, requestId));
-      return merged;
+        .where(eq(requests.id, requestId))
+        .returning();
+      // Built before the commit: a read that failed afterwards would report a
+      // finished merge as an error.
+      const rows = proven.map(({ row }) => row);
+      return { request: viewRequest(completed!, rows, null), summary };
     });
   } catch (error) {
     throw mergeFailure(
@@ -244,6 +292,6 @@ export const runMergeRequest = async (
     );
   }
   logInfo("api.account_merge.completed", ids);
-  await notifyMerged(requestId, summary);
-  return { request: (await getMergeRequest(db, userId, requestId))!, summary };
+  await notifyMerged(requestId, done.summary);
+  return done;
 };

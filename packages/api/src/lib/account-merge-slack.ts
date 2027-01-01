@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { and, asc, desc, eq, inArray, or, schema, sql } from "@acme/db";
+import { and, asc, desc, eq, inArray, isNull, or, schema, sql } from "@acme/db";
 import type { AppDb } from "@acme/db/client";
 
 import { logWarn } from "../logger";
@@ -232,39 +232,68 @@ export const refuseUncheckedSlack = async (
     );
 };
 
-/** Checks Slack for a request and stores the result on each old email. */
+/**
+ * Checks Slack for an open request and stores the result on each old email. A
+ * result is dropped if, while Slack was answering, the request closed, a later
+ * check started, or the email was given to another account.
+ */
 export const checkRequestSlack = async (
   db: AppDb,
   requestId: number,
+  /** The accounts to check, when the caller has already read them. */
+  accounts?: MergeAccountRef[],
 ): Promise<SlackCheck> => {
+  const requests = schema.accountMergeRequests;
+  const emails = schema.accountMergeRequestEmails;
+  const [started] = await db
+    .update(requests)
+    .set({ slackCheckedAt: sql`timezone('utc'::text, clock_timestamp())` })
+    .where(and(eq(requests.id, requestId), eq(requests.status, "open")))
+    .returning({ at: requests.slackCheckedAt });
+  const olds = accounts ?? (await loadRequestAccounts(db, requestId));
+  const check = await checkSlack(db, olds);
+  await db.transaction(async (tx) => {
+    const [current] = await tx
+      .select({ status: requests.status, at: requests.slackCheckedAt })
+      .from(requests)
+      .where(eq(requests.id, requestId))
+      .for("update");
+    if (!started || current?.status !== "open" || current.at !== started.at)
+      return;
+    for (const [index, old] of olds.entries())
+      await tx
+        .update(emails)
+        .set({ slackResult: check.results[index] })
+        .where(
+          and(
+            eq(emails.requestId, requestId),
+            eq(emails.oldEmail, old.email),
+            old.userId === NO_ACCOUNT
+              ? isNull(emails.oldUserId)
+              : eq(emails.oldUserId, old.userId),
+          ),
+        );
+  });
+  return check;
+};
+
+/** Stands for a deleted account: it has no linked profile, but one can still hold its email. */
+const NO_ACCOUNT = -1;
+
+const loadRequestAccounts = async (
+  db: AppDb,
+  requestId: number,
+): Promise<MergeAccountRef[]> => {
   const emails = schema.accountMergeRequestEmails;
   const rows = await db
     .select({
-      id: emails.id,
       userId: emails.oldUserId,
       email: emails.oldEmail,
     })
     .from(emails)
     .where(eq(emails.requestId, requestId))
     .orderBy(asc(emails.id));
-  const check = await checkSlack(
-    db,
-    // A deleted account has no linked profile, but one can still hold its email.
-    rows.map((row) => ({ userId: row.userId ?? -1, email: row.email })),
-  );
-  await db
-    .update(schema.accountMergeRequests)
-    .set({ slackCheckedAt: sql`timezone('utc'::text, now())` })
-    .where(eq(schema.accountMergeRequests.id, requestId));
-  await Promise.all(
-    rows.map((row, index) =>
-      db
-        .update(emails)
-        .set({ slackResult: check.results[index] })
-        .where(eq(emails.id, row.id)),
-    ),
-  );
-  return check;
+  return rows.map((row) => ({ ...row, userId: row.userId ?? NO_ACCOUNT }));
 };
 
 /**

@@ -274,7 +274,8 @@ SQL, so no app can bypass it.
   user, request and email row IDs.
 - `api.account_merge.code_send_failed` and `api.account_merge.notice_failed`
   mean an email was not delivered to the mail server. They leave out the mail
-  error, which can hold an address.
+  error, which can hold an address. `api.account_merge.notice_slow` means a
+  merge was answered before its emails were sent.
 - `api.account_merge.slack_check_failed` carries the workspace's Slack team ID
   and why Slack gave no answer. `api.account_merge.slack_check_errored` means
   the check at creation didn't run.

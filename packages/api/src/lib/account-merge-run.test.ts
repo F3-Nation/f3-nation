@@ -1,7 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { mail } from "@acme/mail";
 
 import type { MergeSummary } from "./account-merge";
-import { describeMoved } from "./account-merge-run";
+import * as logger from "../logger";
+import {
+  describeMoved,
+  NOTICE_WAIT_MS,
+  notifyMerged,
+} from "./account-merge-run";
 
 const counts = { attended: 0, planned: 0, q: 0, coQ: 0 };
 const nothing = { kept: [], moving: [], deleted: [] };
@@ -38,6 +45,7 @@ describe("describeMoved", () => {
         attendance: {
           ...summary.attendance,
           moving: { attended: 12, planned: 1, q: 4, coQ: 2 },
+          upgraded: 1,
         },
         roles: moving(1),
         positions: moving(1, 1),
@@ -49,6 +57,7 @@ describe("describeMoved", () => {
     ).toEqual([
       "12 past workouts",
       "1 planned workout",
+      "1 workout that now has Q or Co-Q credit",
       "1 role",
       "2 positions",
       "3 achievements",
@@ -59,5 +68,43 @@ describe("describeMoved", () => {
 
   it("is empty when nothing moves", () => {
     expect(describeMoved(summary)).toEqual([]);
+  });
+});
+
+describe("notifyMerged", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("stops waiting for a mail server that doesn't answer", async () => {
+    vi.useFakeTimers();
+    const send = vi
+      .spyOn(mail, "sendTemplateMessages")
+      .mockReturnValue(new Promise(() => undefined));
+    const logWarn = vi.spyOn(logger, "logWarn").mockReturnValue(undefined);
+    const returned = vi.fn();
+
+    const waiting = notifyMerged(7, summary).then(returned);
+    await vi.advanceTimersByTimeAsync(NOTICE_WAIT_MS - 1);
+    expect(returned).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await waiting;
+
+    expect(send).toHaveBeenCalledOnce();
+    expect(logWarn.mock.calls).toEqual([
+      ["api.account_merge.notice_slow", { requestId: 7 }],
+    ]);
+  });
+
+  it("returns as soon as the emails are sent", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(mail, "sendTemplateMessages").mockResolvedValue([]);
+    const logWarn = vi.spyOn(logger, "logWarn").mockReturnValue(undefined);
+
+    await notifyMerged(7, summary);
+
+    expect(vi.getTimerCount()).toBe(0);
+    expect(logWarn).not.toHaveBeenCalled();
   });
 });
