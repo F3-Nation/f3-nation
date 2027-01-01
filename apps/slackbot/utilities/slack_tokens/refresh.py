@@ -18,12 +18,14 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from http.client import IncompleteRead
 from typing import Iterator, Optional, Tuple
+from urllib.error import URLError
 
 from f3_data_models.models import SlackSpace
 from f3_data_models.utils import session_scope
 from slack_sdk import WebClient
-from slack_sdk.errors import SlackApiError, SlackTokenRotationError
+from slack_sdk.errors import SlackApiError, SlackClientError, SlackTokenRotationError
 from slack_sdk.oauth.installation_store import Bot
 from slack_sdk.oauth.token_rotation import TokenRotator
 from sqlalchemy import select, text
@@ -40,7 +42,14 @@ SWEEP_WINDOW_MINUTES = 180
 # Fresh-transaction save attempts after the first save of newly rotated tokens fails.
 ROTATED_SAVE_RETRIES = 2
 
+_RENEWAL_TIMEOUT_SECONDS = 1
+_RENEWAL_BUDGET_SECONDS = 2.5
+
 _LOCK_TIMEOUT_PGCODE = "55P03"
+
+
+class IncompleteRotation(SlackClientError):
+    """Slack did not supply a usable replacement token pair."""
 
 
 class TokenLockTimeout(Exception):
@@ -65,21 +74,22 @@ _oauth_http_logger.setLevel(logging.INFO)
 _UNDECODABLE_BODY_PREFIX = "Failed to decode Slack API response"
 
 
-class _DropUndecodableBody(logging.Filter):
-    """Strip the response body from the SDK's ERROR record for a non-JSON response.
+class _RedactOAuthErrors(logging.Filter):
+    """Strip response bodies and transport exception details from SDK errors.
 
     `BaseClient` logs the start of an undecodable body at ERROR, which the
     level pin above doesn't stop, and an OAuth response body can hold tokens.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if isinstance(record.msg, str) and record.msg.startswith(_UNDECODABLE_BODY_PREFIX):
-            record.msg = _UNDECODABLE_BODY_PREFIX
-            record.args = None
+        for prefix in (_UNDECODABLE_BODY_PREFIX, "Failed to send a request to Slack API server"):
+            if isinstance(record.msg, str) and record.msg.startswith(prefix):
+                record.msg = prefix
+                record.args = None
         return True
 
 
-_oauth_http_logger.addFilter(_DropUndecodableBody())
+_oauth_http_logger.addFilter(_RedactOAuthErrors())
 
 
 def oauth_web_client(**kwargs) -> WebClient:
@@ -87,13 +97,32 @@ def oauth_web_client(**kwargs) -> WebClient:
     return WebClient(logger=_oauth_http_logger, **kwargs)
 
 
+class _RenewalClient(WebClient):
+    """Validate the raw response before TokenRotator coerces expiry or treats a missing token type as no rotation."""
+
+    def oauth_v2_access(self, **kwargs):
+        try:
+            response = super().oauth_v2_access(**kwargs)
+        except (IncompleteRead, UnicodeDecodeError):
+            # The store and getter can fall back on SlackClientError without exposing partial bodies.
+            raise IncompleteRotation() from None
+        lifetime = response.get("expires_in")
+        if (
+            response.get("ok") is not True
+            or response.get("token_type") != "bot"
+            or type(lifetime) is not int
+            or not 0 < lifetime <= datetime.max.replace(tzinfo=timezone.utc).timestamp() - time.time() - 1
+        ):
+            raise IncompleteRotation()
+        return response
+
+
 def _rotator() -> TokenRotator:
     return TokenRotator(
         client_id=os.environ[constants.SLACK_CLIENT_ID],
         client_secret=os.environ[constants.SLACK_CLIENT_SECRET],
-        # Well under the 5 s lock_timeout and Slack's 3 s ack budget: the call runs while
-        # holding the workspace lock and a pooled connection.
-        client=oauth_web_client(timeout=3),
+        # Reserve time for one immediate retry without stacking the SDK's connection retries.
+        client=_RenewalClient(logger=_oauth_http_logger, timeout=_RENEWAL_TIMEOUT_SECONDS, retry_handlers=[]),
     )
 
 
@@ -322,6 +351,43 @@ def _due(bot: Bot, minutes_before_expiration: int) -> bool:
     return expires_at is not None and expires_at <= time.time() + minutes_before_expiration * 60
 
 
+def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
+    """Retry once under the workspace lock while Slack may still accept the original refresh token."""
+    rotator = _rotator()
+    started = time.monotonic()
+
+    def attempt() -> Optional[Bot]:
+        rotated = rotator.perform_bot_token_rotation(bot=bot, minutes_before_expiration=minutes)
+        if rotated is not None and not all(
+            isinstance(token, str) and token.strip() for token in (rotated.bot_token, rotated.bot_refresh_token)
+        ):
+            raise IncompleteRotation()
+        return rotated
+
+    try:
+        return attempt()
+    except SlackTokenRotationError as error:
+        response = error.api_error.response
+        code = response.get("error")
+        # The SDK wraps non-JSON bodies in a synthetic error containing response text.
+        if getattr(response, "status_code", None) not in (200, 502, 503, 504) or (
+            code and not str(code).startswith("Received a response in a non-JSON format:")
+        ):
+            raise
+        reason = "unreadable"
+    except IncompleteRotation:
+        reason = "incomplete"
+    except (ConnectionError, TimeoutError, URLError) as error:
+        if isinstance(error, URLError) and not isinstance(error.reason, (ConnectionError, TimeoutError)):
+            raise
+        reason = "transport"
+
+    if time.monotonic() - started + _RENEWAL_TIMEOUT_SECONDS > _RENEWAL_BUDGET_SECONDS:
+        raise IncompleteRotation("Insufficient time for another renewal attempt")
+    _log(logging.WARNING, "slack.token.refresh_retry", bot.team_id, path=path, reason=reason)
+    return attempt()
+
+
 def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str) -> Optional[Bot]:
     """Return the workspace's bot, refreshing it first if it expires within the window.
 
@@ -360,16 +426,12 @@ def refresh_if_needed(team_id: str, *, minutes_before_expiration: int, path: str
             rotating = _bot_from_row(row)
             rotating.bot_refresh_token = refresh_token
             try:
-                rotated = _rotator().perform_bot_token_rotation(
-                    bot=rotating, minutes_before_expiration=minutes_before_expiration
-                )
+                rotated = _rotate(rotating, minutes_before_expiration, path)
             except Exception as e:
                 log_refresh_failure(team_id, e, path=path)
                 raise
             if rotated is None:
                 return stored
-            if rotated.bot_refresh_token is None:
-                rotated.bot_refresh_token = refresh_token
             if not _guard_allows(row, rotated):
                 _log(logging.WARNING, "slack.token.save_refused", team_id, path=path)
                 return stored

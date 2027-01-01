@@ -86,9 +86,16 @@ All refresh paths share one function:
    timeout.
 2. Re-read the row. If the token no longer expires within the refresh window,
    another process already refreshed it, so return the stored token.
-3. Otherwise call `TokenRotator` with the decrypted refresh token, write the
-   new access token, expiry and encrypted refresh token, and commit. Committing
-   releases the lock.
+3. Otherwise call `TokenRotator` with the decrypted refresh token. If the
+   connection breaks, the response is unreadable or a success is incomplete,
+   retry once immediately under the same lock when another one-second attempt
+   fits the 2.5-second renewal budget. Slack may still accept the original
+   refresh token briefly. Disable SDK retries and never retry an explicit
+   rejection or rate limit in this procedure.
+   Commit only a complete bot response with nonblank access and refresh
+   tokens and a positive integer lifetime. A failed renewal leaves the row
+   unchanged, but Slack may already have revoked the stored credentials.
+   Retry a failed save with the issued credentials, not another Slack call.
 4. If the lock times out, re-read the row and return its token without
    refreshing.
 
@@ -137,8 +144,11 @@ refreshes earlier than its window.
   token. The row holds the new access token, the new expiry, and a refresh
   token that decrypts to Slack's new value.
 - **AC-3** — GIVEN two processes that both find the same workspace's token
-  near expiry WHEN they run the refresh procedure concurrently THEN Slack is
-  called exactly once, and both return the token that was saved.
+  near expiry WHEN they run the refresh procedure concurrently and Slack
+  returns a complete success on the first call THEN Slack is called exactly
+  once, and both return the token that was saved. If the first response is
+  unreadable and the retry succeeds, both return the saved token after two
+  calls total.
 - **AC-4** — GIVEN a row holding a token that expires at time T WHEN any
   write offers a token that expires before T, or a token with no expiry, THEN
   the row is unchanged. GIVEN a row whose token has no expiry WHEN any write
@@ -306,6 +316,8 @@ Rotation can't be disabled on a Slack app, so the order is binding:
 Events through the Slackbot's logging helpers. They never include token
 values, refresh tokens or key material, only the team ID.
 
+- `slack.token.refresh_retry`: team ID, path and reason (`unreadable`,
+  `incomplete` or `transport`) before the second attempt.
 - `slack.token.refreshed`: team ID, path (`authorize`, `getter`, `sweep`).
 - `slack.token.refresh_failed`: team ID, path, Slack error code. `path` is
   `save_bot_locked` when the database rejects the write or commit of an

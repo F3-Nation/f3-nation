@@ -4,7 +4,9 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from http.client import HTTPMessage
+from http.client import HTTPMessage, IncompleteRead, RemoteDisconnected
+from io import BytesIO
+from urllib.error import HTTPError, URLError
 
 import pytest
 from cryptography.fernet import Fernet
@@ -180,10 +182,30 @@ def test_near_expiry_refreshes_and_persists(isolated_postgres, rotator, caplog):
     assert all(NEW_TOKEN not in r.getMessage() and NEW_REFRESH not in r.getMessage() for r in caplog.records)
 
 
-def test_concurrent_refresh_calls_slack_once(isolated_postgres, monkeypatch):
+@pytest.mark.parametrize("lost_response", [False, True])
+def test_concurrent_refresh_shares_one_rotation(isolated_postgres, monkeypatch, lost_response):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))
-    fake = FakeRotator(delay=0.5)
-    monkeypatch.setattr(refresh, "_rotator", lambda: fake)
+    monkeypatch.setenv(constants.SLACK_CLIENT_ID, "client-id")
+    monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret-value")
+    requests = []
+
+    def respond(request, **kwargs):
+        requests.append(request)
+        if len(requests) == 1:
+            time.sleep(0.2)
+            if lost_response:
+                raise RemoteDisconnected()
+        return _FakeHttpResponse(
+            {
+                "ok": True,
+                "token_type": "bot",
+                "access_token": NEW_TOKEN,
+                "refresh_token": NEW_REFRESH,
+                "expires_in": 43200,
+            }
+        )
+
+    monkeypatch.setattr(slack_base_client, "urlopen", respond)
     barrier = threading.Barrier(2)
     results = [None, None]
     errors = []
@@ -204,7 +226,7 @@ def test_concurrent_refresh_calls_slack_once(isolated_postgres, monkeypatch):
         thread.join(timeout=30)
 
     assert errors == []
-    assert fake.calls == 1
+    assert len(requests) == (2 if lost_response else 1)
     row = _row(isolated_postgres)
     assert row["bot_token"] == NEW_TOKEN
     assert [r.bot_token for r in results] == [NEW_TOKEN, NEW_TOKEN]
@@ -381,6 +403,98 @@ class _FakeHttpResponse:
 
     def read(self):
         return self._body
+
+
+@pytest.mark.parametrize(
+    "first, attempts, failure",
+    [
+        ("unreadable", 2, None),
+        ("disconnect", 2, None),
+        ("gateway", 2, None),
+        ("wrapped_reset", 2, None),
+        ("truncated_twice", 2, refresh.IncompleteRotation),
+        ("slow", 1, refresh.IncompleteRotation),
+        ("twice_disconnected", 2, RemoteDisconnected),
+        ("missing_access", 2, None),
+        ("missing_refresh", 2, None),
+        ("missing_expiry", 2, None),
+        ("invalid_expiry", 2, None),
+        ("missing_type", 2, None),
+        ("repeated", 2, SlackTokenRotationError),
+        ("invalid_refresh_token", 1, SlackTokenRotationError),
+        ("rate_limit", 1, SlackTokenRotationError),
+    ],
+)
+def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, attempts, failure):
+    _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    before = _row(isolated_postgres)
+    monkeypatch.setenv(constants.SLACK_CLIENT_ID, "client-id")
+    monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret-value")
+    requests = []
+
+    def respond(request, **kwargs):
+        requests.append(request)
+        body = {
+            "ok": True,
+            "token_type": "bot",
+            "access_token": NEW_TOKEN,
+            "refresh_token": NEW_REFRESH,
+            "expires_in": 43200,
+        }
+        if first == "truncated_twice":
+            raise IncompleteRead(b"private-marker")
+        if first == "twice_disconnected":
+            raise RemoteDisconnected("private-marker")
+        if first == "repeated" or (len(requests) == 1 and first == "unreadable"):
+            response = _FakeHttpResponse({})
+            response._body = b"<html>private-marker"
+            return response
+        if len(requests) == 1:
+            if first == "wrapped_reset":
+                raise URLError(ConnectionResetError("private-marker"))
+            if first == "slow":
+                time.sleep(1.6)
+                raise TimeoutError()
+            if first == "gateway":
+                raise HTTPError(request.full_url, 502, "gateway", _FakeHttpResponse({}).headers, BytesIO(b"gateway"))
+            if first == "disconnect":
+                raise RemoteDisconnected("private-marker")
+            if first == "rate_limit":
+                raise HTTPError(request.full_url, 429, "limited", _FakeHttpResponse({}).headers, BytesIO(b"limited"))
+            if first == "invalid_refresh_token":
+                return _FakeHttpResponse({"ok": False, "error": first})
+            if first == "invalid_expiry":
+                body["expires_in"] = -1
+            else:
+                del body[
+                    {
+                        "missing_access": "access_token",
+                        "missing_refresh": "refresh_token",
+                        "missing_expiry": "expires_in",
+                        "missing_type": "token_type",
+                    }[first]
+                ]
+        return _FakeHttpResponse(body)
+
+    monkeypatch.setattr(slack_base_client, "urlopen", respond)
+    caplog.set_level(logging.DEBUG)
+    if failure:
+        with pytest.raises(failure):
+            refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="sweep")
+        assert _row(isolated_postgres) == before
+        assert _events(caplog).count("slack.token.refresh_failed") == 1
+    else:
+        bot = refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=180, path="sweep")
+        row = _row(isolated_postgres)
+        assert bot.bot_token == row["bot_token"] == NEW_TOKEN
+        assert decrypt_refresh_token(row["bot_refresh_token_encrypted"]) == NEW_REFRESH
+        assert row["bot_token_expires_at"] > before["bot_token_expires_at"]
+        assert "slack.token.refresh_failed" not in _events(caplog)
+    assert len(requests) == attempts
+    assert _events(caplog).count("slack.token.refresh_retry") == attempts - 1
+    assert all(STORED_REFRESH in request.data.decode() for request in requests)
+    for secret in (STORED_REFRESH, NEW_TOKEN, NEW_REFRESH, "client-secret-value", "private-marker"):
+        assert secret not in caplog.text
 
 
 def test_refresh_at_debug_logging_never_logs_tokens(isolated_postgres, monkeypatch, caplog):
@@ -604,16 +718,17 @@ def _rotated(bot, *, refresh_token, expires_at):
     )
 
 
-def test_rotation_without_new_refresh_token_keeps_the_stored_one(isolated_postgres, monkeypatch):
+def test_incomplete_rotation_never_pairs_new_access_with_old_refresh(isolated_postgres, monkeypatch):
     _seed(isolated_postgres, expires_in=timedelta(minutes=30))
+    before = _row(isolated_postgres)
     fake = _ScriptedRotator(lambda bot: _rotated(bot, refresh_token=None, expires_at=_now() + timedelta(hours=12)))
     monkeypatch.setattr(refresh, "_rotator", lambda: fake)
 
-    bot = refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=refresh.STORE_WINDOW_MINUTES, path="test")
+    with pytest.raises(refresh.IncompleteRotation):
+        refresh.refresh_if_needed(TEAM_ID, minutes_before_expiration=refresh.STORE_WINDOW_MINUTES, path="test")
 
-    row = _row(isolated_postgres)
-    assert bot.bot_token == row["bot_token"] == NEW_TOKEN
-    assert decrypt_refresh_token(row["bot_refresh_token_encrypted"]) == STORED_REFRESH
+    assert fake.calls == 2
+    assert _row(isolated_postgres) == before
 
 
 def test_no_rotation_returns_stored_bot_and_leaves_row(isolated_postgres, monkeypatch):
@@ -648,7 +763,7 @@ def test_rotation_client_times_out_before_the_lock(monkeypatch):
     monkeypatch.setenv(constants.SLACK_CLIENT_ID, "client-id")
     monkeypatch.setenv(constants.SLACK_CLIENT_SECRET, "client-secret")
 
-    assert refresh._rotator().client.timeout == 3
+    assert refresh._rotator().client.timeout * 2 < 3
 
 
 def test_refresh_during_an_award_keeps_the_stored_token(isolated_postgres, rotator, caplog):
