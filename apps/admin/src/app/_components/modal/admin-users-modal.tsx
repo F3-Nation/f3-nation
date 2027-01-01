@@ -59,9 +59,8 @@ import {
 } from "~/orpc/react";
 import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
 import type { DataType } from "~/utils/store/modal";
-import { isUserRole, toRoleAssignments } from "~/lib/roles";
+import { toRoleAssignments, toSessionRoles } from "~/lib/roles";
 import { RoleBadges } from "~/app/_components/role-badges";
-import type { AdminSessionRole } from "~/lib/auth/session";
 import { useAdminSession } from "~/lib/auth/client";
 import { ModalType, closeModal, openModal } from "~/utils/store/modal";
 import { EmailChangeHint } from "~/app/_components/email-change-hint";
@@ -210,19 +209,8 @@ export default function UserModal({
     orpc.user.crupdate.mutationOptions({
       onSuccess: async (data) => {
         await invalidateQueries("user");
-        const roles: AdminSessionRole[] = data.roles.flatMap((role) =>
-          role.orgName && isUserRole(role.roleName)
-            ? [
-                {
-                  orgId: role.orgId,
-                  orgName: role.orgName,
-                  roleName: role.roleName,
-                },
-              ]
-            : [],
-        );
         if (session?.id === data.id) {
-          await update({ ...session, roles });
+          await update({ ...session, roles: toSessionRoles(data.roles) });
         }
         closeModal();
         toast.success("Successfully updated user");

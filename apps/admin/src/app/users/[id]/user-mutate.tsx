@@ -20,7 +20,8 @@ import { CrupdateUserSchema } from "@acme/validators";
 
 import type { RouterOutputs } from "~/orpc/types";
 import { invalidateQueries, orpc, ORPCError, useMutation } from "~/orpc/react";
-import { toRoleAssignments } from "~/lib/roles";
+import { useAdminSession } from "~/lib/auth/client";
+import { toRoleAssignments, toSessionRoles } from "~/lib/roles";
 import { RoleAssignmentsField } from "~/app/_components/role-assignments-field";
 import { useAuth } from "~/utils/hooks/use-auth";
 import { useRoleGrantOrgs } from "~/utils/hooks/use-role-grant-orgs";
@@ -39,8 +40,12 @@ export default function UserMutate({
 }) {
   const router = useRouter();
   const { session, isNationAdmin } = useAuth();
-  const { orgs: editableOrgs, isLoaded: areEditableOrgsLoaded } =
-    useProfileEditorOrgs();
+  const { update } = useAdminSession();
+  const {
+    orgs: editableOrgs,
+    isLoaded: areEditableOrgsLoaded,
+    isError: editableOrgsFailed,
+  } = useProfileEditorOrgs();
   const canEditUser = canEditUserProfile({
     user,
     sessionUserId: session?.id,
@@ -79,8 +84,11 @@ export default function UserMutate({
 
   const crupdateUser = useMutation(
     orpc.user.crupdate.mutationOptions({
-      onSuccess: async () => {
+      onSuccess: async (data) => {
         await invalidateQueries("user");
+        if (session?.id === data.id) {
+          await update({ ...session, roles: toSessionRoles(data.roles) });
+        }
         router.push(routes.admin.users.__path);
         toast.success("Successfully upserted user");
       },
@@ -111,11 +119,18 @@ export default function UserMutate({
             </p>
           </div>
 
+          {editableOrgsFailed && !canEditUser && (
+            <p role="alert" className="text-sm text-destructive">
+              Unable to check what you can edit. Reload the page to try again.
+            </p>
+          )}
+
           {areEditableOrgsLoaded && !canEditUser && (
             <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
               {user?.homeRegionId == null
                 ? "Only nation admins and editors can edit the profile of a user with no home region."
                 : "Only admins and editors of this user's home region, or of an org above it, can edit their profile."}
+              {" You can still change their roles below."}
             </p>
           )}
 

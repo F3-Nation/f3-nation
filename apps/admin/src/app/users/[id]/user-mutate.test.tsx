@@ -12,6 +12,12 @@ const mocks = vi.hoisted(() => ({
   isNationAdmin: true,
   accessibleOrgs: [] as { id: number; orgType: string; roles: string[] }[],
   orgsFailed: false,
+  accessibleOrgsFailed: false,
+  updateSession: vi.fn(),
+}));
+
+vi.mock("~/lib/auth/client", () => ({
+  useAdminSession: () => ({ update: mocks.updateSession }),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -21,7 +27,10 @@ vi.mock("@acme/ui/toast", () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }));
 vi.mock("~/utils/hooks/use-fetch-all-pages", () => ({
-  useFetchAllPages: () => ({ data: mocks.accessibleOrgs }),
+  useFetchAllPages: () =>
+    mocks.accessibleOrgsFailed
+      ? { data: undefined, isError: true }
+      : { data: mocks.accessibleOrgs },
 }));
 vi.mock("~/utils/hooks/use-role-grant-orgs", () => ({
   useRoleGrantOrgs: () => ({
@@ -235,6 +244,40 @@ describe("UserMutate navigation", () => {
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["their own", 1, 1],
+    ["someone else's", 7, 0],
+  ])(
+    "updates the session after saving %s account",
+    async (_whose, savedId, updates) => {
+      mocks.crupdate.mockResolvedValue({
+        id: savedId,
+        roles: [
+          { orgId: 8, orgName: "Boone", roleName: "editor" },
+          { orgId: 9, orgName: null, roleName: "admin" },
+          { orgId: 8, orgName: "Boone", roleName: "unknown" },
+        ],
+      });
+      renderForm();
+
+      fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+      await vi.waitFor(() => expect(mocks.push).toHaveBeenCalled());
+      expect(mocks.updateSession.mock.calls).toEqual(
+        updates
+          ? [
+              [
+                {
+                  id: 1,
+                  roles: [{ orgId: 8, orgName: "Boone", roleName: "editor" }],
+                },
+              ],
+            ]
+          : [],
+      );
+    },
+  );
+
   it("returns to the users list on Cancel without saving", () => {
     renderForm();
 
@@ -321,7 +364,20 @@ describe("UserMutate profile lock", () => {
     expect(screen.getByPlaceholderText("F3 Name").className).toContain(
       "bg-muted",
     );
-    expect(screen.getByText(/this user's home region/)).toBeTruthy();
+    expect(screen.getByText(/this user's home region/).textContent).toContain(
+      "You can still change their roles below.",
+    );
+  });
+
+  it("says when what the admin can edit can't be checked", () => {
+    mocks.accessibleOrgsFailed = true;
+    renderForm(member);
+
+    expect(readOnly()).toEqual([true, true, true, true]);
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Unable to check what you can edit",
+    );
+    mocks.accessibleOrgsFailed = false;
   });
 
   it("leaves it editable for an editor of the home region", () => {

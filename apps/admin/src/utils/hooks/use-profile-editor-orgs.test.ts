@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   fetchPage: undefined as
     | ((page: { pageIndex: number; pageSize: number }) => Promise<unknown>)
     | undefined,
+  isError: false,
 }));
 
 vi.mock("~/orpc/client", () => ({
@@ -17,7 +18,7 @@ vi.mock("~/orpc/client", () => ({
 vi.mock("~/utils/hooks/use-fetch-all-pages", () => ({
   useFetchAllPages: (options: { fetchPage: typeof mocks.fetchPage }) => {
     mocks.fetchPage = options.fetchPage;
-    return { data: mocks.data };
+    return { data: mocks.data, isError: mocks.isError };
   },
 }));
 
@@ -39,8 +40,27 @@ describe("useProfileEditorOrgs", () => {
     mocks.data = undefined;
     const { result } = renderHook(() => useProfileEditorOrgs());
 
-    expect(result.current).toEqual({ orgs: [], isLoaded: false });
+    expect(result.current).toEqual({
+      orgs: [],
+      isLoaded: false,
+      isError: false,
+    });
   });
+
+  it.each([
+    [undefined, true],
+    [[], false],
+  ])(
+    "reports a failed lookup only when there is no list (%o)",
+    (data, isError) => {
+      mocks.data = data;
+      mocks.isError = true;
+      const { result } = renderHook(() => useProfileEditorOrgs());
+
+      expect(result.current.isError).toBe(isError);
+      mocks.isError = false;
+    },
+  );
 
   it("pages through the accessible orgs", async () => {
     renderHook(() => useProfileEditorOrgs());
