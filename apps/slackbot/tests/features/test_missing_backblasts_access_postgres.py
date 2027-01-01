@@ -10,7 +10,16 @@ from unittest.mock import MagicMock
 
 import pytest
 from f3_data_models import utils as data_model_utils
-from f3_data_models.models import EventInstance, Org, Org_Type, Position, Position_x_Org_x_User, Role, Role_x_User_x_Org
+from f3_data_models.models import (
+    EventInstance,
+    Org,
+    Org_Type,
+    Position,
+    Position_x_Org_x_User,
+    Role,
+    Role_x_User_x_Org,
+    SlackSpace,
+)
 from sqlalchemy.orm import Session
 
 from features import backblast
@@ -42,6 +51,12 @@ POSTED = {
     "pax_count": 3,
     "backblast_rich": [{"type": "rich_text", "elements": []}],
 }
+# "Save and send later", or an AO with no Slack channel, saves without posting.
+SAVED_UNPOSTED = {"pax_count": 3, "backblast_rich": [{"type": "rich_text", "elements": []}]}
+MOLESKIN = {
+    "type": "rich_text",
+    "elements": [{"type": "rich_text_section", "elements": [{"type": "text", "text": "Hill repeats"}]}],
+}
 USER_BY_SLACK_ID = {slack_id: user_id for user_id, slack_id in SLACK_IDS.items()}
 
 
@@ -70,6 +85,20 @@ def region_record():
 
 def _seed_missing_backblast(engine, **event_fields) -> None:
     seed_event(engine, event_id=EVENT_ID, start_date=date.today() - timedelta(days=1), **event_fields)
+
+
+def _update_event(engine, fields: dict) -> None:
+    with Session(engine) as session:
+        event = session.get(EventInstance, EVENT_ID)
+        for field, value in fields.items():
+            setattr(event, field, value)
+        session.commit()
+
+
+def _store_settings(engine, settings: dict | None) -> None:
+    with Session(engine) as session:
+        session.get(SlackSpace, 1).settings = settings
+        session.commit()
 
 
 def _view(client) -> dict:
@@ -239,22 +268,32 @@ def test_a_pax_can_open_the_backblast_form_when_editing_is_unlocked(db, region_r
     assert f'"event_instance_id": {EVENT_ID}' in view["private_metadata"]
 
 
-def test_a_pax_cannot_open_the_backblast_form_when_editing_is_locked(db, region_record):
+@pytest.mark.parametrize(
+    ("cached_lock", "stored"),
+    [
+        (0, {"team_id": TEAM_ID, "org_id": REGION_ID, "editing_locked": 1}),
+        (1, None),
+    ],
+    ids=["locked_through_another_process", "no_stored_settings"],
+)
+def test_a_pax_cannot_open_the_backblast_form_when_editing_is_locked(db, region_record, cached_lock, stored):
     """A list drawn before an admin locked editing still offers the action."""
     _seed_missing_backblast(db)
-    region_record.editing_locked = 1
+    _store_settings(db, stored)
+    region_record.editing_locked = cached_lock
 
     view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
 
     assert view["callback_id"] == actions.MISSING_BACKBLASTS_CALLBACK_ID
     assert "only region admins and Site Qs can edit" in view["blocks"][1]["text"]["text"]
+    assert _row_actions(view) == ["Notify Q"]
 
 
 @pytest.mark.parametrize("role", ROLES)
 def test_an_admin_or_site_q_can_open_the_backblast_form_when_editing_is_locked(db, region_record, role):
     _seed_missing_backblast(db)
     ROLES[role](db, PAX_USER)
-    region_record.editing_locked = 1
+    _store_settings(db, {"team_id": TEAM_ID, "org_id": REGION_ID, "editing_locked": 1})
 
     view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
 
@@ -268,6 +307,16 @@ def test_a_pax_is_told_when_the_backblast_was_posted_after_the_list_was_drawn(db
     view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
 
     assert view["callback_id"] == actions.ALREADY_POSTED
+    assert "already been posted" in view["blocks"][0]["text"]["text"]
+
+
+def test_a_pax_is_told_when_a_backblast_was_saved_without_a_post_after_the_list_was_drawn(db, region_record):
+    _seed_missing_backblast(db, **SAVED_UNPOSTED)
+
+    view = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.ALREADY_POSTED
+    assert "already saved a backblast" in view["blocks"][0]["text"]["text"]
 
 
 def test_a_pax_is_told_when_the_backblast_is_posted_while_the_form_is_being_built(db, region_record, monkeypatch):
@@ -275,11 +324,7 @@ def test_a_pax_is_told_when_the_backblast_is_posted_while_the_form_is_being_buil
     get_event_region_id = backblast.get_event_region_id
 
     def post_then_look_up(event_instance_id):
-        with Session(db) as session:
-            event = session.get(EventInstance, EVENT_ID)
-            for field, value in POSTED.items():
-                setattr(event, field, value)
-            session.commit()
+        _update_event(db, POSTED)
         return get_event_region_id(event_instance_id)
 
     monkeypatch.setattr(backblast, "get_event_region_id", post_then_look_up)
@@ -289,24 +334,15 @@ def test_a_pax_is_told_when_the_backblast_is_posted_while_the_form_is_being_buil
     assert view["callback_id"] == actions.ALREADY_POSTED
 
 
-def test_a_backblast_posted_while_the_form_was_open_is_not_replaced(db, region_record, monkeypatch):
-    _seed_missing_backblast(db)
-    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
-    with Session(db) as session:
-        event = session.get(EventInstance, EVENT_ID)
-        for field, value in POSTED.items():
-            setattr(event, field, value)
-        session.commit()
-    save = MagicMock()
-    monkeypatch.setattr(backblast, "save_backblast", save)
-    monkeypatch.setattr(backblast, "capture_backblast_weather", MagicMock(return_value=None))
-    client = MagicMock()
+def _submit(form: dict, region_record, moleskin: dict, client=None, logger=None) -> MagicMock:
+    client = client or MagicMock()
     pax = SLACK_IDS[PAX_USER]
     values = {
         actions.BACKBLAST_TITLE: {"value": "Second Copy"},
         actions.BACKBLAST_Q: {"selected_user": pax},
         actions.BACKBLAST_PAX: {"selected_users": [pax]},
-        actions.BACKBLAST_MOLESKIN: {"rich_text_value": {"type": "rich_text", "elements": []}},
+        actions.BACKBLAST_MOLESKIN: {"rich_text_value": moleskin},
+        actions.BACKBLAST_SEND_OPTIONS: {"selected_option": {"value": "Save and send later"}},
     }
     body = {
         "user": {"id": pax},
@@ -318,14 +354,73 @@ def test_a_backblast_posted_while_the_form_was_open_is_not_replaced(db, region_r
             "state": {"values": {action: {action: value} for action, value in values.items()}},
         },
     }
+    backblast.handle_backblast_post(body, client, logger or MagicMock(), {}, region_record)
+    return client
 
-    backblast.handle_backblast_post(body, client, MagicMock(), {}, region_record)
+
+@pytest.fixture
+def save(monkeypatch):
+    save = MagicMock(return_value={"eventInstanceId": EVENT_ID, "meta": {}})
+    monkeypatch.setattr(backblast, "save_backblast", save)
+    monkeypatch.setattr(backblast, "capture_backblast_weather", MagicMock(return_value=None))
+    return save
+
+
+@pytest.mark.parametrize(
+    ("stored", "reason"),
+    [(POSTED, "someone already posted one"), (SAVED_UNPOSTED, "someone already saved one")],
+    ids=["posted", "saved_without_a_post"],
+)
+def test_a_backblast_stored_while_the_form_was_open_is_not_replaced(db, region_record, save, stored, reason):
+    _seed_missing_backblast(db)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    _update_event(db, stored)
+
+    client = _submit(form, region_record, MOLESKIN)
 
     save.assert_not_called()
+    refusal, copy_of_text = [call.kwargs for call in client.chat_postMessage.call_args_list]
+    assert refusal["channel"] == copy_of_text["channel"] == SLACK_IDS[PAX_USER]
+    assert reason in refusal["text"]
+    assert MOLESKIN in copy_of_text["blocks"]
+
+
+def test_a_refused_backblast_with_no_text_sends_only_the_refusal(db, region_record, save):
+    _seed_missing_backblast(db)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    _update_event(db, POSTED)
+
+    client = _submit(form, region_record, {"type": "rich_text", "elements": []})
+
     client.chat_postMessage.assert_called_once()
-    message = client.chat_postMessage.call_args.kwargs
-    assert message["channel"] == pax
-    assert "someone already posted one" in message["text"]
+
+
+def test_a_failure_to_return_the_text_is_logged_without_it(db, region_record, save):
+    _seed_missing_backblast(db)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    _update_event(db, POSTED)
+    client, logger = MagicMock(), MagicMock()
+    client.chat_postMessage.side_effect = [None, RuntimeError("Slack is down")]
+
+    _submit(form, region_record, MOLESKIN, client=client, logger=logger)
+
+    save.assert_not_called()
+    logged = str(logger.warning.call_args)
+    assert "slack.backblast.refused_text_not_returned" in logged
+    assert str(EVENT_ID) in logged
+    assert "Hill repeats" not in logged
+
+
+def test_a_saved_draft_can_be_reopened_and_submitted(db, region_record, save):
+    _seed_missing_backblast(db, **SAVED_UNPOSTED)
+    _make_admin(db, PAX_USER)
+    form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    assert form["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+
+    _submit(form, region_record, MOLESKIN)
+
+    save.assert_called_once()
+    assert save.call_args.args[0]["eventInstanceId"] == EVENT_ID
 
 
 def test_an_admin_can_still_open_a_backblast_posted_after_the_list_was_drawn(db, region_record):
