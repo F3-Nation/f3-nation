@@ -131,16 +131,21 @@ rules.
   list redraws with the reason. WHEN someone who is neither a region admin nor a
   Site Q taps Edit Backblast on a workout whose backblast was saved since the
   list was drawn, THEN no form opens: they are told to use the edit button in
-  the post, or that one is already saved when it has no post.
-- **AC-12 — Slack, already posted or saved:** GIVEN a form opened for a workout
-  with no saved backblast, WHEN someone else's backblast is saved, posted or
-  not, before the form is submitted, THEN nothing is posted or saved, the
-  submitter is told why and gets the moleskine they wrote in a direct message.
-  WHEN a form opened on a saved, unposted backblast is submitted after that
-  backblast was posted, THEN the same happens.
+  the post, or that one is already saved when it has no post. The form they get
+  otherwise offers saving without posting only to the workout's Q and Co-Qs, who
+  can reopen a draft from their past Qs.
+- **AC-12 — Slack, already posted or saved:** GIVEN a form opened in the event's
+  own region for a workout with no saved backblast, WHEN someone else's
+  backblast is saved, posted or not, before the form is submitted, THEN nothing
+  is posted or saved, the submitter is told why and gets the moleskine they
+  wrote in a direct message. WHEN a form opened on a saved, unposted backblast
+  is submitted after that backblast was posted, THEN the same happens. AC-13i of
+  [the other-regions spec](slack-calendar-home-other-regions.md) says when a
+  form opened from another region's Slack is refused.
 - **AC-13 — Slack, reminders:** GIVEN the Missing Backblasts list, WHEN someone
   taps Notify Q or Notify Site Q and the backblast is already saved, posted or
-  not, or the event is closed, THEN nobody is reminded and they are told why.
+  not, or the event is closed, was removed from the list or is no longer in the
+  region, THEN nobody is reminded and they are told why.
   WHEN there is nobody in the Slack workspace to remind, or Slack refuses any of
   the messages, THEN the list says the reminder wasn't sent, or how many people
   it reached and who it missed.
@@ -159,7 +164,7 @@ edit a backblast stays in the Slack app, as
 | Move the event to an org                                                               | Editors of both the current and the destination org                                                                  | Editors of only one of them                                                |
 | Edit a backblast in Slack                                                              | When the region locks editing: the Q, Co-Qs, the original poster, region admins and Site Qs. When it doesn't: anyone | When the region locks editing: everyone else                               |
 | Open the Missing Backblasts list in Slack, and remind a workout's Q or Site Q from it  | Anyone in the region's Slack workspace with an F3 user                                                               | Slack users with no linked F3 user                                         |
-| Edit a backblast from the Missing Backblasts list                                      | Region admins and Site Qs. Anyone else only when the region doesn't lock editing and the backblast isn't posted yet  | When the region locks editing: everyone else, the workout's own Q included |
+| Edit a backblast from the Missing Backblasts list                                      | Region admins and Site Qs. Anyone else only when the region doesn't lock editing and no backblast is saved yet       | When the region locks editing: everyone else, the workout's own Q included |
 | Remove a workout from the Missing Backblasts list, which hides it for the whole region | Region admins and Site Qs                                                                                            | Everyone else                                                              |
 
 ## 6. Out of scope / non-goals
@@ -194,6 +199,9 @@ edit a backblast stays in the Slack app, as
   workout), HTTP status (0 for no answer) and the cause's type.
 - `slack.backblast.unsaved_post_delete_failed` (warning): the post of a failed
   save couldn't be deleted.
+- `slack.backblast.refused_text_not_returned` (error): a submission was refused
+  and its moleskine couldn't be sent back to the writer. Carries the event id
+  and Slack's error code, never the text.
 - `slack.backblast.edit_button_update_failed` (error): an unscheduled
   backblast saved but its Edit button couldn't get the new event's id.
 - `slack.backblast.record_cross_post_failed` (error): a copy was posted in

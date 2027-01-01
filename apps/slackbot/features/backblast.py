@@ -42,6 +42,7 @@ from utilities.constants import LEADER_ATTENDANCE_TYPES
 from utilities.database.orm import SlackSettings
 from utilities.database.special_queries import (
     MissingBackblastQuery,
+    backblast_dismissed,
     get_admin_users,
     get_aoq_users,
     get_event_region_id,
@@ -474,8 +475,8 @@ def handle_missing_backblasts_overflow(
             return
 
     if action == "Edit Backblast":
-        # A listed workout has no backblast, so one found now was saved after the list was drawn. This form doesn't
-        # know that backblast's posted message, so saving it would post a second copy.
+        # A listed workout has no backblast, so one found now was saved after the list was drawn. Saving this form would
+        # replace it and, since the form doesn't know a posted one's message, post a second copy of that.
         build_backblast_form(
             body,
             client,
@@ -545,16 +546,19 @@ def handle_missing_backblasts_overflow(
                 body, client, logger, context, region_record, update_view_id=view_id, notice=modal_notice
             )
             return
+        # The other reasons a workout leaves the list, which may have been drawn before any of them.
+        skip_reason = None
         if event_record.pax_count is not None:
-            # Saved after this list was drawn, posted or not: the list leaves out both.
+            skip_reason = "That backblast is already saved, so no reminder was sent."
+        elif region_record.org_id not in (event_record.org_id, event_record.org.parent_id):
+            skip_reason = "That workout is no longer in this region, so no reminder was sent."
+        elif DbManager.find_first_record(
+            EventInstance, [EventInstance.id == event_instance_id, backblast_dismissed("removed_from_list")]
+        ):
+            skip_reason = "That workout was removed from this list, so no reminder was sent."
+        if skip_reason:
             build_missing_backblasts_form(
-                body,
-                client,
-                logger,
-                context,
-                region_record,
-                update_view_id=view_id,
-                notice="That backblast is already saved, so no reminder was sent.",
+                body, client, logger, context, region_record, update_view_id=view_id, notice=skip_reason
             )
             return
         event_label = f"{event_record.org.name} on {event_record.start_date.strftime('%A, %B %d')}"
@@ -655,7 +659,8 @@ def build_backblast_form(
         logger (Logger): Logger object
         context (dict): Slack request context
         region_record (Region): Region record for the requesting region
-        refuse_if_saved (bool): Say that a backblast is already saved or posted instead of opening the form
+        refuse_if_saved (bool): Say that a backblast is already saved or posted instead of opening the form. The form
+            then lets only the event's Q and Co-Qs save without posting.
     """
 
     user_id = safe_get(body, "user_id") or safe_get(body, "user", "id")
@@ -741,6 +746,9 @@ def build_backblast_form(
             for r in attendance_records
             if r.attendance_type == Attendance_Type.co_q and attendance_slack_dict[r]
         ]
+        if refuse_if_saved and user_id not in [*q_list, *coq_list]:
+            # The Q and Co-Qs can reopen a saved draft from their past Qs. This person would have no way back to it.
+            backblast_form.delete_block(actions.BACKBLAST_SEND_OPTIONS)
         slack_pax_list = [attendance_slack_dict[r] for r in attendance_records if attendance_slack_dict[r]]
 
         if already_posted or event_record.backblast_rich or event_record.backblast:
@@ -1126,19 +1134,22 @@ def _return_refused_text(body: dict, client: WebClient, logger: Logger, event_in
     """Send the submitter the moleskine of a backblast that was refused, since Slack closed the form on submit."""
     intro = "Here is what you wrote:"
     try:
-        moleskin = safe_get(forms.BACKBLAST_FORM.get_selected_values(body), actions.BACKBLAST_MOLESKIN)
-        if not moleskin or not parse_rich_block(moleskin).strip():
+        moleskin = fix_from_llm_tags(
+            safe_get(forms.BACKBLAST_FORM.get_selected_values(body), actions.BACKBLAST_MOLESKIN)
+        )
+        written = parse_rich_block(moleskin, escape_text=True).strip() if moleskin else ""
+        if not written:
             return
-        client.chat_postMessage(
+        _send_with_text_fallback(
+            client.chat_postMessage,
+            [slack_orm.SectionBlock(label=intro).as_form_field(), moleskin],
+            f"{intro}\n\n{written}",
+            logger,
             channel=safe_get(body, "user", "id") or safe_get(body, "user_id"),
             text=intro,
-            blocks=[slack_orm.SectionBlock(label=intro).as_form_field(), moleskin],
         )
     except Exception as error:
-        logger.warning(
-            "slack.backblast.refused_text_not_returned",
-            extra={"json_fields": {"event_instance_id": event_instance_id, "cause": type(error).__name__}},
-        )
+        log_error_event(logger, "slack.backblast.refused_text_not_returned", error, event_instance_id=event_instance_id)
 
 
 def handle_backblast_post(body: dict, client: WebClient, logger: Logger, context: dict, region_record: SlackSettings):
@@ -1736,7 +1747,7 @@ def _send_with_text_fallback(send, blocks: list, fallback_text: str, logger: Log
     except SlackApiError as error:
         if error.response.get("error") not in SLACK_BLOCK_REJECTION_ERRORS:
             raise
-        logger.warning(f"Slack rejected a downrange copy's blocks ({error.response.get('error')}); sending text")
+        logger.warning(f"Slack rejected a message's blocks ({error.response.get('error')}); sending text")
         return send(**{**kwargs, "text": fallback_text})
 
 
