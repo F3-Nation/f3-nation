@@ -1,7 +1,8 @@
-# The resources that existed before this stack, which it adopted. The runtime
-# account and EMAIL_ADMIN_DESTINATIONS were created by the stack, so empty
-# state can't be rebuilt from these alone: restore an earlier version of the
-# state object from the versioned f3-tofu-state bucket instead.
+# The resources that existed before this stack, which it adopted. The stack
+# created others, such as the runtime account and every secret it declares that
+# isn't in adopted_secrets, so empty state can't be rebuilt from these alone:
+# restore an earlier version of the state object from the versioned
+# f3-tofu-state bucket instead.
 
 import {
   to = module.app.module.project.google_project_iam_policy.this
@@ -62,8 +63,8 @@ import {
 }
 
 locals {
-  # Every secret this stack declares except EMAIL_ADMIN_DESTINATIONS, which
-  # the stack created.
+  # The declared secrets that existed before this stack. Leave out one the
+  # stack creates: importing a secret that doesn't exist yet fails the plan.
   adopted_secrets = toset([
     "API_KEY",
     "AUTH_SECRET",
