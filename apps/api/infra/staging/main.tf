@@ -95,7 +95,11 @@ module "app" {
     "DATABASE_URL"             = []
     "EMAIL_ADMIN_DESTINATIONS" = []
     "EMAIL_SERVER"             = []
-    "STRAVA_CLIENT_SECRET"     = []
+    # The key the API signs in to GitHub with, to create feedback issues. Give
+    # it a value before env_secrets mounts it: a revision that mounts a secret
+    # with no version fails to deploy.
+    "FEEDBACK_GITHUB_PRIVATE_KEY" = []
+    "STRAVA_CLIENT_SECRET"        = []
   }
 
   env = {

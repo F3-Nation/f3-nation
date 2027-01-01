@@ -18,11 +18,20 @@ from slack_sdk.errors import SlackApiError
 from slack_sdk.web import WebClient
 
 from features.user import USER_FORM_BROUGHT_BY, USER_META_BROUGHT_BY
+from infrastructure.api_client.exceptions import F3ApiError
+from infrastructure.f3_users import find_or_create_user, staging_sink_email
 from utilities import constants
 from utilities.builders import update_submission_wait_view
 from utilities.constants import AlertLevel
 from utilities.database.orm import SlackSettings
-from utilities.helper_functions import error_stack, get_user, safe_convert, safe_get, usable_invite_link
+from utilities.helper_functions import (
+    UnlinkedSlackIdentityError,
+    error_stack,
+    get_user,
+    safe_convert,
+    safe_get,
+    usable_invite_link,
+)
 from utilities.sendmail import send_via_sendgrid
 from utilities.slack import actions
 from utilities.slack.orm import (
@@ -131,29 +140,33 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
 
     if not constants.is_production_deployment():
         # Like create_user: keep real contact details out of Staging/local and never email the real person.
-        email, phone = f"dev.staging-email-sink+fng-{uuid.uuid4().hex}@f3nation.com", None
+        email, phone = staging_sink_email(f"fng-{uuid.uuid4().hex}"), None
 
     # Create-only: an existing user (maybe from another region) is left exactly as he is.
     existing = safe_get(DbManager.find_records(User, filters=[User.email == email]), 0)
     if not existing:
         try:
-            buddy = get_user(safe_get(body, "user", "id"), region_record, client, logger, require_link=False)
-            buddy_user_id = safe_get(buddy, "user_id")
-            DbManager.create_record(
-                User(
-                    email=email,
-                    first_name=first_name,
-                    last_name=last_name,
-                    f3_name=f3_name,
-                    phone=phone,
-                    home_region_id=region_record.org_id,
-                    meta={
+            try:
+                buddy_user_id = get_user(safe_get(body, "user", "id"), region_record, client, logger).user_id
+            except UnlinkedSlackIdentityError:
+                buddy_user_id = None  # he can still add an FNG, but nobody is reminded to follow up with him
+            saved = find_or_create_user(
+                {
+                    "email": email,
+                    "firstName": first_name,
+                    "lastName": last_name,
+                    "f3Name": f3_name,
+                    "phone": phone,
+                    "homeRegionId": region_record.org_id,
+                    "meta": {
                         k: v
                         for k, v in {FNG_META_BATTLE_BUDDY: buddy_user_id, USER_META_BROUGHT_BY: brought_by}.items()
                         if v
                     },
-                )
+                }
             )
+            if not saved["created"]:  # someone else added him since the lookup
+                existing = safe_get(DbManager.find_records(User, filters=[User.email == email]), 0)
         except Exception as exc:
             logger.error(
                 "fng.create_user_failed error_type=%s",
@@ -163,10 +176,21 @@ def handle_fng_form(body: dict, client: WebClient, logger: Logger, context: dict
                         "event": "fng.create_user_failed",
                         "error_type": type(exc).__name__,
                         "error_stack": error_stack(exc),
+                        **({"status": str(exc.status_code)} if isinstance(exc, F3ApiError) else {}),
                     }
                 },
             )
-            done(AlertLevel.ERROR, "I couldn't create his F3 Nation profile, so nothing was sent. Please try again.")
+            message = "I couldn't create his F3 Nation profile, so nothing was sent. Please try again."
+            if isinstance(exc, F3ApiError) and exc.status_code == 400:
+                message = "F3 Nation didn't accept his details, so nothing was sent. Please check his email address."
+            elif isinstance(exc, F3ApiError) and not exc.refused:
+                message = (
+                    "I couldn't confirm his F3 Nation profile was saved, and no invite was sent. "
+                    "Please submit the form again"
+                )
+                # Outside production each submission gets a new address, so a retry can add a second profile.
+                message += "; it won't create him twice." if constants.is_production_deployment() else "."
+            done(AlertLevel.ERROR, message)
             return
 
     region = safe_get(DbManager.get(Org, region_record.org_id), "name") or region_record.workspace_name or "F3"

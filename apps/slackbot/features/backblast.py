@@ -104,7 +104,7 @@ def add_custom_field_blocks(
         if safe_get(custom_field, "enabled"):
             dropdown_options = []
             if safe_get(custom_field, "type") == "Dropdown":
-                dropdown_options = [option for option in custom_field["options"] if option.strip()]
+                dropdown_options = list(dict.fromkeys(o.strip() for o in custom_field["options"] if o.strip()))
                 if not dropdown_options:
                     # StaticSelectElement replaces an empty list with a selectable "Default" option.
                     logger.warning(
@@ -130,14 +130,11 @@ def add_custom_field_blocks(
                     }
                 )
             if initial_values and custom_field["name"] in initial_values:
-                output_form.set_initial_values(
-                    {
-                        actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: safe_convert(
-                            safe_get(initial_values, custom_field["name"]), str
-                        )
-                        or ""
-                    }
-                )
+                initial_value = safe_convert(safe_get(initial_values, custom_field["name"]), str) or ""
+                if safe_get(custom_field, "type") == "Dropdown":
+                    # Stored options and answers may carry surrounding spaces, and the select needs an exact match.
+                    initial_value = initial_value.strip()
+                output_form.set_initial_values({actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: initial_value})
             else:
                 output_form.set_initial_values({actions.CUSTOM_FIELD_PREFIX + custom_field["name"]: None})
     return output_form
@@ -314,6 +311,13 @@ def backblast_middleware(
         )
 
 
+def _is_region_admin_or_site_q(user_id: int, region_record: SlackSettings) -> bool:
+    """Whether the user is an admin of the region or a Site Q of any AO in it."""
+    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
+    aoq_users = get_aoq_users(region_record.org_id)
+    return any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
+
+
 def build_missing_backblasts_form(
     body: dict,
     client: WebClient,
@@ -326,10 +330,7 @@ def build_missing_backblasts_form(
     slack_user_id = safe_get(body, "user", "id") or safe_get(body, "user_id")
     user_id = get_user(slack_user_id, region_record, client, logger).user_id
 
-    admin_users = get_admin_users(region_record.org_id, region_record.team_id)
-    aoq_users = get_aoq_users(region_record.org_id)
-    user_is_admin = any(u[0].id == user_id for u in admin_users) or any(u.id == user_id for u in aoq_users)
-    if not user_is_admin:
+    if not _is_region_admin_or_site_q(user_id, region_record):
         return
 
     from f3_data_models.models import Org_Type
@@ -445,10 +446,30 @@ def handle_missing_backblasts_overflow(
         return
 
     if action == "Remove from List":
-        event_record = DbManager.get(EventInstance, event_instance_id)
-        meta = (event_record.meta or {}).copy()
-        meta["backblast_admin_dismissed"] = True
-        DbManager.update_record(EventInstance, event_instance_id, fields={EventInstance.meta: meta})
+        # The list may have been drawn before the person lost their role or the workout moved to another region. The API
+        # can't tell: the bot's key reaches every region.
+        user_id = get_user(slack_user_id, region_record, client, logger).user_id
+        if not _is_region_admin_or_site_q(user_id, region_record):
+            client.chat_postMessage(
+                channel=slack_user_id,
+                text="Only region admins and Site Qs can remove a workout from the Missing Backblasts list.",
+            )
+            return
+        event = DbManager.find_first_record(
+            EventInstance, [EventInstance.id == event_instance_id], joinedloads=[EventInstance.org]
+        )
+        if not event or region_record.org_id not in (event.org_id, event.org.parent_id):
+            build_missing_backblasts_form(
+                body,
+                client,
+                logger,
+                context,
+                region_record,
+                update_view_id=view_id,
+                notice="That workout is no longer in this region, so nothing was removed.",
+            )
+            return
+        dismiss_backblast(event_instance_id, "removed_from_list")
 
     elif action in ("Notify Q", "Notify Site Q"):
         event_record = DbManager.get(
@@ -896,6 +917,17 @@ def record_cross_post(event_instance_id: int, slack_space_id: int, channel_id: s
                 set_={**message, "updated_at": func.now()},
             )
         )
+
+
+def dismiss_backblast(event_instance_id: int, kind: str) -> None:
+    """Record one kind of missing-backblast dismissal through the API: `already_posted` stops the Q's scheduled
+    reminders, `removed_from_list` takes the event off the region's Missing Backblasts list. Neither implies the other.
+    Raises F3ApiError unless the API confirms the save. Repeating it is safe."""
+    saved = get_f3_api_client().post(
+        f"/v1/event-instance/id/{event_instance_id}/backblast-dismissal", json={"kind": kind}
+    )
+    if safe_get(saved, "eventInstanceId") != event_instance_id or safe_get(saved, "kind") != kind:
+        raise F3ApiError(0, "Unexpected response from backblast dismissal")
 
 
 def save_backblast(fields: dict) -> dict:
