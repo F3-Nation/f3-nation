@@ -27,7 +27,7 @@ vi.mock("@orpc/experimental-ratelimit/memory", () => ({
   }),
 }));
 
-import { eq, inArray, schema } from "@acme/db";
+import { eq, inArray, schema, sql } from "@acme/db";
 
 import {
   db,
@@ -561,6 +561,7 @@ describe("API-key access tiers", () => {
       orgId: number,
       locationId: number | null,
       overrides: {
+        id?: number;
         isActive?: boolean;
         isPrivate?: boolean;
         seriesId?: number;
@@ -569,6 +570,7 @@ describe("API-key access tiers", () => {
       const [instance] = await db
         .insert(schema.eventInstances)
         .values({
+          id: overrides.id,
           name: `${tag} ${randomUUID()}`,
           orgId,
           locationId,
@@ -642,6 +644,10 @@ describe("API-key access tiers", () => {
         return event!.id;
       };
 
+      // Reserve the lower ID for the later insert so heap order cannot satisfy the tie break.
+      const [reserved] = await db.execute<{ id: number }>(
+        sql`select nextval(pg_get_serial_sequence('event_instances', 'id'))::int as id`,
+      );
       fx.publicInstance = await insertInstance(liveAo, null);
       fx.privateInstance = await insertInstance(liveAo, null, {
         isPrivate: true,
@@ -660,6 +666,7 @@ describe("API-key access tiers", () => {
       // Editing a series leaves older instances as they were, so an active,
       // public instance can belong to a series that is now hidden.
       fx.publicSeriesInstance = await insertInstance(liveAo, liveLocation, {
+        id: reserved!.id,
         seriesId: await insertSeries({}),
       });
       fx.privateSeriesInstance = await insertInstance(liveAo, null, {
@@ -774,6 +781,23 @@ describe("API-key access tiers", () => {
       },
     );
 
+    it("walks the inactive org hierarchy once per anonymous count and page", async ({
+      onTestFinished,
+    }) => {
+      const connection = globalThis.db;
+      if (!connection) throw new Error("Test database was not initialized");
+      const queries = vi.spyOn(connection.$client, "unsafe");
+      onTestFinished(() => queries.mockRestore());
+
+      await clientFor().eventInstance.all({ aoOrgIds: aoIds, pageSize: 1 });
+
+      const walks = queries.mock.calls
+        .map(([query]) => query)
+        .filter((query) => /from\s+"event_instances"/i.test(query))
+        .map((query) => query.match(/with\s+recursive/gi)?.length ?? 0);
+      expect(walks).toEqual([1, 1]);
+    });
+
     it.each(["anonymous", "member"] as const)(
       "paginates tied dates after applying visibility for %s",
       async (caller) => {
@@ -781,8 +805,8 @@ describe("API-key access tiers", () => {
         const client = clientFor();
         const expected =
           caller === "member"
-            ? instanceIds
-            : [fx.publicInstance, fx.publicSeriesInstance];
+            ? [...instanceIds].sort((a, b) => a - b)
+            : [fx.publicSeriesInstance, fx.publicInstance];
         for (let pageIndex = 0; pageIndex <= expected.length; pageIndex++) {
           const { eventInstances, totalCount } = await client.eventInstance.all(
             {
