@@ -92,7 +92,7 @@ const refuseCookieAlone = (ctx: Context) => {
   if (!ctx.reqHeaders?.get(Header.Authorization))
     throw new ORPCError("UNAUTHORIZED", {
       message:
-        "A merge needs an access token in the Authorization header. A session cookie alone isn't enough.",
+        "A merge needs an Authorization header. A session cookie alone isn't enough.",
     });
 };
 
@@ -289,7 +289,7 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Merge the accounts in your request",
       description:
-        "Moves everything from the old accounts to the signed-in one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. This can't be undone. Refused until every old email is proven and no Slack profile still has one, which is checked again now. If an old account's email has changed, that email has to be proven again. The kept email and each old email are told. Needs an access token in the Authorization header, not only a session cookie.",
+        "Moves everything from the old accounts to the signed-in one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. This can't be undone. Refused until every old email is proven and no Slack profile still has one, which is checked again now. If an old account's email has changed, that email has to be proven again. The kept email and each old email are told. Needs an Authorization header, so that another site can't use the caller's session cookie.",
     })
     .output(
       requestOutput.extend({
@@ -368,7 +368,7 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Preview or run an account merge",
       description:
-        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile of an old account still has the old email, while an old account has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused. Committing needs an access token in the Authorization header, not only a session cookie.",
+        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile of an old account still has the old email, while an old account has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused. Committing needs an Authorization header, so that another site can't use the caller's session cookie. When a valid session cookie is sent too, the merge is recorded as the cookie's user.",
     })
     .output(
       z.object({

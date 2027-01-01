@@ -1029,32 +1029,46 @@ const deleteSignIns = async (tx: MergeTx, userIds: number[]) => {
 };
 
 /**
+ * The clients the old accounts own in Better Auth's first registry. Locking the
+ * sign-in rows makes a new client wait, because its foreign key needs them.
+ * Locking the clients waits for one that is being given to someone else, which
+ * then isn't returned.
+ */
+const lockOwnedClients = async (tx: MergeTx, oldIds: number[]) => {
+  await tx
+    .select({ id: authSchema.betterAuthUser.id })
+    .from(authSchema.betterAuthUser)
+    .where(inArray(authSchema.betterAuthUser.f3UserId, oldIds))
+    .orderBy(asc(authSchema.betterAuthUser.id))
+    .for("update");
+  return tx
+    .select({ id: authSchema.betterAuthOauthClient.id })
+    .from(authSchema.betterAuthOauthClient)
+    .where(inArray(authSchema.betterAuthOauthClient.userId, oldIds.map(String)))
+    .orderBy(asc(authSchema.betterAuthOauthClient.id))
+    .for("update");
+};
+
+/**
  * Gives the kept account the clients the old accounts own in Better Auth's
  * first registry. An owner there is a sign-in row, which the kept account may
  * not have yet, so one is added, only when there is a client to own.
  */
 const giveOwnedClients = async (
   tx: MergeTx,
-  keptId: number,
+  kept: MergeAccountRef,
   clientIds: string[],
 ) => {
   if (clientIds.length === 0) return;
-  const { users } = schema;
-  const [kept] = await tx
-    .select({
-      name: sql<string>`COALESCE(${users.f3Name}, ${users.email}::text)`,
-      email: sql<string>`lower(${users.email}::text)`,
-    })
-    .from(users)
-    .where(eq(users.id, keptId));
-  if (kept)
-    await tx
-      .insert(authSchema.betterAuthUser)
-      .values({ id: String(keptId), ...kept })
-      .onConflictDoNothing({ target: authSchema.betterAuthUser.id });
+  const id = String(kept.userId);
+  const email = comparableEmail(kept.email);
+  await tx
+    .insert(authSchema.betterAuthUser)
+    .values({ id, name: email, email })
+    .onConflictDoNothing({ target: authSchema.betterAuthUser.id });
   await tx
     .update(authSchema.betterAuthOauthClient)
-    .set({ userId: String(keptId) })
+    .set({ userId: id })
     .where(inArray(authSchema.betterAuthOauthClient.id, clientIds));
 };
 
@@ -1271,12 +1285,7 @@ export const executeMerge = async (
     .update(betterAuthSchema.oauthClient)
     .set({ userId: keptId })
     .where(inArray(betterAuthSchema.oauthClient.userId, oldIds));
-  const ownedClients = await tx
-    .select({ id: authSchema.betterAuthOauthClient.id })
-    .from(authSchema.betterAuthOauthClient)
-    .where(
-      inArray(authSchema.betterAuthOauthClient.userId, oldIds.map(String)),
-    );
+  const ownedClients = await lockOwnedClients(tx, oldIds);
   await deleteSignIns(tx, oldIds);
   await moveMergeHistory(tx, keptId, oldIds);
   await moveMetaReferences(tx, keptId, oldIds);
@@ -1284,7 +1293,7 @@ export const executeMerge = async (
   // After the check: it can add a sign-in row the summary doesn't list.
   await giveOwnedClients(
     tx,
-    keptId,
+    params.kept,
     ownedClients.map((client) => client.id),
   );
 
