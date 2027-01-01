@@ -42,6 +42,7 @@ import {
   resolveMergeAccounts,
   withoutPadding,
 } from "./account-merge";
+import { refreshRequestSlack, slackResultSchema } from "./account-merge-slack";
 import { getDeclineUrl } from "./me-url";
 
 const REQUEST_DAYS = 14;
@@ -75,6 +76,7 @@ export const MergeRequestRefusal = {
   listedInOpenRequest: "listed_in_open_request",
   requestClosed: "request_closed",
   requestOpen: "request_open",
+  slackCheckedRecently: "slack_checked_recently",
   tooManyCodes: "too_many_codes",
   tooManyRequests: "too_many_requests",
 } as const;
@@ -211,6 +213,10 @@ export const mergeRequestSchema = z.object({
     .enum(AccountMergeRequestStatus)
     .describe("Only an open request can be acted on."),
   expiresAt: z.string().describe("When an open request expires (ISO 8601)."),
+  slackCheckedAt: z
+    .string()
+    .nullable()
+    .describe("When Slack was last checked (ISO 8601), or null if never."),
   emails: z
     .array(
       z.object({
@@ -226,6 +232,11 @@ export const mergeRequestSchema = z.object({
           .string()
           .nullable()
           .describe("When an admin override takes effect, or null if none."),
+        slack: slackResultSchema
+          .nullable()
+          .describe(
+            "Slack profiles of this email's account at the last check. Null until the email is proven, and if Slack was never checked.",
+          ),
       }),
     )
     .describe("The old emails in the request."),
@@ -277,11 +288,17 @@ const readRequest = async (
     id: request.id,
     status: request.status,
     expiresAt: toIso(request.expiresAt),
+    slackCheckedAt: request.slackCheckedAt && toIso(request.slackCheckedAt),
     emails: rows.map((row) => ({
       email: row.oldEmail,
       status: row.status,
       codeExpiresAt: row.codeExpiresAt && toIso(row.codeExpiresAt),
       holdUntil: row.overrideHoldUntil && toIso(row.overrideHoldUntil),
+      // Workspace names say where someone posts, so they wait for proof too.
+      slack:
+        isProven(row) && row.slackResult !== null
+          ? slackResultSchema.parse(row.slackResult)
+          : null,
     })),
     summary,
   };
@@ -468,7 +485,34 @@ export const createMergeRequest = async (
     keptUserId: userId,
     oldUserIds: accounts.olds.map((old) => old.userId),
   });
-  return readRequest(db, request);
+  try {
+    await refreshRequestSlack(db, request.id);
+  } catch (error) {
+    // The request stands, and the requester can check Slack again. The raw
+    // error can hold an email, so only its kind is logged.
+    logError("api.account_merge.slack_check_errored", {
+      requestId: request.id,
+      errorName: error instanceof Error ? error.name : typeof error,
+    });
+  }
+  return (await getMergeRequest(db, userId, request.id))!;
+};
+
+export const refreshMergeSlack = async (
+  db: AppDb,
+  userId: number,
+  requestId: number,
+): Promise<MergeRequest> => {
+  const request = await getMergeRequest(db, userId, requestId);
+  if (request?.status !== "open")
+    throw requestClosed(request?.status ?? "expired");
+  if (!(await refreshRequestSlack(db, requestId)))
+    throw refuse(
+      "TOO_MANY_REQUESTS",
+      MergeRequestRefusal.slackCheckedRecently,
+      "Slack was checked less than a minute ago. Try again shortly.",
+    );
+  return (await getMergeRequest(db, userId, requestId))!;
 };
 
 /** Forgets the codes of a request that is being cancelled or declined. */

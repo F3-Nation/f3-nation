@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { z } from "zod";
 
-import { inArray, or, schema, sql, toAuditUserId } from "@acme/db";
+import { schema, sql, toAuditUserId } from "@acme/db";
 import { db } from "@acme/db/client";
 import { F3_NATION_ORG_ID } from "@acme/shared/app/constants";
 import { Header } from "@acme/shared/common/enums";
@@ -25,10 +25,17 @@ import {
   getMergeDecline,
   getMergeRequest,
   mergeRequestSchema,
+  refreshMergeSlack,
   sendMergeCode,
   verifyMergeCode,
 } from "../lib/account-merge-requests";
 import { getSessionRoles } from "../get-session-roles";
+import {
+  checkSlack,
+  refuseUncheckedSlack,
+  refuseUnclearSlack,
+  slackResultSchema,
+} from "../lib/account-merge-slack";
 import { getPgError, isForeignKeyViolationError } from "../lib/user";
 import { logError, logInfo } from "../logger";
 import type { Context } from "../shared";
@@ -61,39 +68,6 @@ const emailSchema = z
   .min(1)
   .max(320)
   .refine(withoutNul, "Invalid character");
-
-/**
- * Refuses old accounts that a Slack workspace still knows. Until the API can
- * ask Slack whether such an identity is still in use, its next sync could look
- * for an account with the retired email.
- */
-const refuseSlackIdentities = async (
-  executor: Context["db"] | MergeTx,
-  olds: MergeParams["olds"],
-) => {
-  const [identity] = await executor
-    .select({ id: schema.slackUsers.id })
-    .from(schema.slackUsers)
-    .where(
-      or(
-        inArray(
-          schema.slackUsers.userId,
-          olds.map((old) => old.userId),
-        ),
-        inArray(
-          sql`lower(trim(${schema.slackUsers.email}))`,
-          olds.map((old) => withoutPadding(old.email).toLowerCase()),
-        ),
-      ),
-    )
-    .limit(1);
-  if (identity)
-    throw refuseMerge(
-      "PRECONDITION_FAILED",
-      AccountMergeRefusal.slackIdentityLinked,
-      "An old account is still linked to Slack, or a Slack profile still has its email.",
-    );
-};
 
 /**
  * A signed-in session can carry the roles its user had at sign-in. A merge
@@ -251,6 +225,25 @@ export const accountMergeRouter = {
       ),
     })),
 
+  refreshSlack: personalUserProcedure
+    .input(z.object({ requestId: requestIdSchema }))
+    .route({
+      method: "POST",
+      path: "/request/{requestId}/refresh-slack",
+      tags: ["account-merge"],
+      summary: "Check Slack again for your merge request",
+      description:
+        "Asks Slack again whether a profile in any workspace still has one of the old emails, which would block the merge. Runs at most once a minute per request.",
+    })
+    .output(requestOutput)
+    .handler(async ({ context: ctx, input }) => ({
+      request: await refreshMergeSlack(
+        ctx.db,
+        ctx.session!.id,
+        input.requestId,
+      ),
+    })),
+
   sendCode: personalUserProcedure
     .input(z.object({ requestId: requestIdSchema, email: oldEmailSchema }))
     .route({
@@ -358,13 +351,16 @@ export const accountMergeRouter = {
       tags: ["account-merge"],
       summary: "Preview or run an account merge",
       description:
-        "Moves attendance, roles, positions, achievements, expansion requests and API keys from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile is linked to an old account or uses its email, while an old account has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused. Committing needs an Authorization header, so that another site can't use the caller's session cookie. When a valid session cookie is sent too, the merge is recorded as the cookie's user.",
+        "Moves attendance, roles, positions, achievements, expansion requests, API keys and Slack accounts from the old accounts to the kept one, deletes the old accounts, and retires their emails so they can't be registered again. Profile fields are never copied. Nothing changes unless commit is true. Refused while a Slack profile of an old account still has the old email, while an old account has an open merge request, or while another open request has proven one of the emails. Requires a signed-in F3 Nation admin; API keys are refused. Committing needs an Authorization header, so that another site can't use the caller's session cookie. When a valid session cookie is sent too, the merge is recorded as the cookie's user.",
     })
     .output(
       z.object({
         committed: z.boolean().describe("Whether the merge was carried out."),
         summary: mergeSummarySchema.describe(
           "What the merge does, or did when committed is true.",
+        ),
+        slack: slackResultSchema.describe(
+          "Slack profiles of the old accounts, as checked for this call.",
         ),
       }),
     )
@@ -391,18 +387,21 @@ export const accountMergeRouter = {
           "You can't delete the account you are signed in with. Sign in with the one to keep.",
         );
 
+      const slack = await checkSlack(ctx.db, accounts.olds);
+      refuseUnclearSlack(slack);
+
       if (!input.commit) {
-        await refuseSlackIdentities(ctx.db, accounts.olds);
         return {
           committed: false,
           summary: await previewMerge(ctx.db, accounts),
+          slack: slack.results.flat(),
         };
       }
 
       try {
         const { requestId, summary } = await ctx.db.transaction(async (tx) => {
           await lockMergeAccounts(tx, accounts);
-          await refuseSlackIdentities(tx, accounts.olds);
+          await refuseUncheckedSlack(tx, accounts.olds, slack);
           const requestId = await recordDirectMerge(tx, accounts, {
             adminId,
             reason: input.reason,
@@ -413,7 +412,7 @@ export const accountMergeRouter = {
           };
         });
         logInfo("api.account_merge.completed", { ...ids, requestId, adminId });
-        return { committed: true, summary };
+        return { committed: true, summary, slack: slack.results.flat() };
       } catch (error) {
         if (error instanceof ORPCError) throw error;
         // The raw error can hold an email, so only its kind is logged.

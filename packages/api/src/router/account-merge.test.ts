@@ -153,23 +153,6 @@ describe("accountMerge.adminDirectMerge", () => {
 
   it("handles an old account stored with a padded email", async () => {
     await padOldEmail();
-    await db.insert(schema.slackUsers).values({
-      slackId: `U-${tag}`,
-      slackTeamId: tag,
-      userName: "old",
-      email: address("old"),
-      isAdmin: false,
-      isOwner: false,
-      isBot: false,
-    });
-    await expect(merge({ commit: true })).rejects.toMatchObject({
-      code: "PRECONDITION_FAILED",
-      data: { reason: "slack_identity_linked" },
-    });
-
-    await db
-      .delete(schema.slackUsers)
-      .where(eq(schema.slackUsers.slackTeamId, tag));
     expect(await merge({ commit: true })).toMatchObject({ committed: true });
     expect(
       await db
@@ -197,7 +180,11 @@ describe("accountMerge.adminDirectMerge", () => {
       commit: true,
     });
 
-    expect(result).toEqual({ committed: true, summary: preview.summary });
+    expect(result).toEqual({
+      committed: true,
+      summary: preview.summary,
+      slack: [],
+    });
     expect(await remainingUsers()).toEqual([address("admin"), address("kept")]);
     expect(
       await db
@@ -242,45 +229,78 @@ describe("accountMerge.adminDirectMerge", () => {
     });
   });
 
-  it.each([false, true])(
-    "refuses an old account linked to Slack (commit: %s)",
-    async (commit) => {
-      const slackUser = {
-        slackId: "U1",
+  describe("Slack", () => {
+    const usersInfo = (email: string) =>
+      Response.json({ ok: true, user: { profile: { email } } });
+    const addSlackUser = (slackId: string) =>
+      db.insert(schema.slackUsers).values({
+        slackId,
         slackTeamId: tag,
-        userName: "old",
+        userName: slackId,
+        email: address("old"),
+        userId: oldId,
         isAdmin: false,
         isOwner: false,
         isBot: false,
-      };
-      const refused = {
-        code: "PRECONDITION_FAILED",
-        data: { reason: "slack_identity_linked" },
-      };
-      await db.insert(schema.slackUsers).values({
-        ...slackUser,
-        email: "other@example.test",
-        userId: oldId,
       });
-      await expect(merge({ commit })).rejects.toMatchObject(refused);
 
-      // An unlinked profile that still has the old email counts too.
-      await db
-        .update(schema.slackUsers)
-        .set({ userId: null, email: address("old").toUpperCase() })
-        .where(eq(schema.slackUsers.slackTeamId, tag));
-      await expect(merge({ commit })).rejects.toMatchObject(refused);
+    beforeEach(async () => {
+      await db.insert(schema.slackSpaces).values({
+        teamId: tag,
+        workspaceName: "F3 Test",
+        botToken: "xoxb-test",
+      });
+      await addSlackUser("U1");
+    });
+    afterEach(() =>
+      db.delete(schema.slackSpaces).where(eq(schema.slackSpaces.teamId, tag)),
+    );
+
+    it.each([false, true])(
+      "refuses while a profile has the old email (commit: %s)",
+      async (commit) => {
+        const fetchMock = vi
+          .spyOn(globalThis, "fetch")
+          .mockImplementation(() => Promise.resolve(usersInfo(address("old"))));
+        await expect(merge({ commit })).rejects.toMatchObject({
+          code: "PRECONDITION_FAILED",
+          data: {
+            reason: "slack_not_clear",
+            slack: [
+              { workspace: "F3 Test", userName: "U1", status: "holds_email" },
+            ],
+          },
+        });
+        expect(await remainingUsers()).toEqual(everyone);
+
+        fetchMock.mockImplementation(() =>
+          Promise.resolve(usersInfo(address("kept"))),
+        );
+        await expect(merge({ commit })).resolves.toMatchObject({
+          committed: commit,
+          slack: [{ workspace: "F3 Test", userName: "U1", status: "clear" }],
+        });
+        expect(
+          await db
+            .select({ userId: schema.slackUsers.userId })
+            .from(schema.slackUsers)
+            .where(eq(schema.slackUsers.slackTeamId, tag)),
+        ).toEqual([{ userId: commit ? keptId : oldId }]);
+      },
+    );
+
+    it("refuses when a profile is linked after the check", async () => {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        await addSlackUser("U2");
+        return usersInfo(address("kept"));
+      });
+      await expect(merge({ commit: true })).rejects.toMatchObject({
+        code: "CONFLICT",
+        data: { reason: "data_changed", categories: ["slackIdentities"] },
+      });
       expect(await remainingUsers()).toEqual(everyone);
-
-      await db
-        .update(schema.slackUsers)
-        .set({ userId: keptId, email: address("kept") })
-        .where(eq(schema.slackUsers.slackTeamId, tag));
-      await expect(merge({ commit })).resolves.toMatchObject({
-        committed: commit,
-      });
-    },
-  );
+    });
+  });
 
   it("refuses emails that don't name separate accounts", async () => {
     await expect(

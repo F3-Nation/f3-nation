@@ -42,7 +42,7 @@ export const AccountMergeRefusal = {
   keptEmailListedAsOld: "kept_email_listed_as_old",
   openRequest: "open_request",
   ownAccount: "own_account",
-  slackIdentityLinked: "slack_identity_linked",
+  slackNotClear: "slack_not_clear",
   stillReferenced: "still_referenced",
 } as const;
 type AccountMergeRefusal =
@@ -62,7 +62,8 @@ export const refuseMerge = (
  */
 export const withoutPadding = (email: string) => email.replace(/^ +| +$/g, "");
 
-const comparableEmail = (email: string) => withoutPadding(email).toLowerCase();
+export const comparableEmail = (email: string) =>
+  withoutPadding(email).toLowerCase();
 
 /** An account pinned by both its id and the email it held when it was chosen. */
 export interface MergeAccountRef {
