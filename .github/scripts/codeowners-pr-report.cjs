@@ -21,7 +21,8 @@
  *
  * A PR that is its author's turn under pr-author-nudge.cjs is in no list, so
  * the report and the author reminders never disagree. The exception is 🏛️: a
- * PR waiting on a vote is listed even then. An exempt PR (ghost or
+ * PR waiting on a vote is listed even then. A denied one is listed under
+ * ✍️ until the author answers, unless the nudge already reminds them. An exempt PR (ghost or
  * bot author, `keep-open` label) is listed even then: the nudge never
  * reminds anyone about it. For the same reason a PR only pr-triage says is
  * the author's turn is listed under ✍️. The 🟢🟡🔴 light is how long the PR

@@ -141,9 +141,11 @@ check "another host is refused" 1 "$?"
 cat >"$tmp_dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$2" in
+  */pulls/*/comments*) file="$FX/line-comments" ;;
   */pulls/*) file="$FX/pull" ;;
   *) file="$FX/comments" ;;
 esac
+[ -f "$file" ] || [ "$file" != "$FX/line-comments" ] || exit 0
 [ -f "$file" ] || exit 1
 while [ "$1" != --jq ]; do shift; done
 jq -r "$2" "$file"
@@ -166,6 +168,10 @@ check "a push isn't reported until the author is quiet" timeout "$(quiet=60 auth
 pull open abc1234ff
 comment amy 2030-01-03T00:00:00Z
 check "the author's reply is an update" updated "$(author)"
+echo '[]' >"$FX/comments"
+printf '[{"user":{"login":"amy"},"created_at":"2030-01-03T00:00:00Z","id":9}]' >"$FX/line-comments"
+check "the author's reply on a line is an update" updated "$(author)"
+rm "$FX/line-comments"
 comment bob 2030-01-03T00:00:00Z
 check "someone else's comment isn't" timeout "$(author)"
 comment amy 2030-01-01T00:00:00Z
@@ -177,6 +183,7 @@ cp "$tmp_dir/bin/gh" "$tmp_dir/gh.plain"
 cat >"$tmp_dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$2" in
+  */comments*) ;;
   */pulls/*)
     n=$(($(cat "$FX/flaky" 2>/dev/null || echo 0) + 1))
     echo "$n" >"$FX/flaky"
@@ -210,6 +217,7 @@ check "an open PR reads the reactions" approved "$(run --repo o/r --pr 5)"
 cat >"$tmp_dir/bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$2" in
+  */comments*) ;;
   */pulls/*)
     n=$(($(cat "$FX/reads" 2>/dev/null || echo 0) + 1))
     echo "$n" >"$FX/reads"
@@ -222,5 +230,14 @@ rm "$tmp_dir/bin/sleep"
 out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
   --since 2030-01-02T00:00:00Z --interval 1 --quiet 6 --timeout 8 2>/dev/null)"
 check "a head put back restarts the quiet time" timeout "$out"
+
+# The long interval is cut short: a recorded nap shows how long it was.
+printf '#!/usr/bin/env bash\necho "$1" >>"$FX/naps"\nexec /bin/sleep "$1"\n' >"$tmp_dir/bin/sleep"
+chmod +x "$tmp_dir/bin/sleep"
+rm -f "$FX/naps"
+reset
+answer 1 "REACTIONS check=no x=no"
+check "a timeout shorter than the interval returns" timeout "$(run --timeout 1 --interval 20 --call-limit 2)"
+check "without sleeping the whole interval" 0 "$(grep -cx 20 "$FX/naps")"
 
 [ "$failures" -eq 0 ] || exit 1

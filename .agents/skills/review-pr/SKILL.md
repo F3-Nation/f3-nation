@@ -194,10 +194,11 @@ Greptile off (`skipped`).
 
 Its first line is the state. `waiting`, `ready`, `reply_needed` and `resolve_needed` mean the
 bots are done. The inline review, and with it the
-[impact review](../pr-review-inline/impact-review.md), waits for their threads to be closed
-too: go on to Step 3 on `ready`, and on any of the other three wait as in
-[Step 4](#step-4-wait-for-the-authors-turn-to-end) until it returns `ready`. Any other state, or
-exit 1, is handled as [Step 4's table](#what-the-wait-returns) says.
+[impact review](../pr-review-inline/impact-review.md), also waits for their threads to be closed:
+go on to Step 3 on `ready`, or on any of the other three with no unresolved thread
+(`open_threads`), since a merge conflict or a change request doesn't hold the review. With open
+threads, wait as in [Step 4](#step-4-wait-for-the-authors-turn-to-end) until one of those is true.
+Any other state, or exit 1, is handled as [Step 4's table](#what-the-wait-returns) says.
 
 ## Step 3: Inline review
 
@@ -238,8 +239,8 @@ that isn't a failed or missing review. Don't test the PR either. Run
 answer each decision on the PR as that file says, and wait through any ❌ for as long as it takes:
 after one, that file's second watch tells the run when the author has answered, and the codeowners
 get a new vote.
-Once it is approved, run Step 3 again. A session that can't keep waiting stops and gives the resume
-command.
+Once it is approved, run Step 3 again. A session with no Slack tool can't read the decision: like
+one that can't keep waiting, it stops and gives the resume command.
 
 ## Step 4: Wait for the author's turn to end
 

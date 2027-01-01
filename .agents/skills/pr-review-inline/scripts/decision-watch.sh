@@ -16,7 +16,7 @@
 #                     [--timeout <seconds>]
 #
 # The second form returns `updated` once the PR's head is no longer --since-sha,
-# or its author commented after --since, and neither has changed for --quiet
+# or its author commented (in the conversation or on a line) after --since, and neither has changed for --quiet
 # seconds (default 3600); `closed` when the PR is no longer open; `timeout`; or
 # `unavailable` when GitHub can't be read five times running. The first form:
 #
@@ -78,10 +78,25 @@ activity() {
     echo closed
     return 0
   }
-  comments="$(gh api "repos/$repo/issues/$pr/comments?since=$since&per_page=100" --paginate \
-    --jq '.[] | "\(.user.login) \(.created_at) \(.id)"')" || return 1
-  # ISO times have a fixed width, so they order as text.
-  echo "$sha $(awk -v a="$author" -v s="$since" '$1 == a && $2 > s { id = $3 } END { print id }' <<<"$comments")"
+  comments=""
+  local path page
+  for path in issues pulls; do
+    page="$(gh api "repos/$repo/$path/$pr/comments?since=$since&per_page=100" --paginate \
+      --jq '.[] | "\(.user.login) \(.created_at) \(.id)"')" || return 1
+    comments+="$page"$'\n'
+  done
+  # ISO times have a fixed width, so they order as text. Every new id is kept,
+  # so a later comment of either kind changes the answer.
+  echo "$sha $(awk -v a="$author" -v s="$since" '$1 == a && $2 > s { ids = ids $3 "," } END { print ids }' <<<"$comments")"
+}
+
+# Sleeps one interval, or only to --timeout when that comes first.
+rest() {
+  local left="$interval"
+  if [ "$timeout" -gt 0 ] && [ $((timeout - (SECONDS - start))) -lt "$left" ]; then
+    left=$((timeout - (SECONDS - start)))
+  fi
+  [ "$left" -le 0 ] || sleep "$left"
 }
 
 check_pr() {
@@ -127,7 +142,7 @@ if [ -z "$url" ]; then
       echo timeout
       exit 0
     fi
-    sleep "$interval"
+    rest
   done
 fi
 
@@ -245,5 +260,5 @@ while :; do
     echo timeout
     exit 0
   fi
-  sleep "$interval"
+  rest
 done
