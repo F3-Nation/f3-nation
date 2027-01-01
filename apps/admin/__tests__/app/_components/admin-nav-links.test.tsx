@@ -56,9 +56,8 @@ it.each([
   expect(
     screen.getByRole("link", { name: "API Keys" }).getAttribute("href"),
   ).toBe("/api-keys");
-  expect(Boolean(screen.queryByRole("link", { name: "Email Test" }))).toBe(
-    isNationAdmin,
-  );
+  for (const name of ["Email Test", "Account Merges"])
+    expect(Boolean(screen.queryByRole("link", { name }))).toBe(isNationAdmin);
 });
 
 it("offers Nation admins no OAuth Clients link", () => {

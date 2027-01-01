@@ -2118,7 +2118,7 @@
                     "type": "array"
                   },
                   "reason": {
-                    "description": "Why this merge is done by an admin. Stored with it.",
+                    "description": "Why an admin does this. Stored with the action.",
                     "maxLength": 1000,
                     "minLength": 1,
                     "type": "string"
@@ -3026,6 +3026,646 @@
           }
         },
         "summary": "Preview or run an account merge",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
+    "/v1/account-merge/admin/email/{emailId}/clear-decline": {
+      "post": {
+        "description": "Lets the requester list the email in a new request. The declined request stays closed. Requires a signed-in F3 Nation admin; API keys are refused. Needs an Authorization header, so that another site can't use the caller's session cookie.",
+        "operationId": "accountMerge.adminClearDecline",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "emailId",
+            "required": true,
+            "schema": {
+              "description": "ID of the old email in its merge request.",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "reason": {
+                    "description": "Why an admin does this. Stored with the action.",
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "const": true,
+                      "description": "The change is saved."
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Clear a declined email",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
+    "/v1/account-merge/admin/email/{emailId}/override": {
+      "post": {
+        "description": "For an open request whose requester can't read the old email. The email counts as proven after 72 hours. Both the old email and the requester are told at once, and whoever reads the old email can still decline. If the old email can't be told, nothing is saved. The request stays open for at least a week after the hold. Requires a signed-in F3 Nation admin; API keys are refused. Needs an Authorization header, so that another site can't use the caller's session cookie.",
+        "operationId": "accountMerge.adminOverrideEmail",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "in": "path",
+            "name": "emailId",
+            "required": true,
+            "schema": {
+              "description": "ID of the old email in its merge request.",
+              "exclusiveMinimum": 0,
+              "maximum": 2147483647,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "reason": {
+                    "description": "Why an admin does this. Stored with the action.",
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "holdUntil": {
+                      "description": "When the email counts as proven (ISO 8601).",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "holdUntil"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Accept an old email without its code",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
+    "/v1/account-merge/admin/requests": {
+      "get": {
+        "description": "Returns everyone's merge requests with one status, newest first, with how far each old email is proven and who overrode it or cleared its decline. Requires a signed-in F3 Nation admin; API keys are refused.",
+        "operationId": "accountMerge.adminList",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "status",
+            "required": true,
+            "schema": {
+              "description": "Only requests with this status.",
+              "enum": [
+                "open",
+                "cancelled",
+                "declined",
+                "expired",
+                "completed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "description": "Part of an email. Case-insensitive.",
+              "maxLength": 320,
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "pageIndex",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Zero-based page index. Defaults to 0.",
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "pageSize",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Items per page, at most 100. Defaults to 20.",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "requests": {
+                      "description": "Requests, newest first.",
+                      "items": {
+                        "properties": {
+                          "created": {
+                            "description": "When it was made (ISO 8601).",
+                            "type": "string"
+                          },
+                          "emails": {
+                            "description": "The old emails in the request.",
+                            "items": {
+                              "properties": {
+                                "accountExists": {
+                                  "description": "Whether the old account still exists.",
+                                  "type": "boolean"
+                                },
+                                "codesSent": {
+                                  "description": "How many codes were sent.",
+                                  "type": "number"
+                                },
+                                "declineCleared": {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "at": {
+                                          "description": "When it was cleared (ISO 8601).",
+                                          "type": "string"
+                                        },
+                                        "by": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "The admin's F3 name or email. Null if the user is deleted."
+                                        },
+                                        "reason": {
+                                          "description": "The reason the admin gave.",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "by",
+                                        "reason",
+                                        "at"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "How the decline was cleared, or null if it wasn't."
+                                },
+                                "declinedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "When its owner declined, or null if they didn't."
+                                },
+                                "email": {
+                                  "description": "The old email.",
+                                  "type": "string"
+                                },
+                                "holdUntil": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "When an override takes effect, or null if none."
+                                },
+                                "id": {
+                                  "description": "ID to use to override or clear it.",
+                                  "type": "number"
+                                },
+                                "override": {
+                                  "anyOf": [
+                                    {
+                                      "properties": {
+                                        "at": {
+                                          "description": "When it was overridden (ISO 8601).",
+                                          "type": "string"
+                                        },
+                                        "by": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ],
+                                          "description": "The admin's F3 name or email. Null if the user is deleted."
+                                        },
+                                        "reason": {
+                                          "description": "The reason the admin gave.",
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "by",
+                                        "reason",
+                                        "at"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ],
+                                  "description": "The override, or null if none."
+                                },
+                                "status": {
+                                  "description": "How far proving this email has got.",
+                                  "enum": [
+                                    "awaiting_code",
+                                    "verified",
+                                    "declined",
+                                    "override_hold"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "email",
+                                "status",
+                                "accountExists",
+                                "codesSent",
+                                "holdUntil",
+                                "declinedAt",
+                                "override",
+                                "declineCleared"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "expiresAt": {
+                            "description": "When it expires (ISO 8601).",
+                            "type": "string"
+                          },
+                          "id": {
+                            "description": "Merge request ID.",
+                            "type": "number"
+                          },
+                          "keptEmail": {
+                            "description": "Email of the account that is kept.",
+                            "type": "string"
+                          },
+                          "keptF3Name": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "F3 name of the account that is kept."
+                          },
+                          "status": {
+                            "description": "The request's status.",
+                            "enum": [
+                              "open",
+                              "cancelled",
+                              "declined",
+                              "expired",
+                              "completed"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "status",
+                          "keptEmail",
+                          "keptF3Name",
+                          "created",
+                          "expiresAt",
+                          "emails"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "totalCount": {
+                      "description": "How many requests match.",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "totalCount",
+                    "requests"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List account merge requests",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
+    "/v1/account-merge/admin/retired-emails": {
+      "get": {
+        "description": "Returns the emails that can't be registered because their account was merged, and the ones an admin lifted, newest first. Requires a signed-in F3 Nation admin; API keys are refused.",
+        "operationId": "accountMerge.adminRetiredEmails",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "description": "Part of an email. Case-insensitive.",
+              "maxLength": 320,
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "pageIndex",
+            "schema": {
+              "default": 0,
+              "description": "Zero-based page index. Defaults to 0.",
+              "maximum": 100000,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "default": 20,
+              "description": "Items per page, at most 100. Defaults to 20.",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "retiredEmails": {
+                      "description": "Retired emails, newest first.",
+                      "items": {
+                        "properties": {
+                          "email": {
+                            "description": "The retired email.",
+                            "type": "string"
+                          },
+                          "lifted": {
+                            "anyOf": [
+                              {
+                                "properties": {
+                                  "at": {
+                                    "description": "When it was lifted (ISO 8601).",
+                                    "type": "string"
+                                  },
+                                  "by": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ],
+                                    "description": "The admin's F3 name or email. Null if the user is deleted."
+                                  },
+                                  "reason": {
+                                    "description": "The reason the admin gave.",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "by",
+                                  "reason",
+                                  "at"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "How it was lifted, or null while it is retired."
+                          },
+                          "mergedIntoEmail": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "description": "The account it was merged into. Null if it is deleted."
+                          },
+                          "retiredAt": {
+                            "description": "When it was retired (ISO 8601).",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "email",
+                          "mergedIntoEmail",
+                          "retiredAt",
+                          "lifted"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "totalCount": {
+                      "description": "How many retired emails match.",
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "totalCount",
+                    "retiredEmails"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "List merged-away emails",
+        "tags": [
+          "account-merge"
+        ]
+      }
+    },
+    "/v1/account-merge/admin/retired-emails/lift": {
+      "post": {
+        "description": "Lets the email be registered as a new account. It doesn't undo the merge. Requires a signed-in F3 Nation admin; API keys are refused. Needs an Authorization header, so that another site can't use the caller's session cookie.",
+        "operationId": "accountMerge.adminLiftRetiredEmail",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ClientHeader"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "email": {
+                    "description": "The retired email.",
+                    "maxLength": 320,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "reason": {
+                    "description": "Why an admin does this. Stored with the action.",
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "reason"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "success": {
+                      "const": true,
+                      "description": "The change is saved."
+                    }
+                  },
+                  "required": [
+                    "success"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        },
+        "summary": "Let a merged-away email be used again",
         "tags": [
           "account-merge"
         ]

@@ -95,7 +95,7 @@ describe.runIf(target.inProcess)("session and header rules", () => {
     );
     await expectUnauthorized(
       res,
-      "A merge needs an Authorization header. A session cookie alone isn't enough.",
+      "This needs an Authorization header. A session cookie alone isn't enough.",
     );
   });
 

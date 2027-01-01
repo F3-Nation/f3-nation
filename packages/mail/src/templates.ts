@@ -9,6 +9,7 @@ export enum Templates {
   accountMergeDeclined = "account-merge-declined",
   accountMergeCancelled = "account-merge-cancelled",
   accountMergeCompleted = "account-merge-completed",
+  accountMergeOverridden = "account-merge-overridden",
 }
 
 /**
@@ -23,6 +24,7 @@ export const DefaultSubject: Partial<Record<Templates, string>> = {
   [Templates.accountMergeDeclined]: "F3 account merge declined",
   [Templates.accountMergeCancelled]: "F3 account merge cancelled",
   [Templates.accountMergeCompleted]: "Your F3 accounts are merged",
+  [Templates.accountMergeOverridden]: "F3 account merge: waiting 3 days",
 };
 
 /**
@@ -91,6 +93,19 @@ export interface AccountMergeCompletedData extends Omit<
   moved: string[];
 }
 
+/** An admin accepted an old email without its code, after a hold. */
+export type AccountMergeOverriddenData = AccountMergeData & {
+  /** When the email counts as proven (ISO 8601). */
+  holdUntil: string;
+} & (
+    | { audience: "requester" }
+    | {
+        audience: "oldEmail";
+        /** The "This wasn't me" link. */
+        declineUrl: string;
+      }
+  );
+
 /**
  * Template data types mapped by template
  */
@@ -102,6 +117,7 @@ export interface TemplateType {
   [Templates.accountMergeDeclined]: AccountMergeDeclinedData;
   [Templates.accountMergeCancelled]: AccountMergeData;
   [Templates.accountMergeCompleted]: AccountMergeCompletedData;
+  [Templates.accountMergeOverridden]: AccountMergeOverriddenData;
 }
 
 // Shared email styles
@@ -326,6 +342,33 @@ export const templateRenderers: {
     <p>Your account was not changed. Any code you received no longer works, and there is nothing
       you need to do.</p>`,
     ),
+
+  [Templates.accountMergeOverridden]: (data) => {
+    const until = `${new Date(data.holdUntil).toLocaleString("en-US", {
+      dateStyle: "long",
+      timeStyle: "short",
+      timeZone: "UTC",
+    })} UTC`;
+    return accountMergeEmail(
+      "Account merge: waiting 3 days",
+      data.audience === "oldEmail"
+        ? `
+    <p>${keptAccount(data)} asked to merge the F3 account for
+      <strong>${escapeHtml(data.oldEmail)}</strong> into theirs, and told F3 Nation that they can't
+      read this email any more. An F3 Nation admin accepted that.</p>
+    <div class="notice">
+      <p><strong>After ${until} they can merge the account for ${escapeHtml(data.oldEmail)} and delete
+        it.</strong></p>
+    </div>
+    <p>If this is your account and you didn't ask for this, stop the merge:</p>
+    <p><a href="${escapeHtml(data.declineUrl)}" class="action-button">This wasn't me</a></p>`
+        : `
+    <p>An F3 Nation admin accepted <strong>${escapeHtml(data.oldEmail)}</strong> as your old email, so
+      you don't need its code. To protect its owner, you have to wait 3 days.</p>
+    <p>After ${until}, go back to your merge request in F3 Me to finish the merge into
+      ${keptAccount(data)}.</p>`,
+    );
+  },
 
   [Templates.accountMergeCompleted]: (data) => {
     const oldEmails = data.oldEmails

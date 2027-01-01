@@ -205,6 +205,10 @@ export const routes = {
       __path: "/event-instances",
       __auth: "editor",
     },
+    accountMerges: {
+      __path: "/account-merges",
+      __auth: "admin",
+    },
     emailTest: {
       __path: "/email-test",
       __auth: "admin",

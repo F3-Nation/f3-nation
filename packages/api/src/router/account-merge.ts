@@ -18,6 +18,17 @@ import {
 } from "../lib/account-merge";
 import type { MergeParams, MergeTx } from "../lib/account-merge";
 import {
+  adminMergeListInput,
+  adminMergeListOutput,
+  clearMergeDecline,
+  liftRetiredEmail,
+  listMergeRequests,
+  listRetiredEmails,
+  overrideMergeEmail,
+  retiredEmailListInput,
+  retiredEmailListOutput,
+} from "../lib/account-merge-admin";
+import {
   cancelMergeRequest,
   createMergeRequest,
   declineMergeRequest,
@@ -92,7 +103,7 @@ const refuseCookieAlone = (ctx: Context) => {
   if (!ctx.reqHeaders?.get(Header.Authorization))
     throw new ORPCError("UNAUTHORIZED", {
       message:
-        "A merge needs an Authorization header. A session cookie alone isn't enough.",
+        "This needs an Authorization header. A session cookie alone isn't enough.",
     });
 };
 
@@ -126,6 +137,31 @@ const recordDirectMerge = async (
   return request.id;
 };
 
+const reasonSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(1000)
+  .refine(withoutNul, "Invalid character")
+  .describe("Why an admin does this. Stored with the action.");
+const emailIdSchema = z.coerce
+  .number()
+  .int()
+  .positive()
+  .max(2147483647)
+  .describe("ID of the old email in its merge request.");
+
+/** The nation admin an action is recorded with, or refuses. */
+const requireAdminId = async (ctx: Context) => {
+  const adminId = toAuditUserId(ctx.session?.id);
+  if (adminId === null)
+    throw new ORPCError("UNAUTHORIZED", {
+      message: "This is recorded with the person who does it. Sign in.",
+    });
+  await refuseFormerAdmin(ctx);
+  return adminId;
+};
+
 const requestIdSchema = z.coerce
   .number()
   .int()
@@ -135,6 +171,9 @@ const requestIdSchema = z.coerce
 const oldEmailSchema = emailSchema.describe("An old email in the request.");
 const requestOutput = z.object({
   request: mergeRequestSchema.describe("The merge request after the call."),
+});
+const okOutput = z.object({
+  success: z.literal(true).describe("The change is saved."),
 });
 const tokenInput = z.object({
   token: z
@@ -347,13 +386,7 @@ export const accountMergeRouter = {
           .describe(
             `Emails of the accounts to merge into the kept one and delete, 1 to ${MAX_OLD_ACCOUNTS}.`,
           ),
-        reason: z
-          .string()
-          .trim()
-          .min(1)
-          .max(1000)
-          .refine(withoutNul, "Invalid character")
-          .describe("Why this merge is done by an admin. Stored with it."),
+        reason: reasonSchema,
         commit: z
           .boolean()
           .default(false)
@@ -384,13 +417,7 @@ export const accountMergeRouter = {
     .handler(async ({ context: ctx, input }) => {
       if (input.commit) refuseCookieAlone(ctx);
 
-      const adminId = toAuditUserId(ctx.session?.id);
-      if (adminId === null)
-        throw new ORPCError("UNAUTHORIZED", {
-          message: "A merge is recorded with the person who ran it. Sign in.",
-        });
-
-      await refuseFormerAdmin(ctx);
+      const adminId = await requireAdminId(ctx);
 
       const accounts = await resolveMergeAccounts(ctx.db, input);
       const ids = {
@@ -438,5 +465,110 @@ export const accountMergeRouter = {
           "Preview it again to see whether the old accounts still exist.",
         );
       }
+    }),
+
+  adminList: nationAdminProcedure
+    .input(adminMergeListInput)
+    .route({
+      method: "GET",
+      path: "/admin/requests",
+      tags: ["account-merge"],
+      summary: "List account merge requests",
+      description:
+        "Returns everyone's merge requests with one status, newest first, with how far each old email is proven and who overrode it or cleared its decline. Requires a signed-in F3 Nation admin; API keys are refused.",
+    })
+    .output(adminMergeListOutput)
+    .handler(async ({ context: ctx, input }) => {
+      await requireAdminId(ctx);
+      return listMergeRequests(ctx.db, input);
+    }),
+
+  adminOverrideEmail: nationAdminProcedure
+    .input(z.object({ emailId: emailIdSchema, reason: reasonSchema }))
+    .route({
+      method: "POST",
+      path: "/admin/email/{emailId}/override",
+      tags: ["account-merge"],
+      summary: "Accept an old email without its code",
+      description:
+        "For an open request whose requester can't read the old email. The email counts as proven after 72 hours. Both the old email and the requester are told at once, and whoever reads the old email can still decline. If the old email can't be told, nothing is saved. The request stays open for at least a week after the hold. Requires a signed-in F3 Nation admin; API keys are refused. Needs an Authorization header, so that another site can't use the caller's session cookie.",
+    })
+    .output(
+      z.object({
+        holdUntil: z
+          .string()
+          .describe("When the email counts as proven (ISO 8601)."),
+      }),
+    )
+    .handler(async ({ context: ctx, input }) => {
+      refuseCookieAlone(ctx);
+      const adminId = await requireAdminId(ctx);
+      return overrideMergeEmail(ctx.db, input.emailId, {
+        adminId,
+        reason: input.reason,
+      });
+    }),
+
+  adminClearDecline: nationAdminProcedure
+    .input(z.object({ emailId: emailIdSchema, reason: reasonSchema }))
+    .route({
+      method: "POST",
+      path: "/admin/email/{emailId}/clear-decline",
+      tags: ["account-merge"],
+      summary: "Clear a declined email",
+      description:
+        "Lets the requester list the email in a new request. The declined request stays closed. Requires a signed-in F3 Nation admin; API keys are refused. Needs an Authorization header, so that another site can't use the caller's session cookie.",
+    })
+    .output(okOutput)
+    .handler(async ({ context: ctx, input }) => {
+      refuseCookieAlone(ctx);
+      const adminId = await requireAdminId(ctx);
+      await clearMergeDecline(ctx.db, input.emailId, {
+        adminId,
+        reason: input.reason,
+      });
+      return { success: true as const };
+    }),
+
+  adminRetiredEmails: nationAdminProcedure
+    .input(retiredEmailListInput)
+    .route({
+      method: "GET",
+      path: "/admin/retired-emails",
+      tags: ["account-merge"],
+      summary: "List merged-away emails",
+      description:
+        "Returns the emails that can't be registered because their account was merged, and the ones an admin lifted, newest first. Requires a signed-in F3 Nation admin; API keys are refused.",
+    })
+    .output(retiredEmailListOutput)
+    .handler(async ({ context: ctx, input }) => {
+      await requireAdminId(ctx);
+      return listRetiredEmails(ctx.db, input);
+    }),
+
+  adminLiftRetiredEmail: nationAdminProcedure
+    .input(
+      z.object({
+        email: emailSchema.describe("The retired email."),
+        reason: reasonSchema,
+      }),
+    )
+    .route({
+      method: "POST",
+      path: "/admin/retired-emails/lift",
+      tags: ["account-merge"],
+      summary: "Let a merged-away email be used again",
+      description:
+        "Lets the email be registered as a new account. It doesn't undo the merge. Requires a signed-in F3 Nation admin; API keys are refused. Needs an Authorization header, so that another site can't use the caller's session cookie.",
+    })
+    .output(okOutput)
+    .handler(async ({ context: ctx, input }) => {
+      refuseCookieAlone(ctx);
+      const adminId = await requireAdminId(ctx);
+      await liftRetiredEmail(ctx.db, input.email, {
+        adminId,
+        reason: input.reason,
+      });
+      return { success: true as const };
     }),
 };

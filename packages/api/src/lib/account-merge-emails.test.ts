@@ -63,6 +63,38 @@ describe("account merge emails", () => {
   });
 });
 
+describe("the override email", () => {
+  const overridden = { ...account, holdUntil: "2030-01-04T15:30:00.000Z" };
+
+  it("tells the old address when the hold ends and how to stop the merge", () => {
+    const html = renderTemplate(Templates.accountMergeOverridden, {
+      ...overridden,
+      audience: "oldEmail",
+      declineUrl: "https://me.example.test/account-merge/decline#token=abc",
+    });
+    const body = text(html);
+    expect(body).toMatch(
+      /After January 4, 2030 at 3:30\sPM UTC they can merge/,
+    );
+    expect(body).toContain("delete it");
+    expect(html).toContain(
+      'href="https://me.example.test/account-merge/decline#token=abc"',
+    );
+    expect(html).not.toContain("<b>");
+  });
+
+  it("tells the requester to come back, without the decline link", () => {
+    const html = renderTemplate(Templates.accountMergeOverridden, {
+      ...overridden,
+      audience: "requester",
+    });
+    expect(text(html)).toMatch(
+      /After January 4, 2030 .* go back to your merge/,
+    );
+    expect(html).not.toContain("href=");
+  });
+});
+
 describe("the completed email", () => {
   const done = {
     keptEmail: account.keptEmail,
