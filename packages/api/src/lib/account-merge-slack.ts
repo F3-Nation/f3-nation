@@ -35,7 +35,7 @@ export const slackResultSchema = z.array(
       .describe("Slack workspace name, or null if unknown."),
     userName: z.string().describe("Name of the Slack profile."),
     status: slackStatus.describe(
-      "clear: deactivated, or it has another email. holds_email: it still has the old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
+      "clear: deactivated, or it has another email. holds_email: it still has an old email, which blocks the merge. could_not_check: F3's Slack app has no access to that workspace, which doesn't block. check_failed: Slack didn't answer, which blocks until a check succeeds.",
     ),
   }),
 );
@@ -49,8 +49,8 @@ export const isSlackClear = (result: SlackResult) =>
 
 // Slack's own words for a profile that is gone from the workspace.
 const GONE = new Set(["user_not_found", "users_not_found", "user_not_visible"]);
-// The Slackbot can't read members with such a token either, so it can't create
-// an account from one. A later reinstall meets the retired email.
+// Waiting wouldn't help: F3 may never get access again. If it does, by a
+// reinstall or a renewed token, the retired email still stops a new account.
 const NO_ACCESS = new Set([
   "access_denied",
   "account_inactive",
@@ -103,7 +103,7 @@ const askSlack = async (token: string, slackId: string) => {
 const checkIdentity = async (
   db: AppDb,
   identity: { slackId: string; teamId: string },
-  oldEmail: string,
+  oldEmails: string[],
 ): Promise<{ workspace: string | null; status: SlackStatus }> => {
   const { workspace, token } = await loadToken(db, identity.teamId);
   if (!token) return { workspace, status: "could_not_check" };
@@ -122,8 +122,8 @@ const checkIdentity = async (
       if (deleted) return { workspace, status: "clear" };
       // Slack leaves the email out when the app may not read it.
       if (!profile?.email) return { workspace, status: "could_not_check" };
-      const same = profile.email.trim().toLowerCase() === oldEmail;
-      return { workspace, status: same ? "holds_email" : "clear" };
+      const held = oldEmails.includes(comparableEmail(profile.email));
+      return { workspace, status: held ? "holds_email" : "clear" };
     }
     reason = answer.error ?? "unknown_error";
     if (GONE.has(reason)) return { workspace, status: "clear" };
@@ -183,6 +183,8 @@ export const checkSlack = async (
   olds: MergeAccountRef[],
 ): Promise<SlackCheck> => {
   const identities = await loadIdentities(db, olds);
+  // All of them: a profile of one old account can have another's email.
+  const oldEmails = olds.map((old) => comparableEmail(old.email));
   const results = await Promise.all(
     olds.map((old) => {
       const oldEmail = comparableEmail(old.email);
@@ -194,7 +196,7 @@ export const checkSlack = async (
           )
           .map(async (identity) => ({
             userName: identity.userName,
-            ...(await checkIdentity(db, identity, oldEmail)),
+            ...(await checkIdentity(db, identity, oldEmails)),
           })),
       );
     }),
