@@ -57,7 +57,8 @@ needed, or one was missed, change that list.
   waiting until the PR is approved, with a script that has your assistant (Claude Code or Codex)
   read the reactions through your Slack connection.
 - The label stays on, so you can search it to see everything that was flagged.
-- The Codeowners PR Report lists the PR under impact review until it is approved.
+- The Codeowners PR Report lists the PR under impact review while it waits on a vote. After a ❌ it is
+  the author's turn: [How to tell it's your turn](#how-to-tell-its-your-turn) says where it shows then.
 
 Only a PR that gets `pr-review-inline` is checked. Before merging one without it (see
 [Small PRs](#small-prs)), make sure it needs no such decision.

@@ -69,7 +69,7 @@ done
 
 [[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout must be a whole number of seconds"
 
-# Prints `closed`, or the head and the author's newest comment since --since.
+# Prints `closed`, or the head and the ids of all the author's comments since --since.
 activity() {
   local head state sha author comments
   head="$(gh api "repos/$repo/pulls/$pr" --jq '"\(.state) \(.head.sha) \(.user.login)"')" || return 1
@@ -176,7 +176,7 @@ for whether the message has the white_check_mark emoji, then x=yes or x=no for w
 x emoji."
 
 # Runs a command and stops it after --call-limit seconds, so a hung assistant
-# can't stall the wait. macOS has no `timeout`.
+# can't stall the wait. Done by hand because not every macOS has `timeout`.
 limited() {
   local cli dog status
   "$@" &
@@ -186,7 +186,11 @@ limited() {
     trap '[ -z "$nap" ] || kill "$nap" 2>/dev/null; exit 0' TERM
     sleep "$call_limit" &
     nap=$!
-    wait "$nap" && kill "$cli" 2>/dev/null
+    wait "$nap" || exit 0
+    kill "$cli" 2>/dev/null
+    sleep 5 &
+    nap=$!
+    wait "$nap" && kill -9 "$cli" 2>/dev/null
   ) >/dev/null 2>&1 &
   dog=$!
   wait "$cli"
@@ -248,8 +252,8 @@ while :; do
       ;;
     *)
       failures=$((failures + 1))
-      said="$(tail -n 1 "$work/err")"
-      [ -n "$said" ] || said="$(tail -n 1 "$work/answer")"
+      said="$(tail -n 1 "$work/answer")"
+      [ -n "$said" ] || said="$(tail -n 1 "$work/err")"
       said="${said:-it printed nothing, or ran past the time limit}"
       echo "decision-watch: $agent: $said" >&2
       [ "$failures" -lt 3 ] ||

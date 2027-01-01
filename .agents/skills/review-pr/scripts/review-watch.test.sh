@@ -310,6 +310,11 @@ assert_eq "--wait ready polled until the conflicts were fixed" "2" "$(cat "$POLL
 set_prs "$(pr mergeable=UNKNOWN)" "$(pr)"
 assert_eq "--wait ready waits until GitHub has worked out mergeability" "ready" "$(state --wait ready)"
 assert_eq "--wait ready polled until mergeability was known" "2" "$(cat "$POLL_COUNT")"
+set_prs "$(pr mergeable=CONFLICTING)"
+assert_eq "--wait threads returns on a conflict with no open thread" "waiting" "$(state --wait threads --timeout 0)"
+threads '[[false, "me"]]' >"$FX/threads"
+assert_eq "--wait threads keeps waiting while a thread is open" "timeout" "$(state --wait threads --timeout 0)"
+threads '[]' >"$FX/threads"
 set_prs "$(pr)"
 threads '[]' >"$FX/threads"
 set_prs "$(pr changes='["alice"]')"
@@ -571,7 +576,7 @@ assert_eq "checkpoints: a failed read exits 1" "1" \
   "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints >/dev/null 2>&1; echo $?)"
 
 # Usage errors.
-assert_eq "--wait takes bots or ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ci >/dev/null 2>&1; echo $?)"
+assert_eq "--wait takes bots, threads or ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait ci >/dev/null 2>&1; echo $?)"
 assert_eq "--head-not needs --wait ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --head-not "$HEAD" >/dev/null 2>&1; echo $?)"
 assert_eq "--stop-on-open-threads needs --wait ready" "2" "$(bash "$watch" --repo Org/repo --pr 7 --wait bots --stop-on-open-threads >/dev/null 2>&1; echo $?)"
 assert_eq "--no-bots doesn't go with --checkpoints" "2" "$(bash "$watch" --repo Org/repo --pr 7 --checkpoints --no-bots >/dev/null 2>&1; echo $?)"

@@ -1095,7 +1095,10 @@ test("🏛️ comes before what the author owes, but leaves out drafts", () => {
     2: { ...teamFacts, impact: "pending" },
   };
   const result = report(
-    [pr(1, { bucket: "THREADS" }), pr(2, { bucket: "DRAFT" })],
+    [
+      pr(1, { bucket: "THREADS", authorOwes: true }),
+      pr(2, { bucket: "DRAFT" }),
+    ],
     { facts },
   );
   assert.ok(lineFor(list(result, "🏛️"), 1));

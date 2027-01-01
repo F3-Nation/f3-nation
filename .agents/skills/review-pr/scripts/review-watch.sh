@@ -3,7 +3,7 @@
 # shell until it is the reviewer's turn. It only reads from GitHub.
 #
 #   review-watch.sh --repo <owner/name> --pr <number>
-#                   [--wait bots | --wait ready [--head-not <sha>] [--stop-on-open-threads]]
+#                   [--wait bots | --wait threads | --wait ready [--head-not <sha>] [--stop-on-open-threads]]
 #                   [--no-bots] [--interval <seconds>] [--idle <seconds>] [--idle-since <time>]
 #                   [--timeout <seconds>] [--bot-grace <seconds>]
 #   review-watch.sh --repo <owner/name> --pr <number> --checkpoints
@@ -77,7 +77,9 @@
 # --no-bots marks every bot skipped, for a PR whose bot reviews the caller
 # doesn't wait for. --wait bots returns on any state but draft and bots_pending. --wait ready
 # returns on merged, closed, reply_needed or ready, and waits through
-# resolve_needed like waiting. With --stop-on-open-threads, for a PR whose author
+# resolve_needed like waiting. --wait threads returns like --wait ready, and
+# also on any state whose open_threads is 0, so a merge conflict or a change
+# request doesn't hold it. With --stop-on-open-threads, for a PR whose author
 # never resolves threads (a bot's), it also returns on threads_open, even while
 # bots are pending. Both poll every --interval seconds
 # (default 120) and return `idle` once the PR's last update (a push, comment,
@@ -141,7 +143,7 @@ while [ $# -gt 0 ]; do
         --repo) repo="$2" ;;
         --pr) pr="$2" ;;
         --wait)
-          case "$2" in bots | ready) mode="wait-$2" ;; *) usage_error "--wait must be bots or ready" ;; esac
+          case "$2" in bots | ready | threads) mode="wait-$2" ;; *) usage_error "--wait must be bots, threads or ready" ;; esac
           ;;
         --head-not) head_not="$2" ;;
         --interval) interval="$2" ;;
@@ -409,7 +411,10 @@ while :; do
     misses=0
     state="${out%%$'\n'*}"
     case "$mode:$state" in
-      *:merged | *:closed | *:reply_needed | *:threads_open | wait-ready:ready) printf '%s\n' "$out"; exit 0 ;;
+      *:merged | *:closed | *:reply_needed | *:threads_open | wait-ready:ready | wait-threads:ready) printf '%s\n' "$out"; exit 0 ;;
+      wait-threads:waiting | wait-threads:resolve_needed)
+        ! grep -qx '  open_threads: 0' <<<"$out" || { printf '%s\n' "$out"; exit 0; }
+        ;;
       wait-bots:waiting | wait-bots:resolve_needed | wait-bots:ready) printf '%s\n' "$out"; exit 0 ;;
     esac
     updated="$(sed -n 's/^  updated_at: //p' <<<"$out")"

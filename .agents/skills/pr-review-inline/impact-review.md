@@ -96,7 +96,7 @@ resolve.
 
    ```text
    🏛️ Impact review: <PR URL>
-   By <author login> · flagged for <criteria>
+   By <author login> · at commit <HEAD_SHA> · flagged for <criteria>
    <Two or three plain sentences: what changes, what it affects, and the question to decide.>
 
    How to decide: react on this message. ✅ approves, ❌ denies (say why in the thread).
@@ -127,10 +127,16 @@ wait.
 Someone added the label by hand, Slack was unavailable, or a run stopped between the label and the
 PR comment. Look in `#codeowners` for the newest impact review message with this PR's URL.
 
-- **No impact comment:** if there is a message, post the PR comment with its link, then
-  [check for a decision](#check-for-a-decision). If there is none, [ask](#ask).
+- **No impact comment:** if there is a message, post the PR comment with its link and, as `sha`, the
+  commit the message names, never the current head. Then
+  [check for a decision](#check-for-a-decision). If there is no message, or it names no commit,
+  [ask](#ask).
 - **An impact comment with no `slack=`:** if there is a message, edit its link into the comment. If
   there is none, post the message now and add its link.
+
+Only a search that worked, and reached back to when the label was added, shows that there is no
+message. With no Slack tool, or when the search fails, post nothing new: say in the report that the
+question couldn't be looked up, and ask the reviewer to look in `#codeowners` for the PR's URL.
 
 ## Ask again
 
@@ -143,13 +149,15 @@ review bots have finished with no thread of theirs open. Ask even when the chang
 cover what was asked, and say so: the codeowners judge that.
 
 First look in `#codeowners` for a newer message about this PR. If a run posted one but its PR
-comment failed, use it: a second message would split the vote.
+comment failed, use it: a second message would split the vote. Its PR comment takes the commit that
+message names as `sha`, never the current head. If you can't read the channel, don't post: say so
+and stop.
 
 1. Post the message in `#codeowners`, ending with the same last two lines, word for word:
 
    ```text
    🏛️ Impact review, new vote (round <n>): <PR URL>
-   By <author login> · flagged for <criteria>
+   By <author login> · at commit <HEAD_SHA> · flagged for <criteria>
    Asked for last time: <what had to change or be answered>.
    Since then: <what the author changed or said, and anything asked for that is still missing>.
 

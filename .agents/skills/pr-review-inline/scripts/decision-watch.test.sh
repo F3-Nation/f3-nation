@@ -35,7 +35,17 @@ if [ "$(cat "$FX/answer.$n")" = FAIL ]; then
   echo "login expired" >&2
   exit 1
 fi
-if [ "$(cat "$FX/answer.$n")" = HANG ]; then exec /bin/sleep 30; fi
+# HANG approves if nobody stops it; STUBBORN also ignores TERM. Short naps, so
+# that a stopped fake leaves no long-lived child.
+case "$(cat "$FX/answer.$n")" in
+  HANG | STUBBORN)
+    [ "$(cat "$FX/answer.$n")" != STUBBORN ] || trap '' TERM
+    for _ in $(seq 150); do /bin/sleep 0.1; done
+    echo "REACTIONS check=yes x=no"
+    exit 0
+    ;;
+  READ_FAILED) echo "progress: reading" >&2 ;;
+esac
 out=""
 while [ $# -gt 0 ]; do
   [ "$1" != --output-last-message ] || out="$2"
@@ -45,8 +55,8 @@ if [ -n "$out" ]; then cat "$FX/answer.$n" >"$out"; else cat "$FX/answer.$n"; fi
 CLI
 cp "$tmp_dir/bin/claude" "$tmp_dir/bin/codex"
 # Waits between checks return at once. The watchdog's default limit (300) and the
-# hang case's (1) are real, or every call would be stopped as it started.
-printf '#!/usr/bin/env bash\ncase "$1" in 1 | 300) exec /bin/sleep "$1" ;; esac\n' >"$tmp_dir/bin/sleep"
+# hang case's (1) are real, as is its grace before SIGKILL (5), or every call would be stopped as it started.
+printf '#!/usr/bin/env bash\ncase "$1" in 1 | 5 | 300) exec /bin/sleep "$1" ;; esac\n' >"$tmp_dir/bin/sleep"
 chmod +x "$tmp_dir/bin/claude" "$tmp_dir/bin/codex" "$tmp_dir/bin/sleep"
 
 url="https://x.slack.com/archives/C123/p1700000000000100"
@@ -120,6 +130,16 @@ reset
 answer 1 HANG
 out="$(run --call-limit 1)"
 check "a hung assistant is stopped and counts as unusable" "unavailable 2 3" "${out%%$'\n'*} $? $(cat "$FX/count")"
+
+reset
+answer 1 STUBBORN
+out="$(run --call-limit 1)"
+check "an assistant that ignores TERM is killed" "unavailable 2 3" "${out%%$'\n'*} $? $(cat "$FX/count")"
+
+reset
+answer 1 READ_FAILED
+out="$(run)"
+check "the reason prefers the answer to progress output" 1 "$(grep -c 'claude: READ_FAILED\|: READ_FAILED' <<<"$out")"
 
 reset
 answer 1 NO_SLACK
@@ -230,6 +250,23 @@ rm "$tmp_dir/bin/sleep"
 out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
   --since 2030-01-02T00:00:00Z --interval 1 --quiet 6 --timeout 8 2>/dev/null)"
 check "a head put back restarts the quiet time" timeout "$out"
+
+# A conversation comment that follows a line comment starts the quiet time over.
+cat >"$tmp_dir/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$2" in
+  */pulls/*/comments*) echo "amy 2030-01-03T00:00:00Z 9" ;;
+  */comments*)
+    n=$(($(cat "$FX/talks" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$FX/talks"
+    [ "$n" -lt 4 ] || echo "amy 2030-01-03T00:01:00Z 7"
+    ;;
+  */pulls/*) echo "open abc1234ff amy" ;;
+esac
+GH
+out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 \
+  --since 2030-01-02T00:00:00Z --interval 1 --quiet 6 --timeout 8 2>/dev/null)"
+check "a second comment restarts the quiet time" timeout "$out"
 
 # The long interval is cut short: a recorded nap shows how long it was.
 printf '#!/usr/bin/env bash\necho "$1" >>"$FX/naps"\nexec /bin/sleep "$1"\n' >"$tmp_dir/bin/sleep"

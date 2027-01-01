@@ -520,8 +520,13 @@ classify='
             | .createdAt)
           | ts] as $authorThreadReplyTimes
       | ($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt] | max) as $authorLastAt
+      | ([$pr.comments.nodes[] | select((.author.login | codeowner)
+            and ((.body // "") | test("<!-- pr-review-inline:impact-approved\\b"))) | .createdAt | ts]
+          | max // 0) as $impactApprovedAt
       | [$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
-            and ((.body // "") | test("<!-- pr-[a-z-]+ -->|<!-- pr-review-inline:impact-(review|approved)\\b") | not))
+            and ((.body // "") | test("<!-- pr-[a-z-]+ -->|<!-- pr-review-inline:impact-(review|approved)\\b") | not)
+            and (((.body // "") | test("<!-- pr-review-inline:impact-denied\\b") | not)
+              or (.createdAt | ts) > $impactApprovedAt))
           | .createdAt | ts] as $ownerCommentTimes
       | ($ownerCommentTimes | max // 0) as $lastOwnerCommentAt
       | ($lastOwnerCommentAt > $authorLastAt) as $commentAwaitingAuthor

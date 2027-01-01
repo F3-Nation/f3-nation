@@ -357,6 +357,10 @@ jq -n '
     (pr(303; "impact-denied note after a clean review"; "someone") | .reviews.nodes = [inline_review]
       | .comments.nodes += [{author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-denied sha=abc slack=https://x.slack.com/archives/C1/p1700000000000100 -->",
           createdAt: "2026-10-22T05:00:00Z"}]),
+    (pr(304; "impact-denied note then approved"; "someone") | .reviews.nodes = [inline_review]
+      | .comments.nodes += [{author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-denied sha=abc slack=https://x.slack.com/archives/C1/p1700000000000100 -->",
+          createdAt: "2026-10-22T05:00:00Z"}, {author: {login: "luis"}, body: "Note.\n<!-- pr-review-inline:impact-approved sha=abc slack=https://x.slack.com/archives/C1/p1700000000000100 -->",
+          createdAt: "2026-10-22T06:00:00Z"}]),
     (pr(93; "codeowner'"'"'s local-test note after the push"; "someone") | .reviews.nodes = [inline_review, local_review]
       | .comments.nodes += [{author: {login: "luis"}, body: "Re-ran it.\n<!-- pr-local-test -->\n_written by Model_",
           createdAt: "2026-10-22T05:00:00Z"}]),
@@ -710,6 +714,7 @@ assert_eq "...and owes the author nothing" "false" "$(field_of 92 authorOwes)"
 assert_eq "an impact question asks nothing of the author" "false" "$(field_of 301 authorOwes)"
 assert_eq "an impact approval asks nothing of the author" "false" "$(field_of 302 authorOwes)"
 assert_eq "an impact denial does" "true" "$(field_of 303 authorOwes)"
+assert_eq "a denial replaced by an approval asks nothing" "false" "$(field_of 304 authorOwes)"
 assert_eq "a codeowner's pr-local-test note doesn't wait on the author" "MANUAL" "$(bucket_of 93)"
 assert_eq "...and owes the author nothing" "false" "$(field_of 93 authorOwes)"
 assert_eq "the author's replies in every thread answer an earlier codeowner comment" "REPLY" "$(bucket_of 94)"
