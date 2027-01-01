@@ -16,12 +16,14 @@ changing them.
 - Key code:
   - Endpoint: [`router/feedback.ts`](../../packages/api/src/router/feedback.ts)
   - Input and output: [`validators/src/feedback.ts`](../../packages/validators/src/feedback.ts)
+  - Confirmation email: [`lib/feedback/confirmation.ts`](../../packages/api/src/lib/feedback/confirmation.ts)
   - Destination interface and implementations:
     [`lib/feedback`](../../packages/api/src/lib/feedback/destination.ts)
   - Settings: [`feedback-config.ts`](../../packages/api/src/feedback-config.ts)
 
-F3 stores no copy of the feedback. The ticket is the only record, so how long
-it is kept is up to the tool that holds it.
+F3's database holds no copy of the feedback. The ticket is F3's record, so how
+long it is kept is up to the tool that holds it. The sender may also have a copy
+by email, which deleting the ticket doesn't remove.
 
 ## 3. User stories
 
@@ -29,6 +31,7 @@ it is kept is up to the tool that holds it.
   I don't need another account to be heard.
 - As a sender, I want to know whether my message arrived so that I can send it
   again if it didn't.
+- As a sender, I want a copy of what I wrote and a reference I can quote.
 - As the owner of a site that uses the API, I want to pass on feedback with my
   API key.
 - As F3 tech support, I want to find out who sent a ticket without their
@@ -73,6 +76,19 @@ it is kept is up to the tool that holds it.
   an unknown destination, or with GitHub chosen and any of its settings missing
   or malformed.
 
+- **AC-11** — GIVEN a ticket was created and the email can be sent WHEN the API answers THEN it has
+  emailed the type, message, reference and any link to the account email of a
+  signed-in person, as their session carries it, or to an API key's contact
+  email, and `emailSent` is true.
+  No email is sent when there is no ticket.
+- **AC-12** — GIVEN the email fails, or takes more than 5 seconds, WHEN the
+  ticket exists THEN the submission still succeeds with `emailSent` false. A
+  send that timed out may still arrive.
+- **AC-13** — GIVEN Staging WHEN the account email or contact email isn't
+  `dev.staging-email-sink+<n>@f3nation.com`, with `<n>` a whole number above 0,
+  THEN the call fails with `BAD_REQUEST`, the error names that form, and no
+  ticket or email is created.
+
 ## 5. Roles & authorization (RBAC)
 
 `feedback.submit` uses `protectedProcedure`. It reads and changes no F3
@@ -106,4 +122,10 @@ resource, so there is no per-org check.
     an error answer it also holds `githubRequestId`, `rateLimitRemaining` and
     `retryAfter`, which tell a rate limit from a missing permission.
   - `api.feedback.submit_failed`: an unexpected failure in a destination.
-- Neither holds the message, a name or an email address.
+  - `api.feedback.confirmation_failed`: the ticket's `reference`, the
+    submitter's `userId` or `apiKeyId`, `reason` (`timeout`, `send_failed` or
+    `no_address`) and the errors' class names and the mail server's codes. A
+    send that fails after timing out is logged a second time only if the
+    instance is still running and has CPU, so a `timeout` with no second line
+    doesn't mean the email arrived.
+- None holds the message, a name or an email address.
