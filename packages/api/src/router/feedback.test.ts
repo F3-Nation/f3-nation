@@ -350,6 +350,11 @@ describe("feedback.submit", () => {
   });
 
   describe("the confirmation email", () => {
+    const sessionFor = (email: string | undefined): Session => ({
+      ...signedIn(),
+      email,
+    });
+
     const quietLog = () =>
       vi.spyOn(logger, "logError").mockImplementation(() => undefined);
 
@@ -382,6 +387,44 @@ describe("feedback.submit", () => {
       );
     });
 
+    it("reports a signed-in person with no address as not sent", async () => {
+      await mockAuthWithSession(sessionFor(undefined));
+
+      await expect(submit()).resolves.toMatchObject({ emailSent: false });
+      expect(config.send).not.toHaveBeenCalled();
+    });
+
+    it("logs a send that fails after the answer has gone", async () => {
+      const logError = quietLog();
+      let fail: (error: Error) => void = () => undefined;
+      const sending = new Promise<void>((called) => {
+        config.send.mockImplementation(() => {
+          called();
+          return new Promise((_, reject) => (fail = reject));
+        });
+      });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const pending = submit();
+        await sending;
+        await vi.advanceTimersByTimeAsync(5_000);
+        await pending;
+        fail(Object.assign(new Error("refused"), { code: "EMESSAGE" }));
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(logError).toHaveBeenLastCalledWith(
+          "api.feedback.confirmation_failed",
+          expect.objectContaining({
+            reason: "send_failed",
+            codes: ["EMESSAGE"],
+          }),
+        );
+        expect(logError).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it("is not sent when the ticket wasn't created", async () => {
       config.submit.mockRejectedValue(new ORPCError("BAD_GATEWAY"));
 
@@ -409,6 +452,7 @@ describe("feedback.submit", () => {
           reference: "#42",
           userId: session.id,
           reason: "send_failed",
+          errorNames: ["Error"],
           codes: ["EENVELOPE"],
           responseCodes: [550],
         },
@@ -468,15 +512,18 @@ describe("feedback.submit", () => {
     const signInAs = (email: string | undefined) =>
       mockAuthWithSession({ ...signedIn(), email });
 
-    it("takes feedback from a sink address and emails it", async () => {
-      await signInAs(sink);
+    it.each([sink, "dev.staging-email-sink+1042@f3nation.com"])(
+      "takes feedback from %s and emails it",
+      async (address) => {
+        await signInAs(address);
 
-      await expect(submit()).resolves.toMatchObject({ emailSent: true });
-      expect(config.send).toHaveBeenCalledExactlyOnceWith(
-        Templates.feedbackConfirmation,
-        expect.objectContaining({ to: sink }),
-      );
-    });
+        await expect(submit()).resolves.toMatchObject({ emailSent: true });
+        expect(config.send).toHaveBeenCalledExactlyOnceWith(
+          Templates.feedbackConfirmation,
+          expect.objectContaining({ to: address }),
+        );
+      },
+    );
 
     it.each([
       undefined,
@@ -485,6 +532,7 @@ describe("feedback.submit", () => {
       "dev.staging-email-sink+0@f3nation.com",
       "dev.staging-email-sink+fng-1a2b@f3nation.com",
       "dev.staging-email-sink+7@example.test",
+      "dev.staging-email-sink+7@f3nation.com.example.test",
       "x.dev.staging-email-sink+7@f3nation.com",
       "devxstaging-email-sink+7@f3nation.com",
     ])(

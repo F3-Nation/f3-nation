@@ -43,8 +43,9 @@ const assertNamesClient = (headers: Headers | null | undefined) => {
   });
 };
 
-// Staging's accounts all have an address like this, which reaches a shared
-// group. Anything else there may belong to a real person.
+// F3's Staging test addresses, which reach a shared group. Anything else there
+// may belong to a real person, so it is refused, including the Slack bot's
+// +fng- and +pending- addresses.
 const STAGING_SINK_ADDRESS =
   /^dev\.staging-email-sink\+[1-9]\d*@f3nation\.com$/i;
 

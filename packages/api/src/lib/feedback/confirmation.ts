@@ -28,10 +28,33 @@ const fieldOf = (errors: unknown[], field: "code" | "responseCode") =>
     return value === undefined ? [] : [value];
   });
 
-const send = async (
+const attempt = async (
   to: string,
   feedback: Feedback,
   ticket: FeedbackTicket,
+): Promise<SendOutcome> => {
+  try {
+    const results = await mail.sendTemplateMessages(
+      Templates.feedbackConfirmation,
+      {
+        to,
+        subject: `We got your F3 feedback (${ticket.reference})`,
+        typeName: FEEDBACK_TYPE_NAMES[feedback.type],
+        message: feedback.message,
+        reference: ticket.reference,
+        url: ticket.url,
+      },
+    );
+    const errors = results.filter((result) => result instanceof Error);
+    return errors.length > 0 ? failed(errors) : { sent: true };
+  } catch (error) {
+    return failed(error instanceof AggregateError ? error.errors : [error]);
+  }
+};
+
+/** Resolves as soon as the send does, or says it timed out. */
+const withinTimeout = async (
+  sending: Promise<SendOutcome>,
 ): Promise<SendOutcome> => {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<SendOutcome>((resolve) => {
@@ -40,30 +63,27 @@ const send = async (
       SEND_TIMEOUT_MS,
     );
   });
-  const attempt = async (): Promise<SendOutcome> => {
-    try {
-      const results = await mail.sendTemplateMessages(
-        Templates.feedbackConfirmation,
-        {
-          to,
-          subject: `We got your F3 feedback (${ticket.reference})`,
-          typeName: FEEDBACK_TYPE_NAMES[feedback.type],
-          message: feedback.message,
-          reference: ticket.reference,
-          url: ticket.url,
-        },
-      );
-      const errors = results.filter((result) => result instanceof Error);
-      return errors.length > 0 ? failed(errors) : { sent: true };
-    } catch (error) {
-      return failed(error instanceof AggregateError ? error.errors : [error]);
-    }
-  };
   try {
-    return await Promise.race([attempt(), timeout]);
+    return await Promise.race([sending, timeout]);
   } finally {
     clearTimeout(timer);
   }
+};
+
+const logFailure = (
+  ids: Record<string, unknown>,
+  outcome: Exclude<SendOutcome, { sent: true }>,
+) => {
+  const errors = outcome.reason === "send_failed" ? outcome.errors : [];
+  logError("api.feedback.confirmation_failed", {
+    ...ids,
+    reason: outcome.reason,
+    errorNames: errors.flatMap((error) =>
+      error instanceof Error ? [error.name] : [],
+    ),
+    codes: fieldOf(errors, "code"),
+    responseCodes: fieldOf(errors, "responseCode"),
+  });
 };
 
 /**
@@ -81,14 +101,14 @@ export const sendFeedbackConfirmation = async (
   };
   const to = feedback.submitter.email;
   if (!to) return false;
-  const outcome = await send(to, feedback, ticket);
+  const sending = attempt(to, feedback, ticket);
+  const outcome = await withinTimeout(sending);
   if (outcome.sent) return true;
-  const errors = outcome.reason === "send_failed" ? outcome.errors : [];
-  logError("api.feedback.confirmation_failed", {
-    ...ids,
-    reason: outcome.reason,
-    codes: fieldOf(errors, "code"),
-    responseCodes: fieldOf(errors, "responseCode"),
-  });
+  logFailure(ids, outcome);
+  if (outcome.reason === "timeout") {
+    void sending.then((late) => {
+      if (!late.sent) logFailure(ids, late);
+    });
+  }
   return false;
 };

@@ -75,9 +75,10 @@ it is kept is up to the tool that holds it.
   an unknown destination, or with GitHub chosen and any of its settings missing
   or malformed.
 
-- **AC-11** — GIVEN a ticket was created WHEN the API answers THEN it has
+- **AC-11** — GIVEN a ticket was created and the email can be sent WHEN the API answers THEN it has
   emailed the type, message, reference and any link to the account email of a
-  signed-in person, or to an API key's contact email, and `emailSent` is true.
+  signed-in person, as it was when they signed in, or to an API key's contact
+  email, and `emailSent` is true.
   No email is sent when there is no ticket.
 - **AC-12** — GIVEN the email fails, or takes more than 5 seconds, WHEN the
   ticket exists THEN the submission still succeeds with `emailSent` false. A
@@ -122,5 +123,6 @@ resource, so there is no per-org check.
   - `api.feedback.submit_failed`: an unexpected failure in a destination.
 - `api.feedback.confirmation_failed`: the ticket's `reference`, the
   submitter's `userId` or `apiKeyId`, `reason` (`timeout` or `send_failed`) and
-  the mail server's codes.
+  the errors' class names and the mail server's codes. A send that fails after
+  timing out is logged a second time.
 - None holds the message, a name or an email address.
