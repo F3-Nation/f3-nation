@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { Button } from "@acme/ui/button";
 import {
@@ -32,6 +32,8 @@ export const ReasonDialog = ({
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string>();
   const [pending, setPending] = useState(false);
+  // Radix returns the focus only to a dialog's own trigger, and this has none.
+  const opener = useRef<Element | null>(null);
 
   const confirm = async () => {
     setPending(true);
@@ -51,9 +53,20 @@ export const ReasonDialog = ({
 
   return (
     <Dialog open onOpenChange={(open) => !open && !pending && onClose()}>
-      <DialogContent>
+      <DialogContent
+        onOpenAutoFocus={() => {
+          opener.current = document.activeElement;
+        }}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          if (opener.current instanceof HTMLElement) opener.current.focus();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
+          {/* Room for the close button, which lies over the corner. */}
+          <DialogTitle className="pr-8 text-left leading-snug">
+            {title}
+          </DialogTitle>
           <DialogDescription asChild>
             <div className="flex flex-col gap-2 text-left break-words">
               {description}

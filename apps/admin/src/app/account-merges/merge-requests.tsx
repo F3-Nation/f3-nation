@@ -41,6 +41,8 @@ export const MergeRequests = ({
   const query = useQuery(
     orpc.accountMerge.adminList.queryOptions({
       input: { status, search, pageIndex, pageSize: PAGE_SIZE },
+      // The list shows its own error, with a way to try again.
+      throwOnError: false,
     }),
   );
   const onSuccess = async () => {

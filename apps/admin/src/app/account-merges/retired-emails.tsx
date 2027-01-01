@@ -16,6 +16,8 @@ export const RetiredEmails = ({ search }: { search: string }) => {
   const query = useQuery(
     orpc.accountMerge.adminRetiredEmails.queryOptions({
       input: { search, pageIndex, pageSize: PAGE_SIZE },
+      // The list shows its own error, with a way to try again.
+      throwOnError: false,
     }),
   );
   const lift = useMutation(

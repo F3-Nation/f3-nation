@@ -30,7 +30,8 @@ vi.mock("@acme/ui/toast", () => ({ toast: { success: vi.fn() } }));
 vi.mock("~/orpc/react", async () => {
   const { useQuery, useMutation } = await import("@tanstack/react-query");
   const query = (name: string, queryFn: (input: unknown) => unknown) => ({
-    queryOptions: ({ input }: { input: unknown }) => ({
+    queryOptions: ({ input, ...options }: { input: unknown }) => ({
+      ...options,
       queryKey: [name, input],
       queryFn: () => queryFn(input),
     }),
@@ -110,7 +111,8 @@ beforeEach(() => {
   mocks.clear.mockResolvedValue({});
   mocks.lift.mockResolvedValue({});
   queryClient = createQueryClient();
-  queryClient.setDefaultOptions({ queries: { retry: false } });
+  const { queries } = queryClient.getDefaultOptions();
+  queryClient.setDefaultOptions({ queries: { ...queries, retry: false } });
 });
 afterEach(() => {
   cleanup();
@@ -155,6 +157,19 @@ describe("merge requests", () => {
       [{ emailId: 7, reason: "He lost it" }],
     ]);
     expect(mocks.invalidate).toHaveBeenCalledWith("accountMerge");
+  });
+
+  it("gives the focus back to the button that opened the dialog", async () => {
+    open();
+    await screen.findByText("Waiting for its code");
+    const opener = screen.getByRole("button", {
+      name: "Override old@example.test",
+    });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(document.activeElement).not.toBe(opener);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
   it("keeps the dialog and the reason when the API refuses", async () => {
@@ -267,6 +282,16 @@ describe("merge requests", () => {
     click("Try again");
     expect(await screen.findByText("No open merge requests.")).toBeTruthy();
   });
+});
+
+it("lets a failed load of merged-away emails be retried", async () => {
+  mocks.retired.mockRejectedValueOnce(new Error("down"));
+  open();
+  pick("Merged-away emails");
+  await screen.findByRole("alert");
+  click("Try again");
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mocks.retired).toHaveBeenCalledTimes(2);
 });
 
 it("allows a merged-away email again", async () => {
