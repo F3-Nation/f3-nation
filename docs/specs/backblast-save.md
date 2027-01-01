@@ -132,8 +132,9 @@ rules.
   Site Q taps Edit Backblast on a workout whose backblast was saved since the
   list was drawn, THEN no form opens: they are told to use the edit button in
   the post, or that one is already saved when it has no post. The form they get
-  otherwise offers saving without posting only to the workout's Q and Co-Qs, who
-  can reopen a draft from their past Qs.
+  otherwise offers "Save and send later" only to the workout's Q and Co-Qs, who
+  can reopen a draft from their past Qs, and not to them either once the workout
+  was dismissed as already posted, which hides it there.
 - **AC-12 — Slack, already posted or saved:** GIVEN a form opened in the event's
   own region for a workout with no saved backblast, WHEN someone else's
   backblast is saved, posted or not, before the form is submitted, THEN nothing
@@ -144,8 +145,8 @@ rules.
   form opened from another region's Slack is refused.
 - **AC-13 — Slack, reminders:** GIVEN the Missing Backblasts list, WHEN someone
   taps Notify Q or Notify Site Q and the backblast is already saved, posted or
-  not, or the event is closed, was removed from the list or is no longer in the
-  region, THEN nobody is reminded and they are told why.
+  not, or the event is closed, was canceled, was removed from the list or is no
+  longer in the region, THEN nobody is reminded and they are told why.
 
 ## 5. Roles & authorization (RBAC)
 

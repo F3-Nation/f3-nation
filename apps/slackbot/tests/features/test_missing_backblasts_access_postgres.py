@@ -242,6 +242,16 @@ def test_only_someone_who_can_reopen_a_draft_may_save_one(db, region_record, use
     assert _offers_send_later(view) is offered
 
 
+def test_a_q_may_not_save_a_draft_of_a_workout_hidden_from_their_past_qs(db, region_record):
+    _seed_missing_backblast(db)
+    dismiss(db, EVENT_ID, "already_posted")
+
+    view = _view(_tap(Q_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+    assert not _offers_send_later(view)
+
+
 def test_a_pax_cannot_remove_a_workout_from_the_list(db, region_record):
     """A list drawn while the viewer had a role still offers the action after they lose it."""
     _seed_missing_backblast(db)
@@ -366,8 +376,9 @@ def _submit(form: dict, region_record, moleskin: dict, client=None, logger=None)
         actions.BACKBLAST_Q: {"selected_user": pax},
         actions.BACKBLAST_PAX: {"selected_users": [pax]},
         actions.BACKBLAST_MOLESKIN: {"rich_text_value": moleskin},
-        actions.BACKBLAST_SEND_OPTIONS: {"selected_option": {"value": "Save and send later"}},
     }
+    if _offers_send_later(form):
+        values[actions.BACKBLAST_SEND_OPTIONS] = {"selected_option": {"value": "Save and send later"}}
     body = {
         "user": {"id": pax},
         "view": {
@@ -490,14 +501,26 @@ def test_a_saved_draft_can_be_reopened_and_submitted(db, region_record, save):
     assert save.call_args.args[0]["eventInstanceId"] == EVENT_ID
 
 
-def test_a_first_backblast_is_saved_when_nobody_else_saved_one(db, region_record, save):
+def test_a_first_backblast_from_a_pax_is_posted_and_saved(db, region_record, save):
+    """Their form has no "Save and send later", and leaving it out must not save a draft they can't reopen."""
     _seed_missing_backblast(db)
+    with Session(db) as session:
+        session.get(Org, AO_ID).meta = {"slack_channel_id": "C_AO"}
+        session.commit()
     form = _view(_tap(PAX_USER, "Edit Backblast", region_record))
+    client = MagicMock()
+    client.chat_postMessage.return_value = {
+        "ts": "1700000000.000100",
+        "channel": "C_AO",
+        "message": {"blocks": [MOLESKIN]},
+    }
 
-    _submit(form, region_record, MOLESKIN)
+    _submit(form, region_record, MOLESKIN, client=client)
 
+    assert "C_AO" in [call.kwargs["channel"] for call in client.chat_postMessage.call_args_list]
     save.assert_called_once()
     assert save.call_args.args[0]["eventInstanceId"] == EVENT_ID
+    assert save.call_args.args[0]["backblastTs"] is not None
 
 
 def test_an_admin_can_still_open_a_backblast_posted_after_the_list_was_drawn(db, region_record):
@@ -542,6 +565,40 @@ def test_nobody_is_reminded_about_a_backblast_that_is_already_saved(db, region_r
 
     client.chat_postMessage.assert_not_called()
     assert _notice(_view(client)) == "That backblast is already saved, so no reminder was sent."
+
+
+def test_nobody_is_reminded_about_a_canceled_workout(db, region_record):
+    _seed_missing_backblast(db, is_active=False)
+
+    client = _tap(PAX_USER, "Notify Q", region_record)
+
+    client.chat_postMessage.assert_not_called()
+    assert _notice(_view(client)) == "That workout was canceled, so no reminder was sent."
+
+
+def _remove_another_workout(engine) -> None:
+    seed_event(engine, event_id=101, start_date=date.today() - timedelta(days=1))
+    dismiss(engine, 101, "removed_from_list")
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [
+        _remove_another_workout,
+        lambda engine: dismiss(engine, EVENT_ID, "already_posted"),
+        lambda engine: _update_event(engine, {"org_id": REGION_ID}),
+    ],
+    ids=["another_workout_removed", "dismissed_as_already_posted", "owned_by_the_region"],
+)
+def test_a_listed_workout_still_gets_its_reminder(db, region_record, setup):
+    _seed_missing_backblast(db)
+    setup(db)
+
+    client = _tap(PAX_USER, "Notify Q", region_record)
+
+    channels = [call.kwargs["channel"] for call in client.chat_postMessage.call_args_list]
+    assert sorted(channels) == [SLACK_IDS[Q_USER], SLACK_IDS[CO_Q_USER]]
+    assert _notice(_view(client)) is None
 
 
 def test_nobody_is_reminded_about_a_workout_removed_from_the_list(db, region_record):

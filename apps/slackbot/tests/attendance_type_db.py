@@ -94,8 +94,7 @@ def seed_event(
                 org_id=AO_ID,
                 start_date=start_date,
                 name=f"Event {event_id}",
-                is_active=True,
-                **event_fields,
+                **{"is_active": True, **event_fields},
             )
         )
         session.flush()
