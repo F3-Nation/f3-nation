@@ -4,7 +4,7 @@ import threading
 import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from http.client import HTTPMessage, IncompleteRead, RemoteDisconnected
+from http.client import BadStatusLine, HTTPMessage, IncompleteRead, RemoteDisconnected
 from io import BytesIO
 from urllib.error import HTTPError, URLError
 
@@ -411,6 +411,12 @@ class _FakeHttpResponse:
         ("unreadable", 2, None),
         ("disconnect", 2, None),
         ("gateway", 2, None),
+        ("server_error", 2, None),
+        ("bad_status", 2, None),
+        ("blank_access", 2, None),
+        ("blank_refresh", 2, None),
+        ("fractional", 2, None),
+        ("overflow", 2, None),
         ("wrapped_reset", 2, None),
         ("truncated_twice", 2, refresh.IncompleteRotation),
         ("slow", 1, refresh.IncompleteRotation),
@@ -423,6 +429,10 @@ class _FakeHttpResponse:
         ("repeated", 2, SlackTokenRotationError),
         ("invalid_refresh_token", 1, SlackTokenRotationError),
         ("rate_limit", 1, SlackTokenRotationError),
+        ("rate_limit_bad_encoding", 1, refresh.SlackClientError),
+        ("rate_limit_timeout", 1, refresh.SlackClientError),
+        ("array", 2, None),
+        ("empty_array_twice", 2, SlackTokenRotationError),
     ],
 )
 def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, attempts, failure):
@@ -441,6 +451,19 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
             "refresh_token": NEW_REFRESH,
             "expires_in": 43200,
         }
+        if first == "empty_array_twice" or (first == "array" and len(requests) == 1):
+            response = _FakeHttpResponse({})
+            response._body = b"[]" if first == "empty_array_twice" else b"[1]"
+            return response
+        if first in ("rate_limit_bad_encoding", "rate_limit_timeout"):
+
+            class LimitedBody(BytesIO):
+                def read(self):
+                    if first == "rate_limit_timeout":
+                        raise TimeoutError()
+                    return b"\xff"
+
+            raise HTTPError(request.full_url, 429, "limited", _FakeHttpResponse({}).headers, LimitedBody())
         if first == "truncated_twice":
             raise IncompleteRead(b"private-marker")
         if first == "twice_disconnected":
@@ -455,6 +478,10 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
             if first == "slow":
                 time.sleep(1.6)
                 raise TimeoutError()
+            if first == "bad_status":
+                raise BadStatusLine("private-marker")
+            if first == "server_error":
+                raise HTTPError(request.full_url, 500, "error", _FakeHttpResponse({}).headers, BytesIO(b"error"))
             if first == "gateway":
                 raise HTTPError(request.full_url, 502, "gateway", _FakeHttpResponse({}).headers, BytesIO(b"gateway"))
             if first == "disconnect":
@@ -463,7 +490,11 @@ def test_renewal_http_outcomes(isolated_postgres, monkeypatch, caplog, first, at
                 raise HTTPError(request.full_url, 429, "limited", _FakeHttpResponse({}).headers, BytesIO(b"limited"))
             if first == "invalid_refresh_token":
                 return _FakeHttpResponse({"ok": False, "error": first})
-            if first == "invalid_expiry":
+            if first in ("blank_access", "blank_refresh"):
+                body["access_token" if first == "blank_access" else "refresh_token"] = "   "
+            elif first in ("fractional", "overflow"):
+                body["expires_in"] = 43200.5 if first == "fractional" else 10**30
+            elif first == "invalid_expiry":
                 body["expires_in"] = -1
             else:
                 del body[

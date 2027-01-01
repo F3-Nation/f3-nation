@@ -18,9 +18,9 @@ import re
 import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from http.client import IncompleteRead
+from http.client import BadStatusLine, IncompleteRead
 from typing import Iterator, Optional, Tuple
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 from f3_data_models.models import SlackSpace
 from f3_data_models.utils import session_scope
@@ -42,6 +42,7 @@ SWEEP_WINDOW_MINUTES = 180
 # Fresh-transaction save attempts after the first save of newly rotated tokens fails.
 ROTATED_SAVE_RETRIES = 2
 
+_AMBIGUOUS_STATUSES = (200, 500, 502, 503, 504)
 _RENEWAL_TIMEOUT_SECONDS = 1
 _RENEWAL_BUDGET_SECONDS = 2.5
 
@@ -100,10 +101,24 @@ def oauth_web_client(**kwargs) -> WebClient:
 class _RenewalClient(WebClient):
     """Validate the raw response before TokenRotator coerces expiry or treats a missing token type as no rotation."""
 
+    def _perform_urllib_http_request(self, *, url, args):
+        response = super()._perform_urllib_http_request(url=url, args=args)
+        # SlackResponse assumes decoded JSON has .get(). Preserve status for the SDK's error path.
+        body = response.get("body")
+        if not isinstance(body, str) or not body.lstrip().startswith("{"):
+            response["body"] = "{}"
+        return response
+
     def oauth_v2_access(self, **kwargs):
         try:
             response = super().oauth_v2_access(**kwargs)
-        except (IncompleteRead, UnicodeDecodeError):
+        except (BadStatusLine, IncompleteRead, UnicodeDecodeError, ConnectionError, TimeoutError, URLError) as error:
+            # urllib reads error bodies while handling HTTPError. A broken body must not override a known rejection.
+            http_error = error.__context__
+            if isinstance(http_error, HTTPError) and http_error.code not in _AMBIGUOUS_STATUSES:
+                raise SlackClientError("Slack rejected renewal") from None
+            if isinstance(error, (ConnectionError, TimeoutError, URLError)):
+                raise
             # The store and getter can fall back on SlackClientError without exposing partial bodies.
             raise IncompleteRotation() from None
         lifetime = response.get("expires_in")
@@ -370,7 +385,7 @@ def _rotate(bot: Bot, minutes: int, path: str) -> Optional[Bot]:
         response = error.api_error.response
         code = response.get("error")
         # The SDK wraps non-JSON bodies in a synthetic error containing response text.
-        if getattr(response, "status_code", None) not in (200, 502, 503, 504) or (
+        if getattr(response, "status_code", None) not in _AMBIGUOUS_STATUSES or (
             code and not str(code).startswith("Received a response in a non-JSON format:")
         ):
             raise
