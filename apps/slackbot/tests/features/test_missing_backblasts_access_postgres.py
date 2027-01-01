@@ -252,6 +252,17 @@ def test_a_q_may_not_save_a_draft_of_a_workout_hidden_from_their_past_qs(db, reg
     assert not _offers_send_later(view)
 
 
+def test_a_q_may_still_save_a_draft_when_another_workout_was_dismissed(db, region_record):
+    _seed_missing_backblast(db)
+    seed_event(db, event_id=101, start_date=date.today() - timedelta(days=1))
+    dismiss(db, 101, "already_posted")
+
+    view = _view(_tap(Q_USER, "Edit Backblast", region_record))
+
+    assert view["callback_id"] == actions.BACKBLAST_CALLBACK_ID
+    assert _offers_send_later(view)
+
+
 def test_a_pax_cannot_remove_a_workout_from_the_list(db, region_record):
     """A list drawn while the viewer had a role still offers the action after they lose it."""
     _seed_missing_backblast(db)
