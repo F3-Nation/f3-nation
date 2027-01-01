@@ -72,6 +72,8 @@ finding, so leave it out of `OPEN_EXISTING`.
 | No label and no impact comment, and no criterion is met             | Nothing. Say so in the report.                                               | Yes              |
 | No label and no impact comment, and a criterion is met              | [Ask](#ask)                                                                  | No               |
 | Denied, and the author has pushed or replied since                  | [Ask again](#ask-again) with a new message                                   | No               |
+| Label, and no impact comment                                        | [Find the question](#a-question-that-went-missing)                           | Once approved    |
+| Label, and the newest impact comment has no `slack=`                | [Find the question](#a-question-that-went-missing)                           | Once approved    |
 | Label, and the newest impact comment isn't an approval              | [Check for a decision](#check-for-a-decision). Ask again only if it says so. | Once approved    |
 | Approved, and nothing flagged has changed since the approved commit | Nothing                                                                      | Yes              |
 | Approved, then a push changed what was flagged                      | [Ask](#ask) again with a new message                                         | No               |
@@ -116,6 +118,20 @@ With no Slack tool, or a failed post, keep the label, post the comment without `
 the Slack message in the report for the reviewer to post. When it has been posted, edit the comment
 to add its permalink. Never drop the label because Slack is unavailable.
 
+If the PR comment fails after the Slack message was posted, try it once more. If it fails again,
+put the comment and the Slack link at the top of the report for the reviewer to post, and don't
+wait.
+
+## A question that went missing
+
+Someone added the label by hand, Slack was unavailable, or a run stopped between the label and the
+PR comment. Look in `#codeowners` for the newest impact review message with this PR's URL.
+
+- **No impact comment:** if there is a message, post the PR comment with its link, then
+  [check for a decision](#check-for-a-decision). If there is none, [ask](#ask).
+- **An impact comment with no `slack=`:** if there is a message, edit its link into the comment. If
+  there is none, post the message now and add its link.
+
 ## Ask again
 
 After a denial, the codeowners learn that the author has responded from a **new top-level
@@ -125,6 +141,9 @@ message**, never a reply in the old thread. Its reactions start empty, so nobody
 Ask once the author has pushed or replied on the PR, has then been quiet for an hour, and the
 review bots have finished with no thread of theirs open. Ask even when the change doesn't seem to
 cover what was asked, and say so: the codeowners judge that.
+
+First look in `#codeowners` for a newer message about this PR. If a run posted one but its PR
+comment failed, use it: a second message would split the vote.
 
 1. Post the message in `#codeowners`, ending with the same last two lines, word for word:
 
@@ -140,7 +159,8 @@ cover what was asked, and say so: the codeowners judge that.
 
 2. Reply in the old message's thread with a link to the new one, so nobody votes on the old one.
 3. Post the [PR comment](#ask) again with the new `sha` and `slack`, saying the change is back with
-   the codeowners. It is now the newest impact comment, and the wait watches the new message.
+   the codeowners. It is now the newest impact comment.
+4. Stop the watch on the old message, then start one on the new message.
 
 ## Wait for a decision
 
@@ -165,7 +185,7 @@ returns, or every two hours when nothing else is running (`sleep 7200` in the ba
 **The wait goes on after a ❌, until the PR is approved**, merged or closed. Once the reason is on
 the PR, run two waits side by side: the reaction watch with `--denied-seen`, in case the message
 is changed to ✅, and the same script watching GitHub for the author's answer, which calls no
-model:
+model. When one of them settles the round, stop the other:
 
 ```bash
 bash "$dir/decision-watch.sh" --repo <owner/name> --pr <number> \

@@ -122,12 +122,13 @@ account you post as (`gh api user --jq .login`):
 
 **The bots go first** (skip for `--dry-run`, `--rereview`, a draft, or your own PR). Run this
 review only once the AI review bots have finished and every thread they opened is resolved; the
-[impact review](impact-review.md) fires at that point. The bots are the `BOT_LOGINS` in
-`git show refs/remotes/origin/main:.github/scripts/ready-for-human-review-label.cjs`. Check their
+[impact review](impact-review.md) fires at that point. The bots, and how each shows that it has
+finished, are in the header of
+`git show refs/remotes/origin/main:.agents/skills/review-pr/scripts/review-watch.sh`. Check their
 reviews and the PR's review threads; when a bot is still working or one of its threads is open, say
 which, post nothing and stop, unless the user says to review anyway. A bot that hasn't posted
 within 30 minutes of the PR being marked ready isn't coming, and the `skip-ai-review` label turns
-bots off.
+CodeRabbit and Greptile off, but not Qodo.
 
 ## Step 2 — Fetch the PR without checking it out
 

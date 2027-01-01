@@ -51,6 +51,8 @@
 # needed` label after it, or you `mark` a run after it. A ❌ first waits on the author's push.
 # That label also stands in for a local test that never ran.
 #
+# An impact review's question and approval ask nothing of the author; its denial does.
+#
 # The author owes the next move, whatever the threads say, while any of these holds:
 #   - the last local test is ❌ and nothing has been pushed since;
 #   - the last local test has a `**Description mismatch:**` line and no person has edited the
@@ -519,7 +521,7 @@ classify='
           | ts] as $authorThreadReplyTimes
       | ($authorCommentTimes + $authorThreadReplyTimes + [$pushedAt] | max) as $authorLastAt
       | [$pr.comments.nodes[] | select((.author.login | codeowner) and not_by($author)
-            and ((.body // "") | test("<!-- pr-[a-z-]+ -->") | not))
+            and ((.body // "") | test("<!-- pr-[a-z-]+ -->|<!-- pr-review-inline:impact-(review|approved)\\b") | not))
           | .createdAt | ts] as $ownerCommentTimes
       | ($ownerCommentTimes | max // 0) as $lastOwnerCommentAt
       | ($lastOwnerCommentAt > $authorLastAt) as $commentAwaitingAuthor

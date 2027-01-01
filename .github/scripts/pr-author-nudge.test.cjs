@@ -1143,6 +1143,41 @@ test("a codeowner gets the team timings even when collaborators leave them out",
   assert.equal((await facts(["pax"])).tier, "team");
 });
 
+test("collectFacts reads the comments and codeowners that close an impact review", async () => {
+  const github = fakeGithub(null, {
+    labels: { nodes: [{ name: "impact review" }] },
+    comments: {
+      nodes: [
+        {
+          author: { login: "Owner" },
+          body: "ok\n\n<!-- pr-review-inline:impact-approved sha=abc -->",
+        },
+      ],
+    },
+  });
+  const { graphql } = github;
+  let query;
+  github.graphql = async (q, vars) => {
+    query = q;
+    return graphql(q, vars);
+  };
+  const impact = async (codeowners) => {
+    const collected = await collectFacts({
+      github,
+      owner: "F3-Nation",
+      repo: "f3-nation",
+      codeowners,
+    });
+    return collected.factsFor(collected.prs[0]).impact;
+  };
+  assert.equal(await impact(["owner"]), null);
+  assert.equal(await impact([]), "pending");
+  assert.match(
+    query,
+    /^\s*comments\(last: 100\) \{ nodes \{ author \{ login \} body \} \}/m,
+  );
+});
+
 test("readCodeowners lists each @handle once, lowercased, without teams or comments", () => {
   const fs = require("node:fs");
   const os = require("node:os");
@@ -1618,12 +1653,12 @@ test("a legacy status or the force-push that brought the head gives its push tim
   assert.equal(run(forced("old"), 30, nudged).why, "push time unknown");
 });
 
-test("impactOpen lasts until the newest codeowner impact comment approves", () => {
+test("impact follows the newest codeowner impact comment", () => {
   const note = (kind, login = "Owner") => ({
     author: { login },
     body: `text\n\n<!-- pr-review-inline:impact-${kind} sha=abc -->`,
   });
-  const open = (labelled, ...nodes) =>
+  const state = (labelled, ...nodes) =>
     summarize(
       basePr({
         labels: { nodes: labelled ? [{ name: "impact review" }] : [] },
@@ -1633,11 +1668,13 @@ test("impactOpen lasts until the newest codeowner impact comment approves", () =
       null,
       new Set(["owner", "writer"]),
       new Set(["owner"]),
-    ).impactOpen;
-  assert.equal(open(true), true);
-  assert.equal(open(true, note("review"), note("denied")), true);
-  assert.equal(open(true, note("review"), note("approved")), false);
-  assert.equal(open(true, note("approved"), note("review")), true);
-  assert.equal(open(true, note("approved", "writer")), true);
-  assert.equal(open(false, note("review")), false);
+    ).impact;
+  assert.equal(state(true), "pending");
+  assert.equal(state(true, note("review")), "pending");
+  assert.equal(state(true, note("review"), note("denied")), "denied");
+  assert.equal(state(true, note("denied"), note("review")), "pending");
+  assert.equal(state(true, note("review"), note("approved")), null);
+  assert.equal(state(true, note("approved"), note("review")), "pending");
+  assert.equal(state(true, note("approved", "writer")), "pending");
+  assert.equal(state(false, note("review")), null);
 });

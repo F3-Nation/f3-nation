@@ -41,7 +41,7 @@ const MARKER = "<!-- pr-author-nudge";
 const STALE_LABEL = "stale";
 const KEEP_OPEN_LABEL = "keep-open";
 // pr-review-inline's impact review: the label marks a flagged PR for good, and
-// the newest comment a codeowner marked says whether it has been approved.
+// the newest comment a codeowner marked says where it stands.
 const IMPACT_LABEL = "impact review";
 const IMPACT_MARKER = /^<!-- pr-review-inline:impact-(\w+)\b/m;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -107,6 +107,17 @@ function parseMarker(body) {
   } catch {
     return { nudgedAt: null };
   }
+}
+
+/** Where a labeled PR's impact review stands, by codeowners' comments. */
+function impactState(comments, codeowners) {
+  const newest = comments
+    .filter((c) => codeowners.has(c.author?.login?.toLowerCase()))
+    .map((c) => IMPACT_MARKER.exec(c.body ?? "")?.[1])
+    .filter(Boolean)
+    .at(-1);
+  if (newest === "approved") return null;
+  return newest === "denied" ? "denied" : "pending";
 }
 
 /**
@@ -406,15 +417,12 @@ function summarize(
     reasons,
     lastAuthorActivity,
     pushTimeKnown: headArrival != null,
-    // Read from the comments alone, so reviews and pushes can't crowd the
-    // newest marker out of the window.
-    impactOpen:
-      labels.includes(IMPACT_LABEL) &&
-      (pr.comments?.nodes ?? [])
-        .filter((c) => codeowners.has(c.author?.login?.toLowerCase()))
-        .map((c) => IMPACT_MARKER.exec(c.body ?? "")?.[1])
-        .filter(Boolean)
-        .at(-1) !== "approved",
+    // "pending" until a codeowner decides, "denied" after a ❌, else null. Read
+    // from the comments alone, so reviews and pushes can't crowd the newest
+    // marker out of the window.
+    impact: labels.includes(IMPACT_LABEL)
+      ? impactState(pr.comments?.nodes ?? [], codeowners)
+      : null,
     nudge,
   };
 }

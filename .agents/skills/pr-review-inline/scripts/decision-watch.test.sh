@@ -31,7 +31,11 @@ pwd >"$FX/pwd"
 n=$(($(cat "$FX/count" 2>/dev/null || echo 0) + 1))
 echo "$n" >"$FX/count"
 while [ ! -f "$FX/answer.$n" ] && [ "$n" -gt 1 ]; do n=$((n - 1)); done
-if [ "$(cat "$FX/answer.$n")" = FAIL ]; then exit 1; fi
+if [ "$(cat "$FX/answer.$n")" = FAIL ]; then
+  echo "login expired" >&2
+  exit 1
+fi
+if [ "$(cat "$FX/answer.$n")" = HANG ]; then exec /bin/sleep 30; fi
 out=""
 while [ $# -gt 0 ]; do
   [ "$1" != --output-last-message ] || out="$2"
@@ -40,7 +44,9 @@ done
 if [ -n "$out" ]; then cat "$FX/answer.$n" >"$out"; else cat "$FX/answer.$n"; fi
 CLI
 cp "$tmp_dir/bin/claude" "$tmp_dir/bin/codex"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$tmp_dir/bin/sleep"
+# Waits between checks return at once. The watchdog's default limit (300) and the
+# hang case's (1) are real, or every call would be stopped as it started.
+printf '#!/usr/bin/env bash\ncase "$1" in 1 | 300) exec /bin/sleep "$1" ;; esac\n' >"$tmp_dir/bin/sleep"
 chmod +x "$tmp_dir/bin/claude" "$tmp_dir/bin/codex" "$tmp_dir/bin/sleep"
 
 url="https://x.slack.com/archives/C123/p1700000000000100"
@@ -61,7 +67,8 @@ reset
 answer 1 "$yes"
 check "a check mark approves, read through claude" approved "$(run)"
 check "claude gets no built-in tool and only the reaction read" 1 \
-  "$(grep -c -- '--tools  --allowedTools mcp__claude_ai_Slack__slack_get_reactions,' "$FX/args")"
+  "$(grep -c -- '--tools  --allowedTools mcp__claude_ai_Slack__slack_get_reactions,mcp__plugin_slack_slack__slack_get_reactions --permission-mode dontAsk --setting-sources  --no-session-persistence' "$FX/args")"
+check "the prompt asks for a failed read to be named" 1 "$(grep -c 'READ_FAILED if you have one' "$FX/args")"
 check "the message comes from the permalink" 1 "$(grep -c 'message_ts 1700000000.000100' "$FX/args")"
 check "the headless run starts outside the checkout" 1 "$(grep -c decision-watch "$FX/pwd")"
 
@@ -94,6 +101,25 @@ reset
 answer 1 FAIL
 out="$(run)"
 check "three unusable answers running give up" "unavailable 2 3" "${out%%$'\n'*} $? $(cat "$FX/count")"
+check "the reason says what the CLI said" 1 "$(grep -c 'login expired' <<<"$out")"
+
+reset
+answer 1 READ_FAILED
+answer 2 "$yes"
+check "a failed Slack read is retried" approved "$(run)"
+
+reset
+answer 1 FAIL
+answer 2 FAIL
+answer 3 "REACTIONS check=no x=no"
+answer 4 FAIL
+answer 5 "$yes"
+check "a good answer starts the failure count over" approved "$(run)"
+
+reset
+answer 1 HANG
+out="$(run --call-limit 1)"
+check "a hung assistant is stopped and counts as unusable" "unavailable 2 3" "${out%%$'\n'*} $? $(cat "$FX/count")"
 
 reset
 answer 1 NO_SLACK
@@ -146,6 +172,26 @@ comment amy 2030-01-01T00:00:00Z
 check "an older comment edited since isn't" timeout "$(author)"
 pull closed def5678
 check "a closed PR ends the wait" closed "$(author)"
+# Four failed reads, one good, one failed, then closed: the count starts over.
+cp "$tmp_dir/bin/gh" "$tmp_dir/gh.plain"
+cat >"$tmp_dir/bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$2" in
+  */pulls/*)
+    n=$(($(cat "$FX/flaky" 2>/dev/null || echo 0) + 1))
+    echo "$n" >"$FX/flaky"
+    case "$n" in
+      5) echo "open abc1234ff amy" ;;
+      7) echo "closed abc1234ff amy" ;;
+      *) exit 1 ;;
+    esac
+    ;;
+esac
+GH
+check "a good read starts the GitHub failure count over" closed \
+  "$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 --since 2030-01-02T00:00:00Z 2>/dev/null)"
+cp "$tmp_dir/gh.plain" "$tmp_dir/bin/gh"
+
 rm "$FX/pull"
 out="$(PATH="$tmp_dir/bin:$PATH" bash "$watch" --repo o/r --pr 5 --since-sha abc1234 --since 2030-01-02T00:00:00Z 2>/dev/null)"
 check "GitHub failing gives up" "unavailable 2" "${out%%$'\n'*} $?"
