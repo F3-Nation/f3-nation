@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   toastSuccess: vi.fn(),
   toastError: vi.fn(),
   isNationAdmin: true,
+  accessibleOrgs: [] as { id: number; orgType: string; roles: string[] }[],
   orgsFailed: false,
 }));
 
@@ -20,7 +21,7 @@ vi.mock("@acme/ui/toast", () => ({
   toast: { success: mocks.toastSuccess, error: mocks.toastError },
 }));
 vi.mock("~/utils/hooks/use-fetch-all-pages", () => ({
-  useFetchAllPages: () => ({ data: [] }),
+  useFetchAllPages: () => ({ data: mocks.accessibleOrgs }),
 }));
 vi.mock("~/utils/hooks/use-role-grant-orgs", () => ({
   useRoleGrantOrgs: () => ({
@@ -86,7 +87,10 @@ vi.mock("@acme/ui/multi-select", () => ({
 }));
 vi.mock("~/orpc/client", () => ({ client: {} }));
 vi.mock("~/utils/hooks/use-auth", () => ({
-  useAuth: () => ({ isNationAdmin: mocks.isNationAdmin }),
+  useAuth: () => ({
+    isNationAdmin: mocks.isNationAdmin,
+    session: { id: 1, roles: [] },
+  }),
 }));
 
 // Keep real React Query; replace only the API boundary.
@@ -271,5 +275,59 @@ describe("UserMutate email field", () => {
       screen.getByPlaceholderText<HTMLInputElement>("Email").disabled,
     ).toBe(false);
     expect(screen.queryByRole("link", { name: "Request a change" })).toBeNull();
+  });
+});
+
+describe("UserMutate profile lock", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.isNationAdmin = true;
+    mocks.accessibleOrgs = [];
+  });
+
+  afterEach(cleanup);
+
+  const member = { ...user!, homeRegionId: 8 };
+  const profileFields = ["F3 Name", "First Name", "Last Name", "Email"];
+  const readOnly = () =>
+    profileFields.map(
+      (name) => screen.getByPlaceholderText<HTMLInputElement>(name).readOnly,
+    );
+
+  it("locks the profile of someone outside the admin's orgs, and says why", () => {
+    mocks.accessibleOrgs = [{ id: 9, orgType: "region", roles: ["admin"] }];
+    renderForm(member);
+
+    expect(readOnly()).toEqual([true, true, true, true]);
+    expect(screen.getByText(/this user's home region/)).toBeTruthy();
+  });
+
+  it("leaves it editable for an editor of the home region", () => {
+    mocks.accessibleOrgs = [{ id: 8, orgType: "region", roles: ["editor"] }];
+    renderForm(member);
+
+    expect(readOnly()).toEqual([false, false, false, false]);
+    expect(screen.queryByText(/this user's home region/)).toBeNull();
+  });
+});
+
+describe("UserMutate validation", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(cleanup);
+
+  it("reports a form that fails validation, and saves nothing", async () => {
+    renderForm({ ...user!, email: "not-an-email" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await vi.waitFor(() =>
+      expect(mocks.toastError).toHaveBeenCalledExactlyOnceWith(
+        "Failed to upsert user",
+      ),
+    );
+    expect(mocks.crupdate).not.toHaveBeenCalled();
   });
 });

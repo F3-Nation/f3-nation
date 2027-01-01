@@ -25,6 +25,8 @@ import { RoleAssignmentsField } from "~/app/_components/role-assignments-field";
 import { useAuth } from "~/utils/hooks/use-auth";
 import { useRoleGrantOrgs } from "~/utils/hooks/use-role-grant-orgs";
 import { EmailChangeHint } from "~/app/_components/email-change-hint";
+import { canEditUserProfile } from "~/app/_components/modal/user-editor-config";
+import { useProfileEditorOrgs } from "~/utils/hooks/use-profile-editor-orgs";
 
 export default function UserMutate({
   user,
@@ -32,7 +34,14 @@ export default function UserMutate({
   user: RouterOutputs["user"]["byId"]["user"];
 }) {
   const router = useRouter();
-  const { isNationAdmin } = useAuth();
+  const { session, isNationAdmin } = useAuth();
+  const { orgs: editableOrgs, isLoaded: areEditableOrgsLoaded } =
+    useProfileEditorOrgs();
+  const canEditUser = canEditUserProfile({
+    user,
+    sessionUserId: session?.id,
+    editableOrgs,
+  });
   // The API lets only nation admins change an existing user's email.
   const canChangeEmail = !user?.id || isNationAdmin;
   const {
@@ -98,6 +107,14 @@ export default function UserMutate({
             </p>
           </div>
 
+          {areEditableOrgsLoaded && !canEditUser && (
+            <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
+              {user?.homeRegionId == null
+                ? "Only nation admins and editors can edit the profile of a user with no home region."
+                : "Only admins and editors of this user's home region, or of an org above it, can edit their profile."}
+            </p>
+          )}
+
           <Form {...form}>
             <form
               onSubmit={form.handleSubmit(
@@ -150,6 +167,7 @@ export default function UserMutate({
                     <FormControl>
                       <Input
                         placeholder="F3 Name"
+                        readOnly={!canEditUser}
                         {...field}
                         value={field.value ?? ""}
                       />
@@ -167,6 +185,7 @@ export default function UserMutate({
                     <FormControl>
                       <Input
                         placeholder="First Name"
+                        readOnly={!canEditUser}
                         {...field}
                         value={field.value ?? ""}
                       />
@@ -184,6 +203,7 @@ export default function UserMutate({
                     <FormControl>
                       <Input
                         placeholder="Last Name"
+                        readOnly={!canEditUser}
                         {...field}
                         value={field.value ?? ""}
                       />
@@ -203,6 +223,7 @@ export default function UserMutate({
                       <Input
                         placeholder="Email"
                         type="email"
+                        readOnly={!canEditUser}
                         disabled={!canChangeEmail}
                         {...field}
                       />

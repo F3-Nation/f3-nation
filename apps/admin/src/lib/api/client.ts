@@ -77,9 +77,10 @@ export async function getMyProfile() {
 }
 
 /**
- * One person with their contact details, or `null` when there is none. For
- * server components, which can't use `~/orpc/client`: its requests go to
- * Admin's proxy without the browser's cookie.
+ * One person, or `null` when there is none. Their contact details are included
+ * only when the signed-in admin may read them. For server components, which
+ * can't use `~/orpc/client`: its requests go to Admin's proxy without the
+ * browser's cookie.
  */
 export async function getUserById(id: number) {
   const client = await getApiClient();
