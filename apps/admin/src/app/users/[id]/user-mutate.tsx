@@ -130,7 +130,9 @@ export default function UserMutate({
               {user?.homeRegionId == null
                 ? "Only nation admins and editors can edit the profile of a user with no home region."
                 : "Only admins and editors of this user's home region, or of an org above it, can edit their profile."}
-              {" You can still change their roles below."}
+              {!orgsFailed &&
+                grantOrgs.length > 0 &&
+                " You can still change their roles below."}
             </p>
           )}
 

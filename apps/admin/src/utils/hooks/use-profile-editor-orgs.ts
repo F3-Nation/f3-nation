@@ -13,6 +13,8 @@ import { useFetchAllPages } from "~/utils/hooks/use-fetch-all-pages";
  */
 export function useProfileEditorOrgs() {
   const { data, isError } = useFetchAllPages({
+    // Callers say when this fails, so it must not replace the page.
+    throwOnError: false,
     path: ["org", "accessible"],
     queryKey: ["org.accessible.profileEditorOrgs"],
     fetchPage: async ({ pageIndex, pageSize }) => {
@@ -28,7 +30,7 @@ export function useProfileEditorOrgs() {
     () =>
       (data ?? []).filter(
         (org) =>
-          // Nation admins get empty roles array but can manage all orgs
+          // `roles` lists direct roles only: a role on an org above, or on F3 Nation, leaves it empty
           org.roles.length === 0 ||
           org.roles.includes("admin") ||
           org.roles.includes("editor"),

@@ -14,7 +14,15 @@ const mocks = vi.hoisted(() => ({
   orgsFailed: false,
   accessibleOrgsFailed: false,
   updateSession: vi.fn(),
+  grantOrgs: [] as {
+    id: number;
+    name: string;
+    orgType: string;
+    roles: string[];
+  }[],
 }));
+
+const boone = { id: 8, name: "Boone", orgType: "region", roles: ["admin"] };
 
 vi.mock("~/lib/auth/client", () => ({
   useAdminSession: () => ({ update: mocks.updateSession }),
@@ -34,7 +42,7 @@ vi.mock("~/utils/hooks/use-fetch-all-pages", () => ({
 }));
 vi.mock("~/utils/hooks/use-role-grant-orgs", () => ({
   useRoleGrantOrgs: () => ({
-    orgs: [{ id: 8, name: "Boone", orgType: "region", roles: ["admin"] }],
+    orgs: mocks.grantOrgs,
     isLoading: false,
     isError: mocks.orgsFailed,
   }),
@@ -139,6 +147,7 @@ function renderForm(formUser = user, includePii = true) {
 describe("UserMutate navigation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.grantOrgs = [boone];
     mocks.isNationAdmin = true;
     mocks.orgsFailed = false;
   });
@@ -292,6 +301,7 @@ describe("UserMutate navigation", () => {
 describe("UserMutate email field", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.grantOrgs = [boone];
     mocks.accessibleOrgs = [{ id: 8, orgType: "region", roles: ["editor"] }];
   });
 
@@ -331,11 +341,11 @@ describe("UserMutate email field", () => {
 
   it("lets a nation admin edit the email", () => {
     mocks.isNationAdmin = true;
-    renderForm();
+    renderForm(member);
 
-    expect(
-      screen.getByPlaceholderText<HTMLInputElement>("Email").disabled,
-    ).toBe(false);
+    const email = screen.getByPlaceholderText<HTMLInputElement>("Email");
+    expect(email.disabled).toBe(false);
+    expect(email.readOnly).toBe(false);
     expect(screen.queryByRole("link", { name: "Request a change" })).toBeNull();
   });
 });
@@ -345,6 +355,8 @@ describe("UserMutate profile lock", () => {
     vi.clearAllMocks();
     mocks.isNationAdmin = true;
     mocks.accessibleOrgs = [];
+    mocks.accessibleOrgsFailed = false;
+    mocks.grantOrgs = [boone];
   });
 
   afterEach(cleanup);
@@ -377,7 +389,47 @@ describe("UserMutate profile lock", () => {
     expect(screen.getByRole("alert").textContent).toContain(
       "Unable to check what you can edit",
     );
-    mocks.accessibleOrgsFailed = false;
+    expect(screen.queryByText(/this user's home region/)).toBeNull();
+  });
+
+  it("doesn't offer role changes to someone who can't grant any", () => {
+    mocks.grantOrgs = [];
+    renderForm(member);
+
+    expect(
+      screen.getByText(/this user's home region/).textContent,
+    ).not.toContain("You can still change their roles below.");
+  });
+
+  it("leaves the signed-in person's own profile editable", () => {
+    renderForm({ ...member, id: 1 });
+
+    expect(readOnly()).toEqual([false, false, false, false]);
+    expect(screen.queryByText(/this user's home region/)).toBeNull();
+  });
+
+  it("saves a role for someone whose email is hidden", async () => {
+    mocks.accessibleOrgs = [{ id: 9, orgType: "region", roles: ["admin"] }];
+    mocks.crupdate.mockResolvedValue({});
+    renderForm({ ...member, email: undefined }, false);
+
+    fireEvent.click(screen.getByRole("button", { name: /Add organization/ }));
+    fireEvent.change(screen.getByLabelText("Organization"), {
+      target: { value: "8" },
+    });
+    fireEvent.click(screen.getByLabelText("Editor"));
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await vi.waitFor(() =>
+      expect(mocks.crupdate).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          id: 7,
+          f3Name: "Hammer",
+          email: "",
+          roles: [{ orgId: 8, roleName: "editor" }],
+        }),
+      ),
+    );
   });
 
   it("leaves it editable for an editor of the home region", () => {
@@ -392,6 +444,8 @@ describe("UserMutate profile lock", () => {
 describe("UserMutate validation", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.grantOrgs = [boone];
+    mocks.accessibleOrgsFailed = false;
   });
 
   afterEach(cleanup);
